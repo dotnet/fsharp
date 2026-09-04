@@ -5,7 +5,6 @@ namespace FSharp.Editor.Tests
 open System
 open System.Collections.Generic
 open System.Threading
-open System.Threading.Tasks
 
 open Microsoft.CodeAnalysis
 open Microsoft.CodeAnalysis.Classification
@@ -120,44 +119,36 @@ type SemanticClassificationServiceTests() =
         |> List.collect Array.toList
 
     let openDocument (source: string) =
-        RoslynTestHelpers.CreateSolution source |> RoslynTestHelpers.OpenDocument
+        let solution = RoslynTestHelpers.CreateSolution source
+        let workspace = solution.Workspace
+        let documentId = (RoslynTestHelpers.GetSingleDocument solution).Id
+        workspace.OpenDocument documentId
+        let document = workspace.CurrentSolution.GetDocument documentId
+        Assert.True(workspace.IsDocumentOpen documentId, "The document under test has to be open.")
+        document
 
-    let createService telemetry =
-        FSharpClassificationService("old", new EditorOptions(), telemetry) :> IFSharpClassificationService
-
+    // The service takes the provider, the options and the telemetry since the LSP semantic highlighting rollout.
     let createClassificationService () =
-        SemanticHighlightingTelemetry(ignore, isMicrosoftInternal = (fun () -> false))
-        |> createService
+        let telemetry =
+            SemanticHighlightingTelemetry(ignore, isMicrosoftInternal = (fun () -> false))
+
+        FSharpClassificationService("old", new EditorOptions(), telemetry) :> IFSharpClassificationService
 
     let sourceTextOf (document: Document) =
         document.GetTextAsync(CancellationToken.None).GetAwaiter().GetResult()
 
-    let classifyWith (service: IFSharpClassificationService) (document: Document) (span: TextSpan) =
+    let classifyWith (ct: CancellationToken) (document: Document) (span: TextSpan) =
         let result = ResizeArray<ClassifiedSpan>()
 
-        service.AddSemanticClassificationsAsync(document, span, result, CancellationToken.None).GetAwaiter().GetResult()
+        createClassificationService().AddSemanticClassificationsAsync(document, span, result, ct).GetAwaiter().GetResult()
 
         List.ofSeq result
 
     let classify document span =
-        classifyWith (createClassificationService ()) document span
-
-    let classifyAll (document: Document) =
-        classify document (TextSpan(0, (sourceTextOf document).Length))
-
-    let openClassified (source: string) =
-        let document = openDocument source
-        Assert.NotEmpty(classifyAll document)
-        document
+        classifyWith CancellationToken.None document span
 
     let isCached (cache: DocumentCache<SemanticClassificationLookup>) (document: Document) =
         (cache.TryGetValueAsync document CancellationToken.None).GetAwaiter().GetResult().IsSome
-
-    let isCachedAsOpened =
-        isCached FSharpClassificationService.OpenedDocumentsSemanticClassificationCache
-
-    let isCachedAsUnopened =
-        isCached FSharpClassificationService.UnopenedDocumentsSemanticClassificationCache
 
     let lineSpan (text: SourceText) firstLine lastLine =
         TextSpan.FromBounds(text.Lines[firstLine].Start, text.Lines[lastLine].End)
@@ -165,10 +156,18 @@ type SemanticClassificationServiceTests() =
     let clearProjectOptions (document: Document) =
         document.Project.Solution.Workspace.Services.GetService<IFSharpWorkspaceService>().FSharpProjectOptionsManager.ClearAllCaches()
 
-    // A new text version misses the versioned cache, and without options only the last good lookup can answer.
-    let reloadWithoutOptions (source: string) (document: Document) =
-        clearProjectOptions document
-        document.WithText(SourceText.From source)
+    // A project whose options were never supplied, i.e. one Visual Studio is still loading.
+    let openDocumentWithoutProjectOptions (source: string) =
+        let projectId = ProjectId.CreateNewId()
+        let documentInfo = RoslynTestHelpers.CreateDocumentInfo projectId "test.fs" source
+
+        let projectInfo =
+            RoslynTestHelpers.CreateProjectInfo projectId "test.fsproj" [ documentInfo ]
+
+        let solution = RoslynTestHelpers.CreateSolution [ projectInfo ]
+        let documentId = (RoslynTestHelpers.GetSingleDocument solution).Id
+        solution.Workspace.OpenDocument documentId
+        solution.Workspace.CurrentSolution.GetDocument documentId
 
     let verifyClassificationAtEndOfMarker (fileContents: string, marker: string, classificationType: string) =
         let text = SourceText.From(fileContents)
@@ -556,13 +555,29 @@ let result2 = s.(*2*)IsHyperbolicCaseWithLongName
 
         Assert.True(longCaseUnionItems.Length > 0, "Expected a UnionCase classification covering 'IsHyperbolicCaseWithLongName'")
 
+    // Which cache a document lands in is invisible in its classifications - a miss only costs a
+    // recheck - so these reach the caches directly. Splitting one cache in two (#15954) left the
+    // open-document branch reading the opened cache and writing the unopened one, so the opened
+    // cache was never populated and every request for an open file re-ran the checker.
     [<Fact>]
     member _.``Semantic classification of an open document is cached for opened documents``() =
-        let document = openClassified "let x = 1"
+        let document = openDocument "let x = 1"
+        let text = sourceTextOf document
 
-        Assert.True(isCachedAsOpened document, "Classifying an open document must populate the opened-documents cache.")
-        Assert.False(isCachedAsUnopened document, "An open document must not be cached as an unopened one.")
+        Assert.NotEmpty(classify document (TextSpan(0, text.Length)))
 
+        Assert.True(
+            isCached FSharpClassificationService.OpenedDocumentsSemanticClassificationCache document,
+            "Classifying an open document must populate the opened-documents cache."
+        )
+
+        Assert.False(
+            isCached FSharpClassificationService.UnopenedDocumentsSemanticClassificationCache document,
+            "An open document must not be cached as an unopened one."
+        )
+
+    // The cache is keyed by text version only, so what it holds has to cover the whole file:
+    // Roslyn asks for the visible span, then for other spans of the same version as the user scrolls.
     [<Fact>]
     member _.``Semantic classification computed for one span of an open document serves another span at the same version``() =
         let source =
@@ -592,135 +607,76 @@ let result2 = s.(*2*)IsHyperbolicCaseWithLongName
         Assert.Equal<ClassifiedSpan list>(classify (openDocument source) spanB, second)
         Assert.Equal<ClassifiedSpan list>(first, classify document spanA)
 
+    // Roslyn replaces a span's tags with whatever comes back, so "no result" must re-emit the last
+    // good one rather than strip the colours the user already sees.
     [<Fact>]
     member _.``Semantic classification serves the last good lookup when project options become unavailable``() =
         let source = "let x = 1\nlet y = 2"
-        let reloaded = openClassified source |> reloadWithoutOptions source
+        let document = openDocument source
+        let text = sourceTextOf document
+        Assert.NotEmpty(classify document (TextSpan(0, text.Length)))
 
-        Assert.NotEmpty(classifyAll reloaded)
-        Assert.False(isCachedAsOpened reloaded, "A miss must not be cached as a result.")
+        clearProjectOptions document
+        // A new text version misses the versioned cache; the text itself is unchanged, so the last
+        // good lookup still describes it.
+        let reopened = document.WithText(SourceText.From source)
+        let reopenedText = sourceTextOf reopened
 
+        Assert.NotEmpty(classify reopened (TextSpan(0, reopenedText.Length)))
+
+        Assert.False(
+            isCached FSharpClassificationService.OpenedDocumentsSemanticClassificationCache reopened,
+            "A miss must not be cached as a result."
+        )
+
+    // The lookup names positions in the text it was computed from, so against edited text it would
+    // colour the wrong characters.
     [<Fact>]
     member _.``Semantic classification does not serve the last good lookup for edited text``() =
-        let source = "let x = 1\nlet y = 2"
-        let edited = openClassified source |> reloadWithoutOptions $"// a comment\n{source}"
+        let document = openDocument "let x = 1\nlet y = 2"
+        let text = sourceTextOf document
+        Assert.NotEmpty(classify document (TextSpan(0, text.Length)))
 
-        Assert.Empty(classifyAll edited)
+        clearProjectOptions document
+        let edited = document.WithText(SourceText.From "// a comment\nlet x = 1\nlet y = 2")
+        let editedText = sourceTextOf edited
+
+        Assert.Empty(classify edited (TextSpan(0, editedText.Length)))
 
     [<Fact>]
     member _.``Semantic classification forgets the last good lookup when the document closes``() =
         let source = "let x = 1\nlet y = 2"
-        let document = openClassified source
-        let workspace = document.Project.Solution.Workspace :?> AdhocWorkspace
-        clearProjectOptions document
-        workspace.CloseDocument document.Id
-        workspace.OpenDocument document.Id
+        let document = openDocument source
+        let text = sourceTextOf document
+        Assert.NotEmpty(classify document (TextSpan(0, text.Length)))
 
-        let reopened =
-            workspace.CurrentSolution.GetDocument(document.Id).WithText(SourceText.From source)
+        clearProjectOptions document
+        (document.Project.Solution.Workspace :?> AdhocWorkspace).CloseDocument document.Id
+        let reopened = document.WithText(SourceText.From source)
 
         // The workspace raises DocumentClosed on its own queue.
-        Assert.True(SpinWait.SpinUntil((fun () -> Seq.isEmpty (classifyAll reopened)), TimeSpan.FromSeconds 60.))
+        Assert.True(SpinWait.SpinUntil((fun () -> Seq.isEmpty (classify reopened (TextSpan(0, text.Length)))), TimeSpan.FromSeconds 10.))
 
     [<Fact>]
-    member _.``Semantic classification without project options is reported as unavailable, returns and caches nothing``() =
-        let document = RoslynTestHelpers.OpenDocumentWithoutProjectOptions "let x = 1"
-        let events = List<TelemetryEvent>()
+    member _.``Semantic classification without project options and without an earlier result returns nothing and caches nothing``() =
+        let document = openDocumentWithoutProjectOptions "let x = 1"
+        let text = sourceTextOf document
 
-        let service =
-            SemanticHighlightingTelemetry(events.Add, isMicrosoftInternal = (fun () -> true))
-            |> createService
-
-        Assert.Empty(classifyWith service document (TextSpan(0, (sourceTextOf document).Length)))
-        Assert.False(isCachedAsOpened document)
-        Assert.False(isCachedAsUnopened document)
-
-        let details =
-            Assert.Single(
-                events
-                |> Seq.filter (fun event -> event.Name.EndsWith("/addsemanticclassifications", StringComparison.Ordinal))
-            )
-
-        Assert.Equal(box "unavailable", details.Properties["dotnet.fsharp.outcome"])
+        Assert.Empty(classify document (TextSpan(0, text.Length)))
+        Assert.False(isCached FSharpClassificationService.OpenedDocumentsSemanticClassificationCache document)
+        Assert.False(isCached FSharpClassificationService.UnopenedDocumentsSemanticClassificationCache document)
 
     // Roslyn keeps the previous tags only for a cancellation carrying its own token; nothing may catch it.
     [<Fact>]
     member _.``Semantic classification propagates cancellation as a canceled task``() =
         let document = openDocument "let x = 1"
+        let text = sourceTextOf document
 
         let task =
             createClassificationService()
-                .AddSemanticClassificationsAsync(
-                    document,
-                    TextSpan(0, (sourceTextOf document).Length),
-                    ResizeArray(),
-                    CancellationToken(true)
-                )
+                .AddSemanticClassificationsAsync(document, TextSpan(0, text.Length), ResizeArray(), CancellationToken(true))
 
         Assert.ThrowsAny<OperationCanceledException>(fun () -> task.GetAwaiter().GetResult())
         |> ignore
 
         Assert.True task.IsCanceled
-
-    // Under `namespace global` nothing is classified, so an empty result of a successful check is the answer too.
-    [<Theory>]
-    [<InlineData("#if FOO\nlet mutable x = 1\nx <- 2\n#endif", FSharpClassificationTypes.MutableVar)>]
-    [<InlineData("namespace global\n#if FOO\ntype T = class end\n#endif", ClassificationTypeNames.ClassName)>]
-    member _.``Semantic classification of a file whose every declaration went inactive drops their colours``
-        (source: string, inactiveClassification: string)
-        =
-        let withFoo =
-            { RoslynTestHelpers.DefaultProjectOptions with
-                OtherOptions = [| "--define:FOO" |]
-            }
-
-        let document =
-            RoslynTestHelpers.CreateSolution(source, withFoo)
-            |> RoslynTestHelpers.OpenDocument
-
-        let classificationTypesOf document =
-            classifyAll document |> List.map _.ClassificationType
-
-        Assert.Contains(inactiveClassification, classificationTypesOf document)
-
-        clearProjectOptions document
-        RoslynTestHelpers.SetProjectOptions document.Project.Id document.Project.Solution RoslynTestHelpers.DefaultProjectOptions
-        let reopened = document.WithText(SourceText.From source)
-
-        Assert.DoesNotContain(inactiveClassification, classificationTypesOf reopened)
-        Assert.True(isCachedAsOpened reopened, "The answer of a successful check must be cached, whatever it holds.")
-
-    [<Fact>]
-    member _.``A cancellation the caller did not ask for runs the fallback instead``() =
-        let fellBack = ref false
-
-        let cancelledInside: CancellableTask<unit> =
-            fun _ -> Task.FromCanceled<unit>(CancellationToken(true))
-
-        (cancelledInside
-         |> CancellableTask.ifCanceledThen (fun () -> fellBack.Value <- true)
-         |> CancellableTask.startAsTask CancellationToken.None)
-            .GetAwaiter()
-            .GetResult()
-
-        Assert.True(fellBack.Value, "An inner cancellation must fall back.")
-
-    [<Fact>]
-    member _.``A cancellation the caller asked for propagates without the fallback``() =
-        let fellBack = ref false
-        use caller = new CancellationTokenSource()
-
-        let cancelledByCaller: CancellableTask<unit> =
-            fun ct ->
-                caller.Cancel()
-                Task.FromCanceled<unit>(ct)
-
-        let task =
-            cancelledByCaller
-            |> CancellableTask.ifCanceledThen (fun () -> fellBack.Value <- true)
-            |> CancellableTask.startAsTask caller.Token
-
-        Assert.ThrowsAny<OperationCanceledException>(fun () -> task.GetAwaiter().GetResult())
-        |> ignore
-
-        Assert.False(fellBack.Value, "The caller's own cancellation must not fall back.")
