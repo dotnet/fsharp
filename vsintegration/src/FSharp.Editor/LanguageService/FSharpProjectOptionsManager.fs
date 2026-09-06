@@ -8,7 +8,6 @@ open System.Collections.Concurrent
 open System.Collections.Immutable
 open System.IO
 open System.Linq
-open System.Runtime.CompilerServices
 open System.Threading
 open System.Windows
 open FSharp.Compiler
@@ -111,6 +110,33 @@ type private SingleFileCacheEntry =
         Subscription: ConnectionPointSubscription
     }
 
+/// The in-memory PE reference of a referenced project, kept while the project's dependent
+/// semantic version is unchanged. Roslyn recreates `Compilation` instances freely - on every
+/// solution fork, and under memory pressure because it holds the final compilation weakly - and
+/// a reference created per instance carries a fresh stamp that invalidates every FCS cache
+/// keyed on it.
+[<Sealed>]
+type private PEReferenceCacheEntry(version: VersionStamp, compilation: Compilation) =
+    // Pinned until the first emit result, so the reader can always be materialised.
+    let mutable pinned = compilation
+    let latest = WeakReference<Compilation>(compilation)
+
+    member _.Version = version
+
+    member _.TryGetCompilation() =
+        match latest.TryGetTarget() with
+        | true, compilation -> ValueSome compilation
+        | _ -> ValueNone
+
+    member _.Refresh(compilation: Compilation) =
+        latest.SetTarget compilation
+
+        match pinned with
+        | null -> ()
+        | _ -> pinned <- compilation
+
+    member _.Emitted() = pinned <- Unchecked.defaultof<_>
+
 [<RequireQualifiedAccess>]
 type private FSharpProjectOptionsMessage =
     | TryGetOptionsByDocument of
@@ -165,7 +191,9 @@ type private FSharpProjectOptionsReactor(checker: FSharpChecker, fileChangeWatch
     let singleFileCache = ConcurrentDictionary<DocumentId, SingleFileCacheEntry>()
 
     // This is used to not constantly emit the same compilation.
-    let weakPEReferences = ConditionalWeakTable<Compilation, FSharpReferencedProject>()
+    let peReferences =
+        ConcurrentDictionary<ProjectId, PEReferenceCacheEntry * FSharpReferencedProject>()
+
     let lastSuccessfulCompilations = ConcurrentDictionary<ProjectId, Compilation>()
 
     let scriptUpdatedEvent = Event<FSharpProjectOptions>()
@@ -234,71 +262,72 @@ type private FSharpProjectOptionsReactor(checker: FSharpChecker, fileChangeWatch
         elif watched then
             clearReferenceWatchesNoLock projectId
 
-    let createPEReference (epoch: int) (referencedProject: Project) (comp: Compilation) =
+    let createNewPEReference (epoch: int) (referencedProject: Project) (entry: PEReferenceCacheEntry) =
         let projectId = referencedProject.Id
+        let mutable stamp = DateTime.UtcNow
 
-        match weakPEReferences.TryGetValue comp with
-        | true, fsRefProj -> fsRefProj
-        | _ ->
-            let mutable strongComp = comp
-            let weakComp = WeakReference<Compilation>(comp)
-            let mutable stamp = DateTime.UtcNow
+        // Getting a C# reference assembly can fail if there are compilation errors that cannot be resolved.
+        // To mitigate this, we store the last successful compilation of a C# project and re-use it until we get a new successful compilation.
+        let getStream =
+            fun ct ->
+                let tryStream (comp: Compilation) =
+                    let ms = new MemoryStream() // do not dispose the stream as it will be owned on the reference.
 
-            // Getting a C# reference assembly can fail if there are compilation errors that cannot be resolved.
-            // To mitigate this, we store the last successful compilation of a C# project and re-use it until we get a new successful compilation.
-            let getStream =
-                fun ct ->
-                    let tryStream (comp: Compilation) =
-                        let ms = new MemoryStream() // do not dispose the stream as it will be owned on the reference.
+                    let emitOptions =
+                        Emit.EmitOptions(metadataOnly = true, includePrivateMembers = false, tolerateErrors = true)
 
-                        let emitOptions =
-                            Emit.EmitOptions(metadataOnly = true, includePrivateMembers = false, tolerateErrors = true)
+                    try
+                        let result = comp.Emit(ms, options = emitOptions, cancellationToken = ct)
 
-                        try
-                            let result = comp.Emit(ms, options = emitOptions, cancellationToken = ct)
+                        if result.Success then
+                            entry.Emitted() // Stop strongly holding the compilation since we have a result.
 
-                            if result.Success then
-                                strongComp <- Unchecked.defaultof<_> // Stop strongly holding the compilation since we have a result.
+                            // Not under the gate: FCS threads must not queue behind a solution close.
+                            if publication.Current = epoch then
+                                lastSuccessfulCompilations.[projectId] <- comp
 
-                                // Not under the gate: FCS threads must not queue behind a solution close.
-                                if publication.Current = epoch then
-                                    lastSuccessfulCompilations.[projectId] <- comp
-
-                                ms.Position <- 0L
-                                ms :> Stream |> Some
-                            else
-                                strongComp <- Unchecked.defaultof<_> // Stop strongly holding the compilation since we have a result.
-                                ms.Dispose() // it failed, dispose of stream
-                                None
-                        with
-                        | :? OperationCanceledException ->
-                            // Since we cancelled, do not null out the strong compilation ref and update the stamp.
-                            stamp <- DateTime.UtcNow
-                            ms.Dispose()
-                            None
-                        | _ ->
-                            strongComp <- Unchecked.defaultof<_> // Stop strongly holding the compilation since we have a result.
+                            ms.Position <- 0L
+                            ms :> Stream |> Some
+                        else
+                            entry.Emitted() // Stop strongly holding the compilation since we have a result.
                             ms.Dispose() // it failed, dispose of stream
                             None
-
-                    let resultOpt =
-                        match weakComp.TryGetTarget() with
-                        | true, comp -> tryStream comp
-                        | _ -> None
-
-                    match resultOpt with
-                    | Some _ -> resultOpt
+                    with
+                    | :? OperationCanceledException ->
+                        // Since we cancelled, keep the compilation pinned and update the stamp.
+                        stamp <- DateTime.UtcNow
+                        ms.Dispose()
+                        None
                     | _ ->
-                        match lastSuccessfulCompilations.TryGetValue(projectId) with
-                        | true, comp -> tryStream comp
-                        | _ -> None
+                        entry.Emitted() // Stop strongly holding the compilation since we have a result.
+                        ms.Dispose() // it failed, dispose of stream
+                        None
 
-            let getStamp = fun () -> stamp
+                let resultOpt =
+                    match entry.TryGetCompilation() with
+                    | ValueSome comp -> tryStream comp
+                    | ValueNone -> None
 
-            let fsRefProj =
-                FSharpReferencedProject.PEReference(getStamp, DelayedILModuleReader(referencedProject.OutputFilePath, getStream))
+                match resultOpt with
+                | Some _ -> resultOpt
+                | _ ->
+                    match lastSuccessfulCompilations.TryGetValue(projectId) with
+                    | true, comp -> tryStream comp
+                    | _ -> None
 
-            weakPEReferences.Add(comp, fsRefProj)
+        let getStamp = fun () -> stamp
+
+        FSharpReferencedProject.PEReference(getStamp, DelayedILModuleReader(referencedProject.OutputFilePath, getStream))
+
+    let createPEReference (epoch: int) (referencedProject: Project) (version: VersionStamp) (comp: Compilation) =
+        match peReferences.TryGetValue referencedProject.Id with
+        | true, (entry, fsRefProj) when entry.Version = version ->
+            entry.Refresh comp
+            fsRefProj
+        | _ ->
+            let entry = PEReferenceCacheEntry(version, comp)
+            let fsRefProj = createNewPEReference epoch referencedProject entry
+            peReferences.[referencedProject.Id] <- (entry, fsRefProj)
             fsRefProj
 
     let rec tryComputeOptionsBySingleScriptOrFileUnder (epoch: int) (document: Document) userOpName =
@@ -480,8 +509,8 @@ type private FSharpProjectOptionsReactor(checker: FSharpChecker, fileChangeWatch
                                 )
                         elif referencedProject.SupportsCompilation then
                             let! comp = referencedProject.GetCompilationAsync(ct)
-                            let peRef = createPEReference epoch referencedProject comp
-                            referencedProjects.Add(peRef)
+                            and! version = referencedProject.GetDependentSemanticVersionAsync(ct)
+                            referencedProjects.Add(createPEReference epoch referencedProject version comp)
 
                 if canBail then
                     return ValueNone
@@ -558,6 +587,11 @@ type private FSharpProjectOptionsReactor(checker: FSharpChecker, fileChangeWatch
                             |> Array.iter (fun pair ->
                                 if not (currentSolution.ContainsProject(pair.Key)) then
                                     lastSuccessfulCompilations.TryRemove(pair.Key) |> ignore)
+
+                            peReferences.ToArray()
+                            |> Array.iter (fun pair ->
+                                if not (currentSolution.ContainsProject(pair.Key)) then
+                                    peReferences.TryRemove(pair.Key) |> ignore)
 
                             checker.InvalidateConfiguration(projectOptions, userOpName = "tryComputeOptions")
 
@@ -672,6 +706,7 @@ type private FSharpProjectOptionsReactor(checker: FSharpChecker, fileChangeWatch
                     match cache.TryRemove(projectId) with
                     | true, struct (_, _, projectOptions) ->
                         lastSuccessfulCompilations.TryRemove(projectId) |> ignore
+                        peReferences.TryRemove(projectId) |> ignore
                         checker.ClearCache([ projectOptions ])
                     | _ -> ()
 
@@ -681,6 +716,7 @@ type private FSharpProjectOptionsReactor(checker: FSharpChecker, fileChangeWatch
                     match singleFileCache.TryRemove(documentId) with
                     | true, entry ->
                         lastSuccessfulCompilations.TryRemove(documentId.ProjectId) |> ignore
+                        peReferences.TryRemove(documentId.ProjectId) |> ignore
                         checker.ClearCache([ entry.ProjectOptions ])
                         disposeSingleFileCacheEntry entry
                     | _ -> ()
@@ -719,6 +755,7 @@ type private FSharpProjectOptionsReactor(checker: FSharpChecker, fileChangeWatch
                 legacyProjectSites.Clear()
                 cache.Clear()
                 lastSuccessfulCompilations.Clear()
+                peReferences.Clear()
                 clearAllReferenceWatchesNoLock ()
 
                 // Only whoever takes an entry out disposes it: a second unadvise ends the agent.
