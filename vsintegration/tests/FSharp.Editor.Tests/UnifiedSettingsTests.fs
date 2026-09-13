@@ -624,6 +624,8 @@ module UnifiedSettingsTests =
                 host.Set(name, "NewlineOnCompleteWord")
             elif property.PropertyType = typeof<QuickInfoUnderlineStyle> then
                 host.Set(name, "Dash")
+            elif property.PropertyType = typeof<ParameterAnnotationSetting> then
+                host.Set(name, "Never")
             else
                 host.Set(name + "InCharacters", 91)
                 host.Set(name, true)
@@ -919,7 +921,7 @@ module UnifiedSettingsTests =
             let source = fixture.Legacy |> Seq.map (fun (KeyValue(k, v)) -> k, v) |> Seq.toArray
             do! fixture.Run()
             Assert.Empty fixture.Errors
-            Assert.Equal(40, fixture.Native.Values.Count)
+            Assert.Equal(41, fixture.Native.Values.Count)
             Assert.Equal(UnifiedSettingsMigration.CompletionKey, Assert.Single fixture.Checkpoints)
             Assert.Equal(1, fixture.Native.CommitCount)
 
@@ -1262,7 +1264,7 @@ module UnifiedSettingsTests =
                 let! rejected = provider.GetValueAsync<obj>(name, CancellationToken.None)
                 Assert.IsType<ExternalSettingOperationResult<obj>.Failure>(rejected) |> ignore
 
-            Assert.Equal(35, errors.Count)
+            Assert.Equal(36, errors.Count)
             use cancellation = new CancellationTokenSource()
             cancellation.Cancel()
 
