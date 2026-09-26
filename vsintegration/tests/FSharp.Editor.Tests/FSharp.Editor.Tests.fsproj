@@ -106,6 +106,7 @@
     <Compile Include="InlineRenameServiceTests.fs" />
     <Compile Include="ProjectOptionsReactorTests.fs" />
     <Compile Include="TokenizerCacheConcurrencyTests.fs" />
+    <Compile Include="Snippets\SnippetFunctionTests.fs" />
     <Compile Include="Snippets\SnippetIndentationTests.fs" />
     <Compile Include="Snippets\SnippetCatalogTests.fs" />
   </ItemGroup>
