@@ -143,6 +143,7 @@ type private FSharpProjectOptionsMessage =
         CancellationToken
     | ClearOptions of ProjectId
     | ClearSingleFileOptionsCache of DocumentId
+    | ClearAllSingleFileOptions
 
 /// One lock for what the reactor publishes. Closing the solution moves the epoch, and a request publishes only
 /// under the epoch it took when it started. Nothing that blocks (I/O, COM, FCS) may run inside the lock.
@@ -191,6 +192,12 @@ type private FSharpProjectOptionsReactor(checker: FSharpChecker, fileChangeWatch
 
     let disposeSingleFileCacheEntry ({ Subscription = subscription }: SingleFileCacheEntry) =
         subscription |> ValueOption.iter _.Dispose()
+
+    let clearSingleFileCache () =
+        for entry in singleFileCache do
+            match singleFileCache.TryRemove(entry.Key) with
+            | true, cacheEntry -> disposeSingleFileCacheEntry cacheEntry
+            | _ -> ()
 
     let referenceChangeTracker = new FSharpReferenceChangeTracker(fileChangeWatcher)
     let referenceStamps = referenceChangeTracker :> IReferenceStamps
@@ -743,6 +750,7 @@ type private FSharpProjectOptionsReactor(checker: FSharpChecker, fileChangeWatch
                         checker.ClearCache([ entry.ProjectOptions ])
                         disposeSingleFileCacheEntry entry
                     | _ -> ()
+                | FSharpProjectOptionsMessage.ClearAllSingleFileOptions -> clearSingleFileCache ()
         }
 
     let agent =
@@ -772,24 +780,15 @@ type private FSharpProjectOptionsReactor(checker: FSharpChecker, fileChangeWatch
         | _ -> None
 
     member _.ClearAllCaches() =
-        let singleFileEntries =
-            publication.Bump(fun () ->
-                commandLineOptions.Clear()
-                legacyProjectSites.Clear()
-                cache.Clear()
-                lastSuccessfulCompilations.Clear()
-                clearAllReferenceWatchesNoLock ()
+        publication.Bump(fun () ->
+            commandLineOptions.Clear()
+            legacyProjectSites.Clear()
+            cache.Clear()
+            lastSuccessfulCompilations.Clear()
+            clearAllReferenceWatchesNoLock ())
 
-                // Only whoever takes an entry out disposes it: a second unadvise ends the agent.
-                [|
-                    for documentId in singleFileCache.Keys do
-                        match singleFileCache.TryRemove documentId with
-                        | true, entry -> entry
-                        | _ -> ()
-                |])
-
-        for entry in singleFileEntries do
-            disposeSingleFileCacheEntry entry
+        // Through the agent, so no in-flight request re-adds an entry behind the drain.
+        agent.Post(FSharpProjectOptionsMessage.ClearAllSingleFileOptions)
 
     member _.ScriptUpdated = scriptUpdatedEvent.Publish
 
@@ -802,6 +801,7 @@ type private FSharpProjectOptionsReactor(checker: FSharpChecker, fileChangeWatch
             cancellationTokenSource.Cancel()
             cancellationTokenSource.Dispose()
             agent.Dispose()
+            clearSingleFileCache ()
 
 /// Manages mappings of Roslyn workspace Projects/Documents to FCS.
 type internal FSharpProjectOptionsManager(checker: FSharpChecker, workspace: Workspace, fileChangeWatcher: IFSharpFileChangeWatcher) =
