@@ -40,12 +40,17 @@ type private NavigableItemsEntry =
         Items: NavigableItem array
     }
 
-/// Parse-tree navigable items per document, cached on the document's text version.
+/// Parse-tree navigable items per document, cached on the document's text version, and kept in persistent storage
+/// on the text's checksum so that the next session reads them back instead of parsing.
 /// Shared by NavigateTo and by the Copilot chat mention provider.
 [<Export; Shared>]
 type internal FSharpNavigableItemsCache
     [<ImportingConstructor>]
-    (patternMatcherFactory: IPatternMatcherFactory, [<Import(AllowDefault = true)>] workspace: VisualStudioWorkspace) =
+    (
+        patternMatcherFactory: IPatternMatcherFactory,
+        storageService: IFSharpChecksummedPersistentStorageService,
+        [<Import(AllowDefault = true)>] workspace: VisualStudioWorkspace
+    ) =
 
     let cache = ConcurrentDictionary<ParseKey, VersionStamp * NavigableItem array>()
 
@@ -111,11 +116,37 @@ type internal FSharpNavigableItemsCache
                 remember document currentVersion false items
                 return items
             | ValueNone ->
-                let! parseResults = document.GetFSharpParseResultsAsync(nameof (FSharpNavigableItemsCache))
-                let items = NavigateTo.GetNavigableItems parseResults.ParseTree
-                cache[storedUnder anyDefinesKey definedAsKey parseResults.ParseTree] <- currentVersion, items
-                remember document currentVersion false items
-                return items
+                let! text = document.GetTextAsync(ct)
+
+                // Storage keeps one entry per document, under one of these, as `storedUnder` keys the one in memory.
+                let textChecksum =
+                    NavigableItemsIndex.textChecksum parsingOptions.LangVersionText text
+
+                let definesChecksum =
+                    CompilerEnvironment.GetConditionalDefinesForEditing parsingOptions
+                    |> NavigableItemsIndex.textAndDefinesChecksum textChecksum
+
+                let keep key items =
+                    cache[key] <- currentVersion, items
+                    remember document currentVersion false items
+
+                match! NavigableItemsIndex.tryLoad storageService document textChecksum with
+                | ValueSome items ->
+                    keep anyDefinesKey items
+                    return items
+                | ValueNone ->
+                    match! NavigableItemsIndex.tryLoad storageService document definesChecksum with
+                    | ValueSome items ->
+                        keep definedAsKey items
+                        return items
+                    | ValueNone ->
+                        let! parseResults = document.GetFSharpParseResultsAsync(nameof (FSharpNavigableItemsCache))
+                        let parseTree = parseResults.ParseTree
+                        let items = NavigateTo.GetNavigableItems parseTree
+                        keep (storedUnder anyDefinesKey definedAsKey parseTree) items
+                        let checksum = storedUnder textChecksum definesChecksum parseTree
+                        do! NavigableItemsIndex.save storageService document checksum items
+                        return items
         }
 
     /// The items of a parse that does not wait for the project's compilation options, for the search that runs while
@@ -129,10 +160,28 @@ type internal FSharpNavigableItemsCache
             match ofDocument.TryGetValue document.Id with
             | true, entry when entry.Version = currentVersion -> return entry.Items
             | _ ->
-                let! parseResults = document.GetFSharpQuickParseResultsAsync(nameof (FSharpNavigableItemsCache))
-                let items = NavigateTo.GetNavigableItems parseResults.ParseTree
-                remember document currentVersion true items
-                return items
+                let! text = document.GetTextAsync(ct)
+                let defines, langVersion = document.GetFsharpParsingOptions()
+                let textChecksum = NavigableItemsIndex.textChecksum langVersion text
+
+                let! stored =
+                    cancellableTask {
+                        match! NavigableItemsIndex.tryLoad storageService document textChecksum with
+                        | ValueSome items -> return ValueSome items
+                        | ValueNone ->
+                            let checksum = NavigableItemsIndex.textAndDefinesChecksum textChecksum defines
+                            return! NavigableItemsIndex.tryLoad storageService document checksum
+                    }
+
+                match stored with
+                | ValueSome items ->
+                    remember document currentVersion true items
+                    return items
+                | ValueNone ->
+                    let! parseResults = document.GetFSharpQuickParseResultsAsync(nameof (FSharpNavigableItemsCache))
+                    let items = NavigateTo.GetNavigableItems parseResults.ParseTree
+                    remember document currentVersion true items
+                    return items
         }
 
     /// Uses the version the document already knows: asking for it could read a closed file from disk.
