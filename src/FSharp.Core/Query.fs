@@ -1155,23 +1155,19 @@ module Query =
 
     /// Given an expression involving mutable tuples logically corresponding to a "yield" or "select" with the given
     /// immutable-to-mutable conversion information, convert it back to an expression involving immutable tuples or records.
-    ///
-    /// 'ofResult' says that the expression converts the result of a query, which it does once for each element.
-    /// A group is then built as it always was. Elsewhere the expression stands for a variable that a query can
-    /// mention in several places and operators: each of them rebuilds the group, and all have to give the same object.
-    let rec ConvMutableToImmutableWith ofResult conv mutExpr =
+    let rec ConvMutableToImmutable conv mutExpr =
         match mutExpr with
         // The conversion reads the expression once for each part it builds. The lets in front of a construction, which
         // a record with fields written out of order has, stay in front of it, so that each is evaluated once.
-        | Let (v, e, rest) when (match conv with NoConv -> false | _ -> true) -> Expr.Let (v, e, ConvMutableToImmutableWith ofResult conv rest)
+        | Let (v, e, rest) when (match conv with NoConv -> false | _ -> true) -> Expr.Let (v, e, ConvMutableToImmutable conv rest)
         | _ ->
 
         match conv with
         | TupleConv (isStruct, convs) ->
-            let elements = convs |> List.mapi (fun i conv -> ConvMutableToImmutableWith ofResult conv (AnonymousObjectGet (mutExpr, i)))
+            let elements = convs |> List.mapi (fun i conv -> ConvMutableToImmutable conv (AnonymousObjectGet (mutExpr, i)))
             if isStruct then Expr.NewStructTuple elements else Expr.NewTuple elements
         | RecordConv (typ, convs) ->
-            Expr.NewRecord (typ, convs |> List.mapi (fun i conv -> ConvMutableToImmutableWith ofResult conv (AnonymousObjectGet (mutExpr, i))))
+            Expr.NewRecord (typ, convs |> List.mapi (fun i conv -> ConvMutableToImmutable conv (AnonymousObjectGet (mutExpr, i))))
 
         | SeqConv conv ->
 
@@ -1182,7 +1178,7 @@ module Query =
             let mutElemTy = mutExpr.Type.GetGenericArguments().[0]
             // Generate "source.Select(fun v -> ...)" (remembering that Select is an extension member, i.e. static)
             let mutVar = new Var("v", mutElemTy)
-            let mutToImmutConvExpr = ConvMutableToImmutableWith ofResult conv (Expr.Var mutVar)
+            let mutToImmutConvExpr = ConvMutableToImmutable conv (Expr.Var mutVar)
             // Use Queryable.Select when source is IQueryable, Enumerable.Select otherwise
             // This preserves the IQueryable type, enabling query composition and EF Core async ops
             let immutExpr = MakeSelect (CanEliminate.Yes, isIQ, mutExpr, mutVar, mutToImmutConvExpr)
@@ -1192,44 +1188,22 @@ module Query =
 
             assert (mutExpr.Type.GetGenericTypeDefinition() = typedefof<IGrouping<_, _>>)
             let mutElemTy = mutExpr.Type.GetGenericArguments().[1]
+            let immutIGroupingTy = typedefof<IGrouping<_, _>>.MakeGenericType [| immutKeyTy; immutElemTy |]
+            let immutGroupingTy = typedefof<Grouping<_, _>>.MakeGenericType [| immutKeyTy; immutElemTy |]
             // Generate "source.Select(fun v -> ...)" (remembering that Select is an extension member, i.e. static)
             let var = new Var("v", mutElemTy)
-            // The elements of a group are gone through whenever the group is, and a group among them has to be
-            // the same object each time
-            let convExpr = ConvMutableToImmutableWith false conv (Expr.Var var)
+            let convExpr = ConvMutableToImmutable conv (Expr.Var var)
 
             // Construct an IGrouping
             let args =
               [ Expr.PropertyGet (mutExpr, mutExpr.Type.GetProperty "Key")
                 MakeSelect(CanEliminate.Yes, false, mutExpr, var, convExpr) ]
 
-            if ofResult then
-                let immutIGroupingTy = typedefof<IGrouping<_, _>>.MakeGenericType [| immutKeyTy; immutElemTy |]
-                let immutGroupingTy = typedefof<Grouping<_, _>>.MakeGenericType [| immutKeyTy; immutElemTy |]
-                Expr.Coerce (Expr.NewObject (immutGroupingTy.GetConstructors().[0], args), immutIGroupingTy)
-            else
-                // The rebuilt groupings are kept by the grouping they come from
-                let rebuiltGroupingsTy = typedefof<RebuiltGroupings<_, _>>.MakeGenericType [| immutKeyTy; immutElemTy |]
-                let rebuild = rebuiltGroupingsTy.GetMethod("Of", BindingFlags.Static ||| BindingFlags.Public ||| BindingFlags.NonPublic)
-                Expr.Call (rebuild, Expr.Coerce (mutExpr, typeof<obj>) :: args)
+            Expr.Coerce (Expr.NewObject (immutGroupingTy.GetConstructors().[0], args), immutIGroupingTy)
 
         | NoConv ->
             mutExpr
 
-    let ConvMutableToImmutable conv mutExpr = ConvMutableToImmutableWith false conv mutExpr
-
-    /// Whether the expression rebuilds a group where a query mentions it
-    let rec MentionsRebuiltGroup (expr: Expr) =
-        match expr with
-        | Call (None, rebuild, [ _; _; _ ]) when
-            (match rebuild.DeclaringType with
-             | null -> false
-             | owner -> owner.IsGenericType && owner.GetGenericTypeDefinition() = typedefof<RebuiltGroupings<_, _>>)
-            ->
-            true
-        | ExprShape.ShapeVar _ -> false
-        | ExprShape.ShapeLambda (_, body) -> MentionsRebuiltGroup body
-        | ExprShape.ShapeCombination (_, args) -> List.exists MentionsRebuiltGroup args
     /// Given the expressions for a function (fun immutConsumingVar -> immutConsumingExpr) operating over immutable tuple and record
     /// types, build the expressions for an equivalent function (fun mutConsumingVar -> mutConsumingExpr) which will operate over mutable data, where the given conversion
     /// data says how immutable types have been replaced by mutable types in the type of the input variable.
@@ -1240,21 +1214,18 @@ module Query =
     /// function will accept mutable tuples. In this case, the function is implemented by replacing
     /// uses of the immutConsumingVar in the body of immutConsumingExpr with a tuple expression built
     /// from the elements of mutConsumingVar, and then simplifying the overall result.
-    let ConvertImmutableConsumerToMutableConsumerWith ofResult conv (immutConsumingVar: Var, immutConsumingExpr: Expr) : Var * Expr =
+    let ConvertImmutableConsumerToMutableConsumer conv (immutConsumingVar: Var, immutConsumingExpr: Expr) : Var * Expr =
         match conv with
         | NoConv -> (immutConsumingVar, immutConsumingExpr)
         | _ ->
         let mutConsumingVarType = ConvImmutableTypeToMutableType conv immutConsumingVar.Type
         let mutConsumingVar = Var (immutConsumingVar.Name, mutConsumingVarType)
 
-        let immutConsumingVarReplacementExpr = ConvMutableToImmutableWith ofResult conv (Expr.Var mutConsumingVar)
+        let immutConsumingVarReplacementExpr = ConvMutableToImmutable conv (Expr.Var mutConsumingVar)
         let mutConsumingExprBeforeSimplification = immutConsumingExpr.Substitute (fun v -> if v = immutConsumingVar then Some immutConsumingVarReplacementExpr else None)
 
         let mutConsumingExpr = SimplifyConsumingExpr mutConsumingExprBeforeSimplification
         mutConsumingVar, mutConsumingExpr
-
-    let ConvertImmutableConsumerToMutableConsumer conv consumer =
-        ConvertImmutableConsumerToMutableConsumerWith false conv consumer
 
     /// Whether 'expr' is 'original' itself, or the elements of the tuple 'original' put back together in order.
     let rec IsSameValue (original: Expr) (expr: Expr) =
@@ -1765,7 +1736,7 @@ module Query =
                 IsIQueryableTy immutSourceTy
             match mutSource with
             | TransInnerResult.Select(selectCanElim, isQTy, selectSource, selectVar, selectBody) when isQTy = mustReturnIQueryable ->
-                MakeSelect(selectCanElim, isQTy, CommitTransInnerResult selectSource, selectVar, ConvMutableToImmutableWith (not (MentionsRebuiltGroup selectBody)) sourceConv selectBody)
+                MakeSelect(selectCanElim, isQTy, CommitTransInnerResult selectSource, selectVar, ConvMutableToImmutable sourceConv selectBody)
             | _ ->
             let mutSource = CommitTransInnerResult mutSource
             // What reads the elements of a join or a second 'for' used to be the lambda of the query's next
@@ -1777,9 +1748,7 @@ module Query =
                 | _ -> "tupledArg"
 
             let immutVar = Var(name, immutSourceElemTy)
-            // A group that the query itself mentioned comes out as the object it was there
-            let ofResult = not (MentionsRebuiltGroup mutSource)
-            let mutVar, mutToImmutSelector = ConvertImmutableConsumerToMutableConsumerWith ofResult sourceConv (immutVar, Expr.Var immutVar)
+            let mutVar, mutToImmutSelector = ConvertImmutableConsumerToMutableConsumer sourceConv (immutVar, Expr.Var immutVar)
             // Use Queryable.Select when source should be IQueryable to preserve query composition
             MakeSelect(CanEliminate.Yes, mustReturnIQueryable, mutSource, mutVar, mutToImmutSelector)
 
