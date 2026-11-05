@@ -2,6 +2,8 @@
 
 module FSharp.Editor.Tests.CodeFixes.AddOpenOnTopSharedTests
 
+open System
+
 open Microsoft.VisualStudio.FSharp.Editor
 open Xunit
 
@@ -9,9 +11,22 @@ open CodeFixTestFramework
 
 let private codeFix = AddOpenCodeFixProvider(AssemblyContentProvider())
 
-let scenarios (cases: (string * string * string) list) : obj[] seq =
+let scenarios (cases: ('name * 'code * 'expected) list) : obj[] seq =
     cases
-    |> Seq.map (fun (name, code, fixedCode) -> [| box name; box code; box fixedCode |])
+    |> Seq.map (fun (name, code, expected) -> [| box name; box code; box expected |])
+
+let internal allFixes code mode (provider: AddOpenCodeFixProvider) =
+    provider |> multiFix code mode |> Seq.toList
+
+let internal openFixes code mode provider =
+    allFixes code mode provider
+    |> List.filter (fun fix -> fix.Message.StartsWith("open ", StringComparison.Ordinal))
+
+let internal tryFix code mode provider =
+    match openFixes code mode provider with
+    | [] -> None
+    | [ fix ] -> Some fix
+    | fixes -> failwith $"""Expected at most one open, got {String.Join("; ", fixes |> List.map _.Message)}"""
 
 let expectOpenSystem mode code fixedCode =
     let expected =
@@ -72,11 +87,12 @@ let ``Fixes FS0039 for missing opens - comment between the header of a nested mo
 
 [<Fact>]
 let ``Qualifies the name in an attribute on the header of a module, where no open can precede it`` () =
-    Assert.Equal(
-        Some
+    Assert.Equal<TestCodeFix list>(
+        [
             {
                 Message = "System.Obsolete"
                 FixedCode = "[<System.Obsolete>] module Top\nlet x = 1\n"
-            },
-        codeFix |> tryFix "[<Obsolete>] module Top\nlet x = 1\n" (modeOf false)
+            }
+        ],
+        codeFix |> allFixes "[<Obsolete>] module Top\nlet x = 1\n" (modeOf false)
     )

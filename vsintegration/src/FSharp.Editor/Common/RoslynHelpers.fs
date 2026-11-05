@@ -239,7 +239,12 @@ module internal OpenDeclarationHelper =
             | SyntaxNode.SynModule decl -> Position.posEq decl.Range.Start position
             | _ -> false)
 
-    let getOpenDeclarationChange (parseTree: ParsedInput) (sourceText: SourceText) (ctx: InsertionContext) (ns: string) : TextChange =
+    let getOpenDeclarationChange
+        (parseTree: ParsedInput)
+        (sourceText: SourceText)
+        (ctx: InsertionContext)
+        (declaration: string)
+        : TextChange =
         let getLineStr line =
             if line >= 0 && line < sourceText.Lines.Count then
                 sourceText.Lines[line].ToString().Trim()
@@ -277,7 +282,7 @@ module internal OpenDeclarationHelper =
         let textBeforeDeclaration =
             sourceText.ToString(TextSpan(line.Start, column)).TrimEnd()
 
-        let openLine = $"{margin}open {ns}{lineBreak}"
+        let openLine = $"{margin}{declaration}{lineBreak}"
 
         // Other text before the column is a comment or a directive, which the open goes above.
         if
@@ -298,7 +303,7 @@ module internal OpenDeclarationHelper =
     /// <param name="ctx">Insertion context. Typically returned from tryGetInsertionContext</param>
     /// <param name="ns">Namespace to open.</param>
     let insertOpenDeclaration (parseTree: ParsedInput) (sourceText: SourceText) (ctx: InsertionContext) (ns: string) : SourceText * int =
-        let change = getOpenDeclarationChange parseTree sourceText ctx ns
+        let change = getOpenDeclarationChange parseTree sourceText ctx ("open " + ns)
         sourceText.WithChanges change, change.Span.Start
 
 // http://www.fssnip.net/7S3/title/Intersperse-a-list

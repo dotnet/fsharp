@@ -17,27 +17,51 @@ open FSharp.Compiler.Text
 
 open CancellableTasks
 
+type internal NameCandidate =
+    {
+        Entity: InsertionContextEntity
+        Context: InsertionContext
+        Symbol: AssemblySymbol
+        NamespaceIdentCount: int
+    }
+
 [<ExportCodeFixProvider(FSharpConstants.FSharpLanguageName, Name = CodeFix.AddOpen); Shared>]
 type internal AddOpenCodeFixProvider [<ImportingConstructor>] (assemblyContentProvider: AssemblyContentProvider) =
     inherit CodeFixProvider()
 
+    let maxOpenSuggestions = 5
+    let maxQualifySuggestions = 3
+
+    let systemFirst (name: ReadOnlySpan<char>) (sortText: string) =
+        let isInSystem =
+            name.Equals("System".AsSpan(), StringComparison.Ordinal)
+            || name.StartsWith("System.".AsSpan(), StringComparison.Ordinal)
+
+        (if isInSystem then 0 else 1), sortText
+
+    let openOrder (declaration: string) =
+        systemFirst (declaration.AsSpan(declaration.LastIndexOf ' ' + 1)) declaration
+
+    let qualificationOrder (fullName: string) =
+        systemFirst (fullName.AsSpan()) fullName
+
     let fixUnderscoresInMenuText (text: string) = text.Replace("_", "__")
 
-    let qualifySymbolFix (context: CodeFixContext) (fullName, qualifier) =
+    let qualifySymbolFix (firstIdentSpan: TextSpan) (fullName, qualifier) =
         {
             Name = CodeFix.AddOpen
             Message = fixUnderscoresInMenuText fullName
-            Changes = [ TextChange(context.Span, qualifier) ]
+            Changes = [ TextChange(firstIdentSpan, qualifier) ]
         }
 
     // An open below the use would not bring the name into scope, as for an attribute on the header of a module.
-    let tryOpenNamespaceFix (context: CodeFixContext) parseTree ctx name ns multipleNames sourceText =
-        let displayText = $"open {ns}" + (if multipleNames then " (" + name + ")" else "")
+    let tryOpenNamespaceFix (useStart: int) parseTree ctx name declaration multipleNames sourceText =
+        let displayText = declaration + (if multipleNames then " (" + name + ")" else "")
 
         let change =
-            OpenDeclarationHelper.getOpenDeclarationChange parseTree sourceText ctx ns
+            OpenDeclarationHelper.getOpenDeclarationChange parseTree sourceText ctx declaration
 
-        if change.Span.Start > context.Span.Start then
+        if change.Span.Start > useStart then
             None
         else
             Some
@@ -47,45 +71,81 @@ type internal AddOpenCodeFixProvider [<ImportingConstructor>] (assemblyContentPr
                     Changes = [ change ]
                 }
 
+    let declaringEntity (symbol: FSharpSymbol) =
+        match symbol with
+        | :? FSharpEntity as entity -> entity.DeclaringEntity
+        | :? FSharpMemberOrFunctionOrValue as mfv -> mfv.DeclaringEntity
+        | _ -> None
+
+    let rec tryFindModuleOrTypeNamedByLeading (leadingIdentCount: int) (nameIdentCount: int) (symbol: FSharpSymbol) =
+        match declaringEntity symbol with
+        | Some parent when not parent.IsNamespace ->
+            if nameIdentCount - 1 = leadingIdentCount then
+                ValueSome parent
+            else
+                tryFindModuleOrTypeNamedByLeading leadingIdentCount (nameIdentCount - 1) parent
+        | _ -> ValueNone
+
+    let tryGetOpenDeclaration (candidate: NameCandidate) ns =
+        match
+            tryFindModuleOrTypeNamedByLeading candidate.NamespaceIdentCount candidate.Symbol.CleanedIdents.Length candidate.Symbol.Symbol
+        with
+        | ValueSome opened when opened.IsFSharpModule -> ValueSome $"open {ns}"
+        | ValueSome opened when opened.GenericParameters.Count > 0 -> ValueNone
+        | ValueSome _ -> ValueSome $"open type {ns}"
+        | ValueNone -> ValueSome $"open {ns}"
+
+    let isQualifiable (entity: InsertionContextEntity) = not (entity.LastIdent.StartsWith "op_")
+
     let getSuggestionsAsCodeFixes
-        (context: CodeFixContext)
         (parseTree: ParsedInput)
+        (firstIdentSpan: TextSpan)
         (sourceText: SourceText)
-        (candidates: (InsertionContextEntity * InsertionContext) list)
+        (candidates: NameCandidate list)
         =
         seq {
             candidates
-            |> Seq.choose (fun (entity, ctx) -> entity.Namespace |> Option.map (fun ns -> ns, entity.FullDisplayName, ctx))
-            |> Seq.groupBy (fun (ns, _, _) -> ns)
-            |> Seq.map (fun (ns, xs) ->
-                ns,
+            |> Seq.chooseV (fun candidate ->
+                match candidate.Entity.Namespace with
+                | Some ns ->
+                    tryGetOpenDeclaration candidate ns
+                    |> ValueOption.map (fun declaration -> declaration, candidate.Entity.FullDisplayName, candidate.Context)
+                | None -> ValueNone)
+            |> Seq.groupBy (fun (declaration, _, _) -> declaration)
+            |> Seq.map (fun (declaration, xs) ->
+                declaration,
                 xs
                 |> Seq.map (fun (_, name, ctx) -> name, ctx)
                 |> Seq.distinctBy (fun (name, _) -> name)
                 |> Seq.sortBy fst
                 |> Seq.toArray)
-            |> Seq.map (fun (ns, names) ->
+            |> Seq.sortBy (fst >> openOrder)
+            |> Seq.map (fun (declaration, names) ->
                 let multipleNames = names |> Array.length > 1
-                names |> Seq.map (fun (name, ctx) -> ns, name, ctx, multipleNames))
+                names |> Seq.map (fun (name, ctx) -> declaration, name, ctx, multipleNames))
             |> Seq.concat
-            |> Seq.choose (fun (ns, name, ctx, multipleNames) -> tryOpenNamespaceFix context parseTree ctx name ns multipleNames sourceText)
+            |> Seq.choose (fun (declaration, name, ctx, multipleNames) ->
+                tryOpenNamespaceFix firstIdentSpan.Start parseTree ctx name declaration multipleNames sourceText)
+            |> Seq.truncate maxOpenSuggestions
 
             candidates
-            |> Seq.filter (fun (entity, _) -> not (entity.LastIdent.StartsWith "op_")) // Don't include qualified operator names. The resultant codefix won't compile because it won't be an infix operator anymore.
-            |> Seq.map (fun (entity, _) -> entity.FullRelativeName, entity.Qualifier)
+            |> Seq.map _.Entity
+            |> Seq.filter isQualifiable
+            |> Seq.map (fun entity -> entity.FullRelativeName, entity.Qualifier)
             |> Seq.distinct
-            |> Seq.sort
-            |> Seq.map (qualifySymbolFix context)
+            |> Seq.sortBy (fst >> qualificationOrder)
+            |> Seq.truncate maxQualifySuggestions
+            |> Seq.map (qualifySymbolFix firstIdentSpan)
 
         }
         |> Seq.concat
 
     override _.FixableDiagnosticIds = ImmutableArray.Create("FS0039", "FS0043")
 
-    override this.RegisterCodeFixesAsync context = context.RegisterFsharpFix this
+    override this.RegisterCodeFixesAsync context = context.RegisterFsharpFixes this
 
-    interface IFSharpCodeFixProvider with
-        member _.GetCodeFixIfAppliesAsync context =
+    interface IFSharpMultiCodeFixProvider with
+        member _.GetCodeFixesAsync context =
             cancellableTask {
                 let document = context.Document
 
@@ -198,7 +258,7 @@ type internal AddOpenCodeFixProvider [<ImportingConstructor>] (assemblyContentPr
                                 |])
 
                         ParsedInput.GetLongIdentAt parseResults.ParseTree unresolvedIdentRange.End
-                        |> Option.bind (fun longIdent ->
+                        |> Option.map (fun longIdent ->
                             let maybeUnresolvedIdents =
                                 longIdent
                                 |> List.map (fun ident ->
@@ -229,7 +289,7 @@ type internal AddOpenCodeFixProvider [<ImportingConstructor>] (assemblyContentPr
                             entities
                             |> Seq.collect (fun (symbol, idents) ->
                                 createEntity (symbol.TopRequireQualifiedAccessParent, symbol.AutoOpenParent, symbol.Namespace, idents)
-                                |> Seq.map (fun (entity, insertionContext) ->
+                                |> Seq.map (fun (struct (entity, insertionContext, namespaceIdentCount)) ->
                                     let entity =
                                         if symbol.Symbol :? FSharpActivePatternCase then
                                             if entity.FullDisplayName <> "" && entity.FullDisplayName <> patternName then
@@ -239,10 +299,17 @@ type internal AddOpenCodeFixProvider [<ImportingConstructor>] (assemblyContentPr
                                         else
                                             entity
 
-                                    entity, insertionContext))
+                                    {
+                                        Entity = entity
+                                        Context = insertionContext
+                                        Symbol = symbol
+                                        NamespaceIdentCount = namespaceIdentCount
+                                    }))
                             |> Seq.toList
-                            |> getSuggestionsAsCodeFixes context parseResults.ParseTree sourceText
-                            |> Seq.tryHead))
+                            |> getSuggestionsAsCodeFixes
+                                parseResults.ParseTree
+                                (RoslynHelpers.FSharpRangeToTextSpan(sourceText, longIdent.Head.idRange))
+                                sourceText))
 
-                    |> ValueOption.ofOption
+                    |> Option.defaultValue Seq.empty
             }
