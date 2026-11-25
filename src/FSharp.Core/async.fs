@@ -2476,24 +2476,20 @@ module Async =
 
     [<CompiledName("CatchWith")>]
     let catchWith (handler: exn -> 'T) (computation: Async<'T>) : Async<'T> =
-        async {
-            try
-                return! computation
-            with
-            | :? OperationCanceledException as e -> return! raise e
-            | e -> return handler e
-        }
+        computation
+        |> CreateTryWithFilterAsync (function
+            | :? OperationCanceledException -> None
+            | e -> async.Return(handler e) |> Some)
 
     [<CompiledName("Catch")>]
     let catch (computation: Async<'T>) : Async<Result<'T, exn>> =
         async {
-            try
-                let! v = computation
-                return Result.Ok v
-            with
-            | :? OperationCanceledException as e -> return! raise e
-            | e -> return Result.Error e
+            let! v = computation
+            return Result.Ok v
         }
+        |> CreateTryWithFilterAsync (function
+            | :? OperationCanceledException -> None
+            | e -> async.Return(Result.Error e) |> Some)
 
     [<CompiledName("Empty")>]
     let empty: Async<unit> = async.Zero()
