@@ -190,6 +190,12 @@ let main _ =
                 |> fun s -> if site = "guard" then s.Replace("guard x", "value = 42") else s)
         |> withLangVersionPreview |> typecheck |> shouldFail |> withErrorCode 31 |> ignore
 
+    [<Theory; InlineData(false); InlineData(true)>]
+    let ``Issue 20632 - explicit constructors remain valid`` optimize =
+        program "type C(v: int) =\n    member _.V = v\n    new(token: int, x: int, y: int) =" "C(1)" "C(-1)"
+            (entry "check (C(1, 0, 0).V = 1 && C(0, 0, 1).V = -1 && C(1, -1, 0).V = -1)")
+        |> FSharp |> run optimize |> ignore
+
     [<Fact>]
     let ``Issue 20632 - inline guards remain portable`` () =
         let library = FSharp (program "let inline run token x y =" "1" "-1" "") |> asLibrary |> withName "GuardedInline"

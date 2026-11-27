@@ -1040,7 +1040,8 @@ type private MemoEntry =
       IsPromotable: Lazy<bool>
       Join: Lazy<MemoJoin> }
 
-/// Off for the throwaway diagnostics pass and for matches that cannot blow up in the first place.
+/// Off for the throwaway diagnostics pass, for matches that cannot blow up in the first place,
+/// and in constructor bodies, whose targets CheckAndRewriteObjectCtor must still see.
 [<RequireQualifiedAccess>]
 type private JoinPromotion =
     | Disabled
@@ -1956,7 +1957,8 @@ let isProblematicClause (clause: MatchClause) =
         let ips = investigationPoints clause.Pattern
         ips.Length > 0 && Span.exists id (ips.AsSpan (0, ips.Length - 1))
 
-let rec CompilePattern  g denv amap tcVal infoReader mExpr mMatch warnOnUnused preserveMatchShape actionOnFailure (origInputVal, origInputValTypars, origInputExprOpt) (clausesL: MatchClause list) inputTy resultTy =
+let rec CompilePattern  g denv amap tcVal infoReader mExpr mMatch warnOnUnused preserveMatchShape promoteJoins actionOnFailure (origInputVal, origInputValTypars, origInputExprOpt) (clausesL: MatchClause list) inputTy resultTy =
+    let joinPromotion = if promoteJoins then JoinPromotion.Enabled else JoinPromotion.Disabled
     match clausesL with
     | _ when List.exists isProblematicClause clausesL ->
 
@@ -1972,7 +1974,7 @@ let rec CompilePattern  g denv amap tcVal infoReader mExpr mMatch warnOnUnused p
         let rec atMostOneProblematicClauseAtATime clauses =
             match List.takeUntil isProblematicClause clauses with
             | l, ([] | [ _ ] as last) ->
-                CompilePatternBasic g denv amap tcVal infoReader mExpr mMatch warnOnUnused warnOnIncomplete preserveMatchShape JoinPromotion.Enabled actionOnFailure (origInputVal, origInputValTypars, origInputExprOpt) (l @ last) inputTy resultTy
+                CompilePatternBasic g denv amap tcVal infoReader mExpr mMatch warnOnUnused warnOnIncomplete preserveMatchShape joinPromotion actionOnFailure (origInputVal, origInputValTypars, origInputExprOpt) (l @ last) inputTy resultTy
             | l, h :: t ->
                 // Add the problematic clause.
                 doGroupWithAtMostOneProblematic (l @ [h]) t
@@ -1987,7 +1989,7 @@ let rec CompilePattern  g denv amap tcVal infoReader mExpr mMatch warnOnUnused p
             // Make the clause that represents the remaining cases of the pattern match
             let clauseForRestOfMatch = MatchClause(TPat_wild mMatch, None, TTarget(List.empty, expr, None), mMatch)
 
-            CompilePatternBasic g denv amap tcVal infoReader mExpr mMatch warnOnUnused warnOnIncomplete preserveMatchShape JoinPromotion.Enabled actionOnFailure (origInputVal, origInputValTypars, origInputExprOpt) (group @ [clauseForRestOfMatch]) inputTy resultTy
+            CompilePatternBasic g denv amap tcVal infoReader mExpr mMatch warnOnUnused warnOnIncomplete preserveMatchShape joinPromotion actionOnFailure (origInputVal, origInputValTypars, origInputExprOpt) (group @ [clauseForRestOfMatch]) inputTy resultTy
 
 
         atMostOneProblematicClauseAtATime clausesL

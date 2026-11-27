@@ -68,6 +68,11 @@ let LightweightTcValForUsingInBuildMethodCall g traitCtxt (vref: ValRef) vrefFla
             let exprForVal = mkTyAppExpr m (exprForVal, vTy) vrefTypeInst
             exprForVal, tau
 
+let AreWithinCtorShape env =
+    match env.eCtorInfo with
+    | None -> false
+    | Some ctorInfo -> ctorInfo.ctorShapeCounter > 0
+
 //-------------------------------------------------------------------------
 // Helpers dealing with pattern match compilation
 //-------------------------------------------------------------------------
@@ -97,6 +102,7 @@ let CompilePatternForMatch
             mMatch
             warnOnUnused
             env.ePreserveMatchShape
+            (not (AreWithinCtorShape env))
             actionOnFailure
             (inputVal, generalizedTypars, inputExprOpt)
             clauses

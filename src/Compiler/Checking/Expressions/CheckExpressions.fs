@@ -170,8 +170,6 @@ let ExitFamilyRegion env =
             eAccessRights = ComputeAccessRights env.eAccessPath env.eInternalsVisibleCompPaths eFamilyType // update this computed field
             eFamilyType = eFamilyType }
 
-let AreWithinCtorShape env = match env.eCtorInfo with None -> false | Some ctorInfo -> ctorInfo.ctorShapeCounter > 0
-
 /// #5302: keep the family region so a protected base field can be read from a closure (it nests under the
 /// declaring type, preserving family access) — except inside an object-expression body, whose closures are
 /// emitted beside the object-expression class rather than within it and so cannot keep family access.
