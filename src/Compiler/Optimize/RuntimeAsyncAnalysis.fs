@@ -275,6 +275,7 @@ let private TryGetRuntimeAsyncNonPreservableAlias (g: TcGlobals) expr =
 
 let private analyzeRuntimeAsyncExpr (g: TcGlobals) expr =
     let cache = Dictionary<Expr, RuntimeAsyncFlowSummary>(HashIdentity.Reference)
+    let joinBodies = Dictionary<Val, Expr>(HashIdentity.Reference)
     let stackGuard = StackGuard("AnalyzeRuntimeAsyncFlow")
 
     let rec analyzeExpr expr =
@@ -304,6 +305,10 @@ let private analyzeRuntimeAsyncExpr (g: TcGlobals) expr =
         | Expr.Sequential(expr1, expr2, _, _) -> sequenceRuntimeAsyncFlowSummaries (analyzeExpr expr1) (analyzeExpr expr2)
 
         | Expr.Let(TBind(v, rhs, _), body, _, _) ->
+            if v.IsDecisionTreeJoin then
+                let _, _, joinBody, _ = stripTopLambda (rhs, v.Type)
+                joinBodies[v] <- joinBody
+
             let rhsSummary = analyzeExpr rhs
             let bodySummary = removeRuntimeAsyncBoundVals [ v ] (analyzeExpr body)
 
@@ -428,8 +433,15 @@ let private analyzeRuntimeAsyncExpr (g: TcGlobals) expr =
         | Expr.App(funcExpr, _, _, argGroups, _) ->
             let funcSummary = analyzeExpr funcExpr
 
-            (funcSummary, argGroups)
-            ||> List.fold (fun summary arg -> sequenceRuntimeAsyncFlowSummaries summary (analyzeExpr arg))
+            let argsSummary =
+                (funcSummary, argGroups)
+                ||> List.fold (fun summary arg -> sequenceRuntimeAsyncFlowSummaries summary (analyzeExpr arg))
+
+            // A decision-tree join runs its body in place of the call.
+            match stripExpr funcExpr with
+            | Expr.Val(vref, _, _) when vref.IsLocalRef && joinBodies.ContainsKey vref.Deref ->
+                sequenceRuntimeAsyncFlowSummaries argsSummary (analyzeExpr joinBodies[vref.Deref])
+            | _ -> argsSummary
 
         | Expr.Obj(_, _, _, ctorCall, _, _, _) -> analyzeExpr ctorCall
 

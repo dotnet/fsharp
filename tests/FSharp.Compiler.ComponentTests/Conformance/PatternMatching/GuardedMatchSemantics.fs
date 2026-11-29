@@ -215,6 +215,47 @@ let s input =
 let main _ = if a + b = 25 && C(1).R = 25 then 0 else failwith "result" """
         |> withLangVersionPreview |> withFSharpCoreShippedNet |> withNoWarn 25 |> run optimize |> ignore
 
+    [<TheoryForNETCOREAPP; InlineData("after"); InlineData("other")>]
+    let ``Issue 20632 - runtime async flow sees suspensions in joins`` spanUse =
+        let firstArm, result = if spanUse = "other" then "span[0]", "n" else "1", "n + span[0]"
+        FSharp $"""module Test
+open System
+open System.Threading.Tasks
+open Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers
+let f tag p q (ready: Task<int>) =
+    __runtimeAsyncSequence (fun () -> seq {{
+        let span = ReadOnlySpan<int>([|42|])
+        let n =
+            match tag with
+            | 0 when p -> {firstArm}
+            | _ when q -> System.Runtime.CompilerServices.AsyncHelpers.Await ready
+            | _ -> 3
+        yield {result} }})"""
+        |> asLibrary |> withLangVersionPreview |> withFSharpCoreShippedNet |> compile
+        |> fun result -> if spanUse = "other" then shouldSucceed result |> ignore else result |> shouldFail |> withErrorCode 3919 |> ignore
+
+    [<Fact>]
+    let ``Issue 20632 - preserved matches keep their shape`` () =
+        let rows indent rhs = [for i in 0..33 -> $"{indent}| {i} when p -> {rhs}"] |> String.concat "\n"
+        let strictRows, tailRows = rows (String.replicate 13 " ") "0", rows "    " "0"
+        FSharp $"""module Test
+let f tag p q =
+    let rec earlier = 41
+    and result =
+        1 + (match tag with
+{strictRows}
+             | _ when q -> earlier
+             | _ -> 0)
+    result
+[<ReflectedDefinition; TailCall>]
+let rec loop n tag p q =
+    if n = 0 then 0 else
+    match tag with
+{tailRows}
+    | _ when q -> loop (n - 1) tag p q
+    | _ -> 0"""
+        |> asLibrary |> withOptions ["--warnaserror+"] |> compile |> shouldSucceed |> ignore
+
     [<Fact>]
     let ``Issue 20632 - inline guards remain portable`` () =
         let library = FSharp (program "let inline run token x y =" "1" "-1" "") |> asLibrary |> withName "GuardedInline"

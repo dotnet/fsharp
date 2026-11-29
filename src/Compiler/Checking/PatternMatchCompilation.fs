@@ -2004,5 +2004,7 @@ let rec CompilePattern  g denv amap tcVal infoReader mExpr mMatch warnOnUnused p
         atMostOneProblematicClauseAtATime clausesL
 
     | _ ->
-        let joinPromotion = if clausesL |> List.exists (fun c -> c.GuardExpr.IsSome) then statePromotion else JoinPromotion.Disabled
+        let joinPromotion =
+            if not preserveMatchShape && clausesL |> List.exists (fun c -> c.GuardExpr.IsSome) then statePromotion
+            else JoinPromotion.Disabled
         CompilePatternBasic g denv amap tcVal infoReader mExpr mMatch warnOnUnused true preserveMatchShape joinPromotion actionOnFailure (origInputVal, origInputValTypars, origInputExprOpt) clausesL inputTy resultTy
