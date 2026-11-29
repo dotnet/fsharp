@@ -1,4 +1,3 @@
-// Runtime-behavior edge cases for runtime-async, exercised through the FSharp.Core runtime task builder. Referenced from RuntimeAsyncEdgeCaseTests.fs via compileExeAndRun.
 module RuntimeAsyncEdgeCases
 
 open System

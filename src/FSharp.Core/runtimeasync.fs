@@ -81,9 +81,7 @@ type TaskBuilder() =
     member inline _.Return(value: 'T) =
         value
 
-    member inline _.Combine(first: unit, [<InlineIfLambda>] rest: unit -> 'T) =
-        ignore first
-        rest ()
+    member inline _.Combine(_: unit, [<InlineIfLambda>] rest: unit -> 'T) = rest ()
 
     member inline _.While([<InlineIfLambda>] guard: unit -> bool, [<InlineIfLambda>] body: unit -> unit) =
         while guard () do
@@ -133,9 +131,6 @@ type TaskSeqBuilder() =
         Async.StartImmediateAsTask(source, __runtimeAsyncSequenceCancellationToken ())
 
     member inline _.Zero() : seq<'T> =
-        Seq.empty
-
-    member inline _.Return() : seq<'T> =
         Seq.empty
 
     member inline _.Yield(value: 'T) =
@@ -191,6 +186,30 @@ type TaskSeqBuilder() =
     [<NoDynamicInvocation>]
     member inline this.YieldFrom(source: IAsyncEnumerable<'T>) =
         this.For(source, fun value -> this.Yield value)
+
+module BuilderExtensions =
+    type AwaitableBuilderBase with
+        [<NoEagerConstraintApplication>]
+        member inline _.Source(source: ^Awaitable) =
+            let awaiter = (^Awaitable: (member GetAwaiter: unit -> ^Awaiter) source)
+
+            Started(fun () ->
+                if not (^Awaiter: (member get_IsCompleted: unit -> bool) awaiter) then
+                    AsyncHelpers.UnsafeAwaitAwaiter awaiter
+
+                (^Awaiter: (member GetResult: unit -> 'T) awaiter))
+
+    type TaskBuilder with
+        member inline _.Using(resource: 'R :> IDisposable | null, [<InlineIfLambda>] body: 'R -> 'T) =
+            try
+                body resource
+            finally
+                if not (isNull (box resource)) then
+                    resource.Dispose()
+
+    type TaskSeqBuilder with
+        member inline _.Using(resource: 'R :> IDisposable | null, [<InlineIfLambda>] body: 'R -> seq<'T>) =
+            RuntimeHelpers.EnumerateUsing resource body
 
 /// <summary>Runtime-managed builders selected by --features:runtime-async=on in preview language mode.
 /// The builders can also be selected by qualified name.</summary>

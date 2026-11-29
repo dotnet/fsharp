@@ -559,7 +559,6 @@ type TcConfigBuilder =
 
     member DecideNames: string list -> string * string option * string
 
-    member RecordCommandLineOption: string -> unit
 
     member TurnWarningOff: range * string -> unit
 

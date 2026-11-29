@@ -12,8 +12,9 @@ open System.Threading.Tasks.Sources
 open Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers
 
 open Microsoft.FSharp.Control
-open Microsoft.FSharp.Control.RuntimeAsync.TaskExpressions
 open Xunit
+
+let private asyncSeq2 = Microsoft.FSharp.Control.RuntimeAsync.TaskExpressions.taskSeq
 
 
 let check message condition = if not condition then failwith message else printfn "%s PASSED" message
@@ -43,7 +44,7 @@ type SingleConsumeSource() =
             check "single consumption" (consumed = 1)
             core.GetResult token
 
-let example (work: Task<int>) (resource: IAsyncDisposable) = taskSeq {
+let example (work: Task<int>) (resource: IAsyncDisposable) = asyncSeq2 {
     use cleanup = resource
     let! value = work
     let! value = ValueTask.FromResult(value).ConfigureAwait(false)
@@ -51,9 +52,9 @@ let example (work: Task<int>) (resource: IAsyncDisposable) = taskSeq {
     for offset in [1; 2] do
         yield value + offset
     yield! [10]
-    for value in taskSeq { yield 11 } do
+    for value in asyncSeq2 { yield 11 } do
         yield value
-    yield! taskSeq { yield 12 }
+    yield! asyncSeq2 { yield 12 }
 }
 
 [<Fact>]
@@ -95,7 +96,7 @@ let run () = __runtimeAsyncReturnUnit (
     check "shared source is evaluated once" (total = 80 && List.ofSeq ordering = [1])
 
     let mutable entered = 0
-    let concurrent = taskSeq { entered <- entered + 1; yield 1 }
+    let concurrent = asyncSeq2 { entered <- entered + 1; yield 1 }
     let acquisitions = Array.init 8 (fun _ -> Task.Run(fun () -> concurrent.GetAsyncEnumerator()))
     let iterators = AsyncHelpers.Await(Task.WhenAll acquisitions)
     let identities = HashSet<IAsyncEnumerator<int>>(HashIdentity.Reference)
@@ -126,7 +127,7 @@ let run () = __runtimeAsyncReturnUnit (
                 member _.DisposeAsync() =
                     cleanupEntered.SetResult()
                     ValueTask(cleanup.Task) }
-        let source = taskSeq {
+        let source = asyncSeq2 {
             use cleanup = resource
             if prefix then yield 1
             let! value = work.Task
@@ -153,7 +154,7 @@ let run () = __runtimeAsyncReturnUnit (
         let work = gate<int>()
         let bodyError, cleanupError = InvalidOperationException("body"), InvalidOperationException("cleanup")
         let mutable closed = 0
-        let source = taskSeq {
+        let source = asyncSeq2 {
             try
                 let! value = work.Task
                 yield value
@@ -179,9 +180,9 @@ let run () = __runtimeAsyncReturnUnit (
         let pending = SingleConsumeSource()
         let source =
             match form with
-            | 0 -> taskSeq { let! value = pending.Value in yield value }
-            | 1 -> taskSeq { let! value = pending.Value.ConfigureAwait(false) in yield value }
-            | _ -> taskSeq { let! value = pending in yield value }
+            | 0 -> asyncSeq2 { let! value = pending.Value in yield value }
+            | 1 -> asyncSeq2 { let! value = pending.Value.ConfigureAwait(false) in yield value }
+            | _ -> asyncSeq2 { let! value = pending in yield value }
         let iterator = source.GetAsyncEnumerator()
         let move = iterator.MoveNextAsync()
         check "pending source" (not move.IsCompleted && pending.Consumed = 0)
@@ -191,7 +192,7 @@ let run () = __runtimeAsyncReturnUnit (
 
     use callbacks = new BlockingCollection<SendOrPostCallback * obj>()
     let context = { new SynchronizationContext() with override _.Post(callback, state) = callbacks.Add((callback, state)) }
-    let source = taskSeq {
+    let source = asyncSeq2 {
         do! Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding ||| ConfigureAwaitOptions.ContinueOnCapturedContext)
         yield 1
     }
@@ -217,7 +218,7 @@ let run () = __runtimeAsyncReturnUnit (
     let mutable entered = 0
     let source =
         effects <- effects + 1
-        taskSeq {
+        asyncSeq2 {
             entered <- entered + 1
             yield entered
         }
@@ -230,7 +231,7 @@ let run () = __runtimeAsyncReturnUnit (
 
     
     
-    let source = taskSeq {
+    let source = asyncSeq2 {
             yield __runtimeAsyncSequenceCancellationToken ()
         }
     use first = new CancellationTokenSource()

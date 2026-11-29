@@ -1337,7 +1337,7 @@ type internal BackgroundCompiler
 
             let applyCompilerOptions tcConfigB =
                 let fsiCompilerOptions = GetCoreFsiCompilerOptions tcConfigB
-                ParseCompilerOptions(ignore, fsiCompilerOptions, Array.toList otherFlags, tcConfigB.RecordCommandLineOption)
+                ParseCompilerOptions(ignore, fsiCompilerOptions, Array.toList otherFlags, tcConfigB)
 
             let loadClosure =
                 LoadClosure.ComputeClosureOfScriptText(

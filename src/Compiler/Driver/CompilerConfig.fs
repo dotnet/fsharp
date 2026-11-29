@@ -972,9 +972,6 @@ type TcConfigBuilder =
         tcConfigB.outputFile <- Some outfile
         outfile, pdbfile, assemblyName
 
-    member tcConfigB.RecordCommandLineOption option =
-        tcConfigB.commandLineOptions <- Set.add option tcConfigB.commandLineOptions
-
     member tcConfigB.TurnWarningOff(m, s: string) =
         use _ = UseBuildPhase BuildPhase.Parameter
 

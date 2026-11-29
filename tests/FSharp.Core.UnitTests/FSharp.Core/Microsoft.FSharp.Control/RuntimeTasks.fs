@@ -1,10 +1,3 @@
-// Tests for the FSharp.Core runtime-async `task` builder, ported from the TaskBuilder tests in
-// tests/FSharp.Core.UnitTests/FSharp.Core/Microsoft.FSharp.Control/Tasks.fs
-// with `task {` replaced by `runtimeTask {`. Test names and bodies are kept as
-// close to the originals as possible.
-//
-// `backgroundTask` tests have no runtimeTask equivalent and are omitted.
-
 module FSharp.Core.UnitTests.Control.RuntimeTasks
 
 #if NET11_0_OR_GREATER

@@ -255,7 +255,7 @@ module ResponseFile =
         with e ->
             Choice2Of2 e
 
-let ParseCompilerOptions (collectOtherArgument: string -> unit, blocks: CompilerOptionBlock list, args, collectOption) =
+let ParseCompilerOptions (collectOtherArgument: string -> unit, blocks: CompilerOptionBlock list, args, tcConfigB: TcConfigBuilder) =
     use _ = UseBuildPhase BuildPhase.Parameter
 
     let specs = List.collect GetOptionsOfBlock blocks
@@ -363,7 +363,7 @@ let ParseCompilerOptions (collectOtherArgument: string -> unit, blocks: Compiler
             let option, optToken, argString = parseOption opt
 
             if option <> "" then
-                collectOption opt
+                tcConfigB.commandLineOptions <- Set.add opt tcConfigB.commandLineOptions
 
             let reportDeprecatedOption errOpt =
                 match errOpt with
@@ -2376,7 +2376,7 @@ let ApplyCommandLineArgs (tcConfigB: TcConfigBuilder, sourceFiles: string list, 
             if not (FileSystemUtils.isDll name) then
                 sourceFilesAcc.Add name
 
-        ParseCompilerOptions(collect, GetCoreServiceCompilerOptions tcConfigB, argv, tcConfigB.RecordCommandLineOption)
+        ParseCompilerOptions(collect, GetCoreServiceCompilerOptions tcConfigB, argv, tcConfigB)
         sourceFilesAcc |> CheckAndReportSourceFileDuplicates
     with RecoverableException e ->
         errorRecovery e range0

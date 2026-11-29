@@ -270,7 +270,7 @@ let ProcessCommandLineFlags (tcConfigB: TcConfigBuilder, lcidFromCodePage, argv)
         collect,
         GetCoreFscCompilerOptions tcConfigB,
         List.tail (PostProcessCompilerArgs abbrevArgs argv),
-        tcConfigB.RecordCommandLineOption
+        tcConfigB
     )
 
     let inputFiles = List.rev inputFilesRef

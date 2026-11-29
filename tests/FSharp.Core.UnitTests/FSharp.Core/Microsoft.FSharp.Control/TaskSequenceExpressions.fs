@@ -9,10 +9,10 @@ open System.Threading
 open System.Threading.Tasks
 
 open Microsoft.FSharp.Control
-open Microsoft.FSharp.Control.RuntimeAsync.TaskExpressions
 open Xunit
 
-let private runtimeTask = task
+let private runtimeTask = Microsoft.FSharp.Control.RuntimeAsync.TaskExpressions.task
+let private asyncSeq2 = Microsoft.FSharp.Control.RuntimeAsync.TaskExpressions.taskSeq
 
 let private assertEqual name expected actual =
     if expected <> actual then
@@ -28,7 +28,6 @@ let private collect (source: IAsyncEnumerable<'T>) =
         let values = ResizeArray<'T>()
 
         while! enumerator.MoveNextAsync() do
-            //printfn "Collected value: %A" enumerator.Current
             values.Add enumerator.Current
 
         return Seq.toArray values
@@ -60,7 +59,7 @@ type private TestAsyncSource(values: int[]) =
                 member _.DisposeAsync() = ValueTask() }
 
 let private basicSequence () =
-    taskSeq {
+    asyncSeq2 {
         do! Task.Delay(5)
         yield "1"
         do! Task.Delay(5)
@@ -78,18 +77,17 @@ let private testBasicSequence () =
 let private testAwaitableKinds () =
     runtimeTask {
         let source =
-            taskSeq {
+            asyncSeq2 {
                 let! taskValue = Task.FromResult 1
                 let! valueTaskValue = ValueTask<int>(2)
                 let! asyncValue = async { return 3 }
                 let! customValue = CustomAwaitable 4
                 let! runtimeTaskValue = runtimeTask { return 5 }
-                let! fsharpAsyncValue = async { return 6 }
-                yield taskValue + valueTaskValue + asyncValue + customValue + runtimeTaskValue + fsharpAsyncValue
+                yield taskValue + valueTaskValue + asyncValue + customValue + runtimeTaskValue
             }
 
         let! values = collect source
-        assertEqual "awaitable kinds" [| 21 |] values
+        assertEqual "awaitable kinds" [| 15 |] values
     }
 
 let private rejectsWith<'Error when 'Error :> exn> (move: ValueTask<bool>) =
@@ -105,7 +103,7 @@ let private testCancellation () =
         let mutable resumed = false
 
         let source =
-            taskSeq {
+            asyncSeq2 {
                 let! token = Async.CancellationToken
                 yield token = cts.Token
                 do! Async.Sleep 10_000
@@ -126,7 +124,7 @@ let private testCancellation () =
         let mutable started = false
 
         let lazySource =
-            taskSeq {
+            asyncSeq2 {
                 started <- true
                 yield 1
             }
@@ -141,7 +139,7 @@ let private testUnmatchedException () =
         let mutable handled = false
 
         let source =
-            taskSeq {
+            asyncSeq2 {
                 try
                     yield 1
                     do! async { raise (InvalidOperationException "unmatched") }
@@ -161,7 +159,7 @@ let private testUnmatchedException () =
 let private testMergedAwaitables () =
     runtimeTask {
         let source =
-            taskSeq {
+            asyncSeq2 {
                 do! Task.Delay(25)
                 let! taskValue = Task.FromResult 1
                 let! valueTaskValue = ValueTask<int>(2)
@@ -177,7 +175,7 @@ let private testMergedAwaitables () =
 let private testTryWith () =
     runtimeTask {
         let source =
-            taskSeq {
+            asyncSeq2 {
                 try
                     yield 1
                     do! Task.Delay 10
@@ -196,7 +194,7 @@ let private testTryFinally () =
         let mutable cleanedUp = false
 
         let source =
-            taskSeq {
+            asyncSeq2 {
                 try
                     yield 3
                 finally
@@ -213,7 +211,7 @@ let private testUsing () =
         let mutable disposed = false
 
         let source =
-            taskSeq {
+            asyncSeq2 {
                 use resource = new TrackingDisposable(fun () -> disposed <- true)
                 yield 4
             }
@@ -226,7 +224,7 @@ let private testUsing () =
 let private testWhile () =
     runtimeTask {
         let source =
-            taskSeq {
+            asyncSeq2 {
                 let mutable value = 0
 
                 while value < 3 do
@@ -242,7 +240,7 @@ let private testWhile () =
 let private testYieldFrom () =
     runtimeTask {
         let source =
-            taskSeq {
+            asyncSeq2 {
                 yield! [ 5; 6 ]
                 yield! (TestAsyncSource [| 7; 8 |] :> IAsyncEnumerable<int>)
             }
@@ -251,10 +249,10 @@ let private testYieldFrom () =
         assertEqual "yield!" [| 5; 6; 7; 8 |] values
 
         let recovered =
-            taskSeq {
+            asyncSeq2 {
                 try
                     yield!
-                        taskSeq {
+                        asyncSeq2 {
                             do! Task.FromException(InvalidOperationException("nested"))
                             yield 1
                         }
@@ -268,7 +266,7 @@ let private testYieldFrom () =
         let mutable closed = 0
 
         let nested =
-            taskSeq {
+            asyncSeq2 {
                 try
                     yield 1
                     yield 2
@@ -277,7 +275,7 @@ let private testYieldFrom () =
             }
 
         let outer =
-            taskSeq {
+            asyncSeq2 {
                 try
                     yield! nested
                 finally
@@ -304,7 +302,7 @@ let private testYieldFrom () =
                             ValueTask(Task.FromException(InvalidOperationException("child disposal"))) } }
 
         let recoveredCleanup =
-            taskSeq {
+            asyncSeq2 {
                 try
                     yield! failingChild
                 with :? InvalidOperationException ->
@@ -319,9 +317,9 @@ let private testYieldFrom () =
 
 let private testTailHandoff () =
     runtimeTask {
-        let child = taskSeq { yield 7 }
+        let child = asyncSeq2 { yield 7 }
         let continuing =
-            taskSeq {
+            asyncSeq2 {
                 yield! child
                 yield 8
             }
@@ -329,9 +327,9 @@ let private testTailHandoff () =
         let mutable earlyClosed = 0
 
         let early =
-            taskSeq {
+            asyncSeq2 {
                 yield!
-                    taskSeq {
+                    asyncSeq2 {
                         try
                             yield 11
                             yield 12
@@ -347,16 +345,16 @@ let private testTailHandoff () =
         do! earlyIterator.DisposeAsync()
         assertEqual "tail early disposal runs once" 1 earlyClosed
 
-        let! listValues = collect (taskSeq { yield! [ 11; 12 ] })
+        let! listValues = collect (asyncSeq2 { yield! [ 11; 12 ] })
         assertEqual "final synchronous yield!" [| 11; 12 |] listValues
 
         let! continuedValues = collect continuing
         assertEqual "non-final continuation" [| 7; 8 |] continuedValues
 
         let nested =
-            taskSeq {
+            asyncSeq2 {
                 try
-                    yield! (taskSeq { yield! (TestAsyncSource [| 13 |] :> IAsyncEnumerable<int>) })
+                    yield! (asyncSeq2 { yield! (TestAsyncSource [| 13 |] :> IAsyncEnumerable<int>) })
                 with :? InvalidOperationException ->
                     yield -1
 
@@ -390,9 +388,9 @@ let private testTailHandoff () =
                                     ValueTask() } }
 
             let handled =
-                taskSeq {
+                asyncSeq2 {
                     try
-                        yield! (taskSeq { yield! failing })
+                        yield! (asyncSeq2 { yield! failing })
                     with :? InvalidOperationException ->
                         yield 15
 
@@ -403,7 +401,7 @@ let private testTailHandoff () =
             assertEqual "tail fault reaches non-tail handler" [| 15; 16 |] handledValues
             assertEqual "tail fault disposes child once" 1 childDisposals
 
-            let terminal = taskSeq { yield! failing }
+            let terminal = asyncSeq2 { yield! failing }
             use failedIterator = terminal.GetAsyncEnumerator()
 
             let faulted =
@@ -419,7 +417,7 @@ let private testTailHandoff () =
             assertEqual "root tail fault disposes child once" 2 childDisposals
 
         let nullTail =
-            taskSeq {
+            asyncSeq2 {
                 yield 1
                 yield! (null: IAsyncEnumerable<int>)
             }
@@ -437,7 +435,7 @@ let private testTailHandoff () =
 let private testForAsyncEnumerable () =
     runtimeTask {
         let source =
-            taskSeq {
+            asyncSeq2 {
                 for value in (TestAsyncSource [| 9; 10 |] :> IAsyncEnumerable<int>) do
                     yield value + 1
             }
@@ -451,7 +449,7 @@ let private testPullDrivenEnumeration () =
         let mutable sideEffects = 0
 
         let source =
-            taskSeq {
+            asyncSeq2 {
                 sideEffects <- sideEffects + 1
                 yield 1
                 sideEffects <- sideEffects + 1
@@ -478,7 +476,7 @@ let private testConcurrentMoveNext () =
             TaskCompletionSource<unit>(TaskCreationOptions.RunContinuationsAsynchronously)
 
         let source =
-            taskSeq {
+            asyncSeq2 {
                 do! gate.Task
                 yield 1
             }
@@ -504,7 +502,7 @@ let private testConcurrentMoveNext () =
             TaskCompletionSource<unit>(TaskCreationOptions.RunContinuationsAsynchronously)
 
         let failingSource =
-            taskSeq {
+            asyncSeq2 {
                 do! failedGate.Task
                 yield 1
             }
@@ -537,7 +535,7 @@ let private testYieldFromFaults () =
         let mutable parentClosed = 0
 
         let source =
-            taskSeq {
+            asyncSeq2 {
                 try
                     try
                         yield! throwingOpen
@@ -554,10 +552,10 @@ let private testYieldFromFaults () =
         assertEqual "child open fault keeps parent alive" 1 parentClosed
 
         let tailOpenFault =
-            taskSeq {
+            asyncSeq2 {
                 try
                     yield!
-                        taskSeq {
+                        asyncSeq2 {
                             yield 3
                             yield! throwingOpen
                         }
@@ -569,7 +567,7 @@ let private testYieldFromFaults () =
         assertEqual "tail open fault reaches the frame below" [| 3; 4 |] tailValues
 
         let throwingChild () =
-            taskSeq {
+            asyncSeq2 {
                 do! Task.Yield()
                 failDeep ()
                 yield 0
@@ -578,7 +576,7 @@ let private testYieldFromFaults () =
         let mutable trace = ""
 
         let observed =
-            taskSeq {
+            asyncSeq2 {
                 try
                     yield! throwingChild ()
                 with error ->
@@ -591,7 +589,7 @@ let private testYieldFromFaults () =
         let gate = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
 
         let pending =
-            taskSeq {
+            asyncSeq2 {
                 do! gate.Task
                 yield 1
             }

@@ -514,7 +514,7 @@ type internal TransparentCompiler
             let fsiCompilerOptions = GetCoreFsiCompilerOptions tcConfig
 
             try
-                ParseCompilerOptions(ignore, fsiCompilerOptions, otherOptions, tcConfig.RecordCommandLineOption)
+                ParseCompilerOptions(ignore, fsiCompilerOptions, otherOptions, tcConfig)
             with
             | :? OperationCanceledException -> reraise ()
             | exn -> errorRecovery exn range0

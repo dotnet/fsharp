@@ -231,7 +231,7 @@ this file.
 
     <PropertyGroup>
         <CoreCompileDependsOn>_ComputeNonExistentFileProperty</CoreCompileDependsOn>
-        <CoreCompileCacheIgnoreCase>false</CoreCompileCacheIgnoreCase>
+        <CoreCompileCacheIgnoreCase Condition="'$(Features)' != ''">false</CoreCompileCacheIgnoreCase>
     </PropertyGroup>
 
     <Target Name="GenerateFSharpTextResources"
