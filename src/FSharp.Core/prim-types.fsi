@@ -966,8 +966,8 @@ namespace Microsoft.FSharp.Core
         /// or an enclosing module opened.</summary>
         member Path: string
 
-    /// <summary>Opens a module or namespace in this assembly when the consuming compiler's
-    /// input contains the specified complete CLI token.</summary>
+    /// <summary>Opens a module or namespace in this assembly when the consuming compiler's options,
+    /// after response-file expansion, contain the specified complete option token.</summary>
     /// <category>Attributes</category>
     [<AttributeUsage(AttributeTargets.Assembly, AllowMultiple=true)>]
     [<Sealed>]
@@ -980,8 +980,8 @@ namespace Microsoft.FSharp.Core
 
         member Condition: string
 
-    /// <summary>Removes matching assembly-level AutoOpen entries when the consuming
-    /// compiler's input contains the specified complete CLI token.
+    /// <summary>Removes matching assembly-level AutoOpen entries when the consuming compiler's options,
+    /// after response-file expansion, contain the specified complete option token.
     /// Module-level AutoOpen attributes, explicit opens and qualified access are unchanged.</summary>
     /// <category>Attributes</category>
     [<AttributeUsage(AttributeTargets.Assembly, AllowMultiple=true)>]

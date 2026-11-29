@@ -442,6 +442,34 @@ match invoke "Started" [||] [| box (Task.FromResult 41) |] with
         |> shouldSucceed
 
     [<Fact>]
+    let ``Library functions with nested runtime async code are not inlined into an FSharp 11.0 consumer`` () =
+        let library =
+            FSharp """
+module RuntimeAsyncWrapperLibrary
+let run (before: unit -> unit) =
+    before ()
+    task { return 1 }
+"""
+            |> asLibrary
+            |> withName "RuntimeAsyncWrapperLibrary"
+            |> withLangVersionPreview
+            |> withFSharpCoreShippedNet
+            |> withOptimize
+            |> withOptions [ "--features:runtime-async=on" ]
+
+        FSharp """
+module RuntimeAsyncWrapperConsumer
+[<EntryPoint>]
+let main _ = if (RuntimeAsyncWrapperLibrary.run ignore).Result = 1 then 0 else 1
+"""
+        |> withLangVersion11
+        |> withFSharpCoreShippedNet
+        |> withOptimize
+        |> withReferences [ library ]
+        |> compileExeAndRun
+        |> shouldSucceed
+
+    [<Fact>]
     let ``runtime async suspension outside runtime async is rejected`` () =
         FSharp """
 module RuntimeAsyncSuspensionContextTest

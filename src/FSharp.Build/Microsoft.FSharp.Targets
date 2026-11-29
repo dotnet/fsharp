@@ -231,7 +231,6 @@ this file.
 
     <PropertyGroup>
         <CoreCompileDependsOn>_ComputeNonExistentFileProperty</CoreCompileDependsOn>
-        <CoreCompileCacheIgnoreCase Condition="'$(Features)' != ''">false</CoreCompileCacheIgnoreCase>
     </PropertyGroup>
 
     <Target Name="GenerateFSharpTextResources"
@@ -439,6 +438,10 @@ this file.
     </Target>
 
     <Import Project="$(MSBuildBinPath)\Microsoft.Common.targets" />
+
+    <PropertyGroup>
+        <CoreCompileCacheIgnoreCase Condition="'$(Features)' != ''">false</CoreCompileCacheIgnoreCase>
+    </PropertyGroup>
 
     <!--
             ============================================================

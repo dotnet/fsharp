@@ -3142,6 +3142,7 @@ let RequireReferences (ctok, tcImports: TcImports, tcEnv, thisAssemblyName, reso
 
     let g = tcImports.GetTcGlobals()
     let amap = tcImports.GetImportMap()
+    let selectAutoOpens = SelectAssemblyAutoOpens(tcImports.GetTcConfig ctok)
 
     let _openDecls, tcEnv =
         (tcEnv, asms)
@@ -3153,7 +3154,7 @@ let RequireReferences (ctok, tcImports: TcImports, tcEnv, thisAssemblyName, reso
                 tcEnv,
                 thisAssemblyName,
                 asm.FSharpViewOfMetadata,
-                SelectAssemblyAutoOpens (tcImports.GetTcConfig ctok) asm.AssemblyAutoOpenAttributes,
+                selectAutoOpens asm.AssemblyAutoOpenAttributes,
                 asm.AssemblyInternalsVisibleToAttributes
             ))
 
