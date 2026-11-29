@@ -7,6 +7,9 @@ open FSharp.Test.Compiler
 // elements the runtime replicates are invisible to them. .NET refuses such types outright
 // (ValueType.Equals throws NotSupportedException), so the compiler refuses to generate the members.
 
+let inlineArrayStructuralMessage =
+    "Struct types with the 'InlineArray' attribute cannot use generated structural equality, hashing or comparison: only the declared field would be compared, so values that differ in the elements the attribute replicates would compare equal and hash the same. Add 'NoEquality' and 'NoComparison', or implement 'CustomEquality' with 'NoComparison' or 'CustomComparison'."
+
 [<Fact>]
 let ``Structural members on an InlineArray struct are an error`` () =
     FSharp """
@@ -103,8 +106,11 @@ type SpanBuf4 =
     |> compile
     |> shouldSucceed
 
+// The .fsi and the .fs each declare the struct, so the check runs in both passes and reports in
+// both files: the attribute has to be fixed in both. The other augmentation checks report the same
+// way (an [<NoEquality>] without [<NoComparison>] gives FS0378 in each file), so this pins two.
 [<Fact>]
-let ``A signature-file InlineArray struct reports once`` () =
+let ``A signature-file InlineArray struct reports in both files`` () =
     Fsi """
 module M
 
@@ -114,10 +120,25 @@ open System.Runtime.CompilerServices
 type Buf4 =
     val mutable Element0: int
 """
-    |> withAdditionalSourceFile (FsSource "module M\n")
+    |> withAdditionalSourceFile (
+        FsSource """
+// implementation
+module M
+
+open System.Runtime.CompilerServices
+
+[<Struct; InlineArray(4)>]
+type Buf4 =
+    val mutable Element0: int
+"""
+    )
     |> compile
     |> shouldFail
-    |> withErrorCode 3926
+    |> withDiagnostics
+        [
+            (Error 3926, Line 7, Col 6, Line 7, Col 10, inlineArrayStructuralMessage)
+            (Error 3926, Line 8, Col 6, Line 8, Col 10, inlineArrayStructuralMessage)
+        ]
 
 // A struct record reaches the generated members through the record path, not the val path.
 [<Fact>]
