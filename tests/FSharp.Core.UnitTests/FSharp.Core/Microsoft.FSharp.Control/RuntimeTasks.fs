@@ -14,6 +14,7 @@ open Microsoft.FSharp.Core.CompilerServices
 open Xunit
 
 let runtimeTask = Microsoft.FSharp.Control.RuntimeAsync.TaskExpressions.task
+let runtimeBackgroundTask = Microsoft.FSharp.Control.RuntimeAsync.TaskExpressions.backgroundTask
 
 exception TestException of string
 
@@ -1560,6 +1561,60 @@ let testTaskUsesSyncContext () = // task completes without the body observably r
         finally
             SynchronizationContext.SetSynchronizationContext oldSyncContext
 
+let testBackgroundTaskEscapesSyncContext () =
+    for i in 1..5 do
+        let mutable ran = false
+        let mutable posted = false
+        let oldSyncContext = SynchronizationContext.Current
+
+        let syncContext =
+            { new SynchronizationContext() with
+                member _.Post(d, state) =
+                    posted <- true
+                    d.Invoke(state)
+            }
+
+        try
+            SynchronizationContext.SetSynchronizationContext syncContext
+
+            let f (result: 'T ref) (x: 'T) =
+                runtimeBackgroundTask {
+                    require (System.Threading.Thread.CurrentThread.IsThreadPoolThread) "expect to be on background thread"
+                    ran <- true
+                    result.Value <- x
+                }
+
+            (f (ref "") "hello").Wait()
+            (f (ref 1) 1).Wait()
+            require ran "never ran"
+            require (not posted) "did not expect post to sync context"
+        finally
+            SynchronizationContext.SetSynchronizationContext oldSyncContext
+
+let testBackgroundTaskStaysOnSameThreadIfAlreadyOnBackground () =
+    for i in 1..5 do
+        let mutable ran = false
+
+        let taskOuter =
+            Task.Run(fun () ->
+                let tid = System.Threading.Thread.CurrentThread.ManagedThreadId
+                SynchronizationContext.SetSynchronizationContext null
+
+                let t =
+                    runtimeBackgroundTask {
+                        let tid2 = System.Threading.Thread.CurrentThread.ManagedThreadId
+                        require (tid = tid2) "expected synchronous starts when already on background thread"
+                        let! x = async { return 1 }
+                        and! y = runtimeTask { return 2 }
+                        do! Task.Delay(200)
+                        ran <- x + y = 3
+                    }
+
+                t.Wait()
+                require ran "never ran")
+
+        taskOuter.Wait()
+
 type private DualDisposable(syncDispose: unit -> unit, asyncDispose: unit -> ValueTask) =
     interface IDisposable with member _.Dispose() = syncDispose()
     interface IAsyncDisposable with member _.DisposeAsync() = asyncDispose()
@@ -1662,6 +1717,8 @@ let runAllTests () =
     testExceptionThrownInFinally ()
     test2ndExceptionThrownInFinally ()
     testTaskUsesSyncContext ()
+    testBackgroundTaskEscapesSyncContext ()
+    testBackgroundTaskStaysOnSameThreadIfAlreadyOnBackground ()
     testExceptionAttachedToTaskWithoutAwait ()
     testExceptionAttachedToTaskWithAwait ()
     testCancellationIdentity ()

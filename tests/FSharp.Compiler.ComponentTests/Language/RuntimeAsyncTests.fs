@@ -967,15 +967,16 @@ let f () : Task<int> =
         |> shouldSucceed
 
     [<Theory>]
-    [<InlineData("on", "helper work")>]
+    [<InlineData("on", "helper work Invoke")>]
     [<InlineData("off", "")>]
     let ``FSharp.Core task is runtime managed only with the runtime-async feature`` (mode: string, runtimeAsyncMethods: string) =
         FSharp """
 module Consumer
 let helper (value: int) = task { let! value = System.Threading.Tasks.Task.FromResult value in return value + 2 }
 let work () = task { let! value = helper 40 in return value }
+let background () = backgroundTask { return 1 }
 [<EntryPoint>]
-let main _ = if work().Result = 42 then 0 else 1
+let main _ = if work().Result + background().Result = 43 then 0 else 1
 """
         |> withLangVersionPreview
         |> withFSharpCoreShippedNet

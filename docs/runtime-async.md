@@ -360,7 +360,7 @@ type RuntimeTaskBuilder() =
         continuation (AsyncHelpers.Await task)
 ```
 
-FSharp.Core provides runtime-managed `task` and `taskSeq` builders in `Microsoft.FSharp.Control.RuntimeAsync.TaskExpressions`. They require .NET 11 or later. The [component tests](../tests/FSharp.Compiler.ComponentTests/Language/RuntimeAsync/README.md) contain a separate `async2` sample for cold, cancellable computations.
+FSharp.Core provides runtime-managed `task`, `backgroundTask` and `taskSeq` builders in `Microsoft.FSharp.Control.RuntimeAsync.TaskExpressions`. They require .NET 11 or later. The [component tests](../tests/FSharp.Compiler.ComponentTests/Language/RuntimeAsync/README.md) contain a separate `async2` sample for cold, cancellable computations.
 
 ### Unsupported positions for inline runtime-async code
 
@@ -406,7 +406,7 @@ Other behavior:
 * Early disposal keeps ordinary sequence precedence: an outer cleanup failure replaces an inner one.
 * Runtime-async inputs that are consumed immediately stay adjacent to their awaits, so the runtime can fuse the calls.
 * Opaque recipes are rejected.
-* The compiler does not hand off tail `yield!` calls.
+* Neither the compiler nor `taskSeq` hands off tail `yield!` calls. As in C# async iterators, each recursive `yield!` keeps its parent enumerator, so write long-running producers with `while`.
 * Builder-generated `MoveNextAsync` methods can lose sequence points, so source stepping is not guaranteed.
 
 Run the async-sequence tests with:

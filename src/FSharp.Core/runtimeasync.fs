@@ -81,7 +81,8 @@ type TaskBuilder() =
     member inline _.Return(value: 'T) =
         value
 
-    member inline _.Combine(_: unit, [<InlineIfLambda>] rest: unit -> 'T) = rest ()
+    member inline _.Combine(_: unit, [<InlineIfLambda>] rest: unit -> 'T) =
+        rest ()
 
     member inline _.While([<InlineIfLambda>] guard: unit -> bool, [<InlineIfLambda>] body: unit -> unit) =
         while guard () do
@@ -120,6 +121,23 @@ type TaskBuilder() =
                     body iterator.Current
         )
 
+/// <summary>Builds tasks like <c>task</c>, but starts them on the thread pool unless already running on it.</summary>
+/// <remarks>Requires .NET 11 or later.</remarks>
+type BackgroundTaskBuilder() =
+    inherit TaskBuilder()
+
+    [<NoDynamicInvocation>]
+    member inline _.Run([<InlineIfLambda>] body: unit -> 'T) =
+        let start = Func<Task<'T>>(fun () -> __runtimeAsyncReturn (body ()))
+
+        if
+            isNull Threading.SynchronizationContext.Current
+            && obj.ReferenceEquals(TaskScheduler.Current, TaskScheduler.Default)
+        then
+            start.Invoke()
+        else
+            Task.Run start
+
 /// <summary>Builds cold, pull-driven asynchronous sequences using the .NET runtime.</summary>
 /// <remarks>Requires .NET 11 or later.</remarks>
 type TaskSeqBuilder() =
@@ -129,6 +147,11 @@ type TaskSeqBuilder() =
     [<NoDynamicInvocation>]
     member inline _.Source(source: Async<'T>) =
         Async.StartImmediateAsTask(source, __runtimeAsyncSequenceCancellationToken ())
+
+    /// <summary>Starts a task with the enumeration cancellation token.</summary>
+    [<NoDynamicInvocation>]
+    member inline _.Source([<InlineIfLambda>] factory: Threading.CancellationToken -> Task<'T>) =
+        factory (__runtimeAsyncSequenceCancellationToken ())
 
     member inline _.Zero() : seq<'T> =
         Seq.empty
@@ -188,16 +211,17 @@ type TaskSeqBuilder() =
         this.For(source, fun value -> this.Yield value)
 
 module BuilderExtensions =
+    let inline private start (awaiter: ^Awaiter) =
+        Started(fun () ->
+            if not (^Awaiter: (member get_IsCompleted: unit -> bool) awaiter) then
+                AsyncHelpers.UnsafeAwaitAwaiter awaiter
+
+            (^Awaiter: (member GetResult: unit -> 'T) awaiter))
+
     type AwaitableBuilderBase with
         [<NoEagerConstraintApplication>]
-        member inline _.Source(source: ^Awaitable) =
-            let awaiter = (^Awaitable: (member GetAwaiter: unit -> ^Awaiter) source)
-
-            Started(fun () ->
-                if not (^Awaiter: (member get_IsCompleted: unit -> bool) awaiter) then
-                    AsyncHelpers.UnsafeAwaitAwaiter awaiter
-
-                (^Awaiter: (member GetResult: unit -> 'T) awaiter))
+        member inline _.Source(source: ^Awaitable) : Started<'T> =
+            start (^Awaitable: (member GetAwaiter: unit -> ^Awaiter) source)
 
     type TaskBuilder with
         member inline _.Using(resource: 'R :> IDisposable | null, [<InlineIfLambda>] body: 'R -> 'T) =
@@ -211,9 +235,16 @@ module BuilderExtensions =
         member inline _.Using(resource: 'R :> IDisposable | null, [<InlineIfLambda>] body: 'R -> seq<'T>) =
             RuntimeHelpers.EnumerateUsing resource body
 
+        [<NoDynamicInvocation; NoEagerConstraintApplication>]
+        member inline _.Source([<InlineIfLambda>] factory: Threading.CancellationToken -> ^Awaitable) : Started<'T> =
+            start (
+                ^Awaitable: (member GetAwaiter: unit -> ^Awaiter) (factory (__runtimeAsyncSequenceCancellationToken ()))
+            )
+
 /// <summary>Runtime-managed builders selected by --features:runtime-async=on in preview language mode.
 /// The builders can also be selected by qualified name.</summary>
 module TaskExpressions =
     let task = TaskBuilder()
+    let backgroundTask = BackgroundTaskBuilder()
     let taskSeq = TaskSeqBuilder()
 #endif

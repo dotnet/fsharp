@@ -105,7 +105,9 @@ let private testCancellation () =
         let source =
             asyncSeq2 {
                 let! token = Async.CancellationToken
-                yield token = cts.Token
+                let! taskToken = fun (token: CancellationToken) -> Task.FromResult token
+                let! valueTaskToken = fun (token: CancellationToken) -> ValueTask<CancellationToken> token
+                yield token = cts.Token && taskToken = cts.Token && valueTaskToken = cts.Token
                 do! Async.Sleep 10_000
                 resumed <- true
                 yield false
@@ -113,7 +115,7 @@ let private testCancellation () =
 
         use enumerator = source.GetAsyncEnumerator(cts.Token)
         let! moved = enumerator.MoveNextAsync()
-        assertTrue "Async receives the enumeration token" (moved && enumerator.Current)
+        assertTrue "Async and token factories receive the enumeration token" (moved && enumerator.Current)
         let pending = enumerator.MoveNextAsync()
         cts.Cancel()
         let cancelled = rejectsWith<OperationCanceledException> pending
