@@ -3416,7 +3416,8 @@ module internal ParseAndCheckFile =
                                 None,
                                 TcResultsSink.WithSink sink,
                                 tcState,
-                                parsedMainInput
+                                parsedMainInput,
+                                Some sourceText
                             )
 
                         return result

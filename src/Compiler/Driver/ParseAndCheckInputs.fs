@@ -1388,12 +1388,6 @@ let CheckMultipleInputsFinish (results, tcState: TcState) =
 
     (tcEnvAtEndOfLastFile, topAttrs, implFiles, ccuSigsForFiles), tcState
 
-let CheckOneInputAndFinish (checkForErrors, tcConfig: TcConfig, tcImports, tcGlobals, prefixPathOpt, tcSink, tcState, input) =
-    cancellable {
-        let! result, tcState = CheckOneInput(checkForErrors, tcConfig, tcImports, tcGlobals, prefixPathOpt, tcSink, tcState, input, None)
-        let finishedResult = CheckMultipleInputsFinish([ result ], tcState)
-        return finishedResult
-    }
 let CheckClosedInputSetFinish (declaredImpls: CheckedImplFile list, tcState) =
     // Latest contents to the CCU
     let ccuContents =

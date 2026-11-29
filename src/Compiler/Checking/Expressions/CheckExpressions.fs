@@ -10971,7 +10971,7 @@ and TcMethodApplication
 
     /// STEP 5. Build the argument list. Adjust for optional arguments, byref arguments and coercions.
 
-    let objArgPreBinder, objArgs, allArgsPreBinders, allArgs, allArgsCoerced, optArgPreBinder, paramArrayPreBinders, outArgExprs, outArgTmpBinds =
+    let objArgPreBinder, objArgs, allArgsPreBinders, allArgsCoerced, optArgPreBinder, paramArrayPreBinders, outArgExprs, outArgTmpBinds =
         
         // We apply CallerArgumentExpression to optional parameters only when the method call has syntactic arguments.
         // Otherwise, we cannot get the range of the argument. The argument range will be the method name range.
