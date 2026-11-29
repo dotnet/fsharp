@@ -1040,11 +1040,12 @@ type private MemoEntry =
       IsPromotable: Lazy<bool>
       Join: Lazy<MemoJoin> }
 
-/// Off for unguarded matches without split points, and where the caller must keep the match shape.
+/// Which repeated parts of a match become shared functions.
 [<RequireQualifiedAccess>]
 type private JoinPromotion =
     | Disabled
-    | Enabled
+    | States
+    | StatesAndGuards
 
 /// Rethrow an exception from a position that is not a real .NET exception handler, such as the handler
 /// function a computation expression builder is given to simulate one. The IL 'rethrow' instruction is not
@@ -1102,7 +1103,7 @@ let private CompilePatternBasic
     let localActions = ResizeArray<Val list * Expr ref * Expr>()
     clauses |> List.iter (fun clause ->
         let (TTarget(vs, body, flags)) = clause.Target
-        if not preserveMatchShape && joinPromotion.IsEnabled then
+        if not preserveMatchShape && not joinPromotion.IsDisabled then
             let cell = ref body
             localActions.Add(vs, cell, body)
             matchBuilder.AddTarget(TTarget(vs, Expr.Link cell, flags)) |> ignore
@@ -1205,7 +1206,8 @@ let private CompilePatternBasic
     let memo =
         match joinPromotion with
         | JoinPromotion.Disabled -> None
-        | JoinPromotion.Enabled ->
+        | JoinPromotion.States
+        | JoinPromotion.StatesAndGuards ->
             Some
                 (struct (
                     Dictionary<MemoKey, MemoEntry>(),
@@ -1272,7 +1274,7 @@ let private CompilePatternBasic
 
     let shareGuard i (vs: Val list) (whenExpr: Expr) =
         match memo with
-        | Some(struct (_, guardMemo, _, _)) when not preserveMatchShape ->
+        | Some(struct (_, guardMemo, _, _)) when not preserveMatchShape && joinPromotion.IsStatesAndGuards ->
             match guardMemo.TryGetValue i with
             | false, _ ->
                 let cell = ref whenExpr
@@ -1963,7 +1965,9 @@ let isProblematicClause (clause: MatchClause) =
         ips.Length > 0 && Span.exists id (ips.AsSpan (0, ips.Length - 1))
 
 let rec CompilePattern  g denv amap tcVal infoReader mExpr mMatch warnOnUnused preserveMatchShape promoteJoins actionOnFailure (origInputVal, origInputValTypars, origInputExprOpt) (clausesL: MatchClause list) inputTy resultTy =
-    let joinPromotion = if promoteJoins then JoinPromotion.Enabled else JoinPromotion.Disabled
+    let joinPromotion, statePromotion =
+        if promoteJoins then JoinPromotion.StatesAndGuards, JoinPromotion.States
+        else JoinPromotion.Disabled, JoinPromotion.Disabled
     match clausesL with
     | _ when List.exists isProblematicClause clausesL ->
 
@@ -1971,7 +1975,7 @@ let rec CompilePattern  g denv amap tcVal infoReader mExpr mMatch warnOnUnused p
         let warnOnUnused = false // we can't turn this on since we're pretending all partials fail in order to control the complexity of this.
         let warnOnIncomplete = true
         let clausesPretendAllPartialFail = clausesL |> List.collect (fun (MatchClause(p, whenOpt, tg, m)) -> [MatchClause(erasePartialPatterns p, whenOpt, tg, m)])
-        let _ = CompilePatternBasic g denv amap tcVal infoReader mExpr mMatch warnOnUnused warnOnIncomplete preserveMatchShape joinPromotion actionOnFailure (origInputVal, origInputValTypars, origInputExprOpt) clausesPretendAllPartialFail inputTy resultTy
+        let _ = CompilePatternBasic g denv amap tcVal infoReader mExpr mMatch warnOnUnused warnOnIncomplete preserveMatchShape statePromotion actionOnFailure (origInputVal, origInputValTypars, origInputExprOpt) clausesPretendAllPartialFail inputTy resultTy
         let warnOnIncomplete = false
 
         // Partial and when clauses cause major code explosion if treated naively
@@ -2000,5 +2004,5 @@ let rec CompilePattern  g denv amap tcVal infoReader mExpr mMatch warnOnUnused p
         atMostOneProblematicClauseAtATime clausesL
 
     | _ ->
-        let joinPromotion = if clausesL |> List.exists (fun c -> c.GuardExpr.IsSome) then joinPromotion else JoinPromotion.Disabled
+        let joinPromotion = if clausesL |> List.exists (fun c -> c.GuardExpr.IsSome) then statePromotion else JoinPromotion.Disabled
         CompilePatternBasic g denv amap tcVal infoReader mExpr mMatch warnOnUnused true preserveMatchShape joinPromotion actionOnFailure (origInputVal, origInputValTypars, origInputExprOpt) clausesL inputTy resultTy
