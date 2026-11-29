@@ -15,6 +15,7 @@ open FSharp.Compiler.AbstractIL.Support
 open Internal.Utilities.Library
 open FSharp.Compiler.AbstractIL.StrongNameSign
 open FSharp.Compiler.AbstractIL.ILPdbWriter
+open FSharp.Compiler.Diagnostics
 open FSharp.Compiler.DiagnosticsLogger
 open FSharp.Compiler.IO
 open FSharp.Compiler.Text.Range
@@ -519,7 +520,7 @@ type cenv =
 
       emitTailcalls: bool
 
-      deterministic: bool    
+      deterministic: bool
 
       desiredMetadataVersion: ILVersionInfo
 
@@ -588,6 +589,8 @@ type cenv =
       referenceAssemblyOnly: bool
 
       pdbImports: Dictionary<ILDebugImports, PdbImports>
+
+      phaseTimer: Activity.Profiling.PhaseTimer
     }
     member cenv.GetTable (tab: TableName) = cenv.tables[tab.Index]
 
@@ -691,7 +694,7 @@ let GetTypeNameAsElemPair cenv n =
 
 let rec GenTypeDefPass1 enc cenv (tdef: ILTypeDef) =
     ignore (cenv.typeDefs.AddUniqueEntry "type index" (fun (TdKey (_, n)) -> n) (TdKey (enc, tdef.Name)))
- 
+
     // Verify that the typedef contains fewer than maximumMethodsPerDotNetType
     let count = tdef.Methods.AsArray().Length
     if count > maximumMethodsPerDotNetType then
@@ -838,10 +841,10 @@ let hasthisToByte hasthis =
      | ILThisConvention.InstanceExplicit -> e_IMAGE_CEE_CS_CALLCONV_INSTANCE_EXPLICIT
      | ILThisConvention.Static -> 0x00uy
 
-let callconvToByte ntypars (Callconv (hasthis, bcc)) =
-    hasthisToByte hasthis |||
+let callconvToByte ntypars (callconv: ILCallingConv) =
+    hasthisToByte callconv.ThisConv |||
     (if ntypars > 0 then e_IMAGE_CEE_CS_CALLCONV_GENERIC else 0x00uy) |||
-    (match bcc with
+    (match callconv.BasicConv with
     | ILArgConvention.FastCall -> e_IMAGE_CEE_CS_CALLCONV_FASTCALL
     | ILArgConvention.StdCall -> e_IMAGE_CEE_CS_CALLCONV_STDCALL
     | ILArgConvention.ThisCall -> e_IMAGE_CEE_CS_CALLCONV_THISCALL
@@ -1101,7 +1104,7 @@ let GetMemberAccessFlags access =
 
 exception MethodDefNotFound
 
-let private MethodDefIdxExists cenv (mref: ILMethodRef) = 
+let private MethodDefIdxExists cenv (mref: ILMethodRef) =
     let tref = mref.DeclaringTypeRef
     if not (isTypeRefLocal tref) then
         // Method referred to by method impl, event or property is not in a type defined in this module.
@@ -1328,7 +1331,7 @@ and GenTypeDefPass2 pidx enc cenv (tdef: ILTypeDef) =
         // Now generate or assign index numbers for tables referenced by the maps.
         // Don't yet generate contents of these tables - leave that to pass3, as
         // code may need to embed these entries.
-        cenv.implementsIdxs[tidx] <- tdef.Implements.Value |> List.map (fun x -> GenImplementsPass2 cenv env tidx x.Type)            
+        cenv.implementsIdxs[tidx] <- tdef.Implements.Value |> List.map (fun x -> GenImplementsPass2 cenv env tidx x.Type)
 
         tdef.Fields.AsList() |> List.iter (GenFieldDefPass2 tdef cenv tidx)
         tdef.Methods |> Seq.iter (GenMethodDefPass2 tdef cenv tidx)
@@ -1601,7 +1604,7 @@ type ExceptionClauseSpec = int * int * int * int * ExceptionClauseKind
 
 /// Arbitrary value
 [<Literal>]
-let CodeBufferCapacity = 200 
+let CodeBufferCapacity = 200
 
 /// Buffer to write results of emitting code into. Also record:
 ///   - branch sources (where fixups will occur)
@@ -1669,6 +1672,13 @@ type CodeBuffer =
         codebuf.EmitInt32 0xdeadbeef
 
     member codebuf.RecordReqdBrFixups i tgs =
+        // Fixups are prepended at the current code position while the stream is emitted linearly, so the
+        // recorded fixupLoc is strictly increasing across calls. This means codebuf.reqdBrFixups ends up in
+        // strictly descending fixupLoc order, which applyBrFixups relies on (it uses List.rev instead of sorting).
+        // Assert the invariant here at its source rather than re-sorting defensively later.
+        match codebuf.reqdBrFixups with
+        | (_, prevLoc, _) :: _ -> System.Diagnostics.Debug.Assert(codebuf.code.Position > prevLoc, "RecordReqdBrFixups: fixupLoc must be strictly increasing")
+        | [] -> ()
         codebuf.reqdBrFixups <- (i, codebuf.code.Position, tgs) :: codebuf.reqdBrFixups
         // Write a special value in that we check later when applying the fixup
         // Value is 0x11 {deadbbbb}* where 11 is for the instruction and deadbbbb is for each target
@@ -1699,7 +1709,8 @@ module Codebuf =
         go 0 (Array.length arr)
 
     let applyBrFixups (origCode : byte[]) origExnClauses origReqdStringFixups (origAvailBrFixups: Dictionary<ILCodeLabel, int>) origReqdBrFixups origSeqPoints origScopes =
-      let orderedOrigReqdBrFixups = origReqdBrFixups |> List.sortBy (fun (_, fixupLoc, _) -> fixupLoc)
+      // RecordReqdBrFixups produces fixups in strictly descending fixupLoc order.
+      let orderedOrigReqdBrFixups = List.rev origReqdBrFixups
 
       use newCode = ByteBuffer.Create origCode.Length
 
@@ -2189,7 +2200,7 @@ module Codebuf =
               StartOffset=startOffset
               EndOffset=endOffset
               Locals=
-                  [| for x in ls do 
+                  [| for x in ls do
                        if x.LocalName <> "" then
                            { Name=x.LocalName
                              Signature= (try localSigs[x.LocalIndex] with _ -> failwith ("local variable index "+string x.LocalIndex+"in debug info does not reference a valid local"))
@@ -2338,12 +2349,12 @@ module Codebuf =
             applyBrFixups origCode origExnClauses origReqdStringFixups origAvailBrFixups origReqdBrFixups origSeqPoints origScopes
 
         let rootScope =
-            { 
+            {
               Children= Array.ofList newScopes
               StartOffset=0
               EndOffset=newCode.Length
-              Locals=[| |] 
-              Imports = importScope 
+              Locals=[| |]
+              Imports = importScope
             }
 
         (newReqdStringFixups, newExnClauses, newCode, newSeqPoints, rootScope)
@@ -2357,7 +2368,7 @@ let GetFieldDefTypeAsBlobIdx cenv env ty =
     GetBytesAsBlobIdx cenv bytes
 
 let GenPdbImport (cenv: cenv) (input: ILDebugImport) =
-    match input with 
+    match input with
     | ILDebugImport.ImportType ty ->
         let tspec = ty.TypeSpec
         let tok = getTypeInfoAsTypeDefOrRefEncoded cenv (tspec.Scope, tspec.Enclosing, tspec.Name)
@@ -2366,13 +2377,13 @@ let GenPdbImport (cenv: cenv) (input: ILDebugImport) =
     | ILDebugImport.ImportNamespace nsp -> PdbImport.ImportNamespace nsp
 
 let rec GenPdbImports (cenv: cenv) (input: ILDebugImports option) =
-    match input with 
+    match input with
     | None -> None
-    | Some ilImports -> 
+    | Some ilImports ->
         match cenv.pdbImports.TryGetValue(ilImports) with
         | true, v -> Some v
         | _ ->
-            let v : PdbImports = 
+            let v : PdbImports =
                 { Imports = ilImports.Imports |> Array.map (GenPdbImport cenv)
                   Parent = GenPdbImports cenv ilImports.Parent }
             cenv.pdbImports[ilImports] <- v
@@ -2541,7 +2552,7 @@ let rec GetGenericParamAsGenericParamRow cenv _env idx owner gp =
         (if gp.HasNotNullableValueTypeConstraint then 0x0008 else 0x0000) |||
         (if gp.HasDefaultConstructorConstraint then 0x0010 else 0x0000) |||
         (if gp.HasAllowsRefStruct then 0x0020 else 0x0000)
-   
+
 
     let mdVersionMajor, _ = metadataSchemaVersionSupportedByCLRVersion cenv.desiredMetadataVersion
     if (mdVersionMajor = 1) then
@@ -2916,6 +2927,7 @@ let rec GenTypeDefPass3 enc cenv (tdef: ILTypeDef) =
         // ClassLayout entry if needed
         match tdef.Layout with
         | ILTypeDefLayout.Auto -> ()
+        | ILTypeDefLayout.Extended -> ()  // No ClassLayout row for Extended; bits are in TypeAttributes
         | ILTypeDefLayout.Sequential layout | ILTypeDefLayout.Explicit layout ->
             if Option.isSome layout.Pack || Option.isSome layout.Size then
                 AddUnsharedRow cenv TableNames.ClassLayout
@@ -3057,36 +3069,45 @@ and GetModuleAsRow (cenv: cenv) (modul: ILModuleDef) =
            Guid 0 |]
 
 
-let rowElemCompare (e1: RowElement) (e2: RowElement) =
-    let c = compare e1.Val e2.Val
-    if c <> 0 then c else
-    compare e1.Tag e2.Tag
-
 let TableRequiresSorting tab =
     List.memAssoc tab sortedTableInfo
 
 let SortTableRows tab (rows: GenericRow[]) =
     assert (TableRequiresSorting tab)
     let col = List.assoc tab sortedTableInfo
-    rows
-        // This needs to be a stable sort, so we use List.sortWith
-        |> Array.toList
-        |> List.sortWith (fun r1 r2 -> rowElemCompare r1[col] r2[col])
-        |> Array.ofList
-        //|> Array.map SharedRow
+    let n = rows.Length
+    if n <= 1 then
+        rows
+    else
+        System.Diagnostics.Debug.Assert(n <= 0xFFFFFF, "metadata table exceeds the 2^24-1 RID limit")
+        // Pack the key column per row into one int64: [Val:31 @ bit32][Tag:8 @ bit24][originalPos:24 @ bit0].
+        // Sorting the int64[] then orders by (Val, Tag, pos) = a stable (Val, Tag) sort.
+        let keys =
+            [| for i in 0 .. n - 1 ->
+                let e = rows[i][col]
+                ((int64 e.Val) <<< 32) ||| ((int64 e.Tag) <<< 24) ||| int64 i |]
+
+        System.Array.Sort keys
+        let result = [| for key in keys -> rows[int (key &&& 0xFFFFFFL)] |]
+        result
 
 let GenModule (cenv : cenv) (modul: ILModuleDef) =
+    cenv.phaseTimer.Next "Module Generation Preparation"
     let midx = AddUnsharedRow cenv TableNames.Module (GetModuleAsRow cenv modul)
     List.iter (GenResourcePass3 cenv) (modul.Resources.AsList())
     let tdefs = destTypeDefsWithGlobalFunctionsFirst cenv.ilg modul.TypeDefs
-    reportTime "Module Generation Preparation"
+
+    cenv.phaseTimer.Next "Module Generation Pass 1"
     GenTypeDefsPass1 [] cenv tdefs
-    reportTime "Module Generation Pass 1"
+
+    cenv.phaseTimer.Next "Module Generation Pass 2"
     GenTypeDefsPass2 0 [] cenv tdefs
-    reportTime "Module Generation Pass 2"
+
+    cenv.phaseTimer.Next "Module Generation Pass 3"
     (match modul.Manifest with None -> () | Some m -> GenManifestPass3 cenv m)
     GenTypeDefsPass3 [] cenv tdefs
-    reportTime "Module Generation Pass 3"
+
+    cenv.phaseTimer.Next "Module Generation Pass 4"
     GenCustomAttrsPass3Or4 cenv (hca_Module, midx) modul.CustomAttrs
     // GenericParam is the only sorted table indexed by Columns in other tables (GenericParamConstraint\CustomAttributes).
     // Hence we need to sort it before we emit any entries in GenericParamConstraint\CustomAttributes that are attached to generic params.
@@ -3094,7 +3115,6 @@ let GenModule (cenv : cenv) (modul: ILModuleDef) =
     // the key --> index map since it is no longer valid
     cenv.GetTable(TableNames.GenericParam).SetRowsOfSharedTable (SortTableRows TableNames.GenericParam (cenv.GetTable(TableNames.GenericParam).GenericRowsOfTable))
     GenTypeDefsPass4 [] cenv tdefs
-    reportTime "Module Generation Pass 4"
 
 /// Arbitrary value
 [<Literal>]
@@ -3107,12 +3127,13 @@ let DataCapacity = 200
 let ResourceCapacity = 200
 
 let generateIL (
+    phaseTimer: Activity.Profiling.PhaseTimer,
     requiredDataFixups,
     desiredMetadataVersion,
     generatePdb,
     ilg: ILGlobals,
     emitTailcalls,
-    deterministic,  
+    deterministic,
     referenceAssemblyOnly,
     referenceAssemblyAttribOpt: ILAttribute option,
     allGivenSources,
@@ -3153,7 +3174,7 @@ let generateIL (
                 MetadataTable.Unshared (MetadataTable<UnsharedRow>.New ("row table "+string i, EqualityComparer.Default)))
     use cenv =
         { emitTailcalls=emitTailcalls
-          deterministic = deterministic         
+          deterministic = deterministic
           ilg = ilg
           desiredMetadataVersion=desiredMetadataVersion
           requiredDataFixups= requiredDataFixups
@@ -3186,10 +3207,13 @@ let generateIL (
           normalizeAssemblyRefs = normalizeAssemblyRefs
           hasInternalsVisibleToAttrib = hasInternalsVisibleToAttrib
           referenceAssemblyOnly = referenceAssemblyOnly
-          pdbImports = Dictionary<_, _>(HashIdentity.Reference) }
+          pdbImports = Dictionary<_, _>(HashIdentity.Reference)
+          phaseTimer = phaseTimer }
 
     // Now the main compilation step
     GenModule cenv m
+
+    phaseTimer.Next "Finalize Module Generation Results"
 
     for doc in allGivenSources do
         cenv.EmitDebugDocument(doc)
@@ -3238,7 +3262,7 @@ let generateIL (
        EventTokenMap = (fun t edef ->
         let tidx = idxForNestedTypeDef t
         getUncodedToken TableNames.Event (cenv.eventDefs.GetTableEntry (EventKey (tidx, edef.Name)))) }
-    reportTime "Finalize Module Generation Results"
+
     // New return the results
     let data = cenv.data.AsMemory().ToArray()
     let resources = cenv.resources.AsMemory().ToArray()
@@ -3266,11 +3290,12 @@ let TableCapacity = 20000
 let MetadataCapacity = 500000
 
 let writeILMetadataAndCode (
+    phaseTimer: Activity.Profiling.PhaseTimer,
     generatePdb,
     desiredMetadataVersion,
     ilg,
     emitTailcalls,
-    deterministic,   
+    deterministic,
     referenceAssemblyOnly,
     referenceAssemblyAttribOpt,
     allGivenSources,
@@ -3287,12 +3312,13 @@ let writeILMetadataAndCode (
 
     let strings, userStrings, blobs, guids, tables, entryPointToken, code, requiredStringFixups, data, resources, pdbData, mappings =
       generateIL (
+          phaseTimer,
           requiredDataFixups,
           desiredMetadataVersion,
           generatePdb,
           ilg,
           emitTailcalls,
-          deterministic,       
+          deterministic,
           referenceAssemblyOnly,
           referenceAssemblyAttribOpt,
           allGivenSources,
@@ -3300,7 +3326,7 @@ let writeILMetadataAndCode (
           cilStartAddress,
           normalizeAssemblyRefs)
 
-    reportTime "Generated Tables and Code"
+    phaseTimer.Next "Layout Header of Tables"
     let tableSize (tab: TableName) = tables[tab.Index].Count
 
    // Now place the code
@@ -3372,7 +3398,7 @@ let writeILMetadataAndCode (
       (if tableSize TableNames.GenericParamConstraint > 0 then 0x00001000 else 0x00000000) |||
       0x00000200
 
-    reportTime "Layout Header of Tables"
+    phaseTimer.Next "Build String/Blob Address Tables"
 
     let guidAddress n = (if n = 0 then 0 else (n - 1) * 0x10 + 0x01)
 
@@ -3416,7 +3442,7 @@ let writeILMetadataAndCode (
         if n >= blobAddressTable.Length then failwith "blob index out of range"
         blobAddressTable[n]
 
-    reportTime "Build String/Blob Address Tables"
+    phaseTimer.Next "Sort Tables"
 
     let sortedTables =
       Array.init 64 (fun i ->
@@ -3425,7 +3451,7 @@ let writeILMetadataAndCode (
           let rows = tab.GenericRowsOfTable
           if TableRequiresSorting tabName then SortTableRows tabName rows else rows)
 
-    reportTime "Sort Tables"
+    phaseTimer.Next "Write Header of tablebuf"
 
     let codedTables =
 
@@ -3540,7 +3566,7 @@ let writeILMetadataAndCode (
                 tablesBuf.EmitInt32 rows.Length
 
 
-        reportTime "Write Header of tablebuf"
+        phaseTimer.Next "Write Tables to tablebuf"
 
       // The tables themselves
         for rows in sortedTables do
@@ -3575,7 +3601,7 @@ let writeILMetadataAndCode (
 
         tablesBuf.AsMemory().ToArray()
 
-    reportTime "Write Tables to tablebuf"
+    phaseTimer.Next "Layout Metadata"
 
     let tablesStreamUnpaddedSize = codedTables.Length
     // QUERY: extra 4 empty bytes in array.exe - why? Include some extra padding after
@@ -3592,7 +3618,7 @@ let writeILMetadataAndCode (
     let blobsChunk, _next = chunk blobsStreamPaddedSize next
     let blobsStreamPadding = blobsChunk.size - blobsStreamUnpaddedSize
 
-    reportTime "Layout Metadata"
+    phaseTimer.Next "Write Metadata Header"
 
     let metadata, guidStart =
       use mdbuf = ByteBuffer.Create(MetadataCapacity, useArrayPool = true)
@@ -3627,20 +3653,21 @@ let writeILMetadataAndCode (
       mdbuf.EmitInt32 blobsChunk.size
       mdbuf.EmitIntsAsBytes [| 0x23; 0x42; 0x6c; 0x6f; 0x62; 0x00; 0x00; 0x00; (* #Blob000 *)|]
 
-      reportTime "Write Metadata Header"
+      phaseTimer.Next "Write Metadata Tables"
      // Now the coded tables themselves
       mdbuf.EmitBytes codedTables
       for i = 1 to tablesStreamPadding do
           mdbuf.EmitIntAsByte 0x00
-      reportTime "Write Metadata Tables"
 
+      phaseTimer.Next "Write Metadata Strings"
      // The string stream
       mdbuf.EmitByte 0x00uy
       for s in strings do
           mdbuf.EmitBytes s
       for i = 1 to stringsStreamPadding do
           mdbuf.EmitIntAsByte 0x00
-      reportTime "Write Metadata Strings"
+
+      phaseTimer.Next "Write Metadata User Strings"
      // The user string stream
       mdbuf.EmitByte 0x00uy
       for s in userStrings do
@@ -3650,11 +3677,12 @@ let writeILMetadataAndCode (
       for i = 1 to userStringsStreamPadding do
           mdbuf.EmitIntAsByte 0x00
 
-      reportTime "Write Metadata User Strings"
+      phaseTimer.Next "Write GUID Stream"
     // The GUID stream
       let guidStart = mdbuf.Position
       Array.iter mdbuf.EmitBytes guids
 
+      phaseTimer.Next "Write Blob Stream"
     // The blob stream
       mdbuf.EmitByte 0x00uy
       for s in blobs do
@@ -3662,11 +3690,11 @@ let writeILMetadataAndCode (
           mdbuf.EmitBytes s
       for i = 1 to blobsStreamPadding do
           mdbuf.EmitIntAsByte 0x00
-      reportTime "Write Blob Stream"
      // Done - close the buffer and return the result.
       mdbuf.AsMemory().ToArray(), guidStart
 
 
+    phaseTimer.Next "Fixup Metadata"
    // Now we know the user string tables etc. we can fixup the
    // uses of strings in the code
     for codeStartAddr, l in requiredStringFixups do
@@ -3678,7 +3706,6 @@ let writeILMetadataAndCode (
               let token = getUncodedToken TableNames.UserStrings (userStringAddress userStringIndex)
               if (Bytes.get code (locInCode-1) <> i_ldstr) then failwith "strings-in-code fixup: not at ldstr instruction!"
               applyFixup32 code locInCode token
-    reportTime "Fixup Metadata"
 
     entryPointToken, code, codePadding, metadata, data, resources, requiredDataFixups.Value, pdbData, mappings, guidStart
 
@@ -3741,7 +3768,8 @@ let writeDirectory os dict =
 let writeBytes (os: BinaryWriter) (chunk: byte[]) = os.Write(chunk, 0, chunk.Length)
 
 let writePdb (
-    dumpDebugInfo,   
+    phaseTimer: Activity.Profiling.PhaseTimer,
+    dumpDebugInfo,
     embeddedPDB,
     pdbfile,
     outfile,
@@ -3769,18 +3797,19 @@ let writePdb (
         match signer with
         | None -> ()
         | Some s ->
+            phaseTimer.Next "Signing Image"
             use fs = reopenOutput ()
             try
                 s.SignStream fs
             with exn ->
                 failwith $"Warning: A call to SignFile failed ({exn.Message})"
-        reportTime "Signing Image"
 
     // Now we've done the bulk of the binary, do the PDB file and fixup the binary.
     match pdbfile with
     | None -> signImage reopenOutput
 
     | Some pdbfile ->
+        phaseTimer.Next "Write PDB"
         let idd =
             match pdbInfoOpt with
             | Some (originalLength, contentId, stream: MemoryStream, algorithmName, checkSum) ->
@@ -3805,6 +3834,8 @@ let writePdb (
                     getInfoForPortablePdb contentId pdbfile pathMap debugDataChunk debugDeterministicPdbChunk debugChecksumPdbChunk algorithmName checkSum embeddedPDB deterministic
             | None -> [| |]
 
+        phaseTimer.Next "Finalize PDB"
+
         // Now we have the debug data we can go back and fill in the debug directory in the image
         use fs2 = reopenOutput ()
         let os2 = new BinaryWriter(fs2)
@@ -3828,7 +3859,6 @@ let writePdb (
                     os2.BaseStream.Seek (int64 (textV2P i.iddChunk.addr), SeekOrigin.Begin) |> ignore
                     if i.iddChunk.size < i.iddData.Length then failwith "Debug data area is not big enough. Debug info may not be usable"
                     writeBytes os2 i.iddData
-            reportTime "Finalize PDB"
 
             let gotoStartOfStream (stream:Stream) : Stream =
                 stream.Seek(0, SeekOrigin.Begin) |> ignore
@@ -3836,13 +3866,11 @@ let writePdb (
 
             signImage (fun () -> gotoStartOfStream os2.BaseStream)
             os2.Dispose()
-            reportTime "Generate PDB Info"
         with exn ->
             failwith ("Error while writing debug directory entry: " + exn.Message)
             (try os2.Dispose(); FileSystem.FileDeleteShim outfile with _ -> ())
             reraise()
-           
-    reportTime "Finish"
+
     pdbBytes
 
 type options =
@@ -3858,11 +3886,11 @@ type options =
      checksumAlgorithm: HashAlgorithm
      signer: ILStrongNameSigner option
      emitTailcalls: bool
-     deterministic: bool  
+     deterministic: bool
      dumpDebugInfo: bool
      referenceAssemblyOnly: bool
      referenceAssemblyAttribOpt: ILAttribute option
-     referenceAssemblySignatureHash : int option
+     referenceAssemblySignatureHash : int64 option
      pathMap: PathMap
      /// Hot reload baseline side channel: module-level CustomDebugInformation rows for
      /// F#-owned records in the portable PDB. Empty for ordinary compiles.
@@ -3871,12 +3899,13 @@ type options =
      /// IL method name. Empty for ordinary compiles.
      methodCustomDebugInfoRows: Map<string, PdbMethodCustomDebugInfo list> }
 
-let writeBinaryAux (stream: Stream, options: options, modul, normalizeAssemblyRefs) =
+let writeBinaryAux (phaseTimer: Activity.Profiling.PhaseTimer, stream: Stream, options: options, modul, normalizeAssemblyRefs) =
+
+    phaseTimer.Next "Prepare Public Key and PE Headers"
 
     // Store the public key from the signer into the manifest. This means it will be written
     // to the binary and also acts as an indicator to leave space for delay sign
 
-    reportTime "Write Started"
     let isDll = modul.IsDLL
     let ilg = options.ilg
 
@@ -3986,11 +4015,12 @@ let writeBinaryAux (stream: Stream, options: options, modul, normalizeAssemblyRe
 
           let entryPointToken, code, codePadding, metadata, data, resources, requiredDataFixups, pdbData, mappings, guidStart =
               writeILMetadataAndCode (
+                  phaseTimer,
                   options.pdbfile.IsSome,
                   desiredMetadataVersion,
                   ilg,
                   options.emitTailcalls,
-                  options.deterministic,                 
+                  options.deterministic,
                   options.referenceAssemblyOnly,
                   options.referenceAssemblyAttribOpt,
                   options.allGivenSources,
@@ -3999,7 +4029,7 @@ let writeBinaryAux (stream: Stream, options: options, modul, normalizeAssemblyRe
                   normalizeAssemblyRefs
               )
 
-          reportTime "Generated IL and metadata"
+          phaseTimer.Next "Layout image"
           let _codeChunk, next = chunk code.Length next
           let _codePaddingChunk, next = chunk codePadding.Length next
 
@@ -4033,6 +4063,7 @@ let writeBinaryAux (stream: Stream, options: options, modul, normalizeAssemblyRe
             | Some _, true ->
                 let pdbInfo =
                     generatePortablePdb
+                        phaseTimer
                         options.embedAllSource
                         options.embedSourceList
                         options.sourceLink
@@ -4051,6 +4082,8 @@ let writeBinaryAux (stream: Stream, options: options, modul, normalizeAssemblyRe
 
             | _ -> None
 
+          phaseTimer.Next "Layout rest of image"
+
           let debugDirectoryChunk, next =
             chunk (if options.pdbfile = None then
                         0x0
@@ -4060,17 +4093,21 @@ let writeBinaryAux (stream: Stream, options: options, modul, normalizeAssemblyRe
                         (if options.deterministic then sizeof_IMAGE_DEBUG_DIRECTORY else 0)
                   ) next
 
-          // The debug data is given to us by the PDB writer and appears to
-          // typically be the type of the data plus the PDB file name. We fill
-          // this in after we've written the binary. We approximate the size according
-          // to what PDB writers seem to require and leave extra space just in case...
-          let debugDataJustInCase = 40
-          let debugDataChunk, next =
-              chunk (align 0x4 (match options.pdbfile with
-                                | None -> 0
-                                | Some f -> (24
-                                            + System.Text.Encoding.Unicode.GetByteCount f // See bug 748444
-                                            + debugDataJustInCase))) next
+          // Portable CodeView data contains a 24-byte header followed by the
+          // mapped UTF-8 path and its terminator. Reserving from the original path
+          // would retain checkout-specific padding even after applying a path map.
+          let debugDataSize =
+              match options.pdbfile with
+              | None -> 0
+              | Some f when options.portablePDB ->
+                  let debugPath =
+                      if options.embeddedPDB then !!(Path.GetFileName f)
+                      else PathMap.apply options.pathMap f
+                  24 + System.Text.Encoding.UTF8.GetByteCount debugPath + 1
+              | Some f ->
+                  // Keep the conservative reservation for the native PDB writer.
+                  24 + System.Text.Encoding.Unicode.GetByteCount f + 40 // See bug 748444
+          let debugDataChunk, next = chunk (align 0x4 debugDataSize) next
 
           let debugChecksumPdbChunk, next =
               chunk (align 0x4 (match pdbInfoOpt with
@@ -4166,7 +4203,7 @@ let writeBinaryAux (stream: Stream, options: options, modul, normalizeAssemblyRe
           let imageEndSectionPhysLoc = nextPhys
           let imageEndAddr = next
 
-          reportTime "Layout image"
+          phaseTimer.Next "Writing Image"
 
           let write p (os: BinaryWriter) chunkName chunk =
               match p with
@@ -4204,16 +4241,16 @@ let writeBinaryAux (stream: Stream, options: options, modul, normalizeAssemblyRe
               | HashAlgorithm.Sha256 -> System.Security.Cryptography.SHA256.Create() :> System.Security.Cryptography.HashAlgorithm
 
           let hCode = sha.ComputeHash code
-          let hData = sha.ComputeHash data   
-          // Not yet suitable for the mvidsection optimization           
+          let hData = sha.ComputeHash data
+          // Not yet suitable for the mvidsection optimization
 
-          let deterministicId = 
+          let deterministicId =
             [| hCode
                hData
                match options.referenceAssemblyOnly, options.referenceAssemblySignatureHash with
                | true, Some impliedSigHash -> BitConverter.GetBytes(impliedSigHash)
-               | _ -> sha.ComputeHash metadata |] 
-            |> Array.collect id 
+               | _ -> sha.ComputeHash metadata |]
+            |> Array.collect id
             |> sha.ComputeHash
           let deterministicMvid () = deterministicId[0..15]
           let pdbData =
@@ -4579,10 +4616,11 @@ let writeBinaryAux (stream: Stream, options: options, modul, normalizeAssemblyRe
 
           pdbData, pdbInfoOpt, debugDirectoryChunk, debugDataChunk, debugChecksumPdbChunk, debugEmbeddedPdbChunk, debugDeterministicPdbChunk, textV2P, mappings
 
-    reportTime "Writing Image"
     pdbData, pdbInfoOpt, debugDirectoryChunk, debugDataChunk, debugChecksumPdbChunk, debugEmbeddedPdbChunk, debugDeterministicPdbChunk, textV2P, mappings
 
 let writeBinaryFiles (options: options, modul, normalizeAssemblyRefs) =
+
+    use phaseTimer = new Activity.Profiling.PhaseTimer()
 
     let stream =
         try
@@ -4596,7 +4634,7 @@ let writeBinaryFiles (options: options, modul, normalizeAssemblyRefs) =
     let pdbData, pdbInfoOpt, debugDirectoryChunk, debugDataChunk, debugChecksumPdbChunk, debugEmbeddedPdbChunk, debugDeterministicPdbChunk, textV2P, mappings =
         try
             try
-                writeBinaryAux(stream, options, modul, normalizeAssemblyRefs)
+                writeBinaryAux(phaseTimer, stream, options, modul, normalizeAssemblyRefs)
             finally
                 stream.Close()
 
@@ -4607,7 +4645,8 @@ let writeBinaryFiles (options: options, modul, normalizeAssemblyRefs) =
     let reopenOutput () =
         FileSystem.OpenFileForWriteShim(options.outfile, FileMode.Open, FileAccess.ReadWrite, FileShare.Read)
 
-    writePdb (options.dumpDebugInfo,      
+    writePdb (phaseTimer,
+        options.dumpDebugInfo,
         options.embeddedPDB,
         options.pdbfile,
         options.outfile,
@@ -4629,17 +4668,20 @@ let writeBinaryFiles (options: options, modul, normalizeAssemblyRefs) =
 
 let writeBinaryInMemory (options: options, modul, normalizeAssemblyRefs) =
 
+    use phaseTimer = new Activity.Profiling.PhaseTimer()
+
     let stream = new MemoryStream()
     let options = { options with referenceAssemblyOnly = false; referenceAssemblyAttribOpt = None; referenceAssemblySignatureHash = None }
     let pdbData, pdbInfoOpt, debugDirectoryChunk, debugDataChunk, debugChecksumPdbChunk, debugEmbeddedPdbChunk, debugDeterministicPdbChunk, textV2P, _mappings =
-        writeBinaryAux(stream, options, modul, normalizeAssemblyRefs)
+        writeBinaryAux(phaseTimer, stream, options, modul, normalizeAssemblyRefs)
 
     let reopenOutput () =
         stream.Seek(0, SeekOrigin.Begin) |> ignore
         stream
 
     let pdbBytes =
-        writePdb (options.dumpDebugInfo,         
+        writePdb (phaseTimer,
+            options.dumpDebugInfo,
             options.embeddedPDB,
             options.pdbfile,
             options.outfile,

@@ -58,9 +58,8 @@ val CheckOneImplFile:
     TcEnv *
     ModuleOrNamespaceType option *
     ParsedImplFileInput *
-    FSharpDiagnosticOptions *
     ISourceText option ->
-        Cancellable<TopAttribs * CheckedImplFile * TcEnv * bool>
+        Cancellable<TopAttribs * CheckedImplFile * TcEnv * bool * ModuleOrNamespaceType>
 
 val CheckOneSigFile:
     TcGlobals *
