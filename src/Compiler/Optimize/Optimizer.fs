@@ -4991,9 +4991,6 @@ and OptimizeBinding cenv isRec env (TBind(vref, expr, spBind)) =
         // This doesn't prevent splitting for mutually recursive references. See FSharp 1.0 bug 2892.
         let env = if isRec then AddDontSplitVar vref env else env
 
-        let isSharedGuard =
-            vref.IsCompilerGenerated && not vref.IsDecisionTreeJoin
-            && (match expr with SharedMatchFunction _ -> true | _ -> false)
         let exprOptimized, einfo =
             let env = if vref.IsCompilerGenerated && Option.isSome env.latestBoundId then env else {env with latestBoundId=Some vref.Id} 
             // Bodies of inline bindings are prepared for export (optimized later, at the expansion
@@ -5026,7 +5023,8 @@ and OptimizeBinding cenv isRec env (TBind(vref, expr, spBind)) =
             | CurriedLambdaValue (_, arities, size, body, _) ->
                 if size > (cenv.settings.lambdaInlineThreshold + arities + 2)
                    || HasDecisionTreeJoins body
-                   || isSharedGuard && size > callSize + arities then
+                   || (vref.IsCompilerGenerated && size > callSize + arities
+                       && (match expr with SharedMatchFunction _ -> true | _ -> false)) then
                     UnknownValue
                 else
                     let fvs = freeInExpr CollectLocals body

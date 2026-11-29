@@ -281,9 +281,6 @@ type TcEnv =
     member private tenv.WithReflectedDefinition(present: bool) =
         if present then tenv.WithPreservedMatchShape else tenv
 
-    member tenv.WithReflectedDefinition(flags: WellKnownValAttributes) =
-        tenv.WithReflectedDefinition(hasFlag flags reflectedDefinitionValFlags)
-
     member tenv.WithReflectedDefinition(entity: Entity) =
         tenv.WithReflectedDefinition(EntityHasWellKnownAttribute tenv.DisplayEnv.g WellKnownEntityAttributes.ReflectedDefinitionAttribute entity)
 

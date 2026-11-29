@@ -165,8 +165,6 @@ type TcEnv =
 
     member WithPreservedMatchShape: TcEnv
 
-    member WithReflectedDefinition: flags: WellKnownValAttributes -> TcEnv
-
     member WithReflectedDefinition: entity: Entity -> TcEnv
 
     member WithReflectedDefinition: value: Val -> TcEnv

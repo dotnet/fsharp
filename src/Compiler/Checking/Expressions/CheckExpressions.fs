@@ -11605,12 +11605,14 @@ and TcNormalizedBinding declKind (cenv: cenv) env tpenv overallTy safeThisValOpt
             |> TcAttrs AttributeTargets.ReturnValue true
 
         let valAttribFlags = computeValWellKnownFlags g valAttribs
-        let envinner = envinner.WithReflectedDefinition(valAttribFlags)
 
         let isVolatile = hasFlag valAttribFlags WellKnownValAttributes.VolatileFieldAttribute
         let inlineFlag = ComputeInlineFlag memberFlagsOpt isInline isMutable g valAttribs mBinding
         let envinner =
-            if inlineFlag.ShouldInline || hasFlag valAttribFlags WellKnownValAttributes.InlineIfLambdaAttribute then
+            if inlineFlag.ShouldInline
+               || hasFlag valAttribFlags (WellKnownValAttributes.ReflectedDefinitionAttribute_True
+                                          ||| WellKnownValAttributes.ReflectedDefinitionAttribute_False
+                                          ||| WellKnownValAttributes.InlineIfLambdaAttribute) then
                 envinner.WithPreservedMatchShape
             else envinner
 

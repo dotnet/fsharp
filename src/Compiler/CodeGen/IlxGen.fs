@@ -1157,8 +1157,6 @@ and ModuleStorage =
 
 and BranchCallItem =
 
-    | BranchCallDecisionJoin of Val list * sequel
-
     | BranchCallClosure of ArityInfo
 
     | BranchCallMethod of
@@ -1271,7 +1269,7 @@ and IlxGenEnv =
         /// Entry label for direct self-recursion.
         innerVals: (ValRef * (BranchCallItem * Mark)) list
 
-        decisionJoins: ValMap<BranchCallItem * Mark>
+        decisionJoins: ValMap<Val list * sequel * Mark>
 
         /// Full list of enclosing bound values. First non-compiler-generated element is used to help give nice names for closures and other expressions.
         letBoundVars: ValRef list
@@ -4595,39 +4593,30 @@ and GenWitnessArgs cenv cgbuf eenv m tps tyargs =
             | Choice1Of2 traitInfo -> GenWitnessArgFromTraitInfo cenv cgbuf eenv m traitInfo
             | Choice2Of2 arg -> GenExpr cenv cgbuf eenv arg Continue
 
-and TryFindBranchTarget (g: TcGlobals) eenv (v: ValRef) =
-    if v.Deref.IsDecisionTreeJoin then
-        eenv.decisionJoins.TryFind v.Deref
-    else
-        ListAssoc.tryFind g.valRefEq v eenv.innerVals
-
 and IsBranchTailcall (cenv: cenv) eenv (v: ValRef, tyargs, curriedArgs: _ list) sequel =
     let g = cenv.g
 
-    match TryFindBranchTarget g eenv v with
+    match ListAssoc.tryFind g.valRefEq v eenv.innerVals with
     | Some(kind, _) ->
         not v.IsConstructor
         &&
         // when branch-calling methods we must have the right type parameters
         (match kind with
          | BranchCallClosure _ -> true
-         | BranchCallDecisionJoin _ -> isNil tyargs
          | BranchCallMethod(_, _, tps, _, _, _) -> (List.lengthsEqAndForall2 (fun ty tp -> typeEquiv g ty (mkTyparTy tp)) tyargs tps))
         &&
         // must be exact #args, ignoring tupling - we untuple if needed below
-        (let numArgGroups =
+        (let arityInfo =
             match kind with
-            | BranchCallDecisionJoin(vs, _) -> vs.Length
             | BranchCallClosure arityInfo
-            | BranchCallMethod(arityInfo, _, _, _, _, _) -> arityInfo.Length
+            | BranchCallMethod(arityInfo, _, _, _, _, _) -> arityInfo
 
-         numArgGroups = curriedArgs.Length)
+         arityInfo.Length = curriedArgs.Length)
         &&
         // no tailcall out of exception handler, etc.
-        (match kind, sequelIgnoringEndScopesAndDiscard sequel with
-         | BranchCallDecisionJoin(_, expected), _ -> sequelIgnoreEndScopes expected = sequelIgnoreEndScopes sequel
-         | _, Return
-         | _, ReturnVoid -> true
+        (match sequelIgnoringEndScopesAndDiscard sequel with
+         | Return
+         | ReturnVoid -> true
          | _ -> false)
     | None -> false
 
@@ -4635,12 +4624,27 @@ and GenApp (cenv: cenv) cgbuf eenv (f, fty, tyargs, curriedArgs, m) sequel =
     let g = cenv.g
 
     match (stripDebugPoints f, tyargs, curriedArgs) with
+    // Decision-tree joins branch even when local optimizations are disabled.
+    | Expr.Val(v, _, _), _, _ when v.Deref.IsDecisionTreeJoin ->
+        match eenv.decisionJoins.TryFind v.Deref with
+        | Some(vs, expected, mark) when
+            not v.IsConstructor
+            && isNil tyargs
+            && vs.Length = curriedArgs.Length
+            && sequelIgnoreEndScopes expected = sequelIgnoreEndScopes sequel
+            ->
+            GenExprs cenv cgbuf eenv curriedArgs
+            vs |> List.rev |> List.iter (fun v -> GenStoreVal cgbuf eenv v.Range v)
+            CG.EmitInstr cgbuf (pop 0) Push0 (I_br mark.CodeLabel)
+            GenSequelEndScopes cgbuf sequel
+        | _ -> error (InternalError("decision-tree join escaped its continuation", m))
+
     // Look for tailcall to turn into branch
     | Expr.Val(v, _, _), _, _ when
-        (cenv.options.localOptimizationsEnabled || v.Deref.IsDecisionTreeJoin)
+        cenv.options.localOptimizationsEnabled
         && IsBranchTailcall cenv eenv (v, tyargs, curriedArgs) sequel
         ->
-        let kind, mark = (TryFindBranchTarget g eenv v).Value // already checked above in when guard
+        let kind, mark = ListAssoc.find g.valRefEq v eenv.innerVals // already checked above in when guard
 
         // Generate the arguments for the direct tail call.
         // We push all the arguments on the IL stack then write them back to the argument slots using
@@ -4649,10 +4653,6 @@ and GenApp (cenv: cenv) cgbuf eenv (f, fty, tyargs, curriedArgs, m) sequel =
         // The arguments pushed don't include the 'this' argument for a recursive closure call (in PreallocatedArgCount)
         // The arguments _do_ include the 'this' argument for instance method calls.  The arguments do _not_ include witness arguments.
         match kind with
-        | BranchCallDecisionJoin(vs, _) ->
-            GenExprs cenv cgbuf eenv curriedArgs
-            vs |> List.rev |> List.iter (fun v -> GenStoreVal cgbuf eenv v.Range v)
-
         | BranchCallClosure arityInfo ->
             GenExprs cenv cgbuf eenv curriedArgs
 
@@ -4694,8 +4694,6 @@ and GenApp (cenv: cenv) cgbuf eenv (f, fty, tyargs, curriedArgs, m) sequel =
         CG.EmitInstr cgbuf (pop 0) Push0 (I_br mark.CodeLabel)
 
         GenSequelEndScopes cgbuf sequel
-
-    | Expr.Val(v, _, _), _, _ when v.Deref.IsDecisionTreeJoin -> error (InternalError("decision-tree join escaped its continuation", m))
 
     // PhysicalEquality becomes cheap reference equality once
     // a nominal type is known. We can't replace it for variable types since
@@ -8381,7 +8379,9 @@ and GenDecisionTreeJoin cenv cgbuf eenv (bind: Binding, body, m) sequel contf =
         | SharedMatchFunction(args, body, ty) -> args, body, ty
         | _ -> error (InternalError("malformed decision-tree join", m))
 
-    if not (typeEquiv cenv.g resultTy (tyOfExpr cenv.g body)) then
+    let bodyTy = tyOfExpr cenv.g body
+
+    if not (typeEquiv cenv.g resultTy bodyTy) then
         error (InternalError("decision-tree join changed its result continuation", m))
 
     let stackBefore = cgbuf.GetCurrentStack()
@@ -8395,7 +8395,7 @@ and GenDecisionTreeJoin cenv cgbuf eenv (bind: Binding, body, m) sequel contf =
     let dispatch = CG.GenerateDelayMark cgbuf "decisionDispatch"
 
     let branchSequel, afterJoin, stackAfterJoin, sequelAfterJoin =
-        GenJoinPoint cenv cgbuf "decision" eenv (tyOfExpr cenv.g body) m sequel
+        GenJoinPoint cenv cgbuf "decision" eenv bodyTy m sequel
 
     let branchSequel =
         match branchSequel with
@@ -8413,7 +8413,7 @@ and GenDecisionTreeJoin cenv cgbuf eenv (bind: Binding, body, m) sequel contf =
 
     let eenv =
         { eenv with
-            decisionJoins = eenv.decisionJoins.Add bind.Var (BranchCallDecisionJoin(args, branchSequel), entry)
+            decisionJoins = eenv.decisionJoins.Add bind.Var (args, branchSequel, entry)
         }
 
     GenLinearExpr cenv cgbuf eenv body branchSequel true (fun Fake ->
