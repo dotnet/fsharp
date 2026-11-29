@@ -23,8 +23,8 @@
         <note />
       </trans-unit>
       <trans-unit id="augInlineArrayNeedsNoStructuralAttributes">
-        <source>Struct types with the 'InlineArray' attribute cannot use generated structural equality, hashing or comparison: only the declared field would be compared, so values that differ in the elements the attribute replicates would compare equal and hash the same. Add 'NoEquality' and 'NoComparison', or implement 'CustomEquality' and 'CustomComparison'.</source>
-        <target state="new">Struct types with the 'InlineArray' attribute cannot use generated structural equality, hashing or comparison: only the declared field would be compared, so values that differ in the elements the attribute replicates would compare equal and hash the same. Add 'NoEquality' and 'NoComparison', or implement 'CustomEquality' and 'CustomComparison'.</target>
+        <source>Struct types with the 'InlineArray' attribute cannot use generated structural equality, hashing or comparison: only the declared field would be compared, so values that differ in the elements the attribute replicates would compare equal and hash the same. Add 'NoEquality' and 'NoComparison', or implement 'CustomEquality' with 'NoComparison' or 'CustomComparison'.</source>
+        <target state="new">Struct types with the 'InlineArray' attribute cannot use generated structural equality, hashing or comparison: only the declared field would be compared, so values that differ in the elements the attribute replicates would compare equal and hash the same. Add 'NoEquality' and 'NoComparison', or implement 'CustomEquality' with 'NoComparison' or 'CustomComparison'.</target>
         <note />
       </trans-unit>
       <trans-unit id="buildDuplicateFile">
