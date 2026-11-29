@@ -37,6 +37,7 @@ let check condition = if not condition then failwith "result"
     let tailCases = modes ["int"; "unit"; "non-tail action"; "non-tail match"]
     let sequenceCases = modes ["sequence"; "array"; "list"; "toArray"; "toList"; "yieldFrom"]
     let runtimeCases = modes ["body"; "await"; "callback"; "sequence"]
+    let ctorCases = modes ["plain"; "paren"]
 
     let private scopeSource scope =
         let prefix, yes, no, suffix, checks =
@@ -190,10 +191,11 @@ let main _ =
                 |> fun s -> if site = "guard" then s.Replace("guard x", "value = 42") else s)
         |> withLangVersionPreview |> typecheck |> shouldFail |> withErrorCode 31 |> ignore
 
-    [<Theory; InlineData(false); InlineData(true)>]
-    let ``Issue 20632 - explicit constructors remain valid`` optimize =
-        program "type C(v: int) =\n    member _.V = v\n    new(token: int, x: int, y: int) =" "C(1)" "C(-1)"
-            (entry "check (C(1, 0, 0).V = 1 && C(0, 0, 1).V = -1 && C(1, -1, 0).V = -1)")
+    [<Theory; MemberData(nameof ctorCases)>]
+    let ``Issue 20632 - explicit constructors remain valid`` kind optimize =
+        let opening, closing = if kind = "paren" then " ((", "            ))" else "", ""
+        program ("type C(v: int) =\n    member _.V = v\n    new(token: int, x: int, y: int) =" + opening) "C(1)" "C(-1)"
+            (closing + entry "check (C(1, 0, 0).V = 1 && C(0, 0, 1).V = -1 && C(1, -1, 0).V = -1)")
         |> FSharp |> run optimize |> ignore
 
     [<TheoryForNETCOREAPP; InlineData(false); InlineData(true)>]
@@ -279,6 +281,13 @@ let main _ = if a + b = 25 && C(1).R = 25 then 0 else failwith "result" """
         Assert.False((ofBits join.PickledBits).IsDecisionTreeJoin || (ofBits param.PickledBits).IsMatchJoinParameter)
 
 #if NETCOREAPP
+    let private allocatedCompiling source =
+        let compileSource () = source |> compile |> shouldSucceed |> ignore
+        compileSource ()
+        let before = System.GC.GetTotalAllocatedBytes true
+        compileSource ()
+        System.GC.GetTotalAllocatedBytes true - before
+
     [<Collection(nameof NotThreadSafeResourceCollection)>]
     type CompilerAllocation() =
         [<Fact>]
@@ -292,9 +301,21 @@ let main _ = if a + b = 25 && C(1).R = 25 then 0 else failwith "result" """
                         + String.concat "\n" (guards @ tails) + "\n    | (31 | 32), _ :: _ when token >= 0 -> token\n    | _ -> -1")
                 |> asLibrary |> withLangVersionPreview |> withOptimize |> withRealInternalSignature false
                 |> withOptions ["--nowarn:75"; "--extraoptimizationloops:0"; "--parallelcompilation-"]
-            let compileSource () = source |> compile |> shouldSucceed |> ignore
-            compileSource ()
-            let before = System.GC.GetTotalAllocatedBytes true
-            compileSource ()
-            Assert.True(System.GC.GetTotalAllocatedBytes true - before < 1_000_000_000L)
+            Assert.True(allocatedCompiling source < 1_000_000_000L)
+
+        [<Theory; InlineData("separate"); InlineData("or")>]
+        member _.``Issue 20632 - guarded columns compile in linear space`` form =
+            let columns = [0..7] |> List.map (sprintf "x%d") |> String.concat ", "
+            let parameters = columns.Replace(",", "")
+            let cell i pat = [for j in 0..7 -> if i = j then pat else "_"] |> String.concat ", "
+            let alternatives = "(1 | 2 | 3 | 4)"
+            let rows =
+                [ for i in 0..7 do
+                      if form = "or" then yield $"    | {cell i alternatives} when g {i} -> {i}"
+                      else for c in 1..4 -> $"    | {cell i (string c)} when g {i} -> {i}" ]
+            FSharp ($"module Test\nlet g i = i < 0\nlet f {parameters} =\n    match {columns} with\n"
+                    + String.concat "\n" rows + "\n    | _ -> -1")
+            |> asLibrary |> withOptimize |> withOptions ["--nowarn:75"; "--parallelcompilation-"]
+            |> allocatedCompiling
+            |> fun bytes -> Assert.True(bytes < 300_000_000L, $"{bytes}")
 #endif

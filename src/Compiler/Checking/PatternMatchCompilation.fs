@@ -1040,8 +1040,7 @@ type private MemoEntry =
       IsPromotable: Lazy<bool>
       Join: Lazy<MemoJoin> }
 
-/// Off for the throwaway diagnostics pass, for matches that cannot blow up in the first place,
-/// and for single-clause or constructor matches, whose shape later checks still read.
+/// Off for unguarded matches without split points, and where the caller must keep the match shape.
 [<RequireQualifiedAccess>]
 type private JoinPromotion =
     | Disabled
@@ -1418,11 +1417,17 @@ let private CompilePatternBasic
                 let makeJoinBody () =
                     mkAndSimplifyMatch DebugPointAtBinding.NoneAtInvisible mExpr mMatch resultTy subtree (matchBuilder.CloseTargets())
                 let joinBody = lazy (makeJoinBody())
-                let usedActions =
-                    lazy (accTargetsOfDecisionTree subtree [] |> List.filter (fun i -> i < sharedActions.Length) |> List.distinct)
+                let subtreeTargets = lazy (accTargetsOfDecisionTree subtree [] |> List.distinct)
+                let usedActions = lazy (subtreeTargets.Value |> List.filter (fun i -> i < sharedActions.Length))
+                // Each path to the incomplete target can show a different counterexample.
+                let keepsWarnings () =
+                    not warnOnIncomplete
+                    || firstIncompleteMatchClauseWithThrowExpr
+                       |> Option.forall (fun (_, target) -> not (List.contains target subtreeTargets.Value))
                 let isPromotable =
                     lazy
                     (match subtree with TDSuccess _ -> false | TDSwitch _ | TDBind _ -> true)
+                    && keepsWarnings ()
                     && isShareableBody (not preserveMatchShape) resultTy joinBody.Value
                     && (preserveMatchShape || usedActions.Value |> List.forall (fun i -> localActionsSafe[i].Value))
                 let join =
@@ -1966,7 +1971,7 @@ let rec CompilePattern  g denv amap tcVal infoReader mExpr mMatch warnOnUnused p
         let warnOnUnused = false // we can't turn this on since we're pretending all partials fail in order to control the complexity of this.
         let warnOnIncomplete = true
         let clausesPretendAllPartialFail = clausesL |> List.collect (fun (MatchClause(p, whenOpt, tg, m)) -> [MatchClause(erasePartialPatterns p, whenOpt, tg, m)])
-        let _ = CompilePatternBasic g denv amap tcVal infoReader mExpr mMatch warnOnUnused warnOnIncomplete preserveMatchShape JoinPromotion.Disabled actionOnFailure (origInputVal, origInputValTypars, origInputExprOpt) clausesPretendAllPartialFail inputTy resultTy
+        let _ = CompilePatternBasic g denv amap tcVal infoReader mExpr mMatch warnOnUnused warnOnIncomplete preserveMatchShape joinPromotion actionOnFailure (origInputVal, origInputValTypars, origInputExprOpt) clausesPretendAllPartialFail inputTy resultTy
         let warnOnIncomplete = false
 
         // Partial and when clauses cause major code explosion if treated naively
@@ -1995,4 +2000,5 @@ let rec CompilePattern  g denv amap tcVal infoReader mExpr mMatch warnOnUnused p
         atMostOneProblematicClauseAtATime clausesL
 
     | _ ->
-        CompilePatternBasic g denv amap tcVal infoReader mExpr mMatch warnOnUnused true preserveMatchShape JoinPromotion.Disabled actionOnFailure (origInputVal, origInputValTypars, origInputExprOpt) clausesL inputTy resultTy
+        let joinPromotion = if clausesL |> List.exists (fun c -> c.GuardExpr.IsSome) then joinPromotion else JoinPromotion.Disabled
+        CompilePatternBasic g denv amap tcVal infoReader mExpr mMatch warnOnUnused true preserveMatchShape joinPromotion actionOnFailure (origInputVal, origInputValTypars, origInputExprOpt) clausesL inputTy resultTy
