@@ -102,7 +102,7 @@ let CompilePatternForMatch
             mMatch
             warnOnUnused
             env.ePreserveMatchShape
-            (not (AreWithinCtorShape env))
+            (not (AreWithinCtorShape env) && List.length clauses > 1)
             actionOnFailure
             (inputVal, generalizedTypars, inputExprOpt)
             clauses

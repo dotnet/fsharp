@@ -196,6 +196,23 @@ let main _ =
             (entry "check (C(1, 0, 0).V = 1 && C(0, 0, 1).V = -1 && C(1, -1, 0).V = -1)")
         |> FSharp |> run optimize |> ignore
 
+    [<TheoryForNETCOREAPP; InlineData(false); InlineData(true)>]
+    let ``Issue 20632 - destructuring bindings remain linear`` optimize =
+        FSharp """module Test
+open Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers
+let (|P|_|) x = if x >= 0 then Some (x + 10) else None
+let ((0 | 1), P a, P b) = (0, 2, 3)
+type C(i: int) =
+    let ((0 | 1), P c, P d) = (i, 2, 3)
+    member _.R = c + d
+let s input =
+    __runtimeAsyncSequence (fun () -> seq {
+        let (((0 | 1), P e, P f) | (_, e, f)) = input
+        yield e + f })
+[<EntryPoint>]
+let main _ = if a + b = 25 && C(1).R = 25 then 0 else failwith "result" """
+        |> withLangVersionPreview |> withFSharpCoreShippedNet |> withNoWarn 25 |> run optimize |> ignore
+
     [<Fact>]
     let ``Issue 20632 - inline guards remain portable`` () =
         let library = FSharp (program "let inline run token x y =" "1" "-1" "") |> asLibrary |> withName "GuardedInline"

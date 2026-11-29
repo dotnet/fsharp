@@ -1041,7 +1041,7 @@ type private MemoEntry =
       Join: Lazy<MemoJoin> }
 
 /// Off for the throwaway diagnostics pass, for matches that cannot blow up in the first place,
-/// and in constructor bodies, whose targets CheckAndRewriteObjectCtor must still see.
+/// and for single-clause or constructor matches, whose shape later checks still read.
 [<RequireQualifiedAccess>]
 type private JoinPromotion =
     | Disabled
