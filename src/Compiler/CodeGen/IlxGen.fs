@@ -649,6 +649,12 @@ type PtrsOK =
     | PtrTypesOK
     | PtrTypesNotOK
 
+/// The generated state machine struct stands in for the template struct only at the template's own instantiation.
+/// Other instantiations, e.g. a user field of type ResumableStateMachine<string>, keep their own type.
+let isStateMachineTemplate g (templateTcref, templateTypeInst: TyparInstantiation) tcref tinst =
+    tyconRefEq g tcref templateTcref
+    && typesAEquivAux EraseMeasures g TypeEquivEnv.EmptyIgnoreNulls (List.map snd templateTypeInst) tinst
+
 let rec GenTypeArgAux cenv m tyenv tyarg =
     GenTypeAux cenv m tyenv VoidNotOK PtrTypesNotOK tyarg
 
@@ -675,7 +681,7 @@ and GenNamedTyAppAux (cenv: cenv) m (tyenv: TypeReprEnv) ptrsOK tcref tinst =
     let g = cenv.g
 
     match tyenv.TemplateReplacement with
-    | Some(tcref2, ilCloTyRef, cloFreeTyvars, _) when tyconRefEq g tcref tcref2 ->
+    | Some(tcref2, ilCloTyRef, cloFreeTyvars, templateTypeInst) when isStateMachineTemplate g (tcref2, templateTypeInst) tcref tinst ->
         let cloInst = List.map mkTyparTy cloFreeTyvars
         let ilTypeInst = GenTypeArgsAux cenv m tyenv cloInst
         mkILValueTy ilCloTyRef ilTypeInst
@@ -911,7 +917,9 @@ let GenFieldSpecForStaticField (isInteractive, g: TcGlobals, ilContainerTy, vspe
 
 let GenRecdFieldRef m cenv (tyenv: TypeReprEnv) (rfref: RecdFieldRef) tyargs =
     match tyenv.TemplateReplacement with
-    | Some(tcref2, ilCloTyRef, cloFreeTyvars, templateTypeInst) when tyconRefEq cenv.g rfref.TyconRef tcref2 ->
+    | Some(tcref2, ilCloTyRef, cloFreeTyvars, templateTypeInst) when
+        isStateMachineTemplate cenv.g (tcref2, templateTypeInst) rfref.TyconRef tyargs
+        ->
         // Fixup references to the fields of a struct machine template
         //     templateStructTy = ResumableStateMachine<TaskStateMachineData<SomeType['FreeTyVars]>
         //     templateTyconRef = ResumableStateMachine<'Data>
@@ -5822,15 +5830,19 @@ and GenAsmCode cenv cgbuf eenv (il, tyargs, args, returnTys, m) sequel =
             let after1 = CG.GenerateDelayMark cgbuf "fake_join"
             let after2 = CG.GenerateDelayMark cgbuf "fake_join"
             let after3 = CG.GenerateDelayMark cgbuf "fake_join"
+            let stackBefore = cgbuf.GetCurrentStack()
             CG.EmitInstrs cgbuf (pop 0) Push0 [ mkLdcInt32 0; I_brcmp(BI_brfalse, after2.CodeLabel) ]
 
             CG.SetMarkToHere cgbuf after1
             CG.EmitInstrs cgbuf (pop 0) (Push [ ilRetTy ]) [ AI_ldnull; I_unbox_any ilRetTy; I_br after3.CodeLabel ]
 
+            // The fake value is only on the stack on the never-taken path, so a spill in arg1 must not see it.
             CG.SetMarkToHere cgbuf after2
+            CG.SetStack cgbuf stackBefore
             GenExpr cenv cgbuf eenv arg1 Continue
             CG.EmitInstr cgbuf (pop 1) Push0 I_throw
             CG.SetMarkToHere cgbuf after3
+            CG.SetStack cgbuf (ilRetTy :: stackBefore)
             GenSequel cenv eenv.cloc cgbuf sequel
     | _ ->
         // float or float32 or float<_> or float32<_>
@@ -8608,6 +8620,8 @@ and GenDecisionTreeTarget cenv cgbuf stackAtTargets targetInfo sequel =
     let targetMarkBeforeBinds, targetMarkAfterBinds, eenvAtTarget, successExpr, vs, es, stateVarFlagsOpt, startMark, endMark =
         targetInfo
 
+    // Restore the incoming stack before bindings can emit debug points and spill it.
+    CG.SetStack cgbuf stackAtTargets
     CG.SetMarkToHere cgbuf targetMarkBeforeBinds
 
     cgbuf.EmitStartOfHiddenCode()
@@ -8616,7 +8630,6 @@ and GenDecisionTreeTarget cenv cgbuf stackAtTargets targetInfo sequel =
     let binds = mkInvisibleBinds vs es
     GenBindings cenv cgbuf eenvAtTarget binds stateVarFlagsOpt
     CG.SetMarkToHere cgbuf targetMarkAfterBinds
-    CG.SetStack cgbuf stackAtTargets
     (eenvAtTarget, successExpr, EndLocalScope(sequel, endMark))
 
 and GenDecisionTreeSwitch
