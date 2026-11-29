@@ -14,7 +14,7 @@ let rec calls expression =
 type Counter() =
     inherit System.Linq.Expressions.ExpressionVisitor()
     let mutable count = 0
-    override this.VisitMethodCall(call) =
+    override _.VisitMethodCall(call) =
         if call.Method.Name = "guard" then count <- count + 1
         base.VisitMethodCall(call)
     member _.Count = count

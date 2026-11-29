@@ -1040,7 +1040,6 @@ type private MemoEntry =
       IsPromotable: Lazy<bool>
       Join: Lazy<MemoJoin> }
 
-/// Which repeated parts of a match become shared functions.
 [<RequireQualifiedAccess>]
 type private JoinPromotion =
     | Disabled
@@ -1112,9 +1111,9 @@ let private CompilePatternBasic
 
     // Add the incomplete or rethrow match clause on demand,
     // printing a warning if necessary (only if it is ever exercised).
-    let mutable firstIncompleteMatchClauseWithThrowExpr = None
+    let mutable incompleteTarget = None
     let warningsGenerated = ResizeArray<CounterExampleType>(2)
-    let getIncompleteMatchClause refuted =
+    let getIncompleteMatchTarget refuted =
         // Emit the incomplete match warning.
         if warnOnIncomplete then
             match actionOnFailure with
@@ -1160,8 +1159,8 @@ let private CompilePatternBasic
             | IgnoreWithWarning ->
                 mkUnit g mMatch
 
-        match firstIncompleteMatchClauseWithThrowExpr with
-        | Some c -> c
+        match incompleteTarget with
+        | Some target -> target
         | None ->
             // We don't emit a sequence point at any of the above cases because they don't correspond to user code.
             //
@@ -1170,20 +1169,11 @@ let private CompilePatternBasic
             // That sequence point will have the pattern variables bound, which is exactly what we want.
             let tg = TTarget([], throwExpr(), None)
             let targetIndex = matchBuilder.AddTarget tg
-            let clause = MatchClause(TPat_wild mMatch, None, tg, mMatch)
-            let result = clause, targetIndex
-            firstIncompleteMatchClauseWithThrowExpr <- Some result
-            result
+            incompleteTarget <- Some targetIndex
+            targetIndex
 
-    // Helpers to get the variables bound at a target.
-    // We conceptually add a dummy clause that will always succeed with a "throw".
     let clausesA = Array.ofList clauses
     let nClauses = clausesA.Length
-    let GetClause i refuted =
-        if i < nClauses then
-            clausesA[i], i
-        elif i = nClauses then getIncompleteMatchClause refuted
-        else failwith "GetClause"
 
     // Different uses of parameterized active patterns have different identities as far as paths are concerned.
     // Here we generate unique numbers that are completely different to any stamp by using negative numbers.
@@ -1246,12 +1236,11 @@ let private CompilePatternBasic
         if not preserveMatchShape then unitV.SetIsMatchJoinParameter()
         let lambda = mkLambdas g m [] (parameters @ [unitV]) (body, returnTy)
         let lambda = if preserveMatchShape then lambda else copyExprForExecutableSharing g lambda
-        let ty = tyOfExpr g lambda
         let name = if preserveMatchShape then "joinThunk" elif isLocal then "matchJoin" else "guardJoin"
-        let v, e = mkCompGenLocal m name ty
+        let v, e, bind = mkCompGenLocalAndInvisibleBind g name m lambda
         if isLocal then v.SetIsDecisionTreeJoin()
-        joinBindings.Add(mkInvisibleBind v lambda)
-        e, ty
+        joinBindings.Add bind
+        e, v.Type
 
     let callSharedFunction m vs (e, ty) =
         let args = List.map (exprForVal m) vs @ [mkUnit g m]
@@ -1330,9 +1319,9 @@ let private CompilePatternBasic
                 addFreeLocals boundExpr
         acc.Values |> List.ofSeq |> List.sortBy (fun v -> v.Stamp)
 
-    let addJoinTarget (joinE: Expr, joinThunkTy: TType) (caps: Val list) =
+    let addJoinTarget join (caps: Val list) =
         let targetParams = caps |> List.map (fun v -> fst (mkCompGenLocal mMatch "joinArg" v.Type))
-        let call = callSharedFunction mMatch targetParams (joinE, joinThunkTy)
+        let call = callSharedFunction mMatch targetParams join
         matchBuilder.AddTarget(TTarget(targetParams, call, None))
 
     let rec InvestigateFrontiers refuted frontiers =
@@ -1346,6 +1335,7 @@ let private CompilePatternBasic
 
             // Check to see if we've got a succeeding clause. There may still be a 'when' condition for the clause.
             match active with
+            | [] when i = nClauses -> TDSuccess([], getIncompleteMatchTarget refuted)
             | [] -> CompileSuccessPointAndGuard i refuted valMap rest
 
             | _ ->
@@ -1379,14 +1369,14 @@ let private CompilePatternBasic
                     finalDecisionTree
 
     and CompileSuccessPointAndGuard i refuted valMap rest =
-        let clause, targetIndex = GetClause i refuted
+        let clause = clausesA[i]
         let vs2 = clause.BoundVals
         let es2 =
             vs2 |> List.map (fun v ->
                 match valMap.TryFind v with
                 | None -> mkUnit g v.Range
                 | Some res -> res)
-        let successTree = TDSuccess(es2, targetIndex)
+        let successTree = TDSuccess(es2, i)
         match clause.GuardExpr with
         | Some whenExpr ->
             let m = whenExpr.Range
@@ -1424,8 +1414,8 @@ let private CompilePatternBasic
                 // Each path to the incomplete target can show a different counterexample.
                 let keepsWarnings () =
                     not warnOnIncomplete
-                    || firstIncompleteMatchClauseWithThrowExpr
-                       |> Option.forall (fun (_, target) -> not (List.contains target subtreeTargets.Value))
+                    || incompleteTarget
+                       |> Option.forall (fun target -> not (List.contains target subtreeTargets.Value))
                 let isPromotable =
                     lazy
                     (match subtree with TDSuccess _ -> false | TDSwitch _ | TDBind _ -> true)
@@ -1964,7 +1954,7 @@ let isProblematicClause (clause: MatchClause) =
         let ips = investigationPoints clause.Pattern
         ips.Length > 0 && Span.exists id (ips.AsSpan (0, ips.Length - 1))
 
-let rec CompilePattern  g denv amap tcVal infoReader mExpr mMatch warnOnUnused preserveMatchShape promoteJoins actionOnFailure (origInputVal, origInputValTypars, origInputExprOpt) (clausesL: MatchClause list) inputTy resultTy =
+let CompilePattern g denv amap tcVal infoReader mExpr mMatch warnOnUnused preserveMatchShape promoteJoins actionOnFailure (origInputVal, origInputValTypars, origInputExprOpt) (clausesL: MatchClause list) inputTy resultTy =
     let joinPromotion, statePromotion =
         if promoteJoins then JoinPromotion.StatesAndGuards, JoinPromotion.States
         else JoinPromotion.Disabled, JoinPromotion.Disabled
@@ -1985,17 +1975,13 @@ let rec CompilePattern  g denv amap tcVal infoReader mExpr mMatch warnOnUnused p
             | l, ([] | [ _ ] as last) ->
                 CompilePatternBasic g denv amap tcVal infoReader mExpr mMatch warnOnUnused warnOnIncomplete preserveMatchShape joinPromotion actionOnFailure (origInputVal, origInputValTypars, origInputExprOpt) (l @ last) inputTy resultTy
             | l, h :: t ->
-                // Add the problematic clause.
                 doGroupWithAtMostOneProblematic (l @ [h]) t
 
         and doGroupWithAtMostOneProblematic group rest =
-            // Compile the remaining clauses.
             let decisionTree, targets, joins = atMostOneProblematicClauseAtATime rest
 
-            // Make the expression that represents the remaining cases of the pattern match.
             let expr = mkLetsBind mMatch joins (mkAndSimplifyMatch DebugPointAtBinding.NoneAtInvisible mExpr mMatch resultTy decisionTree targets)
 
-            // Make the clause that represents the remaining cases of the pattern match
             let clauseForRestOfMatch = MatchClause(TPat_wild mMatch, None, TTarget(List.empty, expr, None), mMatch)
 
             CompilePatternBasic g denv amap tcVal infoReader mExpr mMatch warnOnUnused warnOnIncomplete preserveMatchShape joinPromotion actionOnFailure (origInputVal, origInputValTypars, origInputExprOpt) (group @ [clauseForRestOfMatch]) inputTy resultTy

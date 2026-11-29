@@ -163,8 +163,8 @@ let main _ =
             program ("open System.Runtime.CompilerServices\nopen Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers\n"
                      + declaration + $"let run (ready: Task) token x y = {wrap}(") yes no
                 suffix
-            |> FSharp |> withLangVersionPreview |> withFSharpCoreShippedNet |> withOptimization optimize
-        if kind = "sequence" then source |> asLibrary |> compile |> shouldFail |> withErrorCode 3922 |> ignore
+            |> FSharp |> withLangVersionPreview |> withFSharpCoreShippedNet
+        if kind = "sequence" then source |> withOptimization optimize |> asLibrary |> compile |> shouldFail |> withErrorCode 3922 |> ignore
         else source |> run optimize |> ignore
 
     [<TheoryForNETCOREAPP; MemberData(nameof sequenceCases)>]

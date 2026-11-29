@@ -137,7 +137,6 @@ type TcEnv =
         /// Resolving a nameof operand, rather than an executable expression.
         eInNameOf: bool
 
-        /// Keep the existing match representation for quotation consumers.
         ePreserveMatchShape: bool
 
         /// Are we checking the body of an object expression? Such a body has family access to the

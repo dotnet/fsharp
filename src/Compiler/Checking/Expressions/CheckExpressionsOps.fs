@@ -353,7 +353,7 @@ let compileSeqExprMatchClauses
 
     CompilePatternForMatchClauses
         cenv
-        env.WithPreservedMatchShape
+        env
         inputExprMark
         patMark
         false

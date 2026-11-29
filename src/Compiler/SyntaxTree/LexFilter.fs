@@ -16,8 +16,6 @@ open FSharp.Compiler.ParseHelpers
 open FSharp.Compiler.Parser
 open FSharp.Compiler.UnicodeLexing
 
-let stringOfPos (pos: Position) = sprintf "(%d:%d)" pos.Line pos.Column
-
 /// Used for warning strings, which should display columns as 1-based and display
 /// the lines after taking '# line' directives into account (i.e. do not use
 /// p.OriginalLine)
@@ -72,38 +70,6 @@ type Context =
         | CtxtSeqBlock (_, p, _) -> p
 
     member c.StartCol = c.StartPos.Column
-
-    override c.ToString() =
-        match c with
-        | CtxtNamespaceHead _ -> "nshead"
-        | CtxtModuleHead _ -> "modhead"
-        | CtxtException _ -> "exception"
-        | CtxtModuleBody _ -> "modbody"
-        | CtxtNamespaceBody _ -> "nsbody"
-        | CtxtLetDecl(b, p) -> sprintf "let(%b, %s)" b (stringOfPos p)
-        | CtxtWithAsLet p -> sprintf "withlet(%s)" (stringOfPos p)
-        | CtxtWithAsAugment _ -> "withaug"
-        | CtxtDo _ -> "do"
-        | CtxtInterfaceHead _ -> "interface-decl"
-        | CtxtTypeDefns _ -> "type"
-        | CtxtParen(_, p) -> sprintf "paren(%s)" (stringOfPos p)
-        | CtxtMemberHead _ -> "member-head"
-        | CtxtMemberBody _ -> "body"
-        | CtxtSeqBlock (b, p, _addBlockEnd) -> sprintf "seqblock(%s, %s)" (match b with FirstInSeqBlock -> "first" | NotFirstInSeqBlock -> "subsequent") (stringOfPos p)
-        | CtxtMatchClauses _ -> "matching"
-
-        | CtxtIf _ -> "if"
-        | CtxtMatch _ -> "match"
-        | CtxtFor _ -> "for"
-        | CtxtWhile p -> sprintf "while(%s)" (stringOfPos p)
-        | CtxtWhen _ -> "when"
-        | CtxtTry _ -> "try"
-        | CtxtFun _ -> "fun"
-        | CtxtFunction _ -> "function"
-
-        | CtxtThen _ -> "then"
-        | CtxtElse p -> sprintf "else(%s)" (stringOfPos p)
-        | CtxtVanilla (p, _) -> sprintf "vanilla(%s)" (stringOfPos p)
 
 and AddBlockEnd = AddBlockEnd | NoAddBlockEnd | AddOneSidedBlockEnd
 and FirstInSequence = FirstInSeqBlock | NotFirstInSeqBlock
@@ -442,9 +408,6 @@ type LexbufState(startPos: Position,
     member _.EndPos = endPos
     member _.PastEOF = pastEOF
 
-    override this.ToString() =
-        $"({this.StartPos}--{this.EndPos})"
-
 /// Used to save the state related to a token
 /// Treat as though this is read-only.
 [<Class>]
@@ -462,9 +425,6 @@ type TokenTup =
 
     /// Returns end position of the token
     member x.EndPos = x.LexbufState.EndPos
-
-    override this.ToString() =
-        $"{this.Token} ({this.StartPos}--{this.EndPos})"
 
 type TokenTupPool() =
 
@@ -637,13 +597,6 @@ type LexFilterImpl (
         lexbuf.EndPos <- p.EndPos
         lexbuf.IsPastEndOfStream <- p.PastEOF
 
-    let posOfTokenTup (tokenTup: TokenTup) =
-        match tokenTup.Token with
-        // EOF token is processed as if on column -1
-        // This forces the closure of all contexts.
-        | EOF _ -> tokenTup.LexbufState.StartPos.ColumnMinusOne, tokenTup.LexbufState.EndPos.ColumnMinusOne
-        | _ -> tokenTup.LexbufState.StartPos, tokenTup.LexbufState.EndPos
-
     let startPosOfTokenTup (tokenTup: TokenTup) =
         match tokenTup.Token with
         // EOF token is processed as if on column -1
@@ -707,8 +660,7 @@ type LexFilterImpl (
 
     let popNextTokenTup() =
         if delayedStack.Count > 0 then
-            let tokenTup = delayedStack.Pop()
-            tokenTup
+            delayedStack.Pop()
         else
             runWrappedLexerInConsistentLexbufState()
 
@@ -1005,8 +957,7 @@ type LexFilterImpl (
 
         if strict && not isCorrectIndent then false else
 
-        let newOffsideStack = newCtxt :: offsideStack
-        offsideStack <- newOffsideStack
+        offsideStack <- newCtxt :: offsideStack
         true
 
     let pushCtxt tokenTup newCtxt =
@@ -1910,7 +1861,7 @@ type LexFilterImpl (
         // do ignore (
         //     1
         // ), 2 // This is a 'unit * int', so for backwards compatibility, do not treat ')' as a continuator, don't apply relaxWhitespace2OffsideRule
-        // Test here: Tests/FSharp.Compiler.ComponentTests/Conformance/LexicalFiltering/Basic/OffsideExceptions.fs, RelaxWhitespace2_AllowedBefore9
+        // Test here: tests/FSharp.Compiler.ComponentTests/Conformance/LexicalFiltering/OffsideExceptions/OffsideExceptions.fs, RelaxWhitespace2_AllowedBefore9
         | _, CtxtDo offsidePos :: _
                 when isSemiSemi || (if isDoContinuator token then tokenStartCol + 1 else tokenStartCol) <= offsidePos.Column ->
             popCtxt()
@@ -1957,8 +1908,8 @@ type LexFilterImpl (
         //     }; static member e() = [
         //         1 // This is not offside for backcompat, don't apply relaxWhitespace2OffsideRule
         //     ]
-        // Test here: Tests/FSharp.Compiler.ComponentTests/Conformance/LexicalFiltering/Basic/OffsideExceptions.fs, RelaxWhitespace2_AllowedBefore9
-        | _, CtxtMemberBody offsidePos :: _ when isSemiSemi || (if false then tokenStartCol + 1 else tokenStartCol) <= offsidePos.Column ->
+        // Test here: tests/FSharp.Compiler.ComponentTests/Conformance/LexicalFiltering/OffsideExceptions/OffsideExceptions.fs, RelaxWhitespace2_AllowedBefore9
+        | _, CtxtMemberBody offsidePos :: _ when isSemiSemi || tokenStartCol <= offsidePos.Column ->
             popCtxt()
             insertToken (ODECLEND(getLastTokenEndRange (), false))
 
@@ -2006,16 +1957,16 @@ type LexFilterImpl (
         // fun () -> async {
         //     1
         // }, 2 // This is a '(unit -> seq<int>) * int', so for backwards compatibility, do not treat '}' as a continuator, don't apply relaxWhitespace2OffsideRule
-        // Test here: Tests/FSharp.Compiler.ComponentTests/Conformance/LexicalFiltering/Basic/OffsideExceptions.fs, RelaxWhitespace2_AllowedBefore9
-                    when isSemiSemi || (if (*relaxWhitespace2OffsideRule*)false then tokenStartCol + 1 else tokenStartCol) <= offsidePos.Column ->
+        // Test here: tests/FSharp.Compiler.ComponentTests/Conformance/LexicalFiltering/OffsideExceptions/OffsideExceptions.fs, RelaxWhitespace2_AllowedBefore9
+                    when isSemiSemi || tokenStartCol <= offsidePos.Column ->
             popCtxt()
             insertToken OEND
         // function () -> async {
         //     1
         // }, 2 // This is a '(unit -> seq<int>) * int', so for backwards compatibility, do not treat '}' as a continuator, don't apply relaxWhitespace2OffsideRule
-        // Test here: Tests/FSharp.Compiler.ComponentTests/Conformance/LexicalFiltering/Basic/OffsideExceptions.fs, RelaxWhitespace2_AllowedBefore9
+        // Test here: tests/FSharp.Compiler.ComponentTests/Conformance/LexicalFiltering/OffsideExceptions/OffsideExceptions.fs, RelaxWhitespace2_AllowedBefore9
         | _, CtxtFunction offsidePos :: _
-                    when isSemiSemi || (if (*relaxWhitespace2OffsideRule*)false then tokenStartCol + 1 else tokenStartCol) <= offsidePos.Column ->
+                    when isSemiSemi || tokenStartCol <= offsidePos.Column ->
             popCtxt()
             reprocess()
 
@@ -2405,14 +2356,14 @@ type LexFilterImpl (
 
         | ELSE, _ ->
             let lookaheadTokenTup = peekNextTokenTup()
-            let _, lookaheadTokenEndPos = posOfTokenTup lookaheadTokenTup
-            match peekNextToken() with
+            match lookaheadTokenTup.Token with
             | IF when isSameLine() ->
                 // We convert ELSE IF to ELIF since it then opens the block at the right point,
                 // In particular the case
                 //    if e1 then e2
                 //    else if e3 then e4
                 //    else if e5 then e6
+                let lookaheadTokenEndPos = lookaheadTokenTup.EndPos
                 popNextTokenTup() |> pool.Return
                 pushCtxt tokenTup (CtxtIf tokenStartPos)
                 // Combine the original range of both tokens as the range for the ELIF keyword.
@@ -2566,7 +2517,6 @@ type LexFilterImpl (
           | DELEGATE | IDENT _ | IEEE64 _ | IEEE32 _ | DECIMAL _ | INT8 _ | INT16 _ | INT32 _ | INT64 _ | NATIVEINT _ | UINT8 _ | UINT16 _ | UINT32 _ | UINT64 _ | UNATIVEINT _ | BIGNUM _ when peekAdjacentTypars false tokenTup ->
               let lessTokenTup = popNextTokenTup()
               delayToken (pool.UseLocation(lessTokenTup, match lessTokenTup.Token with LESS _ -> LESS true | _ -> failwith "unreachable"))
-
 
               delayToken (pool.UseLocation(lessTokenTup, HIGH_PRECEDENCE_TYAPP))
               delayToken tokenTup

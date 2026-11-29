@@ -1155,7 +1155,6 @@ and ModuleStorage =
 
     override _.ToString() = "<ModuleStorage>"
 
-/// A direct self-call or a compiler-owned decision join implemented by a branch.
 and BranchCallItem =
 
     | BranchCallDecisionJoin of Val list * sequel
@@ -1272,7 +1271,6 @@ and IlxGenEnv =
         /// Entry label for direct self-recursion.
         innerVals: (ValRef * (BranchCallItem * Mark)) list
 
-        /// Compiler-owned branch targets in this method.
         decisionJoins: ValMap<BranchCallItem * Mark>
 
         /// Full list of enclosing bound values. First non-compiler-generated element is used to help give nice names for closures and other expressions.

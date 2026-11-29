@@ -1678,10 +1678,6 @@ module internal ExprRemapping =
         {
             g: TcGlobals
             stackGuard: StackGuard
-            // When set, an Expr.Link that refers to a recursive value still in its letrec scope is copied as a
-            // fresh link that keeps pointing at the original fixup node, rather than being inlined at copy time.
-            // This lets an auto-quoted (WithValue) copy of a recursive-value use receive the inferred type
-            // arguments that AdjustAndForgetUsesOfRecValue inserts at the letrec point. See issue #20379.
             recursiveValLinks: RecursiveValLinks
         }
 
