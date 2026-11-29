@@ -113,19 +113,16 @@ let check condition = if not condition then failwith "result"
                     "{{EXPECTED}}", (if kind = "recursive self" then "-1" else "(if token = 0 then 1 else 2)") ]
                 |> withLangVersionPreview
             | "incomplete" ->
-                FSharp """module Test
+                FSharp ("""module Test
 let run input =
     match input with
     | None, (0 | 1) when false -> -1
     | Some v, 0 when v < 0 -> 0
     | Some v, _ when v = 0 -> v
-    | Some _, _ -> 99
-[<EntryPoint>]
-let main _ =
-    if run (Some 0, 2) <> 0 || run (Some 42, 0) <> 99 then failwith "join result"
+    | Some _, _ -> 99"""
+                    + entry """if run (Some 0, 2) <> 0 || run (Some 42, 0) <> 99 then failwith "join result"
     try run (None, 2) |> ignore; failwith "missing match failure"
-    with :? MatchFailureException -> ()
-    0"""
+    with :? MatchFailureException -> ()""")
                 |> withNoWarn 25
             | "byref" | "rethrow" | "protected" | "tail" | "task" -> scopeSource kind
             | _ -> resultSource kind
@@ -135,8 +132,7 @@ let main _ =
                 let md = pe.GetMetadataReader()
                 md.MethodDefinitions |> Seq.sumBy (fun h ->
                     let m = md.GetMethodDefinition h
-                    if m.RelativeVirtualAddress = 0 || md.GetString(md.GetTypeDefinition(m.GetDeclaringType()).Name) = "Context"
-                    then 0 else pe.GetMethodBody(m.RelativeVirtualAddress).GetILContent().Length))
+                    if m.RelativeVirtualAddress = 0 then 0 else pe.GetMethodBody(m.RelativeVirtualAddress).GetILContent().Length))
             Assert.True(size < 1500, $"tuple3 IL: {size}")
 
     [<TheoryForNETCOREAPP; MemberData(nameof runtimeCases)>]
@@ -200,7 +196,7 @@ let main _ =
 
     [<TheoryForNETCOREAPP; InlineData(false); InlineData(true)>]
     let ``Issue 20632 - destructuring bindings remain linear`` optimize =
-        FSharp """module Test
+        FSharp ("""module Test
 open Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers
 let (|P|_|) x = if x >= 0 then Some (x + 10) else None
 let ((0 | 1), P a, P b) = (0, 2, 3)
@@ -210,9 +206,8 @@ type C(i: int) =
 let s input =
     __runtimeAsyncSequence (fun () -> seq {
         let (((0 | 1), P e, P f) | (_, e, f)) = input
-        yield e + f })
-[<EntryPoint>]
-let main _ = if a + b = 25 && C(1).R = 25 then 0 else failwith "result" """
+        yield e + f })"""
+            + entry "if a + b <> 25 || C(1).R <> 25 then failwith \"result\"")
         |> withLangVersionPreview |> withFSharpCoreShippedNet |> withNoWarn 25 |> run optimize |> ignore
 
     [<TheoryForNETCOREAPP; InlineData("after"); InlineData("other")>]
@@ -262,39 +257,37 @@ let rec loop n tag p q =
         FSharp ("module Consumer" + entry "Test.check (Test.run 1 0 0 = 1 && Test.run 0 -1 0 = -1)")
         |> withReferences [library] |> run true |> ignore
 
-    [<Theory; InlineData("quote"); InlineData("argument"); InlineData("function"); InlineData("type"); InlineData("module")>]
-    [<InlineData("LINQ"); InlineData("overload"); InlineData("builder"); InlineData("top module"); InlineData("constructor")>]
-    let ``Issue 20632 - quotation shape remains unchanged`` origin =
+    let private quotationSources =
         let fn = "let run token x y ="
         let lam = "fun token x y ->"
         let reflected m = $"let q = Microsoft.FSharp.Quotations.Expr.TryGetReflectedDefinition({m}).Value"
         let runMethod = reflected """typeof<Anchor>.DeclaringType.GetMethod("run")"""
         let linq = "System.Linq.Expressions.Expression<System.Func<int, int, int, int>>"
-        let prefix, suffix =
-            match origin with
-            | "quote" -> $"let q = <@ {lam}", "@>"
-            | "argument" ->
-                "open Microsoft.FSharp.Quotations\ntype Sink =\n"
-                + "    static member Capture([<ReflectedDefinition>] v: Expr<int -> int -> int -> int>) = v\n"
-                + $"let q = Sink.Capture({lam}", ")"
-            | "function" | "top module" -> "[<ReflectedDefinition>]\n" + fn, runMethod
-            | "type" -> "[<ReflectedDefinition>]\ntype Holder =\n    static member Run(token, x, y) =",
-                        reflected """typeof<Holder>.GetMethod("Run")"""
-            | "module" -> "[<ReflectedDefinition>]\nmodule Holder =\n    " + fn,
-                          reflected """typeof<Anchor>.DeclaringType.GetNestedType("Holder").GetMethod("run")"""
-            | "LINQ" | "overload" ->
-                $"type Sink =\n    static member Capture(v: {linq}) = v\n"
-                + (if origin = "overload" then "    static member Capture(v: string) = v\n" else "")
-                + $"let q = Sink.Capture({lam}", ")"
-            | "builder" ->
-                "open Microsoft.FSharp.Quotations\ntype Builder() =\n"
-                + "    member _.Return(v) = v\n    member _.Delay(f) = f()\n"
-                + "    member _.Quote(v: Expr<'T>) = v\n    member _.Run(v: Expr<'T>) = v\n"
-                + $"let q = (Builder() {{ return ({lam}", ") })"
-            | _ -> "type Holder [<ReflectedDefinition>](token: int, x: int, y: int) =\n    let result =",
-                   "    member _.Result = result\n" + reflected "typeof<Holder>.GetConstructors()[0]"
+        let sink extra = $"type Sink =\n    static member Capture(v: {linq}) = v\n{extra}let q = Sink.Capture({lam}"
+        [ "quote", ($"let q = <@ {lam}", "@>", false)
+          "argument", ("open Microsoft.FSharp.Quotations\ntype Sink =\n"
+                       + $"    static member Capture([<ReflectedDefinition>] v: Expr<int -> int -> int -> int>) = v\nlet q = Sink.Capture({lam}", ")", false)
+          "function", ("[<ReflectedDefinition>]\n" + fn, runMethod, false)
+          "type", ("[<ReflectedDefinition>]\ntype Holder =\n    static member Run(token, x, y) =",
+                   reflected """typeof<Holder>.GetMethod("Run")""", false)
+          "module", ("[<ReflectedDefinition>]\nmodule Holder =\n    " + fn,
+                     reflected """typeof<Anchor>.DeclaringType.GetNestedType("Holder").GetMethod("run")""", false)
+          "LINQ", (sink "", ")", false)
+          "overload", (sink "    static member Capture(v: string) = v\n", ")", false)
+          "builder", ("open Microsoft.FSharp.Quotations\ntype Builder() =\n    member _.Return(v) = v\n    member _.Delay(f) = f()\n"
+                      + "    member _.Quote(v: Expr<'T>) = v\n    member _.Run(v: Expr<'T>) = v\n"
+                      + $"let q = (Builder() {{ return ({lam}", ") })", false)
+          "top module", ("[<ReflectedDefinition>]\n" + fn, runMethod, true)
+          "constructor", ("type Holder [<ReflectedDefinition>](token: int, x: int, y: int) =\n    let result =",
+                          "    member _.Result = result\n" + reflected "typeof<Holder>.GetConstructors()[0]", false) ]
+
+    let quotationOrigins = [ for origin, _ in quotationSources -> [|box origin|] ]
+
+    [<Theory; MemberData(nameof quotationOrigins)>]
+    let ``Issue 20632 - quotation shape remains unchanged`` origin =
+        let _, (prefix, suffix, attributedModule) = quotationSources |> List.find (fst >> (=) origin)
         let source = program prefix "1" "-1" suffix
-        FSharp (if origin = "top module" then "[<ReflectedDefinition>]\n" + source else source)
+        FSharp (if attributedModule then "[<ReflectedDefinition>]\n" + source else source)
         |> withAdditionalSourceFile (SourceFromPath(fixture "VerifyQuotation.fs"))
         |> run true |> withStdOutContains "calls=2" |> ignore
 
