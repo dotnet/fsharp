@@ -392,12 +392,14 @@ module HashTastMemberOrVals =
 /// The same type can write different sequences (an abbreviation is not expanded below the root, a measure is
 /// not normalised); that only costs a cache hit.
 ///
-/// Entities, anonymous records and measure constants are identified by stamp. Type parameters are written in
-/// one of two ways:
-///   * by the position of their first appearance, for the typeSubsumptionCache: feasible subsumption treats any
-///     type parameter as a wildcard, so 'a list and 'b list may share an entry.
-///   * exactly, for keys that must tell apart everything a type means: a rigid type parameter by stamp, and
-///     nothing at all for a type with an unsolved inference variable, whose meaning can still change.
+/// Entities and measure constants are identified by stamp. Type parameters and anonymous records are written
+/// in one of two ways:
+///   * for the typeSubsumptionCache, a type parameter by the position of its first appearance: feasible
+///     subsumption treats any type parameter as a wildcard, so 'a list and 'b list may share an entry.
+///     An anonymous record by its stamp, a hash of its assembly name, structness and field names.
+///   * exactly, for keys that must tell apart everything a type means: a rigid type parameter by stamp, an
+///     anonymous record by its assembly, structness and field names, and nothing at all for a type with an
+///     unsolved inference variable, whose meaning can still change.
 ///
 /// Type constraints are never written. Nullness is written only on request.
 /// </summary>
@@ -412,6 +414,8 @@ module StructuralUtilities =
         | Nullness of int
         | StructTuple of int
         | RefTuple of int
+        | StructAnonRecd of int
+        | RefAnonRecd of int
         | Fun
         | Forall of int
         | MeasureOne
@@ -522,6 +526,26 @@ module StructuralUtilities =
         if high <> 0L then
             ctx.Add(TypeToken.StampHigh(int high))
 
+    // Written as anonInfoEquiv compares it: by assembly, structness and field names.
+    let private emitAnonRecdInfo (ctx: GenerationContext) (info: AnonRecdTypeInfo) =
+        if info.Assembly.IsUnresolvedReference then
+            ctx.IsRejected <- true
+        else
+            let fieldCount = info.SortedNames.Length
+
+            if evalAnonInfoIsStruct info then
+                ctx.Add(TypeToken.StructAnonRecd fieldCount)
+            else
+                ctx.Add(TypeToken.RefAnonRecd fieldCount)
+
+            emitStamp ctx info.Assembly.Contents.Stamp
+
+            for name in info.SortedNames do
+                ctx.Add(TypeToken.Number name.Length)
+
+                for c in name do
+                    ctx.Add(TypeToken.Number(int c))
+
     let rec private emitMeasure (ctx: GenerationContext) (m: Measure) =
         if not ctx.IsFull then
             match m with
@@ -590,7 +614,10 @@ module StructuralUtilities =
                     emitTType ctx arg
 
             | TType_anon(info, tys) ->
-                emitStamp ctx info.Stamp
+                if ctx.IsExact then
+                    emitAnonRecdInfo ctx info
+                else
+                    emitStamp ctx info.Stamp
 
                 for arg in tys do
                     emitTType ctx arg

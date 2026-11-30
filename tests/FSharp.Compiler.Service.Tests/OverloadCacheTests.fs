@@ -17,6 +17,7 @@ open FSharp.Compiler.Diagnostics
 open FSharp.Compiler.Text
 open FSharp.Compiler.Caches
 open FSharp.Test.Assert
+open FSharp.Test.Compiler
 open FSharp.Compiler.Service.Tests.Common
 open TestFramework
 
@@ -452,6 +453,23 @@ let b = Overloaded.Pick(quotient)
 let expected: int * string = a, b
 """ :> obj |]
 
+        [| "anonymous record field names" :> obj;
+           """
+type Overloaded =
+    static member Pick(x: {| ``a戀``: int; c: int |}) = 1
+    static member Pick(x: obj) = "obj"
+
+// Both records have the same stamp: the UTF-16 bytes of 戀 are 00 62, and those of b are 62 00.
+let first = {| a = 1; bc = 2 |}
+let second = {| ``a戀`` = 1; c = 2 |}
+""" :> obj;
+           """
+let a = Overloaded.Pick(first)
+let b = Overloaded.Pick(second)
+
+let expected: string * int = a, b
+""" :> obj |]
+
         [| "expected type of out arguments" :> obj;
            """
 open System.Runtime.InteropServices
@@ -512,6 +530,43 @@ let calls (notNull: string) (maybeNull: string | null) =
         ]
     |> errorLines
     |> shouldBeEmpty
+
+[<Fact>]
+let ``Calls differing in the assembly of an anonymous record`` () =
+    // Both records have the same stamp: the UTF-16 bytes of ā漢 are 01 01 22 6F, and those of ∁ů are 01 22 6F 01.
+    let longerAssemblyName =
+        FSharp """
+module LongerAssemblyName
+
+let record = {| D = 1 |}
+"""
+        |> withName "AnonRecdsā漢"
+
+    let longerFieldName =
+        FSharp """
+module LongerFieldName
+
+let record = {| ``∁ůD`` = 1 |}
+
+type Overloaded =
+    static member Pick(x: {| ``∁ůD``: int |}) = 1
+    static member Pick(x: obj) = "obj"
+"""
+        |> withName "AnonRecds"
+
+    FSharp """
+module Calls
+
+let a = LongerFieldName.Overloaded.Pick(LongerAssemblyName.record)
+let b = LongerFieldName.Overloaded.Pick(LongerFieldName.record)
+
+let expected: string * int = a, b
+"""
+    |> withReferences [ longerAssemblyName; longerFieldName ]
+    // FS3186 is reported for the anonymous record of a referenced assembly.
+    |> ignoreWarnings
+    |> compile
+    |> shouldSucceed
 
 [<Fact>]
 let ``Conversion declared after a call`` () =
