@@ -2100,9 +2100,7 @@ type TypeDefBuilder(tdef: ILTypeDef, tdefDiscards) =
 
     let gnested = TypeDefsBuilder()
 
-    /// Union erasure seeds a .cctor initializing the nullary case singleton fields. A generic type's
-    /// static bindings arrive later as a second .cctor and IL permits only one, so the seeded slot and
-    /// its instructions are kept here until they can be merged into that one (issue #19445).
+    /// The union singleton .cctor slot and instructions, to merge into a later static bindings .cctor.
     let mutable unionCctorInit = ValueNone
 
     member _.Close(g: TcGlobals) =
@@ -2149,20 +2147,15 @@ type TypeDefBuilder(tdef: ILTypeDef, tdefDiscards) =
         if not discard then
             match unionCctorInit with
             | ValueSome(idx, instrs) when ilMethodDef.Name = ".cctor" ->
-                // Prefix the singletons onto the incoming .cctor and put it in the seeded slot, so they
-                // are initialized first and only one .cctor is emitted.
                 let k, _ = gmethods[idx]
                 gmethods[idx] <- (k, prependInstrsToMethod instrs ilMethodDef)
                 unionCctorInit <- ValueNone
             | _ -> gmethods.Add(CodegenFileScope.OrderKey gmethods.Count, ilMethodDef)
 
-    /// Keep the instructions union erasure seeded into the .cctor, so a .cctor arriving later for the
-    /// type's static bindings can be merged with them instead of duplicating the entry.
     member _.RetainUnionCctorInit(instrs: ILInstr list) =
-        if not (List.isEmpty instrs) then
-            match ResizeArray.tryFindIndexi (fun _ (_, md: ILMethodDef) -> md.Name = ".cctor") gmethods with
-            | Some idx -> unionCctorInit <- ValueSome(idx, instrs)
-            | None -> ()
+        match ResizeArray.tryFindIndexi (fun _ (_, md: ILMethodDef) -> md.Name = ".cctor") gmethods with
+        | Some idx -> unionCctorInit <- ValueSome(idx, instrs)
+        | None -> ()
 
     member _.NestedTypeDefs = gnested
 
@@ -2664,7 +2657,8 @@ and AssemblyBuilder(cenv: cenv, anonTypeTable: AnonTypeGenerationTable) as mgbuf
             explicitEntryPointInfo <- Some tref
 
     member _.RetainUnionCctorInit(tref: ILTypeRef, instrs) =
-        gtdefs.FindNestedTypeDefBuilder(tref).RetainUnionCctorInit(instrs)
+        if not (List.isEmpty instrs) then
+            gtdefs.FindNestedTypeDefBuilder(tref).RetainUnionCctorInit(instrs)
 
     member _.AddExplicitInitToEntryPoint(tref, fspec, sourceOpt, imports, feefee, seqpt) =
 
@@ -12754,7 +12748,6 @@ and GenTypeDef cenv mgbuf lazyInitInfo eenv m (tycon: Tycon) : ILTypeRef option 
                 else
                     ILTypeInit.BeforeField
 
-            // Set by the union branch below to the instructions initializing the nullary case singletons.
             let mutable unionCctorInitInstrs = []
 
             let tdef, tdefDiscards =

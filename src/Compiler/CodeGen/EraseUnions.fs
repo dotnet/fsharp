@@ -864,7 +864,7 @@ let private emitRootConstructors (ctx: TypeDefContext) rootCaseFields tagFieldsI
             |> ctx.stamping.stampMethodAsGenerated
         ]
 
-/// The instructions initializing the nullary case singleton fields, empty when there are none.
+/// The instructions initializing the nullary case singleton fields.
 let private emitConstFieldInitializers (ctx: TypeDefContext) (altNullaryFields: NullaryConstFieldInfo list) =
     let g = ctx.g
     let baseTy = ctx.baseTy
@@ -1038,31 +1038,17 @@ let private assembleUnionTypeDef
         @ altUniqObjMeths
         @ existingMeths
 
-    // Seed the .cctor initializing the nullary case singletons, merging into one the type already has.
     let allMeths =
-        if List.isEmpty constFieldInitInstrs then
-            allMeths
-        else
-            let cctors, others =
-                allMeths |> List.partition (fun (md: ILMethodDef) -> md.Name = ".cctor")
+        match constFieldInitInstrs with
+        | [] -> allMeths
+        | instrs ->
+            match List.partition (fun (md: ILMethodDef) -> md.Name = ".cctor") allMeths with
+            | cctor :: rest, others -> prependInstrsToMethod instrs cctor :: rest @ others
+            | [], _ ->
+                let body =
+                    mkMethodBody (false, [], 1, nonBranchingInstrsToCode instrs, cud.DebugPoint, cud.DebugImports)
 
-            let cctor, extraCctors =
-                match cctors with
-                | md :: rest -> prependInstrsToMethod constFieldInitInstrs md, rest
-                | [] ->
-                    let body =
-                        mkMethodBody (
-                            false,
-                            [],
-                            1,
-                            nonBranchingInstrsToCode (constFieldInitInstrs @ [ I_ret ]),
-                            cud.DebugPoint,
-                            cud.DebugImports
-                        )
-
-                    mkILClassCtor body, []
-
-            cctor :: extraCctors @ others
+                mkILClassCtor body :: allMeths
 
     let baseTypeDef: ILTypeDef =
         td
