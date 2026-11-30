@@ -21,9 +21,6 @@ val (|RuntimeAsyncConstructionPrefix|_|): expr: Expr -> (Expr * (Expr -> Expr)) 
 
 val (|RuntimeAsyncDecisionJoin|_|): g: TcGlobals -> joins: ValMap<Expr> -> expr: Expr -> (ValMap<Expr> * Expr) voption
 
-/// Inlines every decision-tree join at its calls, or returns None when the expression binds none.
-val TryExpandDecisionTreeJoins: g: TcGlobals -> expr: Expr -> Expr option
-
 /// Rebuilds a match with every target rewritten, or returns None if any target cannot be.
 val TryMapRuntimeAsyncMatchTargets:
     g: TcGlobals ->

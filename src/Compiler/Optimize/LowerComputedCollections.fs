@@ -223,8 +223,7 @@ let LowerComputedListOrArraySeqExpr tcVal g amap m collectorTy overallSeqExpr =
                     Result.Ok(false, exprR)
 
 
-    // Perform conversion. A call to a shared decision state would be an opaque inner sequence, so expand them first.
-    let overallSeqExpr = RuntimeAsync.TryExpandDecisionTreeJoins g overallSeqExpr |> Option.defaultValue overallSeqExpr
+    // Perform conversion
     match ConvertSeqExprCode true true overallSeqExpr with
     | Result.Ok (closed, overallSeqExprR) ->
         mkInvisibleLet m collVal (mkDefault (m, collectorTy))

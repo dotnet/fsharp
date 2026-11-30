@@ -96,7 +96,11 @@ let CompilePatternForMatch
             mExpr
             mMatch
             warnOnUnused
-            env.ePreserveMatchShape
+            // Sequence results are lowered to state machines by their shape.
+            (env.ePreserveMatchShape
+             || (match tryTcrefOfAppTy g resultTy with
+                 | ValueSome tcref -> tyconRefEq g tcref g.tcref_System_Collections_Generic_IEnumerable
+                 | ValueNone -> false))
             // Bindings (unguarded single clauses) and explicit constructor bodies are read back by shape after compilation.
             ((List.length clauses > 1
               || clauses |> List.exists (fun (MatchClause(_, guard, _, _)) -> guard.IsSome))

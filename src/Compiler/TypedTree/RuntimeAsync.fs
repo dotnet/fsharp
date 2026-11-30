@@ -39,29 +39,6 @@ let (|RuntimeAsyncDecisionJoin|_|) g (joins: ValMap<Expr>) expr =
         ValueSome(joins, MakeApplicationAndBetaReduce g (lambda, tyOfExpr g lambda, [], args, m))
     | _ -> ValueNone
 
-let TryExpandDecisionTreeJoins g expr =
-    let joins = ref ValMap.Empty
-
-    let intercept rewrite expr =
-        match expr with
-        | RuntimeAsyncDecisionJoin g joins.Value (nextJoins, expanded) ->
-            joins.Value <- nextJoins
-            Some(rewrite expanded)
-        | _ -> None
-
-    let expanded =
-        RewriteExpr
-            {
-                PreIntercept = Some intercept
-                PostTransform = (fun _ -> None)
-                PreInterceptBinding = None
-                RewriteQuotations = false
-                StackGuard = DiagnosticsLogger.StackGuard("ExpandDecisionTreeJoins")
-            }
-            expr
-
-    if joins.Value.Contents.IsEmpty then None else Some expanded
-
 let TryMapRuntimeAsyncMatchTargets (g: TcGlobals) matchInfo mapTarget =
     let point, matchRange, tree, (targets: DecisionTreeTarget array), m = matchInfo
 

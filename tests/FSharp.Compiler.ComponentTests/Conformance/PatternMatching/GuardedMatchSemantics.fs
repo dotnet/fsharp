@@ -236,6 +236,13 @@ let s input =
         |> withLangVersionPreview |> withFSharpCoreShippedNet |> withNoWarn 25 |> run optimize |> ignore
 
     [<Fact>]
+    let ``Issue 20632 - sequence results keep linear size`` () =
+        let rows = [for i in 0..15 -> $"        | ({i} | {i + 16}) when p -> Seq.singleton {i}"] |> String.concat "\n"
+        FSharp $"module Test\nlet f tag p =\n    Seq.delay (fun () ->\n        match tag with\n{rows}\n        | _ -> Seq.empty) |> Seq.toArray"
+        |> asLibrary |> withOptimize |> compile |> shouldSucceed
+        |> fun result -> Assert.True(ilSize result < 4000, $"IL: {ilSize result}")
+
+    [<Fact>]
     let ``Issue 20632 - delayed sequences lower shared states`` () =
         FSharp (header + """let s input p =
     Seq.delay (fun () ->
