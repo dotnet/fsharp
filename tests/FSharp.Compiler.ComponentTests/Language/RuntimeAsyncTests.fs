@@ -470,6 +470,23 @@ match invoke "Started" [||] [| box (Task.FromResult 41) |] with
         |> shouldSucceed
 
     [<Fact>]
+    let ``Runtime async closures are rejected below the preview language version`` () =
+        FSharp """
+module RuntimeAsyncClosureConsumer
+open System.Threading.Tasks
+module R = Microsoft.FSharp.Control.RuntimeAsync.TaskExpressions
+let closures (xs: int list) =
+    let f = if xs.IsEmpty then Task.FromResult else fun x -> R.task { let! y = Task.FromResult x in return y + 1 }
+    List.map f xs
+"""
+        |> withLangVersion11
+        |> withFSharpCoreShippedNet
+        |> withOptimize
+        |> compile
+        |> shouldFail
+        |> withErrorCode 3350
+
+    [<Fact>]
     let ``Library functions with nested runtime async code are not inlined into an FSharp 11.0 consumer`` () =
         let library =
             FSharp """

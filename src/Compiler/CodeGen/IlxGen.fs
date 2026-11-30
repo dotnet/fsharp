@@ -7504,6 +7504,7 @@ and GenClosureBody cenv (cgbuf: CodeGenBuffer) eenv (cloinfo: IlxClosureInfo) en
         GetRuntimeAsyncMethodBody cenv.g body
 
     if isRuntimeAsync then
+        checkLanguageFeatureError cenv.g.langVersion LanguageFeature.RuntimeAsync m
         CheckRuntimeAsyncFreeVars cenv.g m cloinfo
 
     let sequel = if isRuntimeAsyncUnit then discardAndReturnVoid else Return
