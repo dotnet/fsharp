@@ -18,8 +18,8 @@ implemented, not an aspirational design. The .NET design is still evolving:
 
 The implementation targets functions, lambdas, and members returning
 `System.Threading.Tasks.Task<'T>`, `Task`, `ValueTask<'T>`, or `ValueTask`.
-Inline computation-expression builders can use the feature, but no such
-builder is currently part of FSharp.Core.
+Inline computation-expression builders can use the feature; FSharp.Core
+provides runtime `task`, `backgroundTask` and `taskSeq` builders (see below).
 
 ## Runtime contract
 
@@ -425,8 +425,6 @@ dotnet test --project tests/FSharp.Compiler.ComponentTests/FSharp.Compiler.Compo
   diagnostic for runtime-contract violations in other generated or imported
   shapes. Stack allocation has a dedicated diagnostic (FS3920), and
   runtime-async methods suppress `tail.` emission rather than reporting it.
-* A builder in FSharp.Core; builders using the feature are currently
-  application/library code.
 * Compile-time enforcement that every marker use was consumed during code
   generation (a missed marker throws only when its FSharp.Core stub is reached
   at run time).

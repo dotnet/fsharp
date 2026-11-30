@@ -1,6 +1,6 @@
 module FSharp.Core.UnitTests.Control.RuntimeTasks
 
-#if NET11_0_OR_GREATER
+#if NET11_0_OR_GREATER && BUILDING_WITH_REPO_COMPILER
 
 open System
 open System.Collections

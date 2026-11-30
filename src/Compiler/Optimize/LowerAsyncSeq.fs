@@ -43,6 +43,7 @@ let private rewriteCancellationToken (g: TcGlobals) tokenExpr =
             PreIntercept =
                 Some(fun _ expr ->
                     match expr with
+                    | _ when TryGetRuntimeAsyncSequence g expr |> Option.isSome -> Some expr
                     | ValApp g g.cgh__runtimeAsyncSequenceCancellationToken_vref ([], [ _ ], _) -> Some tokenExpr
                     | Expr.App(Expr.Val(value, _, _), _, [], [ _ ], _) ->
                         if valRefEq g value g.cgh__runtimeAsyncSequenceCancellationToken_vref then

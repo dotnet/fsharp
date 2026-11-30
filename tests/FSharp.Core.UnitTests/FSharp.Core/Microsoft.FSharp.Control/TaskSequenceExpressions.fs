@@ -1,6 +1,6 @@
 module FSharp.Core.UnitTests.Control.TaskSequenceExpressions
 
-#if NET11_0_OR_GREATER
+#if NET11_0_OR_GREATER && BUILDING_WITH_REPO_COMPILER
 
 open System
 open System.Collections.Generic
@@ -120,6 +120,19 @@ let private testCancellation () =
         cts.Cancel()
         let cancelled = rejectsWith<OperationCanceledException> pending
         assertTrue "pending Async observes enumeration cancellation" (cancelled && not resumed)
+
+        use innerSource = new CancellationTokenSource()
+
+        let outer =
+            asyncSeq2 {
+                let inner = asyncSeq2 { let! token = fun (token: CancellationToken) -> Task.FromResult token in yield token }
+                let iterator = inner.GetAsyncEnumerator(innerSource.Token)
+                let! _ = iterator.MoveNextAsync()
+                yield iterator.Current = innerSource.Token
+            }
+
+        let! nested = collect outer
+        assertEqual "nested sequence uses its own enumeration token" [| true |] nested
 
         use cancelledSource = new CancellationTokenSource()
         cancelledSource.Cancel()
