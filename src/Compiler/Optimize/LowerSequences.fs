@@ -659,7 +659,8 @@ let ConvertSequenceExprToObject g amap (runtimeAsync: RuntimeAsyncUnwind option)
         let initLabel = generateCodeLabel()
         let noDisposeContinuationLabel = generateCodeLabel()
 
-        // Perform phase1
+        // Perform phase1. A call to a shared decision state would be an opaque inner sequence, so expand them first.
+        let e = RuntimeAsync.TryExpandDecisionTreeJoins g e |> Option.defaultValue e
         match ConvertSeqExprCode true true noDisposeContinuationLabel noDisposeContinuationLabel e with
         | Some res ->
 

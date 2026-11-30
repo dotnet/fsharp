@@ -230,6 +230,46 @@ let s input =
             + entry "if a + b <> 25 || C(1).R <> 25 then failwith \"result\"")
         |> withLangVersionPreview |> withFSharpCoreShippedNet |> withNoWarn 25 |> run optimize |> ignore
 
+    [<Fact>]
+    let ``Issue 20632 - delayed sequences lower shared states`` () =
+        FSharp (header + """let s input p =
+    Seq.delay (fun () ->
+        match input with
+        | 0, _, 1 -> Seq.empty
+        | (0 | 1), e, f when p -> Seq.singleton (e + f)
+        | _, e, f -> Seq.singleton (e - f))
+    |> Seq.toArray"""
+            + entry """check (s (0, 5, 7) true = [|12|] && s (2, 5, 7) true = [|-2|])
+    let consume () = for i in 0 .. 9999 do s (i % 3, 5, 7) true |> ignore
+    consume ()
+    let before = System.GC.GetAllocatedBytesForCurrentThread()
+    consume ()
+    check (System.GC.GetAllocatedBytesForCurrentThread() - before < 1_000_000L)""")
+        |> run true |> ignore
+
+    [<TheoryForNETCOREAPP; InlineData("direct"); InlineData("delay"); InlineData("builder")>]
+    let ``Issue 20632 - runtime async sequence recipes lower shared states`` form =
+        let opening, empty, one, closing =
+            match form with
+            | "delay" -> "Seq.delay (fun () ->", "Seq.empty", "Seq.singleton", ")"
+            | "builder" -> "recipe {", "()", "yield", "}"
+            | _ -> "", "Seq.empty", "Seq.singleton", ""
+        FSharp $"""module Test
+open Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers
+type Recipe() =
+    member inline _.Yield(v: 'T) : seq<'T> = Seq.singleton v
+    member inline _.Zero() : seq<'T> = Seq.empty
+let recipe = Recipe()
+let s (input: int * int * int) (p: bool) =
+    __runtimeAsyncSequence (fun () ->
+        {opening}
+            match input with
+            | 0, _, 1 -> {empty}
+            | (0 | 1), e, f when p -> {one} (e + f)
+            | _, e, f -> {one} (e - f)
+        {closing})"""
+        |> asLibrary |> withLangVersionPreview |> withFSharpCoreShippedNet |> compile |> shouldSucceed |> ignore
+
     [<TheoryForNETCOREAPP; InlineData("after"); InlineData("other"); InlineData("lambda")>]
     let ``Issue 20632 - runtime async flow sees suspensions in joins`` spanUse =
         let await = "System.Runtime.CompilerServices.AsyncHelpers.Await ready"
