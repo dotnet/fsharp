@@ -6243,6 +6243,13 @@ let CheckOneImplFile
 
         let envinner, moduleTyAcc = MakeInitialEnv env
 
+        // Signature attributes reach implementation values only after checking.
+        let envinner =
+            match rootSigOpt with
+            | Some sigTy ->
+                let envinner = (envinner, allValsOfModuleOrNamespaceTy sigTy) ||> List.fold (fun env v -> env.WithReflectedDefinition v)
+                (envinner, allEntitiesOfModuleOrNamespaceTy sigTy) ||> List.fold (fun env e -> env.WithReflectedDefinition e)
+            | None -> envinner
         let defs = [ for x in implFileFrags -> SynModuleDecl.NamespaceFragment x ]
         let! moduleContents, topAttrs, envAtEnd =
             TcModuleOrNamespaceElements cenv ParentNone qualNameOfFile.Range envinner PreXmlDoc.Empty None openDecls0 defs

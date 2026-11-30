@@ -291,6 +291,20 @@ let rec loop n tag p q =
         |> withAdditionalSourceFile (SourceFromPath(fixture "VerifyQuotation.fs"))
         |> run true |> withStdOutContains "calls=2" |> ignore
 
+    [<Fact>]
+    let ``Issue 20632 - signature reflected definitions keep their shape`` () =
+        Fsi "module Sample\nval guard: int -> bool\n[<ReflectedDefinition>]\nval run: int * int * int -> int"
+        |> withFileName "Sample.fsi"
+        |> withAdditionalSourceFile (FsSourceWithFileName "Sample.fs" """module Sample
+let guard x = x > 0
+let run (tag, a, b) =
+    match tag, a, b with
+    | (0, x, _) | (1, _, x) when guard x -> 1
+    | _ -> 0""")
+        |> withAdditionalSourceFile (FsSource ("module Main" + entry """let run = System.Reflection.Assembly.GetExecutingAssembly().GetType("Sample").GetMethod("run")
+    if (string (Quotations.Expr.TryGetReflectedDefinition run).Value).Contains "Join" then failwith "shape" """))
+        |> run true |> ignore
+
     [<Theory; InlineData(false); InlineData(true)>]
     let ``Issue 20632 - guards retain caller sequence points`` optimize =
         FSharp (program "let run token x y =" "1" "-1" "")
