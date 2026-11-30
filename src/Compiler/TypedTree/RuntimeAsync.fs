@@ -32,7 +32,8 @@ let (|RuntimeAsyncConstructionPrefix|_|) expr =
 
 /// Rewrites a decision-tree join's result once in its body and redirects its calls to the rewritten join.
 /// Expanding the join at each call instead would copy shared states once per path.
-let TryMapRuntimeAsyncDecisionJoin g (joins: ValMap<Expr>) mapBody mapRest expr =
+[<return: Struct>]
+let (|RuntimeAsyncDecisionJoin|_|) g (joins: ValMap<Expr>) mapBody mapRest expr =
     match expr with
     | Expr.Let(TBind(join, SharedMatchFunction(args, body, _), _), rest, m, _) when join.IsDecisionTreeJoin ->
         mapBody joins body

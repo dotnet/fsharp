@@ -158,46 +158,42 @@ let ReduceRuntimeAsyncReturnedClosureApplications (g: TcGlobals) (analyzer: Runt
         stackGuard.Guard(fun () -> applyCore joins f fty tyargs args m)
 
     and applyCore joins f fty tyargs args m =
-        let joinApplication =
+        // A join body gets its own copy of the arguments, as each match target after the first does.
+        let applyCopy joins body =
             if List.forall effectFree args then
-                TryMapRuntimeAsyncDecisionJoin
-                    g
-                    joins
-                    (fun joins body -> apply joins body (tyOfExpr g body) tyargs (List.map (copyExpr g CloneAll) args) m)
-                    (fun joins rest -> apply joins rest (tyOfExpr g rest) tyargs args m)
-                    f
+                apply joins body (tyOfExpr g body) tyargs (List.map (copyExpr g CloneAll) args) m
             else
-                ValueNone
+                None
 
-        match joinApplication with
-        | ValueSome result -> result
-        | ValueNone ->
+        let applyRest joins rest =
+            apply joins rest (tyOfExpr g rest) tyargs args m
 
-            match f, args with
-            | Expr.DebugPoint(_, inner), _ when
-                match stripDebugPoints inner with
-                | Expr.Lambda _ -> true
-                | _ -> false
-                ->
-                apply joins inner fty tyargs args m
-            | Expr.DebugPoint(_, inner), _ ->
-                apply joins inner fty tyargs args m
-                |> Option.map (RebuildRuntimeAsyncDebugWrapper f)
-            | RuntimeAsyncConstructionPrefix(body, rebuild), _ -> apply joins body (tyOfExpr g body) tyargs args m |> Option.map rebuild
-            | Expr.LetRec(bindings, body, mLet, _), _ ->
-                apply joins body (tyOfExpr g body) tyargs args m
-                |> Option.map (mkLetRecBinds mLet bindings)
-            | Expr.Match(point, matchRange, tree, targets, mMatch, _), _ when List.forall effectFree args ->
-                // Each target after the first needs its own copy of any values bound by the arguments.
-                TryMapRuntimeAsyncMatchTargets g (point, matchRange, tree, targets, mMatch) (fun i body ->
-                    let args = if i = 0 then args else List.map (copyExpr g CloneAll) args
-                    apply joins body (tyOfExpr g body) tyargs args m)
-            | Expr.Lambda(_, _, _, [ _ ], _, _, _), first :: (_ :: _ as rest) when List.forall effectFree rest ->
-                let reduced = MakeApplicationAndBetaReduce g (f, fty, [ tyargs ], [ first ], m)
-                apply joins reduced (tyOfExpr g reduced) [] rest m
-            | Expr.Lambda _, _ :: _ -> Some(MakeApplicationAndBetaReduce g (f, fty, [ tyargs ], args, m))
-            | _ when not (analyzer.ContainsSuspension f) && List.forall effectFree args -> Some(mkAppsAux g f fty [ tyargs ] args m)
-            | _ -> None
+        match f, args with
+        | Expr.DebugPoint(_, inner), _ when
+            match stripDebugPoints inner with
+            | Expr.Lambda _ -> true
+            | _ -> false
+            ->
+            apply joins inner fty tyargs args m
+        | Expr.DebugPoint(_, inner), _ ->
+            apply joins inner fty tyargs args m
+            |> Option.map (RebuildRuntimeAsyncDebugWrapper f)
+        | RuntimeAsyncDecisionJoin g joins applyCopy applyRest result, _ -> result
+        | RuntimeAsyncConstructionPrefix(body, rebuild), _ -> apply joins body (tyOfExpr g body) tyargs args m |> Option.map rebuild
+        | Expr.LetRec(bindings, body, mLet, _), _ ->
+            apply joins body (tyOfExpr g body) tyargs args m
+            |> Option.map (mkLetRecBinds mLet bindings)
+        | Expr.Match(point, matchRange, tree, targets, mMatch, _), _ when List.forall effectFree args ->
+            // Each target after the first needs its own copy of any values bound by the arguments.
+            TryMapRuntimeAsyncMatchTargets g (point, matchRange, tree, targets, mMatch) (fun i body ->
+                let args = if i = 0 then args else List.map (copyExpr g CloneAll) args
+                apply joins body (tyOfExpr g body) tyargs args m)
+        | Expr.Lambda(_, _, _, [ _ ], _, _, _), first :: (_ :: _ as rest) when List.forall effectFree rest ->
+            let reduced = MakeApplicationAndBetaReduce g (f, fty, [ tyargs ], [ first ], m)
+            apply joins reduced (tyOfExpr g reduced) [] rest m
+        | Expr.Lambda _, _ :: _ -> Some(MakeApplicationAndBetaReduce g (f, fty, [ tyargs ], args, m))
+        | _ when not (analyzer.ContainsSuspension f) && List.forall effectFree args -> Some(mkAppsAux g f fty [ tyargs ] args m)
+        | _ -> None
 
     let rwenv =
         {

@@ -20,8 +20,7 @@ val RebuildRuntimeAsyncDebugWrapper: wrapper: Expr -> body: Expr -> Expr
 val (|RuntimeAsyncConstructionPrefix|_|): expr: Expr -> (Expr * (Expr -> Expr)) voption
 
 /// Rewrites a decision-tree join's result once in its body and redirects its calls to the rewritten join.
-/// Returns ValueNone when the expression is neither a join binding nor a call to a rewritten join.
-val TryMapRuntimeAsyncDecisionJoin:
+val (|RuntimeAsyncDecisionJoin|_|):
     g: TcGlobals ->
     joins: ValMap<Expr> ->
     mapBody: (ValMap<Expr> -> Expr -> Expr option) ->

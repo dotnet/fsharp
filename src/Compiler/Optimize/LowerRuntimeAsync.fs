@@ -154,64 +154,61 @@ let private tryDefunctionalizeCallback (g: TcGlobals) (stackGuard: StackGuard) m
         stackGuard.Guard(fun () -> defunctionalizeCore joins expr)
 
     and defunctionalizeCore joins expr =
-        match TryMapRuntimeAsyncDecisionJoin g joins defunctionalize defunctionalize expr with
-        | ValueSome result -> result
-        | ValueNone ->
+        match expr with
+        | Expr.Lambda(_, None, None, [ parameter ], body, m, _)
+        | NewDelegateExpr g (_, [ parameter ], body, m, _) ->
+            let captured =
+                (freeInExpr freeVarOptions body).FreeLocals
+                |> Zset.elements
+                |> List.filter (fun v -> not (valEq v parameter) && not (Zset.contains v constructionFree))
 
-            match expr with
-            | Expr.Lambda(_, None, None, [ parameter ], body, m, _)
-            | NewDelegateExpr g (_, [ parameter ], body, m, _) ->
-                let captured =
-                    (freeInExpr freeVarOptions body).FreeLocals
-                    |> Zset.elements
-                    |> List.filter (fun v -> not (valEq v parameter) && not (Zset.contains v constructionFree))
-
-                if
+            if
+                captured
+                |> List.exists (fun v -> v.IsPinning || isByrefTy g v.Type || isByrefLikeTy g m v.Type)
+            then
+                None
+            else
+                let assignments =
                     captured
-                    |> List.exists (fun v -> v.IsPinning || isByrefTy g v.Type || isByrefLikeTy g m v.Type)
-                then
-                    None
-                else
-                    let assignments =
-                        captured
-                        |> List.map (fun v ->
-                            let _, hoisted =
-                                match captures.TryGetValue v.Stamp with
-                                | true, capture -> capture
-                                | _ ->
-                                    let hoisted =
-                                        if v.IsMutable then
-                                            let hoisted = Construct.NewModifiedVal id v
-                                            hoisted.SetIsCompilerGenerated true
-                                            hoisted
-                                        else
-                                            fst (mkMutableCompGenLocal m v.LogicalName v.Type)
+                    |> List.map (fun v ->
+                        let _, hoisted =
+                            match captures.TryGetValue v.Stamp with
+                            | true, capture -> capture
+                            | _ ->
+                                let hoisted =
+                                    if v.IsMutable then
+                                        let hoisted = Construct.NewModifiedVal id v
+                                        hoisted.SetIsCompilerGenerated true
+                                        hoisted
+                                    else
+                                        fst (mkMutableCompGenLocal m v.LogicalName v.Type)
 
-                                    let capture = v, hoisted
-                                    captures[v.Stamp] <- capture
-                                    capture
+                                let capture = v, hoisted
+                                captures[v.Stamp] <- capture
+                                capture
 
-                            if v.IsMutable then
-                                None
-                            else
-                                Some(mkValSet m (mkLocalValRef hoisted) (exprForVal m v)))
-                        |> List.choose id
+                        if v.IsMutable then
+                            None
+                        else
+                            Some(mkValSet m (mkLocalValRef hoisted) (exprForVal m v)))
+                    |> List.choose id
 
-                    let select = mkValSet m (mkLocalValRef tag) (mkInt32 g m branches.Count)
+                let select = mkValSet m (mkLocalValRef tag) (mkInt32 g m branches.Count)
 
-                    branches.Add
-                        {
-                            Parameter = parameter
-                            Body = body
-                            Captures = captured
-                            NodeCount = exprNodeCount body
-                        }
+                branches.Add
+                    {
+                        Parameter = parameter
+                        Body = body
+                        Captures = captured
+                        NodeCount = exprNodeCount body
+                    }
 
-                    Some(List.foldBack (mkCompGenSequential m) assignments select)
-            | RuntimeAsyncConstructionPrefix(body, rebuild) -> defunctionalize joins body |> Option.map rebuild
-            | Expr.Match(point, matchRange, tree, targets, m, _) ->
-                TryMapRuntimeAsyncMatchTargets g (point, matchRange, tree, targets, m) (fun _ -> defunctionalize joins)
-            | _ -> None
+                Some(List.foldBack (mkCompGenSequential m) assignments select)
+        | RuntimeAsyncDecisionJoin g joins defunctionalize defunctionalize result -> result
+        | RuntimeAsyncConstructionPrefix(body, rebuild) -> defunctionalize joins body |> Option.map rebuild
+        | Expr.Match(point, matchRange, tree, targets, m, _) ->
+            TryMapRuntimeAsyncMatchTargets g (point, matchRange, tree, targets, m) (fun _ -> defunctionalize joins)
+        | _ -> None
 
     defunctionalize ValMap.Empty construction
     |> Option.bind (fun construction ->
