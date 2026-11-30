@@ -1986,8 +1986,8 @@ let CompilePattern g denv amap tcVal infoReader mExpr mMatch warnOnUnused preser
             (collect (compile false false joinPromotion lastGroup), groups)
             ||> List.fold (fun (decisionTree, targets) group ->
                 let restExpr = mkAndSimplifyMatch DebugPointAtBinding.NoneAtInvisible mExpr mMatch resultTy decisionTree targets
-                let compileGroup restBody =
-                    compile false false joinPromotion (group @ [MatchClause(TPat_wild mMatch, None, TTarget([], restBody, None), mMatch)])
+                let compileGroup promotion restBody =
+                    compile false false promotion (group @ [MatchClause(TPat_wild mMatch, None, TTarget([], restBody, None), mMatch)])
 
                 // States shared at this level copy their targets; a join keeps the rest of the match out of those copies.
                 match if joinPromotion.IsDisabled || preserveMatchShape then ValueNone
@@ -1998,11 +1998,12 @@ let CompilePattern g denv amap tcVal infoReader mExpr mMatch warnOnUnused preser
                     let v, e, bind = mkCompGenLocalAndInvisibleBind g "matchJoin" mMatch (mkLambda mMatch unitV (restExpr, resultTy))
                     v.SetIsDecisionTreeJoin()
                     joins.Add bind
-                    collect (compileGroup (mkApps g ((e, v.Type), [], [mkUnit g mMatch], mMatch)))
+                    collect (compileGroup joinPromotion (mkApps g ((e, v.Type), [], [mkUnit g mMatch], mMatch)))
                 | ValueNone ->
                     let restBody = mkLetsBind mMatch (List.ofSeq joins) restExpr
                     joins.Clear()
-                    collect (compileGroup restBody))
+                    // Without a join, shared states would copy the rest of the match.
+                    collect (compileGroup (if preserveMatchShape then joinPromotion else JoinPromotion.Disabled) restBody))
 
         tree, targets, List.ofSeq joins
 

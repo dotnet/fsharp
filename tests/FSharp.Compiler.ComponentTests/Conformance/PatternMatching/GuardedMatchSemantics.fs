@@ -467,6 +467,13 @@ let run token a b c =
         |> asLibrary |> withOptimization optimize |> withEmbeddedPdb |> sequencePoints "run"
         |> fun points -> Assert.Equal(1, points |> List.filter (fun p -> p.StartLine = 3) |> List.length)
 
+    [<Fact>]
+    let ``Issue 20632 - clause groups keep an unshareable rest out of shared states`` () =
+        let rows = [for i in 0..399 -> $"    | (:? System.ArgumentException | :? System.InvalidOperationException) when p && tag = {i} -> {i}"]
+        FSharp ("module Test\nlet run p (tag: int) =\n    try tag with\n" + String.concat "\n" rows + "\n    | _ -> reraise ()")
+        |> asLibrary |> withOptimize |> compile |> shouldSucceed
+        |> fun result -> Assert.True(ilSize result < 30000, $"IL: {ilSize result}")
+
     [<Theory; InlineData(false, false); InlineData(true, false); InlineData(false, true); InlineData(true, true)>]
     let ``Issue 20632 - single clauses share states`` optimize partial =
         let tuple = List.replicate 10 "(1 | 2)" |> String.concat ", "
