@@ -4990,7 +4990,7 @@ and OptimizeBinding cenv isRec env (TBind(vref, expr, spBind)) =
         // any expression that contains a reference to any value in RVS.
         // This doesn't prevent splitting for mutually recursive references. See FSharp 1.0 bug 2892.
         let env = if isRec then AddDontSplitVar vref env else env
-
+        
         let exprOptimized, einfo =
             let env = if vref.IsCompilerGenerated && Option.isSome env.latestBoundId then env else {env with latestBoundId=Some vref.Id} 
             // Bodies of inline bindings are prepared for export (optimized later, at the expansion
