@@ -8392,7 +8392,6 @@ and GenDecisionTreeJoin cenv cgbuf eenv (bind: Binding, body, m) sequel contf =
         ||> List.fold (fun eenv v -> snd (AllocLocalVal cenv cgbuf v eenv None scopeMarks))
 
     let entry = CG.GenerateDelayMark cgbuf "decisionJoin"
-    let dispatch = CG.GenerateDelayMark cgbuf "decisionDispatch"
 
     let branchSequel, afterJoin, stackAfterJoin, sequelAfterJoin =
         GenJoinPoint cenv cgbuf "decision" eenv bodyTy m sequel
@@ -8402,21 +8401,18 @@ and GenDecisionTreeJoin cenv cgbuf eenv (bind: Binding, body, m) sequel contf =
         | Br mark when isInterfaceTy cenv.g resultTy -> CastThenBr(GenType cenv m eenv.tyenv resultTy, mark)
         | _ -> branchSequel
 
-    CG.EmitInstr cgbuf (pop 0) Push0 (I_br dispatch.CodeLabel)
-    CG.SetMarkToHere cgbuf entry
-    CG.SetMarkToHere cgbuf startMark
-    CG.SetStack cgbuf stackBefore
-    GenExpr cenv cgbuf eenv joinBody branchSequel
-    CG.SetMarkToHere cgbuf endMark
-    CG.SetMarkToHere cgbuf dispatch
-    CG.SetStack cgbuf stackBefore
-
-    let eenv =
+    let bodyEnv =
         { eenv with
             decisionJoins = eenv.decisionJoins.Add bind.Var (args, branchSequel, entry)
         }
 
-    GenLinearExpr cenv cgbuf eenv body branchSequel true (fun Fake ->
+    // The join follows the body: branches to it with a non-empty stack must go forward (ECMA-335 III.1.7.5).
+    GenLinearExpr cenv cgbuf bodyEnv body branchSequel true (fun Fake ->
+        CG.SetMarkToHere cgbuf entry
+        CG.SetMarkToHere cgbuf startMark
+        CG.SetStack cgbuf stackBefore
+        GenExpr cenv cgbuf eenv joinBody branchSequel
+        CG.SetMarkToHere cgbuf endMark
         CG.SetMarkToHere cgbuf afterJoin
         CG.SetStack cgbuf stackAfterJoin
         GenSequel cenv eenv.cloc cgbuf sequelAfterJoin
