@@ -375,7 +375,9 @@ a.Invoke(123 - 7) |> assertEqual ("123 - 7", Some "123 - 7")
 
 open Microsoft.FSharp.Quotations.Patterns
 match <@ a.Invoke(123 - 7) @> with
-| Call(_, _, [_; Value (:? (string * string option) as value, _)]) -> assertEqual ("123 - 7", Some "123 - 7") value
+| Call(_, _, [_; NewUnionCase(_, [Value (:? string as expr, _)]) ; Value (:? string as expr2, _)]) ->
+    assertEqual "123 - 7" expr
+    assertEqual "123 - 7" expr2
 | _ -> failwith "fail"
 """
         |> withLangVersionPreview

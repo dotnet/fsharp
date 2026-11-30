@@ -12,9 +12,12 @@ module AssertExpression =
         let msgShouldContains = code.[7..].Replace(@"\", @"\\").Replace("\"", "\\\"")
         FSharp $"
 namespace System.Diagnostics
+open System.Runtime.CompilerServices
+open System.Runtime.InteropServices
 type Debug =
+    [<OverloadResolutionPriority(-1)>]
     static member Assert(condition: bool) = if not condition then Some \"Assertion failed\" else None
-    static member Assert(condition: bool, message: string) =
+    static member Assert(condition: bool, [<CallerArgumentExpression(\"condition\"); Optional; DefaultParameterValue(null: string)>] message: string) =
         if not condition then Some message else None
 
 namespace global
