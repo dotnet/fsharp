@@ -19,7 +19,15 @@ val RebuildRuntimeAsyncDebugWrapper: wrapper: Expr -> body: Expr -> Expr
 /// Exposes one construction prefix and a rebuilder retaining its bindings, effects, or debug scope.
 val (|RuntimeAsyncConstructionPrefix|_|): expr: Expr -> (Expr * (Expr -> Expr)) voption
 
-val (|RuntimeAsyncDecisionJoin|_|): g: TcGlobals -> joins: ValMap<Expr> -> expr: Expr -> (ValMap<Expr> * Expr) voption
+/// Rewrites a decision-tree join's result once in its body and redirects its calls to the rewritten join.
+/// Returns ValueNone when the expression is neither a join binding nor a call to a rewritten join.
+val TryMapRuntimeAsyncDecisionJoin:
+    g: TcGlobals ->
+    joins: ValMap<Expr> ->
+    mapBody: (ValMap<Expr> -> Expr -> Expr option) ->
+    mapRest: (ValMap<Expr> -> Expr -> Expr option) ->
+    expr: Expr ->
+        Expr option voption
 
 /// Rebuilds a match with every target rewritten, or returns None if any target cannot be.
 val TryMapRuntimeAsyncMatchTargets:

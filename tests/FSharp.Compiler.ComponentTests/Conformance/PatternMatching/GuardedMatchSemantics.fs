@@ -282,6 +282,26 @@ let s (input: int * int * int) (p: bool) =
         {closing})"""
         |> asLibrary |> withLangVersionPreview |> withFSharpCoreShippedNet |> compile |> shouldSucceed |> ignore
 
+    [<TheoryForNETCOREAPP; InlineData(false); InlineData(true)>]
+    let ``Issue 20632 - runtime async callbacks lower shared states once`` optimize =
+        let rows = [for i in 0..7 -> $"        | (({i} | {i + 8}), _) when p {i} -> (fun z -> AsyncHelpers.Await ready; z + {i})"] |> String.concat "\n"
+        FSharp ($"""module Test
+open System.Threading.Tasks
+open System.Runtime.CompilerServices
+open Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers
+let inline wrap ([<InlineIfLambda>] f: int -> int) = __runtimeAsyncReturn (f 10)
+let run (ready: Task) p x y =
+    wrap (
+        match x, y with
+{rows}
+        | _ -> (fun z -> z))"""
+                + entry """let ready = TaskCompletionSource()
+    let work = run ready.Task (fun i -> i = 3) 11 0
+    if work.IsCompleted then failwith "suspension"
+    ready.SetResult()
+    if work.Result <> 13 || (run Task.CompletedTask (fun _ -> false) 3 0).Result <> 10 then failwith "result" """)
+        |> withLangVersionPreview |> withFSharpCoreShippedNet |> run optimize |> ignore
+
     [<TheoryForNETCOREAPP; InlineData("after"); InlineData("other"); InlineData("lambda")>]
     let ``Issue 20632 - runtime async flow sees suspensions in joins`` spanUse =
         let await = "System.Runtime.CompilerServices.AsyncHelpers.Await ready"
