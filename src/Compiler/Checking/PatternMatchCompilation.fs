@@ -1084,6 +1084,23 @@ let mkThrowUsingEDICapture (infoReader: InfoReader) tcVal m resultTy exnExpr =
     | _ ->
         mkThrow m resultTy exnExpr
 
+let private isThunkableTy g m ty = not (isByrefLikeTy g m ty) && not (isByrefTy g ty)
+
+// The full body includes clause targets, which may contain constructs that cannot move into a lambda.
+let private tryShareableFreeLocals g amap m allowMutable returnTy body =
+    let fvs = freeInExpr (CollectLocalsWithStackGuard()) body
+    if not (fvs.UsesUnboundRethrow || fvs.UsesMethodLocalConstructs)
+       && not (fvs.ContainsILFieldAccess && exprReferencesProtectedILField amap body)
+       && isThunkableTy g m returnTy
+       && fvs.FreeLocals
+          |> Internal.Utilities.Collections.Zset.forall (fun v ->
+              v.ValReprInfo.IsSome
+              || (v.BaseOrThisInfo = NormalVal
+                  && isThunkableTy g m v.Type
+                  && not (IsGenericValWithGenericConstraints g v)
+                  && (allowMutable || not (v.IsMutable || v.IsDecisionTreeJoin)))) then ValueSome fvs.FreeLocals
+    else ValueNone
+
 let private CompilePatternBasic
         (g: TcGlobals) denv amap tcVal infoReader mExpr mMatch
         warnOnUnused
@@ -1190,7 +1207,7 @@ let private CompilePatternBasic
 
     let stackGuard = StackGuard("InvestigateFrontiers")
     let joinPromotionThreshold = if preserveMatchShape then 32 else 1
-    let isThunkableTy ty = not (isByrefLikeTy g mExpr ty) && not (isByrefTy g ty)
+    let isThunkableTy = isThunkableTy g mExpr
 
     let joinBindings = ResizeArray<Binding>()
     let guardBindings = ResizeArray<Binding>()
@@ -1201,20 +1218,7 @@ let private CompilePatternBasic
         if not preserveMatchShape && joinPromotion.IsStatesAndGuards then ValueSome(Dictionary<int, Expr ref>())
         else ValueNone
 
-    // The full body includes clause targets, which may contain constructs that cannot move into a lambda.
-    let tryShareableFreeLocals allowMutable returnTy body =
-        let fvs = freeInExpr (CollectLocalsWithStackGuard()) body
-        if not (fvs.UsesUnboundRethrow || fvs.UsesMethodLocalConstructs)
-           && not (fvs.ContainsILFieldAccess && exprReferencesProtectedILField amap body)
-           && isThunkableTy returnTy
-           && fvs.FreeLocals
-              |> Internal.Utilities.Collections.Zset.forall (fun v ->
-                  v.ValReprInfo.IsSome
-                  || (v.BaseOrThisInfo = NormalVal
-                      && isThunkableTy v.Type
-                      && not (IsGenericValWithGenericConstraints g v)
-                      && (allowMutable || not (v.IsMutable || v.IsDecisionTreeJoin)))) then ValueSome fvs.FreeLocals
-        else ValueNone
+    let tryShareableFreeLocals = tryShareableFreeLocals g amap mExpr
 
     let bindSharedFunction isLocal m vs (body, returnTy) =
         let parameters, body =
@@ -1977,12 +1981,22 @@ let CompilePattern g denv amap tcVal infoReader mExpr mMatch warnOnUnused preser
 
         and doGroupWithAtMostOneProblematic group rest =
             let decisionTree, targets, joins = atMostOneProblematicClauseAtATime rest
+            let restExpr = mkAndSimplifyMatch DebugPointAtBinding.NoneAtInvisible mExpr mMatch resultTy decisionTree targets
+            let compileGroup restBody =
+                compile false false joinPromotion (group @ [MatchClause(TPat_wild mMatch, None, TTarget([], restBody, None), mMatch)])
 
-            let expr = mkLetsBind mMatch joins (mkAndSimplifyMatch DebugPointAtBinding.NoneAtInvisible mExpr mMatch resultTy decisionTree targets)
-
-            let clauseForRestOfMatch = MatchClause(TPat_wild mMatch, None, TTarget(List.empty, expr, None), mMatch)
-
-            compile false false joinPromotion (group @ [clauseForRestOfMatch])
+            // States shared at this level copy their targets; a join keeps the rest of the match out of those copies.
+            match if joinPromotion.IsDisabled || preserveMatchShape then ValueNone
+                  else tryShareableFreeLocals g amap mExpr true resultTy restExpr with
+            | ValueSome _ ->
+                let unitV, _ = mkCompGenLocal mMatch "unitArg" g.unit_ty
+                unitV.SetIsMatchJoinParameter()
+                let v, e, bind = mkCompGenLocalAndInvisibleBind g "matchJoin" mMatch (mkLambda mMatch unitV (restExpr, resultTy))
+                v.SetIsDecisionTreeJoin()
+                let tree, targets, groupJoins = compileGroup (mkApps g ((e, v.Type), [], [mkUnit g mMatch], mMatch))
+                tree, targets, joins @ bind :: groupJoins
+            | ValueNone ->
+                compileGroup (mkLetsBind mMatch joins restExpr)
 
         atMostOneProblematicClauseAtATime clausesL
 

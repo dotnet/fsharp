@@ -436,4 +436,13 @@ let run token a b c =
             |> asLibrary |> withOptimize |> withOptions ["--nowarn:75"; "--parallelcompilation-"]
             |> allocatedCompiling
             |> fun bytes -> Assert.True(bytes < 300_000_000L, $"{bytes}")
+
+        [<Fact>]
+        member _.``Issue 20632 - guarded or-pattern chains compile in linear space`` () =
+            let allocated n =
+                let rows = [for i in 0..n - 1 -> $"    | ({i} | {i + n}) when p -> {i}"] |> String.concat "\n"
+                FSharp $"module Test\nlet f p x =\n    match x with\n{rows}\n    | _ -> -1"
+                |> asLibrary |> withOptimize |> withOptions ["--nowarn:75"; "--parallelcompilation-"] |> allocatedCompiling
+            let small, large = allocated 200, allocated 400
+            Assert.True(large * 2L < 5L * small, $"{small} -> {large}")
 #endif
