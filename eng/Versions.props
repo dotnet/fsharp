@@ -89,7 +89,7 @@
     <SystemMemoryVersion>4.6.3</SystemMemoryVersion>
     <SystemRuntimeCompilerServicesUnsafeVersion>6.1.2</SystemRuntimeCompilerServicesUnsafeVersion>
     <!-- System.* packages from dotnet/runtime flow via Version.Details.xml / Version.Details.props (darc). -->
-    <!-- fsc/fsi and FSharp.Build.UnitTests     consume MSBuild (pinned 18.9.x, see eng/Version.Details.xml), which pulls
+    <!-- fsc/fsi and FSharp.Build.UnitTests consume MSBuild (pinned 18.9.x, see eng/Version.Details.xml), which pulls
              these dotnet/runtime packages transitively; the floor must meet MSBuild's minimums — in product/PR builds
              AND in source-build (which builds live MSBuild too, hence the floor must apply there as well). CPM transitive pinning needs the *central* pin to meet
          that floor, so define dedicated ...CentralVersion properties for eng/Packages.props. These do NOT touch
