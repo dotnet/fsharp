@@ -435,6 +435,21 @@ let run token a b c =
         |> fun result -> Assert.True(ilSize result < 8000, $"IL: {ilSize result}")
 
     [<Fact>]
+    let ``Issue 20632 - shared targets report unused values once`` () =
+        FSharp """module Test
+let guard () = false
+let run (tag: int) (a: int) (b: int) =
+    match tag, a, b with
+    | 0, _, 1 -> -1
+    | (0 | 1), unusedVar, 0 when guard () -> 1
+    | _, (alsoUnused & 2), _ -> 2
+    | _ -> -1"""
+        |> asLibrary |> withOptions ["--warnon:1182"] |> compile
+        |> function
+            | CompilationResult.Success r | CompilationResult.Failure r ->
+                Assert.Equal(2, r.Diagnostics |> List.filter (fun d -> d.Error = Warning 1182) |> List.length)
+
+    [<Fact>]
     let ``Join flags are not pickled`` () =
         let ofBits = global.FSharp.Compiler.TypedTree.ValFlags.OfPickledBits
         let empty = ofBits 0L

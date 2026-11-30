@@ -190,6 +190,9 @@ module Limit =
 type cenv =
     { boundVals: Dictionary<Stamp, int> // really a hash set
 
+      // Pattern-match sharing can bind clones of one source value.
+      unusedValueRanges: HashSet<range>
+
       limitVals: Dictionary<Stamp, Limit>
 
       mutable potentialUnboundUsesOfVals: StampMap<range>
@@ -319,7 +322,8 @@ let BindVal cenv env (v: Val) =
        not v.IsCompilerGenerated &&
        // Don't warn for variables with synthetic ranges - these are compiler-generated
        // rebinding patterns in query/CE translation. See https://github.com/dotnet/fsharp/issues/422
-       not v.Range.IsSynthetic then
+       not v.Range.IsSynthetic &&
+       cenv.unusedValueRanges.Add v.Range then
 
         if v.IsCtorThisVal then
             warning (Error(FSComp.SR.chkUnusedThisVariable (richTextOfValName cenv.g v), v.Range))
@@ -2948,6 +2952,7 @@ let CheckImplFile (g, amap, reportErrors, infoReader, internalsVisibleToPaths, v
         { g = g
           reportErrors = reportErrors
           boundVals = Dictionary<_, _>(100, HashIdentity.Structural)
+          unusedValueRanges = HashSet<_>(Range.comparer)
           limitVals = Dictionary<_, _>(100, HashIdentity.Structural)
           stackGuard = StackGuard("CheckImplFile")
           potentialUnboundUsesOfVals = Map.empty
