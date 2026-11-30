@@ -570,6 +570,19 @@ let f : string =
         |> withErrorCode 1
 
     [<Fact>]
+    let ``taskSeq rejects return!`` () =
+        FSharp """
+module RuntimeAsyncTaskSeqReturnFrom
+let f () = taskSeq { return! System.Threading.Tasks.Task.FromResult 1 }
+"""
+        |> withLangVersionPreview
+        |> withFSharpCoreShippedNet
+        |> withOptions [ "--features:runtime-async=on" ]
+        |> compile
+        |> shouldFail
+        |> withSingleDiagnostic (Error 708, Line 3, Col 22, Line 3, Col 29, "This control construct may only be used if the computation expression builder defines a 'ReturnFrom' method")
+
+    [<Fact>]
     let ``runtime async intrinsic does not capture user-defined same-named values`` () =
         FSharp """
 let __runtimeAsyncReturn value = value
