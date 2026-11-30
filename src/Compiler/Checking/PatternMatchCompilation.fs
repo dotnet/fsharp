@@ -1257,7 +1257,11 @@ let private CompilePatternBasic
                 guardMemo.Add(i, cell)
                 Expr.Link cell
             | true, cell ->
-                match if obj.ReferenceEquals(cell.Value, whenExpr) then tryShareableFreeLocals false g.bool_ty whenExpr else ValueNone with
+                // A guard moves into a closure, which cannot suspend the enclosing runtime async method.
+                let shareable =
+                    obj.ReferenceEquals(cell.Value, whenExpr)
+                    && not (RuntimeAsync.ExistsExpr (RuntimeAsync.IsRuntimeAsyncSuspensionExpr g) whenExpr)
+                match if shareable then tryShareableFreeLocals false g.bool_ty whenExpr else ValueNone with
                 | ValueSome free ->
                     let vs = vs |> List.filter (fun v -> free.Contains v)
                     let guard = bindSharedFunction false whenExpr.Range vs (whenExpr, g.bool_ty)

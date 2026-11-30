@@ -237,6 +237,23 @@ let f tag p q (ready: Task<int>) =
         |> asLibrary |> withLangVersionPreview |> withFSharpCoreShippedNet |> compile
         |> fun result -> if spanUse = "after" then result |> shouldFail |> withErrorCode 3919 |> ignore else shouldSucceed result |> ignore
 
+    [<TheoryForNETCOREAPP; InlineData(false); InlineData(true)>]
+    let ``Issue 20632 - shared guards may suspend`` optimize =
+        FSharp """module Test
+open System.Threading.Tasks
+open System.Runtime.CompilerServices
+open Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers
+let run (ready: Task<bool>) token a b c =
+    __runtimeAsyncSequence (fun () -> seq {
+        let n =
+            match token, a, b, c with
+            | 0, 0, _, _ -> -1
+            | (0, v, 0, _ | 1, _, 0, v) when (let x = v * 2 in AsyncHelpers.Await ready && x <> 7) -> v + 1
+            | _ -> -2
+        yield n })"""
+        |> asLibrary |> withLangVersionPreview |> withFSharpCoreShippedNet |> withOptimization optimize |> compile
+        |> shouldSucceed |> ignore
+
     [<Fact>]
     let ``Issue 20632 - preserved matches keep their shape`` () =
         let rows indent rhs = [for i in 0..33 -> $"{indent}| {i} when p -> {rhs}"] |> String.concat "\n"
