@@ -156,10 +156,12 @@ let ``Issue 21032 - a delegate callback can capture a local function`` () =
     FSharp """
 module DelegateLocalCapture
 
+open System
+
 let call (f: unit -> unit) = f ()
 
 let mk () =
-    System.Action(fun () ->
+    Action(fun () ->
         let conv (a, b, c, d) = a + b + c + d
         call (fun () -> printfn "%d" (conv (1, 2, 3, 4))))
 
