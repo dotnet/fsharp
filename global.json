@@ -14,6 +14,11 @@
   },
   "tools": {
     "dotnet": "11.0.100-rc.3.26522.148",
+    "runtimes": {
+      "dotnet": [
+        "10.0.15"
+      ]
+    },
     "vs": {
       "version": "18.0",
       "components": [
