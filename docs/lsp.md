@@ -173,9 +173,13 @@ contexts still take precedence. Changed selections request
 `workspace/semanticTokens/refresh` when supported by the client, and closing the
 document clears the selection. Inactive conditional-compilation regions are
 returned as `excluded code` tokens.
-Mutating notifications and context changes cancel and drain earlier read
-requests so a completed request cannot reapply classifications from the previous
-context. A failed refresh is logged and leaves the selection unchanged for retry.
+Semantic-token requests capture the document's project snapshot and active
+context when the request queue dequeues them, so later edits cannot change the
+text or classifications a response is computed from. Mutating requests do not
+cancel in-flight reads. A request without `_vs_projectContext` whose active
+context changes before it responds fails with `ContentModified` (-32801), so a
+completed request cannot reapply classifications from the previous context.
+A failed refresh is logged and leaves the selection unchanged for retry.
 
 Semantic-token overlap resolution checks accepted tokens on the same line only.
 Range requests normalize semantic classifications only on requested lines and
@@ -257,7 +261,8 @@ Both add `schema_version`, `rollout_session_id`, `provider`,
 `document_length` when source is available. The new provider duration includes
 source/cache retrieval through result production. Neither duration includes
 upstream scheduling/transport or downstream tag application/rendering.
-Outcomes distinguish `completed`, `cancelled`, `faulted`, and LSP `no_source`.
+Outcomes distinguish `completed`, `cancelled`, and `faulted`; LSP also reports
+`no_source` and `content_modified`.
 
 Legacy retains document/project IDs, `textSpanLength`, and its real editor
 `cacheHit`. LSP records `context_source` (`explicit`, `active`, `default`),
@@ -278,7 +283,9 @@ successful request counts across flushes.
 
 Client tag-application/transport faults already use
 `VS/LanguageServerClient/Fault`, with `VS.LanguageServerClient.Operation`
-identifying the operation such as `SemanticTokensFailed`. F# additionally
+identifying the operation such as `SemanticTokensFailed`. The VS client records
+LSP `content_modified` responses there as well and does not retry them; the
+refresh after the context change re-pulls tokens. F# additionally
 records fixed active-context outcomes and gated, bounded/deduplicated
 server-side refresh faults. Cancellation is not a fault.
 

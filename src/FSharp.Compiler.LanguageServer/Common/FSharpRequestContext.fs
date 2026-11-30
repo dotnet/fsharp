@@ -1,6 +1,7 @@
 ﻿namespace FSharp.Compiler.LanguageServer.Common
 
 open Microsoft.CommonLanguageServerProtocol.Framework
+open Microsoft.VisualStudio.LanguageServer.Protocol
 open System
 open System.Collections.Concurrent
 open System.Threading
@@ -8,20 +9,61 @@ open System.Threading.Tasks
 
 open FSharp.Compiler.CodeAnalysis.Workspace
 open FSharp.Compiler.CodeAnalysis.ProjectSnapshot
+open FSharp.Compiler.LanguageServer
 
 #nowarn "57"
 
-type FSharpRequestContext(lspServices: ILspServices, logger: ILspLogger, workspace: FSharpWorkspace) =
-    let pathComparer =
+/// Document state captured in request queue order, before later notifications can change the workspace.
+type internal RequestDocument =
+    {
+        Uri: Uri
+        ExplicitContext: FSharpProjectIdentifier option
+        ActiveContext: FSharpProjectIdentifier option
+        Snapshot: FSharpProjectSnapshot option
+    }
+
+type FSharpRequestContext
+    private
+    (
+        lspServices: ILspServices,
+        logger: ILspLogger,
+        workspace: FSharpWorkspace,
+        activeProjectContexts: ConcurrentDictionary<string, FSharpProjectIdentifier>,
+        openDocuments: ConcurrentDictionary<string, byte>,
+        document: Task<RequestDocument> option
+    ) =
+    static let pathComparer =
         if OperatingSystem.IsWindows() then
             StringComparer.OrdinalIgnoreCase
         else
             StringComparer.Ordinal
 
-    let activeProjectContexts =
-        ConcurrentDictionary<string, FSharpProjectIdentifier>(pathComparer)
+    new(lspServices, logger, workspace) =
+        FSharpRequestContext(lspServices, logger, workspace, ConcurrentDictionary(pathComparer), ConcurrentDictionary(pathComparer), None)
 
-    let openDocuments = ConcurrentDictionary<string, byte>(pathComparer)
+    /// The document state captured when the request was dequeued, if its handler identifies a text document.
+    member internal _.Document = document
+
+    member internal this.CaptureDocument(textDocument: TextDocumentIdentifier) =
+        let explicitContext = tryGetProjectContext textDocument
+        let activeContext = this.TryGetActiveProjectContext textDocument.Uri
+
+        {
+            Uri = textDocument.Uri
+            ExplicitContext = explicitContext
+            ActiveContext = activeContext
+            Snapshot = workspace.Query.GetProjectSnapshotForFile(textDocument.Uri, ?context = Option.orElse activeContext explicitContext)
+        }
+
+    member internal this.WithDocument(textDocument: TextDocumentIdentifier) =
+        let document =
+            // Capture failures fault this request; exceptions thrown while the queue creates contexts stop the server.
+            try
+                Task.FromResult(this.CaptureDocument textDocument)
+            with error ->
+                Task.FromException<RequestDocument> error
+
+        FSharpRequestContext(lspServices, logger, workspace, activeProjectContexts, openDocuments, Some document)
 
     member internal _.IsDocumentOpen(uri: Uri) = openDocuments.ContainsKey uri.LocalPath
     member internal _.OpenDocument(uri: Uri) = openDocuments[uri.LocalPath] <- 0uy
@@ -61,10 +103,16 @@ type FShapRequestContextFactory(lspServices: ILspServices) =
     override _.CreateRequestContextAsync<'TRequestParam>
         (
             _queueItem: QueueItem<FSharpRequestContext>,
-            _methodHandler: IMethodHandler,
-            _requestParam: 'TRequestParam,
+            methodHandler: IMethodHandler,
+            requestParam: 'TRequestParam,
             _cancellationToken: CancellationToken
         ) =
-        lspServices.GetRequiredService<ContextHolder>()
-        |> _.GetContext()
-        |> Task.FromResult
+        let context = lspServices.GetRequiredService<ContextHolder>().GetContext()
+
+        let context =
+            match methodHandler with
+            | :? ITextDocumentIdentifierHandler<'TRequestParam, TextDocumentIdentifier> as handler ->
+                context.WithDocument(handler.GetTextDocumentIdentifier requestParam)
+            | _ -> context
+
+        Task.FromResult context

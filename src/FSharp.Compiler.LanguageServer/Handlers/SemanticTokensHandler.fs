@@ -4,10 +4,12 @@ open System
 open System.Diagnostics
 open System.Runtime.ExceptionServices
 open System.Threading
+open System.Threading.Tasks
 
 open Microsoft.CommonLanguageServerProtocol.Framework
 open Microsoft.VisualStudio.FSharp.Editor.CancellableTasks
 open Microsoft.VisualStudio.LanguageServer.Protocol
+open StreamJsonRpc
 
 open FSharp.Compiler.CodeAnalysis
 open FSharp.Compiler.EditorServices
@@ -21,9 +23,9 @@ type SemanticTokensHandler() =
         member _.MutatesSolutionState = false
 
     member private _.GetParsingOptions
-        (uri: System.Uri, context: FSharpRequestContext, projectContext: ProjectSnapshot.FSharpProjectIdentifier option)
+        (uri: System.Uri, context: FSharpRequestContext, snapshot: ProjectSnapshot.FSharpProjectSnapshot option)
         =
-        context.Workspace.Query.GetProjectSnapshotForFile(uri, ?context = projectContext)
+        snapshot
         |> Option.map (fun snapshot ->
             let checker = context.Workspace.Checker
 
@@ -43,12 +45,10 @@ type SemanticTokensHandler() =
         cancellableTask {
             let stopwatch = Stopwatch.StartNew()
             let uri = textDocument.Uri
-            let explicitContext = tryGetProjectContext textDocument
-            let activeContext = context.TryGetActiveProjectContext uri
-            let projectContext = explicitContext |> Option.orElse activeContext
             let telemetry = context.LspServices.GetRequiredService<ILspTelemetry>()
             let handlerStopwatch = Stopwatch.StartNew()
             let mutable outcome = "faulted"
+            let mutable contextSource = "default"
             let mutable semanticData = false
             let mutable documentLength = -1
             let mutable spanLength = -1
@@ -56,7 +56,45 @@ type SemanticTokensHandler() =
 
             try
                 try
-                    let! source = context.Workspace.Query.GetSource uri
+                    let! document =
+                        match context.Document with
+                        | Some document -> document
+                        | None -> Task.FromResult(context.CaptureDocument textDocument)
+
+                    contextSource <-
+                        if document.ExplicitContext.IsSome then "explicit"
+                        elif document.ActiveContext.IsSome then "active"
+                        else "default"
+
+                    // Results for a superseded active context must not be applied after the client re-pulls for the new one.
+                    let ensureActiveContextUnchanged () =
+                        if
+                            document.ExplicitContext.IsNone
+                            && context.TryGetActiveProjectContext uri <> document.ActiveContext
+                        then
+                            raise (
+                                LocalRpcException(
+                                    "The active project context changed while computing semantic tokens.",
+                                    ErrorCode = LspErrorCodes.ContentModified
+                                )
+                            )
+
+                    ensureActiveContextUnchanged ()
+
+                    let sourceFile =
+                        document.Snapshot
+                        |> Option.bind (fun snapshot ->
+                            snapshot.SourceFiles
+                            |> Array.tryFind (fun file -> String.Equals(file.FileName, uri.LocalPath, StringComparison.Ordinal)))
+
+                    let! source =
+                        match sourceFile with
+                        | Some file ->
+                            task {
+                                let! text = file.GetSource()
+                                return Some text
+                            }
+                        | None -> context.Workspace.Query.GetSource uri
 
                     match source with
                     | None ->
@@ -71,7 +109,16 @@ type SemanticTokensHandler() =
                             | Some r when r.Start.Line = r.End.Line -> max 0 (r.End.Character - r.Start.Character)
                             | Some _ -> -1
 
-                        let! semanticClassification = context.Workspace.Query.GetSemanticClassification(uri, ?context = projectContext)
+                        let! semanticClassification =
+                            match document.Snapshot with
+                            | Some snapshot ->
+                                context.Workspace.Checker.GetBackgroundSemanticClassificationForFile(
+                                    uri.LocalPath,
+                                    snapshot,
+                                    "LSP Get semantic classification"
+                                )
+                            | None -> async.Return None
+
                         semanticData <- semanticClassification.IsSome
 
                         let semanticItems =
@@ -82,16 +129,22 @@ type SemanticTokensHandler() =
                                 view.ForEach items.Add
                                 items.ToArray()
 
-                        let parsingOptions = this.GetParsingOptions(uri, context, projectContext)
+                        let parsingOptions = this.GetParsingOptions(uri, context, document.Snapshot)
 
                         let response =
                             LspSemanticTokens.responseFor source uri.LocalPath semanticItems range parsingOptions cancellationToken
 
+                        ensureActiveContextUnchanged ()
                         tokenCount <- response.Data.Length / 5
                         outcome <- "completed"
                         return response
-                with :? OperationCanceledException as error ->
+                with
+                | :? OperationCanceledException as error ->
                     outcome <- "cancelled"
+                    ExceptionDispatchInfo.Capture(error).Throw()
+                    return Unchecked.defaultof<_>
+                | :? LocalRpcException as error when error.ErrorCode = LspErrorCodes.ContentModified ->
+                    outcome <- "content_modified"
                     ExceptionDispatchInfo.Capture(error).Throw()
                     return Unchecked.defaultof<_>
             finally
@@ -101,11 +154,7 @@ type SemanticTokensHandler() =
                     [|
                         "uri_hash", hash uri :> obj
                         "request_kind", (if range.IsSome then "range" else "full") :> obj
-                        "context_source",
-                        (if explicitContext.IsSome then "explicit"
-                         elif activeContext.IsSome then "active"
-                         else "default")
-                        :> obj
+                        "context_source", contextSource :> obj
                         "isOpenDocument", context.IsDocumentOpen uri :> obj
                         "outcome", outcome :> obj
                         "semantic_data_available", semanticData :> obj
@@ -126,6 +175,12 @@ type SemanticTokensHandler() =
                     |]
         }
         |> CancellableTask.start cancellationToken
+
+    interface ITextDocumentIdentifierHandler<SemanticTokensParams, TextDocumentIdentifier> with
+        member _.GetTextDocumentIdentifier(request: SemanticTokensParams) = request.TextDocument
+
+    interface ITextDocumentIdentifierHandler<SemanticTokensRangeParams, TextDocumentIdentifier> with
+        member _.GetTextDocumentIdentifier(request: SemanticTokensRangeParams) = request.TextDocument
 
     interface IRequestHandler<SemanticTokensParams, SemanticTokens, FSharpRequestContext> with
         [<LanguageServerEndpoint(Methods.TextDocumentSemanticTokensFullName, LanguageServerConstants.DefaultLanguageName)>]

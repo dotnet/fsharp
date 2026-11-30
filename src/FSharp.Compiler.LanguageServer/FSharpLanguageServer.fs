@@ -73,7 +73,7 @@ type FSharpLanguageServer
         ?config: FSharpLanguageServerConfig
     ) =
 
-    inherit CancellableSystemTextJsonLanguageServer<FSharpRequestContext>(jsonRpc, serializerOptions)
+    inherit SystemTextJsonLanguageServer<FSharpRequestContext>(jsonRpc, serializerOptions)
 
     let config = defaultArg config FSharpLanguageServerConfig.Default
     let initialWorkspace = defaultArg initialWorkspace (FSharpWorkspace())

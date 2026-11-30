@@ -6,9 +6,12 @@ open System.Threading.Tasks
 open Xunit
 
 open Microsoft.VisualStudio.LanguageServer.Protocol
+open FSharp.Compiler.CodeAnalysis.ProjectSnapshot
 open FSharp.Compiler.CodeAnalysis.Workspace
 open FSharp.Compiler.LanguageServer
 open FSharp.Compiler.LanguageServer.Handlers
+
+open StreamJsonRpc
 
 open LanguageServer.ProtocolHelpers
 open LanguageServer.SemanticTokensHelpers
@@ -90,6 +93,102 @@ let ``Concurrent full and range token pulls match serial pulls after document ch
                 Assert.Equal<int>(expected.Data, response.Data)
     }
 
+[<Literal>]
+let private multiTargetContent =
+    """module M
+#if NET8_0
+let onlyOnNet8 x = x
+let result = onlyOnNet8 8
+#else
+let onlyOnNet9 x = x
+let result = onlyOnNet9 9
+#endif
+"""
+
+[<Literal>]
+let private contentModified = -32801
+
+let private pullTimeout = TimeSpan.FromMinutes 1.
+
+let private waitForAll (pulls: Task seq) =
+    task {
+        let all = Task.WhenAll pulls
+        let! completed = Task.WhenAny(all, Task.Delay pullTimeout)
+        Assert.True(obj.ReferenceEquals(all, completed), "Every semantic token pull should receive a response.")
+    }
+
+[<Fact>]
+let ``Semantic token pulls interleaved with document changes complete for the version they were sent at`` () =
+    task {
+        let! client = initializeLanguageServer None
+        let text =
+            seq {
+                yield "module M"
+                for i in 0 .. 99 do
+                    yield $"let function{i} value = value + {i}"
+            }
+            |> String.concat "\n"
+        let versionText version =
+            let comment = String.replicate version "x"
+            $"{text}\n//{comment}"
+        let file = setupSingleFileProject client (versionText 1)
+        do! openDocument client file (versionText 1) 1
+
+        let pulls = ResizeArray()
+        for version in 1 .. 30 do
+            pulls.Add(pullSemanticTokensFull client file)
+            do! changeDocument client file (versionText (version + 1)) (version + 1)
+
+        let! _ = pullSemanticTokensFull client file
+        do! waitForAll (pulls |> Seq.map (fun pull -> pull :> Task))
+
+        for index, pull in Seq.indexed pulls do
+            let version = index + 1
+            do! changeDocument client file (versionText version) (100 + version)
+            let! expected = pullSemanticTokensFull client file
+            Assert.Equal<int>(expected.Data, pull.Result.Data)
+    }
+
+[<Fact>]
+let ``Semantic token pulls interleaved with active context switches return their context or ContentModified`` () =
+    task {
+        let! client =
+            createLanguageServerWithClient (FSharpWorkspace()) None (fun rpc ->
+                rpc.AddLocalRpcMethod("workspace/semanticTokens/refresh", Action(fun () -> ())))
+
+        let file, net8, net9 = setupMultiTargetLikeProject client multiTargetContent "multitarget.fsproj" "NET8_0" "NET9_0"
+        do! openDocument client file multiTargetContent 1
+        let setActive (identifier: FSharpProjectIdentifier) =
+            client.JsonRpc.InvokeWithParameterObjectAsync<bool>(
+                "textDocument/fsharp/setActiveProjectContext",
+                {
+                    Uri = file
+                    ProjectFileName = identifier.ProjectFileName
+                    OutputFileName = identifier.OutputFileName
+                })
+        let! net8Tokens = pullSemanticTokensFullInContext client file (VSProjectContext(Id = makeProjectContextId net8))
+        let! net9Tokens = pullSemanticTokensFullInContext client file (VSProjectContext(Id = makeProjectContextId net9))
+        Assert.NotEqual<int>(net8Tokens.Data, net9Tokens.Data)
+        let! accepted = setActive net8
+        Assert.True(accepted)
+
+        let pulls = ResizeArray()
+        for index in 0 .. 19 do
+            let expected, next = if index % 2 = 0 then net8Tokens, net9 else net9Tokens, net8
+            pulls.Add((expected, pullSemanticTokensFull client file))
+            let! accepted = setActive next
+            Assert.True(accepted)
+
+        do! waitForAll (pulls |> Seq.map (fun (_, pull) -> pull :> Task))
+
+        for expected, pull in pulls do
+            if pull.IsCompletedSuccessfully then
+                Assert.Equal<int>(expected.Data, pull.Result.Data)
+            else
+                let error = Assert.IsType<RemoteInvocationException>(pull.Exception.InnerException)
+                Assert.Equal(contentModified, error.ErrorCode)
+    }
+
 [<Theory>]
 [<InlineData(false)>]
 [<InlineData(true)>]
@@ -106,16 +205,7 @@ let ``Legacy navbar context switches refresh and classify both frameworks withou
                             failwith "Simulated refresh failure"
                         refreshCount <- refreshCount + 1)))
 
-        let content =
-            """module M
-#if NET8_0
-let onlyOnNet8 x = x
-let result = onlyOnNet8 8
-#else
-let onlyOnNet9 x = x
-let result = onlyOnNet9 9
-#endif
-"""
+        let content = multiTargetContent
 
         let file, net8, net9 = setupMultiTargetLikeProject client content "multitarget.fsproj" "NET8_0" "NET9_0"
         do! openDocument client file content 1
