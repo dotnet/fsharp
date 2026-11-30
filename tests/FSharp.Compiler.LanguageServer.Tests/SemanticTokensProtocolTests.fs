@@ -194,16 +194,12 @@ let ``Semantic token pulls interleaved with active context switches return their
 [<InlineData(true)>]
 let ``Legacy navbar context switches refresh and classify both frameworks without source changes`` (rangeRequest: bool) =
     task {
-        let mutable refreshCount = 0
-        let mutable failRefresh = true
+        let refreshCount = ref 0
         let! client =
             createLanguageServerWithClient (FSharpWorkspace()) None (fun rpc ->
                 rpc.AddLocalRpcMethod(
                     "workspace/semanticTokens/refresh",
-                    Action(fun () ->
-                        if failRefresh then
-                            failwith "Simulated refresh failure"
-                        refreshCount <- refreshCount + 1)))
+                    Action(fun () -> refreshCount.Value <- refreshCount.Value + 1)))
 
         let content = multiTargetContent
 
@@ -211,16 +207,6 @@ let ``Legacy navbar context switches refresh and classify both frameworks withou
         do! openDocument client file content 1
         let legend = getSemanticTokensLegend client
         let defaultIdentifier = client.Workspace.Query.GetProjectSnapshotForFile(file) |> Option.get |> _.Identifier
-        let! failedRefresh =
-            client.JsonRpc.InvokeWithParameterObjectAsync<bool>(
-                "textDocument/fsharp/setActiveProjectContext",
-                {
-                    Uri = file
-                    ProjectFileName = net8.ProjectFileName
-                    OutputFileName = net8.OutputFileName
-                })
-        Assert.False(failedRefresh)
-        failRefresh <- false
 
         for index, identifier in [ net8; net9; net8; net9; net8; net9 ] |> List.indexed do
             let parameters =
@@ -238,7 +224,7 @@ let ``Legacy navbar context switches refresh and classify both frameworks withou
             Assert.True(accepted)
             let! repeated = client.JsonRpc.InvokeWithParameterObjectAsync<bool>("textDocument/fsharp/setActiveProjectContext", parameters)
             Assert.True(repeated)
-            Assert.Equal(index + 1, refreshCount)
+            do! waitUntil (fun () -> refreshCount.Value = index + 1)
 
             let! response =
                 if rangeRequest then
@@ -264,6 +250,70 @@ let ``Legacy navbar context switches refresh and classify both frameworks withou
         let! reopened = pullSemanticTokensFull client file
         let! defaultContext = pullSemanticTokensFullInContext client file (VSProjectContext(Id = makeProjectContextId defaultIdentifier))
         Assert.Equal<int>(defaultContext.Data, reopened.Data)
+    }
+
+let private refreshPulls (onRefresh: unit -> Task) =
+    let target = TaskCompletionSource<TestRpcClient * Uri>(TaskCreationOptions.RunContinuationsAsynchronously)
+    let pulls = Collections.Concurrent.ConcurrentQueue<SemanticTokens>()
+
+    let configureClient (rpc: JsonRpc) =
+        rpc.AddLocalRpcMethod(
+            "workspace/semanticTokens/refresh",
+            Func<Task>(fun () ->
+                task {
+                    do! onRefresh ()
+                    let! client, file = target.Task
+                    let! tokens = pullSemanticTokensFull client file
+                    pulls.Enqueue tokens
+                }
+                :> Task))
+
+    target, pulls, configureClient
+
+[<Fact>]
+let ``Semantic token refresh does not block a client that pulls before replying`` () =
+    task {
+        let target, pulls, configureClient = refreshPulls (fun () -> Task.CompletedTask)
+        let! client = createLanguageServerWithClient (FSharpWorkspace()) None configureClient
+        let file, _, net9 = setupMultiTargetLikeProject client multiTargetContent "multitarget.fsproj" "NET8_0" "NET9_0"
+        target.SetResult((client, file))
+        do! openDocument client file multiTargetContent 1
+
+        let! accepted = (setActiveProjectContext client file net9).WaitAsync(TimeSpan.FromSeconds 30.)
+        Assert.True(accepted)
+        do! waitUntil (fun () -> pulls.Count = 1)
+        let! expected = pullSemanticTokensFullInContext client file (VSProjectContext(Id = makeProjectContextId net9))
+        Assert.Equal<int>(expected.Data, (Seq.exactlyOne pulls).Data)
+    }
+
+[<Fact>]
+let ``Context switches during an in-flight semantic token refresh coalesce into one more refresh`` () =
+    task {
+        let release = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+        let refreshes = ref 0
+        let target, pulls, configureClient =
+            refreshPulls (fun () ->
+                if Interlocked.Increment(&refreshes.contents) = 1 then release.Task else Task.CompletedTask)
+        let! client =
+            createLanguageServerWithServices (FSharpWorkspace()) None configureClient
+                (withRefreshOptions TimeSpan.Zero [] (TimeSpan.FromSeconds 30.))
+        let file, net8, net9 = setupMultiTargetLikeProject client multiTargetContent "multitarget.fsproj" "NET8_0" "NET9_0"
+        target.SetResult((client, file))
+        do! openDocument client file multiTargetContent 1
+
+        let! accepted = setActiveProjectContext client file net8
+        Assert.True(accepted)
+        do! waitUntil (fun () -> refreshes.Value = 1)
+        for identifier in [ net9; net8; net9 ] do
+            let! accepted = setActiveProjectContext client file identifier
+            Assert.True(accepted)
+        release.SetResult()
+
+        do! waitUntil (fun () -> pulls.Count = 2)
+        do! Task.Delay 200
+        Assert.Equal(2, refreshes.Value)
+        let! expected = pullSemanticTokensFullInContext client file (VSProjectContext(Id = makeProjectContextId net9))
+        Assert.All(pulls, fun pull -> Assert.Equal<int>(expected.Data, pull.Data))
     }
 
 // ---------------------------------------------------------------------------

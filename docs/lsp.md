@@ -169,8 +169,14 @@ context rather than the LSP client's navigation-bar context. The in-process
 editor forwards those changes to `textDocument/fsharp/setActiveProjectContext`,
 with the document URI, project file and output file. Semantic-token requests
 without `_vs_projectContext` use that per-document selection; explicit request
-contexts still take precedence. Changed selections request
-`workspace/semanticTokens/refresh` when supported by the client, and closing the
+contexts still take precedence. A changed selection is recorded before the
+handler returns, and `workspace/semanticTokens/refresh`, when supported by the
+client, is then sent from a separate queue rather than awaited inside the
+request, so a client may re-pull tokens before replying. Switches made within
+100 ms, or while a refresh is in flight, coalesce into one more refresh. Each
+attempt times out after 10 seconds; failed or timed-out attempts are retried
+after 0.5 and 2 seconds, a client without the method is not asked again, and
+shutdown cancels pending refreshes. Closing the
 document clears the selection. Inactive conditional-compilation regions are
 returned as `excluded code` tokens.
 Semantic-token requests capture the document's project snapshot and active
@@ -179,7 +185,6 @@ text or classifications a response is computed from. Mutating requests do not
 cancel in-flight reads. A request without `_vs_projectContext` whose active
 context changes before it responds fails with `ContentModified` (-32801), so a
 completed request cannot reapply classifications from the previous context.
-A failed refresh is logged and leaves the selection unchanged for retry.
 
 Semantic-token overlap resolution checks accepted tokens on the same line only.
 Range requests normalize semantic classifications only on requested lines and
@@ -286,8 +291,12 @@ Client tag-application/transport faults already use
 identifying the operation such as `SemanticTokensFailed`. The VS client records
 LSP `content_modified` responses there as well and does not retry them; the
 refresh after the context change re-pulls tokens. F# additionally
-records fixed active-context outcomes and gated, bounded/deduplicated
-server-side refresh faults. Cancellation is not a fault.
+records active-context outcomes on `lsp/setactiveprojectcontext`: the request
+reports `selected`, `unchanged`, `invalid`, or `not_found`, and the refresh queue
+later reports `refreshed`, `refresh_failed` (after the last attempt, with a
+gated, bounded/deduplicated server-side fault), or `refresh_unsupported` with
+an `attempts` count. One queue outcome can cover several coalesced
+selections. Cancellation is not a fault.
 
 The VS host's basic initialization summaries are `vs/fsharp/lsp/initialized`
 and `vs/fsharp/lsp/initializationfailed`; detailed initialization exceptions

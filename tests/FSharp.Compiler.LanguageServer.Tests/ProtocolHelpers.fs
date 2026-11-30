@@ -248,3 +248,21 @@ let getSemanticTokensLegend (client: TestRpcClient) =
     if isNull (box options) then
         failwith "Server did not advertise SemanticTokensOptions capability"
     options.Legend
+
+let setActiveProjectContext (client: TestRpcClient) (fileUri: Uri) (identifier: FSharpProjectIdentifier) =
+    client.JsonRpc.InvokeWithParameterObjectAsync<bool>(
+        "textDocument/fsharp/setActiveProjectContext",
+        ({ Uri = fileUri; ProjectFileName = identifier.ProjectFileName; OutputFileName = identifier.OutputFileName }: Handlers.ActiveProjectContextParams))
+
+let withRefreshOptions delay retryDelays attemptTimeout (services: IServiceCollection) =
+    services.AddSingleton(
+        { Common.SemanticTokensRefreshOptions.Default with Delay = delay; RetryDelays = retryDelays; AttemptTimeout = attemptTimeout }) |> ignore
+
+let waitUntil (condition: unit -> bool) =
+    task {
+        let elapsed = Stopwatch.StartNew()
+        while not (condition ()) do
+            if elapsed.Elapsed > TimeSpan.FromSeconds 30. then
+                failwith "Timed out waiting for the language server."
+            do! Threading.Tasks.Task.Delay 10
+    }

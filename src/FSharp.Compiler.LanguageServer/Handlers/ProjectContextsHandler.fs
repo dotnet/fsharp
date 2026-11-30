@@ -10,7 +10,6 @@ open Microsoft.VisualStudio.LanguageServer.Protocol
 open FSharp.Compiler.LanguageServer
 open FSharp.Compiler.LanguageServer.Common
 open FSharp.Compiler.CodeAnalysis.ProjectSnapshot
-open StreamJsonRpc
 
 open System.Threading
 open System.Threading.Tasks
@@ -50,7 +49,7 @@ type ActiveProjectContextHandler() =
     interface IRequestHandler<ActiveProjectContextParams, bool, FSharpRequestContext> with
         [<LanguageServerEndpoint("textDocument/fsharp/setActiveProjectContext", LanguageServerConstants.DefaultLanguageName)>]
         member _.HandleRequestAsync
-            (request: ActiveProjectContextParams, context: FSharpRequestContext, cancellationToken: CancellationToken)
+            (request: ActiveProjectContextParams, context: FSharpRequestContext, _cancellationToken: CancellationToken)
             =
             task {
                 let telemetry = context.LspServices.GetRequiredService<ILspTelemetry>()
@@ -111,47 +110,14 @@ type ActiveProjectContextHandler() =
                             let changed =
                                 context.TryGetActiveProjectContext(request.Uri) <> Some snapshot.Identifier
 
-                            let config = context.LspServices.GetRequiredService<FSharpLanguageServerConfig>()
+                            // Recorded before the refresh is queued, so every pull it triggers observes the new context.
+                            context.SetActiveProjectContext(request.Uri, snapshot.Identifier)
 
-                            let initialize =
-                                context.LspServices.GetRequiredService<IInitializeManager<InitializeParams, InitializeResult>>()
+                            if changed then
+                                context.LspServices.GetRequiredService<SemanticTokensRefreshQueue>().Enqueue()
 
-                            let capabilities = initialize.GetInitializeParams().Capabilities
-
-                            let supportsRefresh =
-                                not (isNull capabilities)
-                                && not (isNull capabilities.Workspace)
-                                && not (isNull capabilities.Workspace.SemanticTokens)
-                                && capabilities.Workspace.SemanticTokens.RefreshSupport
-
-                            if changed && config.EnabledFeatures.SemanticTokens && supportsRefresh then
-                                let server = context.LspServices.GetRequiredService<JsonRpc>()
-
-                                try
-                                    do! server.InvokeWithParameterObjectAsync("workspace/semanticTokens/refresh", null, cancellationToken)
-                                    context.SetActiveProjectContext(request.Uri, snapshot.Identifier)
-                                    report "refreshed"
-                                    return true
-                                with error when not (error :? OperationCanceledException) ->
-                                    context.Logger.LogException(
-                                        error,
-                                        "Unable to refresh semantic tokens after a project context change.",
-                                        [||]
-                                    )
-
-                                    report "refresh_failed"
-
-                                    Telemetry.reportFault
-                                        telemetry
-                                        TelemetryEvents.SetActiveProjectContext
-                                        "Semantic token refresh failed."
-                                        error
-
-                                    return false
-                            else
-                                context.SetActiveProjectContext(request.Uri, snapshot.Identifier)
-                                report (if changed then "selected" else "unchanged")
-                                return true
+                            report (if changed then "selected" else "unchanged")
+                            return true
                 with error when not (error :? OperationCanceledException) ->
                     context.Logger.LogException(error, "Invalid active project context.", [||])
                     report "invalid"

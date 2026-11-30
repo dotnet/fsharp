@@ -35,21 +35,6 @@ let ``Invalid active project context paths do not disconnect the server`` (rootP
     }
 
 [<Fact>]
-let ``Missing semantic token refresh method does not disconnect the server`` () =
-    task {
-        let! client = initializeLanguageServer None
-        let file, identifier, _ = setupMultiTargetLikeProject client cleanCode "multitarget.fsproj" "NET8_0" "NET9_0"
-        do! openDocument client file cleanCode 1
-        let! accepted =
-            client.JsonRpc.InvokeWithParameterObjectAsync<bool>(
-                "textDocument/fsharp/setActiveProjectContext",
-                { Uri = file; ProjectFileName = identifier.ProjectFileName; OutputFileName = identifier.OutputFileName })
-        Assert.False(accepted)
-        let! tokens = pullSemanticTokensFull client file
-        Assert.NotEmpty(tokens.Data)
-    }
-
-[<Fact>]
 let ``GetProjectContexts default follows the active selection and falls back when removed`` () =
     task {
         let! client =

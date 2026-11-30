@@ -134,23 +134,118 @@ let ``Failed semantic requests still record their terminal outcome`` () =
         Assert.Equal(box "faulted", (Assert.Single(measurements telemetry))["outcome"])
     }
 
-[<Fact>]
-let ``Handled project context refresh failures produce server fault telemetry`` () =
+let private refreshOutcome (telemetry: RecordingTelemetry) =
+    let tryFind () =
+        telemetry.Events
+        |> Array.tryPick (fun (name, props) ->
+            let props = Map.ofArray props
+            if name = TelemetryEvents.SetActiveProjectContext && props.ContainsKey "attempts" then Some props else None)
+    task {
+        do! waitUntil (fun () -> (tryFind ()).IsSome)
+        return (tryFind ()).Value
+    }
+
+let private createRefreshClient (telemetry: RecordingTelemetry) (refresh: Delegate) retryDelays attemptTimeout =
+    createLanguageServerWithServices
+        (FSharpWorkspace())
+        None
+        (fun rpc -> rpc.AddLocalRpcMethod("workspace/semanticTokens/refresh", refresh))
+        (fun services ->
+            services.AddSingleton<ILspTelemetry>(telemetry) |> ignore
+            withRefreshOptions TimeSpan.Zero retryDelays attemptTimeout services)
+
+let private switchContext (client: TestRpcClient) =
+    task {
+        let uri, first, second = setupMultiTargetLikeProject client "module M\nlet value = 1" "multi.fsproj" "NET8" "NET9"
+        let! accepted = setActiveProjectContext client uri first
+        Assert.True(accepted)
+        return uri, second
+    }
+
+[<Theory>]
+[<InlineData(1, "refreshed", 2)>]
+[<InlineData(3, "refresh_failed", 3)>]
+let ``Failed semantic token refreshes are retried after the context switch is accepted`` (failures: int, outcome: string, attempts: int) =
     task {
         let telemetry = RecordingTelemetry()
+        let calls = ref 0
+        let refresh = Action(fun () -> if Threading.Interlocked.Increment(&calls.contents) <= failures then failwith "Refresh failed")
+        let! client = createRefreshClient telemetry refresh [ TimeSpan.Zero; TimeSpan.Zero ] (TimeSpan.FromSeconds 30.)
+        let! _ = switchContext client
+        let! props = refreshOutcome telemetry
+        Assert.Equal(box outcome, props["outcome"])
+        Assert.Equal(box attempts, props["attempts"])
+        Assert.Equal(attempts, calls.Value)
+        Assert.Equal((if outcome = "refresh_failed" then 1 else 0), telemetry.Faults.Length)
+        Assert.Contains(telemetry.Events, fun (name, props) ->
+            name = TelemetryEvents.SetActiveProjectContext && Map.ofArray props = Map [ "outcome", box "selected" ])
+    }
+
+[<Fact>]
+let ``Unanswered semantic token refreshes time out without blocking later refreshes`` () =
+    task {
+        let telemetry = RecordingTelemetry()
+        let calls = ref 0
+        let cancellations = ref 0
+        let refresh =
+            Func<Threading.CancellationToken, Task>(fun cancellationToken ->
+                Threading.Interlocked.Increment(&calls.contents) |> ignore
+                cancellationToken.Register(fun () -> Threading.Interlocked.Increment(&cancellations.contents) |> ignore) |> ignore
+                TaskCompletionSource().Task)
+        let! client = createRefreshClient telemetry refresh [] (TimeSpan.FromMilliseconds 200.)
+        let! uri, second = switchContext client
+        let! props = refreshOutcome telemetry
+        Assert.Equal(box "refresh_failed", props["outcome"])
+        Assert.Equal(box 1, props["attempts"])
+        Assert.Equal(TelemetryEvents.SetActiveProjectContext, Assert.Single(telemetry.Faults))
+        do! waitUntil (fun () -> cancellations.Value = 1)
+        let! accepted = setActiveProjectContext client uri second
+        Assert.True(accepted)
+        do! waitUntil (fun () -> calls.Value = 2)
+    }
+
+[<Fact>]
+let ``Missing semantic token refresh method does not disconnect the server`` () =
+    task {
+        let telemetry = RecordingTelemetry()
+        let! client = createClient telemetry
+        let! uri, _ = switchContext client
+        let! props = refreshOutcome telemetry
+        Assert.Equal(box "refresh_unsupported", props["outcome"])
+        Assert.Empty(telemetry.Faults)
+        let! tokens = pullSemanticTokensFull client uri
+        Assert.NotEmpty(tokens.Data)
+    }
+
+[<Theory>]
+[<InlineData(false)>]
+[<InlineData(true)>]
+let ``Shutdown stops pending semantic token refreshes`` (inFlight: bool) =
+    task {
+        let telemetry = RecordingTelemetry()
+        let calls = ref 0
+        let refresh =
+            Func<Task>(fun () ->
+                Threading.Interlocked.Increment(&calls.contents) |> ignore
+                TaskCompletionSource().Task)
         let! client =
             createLanguageServerWithServices
                 (FSharpWorkspace())
                 None
-                (fun rpc -> rpc.AddLocalRpcMethod("workspace/semanticTokens/refresh", Action(fun () -> failwith "Refresh failed")))
-                (fun services -> services.AddSingleton<ILspTelemetry>(telemetry) |> ignore)
+                (fun rpc -> rpc.AddLocalRpcMethod("workspace/semanticTokens/refresh", refresh))
+                (fun services ->
+                    services.AddSingleton<ILspTelemetry>(telemetry) |> ignore
+                    let delay = if inFlight then TimeSpan.Zero else TimeSpan.FromMinutes 10.
+                    withRefreshOptions delay [ TimeSpan.Zero ] (TimeSpan.FromMinutes 10.) services)
+        let! _ = switchContext client
+        if inFlight then
+            do! waitUntil (fun () -> calls.Value = 1)
 
-        let uri, first, _ = setupMultiTargetLikeProject client "module M\nlet value = 1" "multi.fsproj" "NET8" "NET9"
-        let parameters: ActiveProjectContextParams =
-            { Uri = uri; ProjectFileName = first.ProjectFileName; OutputFileName = first.OutputFileName }
-        let! accepted = client.JsonRpc.InvokeWithParameterObjectAsync<bool>("textDocument/fsharp/setActiveProjectContext", parameters)
-        Assert.False(accepted)
-        Assert.Equal(TelemetryEvents.SetActiveProjectContext, Assert.Single(telemetry.Faults))
-        let _, props = telemetry.Events |> Array.find (fun (name, _) -> name = TelemetryEvents.SetActiveProjectContext)
-        Assert.Equal(box "refresh_failed", (Map.ofArray props)["outcome"])
+        do! client.JsonRpc.InvokeAsync("shutdown")
+        do! client.JsonRpc.NotifyAsync("exit")
+        do! client.JsonRpc.Completion.WaitAsync(TimeSpan.FromSeconds 30.)
+        do! Task.Delay 100
+        Assert.Equal((if inFlight then 1 else 0), calls.Value)
+        Assert.Empty(telemetry.Faults)
+        Assert.DoesNotContain(telemetry.Events, fun (_, props) -> (Map.ofArray props).ContainsKey "attempts")
     }

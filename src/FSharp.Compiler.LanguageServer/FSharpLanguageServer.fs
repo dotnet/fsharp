@@ -107,6 +107,11 @@ type FSharpLanguageServer
                 .AddSingleton<IInitializeManager<InitializeParams, InitializeResult>, CapabilitiesManager>()
                 .AddSingleton(this)
                 .AddSingleton<IOnServerShutdown>(new LspServiceLifeCycleManager(logger))
+                .AddSingleton(SemanticTokensRefreshOptions.Default)
+                .AddSingleton<SemanticTokensRefreshQueue>()
+                .AddSingleton<IOnServerShutdown>(
+                    Func<IServiceProvider, IOnServerShutdown>(fun services -> services.GetRequiredService<SemanticTokensRefreshQueue>())
+                )
 
         match addExtraHandlers with
         | Some handler -> handler.Invoke(serviceCollection)
