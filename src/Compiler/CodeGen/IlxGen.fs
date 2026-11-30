@@ -4633,8 +4633,15 @@ and GenApp (cenv: cenv) cgbuf eenv (f, fty, tyargs, curriedArgs, m) sequel =
             && vs.Length = curriedArgs.Length
             && sequelIgnoreEndScopes expected = sequelIgnoreEndScopes sequel
             ->
-            GenExprs cenv cgbuf eenv curriedArgs
-            vs |> List.rev |> List.iter (fun v -> GenStoreVal cgbuf eenv v.Range v)
+            let stores =
+                List.zip vs curriedArgs
+                |> List.filter (fun (v, e) ->
+                    match stripDebugPoints e with
+                    | Expr.Const(Const.Unit, _, _) -> not v.IsMatchJoinParameter
+                    | _ -> true)
+
+            GenExprs cenv cgbuf eenv (List.map snd stores)
+            stores |> List.rev |> List.iter (fun (v, _) -> GenStoreVal cgbuf eenv v.Range v)
             CG.EmitInstr cgbuf (pop 0) Push0 (I_br mark.CodeLabel)
             GenSequelEndScopes cgbuf sequel
         | _ -> error (InternalError("decision-tree join escaped its continuation", m))

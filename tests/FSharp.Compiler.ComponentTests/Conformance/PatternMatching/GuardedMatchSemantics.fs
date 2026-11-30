@@ -15,11 +15,12 @@ module GuardedMatchSemantics =
     let private modes cases =
         [ for case in cases do
               for optimize in [false; true] -> [|box case; box optimize|] ]
-    let private ilSize result = result |> withPeReader (fun pe ->
+    let private ilBodies result = result |> withPeReader (fun pe ->
         let md = pe.GetMetadataReader()
-        md.MethodDefinitions |> Seq.sumBy (fun h ->
-            let m = md.GetMethodDefinition h
-            if m.RelativeVirtualAddress = 0 then 0 else pe.GetMethodBody(m.RelativeVirtualAddress).GetILContent().Length))
+        [ for h in md.MethodDefinitions do
+              let m = md.GetMethodDefinition h
+              if m.RelativeVirtualAddress <> 0 then pe.GetMethodBody(m.RelativeVirtualAddress).GetILContent() ])
+    let private ilSize result = ilBodies result |> List.sumBy (fun body -> body.Length)
     let private run optimize =
         withOptimization optimize >> withRealInternalSignature true >> compileExeAndRun >> shouldSucceed
     let private decision yes no = $"""
@@ -152,6 +153,7 @@ type S =
         if kind = "int" && optimize then
             let size = ilSize result
             Assert.True(size < 1500, $"tuple3 IL: {size}")
+            Assert.False(ilBodies result |> List.exists (Seq.pairwise >> Seq.contains (0x14uy, 0x26uy)), "ldnull; pop")
 
     [<TheoryForNETCOREAPP; MemberData(nameof runtimeCases)>]
     let ``Issue 20632 - runtime async construction and rejection`` kind optimize =
