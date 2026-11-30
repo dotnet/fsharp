@@ -1647,6 +1647,21 @@ let testDualDisposalPriority () =
     cleanup.SetResult()
     require (resultOf output = 42 && asynchronous = 1 && synchronous = 0) "disposal must finish once"
 
+[<Struct>]
+type MutatingAwaiter =
+    val mutable Value: int
+    member this.IsCompleted = this.Value <- 42; true
+    member this.GetResult() = this.Value
+    interface System.Runtime.CompilerServices.ICriticalNotifyCompletion with
+        member _.OnCompleted(_: Action) = failwith "unexpected suspension"
+        member _.UnsafeOnCompleted(_: Action) = failwith "unexpected suspension"
+
+type MutatingAwaitable() =
+    member _.GetAwaiter() = MutatingAwaiter()
+
+let testMutableStructAwaiter () =
+    require (resultOf (runtimeTask { let! value = MutatingAwaitable() in return value }) = 42) "awaiter mutations must be kept"
+
 [<Fact>]
 let runAllTests () =
     tinyTask ()
@@ -1724,6 +1739,7 @@ let runAllTests () =
     testExceptionAttachedToTaskWithAwait ()
     testCancellationIdentity ()
     testDualDisposalPriority ()
+    testMutableStructAwaiter ()
 
 [<Fact>]
 let ``FSharp.Core has no runtime-async methods, so runtimes without runtime async can load it`` () =

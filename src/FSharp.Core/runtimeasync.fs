@@ -45,12 +45,6 @@ type AwaitableBuilderBase() =
     member inline _.Bind([<InlineIfLambda>] source: Started<'T>, [<InlineIfLambda>] continuation: 'T -> 'U) =
         continuation (source.Invoke())
 
-    member inline _.ReturnFrom(source: Task<'T>) =
-        AsyncHelpers.Await source
-
-    member inline _.ReturnFrom([<InlineIfLambda>] source: Started<'T>) =
-        source.Invoke()
-
     member inline _.MergeSources(left: Task<'T>, right: Task<'U>) =
         Started(fun () -> struct (AsyncHelpers.Await left, AsyncHelpers.Await right))
 
@@ -67,6 +61,12 @@ type AwaitableBuilderBase() =
 /// <remarks>Requires .NET 11 or later.</remarks>
 type TaskBuilder() =
     inherit AwaitableBuilderBase()
+
+    member inline _.ReturnFrom(source: Task<'T>) =
+        AsyncHelpers.Await source
+
+    member inline _.ReturnFrom([<InlineIfLambda>] source: Started<'T>) =
+        source.Invoke()
 
     member inline _.Delay([<InlineIfLambda>] body: unit -> 'T) =
         body
@@ -213,6 +213,8 @@ type TaskSeqBuilder() =
 module BuilderExtensions =
     let inline private start (awaiter: ^Awaiter) =
         Started(fun () ->
+            let mutable awaiter = awaiter
+
             if not (^Awaiter: (member get_IsCompleted: unit -> bool) awaiter) then
                 AsyncHelpers.UnsafeAwaitAwaiter awaiter
 

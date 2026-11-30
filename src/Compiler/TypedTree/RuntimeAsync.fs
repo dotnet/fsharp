@@ -118,6 +118,9 @@ let ContainsSuspensionOutsideMarkers (g: TcGlobals) expr =
                     elif
                         (TryGetRuntimeAsyncReturn g expr).IsSome
                         || (TryGetRuntimeAsyncSequence g expr).IsSome
+                        || (match expr with
+                            | Expr.Quote _ -> true
+                            | _ -> false)
                     then
                         false
                     else
