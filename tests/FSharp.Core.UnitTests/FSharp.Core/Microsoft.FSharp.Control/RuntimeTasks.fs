@@ -6,6 +6,7 @@ open System
 open System.Collections
 open System.Collections.Generic
 open System.Diagnostics
+open System.Reflection
 open System.Threading
 open System.Threading.Tasks
 open Microsoft.FSharp.Control
@@ -1723,4 +1724,13 @@ let runAllTests () =
     testExceptionAttachedToTaskWithAwait ()
     testCancellationIdentity ()
     testDualDisposalPriority ()
+
+[<Fact>]
+let ``FSharp.Core has no runtime-async methods, so runtimes without runtime async can load it`` () =
+    let flags = BindingFlags.Public ||| BindingFlags.NonPublic ||| BindingFlags.Instance ||| BindingFlags.Static ||| BindingFlags.DeclaredOnly
+    let asyncMethods =
+        [ for t in typeof<list<int>>.Assembly.GetTypes() do
+            for m in t.GetMethods flags do
+                if int m.MethodImplementationFlags &&& 0x2000 <> 0 then $"{t.FullName}.{m.Name}" ]
+    Assert.Empty asyncMethods
 #endif

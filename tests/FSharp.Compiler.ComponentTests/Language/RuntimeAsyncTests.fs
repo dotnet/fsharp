@@ -470,6 +470,26 @@ let main _ = if (RuntimeAsyncWrapperLibrary.run ignore).Result = 1 then 0 else 1
         |> shouldSucceed
 
     [<Fact>]
+    let ``Local helpers that suspend are still inlined into runtime async bodies`` () =
+        FSharp """
+module LocalSuspendingHelper
+open System.Runtime.CompilerServices
+open System.Threading.Tasks
+open Microsoft.FSharp.Core.CompilerServices
+let f () =
+    StateMachineHelpers.__runtimeAsyncReturn (
+        let awaitOne (x: int) = AsyncHelpers.Await(Task.FromResult x)
+        awaitOne 20 + awaitOne 22)
+[<EntryPoint>]
+let main _ = if f().Result = 42 then 0 else 1
+"""
+        |> withLangVersionPreview
+        |> withFSharpCoreShippedNet
+        |> withOptimize
+        |> compileExeAndRun
+        |> shouldSucceed
+
+    [<Fact>]
     let ``runtime async suspension outside runtime async is rejected`` () =
         FSharp """
 module RuntimeAsyncSuspensionContextTest

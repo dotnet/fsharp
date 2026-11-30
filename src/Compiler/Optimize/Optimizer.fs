@@ -5004,7 +5004,7 @@ and OptimizeBinding cenv isRec env (TBind(vref, expr, spBind)) =
                     elif fvs.FreeLocals.ToArray() |> Seq.fold(fun acc v -> if not acc then v.Accessibility.IsPrivate else acc) false then
                         // Discarding lambda for binding because uses private members
                         UnknownValue
-                    elif ExistsExpr (fun e -> IsRuntimeAsyncBoundary g e || (TryGetRuntimeAsyncSequence g e).IsSome) body then
+                    elif ExistsExpr (fun e -> (TryGetRuntimeAsyncReturn g e).IsSome || (TryGetRuntimeAsyncSequence g e).IsSome) body then
                         // Inlining runtime-async code nests it in the caller, which then needs its own method
                         UnknownValue
                     else
