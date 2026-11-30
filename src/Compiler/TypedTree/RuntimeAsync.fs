@@ -119,6 +119,11 @@ let rec ContainsUnloweredSuspension (g: TcGlobals) inMarker expr =
                        | _, Expr.Quote(_, dataCell, _, _, _) ->
                            dataCell.Value
                            |> Option.exists (fun ((_, _, splices, _), _) -> List.exists (ContainsUnloweredSuspension g inMarker) splices)
+                       | _, Expr.Op((TOp.While _ | TOp.TryFinally _ | TOp.TryWith _ | TOp.IntegerForLoop _), _, args, _) when inMarker ->
+                           args
+                           |> List.exists (function
+                               | Expr.Lambda(_, _, _, _, body, _, _) -> ContainsUnloweredSuspension g true body
+                               | arg -> ContainsUnloweredSuspension g true arg)
                        | _, (Expr.Lambda _ | Expr.TyLambda _ | Expr.Obj _) when inMarker -> ContainsUnloweredSuspension g false expr
                        | _ -> (not inMarker && IsRuntimeAsyncSuspensionExpr g expr) || noInterceptF acc expr
         }

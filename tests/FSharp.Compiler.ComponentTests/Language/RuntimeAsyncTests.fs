@@ -471,6 +471,11 @@ type B() =
     member inline _.RunAsyncClosure(t: Task<int>) : Task<int> =
         let inner = Func<Task<int>>(fun () -> StateMachineHelpers.__runtimeAsyncReturn (AsyncHelpers.Await t))
         StateMachineHelpers.__runtimeAsyncReturn (AsyncHelpers.Await(Task.Run<int> inner))
+    member inline _.RunTry(t: Task<int>) : Task<int> =
+        StateMachineHelpers.__runtimeAsyncReturn (
+            let mutable i = 0
+            while i < 1 do i <- i + 1
+            try AsyncHelpers.Await t + i finally GC.KeepAlive t)
 
 let invoke name (tyargs: Type[]) (args: obj[]) =
     let m = typeof<B>.GetMethod(name)
@@ -496,6 +501,10 @@ match invoke "RunWith" [||] [| box (Task.FromResult 1); box (fun (f: unit -> int
 match invoke "RunAsyncClosure" [||] [| box (Task.FromResult 42) |] with
 | Ok(:? Task<int> as t) when t.Result = 42 -> ()
 | r -> failwith $"RunAsyncClosure: %A{r}"
+
+match invoke "RunTry" [||] [| box (Task.FromResult 41) |] with
+| Ok(:? Task<int> as t) when t.Result = 42 -> ()
+| r -> failwith $"RunTry: %A{r}"
 
 match invoke "Started" [||] [| box (Task.FromResult 41) |] with
 | Ok(:? Task<int> as t) when t.Result = 42 -> ()
