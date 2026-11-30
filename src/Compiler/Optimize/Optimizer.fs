@@ -5021,10 +5021,18 @@ and OptimizeBinding cenv isRec env (TBind(vref, expr, spBind)) =
 
         // Trim out optimization information for large lambdas we'll never inline
         // Trim out optimization information for expressions that call protected members
+        // A shared guard that suspends stays inlinable into its runtime-async method.
+        let keepsSuspension =
+            vref.IsCompilerGenerated
+            && (match expr with SharedMatchFunction _ -> true | _ -> false)
+            && RuntimeAsyncAnalyzer(g).ContainsSuspension exprOptimized
+
         let rec cut ivalue =
             match ivalue with
             | CurriedLambdaValue (_, arities, size, body, _) ->
-                if size > (cenv.settings.lambdaInlineThreshold + arities + 2)
+                if keepsSuspension then
+                    ivalue
+                elif size > (cenv.settings.lambdaInlineThreshold + arities + 2)
                    || HasDecisionTreeJoins body
                    || (vref.IsCompilerGenerated && size > callSize + arities
                        && (match expr with SharedMatchFunction _ -> true | _ -> false)) then
@@ -5053,7 +5061,7 @@ and OptimizeBinding cenv isRec env (TBind(vref, expr, spBind)) =
                 { einfo with Info = cut einfo.Info }
 
         let einfo =
-            if (not vref.ShouldInline && not vref.InlineIfLambda && not cenv.settings.KeepOptimizationValues) ||
+            if (not keepsSuspension && not vref.ShouldInline && not vref.InlineIfLambda && not cenv.settings.KeepOptimizationValues) ||
 
                // Bug 4916: do not record inline data for initialization trigger expressions
                // Note: we can't eliminate these value infos at the file boundaries because that would change initialization

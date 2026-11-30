@@ -327,20 +327,22 @@ let f tag p q (ready: Task<int>) =
         |> asLibrary |> withLangVersionPreview |> withFSharpCoreShippedNet |> compile
         |> fun result -> if spanUse = "after" then result |> shouldFail |> withErrorCode 3919 |> ignore else shouldSucceed result |> ignore
 
-    [<TheoryForNETCOREAPP; InlineData(false); InlineData(true)>]
-    let ``Issue 20632 - shared guards may suspend`` optimize =
-        FSharp """module Test
+    [<TheoryForNETCOREAPP; InlineData(false, false); InlineData(true, false); InlineData(false, true); InlineData(true, true)>]
+    let ``Issue 20632 - shared guards may suspend`` optimize helper =
+        let await = if helper then "awaitBool ready" else "AsyncHelpers.Await ready"
+        FSharp $"""module Test
 open System.Threading.Tasks
 open System.Runtime.CompilerServices
 open Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers
+let inline awaitBool (t: Task<bool>) = AsyncHelpers.Await t
 let run (ready: Task<bool>) token a b c =
-    __runtimeAsyncSequence (fun () -> seq {
+    __runtimeAsyncSequence (fun () -> seq {{
         let n =
             match token, a, b, c with
             | 0, 0, _, _ -> -1
-            | (0, v, 0, _ | 1, _, 0, v) when (let x = v * 2 in AsyncHelpers.Await ready && x <> 7) -> v + 1
+            | (0, v, 0, _ | 1, _, 0, v) when (let x = v * 2 in {await} && x <> 7) -> v + 1
             | _ -> -2
-        yield n })"""
+        yield n }})"""
         |> asLibrary |> withLangVersionPreview |> withFSharpCoreShippedNet |> withOptimization optimize |> compile
         |> shouldSucceed |> ignore
 
