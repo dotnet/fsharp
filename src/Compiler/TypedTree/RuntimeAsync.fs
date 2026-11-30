@@ -107,29 +107,20 @@ let ExistsExpr (predicate: Expr -> bool) expr =
 
     FoldExpr folder false expr
 
-let rec ContainsSuspensionOutsideMarkers (g: TcGlobals) expr =
+let rec ContainsUnloweredSuspension (g: TcGlobals) inMarker expr =
     let folder =
         { ExprFolder0 with
             exprIntercept =
                 fun _ noInterceptF acc expr ->
-                    if acc then
-                        true
-                    elif
-                        (TryGetRuntimeAsyncReturn g expr).IsSome
-                        || (TryGetRuntimeAsyncSequence g expr).IsSome
-                    then
-                        false
-                    else
-                        match expr with
-                        | Expr.Quote(_,
-                                     {
-                                         contents = Some((_, _, splices, _), _)
-                                     },
-                                     _,
-                                     _,
-                                     _) -> List.exists (ContainsSuspensionOutsideMarkers g) splices
-                        | Expr.Quote _ -> false
-                        | _ -> IsRuntimeAsyncSuspensionExpr g expr || noInterceptF acc expr
+                    acc
+                    || match TryGetRuntimeAsyncReturn g expr, expr with
+                       | Some info, _ -> ContainsUnloweredSuspension g true info.Body
+                       | _ when (TryGetRuntimeAsyncSequence g expr).IsSome -> false
+                       | _, Expr.Quote(_, dataCell, _, _, _) ->
+                           dataCell.Value
+                           |> Option.exists (fun ((_, _, splices, _), _) -> List.exists (ContainsUnloweredSuspension g inMarker) splices)
+                       | _, (Expr.Lambda _ | Expr.TyLambda _ | Expr.Obj _) when inMarker -> ContainsUnloweredSuspension g false expr
+                       | _ -> (not inMarker && IsRuntimeAsyncSuspensionExpr g expr) || noInterceptF acc expr
         }
 
     FoldExpr folder false expr

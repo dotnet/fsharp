@@ -466,6 +466,11 @@ type B() =
         started
     member inline _.Quoted(t: Task<int>) = <@ AsyncHelpers.Await t @>
     member inline _.Spliced(t: Task<int>) = <@ %(let x = AsyncHelpers.Await t in <@ x @>) @>
+    member inline _.RunWith(t: Task<int>, [<InlineIfLambda>] k: (unit -> int) -> int) : Task<int> =
+        StateMachineHelpers.__runtimeAsyncReturn (k (fun () -> AsyncHelpers.Await t))
+    member inline _.RunAsyncClosure(t: Task<int>) : Task<int> =
+        let inner = Func<Task<int>>(fun () -> StateMachineHelpers.__runtimeAsyncReturn (AsyncHelpers.Await t))
+        StateMachineHelpers.__runtimeAsyncReturn (AsyncHelpers.Await(Task.Run<int> inner))
 
 let invoke name (tyargs: Type[]) (args: obj[]) =
     let m = typeof<B>.GetMethod(name)
@@ -483,6 +488,14 @@ match invoke "Quoted" [||] [| box (Task.FromResult 1) |] with
 match invoke "Spliced" [||] [| box (Task.FromResult 1) |] with
 | Error t when t = typeof<NotSupportedException> -> ()
 | r -> failwith $"Spliced: %A{r}"
+
+match invoke "RunWith" [||] [| box (Task.FromResult 1); box (fun (f: unit -> int) -> f ()) |] with
+| Error t when t = typeof<NotSupportedException> -> ()
+| r -> failwith $"RunWith: %A{r}"
+
+match invoke "RunAsyncClosure" [||] [| box (Task.FromResult 42) |] with
+| Ok(:? Task<int> as t) when t.Result = 42 -> ()
+| r -> failwith $"RunAsyncClosure: %A{r}"
 
 match invoke "Started" [||] [| box (Task.FromResult 41) |] with
 | Ok(:? Task<int> as t) when t.Result = 42 -> ()

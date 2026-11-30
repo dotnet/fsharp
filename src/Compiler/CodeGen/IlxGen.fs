@@ -10347,9 +10347,7 @@ and GenMethodForBinding
 
         (not generateWitnessArgs && (hasNoDynInvocTrue || hasNoDynInvocFalse))
         || (generateWitnessArgs && hasNoDynInvocFalse)
-        || (eenvForMeth.inInlineMethod
-            && not isRuntimeAsync
-            && ContainsSuspensionOutsideMarkers g body)
+        || (eenvForMeth.inInlineMethod && ContainsUnloweredSuspension g isRuntimeAsync body)
 
     // A throwing stub is an ordinary method, so runtimes without runtime async can load its type.
     let isRuntimeAsync = isRuntimeAsync && not throwsWhenCalledDirectly
