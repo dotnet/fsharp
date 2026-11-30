@@ -192,9 +192,6 @@ content:
 The date-based `eng\Build.ps1` implementation skips automatic minor selection
 for `release/*`, including PRs targeting a release branch. The unconditional
 pin also protects direct MSBuild/IDE builds from inherited environment values.
-If the historical base instead has `UseVSScheduledMinorVersion` and a schedule
-import, disable that existing mechanism before its import. Do not add that
-removed property or copy the removed backport utility into the newer layout.
 
 ## 5. Verify and hand off
 
