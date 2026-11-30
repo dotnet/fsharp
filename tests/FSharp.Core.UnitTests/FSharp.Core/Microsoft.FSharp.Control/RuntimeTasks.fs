@@ -1662,6 +1662,42 @@ type MutatingAwaitable() =
 let testMutableStructAwaiter () =
     require (resultOf (runtimeTask { let! value = MutatingAwaitable() in return value }) = 42) "awaiter mutations must be kept"
 
+let private inferBind x = runtimeTask { let! value = x in return value }
+let private inferReturnFrom x = runtimeTask { return! x }
+let private inferFor xs = runtimeTask { for x in xs do ignore x }
+
+let private inferMerge x y =
+    runtimeTask {
+        let! a = x
+        and! b = y
+        return a, b
+    }
+
+type private SyncAndAsyncValues() =
+    interface IEnumerable<int> with
+        member _.GetEnumerator() : IEnumerator<int> = (Seq.ofList [ 1; 2 ]).GetEnumerator()
+        member _.GetEnumerator() : IEnumerator = (Seq.ofList [ 1; 2 ] :> IEnumerable).GetEnumerator()
+    interface IAsyncEnumerable<int> with
+        member _.GetAsyncEnumerator _ = failwith "task enumerates synchronously, like classic task"
+
+let testInferenceMatchesClassic () =
+    require (resultOf (inferBind (Task.FromResult 1)) = 1) "let! infers Task"
+    require (resultOf (inferReturnFrom (Task.FromResult 2)) = 2) "return! infers Task"
+    require (resultOf (inferMerge (Task.FromResult 3) (Task.FromResult 4)) = (3, 4)) "and! infers Task"
+    resultOf (inferFor [ 5 ])
+
+    let sum =
+        runtimeTask {
+            let mutable sum = 0
+
+            for x in SyncAndAsyncValues() do
+                sum <- sum + x
+
+            return sum
+        }
+
+    require (resultOf sum = 3) "sync and async values"
+
 [<Fact>]
 let runAllTests () =
     tinyTask ()
@@ -1740,6 +1776,7 @@ let runAllTests () =
     testCancellationIdentity ()
     testDualDisposalPriority ()
     testMutableStructAwaiter ()
+    testInferenceMatchesClassic ()
 
 [<Fact>]
 let ``FSharp.Core has no runtime-async methods, so runtimes without runtime async can load it`` () =

@@ -18,44 +18,11 @@ open Microsoft.FSharp.Control
 type Started<'T> = delegate of unit -> 'T
 
 type AwaitableBuilderBase() =
-    member inline _.Source(source: Task<'T>) =
-        source
-
-    member inline _.Source(source: Task) =
-        Started(fun () -> AsyncHelpers.Await source)
-
-    member inline _.Source(source: ValueTask<'T>) =
-        Started(fun () -> AsyncHelpers.Await source)
-
-    member inline _.Source(source: ValueTask) =
-        Started(fun () -> AsyncHelpers.Await source)
-
-    member inline _.Source(source: Async<'T>) =
-        Async.StartImmediateAsTask source
-
-    member inline _.Source(source: seq<'T>) =
-        source
-
-    member inline _.Source(source: IAsyncEnumerable<'T>) =
-        source
-
     member inline _.Bind(source: Task<'T>, [<InlineIfLambda>] continuation: 'T -> 'U) =
         continuation (AsyncHelpers.Await source)
 
-    member inline _.Bind([<InlineIfLambda>] source: Started<'T>, [<InlineIfLambda>] continuation: 'T -> 'U) =
-        continuation (source.Invoke())
-
     member inline _.MergeSources(left: Task<'T>, right: Task<'U>) =
         Started(fun () -> struct (AsyncHelpers.Await left, AsyncHelpers.Await right))
-
-    member inline _.MergeSources(left: Task<'T>, [<InlineIfLambda>] right: Started<'U>) =
-        Started(fun () -> struct (AsyncHelpers.Await left, right.Invoke()))
-
-    member inline _.MergeSources([<InlineIfLambda>] left: Started<'T>, right: Task<'U>) =
-        Started(fun () -> struct (left.Invoke(), AsyncHelpers.Await right))
-
-    member inline _.MergeSources([<InlineIfLambda>] left: Started<'T>, [<InlineIfLambda>] right: Started<'U>) =
-        Started(fun () -> struct (left.Invoke(), right.Invoke()))
 
 /// <summary>Builds tasks whose suspension and resumption are managed by .NET.</summary>
 /// <remarks>Requires .NET 11 or later.</remarks>
@@ -64,9 +31,6 @@ type TaskBuilder() =
 
     member inline _.ReturnFrom(source: Task<'T>) =
         AsyncHelpers.Await source
-
-    member inline _.ReturnFrom([<InlineIfLambda>] source: Started<'T>) =
-        source.Invoke()
 
     member inline _.Delay([<InlineIfLambda>] body: unit -> 'T) =
         body
@@ -112,15 +76,6 @@ type TaskBuilder() =
             if not (isNull (box resource)) then
                 AsyncHelpers.Await(resource.DisposeAsync())
 
-    [<NoDynamicInvocation>]
-    member inline this.For(source: IAsyncEnumerable<'T>, [<InlineIfLambda>] body: 'T -> unit) =
-        this.Using(
-            source.GetAsyncEnumerator(),
-            fun iterator ->
-                while AsyncHelpers.Await(iterator.MoveNextAsync()) do
-                    body iterator.Current
-        )
-
 /// <summary>Builds tasks like <c>task</c>, but starts them on the thread pool unless already running on it.</summary>
 /// <remarks>Requires .NET 11 or later.</remarks>
 type BackgroundTaskBuilder() =
@@ -143,16 +98,6 @@ type BackgroundTaskBuilder() =
 type TaskSeqBuilder() =
     inherit AwaitableBuilderBase()
 
-    /// <summary>Starts an asynchronous computation with the enumeration cancellation token.</summary>
-    [<NoDynamicInvocation>]
-    member inline _.Source(source: Async<'T>) =
-        Async.StartImmediateAsTask(source, __runtimeAsyncSequenceCancellationToken ())
-
-    /// <summary>Starts a task with the enumeration cancellation token.</summary>
-    [<NoDynamicInvocation>]
-    member inline _.Source([<InlineIfLambda>] factory: Threading.CancellationToken -> Task<'T>) =
-        factory (__runtimeAsyncSequenceCancellationToken ())
-
     member inline _.Zero() : seq<'T> =
         Seq.empty
 
@@ -168,9 +113,6 @@ type TaskSeqBuilder() =
 
     member inline _.Combine(first: seq<'T>, [<InlineIfLambda>] rest: unit -> seq<'T>) =
         Seq.append first (Seq.delay rest)
-
-    member inline _.For(source: seq<'T>, [<InlineIfLambda>] body: 'T -> seq<'U>) =
-        Seq.collect body source
 
     member inline _.While([<InlineIfLambda>] guard: unit -> bool, [<InlineIfLambda>] body: unit -> seq<'T>) =
         RuntimeHelpers.EnumerateWhile guard (Seq.delay body)
@@ -203,27 +145,78 @@ type TaskSeqBuilder() =
                     )
             ))
 
-    member inline this.YieldFrom(source: seq<'T>) =
-        this.For(source, fun value -> this.Yield value)
-
     [<NoDynamicInvocation>]
     member inline this.YieldFrom(source: IAsyncEnumerable<'T>) =
         this.For(source, fun value -> this.Yield value)
 
+module AwaitableSources =
+    // The marker makes exact awaitable overloads outrank the SRTP fallback.
+    type AwaitableFallback = class end
+
+    type AwaitableSource =
+        inherit AwaitableFallback
+
+        static member inline Start(source: Task<'T>, _, _: AwaitableSource) =
+            source.GetAwaiter()
+
+        static member inline Start
+            (source: Async<'T>, [<InlineIfLambda>] token: unit -> Threading.CancellationToken, _: AwaitableSource)
+            =
+            Async.StartImmediateAsTask(source, token ()).GetAwaiter()
+
+        [<NoEagerConstraintApplication>]
+        static member inline Start(source: ^Awaitable, _, _: AwaitableFallback) =
+            (^Awaitable: (member GetAwaiter: unit -> ^Awaiter) source)
+
+    let inline startWith
+        (source: ^Source)
+        ([<InlineIfLambda>] token: unit -> Threading.CancellationToken)
+        (marker: ^Marker)
+        : ^Awaiter =
+        ((^Marker or ^Source): (static member Start:
+            ^Source * (unit -> Threading.CancellationToken) * ^Marker -> ^Awaiter) (source, token, marker))
+
+    type SequenceSource =
+        inherit AwaitableSource
+
+        [<NoEagerConstraintApplication>]
+        static member inline Start
+            (
+                [<InlineIfLambda>] factory: Threading.CancellationToken -> ^Awaitable,
+                [<InlineIfLambda>] token: unit -> Threading.CancellationToken,
+                _: SequenceSource
+            ) =
+            startWith (factory (token ())) token Unchecked.defaultof<AwaitableSource>
+
+    let inline taskAwaiter source =
+        startWith source (fun () -> Async.DefaultCancellationToken) Unchecked.defaultof<AwaitableSource>
+
+    [<NoDynamicInvocation>]
+    let inline sequenceAwaiter source =
+        startWith source (fun () -> __runtimeAsyncSequenceCancellationToken ()) Unchecked.defaultof<SequenceSource>
+
+    // Keep suspension outside SRTP dispatch so non-optimizing builds can lower it.
+    let inline await (value: ^Awaiter) =
+        let mutable awaiter = value
+
+        if not (^Awaiter: (member get_IsCompleted: unit -> bool) awaiter) then
+            AsyncHelpers.UnsafeAwaitAwaiter awaiter
+
+        (^Awaiter: (member GetResult: unit -> 'T) awaiter)
+
+    let inline defer awaiter =
+        Started(fun () -> await awaiter)
+
+    let inline merge ([<InlineIfLambda>] left: Started<'T>) ([<InlineIfLambda>] right: Started<'U>) =
+        Started(fun () -> struct (left.Invoke(), right.Invoke()))
+
 module BuilderExtensions =
-    let inline private start (awaiter: ^Awaiter) =
-        Started(fun () ->
-            let mutable awaiter = awaiter
-
-            if not (^Awaiter: (member get_IsCompleted: unit -> bool) awaiter) then
-                AsyncHelpers.UnsafeAwaitAwaiter awaiter
-
-            (^Awaiter: (member GetResult: unit -> 'T) awaiter))
+    open AwaitableSources
 
     type AwaitableBuilderBase with
         [<NoEagerConstraintApplication>]
-        member inline _.Source(source: ^Awaitable) : Started<'T> =
-            start (^Awaitable: (member GetAwaiter: unit -> ^Awaiter) source)
+        member inline _.Bind(source: ^Source, [<InlineIfLambda>] continuation: 'T -> 'U) =
+            continuation (await (taskAwaiter source))
 
     type TaskBuilder with
         member inline _.Using(resource: 'R :> IDisposable | null, [<InlineIfLambda>] body: 'R -> 'T) =
@@ -233,15 +226,122 @@ module BuilderExtensions =
                 if not (isNull (box resource)) then
                     resource.Dispose()
 
+        [<NoDynamicInvocation>]
+        member inline this.For(source: IAsyncEnumerable<'T>, [<InlineIfLambda>] body: 'T -> unit) =
+            this.Using(
+                source.GetAsyncEnumerator(),
+                fun iterator ->
+                    while AsyncHelpers.Await(iterator.MoveNextAsync()) do
+                        body iterator.Current
+            )
+
+        [<NoEagerConstraintApplication>]
+        member inline _.ReturnFrom(source: ^Source) =
+            await (taskAwaiter source)
+
+        [<NoEagerConstraintApplication>]
+        member inline _.MergeSources(left: ^Left, right: ^Right) =
+            merge (defer (taskAwaiter left)) (defer (taskAwaiter right))
+
     type TaskSeqBuilder with
         member inline _.Using(resource: 'R :> IDisposable | null, [<InlineIfLambda>] body: 'R -> seq<'T>) =
             RuntimeHelpers.EnumerateUsing resource body
 
+        member inline _.For(source: seq<'T>, [<InlineIfLambda>] body: 'T -> seq<'U>) =
+            Seq.collect body source
+
+        member inline this.YieldFrom(source: seq<'T>) =
+            this.For(source, fun value -> this.Yield value)
+
         [<NoDynamicInvocation; NoEagerConstraintApplication>]
-        member inline _.Source([<InlineIfLambda>] factory: Threading.CancellationToken -> ^Awaitable) : Started<'T> =
-            start (
-                ^Awaitable: (member GetAwaiter: unit -> ^Awaiter) (factory (__runtimeAsyncSequenceCancellationToken ()))
-            )
+        member inline _.MergeSources(left: ^Left, right: ^Right) =
+            merge (defer (sequenceAwaiter left)) (defer (sequenceAwaiter right))
+
+    // Built-in awaits and merged delegates must outrank the SRTP fallback.
+    [<AutoOpen>]
+    module PreferredBuilderExtensions =
+        type AwaitableBuilderBase with
+            member inline _.Bind(source: ValueTask<'T>, [<InlineIfLambda>] continuation: 'T -> 'U) =
+                continuation (AsyncHelpers.Await source)
+
+            member inline _.Bind(source: ValueTask, [<InlineIfLambda>] continuation: unit -> 'T) =
+                continuation (AsyncHelpers.Await source)
+
+            // A plain Task overload also matches Task<'T>, hiding the continuation's input type.
+            [<NoEagerConstraintApplication>]
+            member inline _.Bind< ^Task, ^Awaiter, 'T
+                when ^Task :> Task
+                and ^Task: (member GetAwaiter: unit -> ^Awaiter)
+                and ^Awaiter: (member GetResult: unit -> unit)>
+                (source: ^Task, [<InlineIfLambda>] continuation: unit -> 'T)
+                =
+                continuation (AsyncHelpers.Await(source :> Task))
+
+        type TaskBuilder with
+            member inline _.ReturnFrom(source: ValueTask<'T>) =
+                AsyncHelpers.Await source
+
+            member inline _.ReturnFrom(source: ValueTask) =
+                AsyncHelpers.Await source
+
+            member inline _.ReturnFrom(source: Task) =
+                AsyncHelpers.Await source
+
+            member inline _.Bind([<InlineIfLambda>] source: Started<'T>, [<InlineIfLambda>] continuation: 'T -> 'U) =
+                continuation (source.Invoke())
+
+            [<NoEagerConstraintApplication>]
+            member inline _.MergeSources([<InlineIfLambda>] left: Started<'T>, right: ^Right) =
+                merge left (defer (taskAwaiter right))
+
+            [<NoEagerConstraintApplication>]
+            member inline _.MergeSources(left: ^Left, [<InlineIfLambda>] right: Started<'U>) =
+                merge (defer (taskAwaiter left)) right
+
+            member inline _.MergeSources([<InlineIfLambda>] left: Started<'T>, [<InlineIfLambda>] right: Started<'U>) =
+                merge left right
+
+            member inline _.MergeSources(left: ValueTask<'T>, right: Task<'U>) =
+                Started(fun () -> struct (AsyncHelpers.Await left, AsyncHelpers.Await right))
+
+            member inline _.MergeSources(left: Task<'T>, right: ValueTask<'U>) =
+                Started(fun () -> struct (AsyncHelpers.Await left, AsyncHelpers.Await right))
+
+            member inline _.MergeSources(left: ValueTask, right: Task<'U>) =
+                Started(fun () -> struct (AsyncHelpers.Await left, AsyncHelpers.Await right))
+
+            member inline _.MergeSources(left: Task<'T>, right: ValueTask) =
+                Started(fun () -> struct (AsyncHelpers.Await left, AsyncHelpers.Await right))
+
+        type TaskSeqBuilder with
+            [<NoDynamicInvocation>]
+            member inline _.Bind(source: Async<'T>, [<InlineIfLambda>] continuation: 'T -> 'U) =
+                let started =
+                    Async.StartImmediateAsTask(source, __runtimeAsyncSequenceCancellationToken ())
+
+                continuation (AsyncHelpers.Await started)
+
+            member inline _.Bind([<InlineIfLambda>] source: Started<'T>, [<InlineIfLambda>] continuation: 'T -> 'U) =
+                continuation (source.Invoke())
+
+            [<NoDynamicInvocation; NoEagerConstraintApplication>]
+            member inline _.Bind
+                (
+                    [<InlineIfLambda>] factory: Threading.CancellationToken -> ^Awaitable,
+                    [<InlineIfLambda>] continuation: 'T -> 'U
+                ) =
+                continuation (await (sequenceAwaiter factory))
+
+            [<NoDynamicInvocation; NoEagerConstraintApplication>]
+            member inline _.MergeSources([<InlineIfLambda>] left: Started<'T>, right: ^Right) =
+                merge left (defer (sequenceAwaiter right))
+
+            [<NoDynamicInvocation; NoEagerConstraintApplication>]
+            member inline _.MergeSources(left: ^Left, [<InlineIfLambda>] right: Started<'U>) =
+                merge (defer (sequenceAwaiter left)) right
+
+            member inline _.MergeSources([<InlineIfLambda>] left: Started<'T>, [<InlineIfLambda>] right: Started<'U>) =
+                merge left right
 
 /// <summary>Runtime-managed builders selected by --features:runtime-async=on in preview language mode.
 /// The builders can also be selected by qualified name.</summary>
