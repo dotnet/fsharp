@@ -15,6 +15,11 @@ module GuardedMatchSemantics =
     let private modes cases =
         [ for case in cases do
               for optimize in [false; true] -> [|box case; box optimize|] ]
+    let private ilSize result = result |> withPeReader (fun pe ->
+        let md = pe.GetMetadataReader()
+        md.MethodDefinitions |> Seq.sumBy (fun h ->
+            let m = md.GetMethodDefinition h
+            if m.RelativeVirtualAddress = 0 then 0 else pe.GetMethodBody(m.RelativeVirtualAddress).GetILContent().Length))
     let private run optimize =
         withOptimization optimize >> withRealInternalSignature true >> compileExeAndRun >> shouldSucceed
     let private decision yes no = $"""
@@ -129,11 +134,7 @@ let run input =
         let result = source |> run optimize
         if kind = "operand" then result |> verifyPEFileWithSystemDlls |> shouldSucceed |> ignore
         if kind = "int" && optimize then
-            let size = result |> withPeReader (fun pe ->
-                let md = pe.GetMetadataReader()
-                md.MethodDefinitions |> Seq.sumBy (fun h ->
-                    let m = md.GetMethodDefinition h
-                    if m.RelativeVirtualAddress = 0 then 0 else pe.GetMethodBody(m.RelativeVirtualAddress).GetILContent().Length))
+            let size = ilSize result
             Assert.True(size < 1500, $"tuple3 IL: {size}")
 
     [<TheoryForNETCOREAPP; MemberData(nameof runtimeCases)>]
@@ -325,6 +326,13 @@ let run (tag, a, b) =
             let points = provider.GetMetadataReader().GetMethodDebugInformation(method.ToDebugInformationHandle()).GetSequencePoints()
             Assert.Contains(points, fun p ->
                 not p.IsHidden && p.StartLine = 10 && p.EndLine = 10 && p.StartColumn = 34 && p.EndColumn = 41))
+
+    [<Theory; InlineData(false); InlineData(true)>]
+    let ``Issue 20632 - single guarded clauses share states`` optimize =
+        let tuple = List.replicate 10 "(1 | 2)" |> String.concat ", "
+        FSharp $"module Test\nlet guard x = x > 0\nlet run t a =\n    match t with\n    | ({tuple}) when guard a -> a"
+        |> asLibrary |> withNoWarn 25 |> withOptimization optimize |> compile |> shouldSucceed
+        |> fun result -> Assert.True(ilSize result < 8000, $"IL: {ilSize result}")
 
     [<Fact>]
     let ``Join flags are not pickled`` () =

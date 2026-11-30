@@ -97,8 +97,9 @@ let CompilePatternForMatch
             mMatch
             warnOnUnused
             env.ePreserveMatchShape
-            // Bindings and explicit constructor bodies are read back by shape after compilation.
-            (List.length clauses > 1
+            // Bindings (unguarded single clauses) and explicit constructor bodies are read back by shape after compilation.
+            ((List.length clauses > 1
+              || clauses |> List.exists (fun (MatchClause(_, guard, _, _)) -> guard.IsSome))
              && env.eCtorInfo |> Option.forall (fun ctorInfo -> ctorInfo.ctorIsImplicit))
             actionOnFailure
             (inputVal, generalizedTypars, inputExprOpt)
