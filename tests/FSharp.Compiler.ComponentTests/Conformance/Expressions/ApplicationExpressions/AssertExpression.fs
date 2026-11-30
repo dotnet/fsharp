@@ -32,6 +32,10 @@ module Test =
         |> compileAndRun
         |> shouldSucceed
     
+    // OverloadResolutionPriorityAttribute is available from .NET 9 onwards.
+    // The Debug.Assert mock below relies on it, so only compile these tests
+    // on frameworks where the attribute exists.
+#if NET9_0_OR_GREATER
     [<Fact>]
     let ``assert (1 = 2)`` () =
         test "assert (1 = 2)"
@@ -39,3 +43,4 @@ module Test =
     [<Fact>]
     let ``assert ("\n" = "\n\n")`` () =
         test "assert (\"\\n\" = \"\\n\\n\")"
+#endif

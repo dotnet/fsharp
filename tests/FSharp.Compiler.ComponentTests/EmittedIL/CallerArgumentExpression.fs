@@ -4,10 +4,11 @@ namespace EmittedIL
 
 open Xunit
 open FSharp.Test.Compiler
+open FSharp.Test
 
 module CallerArgumentExpression =
 
-    [<Fact>]
+    [<FactForNETCOREAPP>]
     let ``CallerArgumentExpression passes the argument text as a string constant`` () =
         FSharp """
 module Sample
@@ -37,7 +38,7 @@ let callCae (c: C) = c.M(1 + 2)
   }
 """ ]
 
-    [<Fact>]
+    [<FactForNETCOREAPP>]
     let ``assert call site passes expression text to Debug.Assert(bool, string)`` () =
         FSharp """
 module Sample
@@ -61,7 +62,7 @@ let checkAssert () = assert (1 = 2)
   }
 """ ]
 
-    [<Fact>]
+    [<FactForNETCOREAPP>]
     let ``Partial application falls back to the default value instead of the argument text`` () =
         FSharp """
 module Sample
