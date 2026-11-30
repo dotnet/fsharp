@@ -38,7 +38,7 @@ let check condition = if not condition then failwith "result"
     let private program prefix yes no suffix = header + prefix + decision yes no + "\n" + suffix
     let private entry checks = "\n[<EntryPoint>]\nlet main _ =\n    " + checks + "\n    0"
     let executableCases =
-        modes ["byref"; "rethrow"; "protected"; "tail"; "task"; "int"; "argument"; "function"; "delegate"; "interface"; "tuple"; "applied"; "operand"
+        modes ["byref"; "rethrow"; "protected"; "tail"; "finally"; "task"; "int"; "argument"; "function"; "delegate"; "interface"; "tuple"; "applied"; "operand"
                "observations"; "total payload"; "partial payload"; "recursive self"; "recursive later"; "incomplete"; "struct this"]
     let tailCases = modes ["int"; "unit"; "non-tail action"; "non-tail match"]
     let sequenceCases = modes ["sequence"; "array"; "list"; "toArray"; "toList"; "yieldFrom"]
@@ -64,6 +64,11 @@ let check condition = if not condition then failwith "result"
                 "let run token x y =\n    let rec loop n result =\n        if n = 0 then result else",
                 "loop (n - 1) 1", "loop (n - 1) -1", "    loop 100000 0",
                 "check (run 1 0 0 = 1 && run 0 -1 0 = -1)"
+            | "finally" ->
+                "#nowarn \"9\"\nopen FSharp.NativeInterop\nlet mutable result = 0\nlet run token x y =\n    try result <- 0\n    finally\n        let helper () =",
+                "(let p = NativePtr.stackalloc<int> 1 in NativePtr.set p 0 1; result <- NativePtr.get p 0)",
+                "result <- -1", "        helper ()",
+                "run 1 0 0\n    check (result = 1)\n    run 0 -1 0\n    check (result = -1)"
             | _ ->
                 "let run token x y = task {\n    do! Task.Yield()\n    return (", "1", "-1", "    ) }",
                 "check ((run 1 0 0).Result = 1 && (run 0 -1 0).Result = -1)"
@@ -146,7 +151,7 @@ type S =
         | S _ -> 40"""
                     + entry """if (S(0, 0, 99).Run true, S(1, 0, 99).Run false, S(0, 0, 99).Run false) <> (10, 30, 20) then failwith "result" """)
                 |> withNoWarn 52
-            | "byref" | "rethrow" | "protected" | "tail" | "task" -> scopeSource kind
+            | "byref" | "rethrow" | "protected" | "tail" | "task" | "finally" -> scopeSource kind
             | _ -> resultSource kind
         let result = source |> run optimize
         if kind = "operand" then result |> verifyPEFileWithSystemDlls |> shouldSucceed |> ignore

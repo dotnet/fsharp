@@ -1875,6 +1875,9 @@ let ExprMayHaveFrameLocalAllocation expr =
                     if found then true else
                     match expr with
                     | Expr.Op (TOp.ILAsm (instrs, _), _, _, _) when List.exists instrIsFrameLocal instrs -> true
+                    // A decision-tree join is code of the enclosing method, not a separate one.
+                    | Expr.Let (TBind (v, SharedMatchFunction (_, joinBody, _), _), body, _, _) when v.IsDecisionTreeJoin ->
+                        recurseF (recurseF false joinBody) body
                     | Expr.Lambda _
                     | Expr.TyLambda _ -> false
                     | Expr.Quote (_, dataCell, _, _, _) ->
