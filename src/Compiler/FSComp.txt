@@ -1800,6 +1800,7 @@ featureTypeArgumentDependencyOrdering,"ordering explicit type arguments by their
 3920,ilRuntimeAsyncStackAllocation,"Stack allocation is not permitted in a runtime async method."
 3921,ilRuntimeAsyncSynchronizedMethod,"A runtime async method cannot use MethodImplOptions.Synchronized."
 3922,ilRuntimeAsyncSequenceNotStaticallyKnown,"The runtime-async sequence recipe could not be statically lowered. Supply a statically known delayed sequence recipe through an inline builder."
+3926,ilRuntimeAsyncByrefTryResult,"The result of a 'try' expression whose handler or 'finally' block suspends cannot be a byref or byref-like type."
 3923,tcMethodRequiresNamedArguments,"The method '%s' requires named arguments. Use named-argument syntax, e.g. 'MethodName(argumentName = value)'."
 3924,chkNativePtrStackallocInHandler,"'NativePtr.stackalloc' cannot be used inside the 'with' handler, filter or 'finally' block of a 'try' expression. The 'localloc' IL instruction this emits is rejected inside an exception-handling region, producing a 'System.InvalidProgramException' when the method is loaded."
 3925,optInlineMemberCannotUseBase,"An inline member cannot use 'base' or protected members unless those uses can be eliminated before the member itself is inlined."

@@ -303,6 +303,27 @@ let run (data: byte[]) (gate: Task<unit>) =
         |> withErrorCode 3919
 
     [<Fact>]
+    let ``Byref-like result of a suspending try finally is rejected once`` () =
+        FSharp """
+module RuntimeAsyncSpanFinally
+open System
+open System.Threading.Tasks
+open System.Runtime.CompilerServices
+open Microsoft.FSharp.Core.CompilerServices
+let values () =
+    StateMachineHelpers.__runtimeAsyncReturn (
+        let s =
+            try ReadOnlySpan<int>([| 10; 20 |])
+            finally AsyncHelpers.Await(Task.Delay 1)
+        s[1])
+"""
+        |> withLangVersionPreview
+        |> withFSharpCoreShippedNet
+        |> compile
+        |> shouldFail
+        |> withSingleDiagnostic (Error 3926, Line 10, Col 13, Line 11, Col 53, "The result of a 'try' expression whose handler or 'finally' block suspends cannot be a byref or byref-like type.")
+
+    [<Fact>]
     let ``Byref-like result of a suspending try finally is rejected in sequences`` () =
         FSharp """
 module RuntimeAsyncSpanFinally
@@ -323,7 +344,7 @@ let values () =
         |> withFSharpCoreShippedNet
         |> compile
         |> shouldFail
-        |> withErrorCode 3919
+        |> withErrorCode 3926
 
     [<InlineData(false)>]
     [<InlineData(true)>]
