@@ -1692,13 +1692,13 @@ and SolveTypeSubsumesType (csenv: ConstraintSolverEnv) ndeep m2 (trace: Optional
         | TType_ucase (uc1, l1), TType_ucase (uc2, l2) when g.unionCaseRefEq uc1 uc2  ->
             SolveTypeEqualsTypeEqns csenv ndeep m2 trace cxsln l1 l2
 
-        // (int|string) :> sty1 if
-        //     int :> sty1 AND
-        //     string :> sty1
         | _, TType_anon_union (_, cases2, _)
             when cases2 |> List.exists (isNullableTy g) ->
             ErrorD (ConstraintSolverError(snd (FSComp.SR.tcNullableNotAllowedInAnonymousUnion()), csenv.m, m2))
 
+        // (int|string) :> sty1 if
+        //     int :> sty1 AND
+        //     string :> sty1
         | _, TType_anon_union (_, cases2, nullness2) ->
             trackErrors {
                 do! cases2 |> IterateD (fun ty2 -> SolveTypeSubsumesType csenv ndeep m2 trace cxsln sty1 ty2)
