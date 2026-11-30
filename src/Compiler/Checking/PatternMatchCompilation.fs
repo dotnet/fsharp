@@ -1972,33 +1972,39 @@ let CompilePattern g denv amap tcVal infoReader mExpr mMatch warnOnUnused preser
 
         // Partial and when clauses cause major code explosion if treated naively
         // Hence treat any pattern matches with any partial clauses clause-by-clause
-        let rec atMostOneProblematicClauseAtATime clauses =
+        let rec groupsWithAtMostOneProblematic groups clauses =
             match List.takeUntil isProblematicClause clauses with
-            | l, ([] | [ _ ] as last) ->
-                compile false false joinPromotion (l @ last)
-            | l, h :: t ->
-                doGroupWithAtMostOneProblematic (l @ [h]) t
+            | l, ([] | [ _ ] as last) -> groups, l @ last
+            | l, h :: t -> groupsWithAtMostOneProblematic ((l @ [h]) :: groups) t
 
-        and doGroupWithAtMostOneProblematic group rest =
-            let decisionTree, targets, joins = atMostOneProblematicClauseAtATime rest
-            let restExpr = mkAndSimplifyMatch DebugPointAtBinding.NoneAtInvisible mExpr mMatch resultTy decisionTree targets
-            let compileGroup restBody =
-                compile false false joinPromotion (group @ [MatchClause(TPat_wild mMatch, None, TTarget([], restBody, None), mMatch)])
+        let groups, lastGroup = groupsWithAtMostOneProblematic [] clausesL
+        // Bound inner groups first: each group's joins may call those of the groups after it.
+        let joins = ResizeArray()
+        let collect (tree, targets, groupJoins) = joins.AddRange groupJoins; tree, targets
 
-            // States shared at this level copy their targets; a join keeps the rest of the match out of those copies.
-            match if joinPromotion.IsDisabled || preserveMatchShape then ValueNone
-                  else tryShareableFreeLocals g amap mExpr true resultTy restExpr with
-            | ValueSome _ ->
-                let unitV, _ = mkCompGenLocal mMatch "unitArg" g.unit_ty
-                unitV.SetIsMatchJoinParameter()
-                let v, e, bind = mkCompGenLocalAndInvisibleBind g "matchJoin" mMatch (mkLambda mMatch unitV (restExpr, resultTy))
-                v.SetIsDecisionTreeJoin()
-                let tree, targets, groupJoins = compileGroup (mkApps g ((e, v.Type), [], [mkUnit g mMatch], mMatch))
-                tree, targets, joins @ bind :: groupJoins
-            | ValueNone ->
-                compileGroup (mkLetsBind mMatch joins restExpr)
+        let tree, targets =
+            (collect (compile false false joinPromotion lastGroup), groups)
+            ||> List.fold (fun (decisionTree, targets) group ->
+                let restExpr = mkAndSimplifyMatch DebugPointAtBinding.NoneAtInvisible mExpr mMatch resultTy decisionTree targets
+                let compileGroup restBody =
+                    compile false false joinPromotion (group @ [MatchClause(TPat_wild mMatch, None, TTarget([], restBody, None), mMatch)])
 
-        atMostOneProblematicClauseAtATime clausesL
+                // States shared at this level copy their targets; a join keeps the rest of the match out of those copies.
+                match if joinPromotion.IsDisabled || preserveMatchShape then ValueNone
+                      else tryShareableFreeLocals g amap mExpr true resultTy restExpr with
+                | ValueSome _ ->
+                    let unitV, _ = mkCompGenLocal mMatch "unitArg" g.unit_ty
+                    unitV.SetIsMatchJoinParameter()
+                    let v, e, bind = mkCompGenLocalAndInvisibleBind g "matchJoin" mMatch (mkLambda mMatch unitV (restExpr, resultTy))
+                    v.SetIsDecisionTreeJoin()
+                    joins.Add bind
+                    collect (compileGroup (mkApps g ((e, v.Type), [], [mkUnit g mMatch], mMatch)))
+                | ValueNone ->
+                    let restBody = mkLetsBind mMatch (List.ofSeq joins) restExpr
+                    joins.Clear()
+                    collect (compileGroup restBody))
+
+        tree, targets, List.ofSeq joins
 
     | _ ->
         let joinPromotion =
