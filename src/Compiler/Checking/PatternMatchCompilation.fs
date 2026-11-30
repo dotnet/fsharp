@@ -1037,7 +1037,7 @@ type private MemoJoin =
 [<NoEquality; NoComparison>]
 type private MemoEntry =
     { mutable Hits: int
-      IsPromotable: Lazy<bool>
+      Parameters: Lazy<Val list voption>
       Join: Lazy<MemoJoin> }
 
 [<RequireQualifiedAccess>]
@@ -1387,13 +1387,14 @@ let private CompilePatternBasic
             match frontierMemo.TryGetValue key with
             | true, state ->
                 state.Hits <- state.Hits + 1
-                if state.Hits > joinPromotionThreshold && state.IsPromotable.Value then
+                match if state.Hits > joinPromotionThreshold then state.Parameters.Value else ValueNone with
+                | ValueSome parameters ->
                     let target =
                         match state.Join.Value with
                         | MemoJoin.Target target -> target
-                        | MemoJoin.Thunk(e, ty) -> addJoinTarget (e, ty) capturedVals
-                    TDSuccess(capturedVals |> List.map (exprForVal mMatch), target)
-                else
+                        | MemoJoin.Thunk(e, ty) -> addJoinTarget (e, ty) parameters
+                    TDSuccess(parameters |> List.map (exprForVal mMatch), target)
+                | ValueNone ->
                     InvestigateFrontiers refuted frontiers
             | _ ->
                 let subtree = InvestigateFrontiers refuted frontiers
@@ -1407,12 +1408,17 @@ let private CompilePatternBasic
                     not warnOnIncomplete
                     || incompleteTarget
                        |> Option.forall (fun target -> not (List.contains target subtreeTargets.Value))
-                let isPromotable =
+                // Frontiers shadowed by an earlier clause can capture locals that the join body never reads.
+                let parameters =
                     lazy
-                    (match subtree with TDSuccess _ -> false | TDSwitch _ | TDBind _ -> true)
-                    && keepsWarnings ()
-                    && (tryShareableFreeLocals (not preserveMatchShape) resultTy joinBody.Value).IsSome
-                    && (preserveMatchShape || usedActions.Value |> List.forall (fun i -> let struct (isSafe, _) = sharedActions[i] in isSafe.Value))
+                    let free =
+                        match subtree with
+                        | TDSwitch _ | TDBind _ when keepsWarnings () -> tryShareableFreeLocals (not preserveMatchShape) resultTy joinBody.Value
+                        | _ -> ValueNone
+                    match free with
+                    | ValueSome free when preserveMatchShape || usedActions.Value |> List.forall (fun i -> let struct (isSafe, _) = sharedActions[i] in isSafe.Value) ->
+                        ValueSome(capturedVals |> List.filter free.Contains)
+                    | _ -> ValueNone
                 let join =
                     lazy
                     let body =
@@ -1420,10 +1426,11 @@ let private CompilePatternBasic
                         else
                             for i in usedActions.Value do let struct (_, share) = sharedActions[i] in share.Force()
                             makeJoinBody()
-                    let fn = bindSharedFunction (not preserveMatchShape) mMatch capturedVals (body, resultTy)
+                    let parameters = parameters.Value.Value
+                    let fn = bindSharedFunction (not preserveMatchShape) mMatch parameters (body, resultTy)
                     if preserveMatchShape then MemoJoin.Thunk fn
-                    else MemoJoin.Target(addJoinTarget fn capturedVals)
-                frontierMemo[key] <- { Hits = 1; IsPromotable = isPromotable; Join = join }
+                    else MemoJoin.Target(addJoinTarget fn parameters)
+                frontierMemo[key] <- { Hits = 1; Parameters = parameters; Join = join }
                 subtree
 
     /// Select the set of discriminators which we can handle in one test, or as a series of iterated tests,

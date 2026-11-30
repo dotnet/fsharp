@@ -38,7 +38,7 @@ let check condition = if not condition then failwith "result"
     let private entry checks = "\n[<EntryPoint>]\nlet main _ =\n    " + checks + "\n    0"
     let executableCases =
         modes ["byref"; "rethrow"; "protected"; "tail"; "task"; "int"; "argument"; "function"; "delegate"; "interface"; "tuple"; "applied"; "operand"
-               "observations"; "total payload"; "partial payload"; "recursive self"; "recursive later"; "incomplete"]
+               "observations"; "total payload"; "partial payload"; "recursive self"; "recursive later"; "incomplete"; "struct this"]
     let tailCases = modes ["int"; "unit"; "non-tail action"; "non-tail match"]
     let sequenceCases = modes ["sequence"; "array"; "list"; "toArray"; "toList"; "yieldFrom"]
     let runtimeCases = modes ["body"; "await"; "callback"; "sequence"]
@@ -129,6 +129,22 @@ let run input =
     try run (None, 2) |> ignore; failwith "missing match failure"
     with :? MatchFailureException -> ()""")
                 |> withNoWarn 25
+            | "struct this" ->
+                FSharp ("""module Test
+let fail () = false
+[<Struct>]
+type S =
+    | S of tag: int * a: int * b: int
+    member s.Run flag =
+        match s with
+        | S(0, 0, _) when fail () -> 1
+        | S(0, 1, _) when fail () -> 2
+        | S(0, _, _) when flag -> 10
+        | S(0, _, _) -> 20
+        | S(_, _, 99) -> 30
+        | S _ -> 40"""
+                    + entry """if (S(0, 0, 99).Run true, S(1, 0, 99).Run false, S(0, 0, 99).Run false) <> (10, 30, 20) then failwith "result" """)
+                |> withNoWarn 52
             | "byref" | "rethrow" | "protected" | "tail" | "task" -> scopeSource kind
             | _ -> resultSource kind
         let result = source |> run optimize
