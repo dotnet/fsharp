@@ -781,7 +781,7 @@ module Task =
                 try
                     return! task
                 with
-                | :? System.OperationCanceledException as e -> return! raise e
+                | :? System.OperationCanceledException as e -> return! reraise ()
                 | e -> return handler e
             }
 
@@ -948,7 +948,7 @@ module ValueTask =
                     try
                         return! task
                     with
-                    | :? System.OperationCanceledException as e -> return! raise e
+                    | :? System.OperationCanceledException as e -> return! reraise ()
                     | e -> return handler e
                 }
 
