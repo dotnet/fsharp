@@ -96,8 +96,9 @@ let CompilePatternForMatch
             mExpr
             mMatch
             warnOnUnused
-            // Sequence results are lowered to state machines by their shape.
+            // Sequence results are lowered to state machines by their shape. An unsolved result may become one.
             (env.ePreserveMatchShape
+             || isTyparTy g resultTy
              || (match tryTcrefOfAppTy g resultTy with
                  | ValueSome tcref -> tyconRefEq g tcref g.tcref_System_Collections_Generic_IEnumerable
                  | ValueNone -> false))

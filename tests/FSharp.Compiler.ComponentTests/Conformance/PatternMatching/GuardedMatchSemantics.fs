@@ -259,27 +259,30 @@ let s input =
     check (System.GC.GetAllocatedBytesForCurrentThread() - before < 1_000_000L)""")
         |> run true |> ignore
 
-    [<TheoryForNETCOREAPP; InlineData("direct"); InlineData("delay"); InlineData("builder")>]
+    [<TheoryForNETCOREAPP; InlineData("direct"); InlineData("delay"); InlineData("builder"); InlineData("unsolved")>]
     let ``Issue 20632 - runtime async sequence recipes lower shared states`` form =
         let opening, empty, one, closing =
             match form with
             | "delay" -> "Seq.delay (fun () ->", "Seq.empty", "Seq.singleton", ")"
             | "builder" -> "recipe {", "()", "yield", "}"
+            | "unsolved" -> "", "one 0", "one", ""
             | _ -> "", "Seq.empty", "Seq.singleton", ""
+        let head, tail = if form = "unsolved" then "(fun one ->\n        ", "\n        |> start) Seq.singleton" else "__runtimeAsyncSequence ", ""
         FSharp $"""module Test
 open Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers
 type Recipe() =
     member inline _.Yield(v: 'T) : seq<'T> = Seq.singleton v
     member inline _.Zero() : seq<'T> = Seq.empty
 let recipe = Recipe()
+let inline start ([<InlineIfLambda>] recipe) = __runtimeAsyncSequence recipe
 let s (input: int * int * int) (p: bool) =
-    __runtimeAsyncSequence (fun () ->
+    {head}(fun () ->
         {opening}
             match input with
             | 0, _, 1 -> {empty}
             | (0 | 1), e, f when p -> {one} (e + f)
             | _, e, f -> {one} (e - f)
-        {closing})"""
+        {closing}){tail}"""
         |> asLibrary |> withLangVersionPreview |> withFSharpCoreShippedNet |> compile |> shouldSucceed |> ignore
 
     [<TheoryForNETCOREAPP; InlineData(false); InlineData(true)>]
