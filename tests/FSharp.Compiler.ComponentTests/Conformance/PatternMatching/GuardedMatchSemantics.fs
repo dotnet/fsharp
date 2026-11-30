@@ -32,7 +32,7 @@ let check condition = if not condition then failwith "result"
     let private program prefix yes no suffix = header + prefix + decision yes no + "\n" + suffix
     let private entry checks = "\n[<EntryPoint>]\nlet main _ =\n    " + checks + "\n    0"
     let executableCases =
-        modes ["byref"; "rethrow"; "protected"; "tail"; "task"; "int"; "argument"; "function"; "delegate"; "interface"; "tuple"; "applied"
+        modes ["byref"; "rethrow"; "protected"; "tail"; "task"; "int"; "argument"; "function"; "delegate"; "interface"; "tuple"; "applied"; "operand"
                "observations"; "total payload"; "partial payload"; "recursive self"; "recursive later"; "incomplete"]
     let tailCases = modes ["int"; "unit"; "non-tail action"; "non-tail match"]
     let sequenceCases = modes ["sequence"; "array"; "list"; "toArray"; "toList"; "yieldFrom"]
@@ -85,7 +85,7 @@ let check condition = if not condition then failwith "result"
             | "interface" -> "type I = abstract Value: int\n", "{ new I with member _.Value = calls }",
                              "{ new I with member _.Value = -1 }", "", "result.Value", "if accepted then 1 else -1"
             | "tuple" -> "", "(calls, true)", "(-1, false)", "", "result", "if accepted then (1, true) else (-1, false)"
-            | _ -> "", "calls", "-1", (if kind = "argument" then "id " else ""), "result", "if accepted then 1 else -1"
+            | _ -> "", "calls", "-1", (if kind = "argument" then "id " elif kind = "operand" then "token * 0 + " else ""), "result", "if accepted then 1 else -1"
         let locals = if kind = "function" then "    let mutable acc = 0\n" else ""
         let apply = if kind = "delegate" then ".Invoke()" elif kind = "applied" then " 42" else ""
         let checks = $"""for token in [0; 1; 2] do
@@ -127,6 +127,7 @@ let run input =
             | "byref" | "rethrow" | "protected" | "tail" | "task" -> scopeSource kind
             | _ -> resultSource kind
         let result = source |> run optimize
+        if kind = "operand" then result |> verifyPEFileWithSystemDlls |> shouldSucceed |> ignore
         if kind = "int" && optimize then
             let size = result |> withPeReader (fun pe ->
                 let md = pe.GetMetadataReader()
@@ -210,9 +211,15 @@ let s input =
             + entry "if a + b <> 25 || C(1).R <> 25 then failwith \"result\"")
         |> withLangVersionPreview |> withFSharpCoreShippedNet |> withNoWarn 25 |> run optimize |> ignore
 
-    [<TheoryForNETCOREAPP; InlineData("after"); InlineData("other")>]
+    [<TheoryForNETCOREAPP; InlineData("after"); InlineData("other"); InlineData("lambda")>]
     let ``Issue 20632 - runtime async flow sees suspensions in joins`` spanUse =
-        let firstArm, result = if spanUse = "other" then "span[0]", "n" else "1", "n + span[0]"
+        let await = "System.Runtime.CompilerServices.AsyncHelpers.Await ready"
+        let firstArm, awaitArm, lastArm, result =
+            match spanUse with
+            | "other" -> "span[0]", await, "3", "n"
+            | "lambda" -> "fun () -> Task.FromResult 1", $"fun () -> __runtimeAsyncReturn ({await})",
+                          "fun () -> Task.FromResult 3", "span[0] + (if isNull (box n) then 0 else 1)"
+            | _ -> "1", await, "3", "n + span[0]"
         FSharp $"""module Test
 open System
 open System.Threading.Tasks
@@ -223,11 +230,11 @@ let f tag p q (ready: Task<int>) =
         let n =
             match tag with
             | 0 when p -> {firstArm}
-            | _ when q -> System.Runtime.CompilerServices.AsyncHelpers.Await ready
-            | _ -> 3
+            | _ when q -> {awaitArm}
+            | _ -> {lastArm}
         yield {result} }})"""
         |> asLibrary |> withLangVersionPreview |> withFSharpCoreShippedNet |> compile
-        |> fun result -> if spanUse = "other" then shouldSucceed result |> ignore else result |> shouldFail |> withErrorCode 3919 |> ignore
+        |> fun result -> if spanUse = "after" then result |> shouldFail |> withErrorCode 3919 |> ignore else shouldSucceed result |> ignore
 
     [<Fact>]
     let ``Issue 20632 - preserved matches keep their shape`` () =

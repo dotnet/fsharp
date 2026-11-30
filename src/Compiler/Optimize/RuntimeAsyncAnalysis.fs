@@ -275,7 +275,7 @@ let private TryGetRuntimeAsyncNonPreservableAlias (g: TcGlobals) expr =
 
 let private analyzeRuntimeAsyncExpr (g: TcGlobals) expr =
     let cache = Dictionary<Expr, RuntimeAsyncFlowSummary>(HashIdentity.Reference)
-    let joinBodies = Dictionary<Val, Expr>(HashIdentity.Reference)
+    let joinBodies = Dictionary<Val, Val list * Expr>(HashIdentity.Reference)
     let stackGuard = StackGuard("AnalyzeRuntimeAsyncFlow")
 
     let rec analyzeExpr expr =
@@ -306,8 +306,9 @@ let private analyzeRuntimeAsyncExpr (g: TcGlobals) expr =
 
         | Expr.Let(TBind(v, rhs, _), body, _, _) ->
             if v.IsDecisionTreeJoin then
-                let _, _, joinBody, _ = stripTopLambda (rhs, v.Type)
-                joinBodies[v] <- joinBody
+                match rhs with
+                | SharedMatchFunction(args, joinBody, _) -> joinBodies[v] <- (args, joinBody)
+                | _ -> error (InternalError("malformed decision-tree join", rhs.Range))
 
             let rhsSummary = analyzeExpr rhs
             let bodySummary = removeRuntimeAsyncBoundVals [ v ] (analyzeExpr body)
@@ -440,7 +441,8 @@ let private analyzeRuntimeAsyncExpr (g: TcGlobals) expr =
             // A decision-tree join runs its body in place of the call.
             match stripExpr funcExpr with
             | Expr.Val(vref, _, _) when vref.IsLocalRef && joinBodies.ContainsKey vref.Deref ->
-                sequenceRuntimeAsyncFlowSummaries argsSummary (analyzeExpr joinBodies[vref.Deref])
+                let args, joinBody = joinBodies[vref.Deref]
+                sequenceRuntimeAsyncFlowSummaries argsSummary (removeRuntimeAsyncBoundVals args (analyzeExpr joinBody))
             | _ -> argsSummary
 
         | Expr.Obj(_, _, _, ctorCall, _, _, _) -> analyzeExpr ctorCall
