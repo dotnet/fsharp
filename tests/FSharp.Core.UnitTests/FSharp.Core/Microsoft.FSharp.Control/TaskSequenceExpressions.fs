@@ -107,7 +107,16 @@ let private testCancellation () =
                 let! token = Async.CancellationToken
                 let! taskToken = fun (token: CancellationToken) -> Task.FromResult token
                 let! valueTaskToken = fun (token: CancellationToken) -> ValueTask<CancellationToken> token
-                yield token = cts.Token && taskToken = cts.Token && valueTaskToken = cts.Token
+
+                let! leftToken = fun token -> Task.FromResult token
+                and! rightToken = fun (token: CancellationToken) -> Task.FromResult token
+                let tokens: CancellationToken * CancellationToken = leftToken, rightToken
+
+                yield
+                    token = cts.Token
+                    && taskToken = cts.Token
+                    && valueTaskToken = cts.Token
+                    && tokens = (cts.Token, cts.Token)
                 do! Async.Sleep 10_000
                 resumed <- true
                 yield false
@@ -123,10 +132,16 @@ let private testCancellation () =
 
         use innerSource = new CancellationTokenSource()
 
+        let makeInner getToken =
+            asyncSeq2 {
+                let! token = fun (ct: CancellationToken) -> getToken ct
+                yield token
+            }
+
         let outer =
             asyncSeq2 {
-                let inner = asyncSeq2 { let! token = fun (token: CancellationToken) -> Task.FromResult token in yield token }
-                let iterator = inner.GetAsyncEnumerator(innerSource.Token)
+                let inner = makeInner Task.FromResult
+                use iterator = inner.GetAsyncEnumerator(innerSource.Token)
                 let! _ = iterator.MoveNextAsync()
                 yield iterator.Current = innerSource.Token
             }
@@ -185,6 +200,26 @@ let private testMergedAwaitables () =
 
         let! values = collect source
         assertEqual "merged awaitables" [| 6 |] values
+
+        let mixed y =
+            asyncSeq2 {
+                let! a = ValueTask<int>(1)
+                and! b = y
+                yield a + b
+            }
+
+        let three x y z =
+            asyncSeq2 {
+                let! a = x
+                and! b = y
+                and! c = z
+                yield a + b + c
+            }
+
+        let! mixedValues = collect (mixed (Task.FromResult 2))
+        let! threeValues = collect (three (Task.FromResult 1) (Task.FromResult 2) (Task.FromResult 3))
+        assertEqual "and! infers a Task beside ValueTask" [| 3 |] mixedValues
+        assertEqual "and! infers all three Task operands" [| 6 |] threeValues
     }
 
 let private testTryWith () =

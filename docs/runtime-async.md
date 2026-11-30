@@ -360,7 +360,7 @@ type RuntimeTaskBuilder() =
         continuation (AsyncHelpers.Await task)
 ```
 
-FSharp.Core provides runtime-managed `task`, `backgroundTask` and `taskSeq` builders in `Microsoft.FSharp.Control.RuntimeAsync.TaskExpressions`. With `--langversion:preview --features:runtime-async=on` they replace the classic builders by name; a later `open FSharp.Control` brings the classic builders back in that file. They require a .NET 11 or later runtime; targeting .NET 10 compiles but does not load. Quotations of the runtime `task` cannot be evaluated. The [component tests](../tests/FSharp.Compiler.ComponentTests/Language/RuntimeAsync/README.md) contain a separate `async2` sample for cold, cancellable computations.
+FSharp.Core provides runtime-managed `task`, `backgroundTask` and `taskSeq` builders in `Microsoft.FSharp.Control.RuntimeAsync.TaskExpressions`. With `--langversion:preview --features:runtime-async=on` they replace the classic builders by name; a later `open FSharp.Control` brings the classic builders back in that file. They require a .NET 11 or later runtime; targeting .NET 10 compiles but does not load. Quotations of the runtime `task` cannot be evaluated. Unlike the classic builders, `let!` also accepts a `unit -> 'T` lambda and runs it immediately. The [component tests](../tests/FSharp.Compiler.ComponentTests/Language/RuntimeAsync/README.md) contain a separate `async2` sample for cold, cancellable computations.
 
 ### Unsupported positions for inline runtime-async code
 

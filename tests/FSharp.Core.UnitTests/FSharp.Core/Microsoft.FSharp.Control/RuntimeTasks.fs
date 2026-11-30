@@ -1684,6 +1684,41 @@ let testInferenceMatchesClassic () =
     require (resultOf (inferBind (Task.FromResult 1)) = 1) "let! infers Task"
     require (resultOf (inferReturnFrom (Task.FromResult 2)) = 2) "return! infers Task"
     require (resultOf (inferMerge (Task.FromResult 3) (Task.FromResult 4)) = (3, 4)) "and! infers Task"
+
+    let withValueTask x =
+        runtimeTask {
+            let! a = x
+            and! b = ValueTask<int>(1)
+            return a + b
+        }
+
+    let withUnitTask x =
+        runtimeTask {
+            let! () = Task.CompletedTask
+            and! a = x
+            return a
+        }
+
+    let withYield x =
+        runtimeTask {
+            let! a = x
+            and! () = Task.Yield()
+            return a
+        }
+
+    let three x y z =
+        runtimeTask {
+            let! a = x
+            and! b = y
+            and! c = z
+            return a + b + c
+        }
+
+    let one = Task.FromResult 1
+    require (resultOf (withValueTask one) = 2) "and! infers Task beside ValueTask"
+    require (resultOf (withUnitTask one) = 1) "and! infers Task after non-generic Task"
+    require (resultOf (withYield one) = 1) "and! infers Task beside Task.Yield"
+    require (resultOf (three one one one) = 3) "and! infers all three Task operands"
     resultOf (inferFor [ 5 ])
 
     let sum =
