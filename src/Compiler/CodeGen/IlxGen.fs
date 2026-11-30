@@ -8409,8 +8409,9 @@ and GenDecisionTreeJoin cenv cgbuf eenv (bind: Binding, body, m) sequel contf =
     // The join follows the body: branches to it with a non-empty stack must go forward (ECMA-335 III.1.7.5).
     GenLinearExpr cenv cgbuf bodyEnv body branchSequel true (fun Fake ->
         CG.SetMarkToHere cgbuf entry
-        CG.SetMarkToHere cgbuf startMark
         CG.SetStack cgbuf stackBefore
+        CG.EmitDebugPoint cgbuf m
+        CG.SetMarkToHere cgbuf startMark
         GenExpr cenv cgbuf eenv joinBody branchSequel
         CG.SetMarkToHere cgbuf endMark
         CG.SetMarkToHere cgbuf afterJoin

@@ -347,6 +347,26 @@ let run (tag, a, b) =
         |> run true |> ignore
 
     [<Theory; InlineData(false); InlineData(true)>]
+    let ``Issue 20632 - joins report the match line`` optimize =
+        FSharp ("""module Test
+let (|Boom|) (x: int) = if x = 999 then failwith "boom" else x
+let guard (x: int) = x >= 0
+let run token a b c =
+    match token, a, b, c with
+    | 0, 0, _, _ when guard c -> 1
+    | 0, 1, _, _ when guard c -> 2
+    | 0, _, 0, _ when guard c -> 3
+    | 0, _, 1, _ when guard c -> 4
+    | 1, 0, _, _ when guard c -> 5
+    | 1, 1, _, _ when guard c -> 6
+    | _, _, _, Boom 2 -> 7
+    | _ -> 8"""
+            + entry """try run 99 0 0 999 |> ignore with e ->
+        if not (e.StackTrace.Split '\n' |> Array.exists (fun l -> l.Contains "Test.run" && l.TrimEnd().EndsWith ":line 5")) then
+            failwith e.StackTrace""")
+        |> withEmbeddedPdb |> run optimize |> ignore
+
+    [<Theory; InlineData(false); InlineData(true)>]
     let ``Issue 20632 - guards retain caller sequence points`` optimize =
         FSharp (program "let run token x y =" "1" "-1" "")
         |> asLibrary |> withOptimization optimize |> withEmbeddedPdb |> compile |> shouldSucceed
