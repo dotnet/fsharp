@@ -78,6 +78,8 @@ let CompilePatternForMatch
     mExpr
     mMatch
     warnOnUnused
+    // Linearized bindings are read back by shape after compilation.
+    promoteJoins
     actionOnFailure
     (inputVal, generalizedTypars, inputExprOpt)
     clauses
@@ -102,9 +104,8 @@ let CompilePatternForMatch
              || (match tryTcrefOfAppTy g resultTy with
                  | ValueSome tcref -> tyconRefEq g tcref g.tcref_System_Collections_Generic_IEnumerable
                  | ValueNone -> false))
-            // Bindings (unguarded single clauses) and explicit constructor bodies are read back by shape after compilation.
-            ((List.length clauses > 1
-              || clauses |> List.exists (fun (MatchClause(_, guard, _, _)) -> guard.IsSome))
+            // Explicit constructor bodies are read back by shape after compilation.
+            (promoteJoins
              && env.eCtorInfo |> Option.forall (fun ctorInfo -> ctorInfo.ctorIsImplicit))
             actionOnFailure
             (inputVal, generalizedTypars, inputExprOpt)
@@ -130,6 +131,7 @@ let CompilePatternForMatchClauses (cenv: TcFileState) env mExpr mMatch warnOnUnu
                 mExpr
                 mMatch
                 warnOnUnused
+                true
                 actionOnFailure
                 (asVal, generalizedTypars, None)
                 [ MatchClause(pat1, None, TTarget(vs2, targetExpr, None), m2) ]
@@ -147,6 +149,7 @@ let CompilePatternForMatchClauses (cenv: TcFileState) env mExpr mMatch warnOnUnu
                 mExpr
                 mMatch
                 warnOnUnused
+                true
                 actionOnFailure
                 (matchValueTmp, [], inputExprOpt)
                 tclauses

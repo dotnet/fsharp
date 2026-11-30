@@ -8637,7 +8637,7 @@ and TcForEachExpr cenv overallTy env tpenv (seqExprOnly, isFromSource, synPat, s
 
         let compileMatch () =
             CompilePatternForMatch
-                cenv env synEnumExpr.Range pat.Range false IgnoreWithWarning (elemVar, [], None)
+                cenv env synEnumExpr.Range pat.Range false true IgnoreWithWarning (elemVar, [], None)
                 [MatchClause(pat, None, TTarget(valsDefinedByMatching, bodyExpr, None), mIn)]
                 enumElemTy
                 overallTy.Commit
@@ -12340,7 +12340,7 @@ and TcLetBinding (cenv: cenv) isUse env containerInfo declKind tpenv (synBinds, 
         let mkPatBind (bodyExpr, bodyExprTy) =
             let valsDefinedByMatching = ListSet.remove valEq patternInputTmp allValsDefinedByPattern
             let clauses = [MatchClause(checkedPat2, None, TTarget(valsDefinedByMatching, bodyExpr, None), m)]
-            let matchExpr = CompilePatternForMatch cenv env m m true ThrowIncompleteMatchException (patternInputTmp, generalizedTypars, Some rhsExpr) clauses tauTy bodyExprTy
+            let matchExpr = CompilePatternForMatch cenv env m m true (not declKind.IsConvertToLinearBindings) ThrowIncompleteMatchException (patternInputTmp, generalizedTypars, Some rhsExpr) clauses tauTy bodyExprTy
 
             let matchExpr =
                 if declKind.IsConvertToLinearBindings then

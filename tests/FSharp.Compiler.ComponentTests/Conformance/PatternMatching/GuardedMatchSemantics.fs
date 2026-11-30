@@ -467,12 +467,13 @@ let run token a b c =
         |> asLibrary |> withOptimization optimize |> withEmbeddedPdb |> sequencePoints "run"
         |> fun points -> Assert.Equal(1, points |> List.filter (fun p -> p.StartLine = 3) |> List.length)
 
-    [<Theory; InlineData(false); InlineData(true)>]
-    let ``Issue 20632 - single guarded clauses share states`` optimize =
+    [<Theory; InlineData(false, false); InlineData(true, false); InlineData(false, true); InlineData(true, true)>]
+    let ``Issue 20632 - single clauses share states`` optimize partial =
         let tuple = List.replicate 10 "(1 | 2)" |> String.concat ", "
-        FSharp $"module Test\nlet guard x = x > 0\nlet run t a =\n    match t with\n    | ({tuple}) when guard a -> a"
+        let clause = if partial then $"({tuple}, P b, P c) -> a + b + c" else $"({tuple}) when guard a -> a"
+        FSharp $"module Test\nlet guard x = x > 0\nlet (|P|_|) x = if x >= 0 then Some x else None\nlet run t a =\n    match t with\n    | {clause}"
         |> asLibrary |> withNoWarn 25 |> withOptimization optimize |> compile |> shouldSucceed
-        |> fun result -> Assert.True(ilSize result < 8000, $"IL: {ilSize result}")
+        |> fun result -> Assert.True(ilSize result < (if partial then 14000 else 8000), $"IL: {ilSize result}")
 
     [<Fact>]
     let ``Issue 20632 - shared targets report unused values once`` () =
