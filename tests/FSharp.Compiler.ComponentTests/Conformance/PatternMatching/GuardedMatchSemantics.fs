@@ -442,19 +442,27 @@ let run token a b c =
             failwith e.StackTrace""")
         |> withEmbeddedPdb |> run optimize |> ignore
 
-    [<Theory; InlineData(false); InlineData(true)>]
-    let ``Issue 20632 - guards retain caller sequence points`` optimize =
-        FSharp (program "let run token x y =" "1" "-1" "")
-        |> asLibrary |> withOptimization optimize |> withEmbeddedPdb |> compile |> shouldSucceed
-        |> withPeReader (fun pe ->
+    let private sequencePoints name result =
+        result |> compile |> shouldSucceed |> withPeReader (fun pe ->
             let entry = pe.ReadDebugDirectory() |> Seq.find (fun e ->
                 e.Type = System.Reflection.PortableExecutable.DebugDirectoryEntryType.EmbeddedPortablePdb)
             use provider = pe.ReadEmbeddedPortablePdbDebugDirectoryData entry
             let md = pe.GetMetadataReader()
-            let method = md.MethodDefinitions |> Seq.find (fun h -> md.GetString(md.GetMethodDefinition(h).Name) = "run")
-            let points = provider.GetMetadataReader().GetMethodDebugInformation(method.ToDebugInformationHandle()).GetSequencePoints()
-            Assert.Contains(points, fun p ->
-                not p.IsHidden && p.StartLine = 10 && p.EndLine = 10 && p.StartColumn = 34 && p.EndColumn = 41))
+            let method = md.MethodDefinitions |> Seq.find (fun h -> md.GetString(md.GetMethodDefinition(h).Name) = name)
+            provider.GetMetadataReader().GetMethodDebugInformation(method.ToDebugInformationHandle()).GetSequencePoints()
+            |> Seq.filter (fun p -> not p.IsHidden) |> List.ofSeq)
+
+    [<Theory; InlineData(false); InlineData(true)>]
+    let ``Issue 20632 - guards retain caller sequence points`` optimize =
+        FSharp (program "let run token x y =" "1" "-1" "")
+        |> asLibrary |> withOptimization optimize |> withEmbeddedPdb |> sequencePoints "run"
+        |> fun points -> Assert.Contains(points, fun p -> p.StartLine = 10 && p.EndLine = 10 && p.StartColumn = 34 && p.EndColumn = 41)
+
+    [<Theory; InlineData(false); InlineData(true)>]
+    let ``Issue 20632 - shared arms keep one match line stop`` optimize =
+        FSharp "module Test\nlet run p x =\n    match x with\n    | (1 | 2) when p -> 10\n    | _ -> 20"
+        |> asLibrary |> withOptimization optimize |> withEmbeddedPdb |> sequencePoints "run"
+        |> fun points -> Assert.Equal(1, points |> List.filter (fun p -> p.StartLine = 3) |> List.length)
 
     [<Theory; InlineData(false); InlineData(true)>]
     let ``Issue 20632 - single guarded clauses share states`` optimize =

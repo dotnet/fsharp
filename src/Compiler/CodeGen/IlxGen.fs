@@ -8417,7 +8417,12 @@ and GenDecisionTreeJoin cenv cgbuf eenv (bind: Binding, body, m) sequel contf =
     GenLinearExpr cenv cgbuf bodyEnv body branchSequel true (fun Fake ->
         CG.SetMarkToHere cgbuf entry
         CG.SetStack cgbuf stackBefore
-        CG.EmitDebugPoint cgbuf m
+
+        // Shared tests report the match line; shared arms mark their own lines, as targets do.
+        match joinBody with
+        | Expr.Match _ when isNil stackBefore -> CG.EmitDebugPoint cgbuf m
+        | _ -> cgbuf.EmitStartOfHiddenCode()
+
         CG.SetMarkToHere cgbuf startMark
         GenExpr cenv cgbuf eenv joinBody branchSequel
         CG.SetMarkToHere cgbuf endMark
