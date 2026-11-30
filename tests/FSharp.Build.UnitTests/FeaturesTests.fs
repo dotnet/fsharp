@@ -40,12 +40,13 @@ do ()
     write "shared/Shared.csproj" """<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><ProjectReference Include="../Provider.fsproj" /></ItemGroup></Project>"""
     write "shared/Probe.cs" "namespace Shared; public static class Probe { public static int Value => Providers.Modern.selected; }"
     write "app/Program.fs" "module Program\n[<EntryPoint>]\nlet main _ = printf \"%d\" (selected + tag + Shared.Probe.Value); 0"
-    write "Directory.Build.targets" """<Project><PropertyGroup Condition="'$(MSBuildProjectName)' == 'Consumer'"><Features>inherited=one;runtime-async=$(Mode)</Features></PropertyGroup></Project>"""
+    write "Directory.Build.targets" """<Project><PropertyGroup Condition="'$(MSBuildProjectName)' == 'Consumer'"><Features>inherited=one;runtime-async=$(Mode)</Features></PropertyGroup>
+<Target Name="Late" BeforeTargets="BeforeCompile" Condition="'$(Late)' == 'on'"><PropertyGroup><Features>runtime-async=on</Features></PropertyGroup></Target></Project>"""
     write "app/Consumer.fsproj" """<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
   <ItemGroup><ProjectReference Include="../Provider.fsproj" /><ProjectReference Include="../shared/Shared.csproj" /><Compile Include="Program.fs" /></ItemGroup>
 </Project>"""
-    for flags, expected in [ "-p:Mode=on", "14"; "-p:Mode=ON", "13"; "-p:Features=runtime-async=on", "4" ] do
+    for flags, expected in [ "-p:Mode=on", "14"; "-p:Mode=ON", "13"; "-p:Mode=ON -p:OtherFlags=--features:runtime-async=on", "14"; "-p:Mode=ON -p:Late=on", "4"; "-p:Features=runtime-async=on", "4" ] do
         let exitCode, stdout, stderr =
             Commands.executeProcess initialConfig.DotNetExe $"run --project app/Consumer.fsproj -v:q --disable-build-servers {flags}" directory
         Assert.True((exitCode = 0), stdout + stderr)

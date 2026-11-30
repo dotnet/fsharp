@@ -220,8 +220,19 @@ this file.
 
     <ItemGroup>
         <DocFileItem Include="$(DocumentationFile)" Condition="'$(DocumentationFile)'!=''"/>
-        <CoreCompileCache Include="$(Features)" />
     </ItemGroup>
+
+    <Target Name="_FSharpCompileOptionsCache" BeforeTargets="_GenerateCompileDependencyCache">
+        <ItemGroup>
+            <_FSharpCompileOption Include="$([MSBuild]::Escape('Features=$(Features)'));$([MSBuild]::Escape('OtherFlags=$(OtherFlags)'))" />
+        </ItemGroup>
+        <Hash ItemsToHash="@(_FSharpCompileOption)" IgnoreCase="false">
+            <Output TaskParameter="HashResult" PropertyName="_FSharpCompileOptionsHash" />
+        </Hash>
+        <ItemGroup>
+            <CoreCompileCache Include="$(_FSharpCompileOptionsHash)" />
+        </ItemGroup>
+    </Target>
 
     <ItemGroup Condition="'$(_DebugSymbolsProduced)' == 'true' and '$(PdbFile)' != ''">
         <_DebugSymbolsIntermediatePathTemporary Include="$(PdbFile)"/>
@@ -438,10 +449,6 @@ this file.
     </Target>
 
     <Import Project="$(MSBuildBinPath)\Microsoft.Common.targets" />
-
-    <PropertyGroup>
-        <CoreCompileCacheIgnoreCase Condition="'$(Features)' != ''">false</CoreCompileCacheIgnoreCase>
-    </PropertyGroup>
 
     <!--
             ============================================================
