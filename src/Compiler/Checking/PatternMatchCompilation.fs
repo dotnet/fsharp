@@ -1193,6 +1193,7 @@ let private CompilePatternBasic
     let isThunkableTy ty = not (isByrefLikeTy g mExpr ty) && not (isByrefTy g ty)
 
     let joinBindings = ResizeArray<Binding>()
+    let guardBindings = ResizeArray<Binding>()
     let memo =
         if joinPromotion.IsDisabled then ValueNone
         else ValueSome(struct (Dictionary<MemoKey, MemoEntry>(), Dictionary<obj, int>(HashIdentity.Reference)))
@@ -1232,7 +1233,7 @@ let private CompilePatternBasic
         let name = if preserveMatchShape then "joinThunk" elif isLocal then "matchJoin" else "guardJoin"
         let v, e, bind = mkCompGenLocalAndInvisibleBind g name m lambda
         if isLocal then v.SetIsDecisionTreeJoin()
-        joinBindings.Add bind
+        (if isLocal then joinBindings else guardBindings).Add bind
         e, v.Type
 
     let callSharedFunction m vs (e, ty) =
@@ -1876,7 +1877,8 @@ let private CompilePatternBasic
     if warnOnUnused then
         ReportUnusedTargets clauses dtree
 
-    dtree, matchBuilder.CloseTargets(), List.ofSeq joinBindings
+    // Guards never call match joins, and a match join may call a guard shared after it.
+    dtree, matchBuilder.CloseTargets(), List.ofSeq (Seq.append guardBindings joinBindings)
 
 // Three pattern constructs can cause significant code expansion in various combinations
 //   - Partial active patterns
