@@ -550,3 +550,23 @@ module NullaryUnionCaseTests =
         Assert.Equal(GEmpty, LeafExpressionConverter.EvaluateQuotation <@ GEmpty: GenericKind<string> @> |> unbox<GenericKind<string>>)
         Assert.Equal(None, LeafExpressionConverter.EvaluateQuotation <@ None: int option @> |> unbox<int option>)
         Assert.Equal(NNone, LeafExpressionConverter.EvaluateQuotation <@ NNone @> |> unbox<NullKind>)
+
+    [<Fact>]
+    let ``Converting a nullary case again gives the same tree`` () =
+        let twice (q: Expr) check =
+            let first = LeafExpressionConverter.QuotationToExpression q
+            let second = LeafExpressionConverter.QuotationToExpression q
+            check first
+            check second
+            Assert.Equal(first.ToString(), second.ToString())
+        twice <@@ Handle @@> (assertCaseProperty "Handle" typeof<RefKind>)
+        twice <@@ First @@> (assertCaseProperty "First" typeof<EnumLikeKind>)
+        twice <@@ Second @@> (assertCaseProperty "Second" typeof<EnumLikeKind>)
+        twice <@@ GEmpty: GenericKind<int> @@> (assertCaseProperty "GEmpty" typeof<GenericKind<int>>)
+        twice <@@ GEmpty: GenericKind<string> @@> (assertCaseProperty "GEmpty" typeof<GenericKind<string>>)
+        twice <@@ SHandle @@> (assertCaseProperty "SHandle" typeof<StructKind>)
+        twice <@@ ValueNone: int voption @@> (assertCaseProperty "ValueNone" typeof<int voption>)
+        twice <@@ []: int list @@> (assertCaseProperty "Empty" typeof<int list>)
+        twice <@@ None: int option @@> (assertGetterCall "get_None")
+        twice <@@ NNone @@> (assertGetterCall "get_NNone")
+        twice <@@ NHHandle @@> (assertGetterCall "get_NHHandle")

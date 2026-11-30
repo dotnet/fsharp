@@ -82,6 +82,24 @@ module LeafExpressionConverter =
     let showAll =
         BindingFlags.Public ||| BindingFlags.NonPublic
 
+    // For the getter of a nullary union case: its static property, or the getter itself to keep the call.
+    // Weak keys, so the cache does not keep types in collectible assemblies alive.
+    let nullaryCaseMembers = System.Runtime.CompilerServices.ConditionalWeakTable<MethodInfo, MemberInfo>()
+
+    let getNullaryCaseMember (unionType: Type) (getter: MethodInfo) =
+        match nullaryCaseMembers.TryGetValue getter with
+        | true, caseMember -> caseMember
+        | _ ->
+            nullaryCaseMembers.GetValue(getter, fun _ ->
+                let caseProperty =
+                    if usesNullAsTrueValue unionType then None
+                    else
+                        unionType.GetProperties(BindingFlags.Static ||| showAll)
+                        |> Array.tryFind (fun p -> getter.Equals(p.GetGetMethod(true)))
+                match caseProperty with
+                | Some p -> p :> MemberInfo
+                | None -> getter :> MemberInfo)
+
     let getNonNullableType typ = match Nullable.GetUnderlyingType typ with null -> typ | t -> t
 
     // https://github.com/dotnet/runtime/blob/fa779e8cb2b5868a0ac2fd4215f39ffb91f0dab0/src/libraries/System.Linq.Expressions/src/System/Dynamic/Utils/TypeUtils.cs#L72
@@ -718,15 +736,13 @@ module LeafExpressionConverter =
             let methInfo = FSharpValue.PreComputeUnionConstructorInfo(unionCaseInfo, showAll)
             // Read a nullary case through its static property, as C# does. UseNullAsTrueValue unions such as option
             // keep the getter call, which F# LINQ providers match (get_None); so does a getter with no property.
-            let caseProperty =
+            let caseMember =
                 match args with
-                | [] when not (usesNullAsTrueValue unionCaseInfo.DeclaringType) ->
-                    unionCaseInfo.DeclaringType.GetProperties(BindingFlags.Static ||| showAll)
-                    |> Array.tryFind (fun p -> methInfo.Equals(p.GetGetMethod(true)))
-                | _ -> None
-            match caseProperty with
-            | Some propInfo -> Expression.Property((null:Expression), propInfo) |> asExpr
-            | None ->
+                | [] -> getNullaryCaseMember unionCaseInfo.DeclaringType methInfo
+                | _ -> methInfo :> MemberInfo
+            match caseMember with
+            | :? PropertyInfo as propInfo -> Expression.Property((null:Expression), propInfo) |> asExpr
+            | _ ->
                 let argsR = ConvExprsToLinq env args
                 Expression.Call((null:Expression), methInfo, argsR) |> asExpr
 
