@@ -638,7 +638,65 @@ let quoted (v: Vertex) = <@ v.Position @>
         |> shouldFail
         |> withErrorCode 3155
 
+    [<Fact>]
+    let ``Reading a field of a captured struct anonymous record in a quotation captures it by value - issue 20376`` () =
+        FSharp """
+module Test20376Anon
+
+open Microsoft.FSharp.Quotations.Patterns
+open Microsoft.FSharp.Linq.RuntimeHelpers
+
+let quoted () =
+    let a = struct {| A = 5; B = "x" |}
+    <@ a.A @>
+
+match quoted () with
+| PropertyGet(Some(ValueWithName(value, _, "a")), field, []) when field.Name = "A" ->
+    if unbox<struct {| A: int; B: string |}> value <> struct {| A = 5; B = "x" |} then failwith "value"
+| q -> failwithf "Unexpected quotation: %A" q
+
+if LeafExpressionConverter.EvaluateQuotation(quoted ()) :?> int <> 5 then failwith "eval"
+
+match <@ let a = struct {| A = 5 |} in a.A @> with
+| Let(_, _, PropertyGet(Some(Var _), _, [])) -> ()
+| q -> failwithf "Unexpected quotation: %A" q
+        """
+        |> asExe
+        |> withLangVersionPreview
+        |> compileAndRun
+        |> shouldSucceed
+
+    [<Fact>]
+    let ``A struct anonymous record bound inside a quotation keeps its shape without the preview feature - issue 20376`` () =
+        FSharp """
+module Test20376AnonLocalDefault
+
+open Microsoft.FSharp.Quotations.Patterns
+
+match <@ let a = struct {| A = 5 |} in a.A @> with
+| Let(_, _, PropertyGet(Some(AddressOf(Var _)), _, [])) -> ()
+| q -> failwithf "Unexpected quotation: %A" q
+        """
+        |> asExe
+        |> compileAndRun
+        |> shouldSucceed
+
+    [<Fact>]
+    let ``Reading a field of a captured struct anonymous record in a quotation is still FS3155 without the preview feature - issue 20376`` () =
+        FSharp """
+module Test20376AnonDefault
+
+let quoted () =
+    let a = struct {| A = 5 |}
+    <@ a.A @>
+        """
+        |> asLibrary
+        |> compile
+        |> shouldFail
+        |> withErrorCode 3155
+
     // These need the captured local's address, so a copy would lose or miss a mutation.
+    // A byref-like struct cannot be copied into a quotation at all.
     [<Theory>]
     [<InlineData("let c = Counter()", "c.Increment()")>]
     [<InlineData("let c = Counter()", "c.Next")>]
@@ -649,7 +707,8 @@ let quoted (v: Vertex) = <@ v.Position @>
     [<InlineData("let g = Guid.NewGuid()", "g.ToString()")>]
     [<InlineData("let mutable v = { Position = 1.0; Normal = 2.0 }", "v.Position")>]
     [<InlineData("let v = { Position = 1.0; Normal = 2.0 }", "read &v")>]
-    let ``Calls, getters, mutable locals and addresses of a captured struct are still FS3155`` (binding: string, quoted: string) =
+    [<InlineData("let r = R 1", "r.X")>]
+    let ``Calls, getters, mutable locals, addresses and byref-like structs captured in a quotation are still FS3155`` (binding: string, quoted: string) =
         FSharp $"""
 module Test20376Rejected
 
@@ -667,6 +726,11 @@ type Holder = {{ C: Counter }}
 
 [<Struct>]
 type Generic<'T> = {{ G: 'T }}
+
+[<Struct; Runtime.CompilerServices.IsByRefLike>]
+type R =
+    val X: int
+    new x = {{ X = x }}
 
 let read (r: inref<Vertex>) = r.Position
 

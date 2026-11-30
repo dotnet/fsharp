@@ -537,7 +537,11 @@ and private ConvExprCore cenv (env : QuotationTranslationEnv) (expr: Expr) : Exp
             let tref = anonInfo.ILTypeRef
             let rgtypR = ConvILTypeRef cenv tref
             let tyargsR = ConvTypes cenv env m tyargs
-            let argsR = ConvExprs cenv env args
+            let argsR =
+                if g.langVersion.SupportsFeature LanguageFeature.CaptureStructFieldReadsInQuotations then
+                    ConvLValueArgs cenv env true args
+                else
+                    ConvExprs cenv env args
             mkRecdGet(rgtypR, anonInfo.SortedNames[n], tyargsR, argsR)
 
         | TOp.UnionCaseFieldGet (ucref, n), tyargs, [e] ->
@@ -844,6 +848,7 @@ and ConvLValueExprCore cenv env isRead expr =
             let holeOk =
                 isRead
                 && not vref.IsMutable
+                && not (isByrefLikeTy cenv.g m vref.Type)
                 && cenv.g.langVersion.SupportsFeature LanguageFeature.CaptureStructFieldReadsInQuotations
             ConvValRef holeOk cenv env m vref []
         | TOp.ValFieldGetAddr (rfref, _), _, _ -> ConvClassOrRecdFieldGet cenv env isRead m rfref tyargs args
