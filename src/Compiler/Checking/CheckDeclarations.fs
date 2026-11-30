@@ -3757,7 +3757,7 @@ module EstablishTypeDefinitionCores =
                                 TcRecdUnionAndEnumDeclarations.TcNamedFieldDecl cenv envinner innerParent false tpenv addFixup synField
                                 |> Option.map ExplicitOrSpread.Explicit
 
-                            | SynFieldOrSpread.Spread (SynTypeSpread (ty = ty; range = m)) ->
+                            | SynFieldOrSpread.Spread (SynTypeSpread (ty = ty; range = m) as synSpread) ->
                                 checkLanguageFeatureAndRecover g.langVersion LanguageFeature.RecordSpreads m
 
                                 let spreadSrcTy =
@@ -3785,7 +3785,7 @@ module EstablishTypeDefinitionCores =
                                             TType_app (tcref, newTinst, g.knownWithoutNull))
                                         |> ValueOption.defaultValue spreadSrcTy
 
-                                    Some (ExplicitOrSpread.Spread (spreadSrcTy, m))
+                                    Some (ExplicitOrSpread.Spread (spreadSrcTy, synSpread))
                                 else
                                     if not ty.IsFromParseError then
                                         if not spreadSrcTyIsRecd then
@@ -3812,20 +3812,22 @@ module EstablishTypeDefinitionCores =
 
                             field.Id.idText, field, errorAmbiguousShadowing, infoExplicitShadowing
 
-                        let fieldsOfSpread (spreadSrcTy, m) =
+                        let fieldsOfSpread (spreadSrcTy, SynTypeSpread (ty = synSpreadSrcTy; range = m)) =
                             let fmtedSpreadSrcTy () = NicePrint.stringOfTy envinner.DisplayEnv spreadSrcTy
+                            let mSpreadField = synSpreadSrcTy.Range.MakeSynthetic()
 
-                            let mkSpreadField (fieldId: Ident) ty isMutable pattribs fattribs xmldoc =
-                                TcRecdUnionAndEnumDeclarations.MakeRecdFieldSpec g envinner innerParent (false, None, ty, pattribs, fattribs, fieldId.MakeSynthetic(), false, isMutable, false, xmldoc, None, m)
+                            let mkSpreadField fieldName ty isMutable konst pattribs fattribs xmldoc =
+                                let fieldId = ident (fieldName, mSpreadField)
+                                TcRecdUnionAndEnumDeclarations.MakeRecdFieldSpec g envinner innerParent (false, konst, ty, pattribs, fattribs, fieldId, false, isMutable, false, xmldoc, None, m)
 
                             Spreads.fieldItemsOfSpreadSrcTy cenv.nameResolver m ad spreadSrcTy
                             |> List.choose (fun fieldItem ->
                                 match fieldItem with
                                 | Item.RecdField fieldInfo ->
                                     let field = fieldInfo.RecdField
-                                    Some (mkSpreadField field.Id fieldInfo.FieldType field.IsMutable field.PropertyAttribs field.FieldAttribs field.XmlDoc)
+                                    Some (mkSpreadField field.LogicalName fieldInfo.FieldType field.IsMutable field.rfield_const field.PropertyAttribs field.FieldAttribs field.XmlDoc)
                                 | Item.AnonRecdField (anonInfo, tys, fieldIndex, _) ->
-                                    Some (mkSpreadField anonInfo.SortedIds[fieldIndex] tys[fieldIndex] false [] [] XmlDoc.Empty)
+                                    Some (mkSpreadField anonInfo.SortedNames[fieldIndex] tys[fieldIndex] false None [] [] XmlDoc.Empty)
                                 | _ -> None)
                             |> List.map (fun field ->
                                 let warnAmbiguousShadowing () =

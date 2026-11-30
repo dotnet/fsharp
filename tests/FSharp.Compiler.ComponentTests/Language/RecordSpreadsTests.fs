@@ -463,6 +463,30 @@ module NominalAndAnonymousRecords =
                 |> compileExeAndRun
                 |> shouldSucceed
 
+            [<Fact>]
+            let ``Less accessible field type is reported at the spread`` () =
+                let src =
+                    """
+                    type private P = { X : int }
+                    type private R = { A : P }
+                    type private AR = {| B : P |}
+
+                    type T1 = { ...R }
+                    type T2 = { ...AR }
+                    type T3 = { ...{| C : P |} }
+                    """
+
+                FSharp src
+                |> withOptionalInfoWarningsEnabled
+                |> withLangVersion SupportedLangVersion
+                |> typecheck
+                |> shouldFail
+                |> withDiagnostics [
+                    Error 410, Line 6, Col 36, Line 6, Col 37, "The type 'P' is less accessible than the value, member or type 'A' it is used in."
+                    Error 410, Line 7, Col 36, Line 7, Col 38, "The type 'P' is less accessible than the value, member or type 'B' it is used in."
+                    Error 410, Line 8, Col 36, Line 8, Col 47, "The type 'P' is less accessible than the value, member or type 'C' it is used in."
+                ]
+
         module Mutability =
             [<Fact>]
             let ``Mutability is brought over`` () =
@@ -473,6 +497,23 @@ module NominalAndAnonymousRecords =
 
                     let r2 : R2 = { A = 1; B = "3" }
                     r2.B <- "99"
+                    """
+
+                FSharp src
+                |> withOptionalInfoWarningsEnabled
+                |> withLangVersion SupportedLangVersion
+                |> typecheck
+                |> shouldSucceed
+
+        module DefaultValues =
+            [<Fact>]
+            let ``DefaultValue is brought over`` () =
+                let src =
+                    """
+                    type R1 = { A : int; [<DefaultValue>] mutable B : int }
+                    type R2 = { ...R1 }
+
+                    let r2 : R2 = { A = 1 }
                     """
 
                 FSharp src

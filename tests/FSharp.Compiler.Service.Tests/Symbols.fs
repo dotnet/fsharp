@@ -1934,7 +1934,7 @@ let _ = { r with A = 1 }
 
         let spreadField = checkResults |> findSymbolUse (fun su -> su.Range.StartLine = 5 && string su.Symbol = "field A")
         let declaration = spreadField.Symbol.DeclarationLocation |> Option.get
-        tups declaration |> shouldEqual ((2, 12), (2, 13))
+        tups declaration |> shouldEqual ((3, 15), (3, 17))
         declaration.IsSynthetic |> shouldEqual true
 
     [<Fact>]
