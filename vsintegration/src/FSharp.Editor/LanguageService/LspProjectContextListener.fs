@@ -96,7 +96,10 @@ type internal LspProjectContextListener [<ImportingConstructor>] (broker: ILangu
                                         System.Diagnostics.Trace.TraceWarning("F# LSP active project context was not accepted.")
                             }
                             :> Task)
-                        .FileAndForget("vs/fsharp/lsp/projectContext")
+                        .FileAndForget(
+                            "vs/fsharp/lsp/projectContext",
+                            fileOnlyIf = Func<Exception, bool>(fun _ -> HighlightingTelemetry.instance.IsEnabled options)
+                        )
 
                 let handler =
                     EventHandler<DocumentActiveContextChangedEventArgs>(fun _ args ->
@@ -120,6 +123,9 @@ type internal LspProjectContextListener [<ImportingConstructor>] (broker: ILangu
                                     cancellation.Dispose()
                             }
                             :> Task)
-                        .FileAndForget("vs/fsharp/lsp/projectContext/close"))
+                        .FileAndForget(
+                            "vs/fsharp/lsp/projectContext/close",
+                            fileOnlyIf = Func<Exception, bool>(fun _ -> HighlightingTelemetry.instance.IsEnabled options)
+                        ))
 
                 updateContext ()

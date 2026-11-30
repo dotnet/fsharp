@@ -80,9 +80,9 @@
       <Sha>d7437ff14b570b50cce30b01edbf568a3d1ff933</Sha>
     </Dependency>
     <!-- Necessary for source-build. This allows the live version of the package to be used by source-build. -->
-    <Dependency Name="System.Text.Json" Version="10.0.15">
+    <Dependency Name="System.Text.Json" Version="10.0.14">
       <Uri>https://github.com/dotnet/dotnet</Uri>
-      <Sha>295ff616832ba1f8b192f8178c4188a133affe93</Sha>
+      <Sha>d7437ff14b570b50cce30b01edbf568a3d1ff933</Sha>
     </Dependency>
   </ProductDependencies>
   <ToolsetDependencies>

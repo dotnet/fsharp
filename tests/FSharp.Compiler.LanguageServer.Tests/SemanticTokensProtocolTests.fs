@@ -2,6 +2,7 @@ module LanguageServer.SemanticTokensProtocolTests
 
 open System
 open System.Threading
+open System.Threading.Tasks
 open Xunit
 
 open Microsoft.VisualStudio.LanguageServer.Protocol
@@ -56,6 +57,37 @@ let ``Range tokens equal filtered full tokens inside multiline lexical construct
                 && (token.Line <> endLine || token.StartChar < range.End.Character))
         Assert.NotEmpty(expected)
         Assert.Equal<DecodedToken>(expected, decodeSemanticTokens legend ranged.Data)
+    }
+
+[<Fact>]
+let ``Concurrent full and range token pulls match serial pulls after document changes`` () =
+    task {
+        let! client = initializeLanguageServer None
+        let content =
+            seq {
+                yield "module M"
+                for i in 0 .. 599 do
+                    yield $"let function{i} value = value + {i}"
+            }
+            |> String.concat "\n"
+        let file = setupSingleFileProject client content
+        let visible = Range(Start = Position(Line = 100), End = Position(Line = 200))
+        do! openDocument client file content 1
+
+        for version in 2 .. 11 do
+            do! changeDocument client file content version
+            let! responses =
+                Array.init 8 (fun i ->
+                    if i % 2 = 0 then pullSemanticTokensFull client file
+                    else pullSemanticTokensRange client file visible)
+                |> Task.WhenAll
+            let! full = pullSemanticTokensFull client file
+            let! ranged = pullSemanticTokensRange client file visible
+            Assert.NotEmpty(full.Data)
+            Assert.NotEmpty(ranged.Data)
+            for i, response in Array.indexed responses do
+                let expected = if i % 2 = 0 then full else ranged
+                Assert.Equal<int>(expected.Data, response.Data)
     }
 
 [<Theory>]

@@ -58,99 +58,104 @@ type ActiveProjectContextHandler() =
                 let report outcome =
                     Telemetry.reportEvent telemetry TelemetryEvents.SetActiveProjectContext [| "outcome", outcome :> obj |]
 
-                if
-                    isNull request.Uri
-                    || not request.Uri.IsAbsoluteUri
-                    || not request.Uri.IsFile
-                    || String.IsNullOrWhiteSpace request.ProjectFileName
-                    || String.IsNullOrWhiteSpace request.OutputFileName
-                then
-                    context.Logger.LogWarning("Invalid active project context.", [||])
+                try
+                    if
+                        isNull request.Uri
+                        || not request.Uri.IsAbsoluteUri
+                        || not request.Uri.IsFile
+                        || String.IsNullOrWhiteSpace request.ProjectFileName
+                        || String.IsNullOrWhiteSpace request.OutputFileName
+                    then
+                        context.Logger.LogWarning("Invalid active project context.", [||])
+                        report "invalid"
+                        return false
+                    else
+                        let comparison =
+                            if OperatingSystem.IsWindows() then
+                                StringComparison.OrdinalIgnoreCase
+                            else
+                                StringComparison.Ordinal
+
+                        let normalize projectFileName outputFileName =
+                            Path.GetFullPath(outputFileName, Path.GetDirectoryName(Path.GetFullPath(projectFileName)))
+
+                        let outputPath = normalize request.ProjectFileName request.OutputFileName
+                        let projectPath = Path.GetFullPath request.ProjectFileName
+
+                        let snapshot =
+                            context.Workspace.Query.GetProjectSnapshotsForFile(request.Uri)
+                            |> Array.tryFind (fun snapshot ->
+                                let compilerOutput = snapshot.ProjectConfig.CommandLineOptions |> findOutputFileName
+
+                                String.Equals(Path.GetFullPath(snapshot.ProjectFileName), projectPath, comparison)
+                                && (String.Equals(
+                                        normalize snapshot.ProjectFileName snapshot.Identifier.OutputFileName,
+                                        outputPath,
+                                        comparison
+                                    )
+                                    || (compilerOutput
+                                        |> Option.exists (fun output ->
+                                            String.Equals(normalize snapshot.ProjectFileName output, outputPath, comparison)))))
+
+                        match snapshot with
+                        | None ->
+                            report "not_found"
+
+                            context.Logger.LogWarning(
+                                "Active project context does not match a workspace snapshot.",
+                                [| request.ProjectFileName :> obj; request.OutputFileName :> obj |]
+                            )
+
+                            return false
+                        | Some snapshot ->
+                            let changed =
+                                context.TryGetActiveProjectContext(request.Uri) <> Some snapshot.Identifier
+
+                            let config = context.LspServices.GetRequiredService<FSharpLanguageServerConfig>()
+
+                            let initialize =
+                                context.LspServices.GetRequiredService<IInitializeManager<InitializeParams, InitializeResult>>()
+
+                            let capabilities = initialize.GetInitializeParams().Capabilities
+
+                            let supportsRefresh =
+                                not (isNull capabilities)
+                                && not (isNull capabilities.Workspace)
+                                && not (isNull capabilities.Workspace.SemanticTokens)
+                                && capabilities.Workspace.SemanticTokens.RefreshSupport
+
+                            if changed && config.EnabledFeatures.SemanticTokens && supportsRefresh then
+                                let server = context.LspServices.GetRequiredService<JsonRpc>()
+
+                                try
+                                    do! server.InvokeWithParameterObjectAsync("workspace/semanticTokens/refresh", null, cancellationToken)
+                                    context.SetActiveProjectContext(request.Uri, snapshot.Identifier)
+                                    report "refreshed"
+                                    return true
+                                with error when not (error :? OperationCanceledException) ->
+                                    context.Logger.LogException(
+                                        error,
+                                        "Unable to refresh semantic tokens after a project context change.",
+                                        [||]
+                                    )
+
+                                    report "refresh_failed"
+
+                                    Telemetry.reportFault
+                                        telemetry
+                                        TelemetryEvents.SetActiveProjectContext
+                                        "Semantic token refresh failed."
+                                        error
+
+                                    return false
+                            else
+                                context.SetActiveProjectContext(request.Uri, snapshot.Identifier)
+                                report (if changed then "selected" else "unchanged")
+                                return true
+                with error when not (error :? OperationCanceledException) ->
+                    context.Logger.LogException(error, "Invalid active project context.", [||])
                     report "invalid"
                     return false
-                else
-                    let comparison =
-                        if OperatingSystem.IsWindows() then
-                            StringComparison.OrdinalIgnoreCase
-                        else
-                            StringComparison.Ordinal
-
-                    let normalize projectFileName outputFileName =
-                        Path.GetFullPath(outputFileName, Path.GetDirectoryName(Path.GetFullPath(projectFileName)))
-
-                    let outputPath = normalize request.ProjectFileName request.OutputFileName
-                    let projectPath = Path.GetFullPath request.ProjectFileName
-
-                    let snapshot =
-                        context.Workspace.Query.GetProjectSnapshotsForFile(request.Uri)
-                        |> Array.tryFind (fun snapshot ->
-                            let compilerOutput = snapshot.ProjectConfig.CommandLineOptions |> findOutputFileName
-
-                            String.Equals(Path.GetFullPath(snapshot.ProjectFileName), projectPath, comparison)
-                            && (String.Equals(
-                                    normalize snapshot.ProjectFileName snapshot.Identifier.OutputFileName,
-                                    outputPath,
-                                    comparison
-                                )
-                                || (compilerOutput
-                                    |> Option.exists (fun output ->
-                                        String.Equals(normalize snapshot.ProjectFileName output, outputPath, comparison)))))
-
-                    match snapshot with
-                    | None ->
-                        report "not_found"
-
-                        context.Logger.LogWarning(
-                            "Active project context does not match a workspace snapshot.",
-                            [| request.ProjectFileName :> obj; request.OutputFileName :> obj |]
-                        )
-
-                        return false
-                    | Some snapshot ->
-                        let changed =
-                            context.TryGetActiveProjectContext(request.Uri) <> Some snapshot.Identifier
-
-                        let config = context.LspServices.GetRequiredService<FSharpLanguageServerConfig>()
-
-                        let initialize =
-                            context.LspServices.GetRequiredService<IInitializeManager<InitializeParams, InitializeResult>>()
-
-                        let capabilities = initialize.GetInitializeParams().Capabilities
-
-                        let supportsRefresh =
-                            not (isNull capabilities)
-                            && not (isNull capabilities.Workspace)
-                            && not (isNull capabilities.Workspace.SemanticTokens)
-                            && capabilities.Workspace.SemanticTokens.RefreshSupport
-
-                        if changed && config.EnabledFeatures.SemanticTokens && supportsRefresh then
-                            let server = context.LspServices.GetRequiredService<JsonRpc>()
-
-                            try
-                                do! server.InvokeWithParameterObjectAsync("workspace/semanticTokens/refresh", null, cancellationToken)
-                                context.SetActiveProjectContext(request.Uri, snapshot.Identifier)
-                                report "refreshed"
-                                return true
-                            with error when (error :? RemoteInvocationException) || (error :? ConnectionLostException) ->
-                                context.Logger.LogException(
-                                    error,
-                                    "Unable to refresh semantic tokens after a project context change.",
-                                    [||]
-                                )
-
-                                report "refresh_failed"
-
-                                Telemetry.reportFault
-                                    telemetry
-                                    TelemetryEvents.SetActiveProjectContext
-                                    "Semantic token refresh failed."
-                                    error
-
-                                return false
-                        else
-                            context.SetActiveProjectContext(request.Uri, snapshot.Identifier)
-                            report (if changed then "selected" else "unchanged")
-                            return true
             }
 
 type ProjectContextsHandler() =
@@ -182,4 +187,9 @@ type ProjectContextsHandler() =
 
                 telemetry.ReportEvent(TelemetryEvents.GetProjectContexts, [| "project_count", projectContexts.Length :> obj |])
 
-                Task.FromResult(VSProjectContextList(ProjectContexts = projectContexts, DefaultIndex = 0))
+                let defaultIndex =
+                    context.TryGetActiveProjectContext(textDoc.Uri)
+                    |> Option.bind (fun active -> snapshots |> Array.tryFindIndex (fun snapshot -> snapshot.Identifier = active))
+                    |> Option.defaultValue 0
+
+                Task.FromResult(VSProjectContextList(ProjectContexts = projectContexts, DefaultIndex = defaultIndex))
