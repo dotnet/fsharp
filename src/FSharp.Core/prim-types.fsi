@@ -980,7 +980,7 @@ namespace Microsoft.FSharp.Core
 
         member Condition: string
 
-    /// <summary>Removes matching assembly-level AutoOpen entries when the consuming compiler's options,
+    /// <summary>Removes matching assembly-level AutoOpen entries of this assembly when the consuming compiler's options,
     /// after response-file expansion, contain the specified complete option token.
     /// Module-level AutoOpen attributes, explicit opens and qualified access are unchanged.</summary>
     /// <category>Attributes</category>
