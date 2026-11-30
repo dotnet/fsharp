@@ -3239,6 +3239,7 @@ module internal ParseAndCheckFile =
                         identCapture,
                         Some userOpName
                     )
+                    |> fst
                 with
                 | :? OperationCanceledException -> reraise ()
                 | e ->
@@ -3415,7 +3416,8 @@ module internal ParseAndCheckFile =
                                 None,
                                 TcResultsSink.WithSink sink,
                                 tcState,
-                                parsedMainInput
+                                parsedMainInput,
+                                Some sourceText
                             )
 
                         return result

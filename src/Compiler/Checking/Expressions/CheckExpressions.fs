@@ -10958,8 +10958,23 @@ and TcMethodApplication
     /// STEP 5. Build the argument list. Adjust for optional arguments, byref arguments and coercions.
 
     let objArgPreBinder, objArgs, allArgsPreBinders, allArgsCoerced, optArgPreBinder, paramArrayPreBinders, outArgExprs, outArgTmpBinds =
+        
+        // We apply CallerArgumentExpression to optional parameters only when the method call has syntactic arguments.
+        // Otherwise, we cannot get the range of the argument. The argument range will be the method name range.
+        //      System.ArgumentException.ThrowIfNullOrEmpty(null)              <-- Can get the argument text through its range
+        //      (System.ArgumentException.ThrowIfNullOrEmpty) null             <-- Cannot get the right text
+        //      System.ArgumentException.ThrowIfNullOrEmpty <| null            <-- Cannot get the right text
+        //      null |> System.ArgumentException.ThrowIfNullOrEmpty            <-- Cannot get the right text
+        //      let f = System.ArgumentException.ThrowIfNullOrEmpty in f(null) <-- Cannot get the right text
+        let canApplyCallerArgumentExpression = curriedCallerArgsOpt.IsSome
+        
+        let extensionMethodObjArg =
+            match finalCalledMeth.Method.GetExtensionObjArgName(), objArgs with
+            | Some name, objArg :: _ -> Some (name, objArg.Range)
+            | _ -> None
+                    
         let tcVal = LightweightTcValForUsingInBuildMethodCall g env.TraitContext
-        AdjustCallerArgs tcVal TcFieldInit env.eCallerMemberName cenv.infoReader ad finalCalledMeth objArgs lambdaVars mItem mMethExpr
+        AdjustCallerArgs tcVal TcFieldInit cenv.infoReader ad finalCalledMeth objArgs lambdaVars mItem mMethExpr (env.eCallerMemberName, cenv.SourceText, canApplyCallerArgumentExpression, extensionMethodObjArg)
 
     RecordNamedArgsOfMethodApplication cenv env ad finalCalledMeth
 
@@ -12984,6 +12999,20 @@ and AnalyzeAndMakeAndPublishRecursiveValue
     // NOTE: top arity, type and typars get fixed-up after inference
     let prelimTyscheme = GeneralizedType(enclosingDeclaredTypars@declaredTypars, ty)
     let prelimValReprInfo = TranslateSynValInfo cenv mBinding (TcAttributes cenv envinner) valSynInfo
+
+    // If the binding is an instance member whose first parameter has no name, then set the the `thisId` to first parameter.
+    // This is used to generate the correct `thisArg` name for an F# instance extension method to enable 
+    // the `[<CallerArgumentExpression "this">]` feature for F# instance extension method.
+    //
+    // Example:
+    //    type System.Object with
+    //        member this.A([<CallerArgumentExpression "this">] ?arg: string) = arg
+    //               ^^^^                               ^^^^
+    match declPattern, prelimValReprInfo with
+    | SynPat.InstanceMember(thisId, _, _, _, _), PrelimValReprInfo(curriedArgInfos = [thisArg] :: _) when thisArg.Name.IsNone -> 
+        thisArg.Name <- Some thisId
+    | _ -> ()
+
     let valReprInfo, valReprInfoForDisplay = UseSyntacticValReprInfo declKind prelimTyscheme prelimValReprInfo
     let hasDeclaredTypars = not (List.isEmpty declaredTypars)
     let prelimValScheme = ValScheme(bindingId, prelimTyscheme, valReprInfo, valReprInfoForDisplay, memberInfoOpt, false, inlineFlag, NormalVal, vis, false, false, false, hasDeclaredTypars)

@@ -121,6 +121,7 @@ type internal WellKnownValAttributes =
     | OverloadResolutionPriorityAttribute = (1uL <<< 42)
     | OptimizeClosureIfNotInlinedAttribute = (1uL <<< 43)
     | RequireNamedArgumentsAttribute = (1uL <<< 44)
+    | CallerArgumentExpressionAttribute = (1uL <<< 45)
     | NotComputed = (1uL <<< 63)
 
 module internal Flags =

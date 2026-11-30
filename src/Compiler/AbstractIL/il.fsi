@@ -923,6 +923,7 @@ type WellKnownILAttributes =
     | RequireNamedArgumentsAttribute = (1u <<< 27)
     | EditorBrowsableNever = (1u <<< 28)
     | EditorBrowsableAdvanced = (1u <<< 29)
+    | CallerArgumentExpressionAttribute = (1u <<< 30)
     | NotComputed = (1u <<< 31)
 
 /// Represents the efficiency-oriented storage of ILAttributes in another item.
