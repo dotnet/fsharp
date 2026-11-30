@@ -444,6 +444,7 @@ type B() =
         let started = StateMachineHelpers.__runtimeAsyncReturn (AsyncHelpers.Await t + 1)
         started
     member inline _.Quoted(t: Task<int>) = <@ AsyncHelpers.Await t @>
+    member inline _.Spliced(t: Task<int>) = <@ %(let x = AsyncHelpers.Await t in <@ x @>) @>
 
 let invoke name (tyargs: Type[]) (args: obj[]) =
     let m = typeof<B>.GetMethod(name)
@@ -457,6 +458,10 @@ match invoke "Bind" [| typeof<int>; typeof<int> |] [| box (Task.FromResult 1); b
 match invoke "Quoted" [||] [| box (Task.FromResult 1) |] with
 | Ok(:? Quotations.Expr) -> ()
 | r -> failwith $"Quoted: %A{r}"
+
+match invoke "Spliced" [||] [| box (Task.FromResult 1) |] with
+| Error t when t = typeof<NotSupportedException> -> ()
+| r -> failwith $"Spliced: %A{r}"
 
 match invoke "Started" [||] [| box (Task.FromResult 41) |] with
 | Ok(:? Task<int> as t) when t.Result = 42 -> ()

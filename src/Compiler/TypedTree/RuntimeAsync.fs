@@ -107,7 +107,7 @@ let ExistsExpr (predicate: Expr -> bool) expr =
 
     FoldExpr folder false expr
 
-let ContainsSuspensionOutsideMarkers (g: TcGlobals) expr =
+let rec ContainsSuspensionOutsideMarkers (g: TcGlobals) expr =
     let folder =
         { ExprFolder0 with
             exprIntercept =
@@ -117,13 +117,19 @@ let ContainsSuspensionOutsideMarkers (g: TcGlobals) expr =
                     elif
                         (TryGetRuntimeAsyncReturn g expr).IsSome
                         || (TryGetRuntimeAsyncSequence g expr).IsSome
-                        || (match expr with
-                            | Expr.Quote _ -> true
-                            | _ -> false)
                     then
                         false
                     else
-                        IsRuntimeAsyncSuspensionExpr g expr || noInterceptF acc expr
+                        match expr with
+                        | Expr.Quote(_,
+                                     {
+                                         contents = Some((_, _, splices, _), _)
+                                     },
+                                     _,
+                                     _,
+                                     _) -> List.exists (ContainsSuspensionOutsideMarkers g) splices
+                        | Expr.Quote _ -> false
+                        | _ -> IsRuntimeAsyncSuspensionExpr g expr || noInterceptF acc expr
         }
 
     FoldExpr folder false expr
