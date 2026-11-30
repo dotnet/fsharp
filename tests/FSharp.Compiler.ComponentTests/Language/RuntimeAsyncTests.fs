@@ -302,6 +302,29 @@ let run (data: byte[]) (gate: Task<unit>) =
         |> shouldFail
         |> withErrorCode 3919
 
+    [<Fact>]
+    let ``Byref-like result of a suspending try finally is rejected in sequences`` () =
+        FSharp """
+module RuntimeAsyncSpanFinally
+open System
+open System.Threading.Tasks
+open System.Runtime.CompilerServices
+open Microsoft.FSharp.Core.CompilerServices
+let values () =
+    StateMachineHelpers.__runtimeAsyncSequence (fun () ->
+        seq {
+            let s =
+                try ReadOnlySpan<int>([| 10; 20 |])
+                finally AsyncHelpers.Await(Task.Delay 1)
+            yield s[1]
+        })
+"""
+        |> withLangVersionPreview
+        |> withFSharpCoreShippedNet
+        |> compile
+        |> shouldFail
+        |> withErrorCode 3919
+
     [<InlineData(false)>]
     [<InlineData(true)>]
     [<Theory>]

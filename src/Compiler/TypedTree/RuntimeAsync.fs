@@ -79,11 +79,10 @@ let private runtimeAsyncSuspensionMethodNames =
     [ "Await"; "AwaitAwaiter"; "UnsafeAwaitAwaiter" ]
 
 let IsRuntimeAsyncSuspensionMethod (g: TcGlobals) (ilMethRef: ILMethodRef) =
-    let (TILObjectReprData(coreLibScope, _, _)) = g.system_Object_tcref.ILTyconInfo
-
-    (match ilMethRef.DeclaringTypeRef.Scope, coreLibScope with
-     | ILScopeRef.Assembly actual, ILScopeRef.Assembly expected -> actual.EqualsIgnoringVersion expected
-     | actual, expected -> actual = expected)
+    (match ilMethRef.DeclaringTypeRef.Scope with
+     | ILScopeRef.Assembly assembly -> g.ilg.IsPossiblePrimaryAssemblyRef assembly
+     | ILScopeRef.PrimaryAssembly -> true
+     | _ -> false)
     && ilMethRef.DeclaringTypeRef.FullName = runtimeAsyncHelpersTypeName
     && List.contains ilMethRef.Name runtimeAsyncSuspensionMethodNames
 

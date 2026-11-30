@@ -79,6 +79,9 @@ let RewriteRuntimeAsyncExceptionHandlers (g: TcGlobals) amap expr =
     /// in another, which stays null when the body succeeds. The handler or compensation then runs outside the
     /// try, where it can suspend. `buildResult` receives the pending exception and the body's result.
     let rewriteCapturedException m resultTy body buildResult =
+        if isByrefTy g resultTy || isByrefLikeTy g m resultTy then
+            errorR (Error(FSComp.SR.ilRuntimeAsyncLocalUsedAfterSuspension "try", m))
+
         let pendingVal, pending =
             mkMutableCompGenLocal m "__runtimeAsyncPendingException" g.exn_ty
 
