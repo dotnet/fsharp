@@ -100,10 +100,13 @@ let CompilePatternForMatch
             warnOnUnused
             // Sequence results are lowered to state machines by their shape. An unsolved result may become one.
             (env.ePreserveMatchShape
-             || isTyparTy g resultTy
-             || (match tryTcrefOfAppTy g resultTy with
-                 | ValueSome tcref -> tyconRefEq g tcref g.tcref_System_Collections_Generic_IEnumerable
-                 | ValueNone -> false))
+             || (match stripTyparEqns resultTy with
+                 | TType_var _ -> true
+                 | TType_app(tcref, _, _) when tcref.CanDeref ->
+                     match tryTcrefOfAppTy g resultTy with
+                     | ValueSome tcref -> tyconRefEq g tcref g.tcref_System_Collections_Generic_IEnumerable
+                     | ValueNone -> false
+                 | _ -> false))
             // Explicit constructor bodies are read back by shape after compilation.
             (promoteJoins
              && env.eCtorInfo |> Option.forall (fun ctorInfo -> ctorInfo.ctorIsImplicit))

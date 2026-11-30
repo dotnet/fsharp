@@ -5025,7 +5025,7 @@ and OptimizeBinding cenv isRec env (TBind(vref, expr, spBind)) =
         let keepsSuspension =
             vref.IsCompilerGenerated
             && (match expr with SharedMatchFunction _ -> true | _ -> false)
-            && RuntimeAsyncAnalyzer(g).ContainsSuspension exprOptimized
+            && ExistsExpr (IsRuntimeAsyncSuspensionExpr g) exprOptimized
 
         let rec cut ivalue =
             match ivalue with
