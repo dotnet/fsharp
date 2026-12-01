@@ -6,6 +6,7 @@ module internal FSharp.Compiler.AugmentTypeDefinitions
 open Internal.Utilities.Library
 open FSharp.Compiler.AbstractIL.IL
 open FSharp.Compiler.DiagnosticsLogger
+open FSharp.Compiler.Features
 open FSharp.Compiler.Syntax
 open FSharp.Compiler.Xml
 open FSharp.Compiler.TcGlobals
@@ -1106,7 +1107,13 @@ let CheckAugmentationAttribs isImplementation g amap (tycon: Tycon) =
         || Option.isSome tycon.GeneratedCompareToValues
 
     if generatesStructuralMembers && isInlineArrayTyconRef m (mkLocalTyconRef tycon) then
-        errorR (Error(FSComp.SR.augInlineArrayNeedsNoStructuralAttributes (), m))
+        let diagnostic = Error(FSComp.SR.augInlineArrayNeedsNoStructuralAttributes (), m)
+
+        // Such code compiles today, so this is a warning unless the user opts into preview.
+        if g.langVersion.SupportsFeature LanguageFeature.ErrorOnInlineArrayGeneratedMembers then
+            errorR diagnostic
+        else
+            warning diagnostic
 
     match attribs with
 
