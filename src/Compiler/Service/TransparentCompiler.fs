@@ -131,7 +131,16 @@ type internal DependencyGraphType =
 [<Extension>]
 type internal Extensions =
     [<Extension>]
-    static member Key<'T when 'T :> IFileSnapshot>(fileSnapshots: 'T[], ?extraKeyFlag) =
+    static member DependencyGraphKey<'T when 'T :> IFileSnapshot>
+        (projectSnapshot: ProjectSnapshotBase<'T>, graphType: DependencyGraphType)
+        =
+        let fileSnapshots = projectSnapshot.SourceFiles
+
+        let lastFileName =
+            fileSnapshots
+            |> Array.tryLast
+            |> Option.map _.FileName
+            |> Option.defaultValue ""
 
         { new ICacheKey<_, _> with
             member _.GetLabel() =
@@ -144,14 +153,13 @@ type internal Extensions =
                 $"%d{fileSnapshots.Length} files ending with {lastFile}"
 
             member _.GetKey() =
-                Md5Hasher.empty
-                |> Md5Hasher.addStrings (fileSnapshots |> Seq.map (fun f -> f.FileName))
-                |> Md5Hasher.toString
-                |> pair extraKeyFlag
+                // A project has a File graph for every checked file, built from the files up to it: the last file tells them apart
+                projectSnapshot.Identifier, graphType, lastFileName
 
             member _.GetVersion() =
                 Md5Hasher.empty
-                |> Md5Hasher.addBytes' (fileSnapshots |> Seq.map (fun f -> f.Version))
+                |> Md5Hasher.addString projectSnapshot.ParsingVersion
+                |> Md5Hasher.addSeq fileSnapshots addFileNameAndVersion
                 |> Md5Hasher.toString
         }
 
@@ -1398,7 +1406,7 @@ type internal TransparentCompiler
         |> Graph.make
 
     let ComputeDependencyGraphForFile (tcConfig: TcConfig) (priorSnapshot: ProjectSnapshotBase<FSharpParsedFile>) =
-        let key = priorSnapshot.SourceFiles.Key(DependencyGraphType.File)
+        let key = priorSnapshot.DependencyGraphKey(DependencyGraphType.File)
         //let lastFileIndex = (parsedInputs |> Array.length) - 1
         //caches.DependencyGraph.Get(key, computeDependencyGraph parsedInputs (Graph.subGraphFor lastFileIndex))
         caches.DependencyGraph.Get(
@@ -1411,7 +1419,7 @@ type internal TransparentCompiler
 
     let ComputeDependencyGraphForProjectSignatures (tcConfig: TcConfig) (projectSnapshot: ProjectSnapshotBase<FSharpParsedFile>) =
 
-        let key = projectSnapshot.SourceFiles.Key(DependencyGraphType.ProjectSignatures)
+        let key = projectSnapshot.DependencyGraphKey(DependencyGraphType.ProjectSignatures)
 
         caches.DependencyGraph.Get(
             key,
@@ -1423,7 +1431,7 @@ type internal TransparentCompiler
 
     let ComputeDependencyGraphForProject (tcConfig: TcConfig) (projectSnapshot: ProjectSnapshotBase<FSharpParsedFile>) =
 
-        let key = projectSnapshot.SourceFiles.Key(DependencyGraphType.Project)
+        let key = projectSnapshot.DependencyGraphKey(DependencyGraphType.Project)
 
         caches.DependencyGraph.Get(
             key,

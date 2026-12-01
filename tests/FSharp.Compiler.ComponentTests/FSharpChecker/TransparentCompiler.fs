@@ -532,6 +532,43 @@ let ``Dependency graph of the same files is taken from the cache`` () =
     // Requested and found, not built again
     check (fileName "B") [ Requested ]
 
+[<Theory>]
+[<InlineData("--define:X")>]
+[<InlineData("--define:X;--out:Other.dll")>]
+let ``Dependency graph is built again when the defines change`` (addedOptions: string) =
+    let project =
+        { SyntheticProject.Create(
+            { sourceFile "A" [] with Source = "module ModuleA\nlet x = 1" },
+            { sourceFile "B" [] with
+                Source =
+                    """module ModuleB
+#if X
+open ModuleA
+let y = x
+#else
+let y = 2
+#endif""" })
+            with AutoAddModules = false }
+
+    // ProjectWorkflowBuilder first checks the project with its own options, without X: the graphs cached there
+    // have FileB.fs not depending on FileA.fs
+    ProjectWorkflowBuilder(project, useTransparentCompiler = true) {
+        withProject (fun project checker ->
+            async {
+                let options = project.GetProjectOptions checker
+
+                let options =
+                    { options with
+                        OtherOptions =
+                            [| yield! options.OtherOptions
+                               yield! addedOptions.Split ';' |] }
+
+                let! snapshot = FSharpProjectSnapshot.FromOptions(options, getFileSnapshot project)
+                let! result = checker.ParseAndCheckFileInProject(getFilePath project (project.Find "B"), snapshot)
+                expectOk result ()
+            })
+    } |> ignore
+
 [<Fact>]
 let ``Changing impl files doesn't invalidate cache when they have signatures`` () =
     let project = SyntheticProject.Create(
