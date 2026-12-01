@@ -1277,6 +1277,10 @@ let private tcGlobalsOptionsOf (tcConfig: TcConfig) : TcGlobalsOptions =
         TcGlobalsOptions.compilationMode = tcConfig.compilationMode
     }
 
+/// A TcGlobals builds large caches, so projects with the same options on the same framework imports share one.
+let private tcGlobalsByOptions =
+    System.Runtime.CompilerServices.ConditionalWeakTable<TcGlobals, ConcurrentDictionary<TcGlobalsOptions, TcGlobals>>()
+
 /// The rebuilt TcGlobals keeps the framework values, directoryToResolveRelativePaths included: that is the one
 /// of the project that built the framework imports. Only code generation reads it.
 let TcGlobalsForTcConfig (tcConfig: TcConfig) (frameworkTcGlobals: TcGlobals) =
@@ -1286,7 +1290,20 @@ let TcGlobalsForTcConfig (tcConfig: TcConfig) (frameworkTcGlobals: TcGlobals) =
     if g.options = options then
         g
     else
-        TcGlobals(g.compilingFSharpCore, g.ilg, g.fslibCcu, g.directoryToResolveRelativePaths, g.tryFindSysTypeCcuHelper, options)
+        tcGlobalsByOptions
+            .GetValue(g, fun _ -> ConcurrentDictionary())
+            .GetOrAdd(
+                options,
+                fun options ->
+                    TcGlobals(
+                        g.compilingFSharpCore,
+                        g.ilg,
+                        g.fslibCcu,
+                        g.directoryToResolveRelativePaths,
+                        g.tryFindSysTypeCcuHelper,
+                        options
+                    )
+            )
 
 //----------------------------------------------------------------------------
 // TcImports

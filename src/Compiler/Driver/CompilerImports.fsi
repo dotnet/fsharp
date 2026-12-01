@@ -156,7 +156,7 @@ type RawFSharpAssemblyData =
 
 /// The TcGlobals for tcConfig, given the TcGlobals cached with its framework imports, which may have been
 /// built for another project: that one when it carries tcConfig's options, otherwise a new one built from
-/// its framework values and tcConfig's options.
+/// its framework values and tcConfig's options, shared by every tcConfig with the same options.
 val TcGlobalsForTcConfig: tcConfig: TcConfig -> frameworkTcGlobals: TcGlobals -> TcGlobals
 
 /// Represents a table of imported assemblies with their resolutions.
