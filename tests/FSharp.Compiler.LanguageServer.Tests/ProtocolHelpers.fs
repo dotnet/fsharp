@@ -85,6 +85,11 @@ let initializeLanguageServer (workspace) =
     let workspace = defaultArg workspace (FSharpWorkspace())
     createLanguageServer workspace None
 
+let withoutSyntheticProjects =
+    Some
+        { FSharpLanguageServerConfig.Default with
+            EnabledFeatures = { FSharpLanguageServerFeatures.Default with SyntheticProjects = false } }
+
 [<Literal>]
 let cleanCode = "let x = 1"
 

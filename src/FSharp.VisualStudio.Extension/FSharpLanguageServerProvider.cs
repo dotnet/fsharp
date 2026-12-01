@@ -248,12 +248,14 @@ internal class FSharpLanguageServerProvider : LanguageServerProvider
 
         // Only semantic tokens are wired up. Diagnostics and code actions stay
         // false here so the capabilities override (which also hardcodes them
-        // off) and the feature config agree.
+        // off) and the feature config agree. Synthetic projects for scripts and
+        // loose files only serve LSP highlighting, so they follow the provider setting.
         var serverConfig = new FSharpLanguageServerConfig(
             new FSharpLanguageServerFeatures(
                 diagnostics: false,
                 codeActions: false,
-                semanticTokens: true
+                semanticTokens: true,
+                syntheticProjects: await this.ReadEffectiveProviderAsync(cancellationToken) == FSharpExtensionSettings.LSP
                 ));
         _semanticTokensEnabled = serverConfig.EnabledFeatures.SemanticTokens;
 

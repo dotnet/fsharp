@@ -5,6 +5,8 @@ type FSharpLanguageServerFeatures =
         Diagnostics: bool
         CodeActions: bool
         SemanticTokens: bool
+        /// Gives documents that no registered project contains (scripts, loose files) a project of their own.
+        SyntheticProjects: bool
     }
 
     static member Default =
@@ -12,6 +14,7 @@ type FSharpLanguageServerFeatures =
             Diagnostics = true
             CodeActions = false
             SemanticTokens = true
+            SyntheticProjects = true
         }
 
 type FSharpLanguageServerConfig =

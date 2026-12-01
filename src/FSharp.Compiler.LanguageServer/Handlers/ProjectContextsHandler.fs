@@ -82,7 +82,7 @@ type ActiveProjectContextHandler() =
                         let projectPath = Path.GetFullPath request.ProjectFileName
 
                         let snapshot =
-                            context.Workspace.Query.GetProjectSnapshotsForFile(request.Uri)
+                            context.LspServices.GetRequiredService<SyntheticProjects>().ProjectsFor(request.Uri)
                             |> Array.tryFind (fun snapshot ->
                                 let compilerOutput = snapshot.ProjectConfig.CommandLineOptions |> findOutputFileName
 
@@ -140,7 +140,8 @@ type ProjectContextsHandler() =
             | null -> Task.FromResult(empty)
             | textDoc when isNull textDoc.Uri -> Task.FromResult(empty)
             | textDoc ->
-                let snapshots = context.Workspace.Query.GetProjectSnapshotsForFile(textDoc.Uri)
+                let snapshots =
+                    context.LspServices.GetRequiredService<SyntheticProjects>().ProjectsFor(textDoc.Uri)
 
                 let projectContexts =
                     snapshots

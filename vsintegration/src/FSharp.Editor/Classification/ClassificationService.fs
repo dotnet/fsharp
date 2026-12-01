@@ -165,9 +165,9 @@ type internal FSharpClassificationService(provider: string, options: EditorOptio
         let struct (_, provider) = HighlightingTelemetry.readProvider serviceProvider
         FSharpClassificationService(provider, options, HighlightingTelemetry.instance)
 
-    /// The LSP server only classifies semantically documents of the projects it is given, so legacy
-    /// keeps classifying F# Miscellaneous Files (scripts, loose files) and metadata (dotnet/fsharp#20972).
-    static member ShouldClassify(provider, workspaceKind, isOpenDocument, isFSharpMiscellaneousOrMetadata) =
+    /// The LSP server synthesizes projects for scripts and loose files, but cannot see the references of
+    /// metadata-as-source documents, so legacy keeps classifying F# Metadata documents (dotnet/fsharp#20972).
+    static member ShouldClassify(provider, workspaceKind, isOpenDocument, isFSharpMetadata) =
         let isLspEditorWorkspace =
             workspaceKind = WorkspaceKind.Host
             || workspaceKind = WorkspaceKind.MiscellaneousFiles
@@ -175,7 +175,7 @@ type internal FSharpClassificationService(provider: string, options: EditorOptio
         provider <> "lsp"
         || not isLspEditorWorkspace
         || not isOpenDocument
-        || isFSharpMiscellaneousOrMetadata
+        || isFSharpMetadata
 
     interface IFSharpClassificationService with
         // Do not perform classification if we don't have project options (#defines matter)
@@ -238,12 +238,7 @@ type internal FSharpClassificationService(provider: string, options: EditorOptio
 
             if
                 not (
-                    FSharpClassificationService.ShouldClassify(
-                        provider,
-                        workspace.Kind,
-                        isOpenDocument,
-                        document.Project.IsFSharpMiscellaneousOrMetadata
-                    )
+                    FSharpClassificationService.ShouldClassify(provider, workspace.Kind, isOpenDocument, document.Project.IsFSharpMetadata)
                 )
             then
                 Task.CompletedTask

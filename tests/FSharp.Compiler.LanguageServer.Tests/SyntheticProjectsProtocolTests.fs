@@ -1,0 +1,110 @@
+module LanguageServer.SyntheticProjectsProtocolTests
+
+open System
+open System.IO
+open System.Threading.Tasks
+open Xunit
+
+open FSharp.Compiler.CodeAnalysis.ProjectSnapshot
+open FSharp.Compiler.CodeAnalysis.Workspace
+open FSharp.Test.ProjectGeneration.WorkspaceHelpers
+open LanguageServer.ProtocolHelpers
+open LanguageServer.SemanticTokensHelpers
+
+#nowarn "57"
+
+let private looseFile (extension: string) (content: string) =
+    let directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString())
+    Directory.CreateDirectory directory |> ignore
+    let path = Path.Combine(directory, "Loose" + extension)
+    File.WriteAllText(path, content)
+    Uri path
+
+let private tokenTypeAt (client: TestRpcClient) file line character =
+    task {
+        let! tokens = pullSemanticTokensFull client file
+        return decodeSemanticTokens (getSemanticTokensLegend client) tokens.Data |> findTokenAtPosition line character |> Option.map _.TokenType
+    }
+
+let private waitForTokenType (client: TestRpcClient) file line character expected =
+    task {
+        let deadline = DateTime.UtcNow.AddSeconds 60.
+        let mutable actual = None
+
+        while actual <> Some expected && DateTime.UtcNow < deadline do
+            let! tokenType = tokenTypeAt client file line character
+            actual <- tokenType
+            if actual <> Some expected then do! Task.Delay 50
+
+        Assert.Equal(Some expected, actual)
+    }
+
+[<Theory>]
+[<InlineData(true)>]
+[<InlineData(false)>]
+let ``Loose files are classified semantically only with synthetic projects enabled`` (enabled: bool) =
+    task {
+        let config = if enabled then None else withoutSyntheticProjects
+        let! client = createLanguageServer (FSharpWorkspace()) config
+        let content = "module M\nlet helper x = x\nlet result = helper 1"
+        let file = looseFile ".fs" content
+        do! openDocument client file content 1
+
+        let! tokenType = tokenTypeAt client file 2 13
+        let! contexts = getProjectContexts client file
+
+        if enabled then
+            Assert.Equal(Some "FSharp.Function", tokenType)
+            Assert.Equal("Loose.fs", (Assert.Single contexts.ProjectContexts).Label)
+        else
+            Assert.NotEqual(Some "FSharp.Function", tokenType)
+            Assert.Empty(contexts.ProjectContexts)
+            Assert.Empty(client.Workspace.Query.GetProjectSnapshotsForFile file)
+    }
+
+[<Fact>]
+let ``Script projects are rebuilt when their load directives change`` () =
+    task {
+        let! client = initializeLanguageServer None
+        let before = "let result = Lib.helper 1"
+        let script = looseFile ".fsx" before
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName script.LocalPath, "Lib.fsx"), "let helper x = x + 1")
+        do! openDocument client script before 1
+        let deadline = DateTime.UtcNow.AddSeconds 60.
+        let mutable contexts = 0
+
+        while contexts = 0 && DateTime.UtcNow < deadline do
+            let! result = getProjectContexts client script
+            contexts <- result.ProjectContexts.Length
+            if contexts = 0 then do! Task.Delay 50
+
+        Assert.Equal(1, contexts)
+        let! unresolved = tokenTypeAt client script 0 17
+        Assert.NotEqual(Some "FSharp.Function", unresolved)
+
+        do! changeDocument client script ("#load \"Lib.fsx\"\n" + before) 2
+        do! waitForTokenType client script 1 17 "FSharp.Function"
+    }
+
+[<Fact>]
+let ``Synthetic projects are dropped on close and superseded by registered projects`` () =
+    task {
+        let! client = initializeLanguageServer None
+        let file = looseFile ".fs" cleanCode
+        do! openDocument client file cleanCode 1
+        let! _ = getProjectContexts client file
+        Assert.Single(client.Workspace.Query.GetProjectSnapshotsForFile file) |> ignore
+
+        client.Workspace.Projects.AddOrUpdate(ProjectConfig.Empty(name = "Registered"), [ file.LocalPath ]) |> ignore
+        let! contexts = getProjectContexts client file
+        Assert.Equal("Registered", (Assert.Single contexts.ProjectContexts).Label)
+        Assert.Single(client.Workspace.Query.GetProjectSnapshotsForFile file) |> ignore
+
+        let other = looseFile ".fs" cleanCode
+        do! openDocument client other cleanCode 1
+        let! _ = getProjectContexts client other
+        Assert.Single(client.Workspace.Query.GetProjectSnapshotsForFile other) |> ignore
+        do! closeDocument client other
+        let! _ = getProjectContexts client other
+        Assert.Empty(client.Workspace.Query.GetProjectSnapshotsForFile other)
+    }

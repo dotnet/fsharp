@@ -48,11 +48,19 @@ type FSharpRequestContext
         let explicitContext = tryGetProjectContext textDocument
         let activeContext = this.TryGetActiveProjectContext textDocument.Uri
 
+        let candidates =
+            lspServices.GetRequiredService<SyntheticProjects>().ProjectsFor textDocument.Uri
+
+        let snapshot =
+            Option.orElse activeContext explicitContext
+            |> Option.bind (fun context -> candidates |> Array.tryFind (fun snapshot -> snapshot.Identifier = context))
+            |> Option.orElse (Array.tryHead candidates)
+
         {
             Uri = textDocument.Uri
             ExplicitContext = explicitContext
             ActiveContext = activeContext
-            Snapshot = workspace.Query.GetProjectSnapshotForFile(textDocument.Uri, ?context = Option.orElse activeContext explicitContext)
+            Snapshot = snapshot
         }
 
     member internal this.WithDocument(textDocument: TextDocumentIdentifier) =
