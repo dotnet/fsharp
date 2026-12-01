@@ -1262,39 +1262,35 @@ type RawFSharpAssemblyData(ilModule: ILModuleDef, ilAssemblyRefs) =
             let attrs = GetCustomAttributesOfILModule ilModule
             List.exists (IsMatchingSignatureDataVersionAttr(parseILVersion FSharpBinaryMetadataFormatRevision)) attrs
 
-/// The options a TcGlobals takes from tcConfig. A record expression must assign every field, so an option
-/// added to TcGlobalsOptions does not compile until it is taken from tcConfig here.
 let private tcGlobalsOptionsOf (tcConfig: TcConfig) : TcGlobalsOptions =
     {
         TcGlobalsOptions.isInteractive = tcConfig.isInteractive
-        TcGlobalsOptions.checkNullness = tcConfig.checkNullness
-        TcGlobalsOptions.useReflectionFreeCodeGen = tcConfig.useReflectionFreeCodeGen
-        TcGlobalsOptions.emitDebugInfoInQuotations = tcConfig.emitDebugInfoInQuotations
-        TcGlobalsOptions.noDebugAttributes = tcConfig.noDebugAttributes
-        TcGlobalsOptions.pathMap = tcConfig.pathMap
-        TcGlobalsOptions.langVersion = tcConfig.langVersion
-        TcGlobalsOptions.realsig = tcConfig.realsig
-        TcGlobalsOptions.compilationMode = tcConfig.compilationMode
+        checkNullness = tcConfig.checkNullness
+        useReflectionFreeCodeGen = tcConfig.useReflectionFreeCodeGen
+        emitDebugInfoInQuotations = tcConfig.emitDebugInfoInQuotations
+        noDebugAttributes = tcConfig.noDebugAttributes
+        pathMap = tcConfig.pathMap
+        langVersion = tcConfig.langVersion
+        realsig = tcConfig.realsig
+        compilationMode = tcConfig.compilationMode
     }
 
 /// A TcGlobals builds large caches, so projects with the same options on the same framework imports share one.
 let private tcGlobalsByOptions =
-    System.Runtime.CompilerServices.ConditionalWeakTable<TcGlobals, ConcurrentDictionary<TcGlobalsOptions, TcGlobals>>()
+    WeakMap.getOrCreate (fun (_: TcGlobals) -> ConcurrentDictionary<TcGlobalsOptions, TcGlobals>())
 
-/// The rebuilt TcGlobals keeps the framework values, directoryToResolveRelativePaths included: that is the one
-/// of the project that built the framework imports. Only code generation reads it.
-let TcGlobalsForTcConfig (tcConfig: TcConfig) (frameworkTcGlobals: TcGlobals) =
-    let g = frameworkTcGlobals
+let TcGlobalsForTcConfig (tcConfig: TcConfig) (g: TcGlobals) =
     let options = tcGlobalsOptionsOf tcConfig
 
     if g.options = options then
         g
     else
-        tcGlobalsByOptions
-            .GetValue(g, fun _ -> ConcurrentDictionary())
+        (tcGlobalsByOptions g)
             .GetOrAdd(
                 options,
                 fun options ->
+                    // Keeps directoryToResolveRelativePaths of the project that built the framework imports;
+                    // only code generation reads it.
                     TcGlobals(
                         g.compilingFSharpCore,
                         g.ilg,

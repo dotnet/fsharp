@@ -154,10 +154,9 @@ type RawFSharpAssemblyData =
 
     interface IRawFSharpAssemblyData
 
-/// The TcGlobals for tcConfig, given the TcGlobals cached with its framework imports, which may have been
-/// built for another project: that one when it carries tcConfig's options, otherwise a new one built from
-/// its framework values and tcConfig's options, shared by every tcConfig with the same options.
-val TcGlobalsForTcConfig: tcConfig: TcConfig -> frameworkTcGlobals: TcGlobals -> TcGlobals
+/// The TcGlobals for tcConfig's options over the framework imports of g, which may have
+/// been built for another project.
+val TcGlobalsForTcConfig: tcConfig: TcConfig -> g: TcGlobals -> TcGlobals
 
 /// Represents a table of imported assemblies with their resolutions.
 /// Is a disposable object, but it is recommended not to explicitly call Dispose unless you absolutely know nothing will be using its contents after the disposal.
