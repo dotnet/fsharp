@@ -62,13 +62,6 @@ let matchesAssembly (assemblyBytes: byte[]) (pdbBytes: byte[]) =
     | Some expected, Some metadata -> metadata.ContentId.AsSpan().SequenceEqual(expected)
     | _ -> false
 
-/// Creates a portable PDB snapshot only when its content ID matches the assembly.
-let tryCreateSnapshotForAssembly (assemblyBytes: byte[]) (pdbBytes: byte[]) =
-    if matchesAssembly assemblyBytes pdbBytes then
-        Some(createSnapshot pdbBytes)
-    else
-        None
-
 /// Emit a PDB delta for the given hot reload generation.
 /// Takes the metadata EncLog and EncMap (using TableName for type safety)
 /// and produces a Portable PDB delta that matches the metadata delta.

@@ -501,14 +501,10 @@ type FSharpChecker
 
     let createBaseline outputPath =
         let ilModule, assemblyBytes = readAssembly outputPath
-        let pdbPath = Path.ChangeExtension(outputPath, ".pdb")
 
         let portablePdbSnapshot =
-            if File.Exists pdbPath then
-                File.ReadAllBytes pdbPath
-                |> HotReloadPdb.tryCreateSnapshotForAssembly assemblyBytes
-            else
-                None
+            FSharpHotReloadFileSystem.tryReadMatchingPdb assemblyBytes outputPath
+            |> Option.map HotReloadPdb.createSnapshot
 
         // A rewrite can reorder definitions. Original image bytes require tokens from the original metadata rows.
         HotReloadBaseline.createFromEmittedArtifacts
