@@ -182,6 +182,25 @@ module private Sources =
 
 module TypedTreeDiffTests =
 
+    [<Theory>]
+    [<InlineData("exception E of int", "exception E of string")>]
+    [<InlineData("do printfn \"a\"", "do printfn \"b\"")>]
+    [<InlineData("", "do printfn \"b\"")>]
+    [<InlineData("do printfn \"a\"", "")>]
+    [<InlineData("type C() = static member val P = 1 with get, set", "type C() = static member val P = 2 with get, set")>]
+    let ``edits to exception layout or one-time initialization require restart`` (before: string, after: string) =
+        use harness = new DiffTestHarness()
+        let compile declaration =
+            harness.Rewrite("module Library\nlet unchanged () = ()\n" + declaration + "\n")
+            harness.Compile()
+
+        let baseline = compile before
+        let unchanged = harness.DiffWith EditAndContinueCapabilities.All baseline (compile before)
+        Assert.Empty(unchanged.SemanticEdits)
+        Assert.Empty(unchanged.RudeEdits)
+        let changed = harness.DiffWith EditAndContinueCapabilities.All baseline (compile after)
+        Assert.NotEmpty(changed.RudeEdits)
+
     let private assertRequiredCapabilities expected (result: TypedTreeDiffResult) =
         let actual = result.RequiredCapabilities |> List.map (fun capability -> capability.Name)
         Assert.Equal<string list>(expected, actual)
