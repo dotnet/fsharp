@@ -22,6 +22,9 @@ open FSharp.Compiler.TcGlobals
 open FSharp.Compiler.TypedTree
 open FSharp.Compiler.EnvironmentHelpers
 
+/// Carries compiler errors from in-process emission to the session that requested the update.
+exception internal HotReloadCompilationFailed of FSharpDiagnostic[]
+
 /// A single structured rude-edit diagnostic surfaced when an edit cannot be applied.
 /// Carried (rather than flattened to a string) so the host can report the reason and act on
 /// severity. The Id is the F#-owned FSHRDL* code from RudeEditDiagnostics.diagnosticId.
@@ -536,6 +539,8 @@ type internal FSharpHotReloadService
 
                                                 return Result.Ok(Some freshModule)
                                             with
+                                            | HotReloadCompilationFailed errors ->
+                                                return Result.Error(FSharpHotReloadError.CompilationFailed errors)
                                             | :? OperationCanceledException as ex -> return raise ex
                                             | :? OutOfMemoryException as ex -> return raise ex
                                             | :? StackOverflowException as ex -> return raise ex

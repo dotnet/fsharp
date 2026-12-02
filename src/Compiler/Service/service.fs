@@ -225,6 +225,7 @@ module internal HotReloadIncrementalEmit =
         try
             incremental ()
         with
+        | HotReloadCompilationFailed _
         | :? OperationCanceledException
         | :? OutOfMemoryException
         | :? StackOverflowException
@@ -1191,6 +1192,20 @@ type FSharpChecker
                 } =
                 results.CompilationData
 
+            let diagnostics = CapturingDiagnosticsLogger("HotReloadEmit")
+            let filtered = CompilerDiagnostics.GetDiagnosticsLoggerFilteringByScopedNowarn(tcConfig.diagnosticsOptions, diagnostics)
+            use _ = UseDiagnosticsLogger filtered
+            use _ = UseBuildPhase BuildPhase.CodeGen
+
+            let checkForErrors () =
+                if diagnostics.ErrorCount > 0 then
+                    diagnostics.Diagnostics
+                    |> List.filter (fun diagnostic -> diagnostic.Severity = FSharpDiagnosticSeverity.Error)
+                    |> List.map (fun diagnostic -> FSharpDiagnostic.CreateFromException(diagnostic, true, tcConfig.flatErrors, None))
+                    |> List.toArray
+                    |> HotReloadCompilationFailed
+                    |> raise
+
             // This fast path writes only the implementation assembly. Projects that request a
             // reference assembly must use the normal compiler pipeline so dependents never see a
             // stale reference surface after a successful hot reload update.
@@ -1320,6 +1335,8 @@ type FSharpChecker
                 let file = LowerRuntimeAsync.TransformImplFile tcGlobals runtimeAsyncReportedRanges file
                 let file = LowerLocalMutables.TransformImplFile tcGlobals importMap file
                 let file = LowerCalls.LowerImplFile tcGlobals file
+                // Keep trees with lowering errors out of the reusable optimization prefix.
+                checkForErrors ()
 
                 {
                     ImplFile = file
@@ -1501,6 +1518,9 @@ type FSharpChecker
 
             let assemblyBytes, pdbBytesOpt, _writerTokenMappings, _ =
                 WriteILBinaryInMemoryWithArtifacts(writerOptions, ilxMainModule, normalizeAssemblyRefs)
+
+            // Backend diagnostics can arrive after the writer produces bytes.
+            checkForErrors ()
 
             // WriteILBinaryFile created the output directory; keep that contract.
             match Path.GetDirectoryName outfile with
