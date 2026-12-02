@@ -757,6 +757,25 @@ module HotReloadSessionTests =
 
         File.ReadAllBytes(outfile)
 
+    [<Theory>]
+    [<InlineData(false)>]
+    [<InlineData(true)>]
+    let ``Checked project emission preserves the assembly version selected by fsc`` (explicitVersion: bool) =
+        withProjectDir "fcs-hotreload-assembly-version" (fun projectDir ->
+            let source = "module Library\n[<assembly: System.Reflection.AssemblyVersion(\"1.2.3.4\")>]\ndo ()\n"
+            let path = Path.Combine(projectDir, "Library.fs")
+            let output = Path.Combine(projectDir, "Library.dll")
+            File.WriteAllText(path, source)
+            let checker = createChecker ()
+            let flags = if explicitVersion then [ "--version:2.0.0.0" ] else []
+            let options = prepareProjectOptions checker path output source flags
+            compileProject checker options true
+            let version = AssemblyName.GetAssemblyName(output).Version
+            Assert.Equal((if explicitVersion then Version(2, 0, 0, 0) else Version(1, 2, 3, 4)), version)
+            let results = checkProjectOrFail checker options
+            compileFromCheckedProjectAndReadBytes checker results output |> ignore
+            Assert.Equal(version, AssemblyName.GetAssemblyName(output).Version))
+
     let private withRuntimeAsyncCore (options: FSharpProjectOptions) =
         { options with
             OtherOptions =
@@ -893,6 +912,29 @@ let run (gate: Task<int>) (cleanup: Task) (cleanupStarted: TaskCompletionSource)
                         | other -> failwithf "Expected compilation error FS3919, got %A" other
                         Assert.Equal<byte>(originalDll, File.ReadAllBytes output)
                         Assert.Equal<byte>(originalPdb, File.ReadAllBytes pdb))))
+
+    [<Fact>]
+    let ``In-process deterministic emission rejects a wildcard version from an edit`` () =
+        withProjectDir "fcs-hotreload-wildcard-version" (fun projectDir ->
+            let source version =
+                $"module Library\n[<assembly: System.Reflection.AssemblyVersion(\"{version}\")>]\ndo ()\nlet f () = 1\n"
+            let path = Path.Combine(projectDir, "Library.fs")
+            let output = Path.Combine(projectDir, "Library.dll")
+            let checker = createChecker ()
+            let baseline = source "1.2.3.4"
+            let options = prepareProjectOptions checker path output baseline []
+            writeAndCompile checker path options baseline true
+            let original = File.ReadAllBytes output
+            use session = checker.CreateHotReloadSession()
+            addProjectOrFail session (createProjectSnapshot options)
+            File.WriteAllText(path, source "1.2.*")
+            checker.NotifyFileChanged(path, options) |> Async.RunSynchronouslyImmediate
+            withEnvVar "FSHARP_HOTRELOAD_INPROCESS_COMPILE" "1" (fun () ->
+                match session.EmitDelta(createProjectSnapshot options) |> Async.RunSynchronouslyImmediate with
+                | Error(FSharpHotReloadError.CompilationFailed errors) ->
+                    Assert.Contains(errors, fun diagnostic -> diagnostic.ErrorNumber = 2025)
+                | other -> failwithf "Expected compilation error FS2025, got %A" other)
+            Assert.Equal<byte>(original, File.ReadAllBytes output))
 
     let private emitOrFail (session: FSharpHotReloadSession) snapshot =
         match session.EmitDelta(snapshot) |> Async.RunSynchronouslyImmediate with

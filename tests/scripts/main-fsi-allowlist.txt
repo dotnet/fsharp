@@ -8,6 +8,7 @@ src/Compiler/AbstractIL/ilwritepdb.fsi
 src/Compiler/AbstractIL/EncMethodDebugInformation.fsi
 src/Compiler/CodeGen/IlxGen.fsi
 src/Compiler/Driver/CompilerConfig.fsi
+src/Compiler/Driver/fsc.fsi
 src/Compiler/Optimize/LowerStateMachines.fsi
 src/Compiler/Service/FSharpCheckerResults.fsi
 src/Compiler/Service/service.fsi

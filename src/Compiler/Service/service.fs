@@ -1418,18 +1418,9 @@ type FSharpChecker
 
             let ctok = CompilationThreadToken()
 
-            // Extract AssemblyVersionAttribute from typed assembly attributes, matching fsc's logic.
-            let assemVerFromAttrib =
-                match AttributeHelpers.TryFindStringAttribute tcGlobals "System.Reflection.AssemblyVersionAttribute" topAttrs.assemblyAttrs with
-                | Some versionString ->
-                    try
-                        Some(parseILVersion versionString)
-                    with RecoverableException _ ->
-                        None
-                | _ ->
-                    match tcConfig.version with
-                    | VersionNone -> Some(ILVersionInfo(0us, 0us, 0us, 0us))
-                    | _ -> Some(tcConfig.version.GetVersionInfo tcConfig.implicitIncludeDir)
+            // This writer always emits a deterministic image, even when the cached options omit that flag.
+            let assemVerFromAttrib = getAssemblyVersion tcConfig tcGlobals topAttrs.assemblyAttrs true
+            checkForErrors ()
 
             let ilxMainModule =
                 let m =

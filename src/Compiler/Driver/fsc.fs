@@ -408,6 +408,27 @@ let TryFindVersionAttribute g attrib attribName attribs deterministic =
             None
     | _ -> None
 
+/// Resolves the manifest version using the compiler options and assembly attributes.
+let getAssemblyVersion (tcConfig: TcConfig) tcGlobals assemblyAttrs deterministic =
+    match
+        TryFindVersionAttribute
+            tcGlobals
+            "System.Reflection.AssemblyVersionAttribute"
+            "AssemblyVersionAttribute"
+            assemblyAttrs
+            deterministic
+    with
+    | Some v ->
+        match tcConfig.version with
+        | VersionNone -> Some v
+        | _ ->
+            warning (Error(FSComp.SR.fscAssemblyVersionAttributeIgnored (), rangeStartup))
+            None
+    | _ ->
+        match tcConfig.version with
+        | VersionNone -> Some(ILVersionInfo(0us, 0us, 0us, 0us)) //If no attribute was specified in source then version is 0.0.0.0
+        | _ -> Some(tcConfig.version.GetVersionInfo tcConfig.implicitIncludeDir)
+
 //----------------------------------------------------------------------------
 // Main phases of compilation. These are written as separate functions with explicit argument passing
 // to ensure transient objects are eligible for GC and only actual required information
@@ -766,26 +787,7 @@ let main2
 
     SetThreadDiagnosticsLoggerNoUnwind diagnosticsLogger
 
-    // Try to find an AssemblyVersion attribute
-    let assemVerFromAttrib =
-        match
-            TryFindVersionAttribute
-                tcGlobals
-                "System.Reflection.AssemblyVersionAttribute"
-                "AssemblyVersionAttribute"
-                topAttrs.assemblyAttrs
-                tcConfig.deterministic
-        with
-        | Some v ->
-            match tcConfig.version with
-            | VersionNone -> Some v
-            | _ ->
-                warning (Error(FSComp.SR.fscAssemblyVersionAttributeIgnored (), rangeStartup))
-                None
-        | _ ->
-            match tcConfig.version with
-            | VersionNone -> Some(ILVersionInfo(0us, 0us, 0us, 0us)) //If no attribute was specified in source then version is 0.0.0.0
-            | _ -> Some(tcConfig.version.GetVersionInfo tcConfig.implicitIncludeDir)
+    let assemVerFromAttrib = getAssemblyVersion tcConfig tcGlobals topAttrs.assemblyAttrs tcConfig.deterministic
 
     // write interface, xmldoc
     ReportTime tcConfig "Write Interface File"
