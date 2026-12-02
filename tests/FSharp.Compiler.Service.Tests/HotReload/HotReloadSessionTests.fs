@@ -758,6 +758,16 @@ module HotReloadSessionTests =
 
         File.ReadAllBytes(outfile)
 
+    let private withRuntimeAsyncCore (options: FSharpProjectOptions) =
+        { options with
+            OtherOptions =
+                options.OtherOptions
+                |> Array.map (fun option ->
+                    if option.StartsWith("-r:", StringComparison.Ordinal) && option.EndsWith("FSharp.Core.dll", StringComparison.OrdinalIgnoreCase) then
+                        $"-r:{TargetFrameworkUtil.shippedNetFSharpCorePath.Value}"
+                    else
+                        option) }
+
     [<Theory>]
     [<InlineData(false)>]
     [<InlineData(true)>]
@@ -784,16 +794,7 @@ let run (gate: Task<int>) (cleanup: Task) (cleanupStarted: TaskCompletionSource)
             let outputPath = Path.Combine(projectDir, "Library.dll")
             File.WriteAllText(sourcePath, source)
             let checker = createChecker ()
-            let options = prepareProjectOptions checker sourcePath outputPath source []
-            let options =
-                { options with
-                    OtherOptions =
-                        options.OtherOptions
-                        |> Array.map (fun option ->
-                            if option.StartsWith("-r:", StringComparison.Ordinal) && option.EndsWith("FSharp.Core.dll", StringComparison.OrdinalIgnoreCase) then
-                                $"-r:{TargetFrameworkUtil.shippedNetFSharpCorePath.Value}"
-                            else
-                                option) }
+            let options = prepareProjectOptions checker sourcePath outputPath source [] |> withRuntimeAsyncCore
             let results = checkProjectOrFail checker options
             let bytes =
                 withEnvVar "FSHARP_HOTRELOAD_INCREMENTAL_EMIT" (if incremental then "1" else null) (fun () ->
@@ -857,6 +858,42 @@ let run (gate: Task<int>) (cleanup: Task) (cleanupStarted: TaskCompletionSource)
         match session.AddProject(snapshot) |> Async.RunSynchronouslyImmediate with
         | Ok() -> ()
         | Error error -> failwithf "AddProject failed: %A" error
+
+    [<Theory>]
+    [<InlineData(false)>]
+    [<InlineData(true)>]
+    let ``EmitDelta reports a lowering diagnostic and preserves the last successful build`` (incremental: bool) =
+        withProjectDir "fcs-hotreload-lowering-error" (fun projectDir ->
+            let path = Path.Combine(projectDir, "Library.fs")
+            let output = Path.Combine(projectDir, "Library.dll")
+            let pdb = Path.ChangeExtension(output, ".pdb")
+            let source expression =
+                "module Library\nopen System\nopen System.Threading.Tasks\nopen System.Runtime.CompilerServices\nopen Microsoft.FSharp.Core.CompilerServices\n"
+                + "let f (data: int[]) : Task<int> = StateMachineHelpers.__runtimeAsyncReturn (" + expression + ")\n"
+
+            let baseline = source "AsyncHelpers.Await(Task.Delay(1)); data[0]"
+            File.WriteAllText(path, baseline)
+            let checker = createChecker ()
+            let options = prepareProjectOptions checker path output baseline [] |> withRuntimeAsyncCore
+            compileProject checker options true
+            let originalDll = File.ReadAllBytes output
+            let originalPdb = File.ReadAllBytes pdb
+            use session = checker.CreateHotReloadSession()
+            addProjectOrFail session (createProjectSnapshot options)
+
+            File.WriteAllText(path, source "let span = ReadOnlySpan<int>(data) in AsyncHelpers.Await(Task.Delay(1)); span[0]")
+            checker.NotifyFileChanged(path, options) |> Async.RunSynchronouslyImmediate
+            let edited = createProjectSnapshot options
+            withEnvVar "FSHARP_HOTRELOAD_INPROCESS_COMPILE" "1" (fun () ->
+                withEnvVar "FSHARP_HOTRELOAD_INCREMENTAL_EMIT" (if incremental then "1" else null) (fun () ->
+                    // A retry with the same checked input must report the error again, even with a warm optimizer cache.
+                    for _ in 1..2 do
+                        match session.EmitDelta(edited) |> Async.RunSynchronouslyImmediate with
+                        | Error(FSharpHotReloadError.CompilationFailed diagnostics) ->
+                            Assert.Contains(diagnostics, fun diagnostic -> diagnostic.ErrorNumber = 3919)
+                        | other -> failwithf "Expected compilation error FS3919, got %A" other
+                        Assert.Equal<byte>(originalDll, File.ReadAllBytes output)
+                        Assert.Equal<byte>(originalPdb, File.ReadAllBytes pdb))))
 
     let private emitOrFail (session: FSharpHotReloadSession) snapshot =
         match session.EmitDelta(snapshot) |> Async.RunSynchronouslyImmediate with
