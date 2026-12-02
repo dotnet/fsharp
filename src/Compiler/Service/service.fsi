@@ -413,6 +413,16 @@ type public FSharpChecker =
     member Compile: argv: string[] * ?userOpName: string -> Async<FSharpDiagnostic[] * exn option>
 
     /// <summary>
+    /// Compile like Compile, and pass the results of the compilation's own type check to onTypeChecked,
+    /// before optimization and code generation. The results carry no diagnostics, because a type check
+    /// with errors stops the compilation before the call. Their typed tree is shared with the later
+    /// phases of the compilation, so onTypeChecked and its readers must not change it.
+    /// </summary>
+    member CompileWithTypeCheckResults:
+        argv: string[] * onTypeChecked: (FSharpCheckProjectResults -> unit) * ?userOpName: string ->
+            Async<FSharpDiagnostic[] * exn option>
+
+    /// <summary>
     /// Try to get type check results for a file. This looks up the results of recent type checks of the
     /// same file, regardless of contents. The version tag specified in the original check of the file is returned.
     /// If the source of the file has changed the results returned by this function may be out of date, though may

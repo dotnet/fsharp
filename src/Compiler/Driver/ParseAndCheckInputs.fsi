@@ -220,6 +220,12 @@ val AddSignatureResultToTcImplEnv:
 
 val TransformDependencyGraph: graph: Graph<FileIndex> * filePairs: FilePairMap -> Graph<NodeToTypeCheck>
 
+val TypeCheckSinkFactory: System.Threading.AsyncLocal<(TcGlobals -> ITypecheckResultsSink) option>
+
+/// For each implementation file of a graph-checked compilation, the implementation files it depends on, directly or not.
+val TryGetImplFileDependencies:
+    ccu: CcuThunk -> System.Collections.Generic.IReadOnlyDictionary<string, string array> option
+
 /// Finish the checking of multiple inputs
 val CheckMultipleInputsFinish:
     (TcEnv * TopAttribs * 'T option * 'U * 'V) list * TcState -> (TcEnv * TopAttribs * 'T list * 'U list) * TcState

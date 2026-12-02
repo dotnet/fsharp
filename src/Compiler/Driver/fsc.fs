@@ -428,6 +428,9 @@ let getParallelReferenceResolutionFromEnvironment () =
                 Some ParallelReferenceResolution.Off
         | false, _ -> None)
 
+let TypeCheckedHook =
+    System.Threading.AsyncLocal<(TcConfig * TcGlobals * TcImports * TcState * TopAttribs * CheckedImplFile list * string -> unit) option>()
+
 /// First phase of compilation.
 ///   - Set up console encoding and code page settings
 ///   - Process command line, flags and collect filenames
@@ -674,6 +677,10 @@ let main1
 
     AbortOnError(diagnosticsLogger, exiter)
     ReportTime tcConfig "Typechecked"
+
+    match TypeCheckedHook.Value with
+    | Some onTypeChecked -> onTypeChecked (tcConfig, tcGlobals, tcImports, tcState, topAttrs, typedAssembly, assemblyName)
+    | None -> ()
 
     Args(
         ctok,

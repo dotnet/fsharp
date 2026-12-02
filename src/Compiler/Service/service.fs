@@ -16,6 +16,7 @@ open FSharp.Compiler.CompilerOptions
 open FSharp.Compiler.Diagnostics
 open FSharp.Compiler.Driver
 open FSharp.Compiler.DiagnosticsLogger
+open FSharp.Compiler.NameResolution
 open FSharp.Compiler.Symbols
 open FSharp.Compiler.Tokenization
 open FSharp.Compiler.Text
@@ -327,6 +328,50 @@ type FSharpChecker
         async {
             let ctok = CompilationThreadToken()
             return CompileHelpers.compileFromArgs (ctok, argv, legacyReferenceResolver, None, None)
+        }
+
+    member _.CompileWithTypeCheckResults(argv: string[], onTypeChecked: FSharpCheckProjectResults -> unit, ?userOpName: string) =
+        let _userOpName = defaultArg userOpName "Unknown"
+        use _ = Activity.start "FSharpChecker.CompileWithTypeCheckResults" [| Activity.Tags.userOpName, _userOpName |]
+
+        async {
+            let ctok = CompilationThreadToken()
+
+            let sinks = System.Collections.Generic.List<TcResultsSinkImpl>()
+
+            let callback
+                (tcConfig: TcConfig, tcGlobals, tcImports, tcState: ParseAndCheckInputs.TcState, topAttrs, implFiles, assemblyName: string)
+                =
+                let details =
+                    (tcGlobals,
+                     tcImports,
+                     tcState.Ccu,
+                     tcState.CcuSig,
+                     Choice2Of2(async.Return(sinks |> Seq.map (fun sink -> sink.GetSymbolUses()) |> Seq.toArray |> Seq.ofArray)),
+                     Some topAttrs,
+                     (fun () -> None),
+                     AbstractIL.IL.mkSimpleAssemblyRef assemblyName,
+                     tcState.TcEnvFromImpls.AccessRights,
+                     Some implFiles,
+                     [||],
+                     None)
+
+                onTypeChecked (FSharpCheckProjectResults(assemblyName, Some tcConfig, true, [||], Some details))
+
+            TypeCheckedHook.Value <- Some callback
+
+            if isNull (Environment.GetEnvironmentVariable "FCS_CWTC_NOUSES") then
+                ParseAndCheckInputs.TypeCheckSinkFactory.Value <-
+                    Some(fun tcGlobals ->
+                        let sink = TcResultsSinkImpl(tcGlobals)
+                        lock sinks (fun () -> sinks.Add sink)
+                        sink :> ITypecheckResultsSink)
+
+            try
+                return CompileHelpers.compileFromArgs (ctok, argv, legacyReferenceResolver, None, None)
+            finally
+                TypeCheckedHook.Value <- None
+                ParseAndCheckInputs.TypeCheckSinkFactory.Value <- None
         }
 
     /// This function is called when the entire environment is known to have changed for reasons not encoded in the ProjectOptions of any project/compilation.
@@ -675,6 +720,7 @@ open FSharp.Compiler.CompilerConfig
 open FSharp.Compiler.EditorServices
 open FSharp.Compiler.Text.Range
 open FSharp.Compiler.DiagnosticsLogger
+open FSharp.Compiler.NameResolution
 
 type CompilerEnvironment() =
     /// Source file extensions
