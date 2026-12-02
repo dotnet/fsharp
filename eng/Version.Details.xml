@@ -18,35 +18,38 @@
       <Uri>https://github.com/dotnet/msbuild</Uri>
       <Sha>ad616f42ced6d62a1926a19641bd0c4353d185c3</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.CodeAnalysis" Version="5.14.0-1.26557.1">
+    <!-- Roslyn is pinned to 5.14 to match the Roslyn shipped in Visual Studio. FSharp.Editor binds to
+         Microsoft.VisualStudio.LanguageServices at build version; 5.15 fails to load in VS that ships 5.14.
+         Remove the pins once VS ships Roslyn 5.15. -->
+    <Dependency Name="Microsoft.CodeAnalysis" Version="5.14.0-1.26557.1" Pinned="true">
       <Uri>https://github.com/dotnet/roslyn</Uri>
       <Sha>04b3076a13a7fb376613cb17003059000db1beaa</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.CodeAnalysis.Features" Version="5.14.0-1.26557.1">
+    <Dependency Name="Microsoft.CodeAnalysis.Features" Version="5.14.0-1.26557.1" Pinned="true">
       <Uri>https://github.com/dotnet/roslyn</Uri>
       <Sha>04b3076a13a7fb376613cb17003059000db1beaa</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.CodeAnalysis.EditorFeatures" Version="5.14.0-1.26557.1">
+    <Dependency Name="Microsoft.CodeAnalysis.EditorFeatures" Version="5.14.0-1.26557.1" Pinned="true">
       <Uri>https://github.com/dotnet/roslyn</Uri>
       <Sha>04b3076a13a7fb376613cb17003059000db1beaa</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.CodeAnalysis.EditorFeatures.Text" Version="5.14.0-1.26557.1">
+    <Dependency Name="Microsoft.CodeAnalysis.EditorFeatures.Text" Version="5.14.0-1.26557.1" Pinned="true">
       <Uri>https://github.com/dotnet/roslyn</Uri>
       <Sha>04b3076a13a7fb376613cb17003059000db1beaa</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.CodeAnalysis.CSharp" Version="5.14.0-1.26557.1">
+    <Dependency Name="Microsoft.CodeAnalysis.CSharp" Version="5.14.0-1.26557.1" Pinned="true">
       <Uri>https://github.com/dotnet/roslyn</Uri>
       <Sha>04b3076a13a7fb376613cb17003059000db1beaa</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.CodeAnalysis.Compilers" Version="5.14.0-1.26557.1">
+    <Dependency Name="Microsoft.CodeAnalysis.Compilers" Version="5.14.0-1.26557.1" Pinned="true">
       <Uri>https://github.com/dotnet/roslyn</Uri>
       <Sha>04b3076a13a7fb376613cb17003059000db1beaa</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.VisualStudio.LanguageServices" Version="5.14.0-1.26557.1">
+    <Dependency Name="Microsoft.VisualStudio.LanguageServices" Version="5.14.0-1.26557.1" Pinned="true">
       <Uri>https://github.com/dotnet/roslyn</Uri>
       <Sha>04b3076a13a7fb376613cb17003059000db1beaa</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.VisualStudio.LanguageServices.ExternalAccess" Version="5.14.0-1.26557.1">
+    <Dependency Name="Microsoft.VisualStudio.LanguageServices.ExternalAccess" Version="5.14.0-1.26557.1" Pinned="true">
       <Uri>https://github.com/dotnet/roslyn</Uri>
       <Sha>04b3076a13a7fb376613cb17003059000db1beaa</Sha>
     </Dependency>
