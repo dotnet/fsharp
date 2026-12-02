@@ -217,8 +217,8 @@ type internal FSharpHotReloadService
         // whether the store is also registered as the process-wide store the module-level
         // helpers and the fsc emit hook route to.
         sessionStore: FSharp.Compiler.HotReloadState.HotReloadSessionStore,
-        readIlModule: string -> ILModuleDef,
-        createBaseline: TcGlobals -> ILModuleDef -> string -> FSharpEmitBaseline,
+        readAssembly: string -> ILModuleDef * byte[],
+        createBaseline: string -> FSharpEmitBaseline,
         getHotReloadDiffInputs: FSharpCheckProjectResults -> TcGlobals * CheckedAssemblyAfterOptimization,
         getErrorDiagnostics: FSharpDiagnostic[] -> FSharpDiagnostic[],
         waitForStableFile: string -> Async<unit>,
@@ -346,8 +346,7 @@ type internal FSharpHotReloadService
 
                     let baselineResult: Result<_, FSharpHotReloadError> =
                         try
-                            let ilModule = readIlModule outputPath
-                            let baseline = createBaseline tcGlobals ilModule outputPath
+                            let baseline = createBaseline outputPath
                             Ok(baseline, implementationFiles)
                         with RecoverableException ex ->
                             Result.Error(FSharpHotReloadError.DeltaEmissionFailed($"Failed to create hot reload baseline: {ex.Message}"))
@@ -650,10 +649,7 @@ type internal FSharpHotReloadService
                                                 Ok(result.IlModule, result.EmittedArtifacts.AssemblyBytes)
                                             | None ->
                                                 try
-                                                    timeSync "readIlModule" (fun () ->
-                                                        let ilModule = readIlModule outputPath
-                                                        let assemblyBytes = File.ReadAllBytes outputPath
-                                                        Ok(ilModule, assemblyBytes))
+                                                    timeSync "readAssembly" (fun () -> Ok(readAssembly outputPath))
                                                 with RecoverableException ex ->
                                                     Result.Error(
                                                         FSharpHotReloadError.DeltaEmissionFailed(
@@ -675,7 +671,7 @@ type internal FSharpHotReloadService
                                                 | false, _ -> ())
 
                                             // Sequence-point tracking: the fresh compile's on-disk PDB carries the sequence
-                                            // points the IL module read loses (readIlModule attaches no debug
+                                            // points the IL module read loses (readAssembly attaches no debug
                                             // points). It feeds line-shift detection, active-statement
                                             // remapping and the emitted PDB delta. Missing/unreadable PDBs
                                             // degrade gracefully (analysis stays inert, fail closed).
