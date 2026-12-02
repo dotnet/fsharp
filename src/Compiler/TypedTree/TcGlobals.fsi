@@ -949,6 +949,10 @@ type internal TcGlobals =
     /// works on cloned typars that share the original's Name/Range but not its Stamp.
     member RealsigOwnerTypars: unit -> TypedTree.Typar list
 
+    /// [realsig+] Clear the re-hosting registry. Called at each FSI compilation boundary to
+    /// prevent entries from one submission leaking into the next.
+    member RealsigReset: unit -> unit
+
     member ref_tuple1_tcr: TypedTree.EntityRef
 
     member ref_tuple2_tcr: TypedTree.EntityRef

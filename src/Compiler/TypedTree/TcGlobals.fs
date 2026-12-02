@@ -1253,6 +1253,12 @@ type TcGlobals(
       |> Seq.collect (fun (info: RealsigClosureParentInfo) -> info.ownerTypars)
       |> List.ofSeq
 
+  /// [realsig+] Clear the re-hosting registry. Called at each FSI compilation boundary to
+  /// prevent entries from one submission leaking into the next (which would cause the TLR
+  /// reqdTypars filter to wrongly strip typars based on stale (Name, Range) collisions).
+  member _.RealsigReset() =
+      realsigClosureParents <- Map.empty
+
   member _.unionCaseRefEq x y = primUnionCaseRefEq compilingFSharpCore fslibCcu x y
 
   member _.valRefEq x y = primValRefEq compilingFSharpCore fslibCcu x y
