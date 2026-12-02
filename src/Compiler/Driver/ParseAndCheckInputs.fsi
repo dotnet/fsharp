@@ -95,10 +95,9 @@ val ParseOneInputStream:
     stream: Stream ->
         ParsedInput
 
-/// Parse one input source text, merging the warn scopes of its #nowarn and #warnon directives into diagnosticOptions
+/// Parse one input source text
 val ParseOneInputSourceText:
     tcConfig: TcConfig *
-    diagnosticOptions: FSharpDiagnosticOptions *
     lexResourceManager: Lexhelp.LexResourceManager *
     fileName: string *
     isLastCompiland: (bool * bool) *
