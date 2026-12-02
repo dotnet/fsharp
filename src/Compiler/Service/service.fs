@@ -507,12 +507,15 @@ type FSharpChecker
             |> Option.map HotReloadPdb.createSnapshot
 
         // A rewrite can reorder definitions. Original image bytes require tokens from the original metadata rows.
-        HotReloadBaseline.createFromEmittedArtifacts
-            ilModule
-            (HotReloadBaseline.createReadModuleTokenMappings ())
-            assemblyBytes
-            portablePdbSnapshot
-            None
+        let baseline =
+            HotReloadBaseline.createFromEmittedArtifacts
+                ilModule
+                (HotReloadBaseline.createReadModuleTokenMappings ())
+                assemblyBytes
+                portablePdbSnapshot
+                None
+
+        baseline, assemblyBytes
 
     let toHotReloadImplementationSnapshot (typedImplFiles: CheckedImplFile list) : CheckedAssemblyAfterOptimization =
         typedImplFiles
