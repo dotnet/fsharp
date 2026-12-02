@@ -3363,6 +3363,69 @@ let ``Test ProjectForWitnesses2`` () =
       |> shouldEqual expected
 
 //---------------------------------------------------------------------------------------------------------
+// Conversion of calls of generic functions with and without trait constraints
+
+module internal ProjectForWitnessesWithAndWithoutTraits =
+
+    let fileSource1 = """
+module M
+
+let ident (x: 'a) = x
+
+let callIdent() = ident 1
+
+let callAdd (a: int) (b: int) = a + b
+    """
+
+    let createOptions() = createProjectOptions [fileSource1] ["--langversion:8.0"]
+
+    let callCount = 300
+
+    let manyCallsSource =
+        let calls =
+            [ for i in 1 .. callCount -> $"let call{i}() = ident {i}" ]
+            |> String.concat "\n"
+
+        $"module M\n\nlet ident (x: 'a) = x\n\n{calls}\n"
+
+let private checkImplementationFile (options: FSharpProjectOptions) =
+    let exprChecker = FSharpChecker.Create(keepAssemblyContents=true, useTransparentCompiler=CompilerAssertHelpers.UseTransparentCompiler)
+    let wholeProjectResults = exprChecker.ParseAndCheckProject(options) |> Async.RunSynchronouslyImmediate
+    wholeProjectResults.Diagnostics.Length |> shouldEqual 0
+    wholeProjectResults.AssemblyContents.ImplementationFiles.Length |> shouldEqual 1
+    wholeProjectResults.AssemblyContents.ImplementationFiles[0]
+
+[<Fact>]
+let ``Calls of generic functions keep witness arguments only where trait constraints exist`` () =
+    let file1 = checkImplementationFile (ProjectForWitnessesWithAndWithoutTraits.createOptions())
+
+    let expected =
+        ["type M";
+         "let ident(x) = x @ (4,20--4,21)";
+         "let callIdent(unitVar0) = M.ident<Microsoft.FSharp.Core.int> (1) @ (6,18--6,25)";
+         "let callAdd(a) (b) = Operators.op_Addition<Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int> (fun arg0_0 -> fun arg1_0 -> LanguagePrimitives.AdditionDynamic<Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int> (arg0_0,arg1_0),a,b) @ (8,32--8,37)"]
+
+    let actual =
+        printDeclarations None (List.ofSeq file1.Declarations)
+        |> Seq.toList
+
+    actual |> shouldEqual expected
+
+[<Fact>]
+let ``Converting calls of a generic function without trait constraints does not allocate a solver state per call`` () =
+    let file1 = checkImplementationFile (createProjectOptions [ProjectForWitnessesWithAndWithoutTraits.manyCallsSource] ["--langversion:8.0"])
+    let warmup = checkImplementationFile (ProjectForWitnessesWithAndWithoutTraits.createOptions())
+    printDeclarations None (List.ofSeq warmup.Declarations) |> Seq.toList |> ignore
+
+    let before = GC.GetAllocatedBytesForCurrentThread()
+    let printed = printDeclarations None (List.ofSeq file1.Declarations) |> Seq.toList
+    let allocated = GC.GetAllocatedBytesForCurrentThread() - before
+    Assert.NotEmpty printed
+
+    let allocatedPerCall = allocated / int64 ProjectForWitnessesWithAndWithoutTraits.callCount
+    Assert.True(allocatedPerCall < 30000L, $"Converting the calls allocated {allocated} bytes, {allocatedPerCall} bytes per call.")
+
+//---------------------------------------------------------------------------------------------------------
 // This project is for witness arguments, testing for https://github.com/dotnet/fsharp/issues/10364
 
 module internal ProjectForWitnesses3 =
