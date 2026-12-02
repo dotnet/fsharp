@@ -157,6 +157,11 @@ module internal FSharpHotReloadFileSystem =
         | :? System.Security.SecurityException
         | :? NotSupportedException -> None
 
+    /// Record the content that supplied this baseline or delta, even if a build replaces the disk file.
+    let fingerprintAssembly (path: string) (image: byte[]) =
+        use sha = System.Security.Cryptography.SHA256.Create()
+        Some(File.GetLastWriteTimeUtc path, Some(sha.ComputeHash image))
+
     /// A rebuild can replace the DLL before the sibling PDB. Use debug data only from the matching build.
     let tryReadMatchingPdb assemblyBytes (outputPath: string) =
         let pdbPath = Path.ChangeExtension(outputPath, ".pdb")
@@ -225,11 +230,10 @@ type internal FSharpHotReloadService
         // helpers and the fsc emit hook route to.
         sessionStore: FSharp.Compiler.HotReloadState.HotReloadSessionStore,
         readAssembly: string -> ILModuleDef * byte[],
-        createBaseline: string -> FSharpEmitBaseline,
+        createBaseline: string -> FSharpEmitBaseline * byte[],
         getHotReloadDiffInputs: FSharpCheckProjectResults -> TcGlobals * CheckedAssemblyAfterOptimization,
         getErrorDiagnostics: FSharpDiagnostic[] -> FSharpDiagnostic[],
         waitForStableFile: string -> Async<unit>,
-        tryGetOutputFingerprint: string -> (DateTime * byte[] option) option,
         hasOutputFingerprintChanged: string -> (DateTime * byte[] option) option -> (DateTime * byte[] option) option -> bool,
         toPublicDelta: IlxDelta -> FSharpHotReloadDelta,
         mapHotReloadError: HotReloadError -> FSharpHotReloadError
@@ -310,14 +314,15 @@ type internal FSharpHotReloadService
 
                     let baselineResult: Result<_, FSharpHotReloadError> =
                         try
-                            let baseline = createBaseline outputPath
-                            Ok(baseline, implementationFiles)
+                            let baseline, assemblyBytes = createBaseline outputPath
+                            let fingerprint = FSharpHotReloadFileSystem.fingerprintAssembly outputPath assemblyBytes
+                            Ok(baseline, implementationFiles, fingerprint)
                         with RecoverableException ex ->
                             Result.Error(FSharpHotReloadError.DeltaEmissionFailed($"Failed to create hot reload baseline: {ex.Message}"))
 
                     match baselineResult with
                     | Result.Error error -> return Result.Error error
-                    | Ok(baseline, implementationFiles) ->
+                    | Ok(baseline, implementationFiles, fingerprint) ->
                         lock hotReloadGate (fun () ->
                             // Closure mapping: the per-method occurrence-chain -> closure-name
                             // tables were reconstructed from the on-disk CDI occurrence keys by
@@ -363,7 +368,7 @@ type internal FSharpHotReloadService
                                     baseline.ModuleId
                                     outputPath
 
-                            committedOutputFingerprints[projectKey] <- tryGetOutputFingerprint outputPath
+                            committedOutputFingerprints[projectKey] <- fingerprint
                             pendingOutputFingerprints.Remove projectKey |> ignore)
 
                         return Result.Ok()
@@ -405,7 +410,6 @@ type internal FSharpHotReloadService
                 else
                     let tcGlobals, implementationFiles = getHotReloadDiffInputs projectResults
                     do! waitForStableFile outputPath
-                    let outputFingerprint = tryGetOutputFingerprint outputPath
 
                     let sessionActive =
                         lock hotReloadGate (fun () ->
@@ -428,7 +432,7 @@ type internal FSharpHotReloadService
                     if not sessionActive then
                         return Result.Error FSharpHotReloadError.NoActiveSession
                     else
-                        let staleOutputErrorOpt =
+                        let validateOutputFingerprint outputFingerprint =
                             lock hotReloadGate (fun () ->
                                 match editAndContinueService.TryGetSession(projectKey) with
                                 | ValueNone -> None
@@ -470,22 +474,24 @@ type internal FSharpHotReloadService
                                         else
                                             None)
 
-                        match staleOutputErrorOpt with
-                        | Some staleError -> return Result.Error staleError
-                        | None ->
-                            let ilModuleResult: Result<_, FSharpHotReloadError> =
-                                try
-                                    Ok(readAssembly outputPath)
-                                with RecoverableException ex ->
-                                    Result.Error(
-                                        FSharpHotReloadError.DeltaEmissionFailed(
-                                            $"Failed to read updated assembly '{outputPath}': {ex.Message}"
-                                        )
+                        let ilModuleResult: Result<_, FSharpHotReloadError> =
+                            try
+                                Ok(readAssembly outputPath)
+                            with RecoverableException ex ->
+                                Result.Error(
+                                    FSharpHotReloadError.DeltaEmissionFailed(
+                                        $"Failed to read updated assembly '{outputPath}': {ex.Message}"
                                     )
+                                )
 
-                            match ilModuleResult with
-                            | Result.Error error -> return Result.Error error
-                            | Ok(ilModule, assemblyBytes) ->
+                        match ilModuleResult with
+                        | Result.Error error -> return Result.Error error
+                        | Ok(ilModule, assemblyBytes) ->
+                            let outputFingerprint = FSharpHotReloadFileSystem.fingerprintAssembly outputPath assemblyBytes
+
+                            match validateOutputFingerprint outputFingerprint with
+                            | Some staleError -> return Result.Error staleError
+                            | None ->
                                 lock hotReloadGate (fun () ->
                                     match synthesizedTypeMaps.TryGetValue projectKey with
                                     | true, map ->

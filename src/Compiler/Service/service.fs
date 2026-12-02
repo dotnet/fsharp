@@ -275,25 +275,6 @@ type FSharpChecker
 
     let waitForStableFile = FSharpHotReloadFileSystem.waitForStableFile
 
-    let computeFileHash (path: string) : byte[] option =
-        if File.Exists path then
-            try
-                use stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)
-                use sha = System.Security.Cryptography.SHA256.Create()
-                Some(sha.ComputeHash stream)
-            with RecoverableException _ ->
-                None
-        else
-            None
-
-    let tryGetOutputFingerprint (path: string) =
-        if File.Exists path then
-            let timestamp = File.GetLastWriteTimeUtc path
-            let hash = computeFileHash path
-            Some(timestamp, hash)
-        else
-            None
-
     let hasOutputFingerprintChanged path previous current =
         match previous, current with
         | Some(previousTimestamp, previousHash), Some(currentTimestamp, currentHash) ->
@@ -373,12 +354,15 @@ type FSharpChecker
             |> Option.map HotReloadPdb.createSnapshot
 
         // A rewrite can reorder definitions. Original image bytes require tokens from the original metadata rows.
-        HotReloadBaseline.createFromEmittedArtifacts
-            ilModule
-            (HotReloadBaseline.createReadModuleTokenMappings ())
-            assemblyBytes
-            portablePdbSnapshot
-            None
+        let baseline =
+            HotReloadBaseline.createFromEmittedArtifacts
+                ilModule
+                (HotReloadBaseline.createReadModuleTokenMappings ())
+                assemblyBytes
+                portablePdbSnapshot
+                None
+
+        baseline, assemblyBytes
 
     let toHotReloadImplementationSnapshot (typedImplFiles: CheckedImplFile list) : CheckedAssemblyAfterOptimization =
         typedImplFiles
@@ -403,7 +387,6 @@ type FSharpChecker
             getHotReloadDiffInputs,
             getErrorDiagnostics,
             waitForStableFile,
-            tryGetOutputFingerprint,
             hasOutputFingerprintChanged,
             toPublicDelta,
             mapHotReloadError
