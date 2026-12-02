@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Dependencies>
-  <Source Uri="https://github.com/dotnet/dotnet" Mapping="fsharp" Sha="97df1e09d00d5010f8902555a76b7601cdaf232b" BarId="343502" />
+  <Source Uri="https://github.com/dotnet/dotnet" Mapping="fsharp" Sha="706677630a3d7f33debdfe4b747110a6ad1c46d5" BarId="343572" />
   <ProductDependencies>
     <Dependency Name="Microsoft.Build" Version="18.13.0-1.26523.4">
       <Uri>https://github.com/dotnet/msbuild</Uri>
