@@ -453,7 +453,7 @@ type FSharpChecker
         | Some _, None -> true
         | None, None -> false
 
-    let readIlModule path =
+    let readAssembly path =
         let options: ILReaderOptions =
             {
                 pdbDirPath = None
@@ -462,8 +462,10 @@ type FSharpChecker
                 tryGetMetadataSnapshot = fun _ -> None
             }
 
-        use reader = OpenILModuleReader path options
-        reader.ILModuleDef
+        // A rebuild can replace the file. Derive the IL and its metadata tokens from the same image.
+        let assemblyBytes = File.ReadAllBytes path
+        use reader = OpenILModuleReaderFromBytes path assemblyBytes options
+        reader.ILModuleDef, assemblyBytes
 
     let toPublicDelta (delta: IlxDelta) : FSharpHotReloadDelta =
         {
@@ -496,7 +498,8 @@ type FSharpChecker
         | HotReloadError.UnsupportedEdit diagnostics -> FSharpHotReloadError.UnsupportedEdit(FSharpHotReloadRudeEditMapping.ofDiagnostics diagnostics)
         | HotReloadError.DeltaEmissionException ex -> FSharpHotReloadError.DeltaEmissionFailed ex.Message
 
-    let createBaseline (_tcGlobals: TcGlobals) (ilModule: ILModuleDef) (outputPath: string) =
+    let createBaseline outputPath =
+        let ilModule, assemblyBytes = readAssembly outputPath
         let pdbPath = Path.ChangeExtension(outputPath, ".pdb")
 
         let portablePdbSnapshot =
@@ -513,7 +516,7 @@ type FSharpChecker
         HotReloadBaseline.createFromEmittedArtifacts
             ilModule
             (HotReloadBaseline.createReadModuleTokenMappings ())
-            (File.ReadAllBytes outputPath)
+            assemblyBytes
             portablePdbSnapshot
             None
 
@@ -535,7 +538,7 @@ type FSharpChecker
     let createHotReloadService sessionStore =
         FSharpHotReloadService(
             sessionStore,
-            readIlModule,
+            readAssembly,
             createBaseline,
             getHotReloadDiffInputs,
             getErrorDiagnostics,
