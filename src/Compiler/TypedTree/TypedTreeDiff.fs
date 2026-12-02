@@ -1222,8 +1222,12 @@ and private snapshotTycon denv path (tycon: Tycon) =
                         [
                             field.LogicalName
                             tyToString denv field.FormalType
-                            field.FieldAttribs |> Seq.map (attribIdentity denv) |> identityNode "field-attributes"
-                            field.PropertyAttribs |> Seq.map (attribIdentity denv) |> identityNode "property-attributes"
+                            field.FieldAttribs
+                            |> Seq.map (attribIdentity denv)
+                            |> identityNode "field-attributes"
+                            field.PropertyAttribs
+                            |> Seq.map (attribIdentity denv)
+                            |> identityNode "property-attributes"
                         ])
                 |> identityNode "exception"
                 |> fun representation -> sb.Append(representation) |> ignore
