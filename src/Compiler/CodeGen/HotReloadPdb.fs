@@ -55,6 +55,12 @@ let createSnapshot (pdbBytes: byte[]) : PortablePdbSnapshot =
             EntryPointToken = pdbMeta.EntryPointToken
         }
 
+/// Verifies the portable PDB content ID against the CodeView entry in the same assembly image.
+let matchesAssembly (assemblyBytes: byte[]) (pdbBytes: byte[]) =
+    match ILBaselineReader.readCodeViewContentIdFromBytes assemblyBytes, ILBaselineReader.readPortablePdbMetadata pdbBytes with
+    | Some expected, Some metadata -> metadata.ContentId.AsSpan().SequenceEqual(expected)
+    | _ -> false
+
 /// Emit a PDB delta for the given hot reload generation.
 /// Takes the metadata EncLog and EncMap (using TableName for type safety)
 /// and produces a Portable PDB delta that matches the metadata delta.
