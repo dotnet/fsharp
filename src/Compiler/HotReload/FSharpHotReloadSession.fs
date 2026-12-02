@@ -165,6 +165,7 @@ module internal FSharpHotReloadFileSystem =
     /// A rebuild can replace the DLL before the sibling PDB. Use debug data only from the matching build.
     let tryReadMatchingPdb assemblyBytes (outputPath: string) =
         let pdbPath = Path.ChangeExtension(outputPath, ".pdb")
+
         tryReadAllBytes File.ReadAllBytes pdbPath
         |> Option.filter (FSharp.Compiler.HotReloadPdb.matchesAssembly assemblyBytes)
 
@@ -315,7 +316,10 @@ type internal FSharpHotReloadService
                     let baselineResult: Result<_, FSharpHotReloadError> =
                         try
                             let baseline, assemblyBytes = createBaseline outputPath
-                            let fingerprint = FSharpHotReloadFileSystem.fingerprintAssembly outputPath assemblyBytes
+
+                            let fingerprint =
+                                FSharpHotReloadFileSystem.fingerprintAssembly outputPath assemblyBytes
+
                             Ok(baseline, implementationFiles, fingerprint)
                         with RecoverableException ex ->
                             Result.Error(FSharpHotReloadError.DeltaEmissionFailed($"Failed to create hot reload baseline: {ex.Message}"))
@@ -487,7 +491,8 @@ type internal FSharpHotReloadService
                         match ilModuleResult with
                         | Result.Error error -> return Result.Error error
                         | Ok(ilModule, assemblyBytes) ->
-                            let outputFingerprint = FSharpHotReloadFileSystem.fingerprintAssembly outputPath assemblyBytes
+                            let outputFingerprint =
+                                FSharpHotReloadFileSystem.fingerprintAssembly outputPath assemblyBytes
 
                             match validateOutputFingerprint outputFingerprint with
                             | Some staleError -> return Result.Error staleError
