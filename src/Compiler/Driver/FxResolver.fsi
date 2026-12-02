@@ -19,7 +19,8 @@ type internal FxResolver =
         useSdkRefs: bool *
         isInteractive: bool *
         rangeForErrors: Text.range *
-        sdkDirOverride: string option ->
+        sdkDirOverride: string option *
+        fsharpBinariesDirOverride: string option ->
             FxResolver
 
     static member ClearStaticCaches: unit -> unit
