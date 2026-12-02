@@ -157,6 +157,12 @@ module internal FSharpHotReloadFileSystem =
         | :? System.Security.SecurityException
         | :? NotSupportedException -> None
 
+    /// A rebuild can replace the DLL before the sibling PDB. Use debug data only from the matching build.
+    let tryReadMatchingPdb assemblyBytes (outputPath: string) =
+        let pdbPath = Path.ChangeExtension(outputPath, ".pdb")
+        tryReadAllBytes File.ReadAllBytes pdbPath
+        |> Option.filter (FSharp.Compiler.HotReloadPdb.matchesAssembly assemblyBytes)
+
 [<System.Flags>]
 [<Experimental("This FCS API is experimental and subject to change.")>]
 type FSharpHotReloadCapability =
@@ -496,12 +502,7 @@ type internal FSharpHotReloadService
                                 // remapping and the emitted PDB delta. Missing/unreadable PDBs
                                 // degrade gracefully (analysis stays inert, fail closed).
                                 let freshDebugPdb =
-                                    let pdbPath = Path.ChangeExtension(outputPath, ".pdb")
-
-                                    if File.Exists(pdbPath) then
-                                        FSharpHotReloadFileSystem.tryReadAllBytes File.ReadAllBytes pdbPath
-                                    else
-                                        None
+                                    FSharpHotReloadFileSystem.tryReadMatchingPdb assemblyBytes outputPath
 
                                 // Preserve the compiler output. A second write changes row order and tail calls,
                                 // which makes unchanged synthesized methods appear different from the baseline.

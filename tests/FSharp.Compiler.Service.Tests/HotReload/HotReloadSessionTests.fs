@@ -826,6 +826,30 @@ let appValue () = "app generation {generation}"
 """
 
     [<Fact>]
+    let ``A PDB from the previous build cannot supply debug information for a different DLL`` () =
+        withProjectDir "fcs-hotreload-stale-pdb" (fun projectDir ->
+            let sourcePath = Path.Combine(projectDir, "Library.fs")
+            let outputPath = Path.Combine(projectDir, "Library.dll")
+            let pdbPath = Path.ChangeExtension(outputPath, ".pdb")
+            let checker = createChecker ()
+            let options = prepareProjectOptions checker sourcePath outputPath (libSource 0) []
+            writeAndCompile checker sourcePath options (libSource 0) true
+            let originalPdb = File.ReadAllBytes pdbPath
+            use session = checker.CreateHotReloadSession()
+            addProjectOrFail session (createProjectSnapshot options)
+
+            writeAndCompile checker sourcePath options (libSource 1) false
+            File.WriteAllBytes(pdbPath, originalPdb)
+            let snapshot = createProjectSnapshot options
+            let delta = emitOrFail session snapshot
+            Assert.NotEmpty(delta.IL)
+            Assert.True(delta.Pdb.IsNone)
+
+            use nextSession = checker.CreateHotReloadSession()
+            addProjectOrFail nextSession snapshot
+            Assert.True((projectViewOrFail nextSession snapshot).Baseline.PortablePdb.IsNone))
+
+    [<Fact>]
     let ``Disk baseline tokens retain original metadata order for anonymous records`` () =
         withProjectDir "fcs-hotreload-session-original-metadata" (fun projectDir ->
             let fsPath = Path.Combine(projectDir, "Library.fs")
