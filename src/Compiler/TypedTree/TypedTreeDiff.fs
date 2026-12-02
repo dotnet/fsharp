@@ -2189,7 +2189,7 @@ type private BindingSnapshot =
         IsSynthesized: bool
         /// True when a module-level value is initialized into a static field during module
         /// initialization. Its initializer cannot be reapplied as an ordinary method update.
-        IsFieldBackedModuleValue: bool
+        IsOneTimeInitializer: bool
         ContainingEntity: string option
         /// True when editing this member touches generic IL: the compiled method has its own
         /// generic parameters (MVAR) or is declared in a generic type (VAR). Mirrors Roslyn's
@@ -2383,7 +2383,7 @@ let private tryExtensionReceiverName (var: Val) expr =
         receiverName expr
     | _ -> None
 
-let rec private snapshotModuleBinding g denv (path: string list) (map, entities) binding =
+let rec private snapshotModuleBinding g denv onModuleAction (path: string list) (map, entities) binding =
     match binding with
     | ModuleOrNamespaceBinding.Binding b ->
         let snapshot = snapshotBinding g denv path b
@@ -2403,11 +2403,11 @@ let rec private snapshotModuleBinding g denv (path: string list) (map, entities)
             else
                 entities
 
-        snapshotModuleContents g denv (path @ [ moduleEntity.LogicalName ]) (map, entities) contents
+        snapshotModuleContents g denv onModuleAction (path @ [ moduleEntity.LogicalName ]) (map, entities) contents
 
-and private snapshotModuleContents g denv path (map, entities) contents =
+and private snapshotModuleContents g denv onModuleAction path (map, entities) contents =
     match contents with
-    | ModuleOrNamespaceContents.TMDefs defs -> ((map, entities), defs) ||> List.fold (snapshotModuleContents g denv path)
+    | ModuleOrNamespaceContents.TMDefs defs -> ((map, entities), defs) ||> List.fold (snapshotModuleContents g denv onModuleAction path)
     | ModuleOrNamespaceContents.TMDefLet(binding, _) ->
         let snapshot = snapshotBinding g denv path binding
         (Map.add (bindingKey snapshot) snapshot map, entities)
@@ -2418,8 +2418,10 @@ and private snapshotModuleContents g denv path (map, entities) contents =
                 let snapshot = snapshotTycon g denv path tycon
                 Map.add (entityKey snapshot) snapshot acc)
 
-        List.fold (snapshotModuleBinding g denv path) (map, entitiesWithTypes) bindings
-    | ModuleOrNamespaceContents.TMDefDo _ -> (map, entities)
+        List.fold (snapshotModuleBinding g denv onModuleAction path) (map, entitiesWithTypes) bindings
+    | ModuleOrNamespaceContents.TMDefDo(expr, _) ->
+        onModuleAction path expr
+        map, entities
     | ModuleOrNamespaceContents.TMDefOpens _ -> (map, entities)
 
 and private tryGetContainingEntityFullName (var: Val) =
@@ -2629,7 +2631,7 @@ and private snapshotBinding g denv path (TBind(var, expr, _)) =
         QueryShapeDigest = queryShapeDigest
         LambdaOccurrenceData = lambdaOccurrenceData
         IsSynthesized = var.IsCompilerGenerated
-        IsFieldBackedModuleValue = isFieldBackedModuleValue
+        IsOneTimeInitializer = isFieldBackedModuleValue || var.IsClassConstructor
         ContainingEntity = containingEntity
         InGenericContext = inGenericContext
         AttributesDigest = attribsDigest denv var.Attribs
@@ -2808,7 +2810,24 @@ and private snapshotTycon g denv path (tycon: Tycon) =
             sb.Append(string info.IsErased) |> ignore
         | TProvidedNamespaceRepr _ -> sb.Append("|provided-namespace") |> ignore
 #endif
-        | TNoRepr -> sb.Append("|norepr") |> ignore
+        | TNoRepr ->
+            match tycon.ExceptionInfo with
+            | TExnFresh fields ->
+                fields.FieldsByIndex
+                |> Seq.map (fun field ->
+                    identityNode
+                        "exception-field"
+                        [
+                            field.LogicalName
+                            renderEntityType field.FormalType
+                            attribsDigest denv field.FieldAttribs
+                            attribsDigest denv field.PropertyAttribs
+                        ])
+                |> identityNode "exception"
+                |> fun representation -> sb.Append(representation) |> ignore
+            | TExnAbbrevRepr target -> sb.Append("|exception-alias:").Append(compiledTyconName target) |> ignore
+            | TExnAsmRepr target -> sb.Append("|exception-il:").Append(ilTypeReferenceIdentity target) |> ignore
+            | TExnNone -> sb.Append("|norepr") |> ignore
 
         // Base type and implemented interfaces are part of the type's runtime layout but
         // are not carried in TypeReprInfo, so fold them into the non-field digest here. A
@@ -2875,11 +2894,11 @@ and private snapshotTycon g denv path (tycon: Tycon) =
     }
     : EntitySnapshot
 
-let private collectSnapshots g denv (CheckedImplFile(qualifiedNameOfFile = qual; contents = contents)) =
+let private collectSnapshots g denv onModuleAction (CheckedImplFile(qualifiedNameOfFile = qual; contents = contents)) =
     let initialPath = [ qual.Text ]
     let initialBindings: Map<string, BindingSnapshot> = Map.empty
     let initialEntities: Map<string, EntitySnapshot> = Map.empty
-    snapshotModuleContents g denv initialPath (initialBindings, initialEntities) contents
+    snapshotModuleContents g denv onModuleAction initialPath (initialBindings, initialEntities) contents
 
 /// Formats a structured message for a lambda-set change, naming the counts and ordinals
 /// of the added/removed occurrences (e.g. "1 lambda added at ordinal 2").
@@ -3096,15 +3115,15 @@ let private compareBindings
                 }
             )
         elif
-            (baselineBinding.IsFieldBackedModuleValue
-             || updatedBinding.IsFieldBackedModuleValue)
+            (baselineBinding.IsOneTimeInitializer
+             || updatedBinding.IsOneTimeInitializer)
             && baselineBinding.BodyIdentity <> updatedBinding.BodyIdentity
         then
             rude.Add(
                 {
                     Symbol = Some baselineBinding.Symbol
                     Kind = RudeEditKind.Unsupported
-                    Message = "A field-backed module value initializer cannot be reapplied after module initialization."
+                    Message = "An initializer that already ran cannot be reapplied."
                 }
             )
         elif baselineBinding.QueryShapeDigest <> updatedBinding.QueryShapeDigest then
@@ -3797,7 +3816,7 @@ type MemberDebugInfoInput =
 /// occurrence list. Results are ordered deterministically by binding key.
 let collectMemberDebugInfoInputs (g: TcGlobals) (implFile: CheckedImplFile) : MemberDebugInfoInput list =
     let denv = DisplayEnv.Empty g
-    let bindings, _entities = collectSnapshots g denv implFile
+    let bindings, _entities = collectSnapshots g denv (fun _ _ -> ()) implFile
 
     bindings
     |> Map.toList
@@ -3831,8 +3850,14 @@ let diffImplementationFile (g: TcGlobals) (capabilities: EditAndContinueCapabili
     else
         try
             let denv = DisplayEnv.Empty g
-            let baselineBindings, baselineEntities = collectSnapshots g denv baseline
-            let updatedBindings, updatedEntities = collectSnapshots g denv updated
+            let snapshotsWithActions implFile =
+                let mutable actions = []
+                let recordAction path expr = actions <- struct (path, exprIdentity denv expr) :: actions
+                let bindings, entities = collectSnapshots g denv recordAction implFile
+                bindings, entities, actions
+
+            let baselineBindings, baselineEntities, baselineActions = snapshotsWithActions baseline
+            let updatedBindings, updatedEntities, updatedActions = snapshotsWithActions updated
 
             // Compiled names of entities ADDED by this edit: their member bindings are skipped by
             // the binding diff (they ride along with the entity-level Insert edit) regardless of
@@ -3856,7 +3881,19 @@ let diffImplementationFile (g: TcGlobals) (capabilities: EditAndContinueCapabili
 
             {
                 SemanticEdits = semanticEdits @ entityEdits
-                RudeEdits = bindingRudeEdits @ entityRudeEdits
+                RudeEdits =
+                    [
+                        yield! bindingRudeEdits
+                        yield! entityRudeEdits
+                        // Startup actions execute once, in declaration order.
+                        if baselineActions <> updatedActions then
+                            yield
+                                {
+                                    Symbol = None
+                                    Kind = RudeEditKind.Unsupported
+                                    Message = "Module initialization actions cannot be reapplied."
+                                }
+                    ]
                 RequiredCapabilities =
                     bindingRequiredCapabilities @ entityRequiredCapabilities
                     |> Set.ofList
