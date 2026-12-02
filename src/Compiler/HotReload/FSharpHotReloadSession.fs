@@ -170,6 +170,7 @@ module internal FSharpHotReloadFileSystem =
     /// A rebuild can replace the DLL before the sibling PDB. Use debug data only from the matching build.
     let tryReadMatchingPdb assemblyBytes (outputPath: string) =
         let pdbPath = Path.ChangeExtension(outputPath, ".pdb")
+
         tryReadAllBytes File.ReadAllBytes pdbPath
         |> Option.filter (FSharp.Compiler.HotReloadPdb.matchesAssembly assemblyBytes)
 
@@ -368,7 +369,10 @@ type internal FSharpHotReloadService
                     let baselineResult: Result<_, FSharpHotReloadError> =
                         try
                             let baseline, assemblyBytes = createBaseline outputPath
-                            let fingerprint = FSharpHotReloadFileSystem.fingerprintAssembly outputPath assemblyBytes
+
+                            let fingerprint =
+                                FSharpHotReloadFileSystem.fingerprintAssembly outputPath assemblyBytes
+
                             Ok(baseline, implementationFiles, fingerprint)
                         with RecoverableException ex ->
                             Result.Error(FSharpHotReloadError.DeltaEmissionFailed($"Failed to create hot reload baseline: {ex.Message}"))
@@ -565,7 +569,8 @@ type internal FSharpHotReloadService
                                                     ex :? OutOfMemoryException
                                                     || ex :? StackOverflowException
                                                     || ex :? AccessViolationException
-                                                ) ->
+                                                )
+                                                ->
                                                 let outputFingerprintAfterCompile = tryGetOutputFingerprint outputPath
 
                                                 if
@@ -607,7 +612,6 @@ type internal FSharpHotReloadService
                                     // compile ran; only poll for stability when an external writer produced it.
                                     if inProcessCompileResult.IsNone then
                                         do! waitForStableFile outputPath
-
 
                                     let validateOutputFingerprint outputFingerprint =
                                         timeSync "staleCheck" (fun () ->
@@ -681,7 +685,8 @@ type internal FSharpHotReloadService
                                     match ilModuleResult with
                                     | Result.Error error -> return Result.Error error
                                     | Ok(ilModule, assemblyBytes) ->
-                                        let outputFingerprint = FSharpHotReloadFileSystem.fingerprintAssembly outputPath assemblyBytes
+                                        let outputFingerprint =
+                                            FSharpHotReloadFileSystem.fingerprintAssembly outputPath assemblyBytes
 
                                         match validateOutputFingerprint outputFingerprint with
                                         | Some staleError -> return Result.Error staleError
@@ -707,8 +712,7 @@ type internal FSharpHotReloadService
                                                     |> Option.bind (fun result -> result.EmittedArtifacts.PdbBytes)
                                                 with
                                                 | Some _ -> None
-                                                | None ->
-                                                    FSharpHotReloadFileSystem.tryReadMatchingPdb assemblyBytes outputPath
+                                                | None -> FSharpHotReloadFileSystem.tryReadMatchingPdb assemblyBytes outputPath
 
                                             // Both paths retain original output bytes and matching reader tokens.
                                             // A second write changes row order and tail calls in unchanged methods.

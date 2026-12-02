@@ -2408,7 +2408,9 @@ let rec private snapshotModuleBinding g denv onModuleAction (path: string list) 
 
 and private snapshotModuleContents g denv onModuleAction path (map, entities) contents =
     match contents with
-    | ModuleOrNamespaceContents.TMDefs defs -> ((map, entities), defs) ||> List.fold (snapshotModuleContents g denv onModuleAction path)
+    | ModuleOrNamespaceContents.TMDefs defs ->
+        ((map, entities), defs)
+        ||> List.fold (snapshotModuleContents g denv onModuleAction path)
     | ModuleOrNamespaceContents.TMDefLet(binding, _) ->
         let snapshot = snapshotBinding g denv path binding
         (Map.add (bindingKey snapshot) snapshot map, entities)
@@ -3116,8 +3118,7 @@ let private compareBindings
                 }
             )
         elif
-            (baselineBinding.IsOneTimeInitializer
-             || updatedBinding.IsOneTimeInitializer)
+            (baselineBinding.IsOneTimeInitializer || updatedBinding.IsOneTimeInitializer)
             && baselineBinding.BodyIdentity <> updatedBinding.BodyIdentity
         then
             rude.Add(
@@ -3851,13 +3852,19 @@ let diffImplementationFile (g: TcGlobals) (capabilities: EditAndContinueCapabili
     else
         try
             let denv = DisplayEnv.Empty g
+
             let snapshotsWithActions implFile =
                 let mutable actions = []
-                let recordAction path expr = actions <- struct (path, exprIdentity denv expr) :: actions
+
+                let recordAction path expr =
+                    actions <- struct (path, exprIdentity denv expr) :: actions
+
                 let bindings, entities = collectSnapshots g denv recordAction implFile
                 bindings, entities, actions
 
-            let baselineBindings, baselineEntities, baselineActions = snapshotsWithActions baseline
+            let baselineBindings, baselineEntities, baselineActions =
+                snapshotsWithActions baseline
+
             let updatedBindings, updatedEntities, updatedActions = snapshotsWithActions updated
 
             // Compiled names of entities ADDED by this edit: their member bindings are skipped by

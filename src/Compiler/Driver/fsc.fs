@@ -770,7 +770,8 @@ let main2
 
     SetThreadDiagnosticsLoggerNoUnwind diagnosticsLogger
 
-    let assemVerFromAttrib = getAssemblyVersion tcConfig tcGlobals topAttrs.assemblyAttrs tcConfig.deterministic
+    let assemVerFromAttrib =
+        getAssemblyVersion tcConfig tcGlobals topAttrs.assemblyAttrs tcConfig.deterministic
 
     // write interface, xmldoc
     ReportTime tcConfig "Write Interface File"
