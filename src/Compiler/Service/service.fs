@@ -1192,7 +1192,10 @@ type FSharpChecker
                 results.CompilationData
 
             let diagnostics = CapturingDiagnosticsLogger("HotReloadEmit")
-            let filtered = CompilerDiagnostics.GetDiagnosticsLoggerFilteringByScopedNowarn(tcConfig.diagnosticsOptions, diagnostics)
+
+            let filtered =
+                CompilerDiagnostics.GetDiagnosticsLoggerFilteringByScopedNowarn(tcConfig.diagnosticsOptions, diagnostics)
+
             use _ = UseDiagnosticsLogger filtered
             use _ = UseBuildPhase BuildPhase.CodeGen
 
