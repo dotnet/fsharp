@@ -835,7 +835,7 @@ type private BindingSnapshot =
         MetadataText: string
         BodyIdentity: string
         IsSynthesized: bool
-        IsFieldBackedModuleValue: bool
+        IsOneTimeInitializer: bool
         ContainingEntity: string voption
     }
 
@@ -853,6 +853,8 @@ type private FileSnapshot =
     {
         Bindings: Map<string, BindingSnapshot list>
         Entities: Map<string, EntitySnapshot>
+        // Startup actions execute in declaration order. Source locations can move across builds.
+        ModuleActions: struct (string list * string) list
     }
 
 let private symbolId path logicalName stamp kind memberKind isSynthesized compiledName totalArgCount genericArity =
@@ -1013,7 +1015,10 @@ and private snapshotModuleContents g denv path snapshots contents =
                 Entities = entitiesWithTypes
             }
             moduleBindings
-    | ModuleOrNamespaceContents.TMDefDo _
+    | ModuleOrNamespaceContents.TMDefDo(expr, _) ->
+        { snapshots with
+            ModuleActions = struct (path, exprIdentity denv expr) :: snapshots.ModuleActions
+        }
     | ModuleOrNamespaceContents.TMDefOpens _ -> snapshots
 
 and private tryGetContainingEntityFullName (var: Val) =
@@ -1087,7 +1092,7 @@ and private snapshotBinding g denv path (TBind(var, expr, _)) =
                 ]
         BodyIdentity = bodyIdentity
         IsSynthesized = var.IsCompilerGenerated
-        IsFieldBackedModuleValue = isFieldBackedModuleValue
+        IsOneTimeInitializer = isFieldBackedModuleValue || var.IsClassConstructor
         ContainingEntity = containingEntity
     }
 
@@ -1207,7 +1212,24 @@ and private snapshotTycon denv path (tycon: Tycon) =
         | TProvidedTypeRepr info -> sb.Append("|provided:").Append(string info.IsErased) |> ignore
         | TProvidedNamespaceRepr _ -> sb.Append("|provided-namespace") |> ignore
 #endif
-        | TNoRepr -> sb.Append("|norepr") |> ignore
+        | TNoRepr ->
+            match tycon.ExceptionInfo with
+            | TExnFresh fields ->
+                fields.FieldsByIndex
+                |> Seq.map (fun field ->
+                    identityNode
+                        "exception-field"
+                        [
+                            field.LogicalName
+                            tyToString denv field.FormalType
+                            field.FieldAttribs |> Seq.map (attribIdentity denv) |> identityNode "field-attributes"
+                            field.PropertyAttribs |> Seq.map (attribIdentity denv) |> identityNode "property-attributes"
+                        ])
+                |> identityNode "exception"
+                |> fun representation -> sb.Append(representation) |> ignore
+            | TExnAbbrevRepr target -> sb.Append("|exception-alias:").Append(compiledTyconName target) |> ignore
+            | TExnAsmRepr target -> sb.Append("|exception-il:").Append(ilTypeReferenceIdentity target) |> ignore
+            | TExnNone -> sb.Append("|norepr") |> ignore
 
         let superText =
             match tycon.TypeContents.tcaug_super with
@@ -1251,6 +1273,7 @@ let private collectSnapshots g denv (CheckedImplFile(qualifiedNameOfFile = qual;
         {
             Bindings = Map.empty
             Entities = Map.empty
+            ModuleActions = []
         }
         contents
 
@@ -1295,12 +1318,12 @@ let private compareMatchedBinding (baseline: BindingSnapshot) (updated: BindingS
             }
     elif baseline.BodyIdentity = updated.BodyIdentity then
         Choice1Of2 ValueNone
-    elif baseline.IsFieldBackedModuleValue then
+    elif baseline.IsOneTimeInitializer then
         Choice2Of2
             {
                 Symbol = Some baseline.Symbol
                 Kind = RudeEditKind.Unsupported
-                Message = "A field-backed module value initializer cannot be reapplied after module initialization."
+                Message = "An initializer that already ran cannot be reapplied."
             }
     else
         // Exact identities detect body changes. Only accepted body edits need hashes.
@@ -1505,7 +1528,18 @@ let diffImplementationFile (g: TcGlobals) (baseline: CheckedImplFile) (updated: 
 
             {
                 SemanticEdits = List.ofSeq bindingDiff.SemanticEdits
-                RudeEdits = [ yield! bindingDiff.RudeEdits; yield! entityRudeEdits ]
+                RudeEdits =
+                    [
+                        yield! bindingDiff.RudeEdits
+                        yield! entityRudeEdits
+                        if baselineSnapshots.ModuleActions <> updatedSnapshots.ModuleActions then
+                            yield
+                                {
+                                    Symbol = None
+                                    Kind = RudeEditKind.Unsupported
+                                    Message = "Module initialization actions cannot be reapplied."
+                                }
+                    ]
             }
         with ExpressionIdentityTraversalFailed message ->
             {
