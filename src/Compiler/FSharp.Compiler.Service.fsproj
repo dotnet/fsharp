@@ -253,6 +253,7 @@
     <Compile Include="AbstractIL\ilwrite.fsi" />
     <Compile Include="AbstractIL\ilwrite.fs" />
     <!-- Delta streams and tables require ilwrite's markerForUnicodeBytes for #US encoding. -->
+    <!-- These metadata writers depend on markerForUnicodeBytes from ilwrite.fs. -->
     <Compile Include="AbstractIL\IlxDeltaStreams.fs" />
     <Compile Include="AbstractIL\DeltaMetadataEncoding.fs" />
     <Compile Include="AbstractIL\DeltaMetadataTypes.fs" />

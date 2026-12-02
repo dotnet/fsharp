@@ -1,13 +1,12 @@
 namespace FSharp.Compiler.HotReload
 
 open System
-#if NET5_0_OR_GREATER
-open System.Reflection.Metadata
-#endif
-
 open Internal.Utilities.Library
 
 open FSharp.Compiler.EnvironmentHelpers
+#if NET5_0_OR_GREATER
+open System.Reflection.Metadata
+#endif
 
 [<Flags>]
 type internal HotReloadCapabilityFlags =

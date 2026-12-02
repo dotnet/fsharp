@@ -6,6 +6,7 @@ open Xunit
 
 open FSharp.Compiler.AbstractIL.IL
 open FSharp.Compiler.HotReload
+open FSharp.Compiler.Service.Tests.DeltaMetadata
 open FSharp.Compiler.HotReloadState
 open FSharp.Compiler.HotReloadBaseline
 open FSharp.Compiler.AbstractIL.ILBinaryWriter
@@ -95,18 +96,8 @@ module ErrorPathTests =
             else BadImageFormatException "invalid metadata"
 
         let ilModule =
-            mkILSimpleModule
-                "CancellationAssembly"
-                "CancellationModule"
-                true
-                (4, 0)
-                false
-                (mkILTypeDefsComputed (fun () -> raise failure))
-                None
-                None
-                0
-                (mkILExportedTypes [])
-                "v4.0.30319"
+            { MetadataDeltaTestHelpers.createMethodModule () with
+                TypeDefs = mkILTypeDefsComputed (fun () -> raise failure) }
 
         let store = HotReloadSessionStore()
         let service = FSharpEditAndContinueLanguageService(store)

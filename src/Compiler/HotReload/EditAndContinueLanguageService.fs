@@ -338,7 +338,7 @@ type internal FSharpEditAndContinueLanguageService private (getSessionStore: uni
                 // blocks the whole update, leaving the session at the previous generation.
                 let activeStatementRemap =
                     let recompiledTokens =
-                        delta.MethodBodies |> List.map (fun body -> body.MethodToken) |> Set.ofList
+                        delta.AddedOrChangedMethods |> List.map _.MethodToken |> Set.ofList
 
                     ActiveStatementAnalysis.remapActiveStatements
                         session.Baseline.SequencePointSnapshots
@@ -373,7 +373,7 @@ type internal FSharpEditAndContinueLanguageService private (getSessionStore: uni
                             // The delta PDB does not carry EnC CDI rows, so this in-memory chain
                             // is what the closure mapping consumes.
                             let updatedMethodTokens =
-                                delta.MethodBodies |> List.map (fun body -> body.MethodToken)
+                                delta.AddedOrChangedMethods |> List.map _.MethodToken
 
                             let chainedBaseline =
                                 chainEncMethodDebugInfos updatedBaseline request.RefreshedEncDebugInfos updatedMethodTokens

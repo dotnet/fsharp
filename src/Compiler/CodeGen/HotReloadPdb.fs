@@ -20,6 +20,7 @@ let private shouldTracePdb () =
     isEnvVarTruthy EnvironmentVariableNames.HotReloadTracePdb
     || isEnvVarTruthy EnvironmentVariableNames.HotReloadTraceMetadata
 
+/// Computes a deterministic content ID for each portable PDB.
 let private createPortablePdbContentIdProvider (checksumAlgorithm: HashAlgorithm) : Func<IEnumerable<Blob>, BlobContentId> =
     Func<IEnumerable<Blob>, BlobContentId>(fun content ->
         use algorithm =

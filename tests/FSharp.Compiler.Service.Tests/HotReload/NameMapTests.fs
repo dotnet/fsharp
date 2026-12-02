@@ -199,10 +199,21 @@ module NameMapTests =
         let map = FSharpSynthesizedTypeMaps()
 
         // Name doesn't start with basicName@
-        let mismatchedSnapshot = [| struct ("foo", [| "bar@hotreload" |]) |]
+        let mismatchedSnapshot = [| struct ("foo", [| "bar@DebugTypeProxy" |]) |]
         let ex = Assert.Throws<System.ArgumentException>(fun () -> map.LoadSnapshot mismatchedSnapshot)
         Assert.Contains("snapshot key 'foo'", ex.Message)
-        Assert.Contains("bar@hotreload", ex.Message)
+        Assert.Contains("bar@DebugTypeProxy", ex.Message)
+
+    [<Fact>]
+    let ``LoadSnapshot accepts occurrence-keyed hot reload names in allocation buckets`` () =
+        let map = FSharpSynthesizedTypeMaps()
+
+        let snapshot = [| struct ("format", [| "describe@hotreload#g0_o0" |]) |]
+
+        map.LoadSnapshot snapshot
+        map.BeginSession()
+
+        Assert.Equal("describe@hotreload#g0_o0", map.GetOrAddName "format")
 
     [<Fact>]
     let ``LoadSnapshot rejects name without marker`` () =

@@ -866,7 +866,7 @@ let private formatResumableShapeDigest (calls: ResizeArray<string>) =
 /// entity-reference equality: the diff compares trees from different compilations, and
 /// resolved nonlocal entity references only compare equal within one TcImports.
 let private isResumableCodeAppTy g ty =
-    match ty with
+    match stripTyEqns g ty with
     | AppTy g (tcref, _) when tcref.LogicalName.Equals("ResumableCode`2", StringComparison.Ordinal) ->
         (try
             tcref.CompiledRepresentationForNamedType.FullName.Equals(
