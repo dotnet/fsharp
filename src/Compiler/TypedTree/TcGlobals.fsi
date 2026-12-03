@@ -135,6 +135,20 @@ val internal tname_RuntimeArgumentHandle: string = "System.RuntimeArgumentHandle
 [<Literal>]
 val internal tname_IsByRefLikeAttribute: string = "System.Runtime.CompilerServices.IsByRefLikeAttribute"
 
+/// A TcGlobals is reused for another TcConfig on the same framework imports only when these are equal,
+/// so a per-project option belongs here.
+[<RequireQualifiedAccess>]
+type internal TcGlobalsOptions =
+    { isInteractive: bool
+      checkNullness: bool
+      useReflectionFreeCodeGen: bool
+      emitDebugInfoInQuotations: bool
+      noDebugAttributes: bool
+      pathMap: Internal.Utilities.PathMap
+      langVersion: Features.LanguageVersion
+      realsig: bool
+      compilationMode: CompilationMode }
+
 type internal TcGlobals =
 
     new:
@@ -142,21 +156,15 @@ type internal TcGlobals =
         ilg: FSharp.Compiler.AbstractIL.IL.ILGlobals *
         fslibCcu: TypedTree.CcuThunk *
         directoryToResolveRelativePaths: string *
-        isInteractive: bool *
-        checkNullness: bool *
-        useReflectionFreeCodeGen: bool *
         tryFindSysTypeCcuHelper: (string list -> string -> bool -> TypedTree.CcuThunk option) *
-        emitDebugInfoInQuotations: bool *
-        noDebugAttributes: bool *
-        pathMap: Internal.Utilities.PathMap *
-        langVersion: Features.LanguageVersion *
-        realsig: bool *
-        compilationMode: CompilationMode ->
+        options: TcGlobalsOptions ->
             TcGlobals
 
     static member IsInEmbeddableKnownSet: name: string -> bool
 
     member directoryToResolveRelativePaths: string
+
+    member options: TcGlobalsOptions
 
     member noDebugAttributes: bool
 
