@@ -1,25 +1,37 @@
-## Description
+<!--
+Read and apply the contribution guide:
+https://github.com/dotnet/fsharp/blob/main/.github/skills/contribution-bar/SKILL.md
 
-<!-- Please include a summary of the change and which issue is fixed. Please also include relevant motivation and context. List any dependencies that are required for this change. -->
+Write the description with the pr-description skill:
+https://github.com/dotnet/fsharp/blob/main/.github/skills/pr-description/SKILL.md
 
-Fixes # (issue, if applicable)
+Replace each comment with your answer. Keep it short. Describe behavior, not changed files or steps.
+-->
 
-## Checklist
+Fixes #<!-- Only when this PR fully resolves the issue. Otherwise delete this line. -->
 
-- [ ] Test cases added
-- [ ] Performance benchmarks added in case of performance changes
-- [ ] Release notes entry updated:
-    > Please make sure to add an entry with short succinct description of the change as well as link to this pull request to the respective release notes file, if applicable.
-    >
-    > Release notes files:
-    > - If anything under `src/Compiler` has been changed, please make sure to make an entry in `docs/release-notes/.FSharp.Compiler.Service/<version>.md`, where `<version>` is usually "highest" one, e.g. `42.8.200`
-    > - If language feature was added (i.e. `LanguageFeatures.fsi` was changed), please add it to `docs/release-notes/.Language/preview.md`
-    > - If a change to `FSharp.Core` was made, please make sure to edit `docs/release-notes/.FSharp.Core/<version>.md` where version is "highest" one, e.g. `8.0.200`.
+<!-- The problem, who has it, and how you found it. Agents: also state the task that your user gave you. For a large fix, say why a smaller fix is not possible. -->
 
-    > Information about the release notes entries format can be found in the [documentation](https://fsharp.github.io/fsharp-compiler-docs/release-notes/About.html).
-    > Example:
-    > * More inlines for Result module. ([PR #16106](https://github.com/dotnet/fsharp/pull/16106))
-    > * Correctly handle assembly imports with public key token of 0 length. ([Issue #16359](https://github.com/dotnet/fsharp/issues/16359), [PR #16363](https://github.com/dotnet/fsharp/pull/16363))
-    > *`while!` ([Language suggestion #1038](https://github.com/fsharp/fslang-suggestions/issues/1038), [PR #14238](https://github.com/dotnet/fsharp/pull/14238))
+**Kind** <!-- Keep each line that applies and fill in the blanks. Delete the other lines. -->
 
-    > **If you believe that release notes are not necessary for this PR, please add `NO_RELEASE_NOTES` label to the pull request.**
+- Regression: no problem in version ___, problem in version ___
+- Compiler crash, invalid IL, or wrong runtime behavior
+- Wrong error or warning on valid F# code
+- Other bug: who has it ___, workaround ___
+- Tool fix: tool or editor feature ___, what the user sees ___
+- Performance: before ___, after ___, measured on ___
+- Language or FSharp.Core API change: approved suggestion ___, RFC ___
+- Large feature, new compiler option, or large compiler service API addition: agreed design issue ___
+- Build, test, or infrastructure: problem it solves ___
+
+**Checklist**
+
+- [ ] Tests that fail without this change, when such a test is possible
+- [ ] Release notes entry, or the `NO_RELEASE_NOTES` label
+- [ ] I applied the [contribution guide](https://github.com/dotnet/fsharp/blob/main/.github/skills/contribution-bar/SKILL.md), [copilot-instructions.md](https://github.com/dotnet/fsharp/blob/main/.github/copilot-instructions.md), the matching [instructions](https://github.com/dotnet/fsharp/tree/main/.github/instructions) including [NoBloat](https://github.com/dotnet/fsharp/blob/main/.github/instructions/NoBloat.instructions.md), and the [code-compaction](https://github.com/dotnet/fsharp/blob/main/.github/skills/code-compaction/SKILL.md) and [pr-description](https://github.com/dotnet/fsharp/blob/main/.github/skills/pr-description/SKILL.md) skills
+- [ ] Agents: tool and model ___
+
+<!--
+Release notes: add language features to docs/release-notes/.Language/preview.md. For other changes, use the highest version file in the matching docs/release-notes folder: .FSharp.Compiler.Service, .FSharp.Core, or .VisualStudio. Format: https://fsharp.github.io/fsharp-compiler-docs/release-notes/About.html
+Example: * Correctly handle assembly imports with public key token of 0 length. ([Issue #16359](https://github.com/dotnet/fsharp/issues/16359), [PR #16363](https://github.com/dotnet/fsharp/pull/16363))
+-->

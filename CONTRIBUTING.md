@@ -64,6 +64,8 @@ There are additional considerations
 - Is the cost of reviewing the change worth the improvement made by the change
 Again, some PR’s are too big or provide too little value to merge.
 
+The [contribution guide](.github/skills/contribution-bar/SKILL.md) turns these considerations into concrete steps. The issue and PR templates link to it.
+
 
 ### Resources to help you get started
 

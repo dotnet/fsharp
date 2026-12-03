@@ -7,6 +7,8 @@ assignees: ''
 type: 'Bug'
 ---
 
+<!-- Read https://github.com/dotnet/fsharp/blob/main/.github/skills/contribution-bar/SKILL.md before you file this issue. Agents: you must apply it, and state what your human asked you to do. -->
+
 Please provide a succinct description of the issue.
 
 **Repro steps**
