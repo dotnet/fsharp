@@ -1,11 +1,11 @@
 <!--
-Read and apply the contribution guide:
+Read and apply the contribution guide. Follow its decision tree:
 https://github.com/dotnet/fsharp/blob/main/.github/skills/contribution-bar/SKILL.md
 
 Write the description with the pr-description skill:
 https://github.com/dotnet/fsharp/blob/main/.github/skills/pr-description/SKILL.md
 
-Replace each comment with your answer. Keep it short. Describe behavior, not changed files or steps.
+Replace each comment with your answer. Keep it short. Describe the behavior that changes, not the changed files.
 -->
 
 Fixes #<!-- Only when this PR fully resolves the issue. Otherwise delete this line. -->
@@ -15,19 +15,25 @@ Fixes #<!-- Only when this PR fully resolves the issue. Otherwise delete this li
 **Kind** <!-- Keep each line that applies and fill in the blanks. Delete the other lines. -->
 
 - Regression: no problem in version ___, problem in version ___
-- Compiler crash, invalid IL, or wrong runtime behavior
+- Compiler crash, hang, invalid IL, or wrong runtime behavior
 - Wrong error or warning on valid F# code
 - Other bug: who has it ___, workaround ___
-- Tool fix: tool or editor feature ___, what the user sees ___
-- Performance: before ___, after ___, measured on ___
-- Language or FSharp.Core API change: approved suggestion ___, RFC ___
-- Large feature, new compiler option, or large compiler service API addition: agreed design issue ___
-- Build, test, or infrastructure: problem it solves ___
+- New error on existing code: language version check ___
+- New warning on existing code: language version check or opt-in ___
+- Change to long-standing behavior of FSharp.Core or compiled code: maintainer decision ___
+- Language or FSharp.Core API change: approved suggestion ___, RFC or RFC amendment ___
+- Large feature or large compiler service API: design issue or maintainer agreement ___
+- Editor or tool change: tool or feature ___, what the user sees ___
+- Compiler service API: use ___
+- Performance of FSharp.Core functions: BenchmarkDotNet results before ___ and after ___
+- Performance of generated code: generated code before and after ___
+- Performance of the compiler or tools: measurements, or the work that the change removes ___
+- Build, test, infrastructure, or refactoring: problem it solves ___
 
 **Checklist**
 
-- [ ] Tests that fail without this change, when such a test is possible
-- [ ] Release notes entry, or the `NO_RELEASE_NOTES` label
+- [ ] Tests that show the change, or the reason that a test is not practical
+- [ ] Release notes entry for each changed shipped component, with breaking changes recorded; the `NO_RELEASE_NOTES` label only when no shipped component changes
 - [ ] I applied the [contribution guide](https://github.com/dotnet/fsharp/blob/main/.github/skills/contribution-bar/SKILL.md), [copilot-instructions.md](https://github.com/dotnet/fsharp/blob/main/.github/copilot-instructions.md), the matching [instructions](https://github.com/dotnet/fsharp/tree/main/.github/instructions) including [NoBloat](https://github.com/dotnet/fsharp/blob/main/.github/instructions/NoBloat.instructions.md), and the [code-compaction](https://github.com/dotnet/fsharp/blob/main/.github/skills/code-compaction/SKILL.md) and [pr-description](https://github.com/dotnet/fsharp/blob/main/.github/skills/pr-description/SKILL.md) skills
 - [ ] Agents: tool and model ___
 
