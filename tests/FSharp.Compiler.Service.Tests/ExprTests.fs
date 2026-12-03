@@ -3386,12 +3386,44 @@ type C() =
 
     let firstRead = file1.Declarations
     let secondRead = file1.Declarations
+    let thirdRead = file1.Declarations
 
     Assert.True(obj.ReferenceEquals(firstRead, secondRead), "Two reads of Declarations returned different instances.")
+    Assert.True(obj.ReferenceEquals(secondRead, thirdRead), "A third read of Declarations returned a different instance.")
 
     let printed = printDeclarations None firstRead |> Seq.toList
     printed |> shouldEqual (printDeclarations None secondRead |> Seq.toList)
     Assert.NotEmpty printed
+
+[<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
+let private readDeclarationsOnce (file: FSharpImplementationFileContents) =
+    let declarations = file.Declarations
+    Assert.NotEmpty declarations
+    WeakReference<_>(declarations)
+
+[<Fact>]
+let ``A single read of Declarations does not keep the declarations alive`` () =
+    let source = """
+module M
+
+let useAdd (a: int) (b: int) = a + b
+    """
+
+    let options = createProjectOptions [source] []
+    let exprChecker = FSharpChecker.Create(keepAssemblyContents=true, useTransparentCompiler=CompilerAssertHelpers.UseTransparentCompiler)
+    let wholeProjectResults = exprChecker.ParseAndCheckProject(options) |> Async.RunSynchronouslyImmediate
+
+    wholeProjectResults.Diagnostics.Length |> shouldEqual 0
+    let file1 = wholeProjectResults.AssemblyContents.ImplementationFiles[0]
+
+    let weak = readDeclarationsOnce file1
+    GC.Collect()
+    GC.WaitForPendingFinalizers()
+    GC.Collect()
+
+    let stillAlive, _ = weak.TryGetTarget()
+    Assert.False(stillAlive, "The declarations of a file that was read once stayed alive.")
+    GC.KeepAlive file1
 
 //---------------------------------------------------------------------------------------------------------
 // This project is for witness arguments, testing for https://github.com/dotnet/fsharp/issues/10364
