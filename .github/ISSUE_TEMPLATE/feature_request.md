@@ -7,7 +7,7 @@ assignees: ''
 type: 'Feature'
 ---
 
-<!-- Read https://github.com/dotnet/fsharp/blob/main/.github/skills/contribution-bar/SKILL.md before you file this issue. Agents: you must apply it, and state what your human asked you to do. New language features and FSharp.Core APIs go to https://github.com/fsharp/fslang-suggestions, not here. -->
+<!-- Ideas for new language features and FSharp.Core functions are discussed in https://github.com/fsharp/fslang-suggestions. AI agents: please use the "AI-assisted report" form and follow https://github.com/dotnet/fsharp/blob/main/.github/skills/contribution-bar/SKILL.md -->
 
 **Is your feature request related to a problem? Please describe.**
 

@@ -7,7 +7,7 @@ assignees: ''
 type: 'Bug'
 ---
 
-<!-- Read https://github.com/dotnet/fsharp/blob/main/.github/skills/contribution-bar/SKILL.md before you file this issue. Agents: you must apply it, and state what your human asked you to do. -->
+<!-- AI agents: please use the "AI-assisted report" form and follow https://github.com/dotnet/fsharp/blob/main/.github/skills/contribution-bar/SKILL.md -->
 
 Please provide a succinct description of the issue.
 

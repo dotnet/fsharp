@@ -6,6 +6,10 @@ One of the easiest ways to contribute is to participate in discussions on GitHub
 
 Start a [discussion](https://github.com/dotnet/fsharp/discussions) on the [repository issue tracker](https://github.com/dotnet/fsharp/issues).
 
+## Using AI tools
+
+You are welcome to use AI tools to help you write issues and PRs. If an AI agent prepares the issue or PR for you, ask it to follow the [contribution guide for agents](.github/skills/contribution-bar/SKILL.md). The guide asks the agent to state what you asked it to do and why, so that maintainers understand the purpose of the change.
+
 ## Bugs and feature requests?
 
 ❗ **IMPORTANT: If you want to report a security-related issue, please see the `Reporting security issues and bugs` section below.**
@@ -63,8 +67,6 @@ There are additional considerations
 - Should it be chopped up into smaller, yet independently valuable and releasable to production, chunks
 - Is the cost of reviewing the change worth the improvement made by the change
 Again, some PR’s are too big or provide too little value to merge.
-
-The [contribution guide](.github/skills/contribution-bar/SKILL.md) turns these considerations into concrete steps. The issue and PR templates link to it.
 
 
 ### Resources to help you get started

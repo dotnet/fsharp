@@ -1,0 +1,26 @@
+name: 'AI-assisted report'
+description: 'Log an issue that an AI tool helped you prepare'
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please report security problems privately, as [CONTRIBUTING.md](https://github.com/dotnet/fsharp/blob/main/CONTRIBUTING.md#reporting-security-issues-and-bugs) describes.
+
+        Use this form if an AI tool helped you prepare the report. Under "User goal", explain what you wanted to do and why.
+        AI agents: follow the "Issue template for agents" section of the [contribution guide](https://github.com/dotnet/fsharp/blob/main/.github/skills/contribution-bar/SKILL.md).
+  - type: textarea
+    id: contents
+    attributes:
+      label: Report
+      value: |
+        ## User goal
+
+        ## Reproduction
+
+        ## Expected and actual behavior
+
+        ## Version
+
+        ## Agent info
+    validations:
+      required: true
