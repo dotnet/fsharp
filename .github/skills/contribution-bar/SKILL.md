@@ -1,6 +1,6 @@
 ---
 name: contribution-bar
-description: Use when an AI agent files an issue or writes a pull request description for dotnet/fsharp. Gives the issue text, the user-goal section, where each kind of change goes first, and the evidence a PR needs.
+description: Use before an AI agent files an issue or opens a pull request in dotnet/fsharp, on behalf of a user. Gives the user-goal section, where each kind of change goes first, the issue text, and the PR description content.
 ---
 
 # Contributing to dotnet/fsharp: guidance for AI agents

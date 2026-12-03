@@ -1,11 +1,11 @@
 ---
-name: contribution-assessment
-description: Use when a maintainer or a maintainer's review agent assesses whether a dotnet/fsharp issue or PR is ready for code review. Gives the decision tree, the bug bar, the evidence each kind of change needs, and the merit and description results.
+name: pr-assessment
+description: "Assess whether a dotnet/fsharp issue or PR deserves review before code review: bug versus language change, suggestion/RFC/design routing, the bug bar, required evidence, scope, and description. Read-only; reports a merit result, a description result, and notes. Invoke before expert-reviewer."
 ---
 
-# Assessing an issue or PR
+# PR assessment
 
-For maintainers and their review agents. Contributors follow the [contribution-bar skill](https://github.com/dotnet/fsharp/blob/main/.github/skills/contribution-bar/SKILL.md).
+Read-only. Do not post to GitHub, edit code, or run builds. Read the PR or issue, its linked issues, and its release notes. Then apply the rules below and report the three results. After "Ready for code review", hand over to [expert-reviewer](expert-reviewer.md).
 
 ## Decision tree
 
