@@ -2334,6 +2334,10 @@ type internal FsiDynamicCompiler
         let tcState = istate.tcState
         let ilxGenerator = istate.ilxGenerator
         let tcConfig = TcConfig.Create(tcConfigB, validate = false)
+        // [realsig+] Clear the re-hosting registry at each FSI compilation boundary to prevent
+        // entries from one submission leaking into the next (which would cause the TLR reqdTypars
+        // filter to wrongly strip typars based on stale (Name, Range) collisions).
+        istate.tcGlobals.RealsigReset()
 
         let eagerFormat (diag: PhasedDiagnostic) = diag.EagerlyFormatCore true
 
