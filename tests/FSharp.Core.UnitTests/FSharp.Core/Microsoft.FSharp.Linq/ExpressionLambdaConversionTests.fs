@@ -6,6 +6,7 @@ open System
 open System.Linq.Expressions
 open Xunit
 open Microsoft.FSharp.Linq.RuntimeHelpers
+open Microsoft.FSharp.Quotations
 
 type private Counter() =
     let mutable calls = 0
@@ -822,3 +823,21 @@ let ``Query that selects a let of a division by a captured native integer is tra
     let doubled = query { for n in numbers do select (let half = n / divisor in half + half) } |> Seq.toArray
 
     Assert.Equal<nativeint[]>([| 4n; 10n |], doubled)
+
+[<Fact>]
+let ``Nested lets of made strings are converted once each`` () =
+    // Converted twice each, these lets would have their bodies converted 2^24 times
+    let s = Var("s", typeof<string>)
+    let variables = [ for i in 1..24 -> Var($"v{i}", typeof<string>) ]
+    let length (v: Var) = Expr.PropertyGet(Expr.Var v, typeof<string>.GetProperty "Length") |> Expr.Cast<int>
+    let sum = variables |> List.map length |> List.reduce (fun a b -> <@ %a + %b @>)
+    let upper = Expr.Call(Expr.Var s, typeof<string>.GetMethod("ToUpper", Type.EmptyTypes), [])
+    let body = List.foldBack (fun v rest -> Expr.Let(v, upper, rest)) variables (sum :> Expr)
+
+    let lambda =
+        Expr.NewDelegate(typeof<Func<string, int>>, [ s ], body)
+        |> Expr.Cast<Func<string, int>>
+        |> LeafExpressionConverter.QuotationToLambdaExpression
+
+    Assert.False(hasBlock lambda)
+    Assert.Equal(72, lambda.Compile().Invoke "abc")
