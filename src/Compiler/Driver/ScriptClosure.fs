@@ -145,6 +145,7 @@ module ScriptPreprocessClosure =
         (
             legacyReferenceResolver,
             defaultFSharpBinariesDir,
+            fsharpBinariesDirOverride,
             fileName: string,
             codeContext,
             useSimpleResolution,
@@ -175,6 +176,7 @@ module ScriptPreprocessClosure =
                 CopyFSharpCoreFlag.No,
                 tryGetMetadataSnapshot,
                 sdkDirOverride,
+                fsharpBinariesDirOverride,
                 rangeForErrors
             )
 
@@ -615,6 +617,7 @@ module ScriptPreprocessClosure =
         (
             legacyReferenceResolver,
             defaultFSharpBinariesDir,
+            fsharpBinariesDirOverride,
             fileName,
             sourceText,
             caret,
@@ -639,6 +642,7 @@ module ScriptPreprocessClosure =
                 CreateScriptTextTcConfig(
                     legacyReferenceResolver,
                     defaultFSharpBinariesDir,
+                    fsharpBinariesDirOverride,
                     fileName,
                     codeContext,
                     useSimpleResolution,
@@ -667,6 +671,7 @@ module ScriptPreprocessClosure =
             CreateScriptTextTcConfig(
                 legacyReferenceResolver,
                 defaultFSharpBinariesDir,
+                fsharpBinariesDirOverride,
                 fileName,
                 codeContext,
                 useSimpleResolution,
@@ -715,6 +720,7 @@ type LoadClosure with
         (
             legacyReferenceResolver,
             defaultFSharpBinariesDir,
+            fsharpBinariesDirOverride,
             fileName: string,
             sourceText: ISourceText,
             caret: Position option,
@@ -736,6 +742,7 @@ type LoadClosure with
         ScriptPreprocessClosure.GetFullClosureOfScriptText(
             legacyReferenceResolver,
             defaultFSharpBinariesDir,
+            fsharpBinariesDirOverride,
             fileName,
             sourceText,
             caret,
