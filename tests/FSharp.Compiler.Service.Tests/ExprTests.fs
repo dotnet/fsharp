@@ -3407,8 +3407,14 @@ let private collectGarbage () =
     GC.WaitForPendingFinalizers()
     GC.Collect()
 
-[<Fact>]
-let ``A single read of Declarations does not keep the declarations alive`` () =
+[<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
+let private readDeclarationsTwiceWeakly (file: FSharpImplementationFileContents) =
+    let first = file.Declarations
+    let second = file.Declarations
+    Assert.True(obj.ReferenceEquals(first, second), "Two reads of Declarations returned different instances.")
+    WeakReference<_>(second)
+
+let private checkUseAddProject () =
     let source = """
 module M
 
@@ -3420,6 +3426,11 @@ let useAdd (a: int) (b: int) = a + b
     let wholeProjectResults = exprChecker.ParseAndCheckProject(options) |> Async.RunSynchronouslyImmediate
 
     wholeProjectResults.Diagnostics.Length |> shouldEqual 0
+    wholeProjectResults
+
+[<Fact>]
+let ``A single read of Declarations does not keep the declarations alive`` () =
+    let wholeProjectResults = checkUseAddProject ()
     let file1 = wholeProjectResults.AssemblyContents.ImplementationFiles[0]
 
     let weak = readDeclarationsWeakly file1
@@ -3431,17 +3442,7 @@ let useAdd (a: int) (b: int) = a + b
 
 [<Fact>]
 let ``The second read of Declarations keeps the declarations alive for later reads`` () =
-    let source = """
-module M
-
-let useAdd (a: int) (b: int) = a + b
-    """
-
-    let options = createProjectOptions [source] []
-    let exprChecker = FSharpChecker.Create(keepAssemblyContents=true, useTransparentCompiler=CompilerAssertHelpers.UseTransparentCompiler)
-    let wholeProjectResults = exprChecker.ParseAndCheckProject(options) |> Async.RunSynchronouslyImmediate
-
-    wholeProjectResults.Diagnostics.Length |> shouldEqual 0
+    let wholeProjectResults = checkUseAddProject ()
     let file1 = wholeProjectResults.AssemblyContents.ImplementationFiles[0]
 
     let first = readDeclarationsWeakly file1
@@ -3454,6 +3455,24 @@ let useAdd (a: int) (b: int) = a + b
     let secondAlive, secondDeclarations = second.TryGetTarget()
     Assert.True(secondAlive, "The declarations of the second read did not stay alive.")
     Assert.True(obj.ReferenceEquals(secondDeclarations, file1.Declarations), "A third read returned a different instance.")
+
+    let printedAfterRebuild = printDeclarations None secondDeclarations |> Seq.toList
+    let printedByFreshFile = printDeclarations None wholeProjectResults.AssemblyContents.ImplementationFiles[0].Declarations |> Seq.toList
+    printedAfterRebuild |> shouldEqual printedByFreshFile
+    Assert.Contains(printedAfterRebuild, fun line -> line.Contains "useAdd")
+    GC.KeepAlive file1
+
+[<Fact>]
+let ``The second read of Declarations keeps a list that is still alive`` () =
+    let wholeProjectResults = checkUseAddProject ()
+    let file1 = wholeProjectResults.AssemblyContents.ImplementationFiles[0]
+
+    let weak = readDeclarationsTwiceWeakly file1
+    collectGarbage ()
+
+    let alive, declarations = weak.TryGetTarget()
+    Assert.True(alive, "The declarations that two reads returned did not stay alive.")
+    Assert.True(obj.ReferenceEquals(declarations, file1.Declarations), "A third read returned a different instance.")
     GC.KeepAlive file1
 
 //---------------------------------------------------------------------------------------------------------
