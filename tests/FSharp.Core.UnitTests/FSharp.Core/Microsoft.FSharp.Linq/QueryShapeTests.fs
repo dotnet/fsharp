@@ -120,6 +120,7 @@ module private ValidatorTrees =
                quote (Expression.Lambda(innerKey i1, i1))
                quote (Expression.Lambda(resultBody, o2, i2)) |]
 
+[<Collection(nameof FSharp.Test.NotThreadSafeResourceCollection); ReplaceLets>]
 type ProviderShapeValidatorTests() =
 
     static let unnamedRead = [| Violation.ReadsUnnamedMember "Tuple`2" |]
