@@ -49,24 +49,8 @@ module internal PervasiveAutoOpens =
     /// We set the limit to be 80k to account for larger pointer sizes for when F# is running 64-bit.
     val LOH_SIZE_THRESHOLD_BYTES: int
 
-    val reportTime: (string -> unit)
-
     /// Get an initialization hole
     val getHole: r: 'a option ref -> 'a
-
-    type String with
-
-        member inline StartsWithOrdinal: value: string -> bool
-
-        member inline EndsWithOrdinal: value: string -> bool
-
-        member inline EndsWithOrdinalIgnoreCase: value: string -> bool
-
-        member inline IndexOfOrdinal: value: string -> int
-
-        member inline IndexOfOrdinal: value: string * startIndex: int -> int
-
-        member inline IndexOfOrdinal: value: string * startIndex: int * count: int -> int
 
     type Async with
 

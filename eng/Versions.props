@@ -26,14 +26,10 @@
     <FSLanguageVersion>11.2</FSLanguageVersion>
     <!-- -->
     <!-- FSharp.Core version -->
-    <!-- For FSMajorVersion 10, use MinorVersion 1 to indicate breaking changes in FSharp.Core -->
-    <FSMinorVersion Condition="'$(FSMajorVersion)' == '10'">1</FSMinorVersion>
     <FSCorePackageVersionValue>$(FSMajorVersion).$(FSMinorVersion).$(FSBuildVersion)</FSCorePackageVersionValue>
     <FSCoreVersionPrefix>$(FSMajorVersion).$(FSMinorVersion).$(FSBuildVersion)</FSCoreVersionPrefix>
     <FSCoreVersion>$(FSMajorVersion).$(FSMinorVersion).0.0</FSCoreVersion>
     <FSCoreShippedVersion>10.0.101.0</FSCoreShippedVersion>
-    <!-- Reset FSMinorVersion for non-FSharp.Core uses -->
-    <FSMinorVersion Condition="'$(FSMajorVersion)' == '10'">0</FSMinorVersion>
     <!-- -->
     <!-- FSharp.Compiler.Service version -->
     <FCSMajorVersion>43</FCSMajorVersion>
@@ -62,7 +58,7 @@
   <PropertyGroup>
     <!-- These have to be in sync with latest release branch -->
     <VSMajorVersion>18</VSMajorVersion>
-    <VSMinorVersion>8</VSMinorVersion>
+    <VSMinorVersion>15</VSMinorVersion>
     <VSGeneralVersion>$(VSMajorVersion).0</VSGeneralVersion>
     <VSAssemblyVersionPrefix>$(VSMajorVersion).$(VSMinorVersion).0</VSAssemblyVersionPrefix>
     <VSAssemblyVersion>$(VSAssemblyVersionPrefix).0</VSAssemblyVersion>
@@ -97,10 +93,10 @@
     <SystemReflectionEmitVersion>4.7.0</SystemReflectionEmitVersion>
 
     <!-- Shared version groups referenced by multiple PackageVersion entries in eng/Packages.props. -->
-    <!-- Shared pin for the editor packages in eng/Packages.props; must match 18.9.179 (resolved transitively
-         via Microsoft.CodeAnalysis.EditorFeatures / .LanguageServices.ExternalAccess 5.11.0). Full NU1109
-         rationale lives there, next to the 18.9.x pins. -->
-    <VisualStudioEditorPackagesVersion>18.12.46</VisualStudioEditorPackagesVersion>
+    <!-- Shared pin for the editor packages in eng/Packages.props; must match the version resolved transitively
+         via Microsoft.CodeAnalysis.EditorFeatures / .LanguageServices.ExternalAccess. Full NU1109 rationale
+         lives there, next to the Visual Studio SDK pins. -->
+    <VisualStudioEditorPackagesVersion>18.13.5</VisualStudioEditorPackagesVersion>
     <MicrosoftVisualStudioExtensibilityTestingVersion>0.1.800-beta</MicrosoftVisualStudioExtensibilityTestingVersion>
 
     <!-- Apex VS integration-test packages, consumed by-name via $(...) in
