@@ -48,7 +48,7 @@ db.Customers.Where(fun c -> db.Orders.Any(fun o -> o.CustomerId = c.Id))
 // Now: c => Orders.Any(o => o.CustomerId == c.Id)
 ```
 
-**Impact:** When such a tree is compiled and run, the nested lambda reads the outer parameter through a closure where it used to get its value as a constant. A let of the outer lambda that names a member of its parameter is read by the nested lambda when that lambda runs. A nested lambda that reads no parameter of the outer lambda is converted as before, and so is one that cannot be converted.
+**Impact:** When such a tree is compiled and run, the nested lambda reads the outer parameter through a closure where it used to get its value as a constant. With the switch `Switch.Microsoft.FSharp.Linq.ReplaceLetsInExpressionLambdas` on, a let of the outer lambda that names a member of its parameter is read by the nested lambda when that lambda runs. A nested lambda that reads no parameter of the outer lambda is converted as before, and so is one that cannot be converted.
 
 ### Array access uses ArrayIndex
 
