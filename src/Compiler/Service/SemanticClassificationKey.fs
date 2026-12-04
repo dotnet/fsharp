@@ -14,13 +14,8 @@ open FSharp.NativeInterop
 [<Sealed>]
 type SemanticClassificationView(mmf: MemoryMappedFile, length) =
 
-    let buffer = Array.zeroCreate<byte> sizeof<SemanticClassificationItem>
-
-    member _.ReadItem(reader: byref<BlobReader>) =
-        reader.ReadBytes(sizeof<SemanticClassificationItem>, buffer, 0)
-        MemoryMarshal.Cast<byte, SemanticClassificationItem>(Span(buffer)).[0]
-
-    member this.ForEach(f: SemanticClassificationItem -> unit) =
+    member _.ForEach(f: SemanticClassificationItem -> unit) =
+        let buffer = Array.zeroCreate<byte> sizeof<SemanticClassificationItem>
         use view = mmf.CreateViewAccessor(0L, length)
 
         let mutable reader =
@@ -29,7 +24,8 @@ type SemanticClassificationView(mmf: MemoryMappedFile, length) =
         reader.Offset <- 0
 
         while reader.Offset < reader.Length do
-            let item = this.ReadItem(&reader)
+            reader.ReadBytes(sizeof<SemanticClassificationItem>, buffer, 0)
+            let item = MemoryMarshal.Cast<byte, SemanticClassificationItem>(Span(buffer)).[0]
             f item
 
 [<Sealed>]
