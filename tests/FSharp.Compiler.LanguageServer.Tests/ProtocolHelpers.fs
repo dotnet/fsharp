@@ -114,6 +114,11 @@ let closeDocument (client: TestRpcClient) (fileUri: Uri) =
         Methods.TextDocumentDidCloseName,
         DidCloseTextDocumentParams(TextDocument = TextDocumentIdentifier(Uri = fileUri)))
 
+let saveDocument (client: TestRpcClient) (fileUri: Uri) =
+    client.JsonRpc.NotifyWithParameterObjectAsync(
+        Methods.TextDocumentDidSaveName,
+        DidSaveTextDocumentParams(TextDocument = TextDocumentIdentifier(Uri = fileUri)))
+
 let pullDiagnosticResponse (client: TestRpcClient) (fileUri: Uri) =
     client.JsonRpc.InvokeWithParameterObjectAsync<SumType<RelatedFullDocumentDiagnosticReport, RelatedUnchangedDocumentDiagnosticReport>>(
         Methods.TextDocumentDiagnosticName,

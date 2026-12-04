@@ -132,3 +132,61 @@ let ``Script projects follow the script settings`` () =
         settings.Update { PreviewEnabled = false; AssumeDotNetFramework = true }
         do! waitUntil (fun () -> hasOptions (false, true))
     }
+
+let private scriptSnapshot (client: TestRpcClient) script =
+    match client.Workspace.Query.GetProjectSnapshotsForFile script with
+    | [| snapshot |] -> Some snapshot
+    | _ -> None
+
+[<Fact>]
+let ``A directive on the line being edited is resolved once another line is edited`` () =
+    task {
+        let! client = initializeLanguageServer None
+        let rest = "\nlet x = 1"
+        let script = looseFile ".fsx" rest
+        do! openDocument client script rest 1
+        do! waitUntil (fun () -> (scriptSnapshot client script).IsSome)
+
+        let assembly = typeof<FactAttribute>.Assembly.Location
+        let directive = $"#r @\"{assembly}\""
+        let referenced () =
+            scriptSnapshot client script
+            |> Option.exists (fun snapshot -> snapshot.ReferencesOnDisk |> List.exists (fun r -> r.Path = assembly))
+
+        for length in 1 .. directive.Length do
+            do! changeDocument client script (directive.Substring(0, length) + rest) (length + 1)
+
+        let! _ = getProjectContexts client script
+        do! Task.Delay 500
+        Assert.False(referenced (), "A directive is not resolved while its line is being edited.")
+
+        do! changeDocument client script (directive + "\nlet x = 2") (directive.Length + 2)
+        do! waitUntil referenced
+    }
+
+[<Theory>]
+[<InlineData(false)>]
+[<InlineData(true)>]
+let ``Script projects retry a missing load target after an edit or a save`` (save: bool) =
+    task {
+        let retryInterval = if save then TimeSpan.FromHours 1. else TimeSpan.Zero
+        let! client =
+            createLanguageServerWithServices (FSharpWorkspace()) None ignore (fun services ->
+                services.AddSingleton({ Common.SyntheticProjectsOptions.RetryInterval = retryInterval }) |> ignore)
+        let text = "#load \"Lib.fsx\"\nlet result = Lib.helper 1"
+        let script = looseFile ".fsx" text
+        let lib = Path.Combine(Path.GetDirectoryName script.LocalPath, "Lib.fsx")
+        do! openDocument client script text 1
+        do! waitUntil (fun () -> (scriptSnapshot client script).IsSome)
+
+        File.WriteAllText(lib, "let helper x = x + 1")
+
+        if save then
+            do! saveDocument client (Uri lib)
+        else
+            do! changeDocument client script (text + " ") 2
+
+        do! waitUntil (fun () ->
+            scriptSnapshot client script
+            |> Option.exists (fun snapshot -> snapshot.SourceFiles |> Seq.exists (fun f -> f.FileName = lib)))
+    }

@@ -113,6 +113,7 @@ type FSharpLanguageServer
                     Func<IServiceProvider, IOnServerShutdown>(fun services -> services.GetRequiredService<SemanticTokensRefreshQueue>())
                 )
                 .AddSingleton(FSharpScriptSettingsSource())
+                .AddSingleton(SyntheticProjectsOptions.Default)
                 .AddSingleton<SyntheticProjects>()
                 .AddSingleton<IOnServerShutdown>(
                     Func<IServiceProvider, IOnServerShutdown>(fun services -> services.GetRequiredService<SyntheticProjects>())

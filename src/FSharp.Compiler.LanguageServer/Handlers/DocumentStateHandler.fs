@@ -45,6 +45,14 @@ type DocumentStateHandler() =
 
             Task.FromResult(SemanticTokensDeltaPartialResult())
 
+    interface INotificationHandler<DidSaveTextDocumentParams, FSharpRequestContext> with
+        [<LanguageServerEndpoint(Methods.TextDocumentDidSaveName, LanguageServerConstants.DefaultLanguageName)>]
+        member _.HandleNotificationAsync
+            (_request: DidSaveTextDocumentParams, context: FSharpRequestContext, _cancellationToken: CancellationToken)
+            =
+            context.LspServices.GetRequiredService<SyntheticProjects>().DocumentSaved()
+            Task.CompletedTask
+
     interface INotificationHandler<DidCloseTextDocumentParams, FSharpRequestContext> with
         [<LanguageServerEndpoint(Methods.TextDocumentDidCloseName, LanguageServerConstants.DefaultLanguageName)>]
         member _.HandleNotificationAsync
