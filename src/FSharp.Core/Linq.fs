@@ -47,6 +47,12 @@ module LeafExpressionConverter =
         else
             None
 
+    let usesNullAsTrueValue (unionType: Type) =
+        unionType.GetCustomAttributes(typeof<CompilationRepresentationAttribute>, false)
+        |> Array.exists (fun attr ->
+            let flags = (attr :?> CompilationRepresentationAttribute).Flags
+            (flags &&& CompilationRepresentationFlags.UseNullAsTrueValue) = CompilationRepresentationFlags.UseNullAsTrueValue)
+
     let equivHeadTypes (ty1:Type) (ty2:Type) =
         isNamedType(ty1) &&
         if ty1.IsGenericType then
@@ -75,6 +81,24 @@ module LeafExpressionConverter =
 
     let showAll =
         BindingFlags.Public ||| BindingFlags.NonPublic
+
+    // For the getter of a nullary union case: its static property, or the getter itself to keep the call.
+    // Weak keys, so the cache does not keep types in collectible assemblies alive.
+    let nullaryCaseMembers = System.Runtime.CompilerServices.ConditionalWeakTable<MethodInfo, MemberInfo>()
+
+    let getNullaryCaseMember (unionType: Type) (getter: MethodInfo) =
+        match nullaryCaseMembers.TryGetValue getter with
+        | true, caseMember -> caseMember
+        | _ ->
+            nullaryCaseMembers.GetValue(getter, fun _ ->
+                let caseProperty =
+                    if usesNullAsTrueValue unionType then None
+                    else
+                        unionType.GetProperties(BindingFlags.Static ||| showAll)
+                        |> Array.tryFind (fun p -> getter.Equals(p.GetGetMethod(true)))
+                match caseProperty with
+                | Some p -> p :> MemberInfo
+                | None -> getter :> MemberInfo)
 
     let getNonNullableType typ = match Nullable.GetUnderlyingType typ with null -> typ | t -> t
 
@@ -716,8 +740,17 @@ module LeafExpressionConverter =
 
         | NewUnionCase(unionCaseInfo, args) ->
             let methInfo = FSharpValue.PreComputeUnionConstructorInfo(unionCaseInfo, showAll)
-            let argsR = ConvExprsToLinq env args
-            Expression.Call((null:Expression), methInfo, argsR) |> asExpr
+            // Read a nullary case through its static property, as C# does. UseNullAsTrueValue unions such as option
+            // keep the getter call, which F# LINQ providers match (get_None); so does a getter with no property.
+            let caseMember =
+                match args with
+                | [] -> getNullaryCaseMember unionCaseInfo.DeclaringType methInfo
+                | _ -> methInfo :> MemberInfo
+            match caseMember with
+            | :? PropertyInfo as propInfo -> Expression.Property((null:Expression), propInfo) |> asExpr
+            | _ ->
+                let argsR = ConvExprsToLinq env args
+                Expression.Call((null:Expression), methInfo, argsR) |> asExpr
 
 #if !NO_PATTERN_MATCHING_IN_INPUT_LANGUAGE
         | UnionCaseTest(e, unionCaseInfo) ->
