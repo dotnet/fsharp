@@ -439,6 +439,14 @@ module LeafExpressionConverter =
       | NewObject(c, [arg]) when equivHeadTypes c.DeclaringType typeof<Nullable<int>> -> Some arg
       | _ -> None
 
+    /// Whether the application asks for the lets in lambdas handed to a LINQ provider to give way to their values, with
+    /// the AppContext switch 'Switch.Microsoft.FSharp.Linq.ReplaceLetsInExpressionLambdas'. It is off by default, and
+    /// then every let stays a block.
+    let replacesLets () =
+        match AppContext.TryGetSwitch "Switch.Microsoft.FSharp.Linq.ReplaceLetsInExpressionLambdas" with
+        | true, isEnabled -> isEnabled
+        | _ -> false
+
     /// Whether the expression assigns or runs statements, which no provider translates
     let rec hasStatements (expr: Expr) =
         match expr with
@@ -953,7 +961,8 @@ module LeafExpressionConverter =
             // Throw away markers inserted to satisfy C#'s design where they pass an argument
             // or type T to an argument expecting Expression<T>.
             | ImplicitExpressionConversionHelperQ (_, GenericArgs [|_|], [x1]) ->
-                let substituteLets = (env.substituteLets || not env.inExpressionLambda) && not (hasStatements x1)
+                let substituteLets =
+                    replacesLets () && (env.substituteLets || not env.inExpressionLambda) && not (hasStatements x1)
                 ConvExprToLinqInContext { env with inExpressionLambda = true; substituteLets = substituteLets } x1
 
             // Use witnesses if they are available
@@ -1311,7 +1320,8 @@ module LeafExpressionConverter =
 
     let QuotationToExpression (e: Expr) = ConvExprToLinq e
     let QuotationToLambdaExpression (e: Microsoft.FSharp.Quotations.Expr<'T>) =
-        ConvExprToLinqInContext { varEnv = Map.empty; inExpressionLambda = true; substituteLets = not (hasStatements e); letVariables = [] } e :?> Expression<'T>
+        let substituteLets = replacesLets () && not (hasStatements e)
+        ConvExprToLinqInContext { varEnv = Map.empty; inExpressionLambda = true; substituteLets = substituteLets; letVariables = [] } e :?> Expression<'T>
 
     // This contorted compilation is used because LINQ's "Compile" is only allowed on lambda expressions, and LINQ
     // provides no other way to evaluate the expression.
