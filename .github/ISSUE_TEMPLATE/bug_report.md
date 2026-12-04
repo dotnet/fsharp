@@ -18,7 +18,7 @@ Provide the steps required to reproduce the problem:
 1. Step A
 2. Step B
 
-Put a minimal reproduction in the issue as text: few lines, one file, no external packages when possible. A zip file can supplement it.
+When possible, include a small reproduction as text. If possible attach a zip file with the repro case. This often makes it easier for others to reproduce.
 The zip file should ideally represent the situation just before the call/step that is problematic.
 
 **Expected behavior**

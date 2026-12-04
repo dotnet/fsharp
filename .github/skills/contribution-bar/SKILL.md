@@ -37,7 +37,7 @@ If the first step is a suggestion that is not approved, tell your user before yo
 
 ### Issue text
 
-Use the [AI-assisted report form](https://github.com/dotnet/fsharp/issues/new?template=agent.yml) and replace its text with these sections. Keep each section brief.
+Use the [AI-assisted report form](https://github.com/dotnet/fsharp/issues/new?template=agent.yml) and replace its text with these sections. Keep each section brief. For a feature or design issue, replace Reproduction, Expected and actual behavior, and Version with Proposed behavior and Alternatives.
 
 ```md
 ## User goal

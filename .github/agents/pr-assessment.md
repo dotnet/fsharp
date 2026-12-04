@@ -1,6 +1,6 @@
 ---
 name: pr-assessment
-description: "Assess whether a dotnet/fsharp issue or PR deserves review before code review: bug versus language change, suggestion/RFC/design routing, the bug bar, required evidence, scope, and description. Read-only; reports a merit result, a description result, and notes. Invoke before expert-reviewer."
+description: "Assess whether a dotnet/fsharp issue or PR is ready for code review: bug versus language change, suggestion/RFC/design routing, the bug bar, required evidence, scope, and description. Read-only; reports a merit result, a description result, and notes. Invoke before expert-reviewer."
 ---
 
 # PR assessment
