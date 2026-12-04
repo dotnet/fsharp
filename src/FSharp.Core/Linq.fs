@@ -639,51 +639,51 @@ module LeafExpressionConverter =
             | reached -> reached
 
         walk expr = ValueSome true
-    /// Counts the reads of a variable and puts an expression in their place
-    type VariableReads (variable: ParameterExpression, replacement: Expression) =
+    /// Puts an expression in the place of every occurrence of another one, such as a variable, and counts them
+    type Replacement (target: Expression, replacement: Expression) =
         inherit ExpressionVisitor ()
 
         member val Count = 0 with get, set
 
-        override this.VisitParameter (node: ParameterExpression) : Expression =
-            if obj.ReferenceEquals (node, variable) then
+        override this.Visit (node: Expression) : Expression =
+            if obj.ReferenceEquals (node, target) then
                 this.Count <- this.Count + 1
                 replacement
             else
-                node :> Expression
+                base.Visit node
 
     /// Whether evaluating the expression makes an object: a call or an addition with an object as its result, like the
     /// upper case of a string. Evaluated twice, it gives two objects.
     let makesNewObject (expr: Expression) =
         not expr.Type.IsValueType && (expr :? MethodCallExpression || expr :? BinaryExpression)
 
-    /// Whether the expression may give the object that the variable holds: the variable, a method or an operator of a
-    /// string, number or date that gives an object, which can be the one it got ('Substring 0', 'Trim' and '+ ""' do give
-    /// it back), and a choice or a block of those
-    let rec mayGiveObjectOf (variable: ParameterExpression) (expr: Expression) =
+    /// Whether the expression may give the object of a value: the value itself, a method or an operator of a string,
+    /// number or date that gives an object, which can be the one it got ('Substring 0', 'Trim' and '+ ""' do give it
+    /// back), and a choice or a block of those
+    let rec mayGiveObjectOf (value: Expression) (expr: Expression) =
         match expr with
         | null -> false
-        | :? ParameterExpression as parameter -> obj.ReferenceEquals (parameter, variable)
+        | _ when obj.ReferenceEquals (expr, value) -> true
         | :? MethodCallExpression as call when isPlainValueType call.Method.DeclaringType && not call.Type.IsValueType ->
-            mayGiveObjectOf variable call.Object || call.Arguments |> Seq.exists (mayGiveObjectOf variable)
+            mayGiveObjectOf value call.Object || call.Arguments |> Seq.exists (mayGiveObjectOf value)
         | :? BinaryExpression as operation when
             not operation.Type.IsValueType
             && (match operation.Method with
                 | null -> false
                 | operator -> isPlainValueType operator.DeclaringType)
             ->
-            mayGiveObjectOf variable operation.Left || mayGiveObjectOf variable operation.Right
-        | :? UnaryExpression as conversion when isUpcast conversion -> mayGiveObjectOf variable conversion.Operand
-        | :? ConditionalExpression as choice -> mayGiveObjectOf variable choice.IfTrue || mayGiveObjectOf variable choice.IfFalse
-        | :? BlockExpression as block -> mayGiveObjectOf variable block.Result
+            mayGiveObjectOf value operation.Left || mayGiveObjectOf value operation.Right
+        | :? UnaryExpression as conversion when isUpcast conversion -> mayGiveObjectOf value conversion.Operand
+        | :? ConditionalExpression as choice -> mayGiveObjectOf value choice.IfTrue || mayGiveObjectOf value choice.IfFalse
+        | :? BlockExpression as block -> mayGiveObjectOf value block.Result
         | _ -> false
 
-    /// Finds where the object of a variable goes to a place that can tell one object from another of the same value, and
+    /// Finds where the object of a value goes to a place that can tell one object from another of the same value, and
     /// counts those places. A method, an operator or a member of a string, number or date only looks at what the object
     /// holds when it gives a number or a boolean; when it gives an object, that can be the one it got, and then the
     /// place is where that object goes in turn. Every other place can tell: a method of the user's, a constructor, an
     /// argument of 'ReferenceEquals', the result of a lambda, a variable.
-    type ObjectIdentityUses (variable: ParameterExpression) =
+    type ObjectIdentityUses (value: Expression) =
         inherit ExpressionVisitor ()
 
         let parents = Stack<Expression> ()
@@ -718,7 +718,7 @@ module LeafExpressionConverter =
             match node with
             | null -> null
             | _ ->
-                if mayGiveObjectOf variable node then
+                if mayGiveObjectOf value node then
                     if parents.Count = 0 then
                         this.Place 1
                     else
@@ -1121,42 +1121,40 @@ module LeafExpressionConverter =
             let value () = if Type.op_Equality (eP.Type, v.Type) then eP else Expression.Convert (eP, v.Type) |> asExpr
 
             let isReadValue = mayGiveWay && isRead env.letVariables eP
-            let substituteValue () = ConvExprToLinqInContext { env with varEnv = Map.add v (value ()) env.varEnv } b
+            // The body is converted only once on every path: converted twice, it would double for every let around it
+            let convertWith (value: Expression) = ConvExprToLinqInContext { env with varEnv = Map.add v value env.varEnv } b
+            // Create a block with the variable declaration, initial assignment, and body
+            let block (bodyP: Expression) = Expression.Block([| vP |], Expression.Assign(vP, eP), bodyP) |> asExpr
 
             if isReadValue && not (makesNewObject eP) then
-                substituteValue ()
+                convertWith (value ())
+            elif isReadValue then
+                // The object is made anew at every use, and a lambda inside the scope makes it as often as it runs: it
+                // can go to one place that tells one object from another, outside a lambda, and to any number of places
+                // that only look at what it holds. Where it cannot, the variable takes the places of the value again.
+                let made = value ()
+                let replaced = convertWith made
+                let identity = ObjectIdentityUses made
+                identity.Visit replaced |> ignore
+
+                if identity.Places = 0 || (identity.Places = 1 && not identity.PlaceInLambda) then
+                    replaced
+                else
+                    block (Replacement(made, vP).Visit replaced)
             else
                 let envinner = { env with varEnv = Map.add v (vP |> asExpr) env.varEnv; letVariables = vP :: env.letVariables }
                 let bodyP = ConvExprToLinqInContext envinner b
 
-                let withoutVariable =
-                    if mayGiveWay then
-                        let reads = VariableReads (vP, value ())
-                        let replaced = reads.Visit bodyP
+                if mayGiveWay then
+                    let reads = Replacement (vP, value ())
+                    let replaced = reads.Visit bodyP
 
-                        if isReadValue then
-                            // The object is made anew at every use, and a lambda inside the scope makes it as often as it
-                            // runs: it can go to one place that tells one object from another, outside a lambda, and
-                            // to any number of places that only look at what it holds
-                            let identity = ObjectIdentityUses vP
-                            identity.Visit bodyP |> ignore
-
-                            if identity.Places = 0 || (identity.Places = 1 && not identity.PlaceInLambda) then
-                                ValueSome (substituteValue ())
-                            else
-                                ValueNone
-                        elif reads.Count = 1 && readsFirst vP bodyP then
-                            ValueSome replaced
-                        else
-                            ValueNone
+                    if reads.Count = 1 && readsFirst vP bodyP then
+                        replaced
                     else
-                        ValueNone
-
-                match withoutVariable with
-                | ValueSome replaced -> replaced
-                | ValueNone ->
-                    // Create a block with the variable declaration, initial assignment, and body
-                    Expression.Block([| vP |], Expression.Assign(vP, eP), bodyP) |> asExpr
+                        block bodyP
+                else
+                    block bodyP
 
         | Lambda(v, body) ->
             let vP = ConvVarToLinq v
