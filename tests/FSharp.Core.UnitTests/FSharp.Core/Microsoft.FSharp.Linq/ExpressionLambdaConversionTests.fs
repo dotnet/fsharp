@@ -1,5 +1,7 @@
 // Copyright (c) Microsoft Corporation.  All Rights Reserved.  See License.txt in the project root for license information.
 
+// What the converter does with the switch that has lets replaced; LetReplacementSwitchTests has what it does without it
+[<Xunit.Collection(nameof FSharp.Test.NotThreadSafeResourceCollection); FSharp.Core.UnitTests.Linq.ReplaceLets>]
 module FSharp.Core.UnitTests.Linq.ExpressionLambdaConversionTests
 
 open System
