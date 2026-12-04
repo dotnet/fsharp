@@ -85,6 +85,11 @@ let initializeLanguageServer (workspace) =
     let workspace = defaultArg workspace (FSharpWorkspace())
     createLanguageServer workspace None
 
+let withoutSyntheticProjects =
+    Some
+        { FSharpLanguageServerConfig.Default with
+            EnabledFeatures = { FSharpLanguageServerFeatures.Default with SyntheticProjects = false } }
+
 [<Literal>]
 let cleanCode = "let x = 1"
 
@@ -108,6 +113,11 @@ let closeDocument (client: TestRpcClient) (fileUri: Uri) =
     client.JsonRpc.NotifyWithParameterObjectAsync(
         Methods.TextDocumentDidCloseName,
         DidCloseTextDocumentParams(TextDocument = TextDocumentIdentifier(Uri = fileUri)))
+
+let saveDocument (client: TestRpcClient) (fileUri: Uri) =
+    client.JsonRpc.NotifyWithParameterObjectAsync(
+        Methods.TextDocumentDidSaveName,
+        DidSaveTextDocumentParams(TextDocument = TextDocumentIdentifier(Uri = fileUri)))
 
 let pullDiagnosticResponse (client: TestRpcClient) (fileUri: Uri) =
     client.JsonRpc.InvokeWithParameterObjectAsync<SumType<RelatedFullDocumentDiagnosticReport, RelatedUnchangedDocumentDiagnosticReport>>(

@@ -229,6 +229,54 @@ internal class FSharpLanguageServerProvider : LanguageServerProvider
         return value == FSharpExtensionSettings.UNSET ? defaultIfUnset : value;
     }
 
+    /// <summary>
+    /// Reads the F# Interactive settings scripts are checked with, and keeps the returned source current.
+    /// </summary>
+    private async Task<(FSharpScriptSettingsSource Source, IDisposable[] Subscriptions)> CreateScriptSettingsAsync(CancellationToken cancellationToken)
+    {
+        var settings = this.Extensibility.Settings();
+
+        static bool ValueOrDefault(SettingValue<bool> value, bool defaultValue)
+        {
+            if (!value.Succeeded)
+            {
+                Trace.TraceWarning($"Unable to read {value.SettingIdentifier}: {value.Error}");
+                return defaultValue;
+            }
+
+            return value.Value;
+        }
+
+        var preview = ValueOrDefault(await settings.ReadEffectiveValueAsync(FSharpExtensionSettings.InteractivePreview, cancellationToken), false);
+        var useNetCore = ValueOrDefault(await settings.ReadEffectiveValueAsync(FSharpExtensionSettings.InteractiveUseNetCore, cancellationToken), true);
+        var source = new FSharpScriptSettingsSource(new FSharpScriptSettings(previewEnabled: preview, assumeDotNetFramework: !useNetCore));
+
+        // The two subscriptions each update one field of the shared settings.
+        var gate = new object();
+
+        void Update(Func<FSharpScriptSettings, FSharpScriptSettings> change)
+        {
+            lock (gate)
+            {
+                source.Update(change(source.Current));
+            }
+        }
+
+        IDisposable[] subscriptions =
+        [
+            await settings.SubscribeAsync(
+                FSharpExtensionSettings.InteractivePreview,
+                cancellationToken,
+                value => Update(current => new FSharpScriptSettings(ValueOrDefault(value, false), current.AssumeDotNetFramework))),
+            await settings.SubscribeAsync(
+                FSharpExtensionSettings.InteractiveUseNetCore,
+                cancellationToken,
+                value => Update(current => new FSharpScriptSettings(current.PreviewEnabled, !ValueOrDefault(value, true)))),
+        ];
+
+        return (source, subscriptions);
+    }
+
     /// <inheritdoc/>
     public override async Task<IDuplexPipe?> CreateServerConnectionAsync(CancellationToken cancellationToken)
     {
@@ -248,12 +296,14 @@ internal class FSharpLanguageServerProvider : LanguageServerProvider
 
         // Only semantic tokens are wired up. Diagnostics and code actions stay
         // false here so the capabilities override (which also hardcodes them
-        // off) and the feature config agree.
+        // off) and the feature config agree. Synthetic projects for scripts and
+        // loose files only serve LSP highlighting, so they follow the provider setting.
         var serverConfig = new FSharpLanguageServerConfig(
             new FSharpLanguageServerFeatures(
                 diagnostics: false,
                 codeActions: false,
-                semanticTokens: true
+                semanticTokens: true,
+                syntheticProjects: await this.ReadEffectiveProviderAsync(cancellationToken) == FSharpExtensionSettings.LSP
                 ));
         _semanticTokensEnabled = serverConfig.EnabledFeatures.SemanticTokens;
 
@@ -322,6 +372,7 @@ internal class FSharpLanguageServerProvider : LanguageServerProvider
         IQueryResults<IProjectSnapshot>? result = await ws.QueryProjectsAsync(p => projectQuery(p).With(p => new { p.ActiveConfigurations, p.Id, p.Guid }), cancellationToken);
 
         var workspace = new FSharpWorkspace();
+        var (scriptSettings, scriptSettingsSubscriptions) = await this.CreateScriptSettingsAsync(cancellationToken);
 
         foreach (var project in result)
         {
@@ -336,10 +387,19 @@ internal class FSharpLanguageServerProvider : LanguageServerProvider
         {
             serviceCollection.AddSingleton<IServerCapabilitiesOverride, VsServerCapabilitiesOverride>();
             serviceCollection.AddSingleton<IMethodHandler, VsDiagnosticsHandler>();
+            serviceCollection.AddSingleton(scriptSettings);
             _telemetryReporter.Register(serviceCollection);
         });
         var connectionTelemetry = _telemetryReporter;
-        _server.JsonRpc.Disconnected += (_, _) => connectionTelemetry.Disable();
+        _server.JsonRpc.Disconnected += (_, _) =>
+        {
+            connectionTelemetry.Disable();
+
+            foreach (var subscription in scriptSettingsSubscriptions)
+            {
+                subscription.Dispose();
+            }
+        };
 
         var solutions = await ws.QuerySolutionAsync(
     solution => solution.With(solution => solution.FileName),

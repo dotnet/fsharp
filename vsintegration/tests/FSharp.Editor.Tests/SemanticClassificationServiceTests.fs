@@ -35,14 +35,15 @@ type SemanticClassificationPolicyTests() =
     [<InlineData("old", WorkspaceKind.Host, true, false, true)>]
     [<InlineData("old", WorkspaceKind.Host, false, false, true)>]
     member _.``Legacy classification skips only LSP rendered documents``
-        (provider, workspaceKind, isOpen, isMiscellaneousOrMetadata, expected)
+        (provider, workspaceKind, isOpen, isMetadata, expected)
         =
-        Assert.Equal(expected, FSharpClassificationService.ShouldClassify(provider, workspaceKind, isOpen, isMiscellaneousOrMetadata))
+        Assert.Equal(expected, FSharpClassificationService.ShouldClassify(provider, workspaceKind, isOpen, isMetadata))
 
     [<Theory>]
     [<InlineData("lsp", WorkspaceKind.Host, "C:\\test.fsproj", true, false)>]
     [<InlineData("lsp", WorkspaceKind.Host, "C:\\test.fsproj", false, true)>]
-    [<InlineData("lsp", WorkspaceKind.Host, FSharpConstants.FSharpMiscellaneousFilesName, true, true)>]
+    [<InlineData("lsp", WorkspaceKind.Host, FSharpConstants.FSharpMiscellaneousFilesName, true, false)>]
+    [<InlineData("lsp", WorkspaceKind.Host, FSharpConstants.FSharpMetadataName + " - FSharp.Core", true, true)>]
     [<InlineData("lsp", WorkspaceKind.Preview, "C:\\test.fsproj", true, true)>]
     [<InlineData("lsp", WorkspaceKind.Preview, "C:\\test.fsproj", false, true)>]
     [<InlineData("lsp", WorkspaceKind.MiscellaneousFiles, "C:\\test.fsproj", true, false)>]

@@ -112,6 +112,12 @@ type FSharpLanguageServer
                 .AddSingleton<IOnServerShutdown>(
                     Func<IServiceProvider, IOnServerShutdown>(fun services -> services.GetRequiredService<SemanticTokensRefreshQueue>())
                 )
+                .AddSingleton(FSharpScriptSettingsSource())
+                .AddSingleton(SyntheticProjectsOptions.Default)
+                .AddSingleton<SyntheticProjects>()
+                .AddSingleton<IOnServerShutdown>(
+                    Func<IServiceProvider, IOnServerShutdown>(fun services -> services.GetRequiredService<SyntheticProjects>())
+                )
 
         match addExtraHandlers with
         | Some handler -> handler.Invoke(serviceCollection)
