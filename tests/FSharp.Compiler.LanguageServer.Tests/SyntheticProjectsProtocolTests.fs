@@ -7,9 +7,11 @@ open Xunit
 
 open FSharp.Compiler.CodeAnalysis.ProjectSnapshot
 open FSharp.Compiler.CodeAnalysis.Workspace
+open FSharp.Compiler.LanguageServer
 open FSharp.Test.ProjectGeneration.WorkspaceHelpers
 open LanguageServer.ProtocolHelpers
 open LanguageServer.SemanticTokensHelpers
+open Microsoft.Extensions.DependencyInjection
 
 #nowarn "57"
 
@@ -107,4 +109,26 @@ let ``Synthetic projects are dropped on close and superseded by registered proje
         do! closeDocument client other
         let! _ = getProjectContexts client other
         Assert.Empty(client.Workspace.Query.GetProjectSnapshotsForFile other)
+    }
+
+[<Fact>]
+let ``Script projects follow the script settings`` () =
+    task {
+        let settings = FSharpScriptSettingsSource({ PreviewEnabled = true; AssumeDotNetFramework = false })
+        let! client =
+            createLanguageServerWithServices (FSharpWorkspace()) None ignore (fun services ->
+                services.AddSingleton(settings) |> ignore)
+        let script = looseFile ".fsx" cleanCode
+        do! openDocument client script cleanCode 1
+
+        let hasOptions expected =
+            match client.Workspace.Query.GetProjectSnapshotsForFile script with
+            | [| snapshot |] ->
+                let options = snapshot.OtherOptions
+                expected = (List.contains "--langversion:preview" options, List.contains "--targetprofile:mscorlib" options)
+            | _ -> false
+
+        do! waitUntil (fun () -> hasOptions (true, false))
+        settings.Update { PreviewEnabled = false; AssumeDotNetFramework = true }
+        do! waitUntil (fun () -> hasOptions (false, true))
     }

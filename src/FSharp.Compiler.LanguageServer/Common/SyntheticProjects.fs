@@ -22,6 +22,8 @@ type private SyntheticProject =
         Identifier: FSharpProjectIdentifier
         /// The #r, #load and #I lines a script project is built from; None for loose files.
         Directives: string option
+        /// The latest text of a script, to rebuild it when the script settings change.
+        Text: string
         Generation: int64
     }
 
@@ -29,7 +31,13 @@ type private SyntheticProject =
 /// a loose .fs/.fsi file a single-file project, like the options the in-proc editor synthesizes.
 /// A registered project that starts to contain the document supersedes its synthetic project.
 type SyntheticProjects
-    (workspace: FSharpWorkspace, config: FSharpLanguageServerConfig, refreshQueue: SemanticTokensRefreshQueue, logger: ILspLogger) =
+    (
+        workspace: FSharpWorkspace,
+        config: FSharpLanguageServerConfig,
+        scriptSettings: FSharpScriptSettingsSource,
+        refreshQueue: SemanticTokensRefreshQueue,
+        logger: ILspLogger
+    ) =
     let enabled = config.EnabledFeatures.SyntheticProjects
 
     let pathComparer =
@@ -91,7 +99,7 @@ type SyntheticProjects
         workspace.Projects.AddOrUpdate(projectConfig, (sourceFiles: string seq))
         |> ignore
 
-    let buildScript (uri: Uri) (text: string) projectGeneration =
+    let buildScript (uri: Uri) (text: string) projectGeneration (settings: FSharpScriptSettings) =
         Task.Run(fun () ->
             task {
                 try
@@ -102,6 +110,8 @@ type SyntheticProjects
                             workspace.Checker.GetProjectSnapshotFromScript(
                                 path,
                                 SourceTextNew.ofString text,
+                                previewEnabled = settings.PreviewEnabled,
+                                assumeDotNetFramework = settings.AssumeDotNetFramework,
                                 userOpName = "LSP synthetic script project"
                             ),
                             cancellationToken = shutdown.Token
@@ -131,6 +141,27 @@ type SyntheticProjects
             :> Task)
         |> ignore
 
+    /// Gives the project a new generation, so builds started for its previous one are discarded.
+    let rebuildLocked path (uri: Uri) (project: SyntheticProject) text =
+        generation <- generation + 1L
+
+        let project =
+            { project with
+                Text = text
+                Generation = generation
+            }
+
+        projects[path] <- project
+        buildScript uri text project.Generation scriptSettings.Current
+
+    do
+        if enabled then
+            scriptSettings.Changed.Add(fun () ->
+                lock gate (fun () ->
+                    for KeyValue(path, project) in Seq.toArray projects do
+                        if project.Directives.IsSome then
+                            rebuildLocked path (Uri path) project project.Text))
+
     /// Creates, rebuilds or drops the synthetic project of an opened or changed document.
     member _.Update(uri: Uri, text: string) =
         if enabled && uri.IsFile then
@@ -145,22 +176,22 @@ type SyntheticProjects
                         let directives = if script then Some(scriptDirectives text) else None
 
                         match projects.TryGetValue path with
-                        | true, project when project.Directives = directives -> ()
+                        | true, project when project.Directives = directives ->
+                            if script then
+                                projects[path] <- { project with Text = text }
                         | _ ->
-                            generation <- generation + 1L
-
                             let project =
                                 {
                                     Identifier = identifierFor path
                                     Directives = directives
-                                    Generation = generation
+                                    Text = ""
+                                    Generation = 0L
                                 }
 
-                            projects[path] <- project
-
                             if script then
-                                buildScript uri text project.Generation
+                                rebuildLocked path uri project text
                             else
+                                projects[path] <- project
                                 register project.Identifier [] [] false [ path ])
 
     /// Drops the synthetic project of a closed document.
