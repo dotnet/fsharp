@@ -24,7 +24,7 @@ type Scenario =
       Ordered: bool
       Spine: string[] voption
       Violations: Violation[]
-      InMemory: (Data -> obj list) voption }
+      InMemory: (Data -> obj[]) voption }
 
     override this.ToString() = this.Name
 
