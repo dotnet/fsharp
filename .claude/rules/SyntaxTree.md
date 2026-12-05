@@ -6,4 +6,4 @@ paths:
   - "src/Compiler/pars.fsy"
 ---
 
-Read `.github/instructions/SyntaxTree.instructions.md`.
+Read [SyntaxTree.instructions.md](../../.github/instructions/SyntaxTree.instructions.md).
