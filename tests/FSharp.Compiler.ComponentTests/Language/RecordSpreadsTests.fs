@@ -463,6 +463,30 @@ module NominalAndAnonymousRecords =
                 |> compileExeAndRun
                 |> shouldSucceed
 
+            [<Fact>]
+            let ``Less accessible field type is reported at the spread`` () =
+                let src =
+                    """
+                    type private P = { X : int }
+                    type private R = { A : P }
+                    type private AR = {| B : P |}
+
+                    type T1 = { ...R }
+                    type T2 = { ...AR }
+                    type T3 = { ...{| C : P |} }
+                    """
+
+                FSharp src
+                |> withOptionalInfoWarningsEnabled
+                |> withLangVersion SupportedLangVersion
+                |> typecheck
+                |> shouldFail
+                |> withDiagnostics [
+                    Error 410, Line 6, Col 36, Line 6, Col 37, "The type 'P' is less accessible than the value, member or type 'A' it is used in."
+                    Error 410, Line 7, Col 36, Line 7, Col 38, "The type 'P' is less accessible than the value, member or type 'B' it is used in."
+                    Error 410, Line 8, Col 36, Line 8, Col 47, "The type 'P' is less accessible than the value, member or type 'C' it is used in."
+                ]
+
         module Mutability =
             [<Fact>]
             let ``Mutability is brought over`` () =
@@ -473,6 +497,23 @@ module NominalAndAnonymousRecords =
 
                     let r2 : R2 = { A = 1; B = "3" }
                     r2.B <- "99"
+                    """
+
+                FSharp src
+                |> withOptionalInfoWarningsEnabled
+                |> withLangVersion SupportedLangVersion
+                |> typecheck
+                |> shouldSucceed
+
+        module DefaultValues =
+            [<Fact>]
+            let ``DefaultValue is brought over`` () =
+                let src =
+                    """
+                    type R1 = { A : int; [<DefaultValue>] mutable B : int }
+                    type R2 = { ...R1 }
+
+                    let r2 : R2 = { A = 1 }
                     """
 
                 FSharp src
@@ -867,7 +908,6 @@ but here has type
                 |> withDiagnostics [
                     Error 3901, Line 2, Col 26, Line 2, Col 27, "This type definition involves a cyclic reference through a spread."
                     Error 3901, Line 3, Col 26, Line 3, Col 27, "This type definition involves a cyclic reference through a spread."
-                    Warning 3897, Line 2, Col 41, Line 2, Col 45, "Spread field 'A: int' from type 'S' shadows an explicitly declared field with the same name."
                 ]
 
             [<Fact>]
@@ -890,7 +930,6 @@ but here has type
                     Error 3901, Line 3, Col 26, Line 3, Col 27, "This type definition involves a cyclic reference through a spread."
                     Error 3901, Line 4, Col 26, Line 4, Col 27, "This type definition involves a cyclic reference through a spread."
                     Error 3901, Line 5, Col 26, Line 5, Col 27, "This type definition involves a cyclic reference through a spread."
-                    Warning 3897, Line 2, Col 41, Line 2, Col 45, "Spread field 'A: int' from type 'S' shadows an explicitly declared field with the same name."
                 ]
 
             [<Fact>]
@@ -911,7 +950,6 @@ but here has type
                 |> withDiagnostics [
                     Error 3901, Line 4, Col 26, Line 4, Col 27, "This type definition involves a cyclic reference through a spread."
                     Error 3901, Line 5, Col 26, Line 5, Col 27, "This type definition involves a cyclic reference through a spread."
-                    Warning 3897, Line 4, Col 41, Line 4, Col 45, "Spread field 'A: int' from type 'S' shadows an explicitly declared field with the same name."
                 ]
 
             [<Fact>]
@@ -946,7 +984,6 @@ but here has type
                     Error 3901, Line 9, Col 34, Line 9, Col 35, "This type definition involves a cyclic reference through a spread."
                     Error 3901, Line 11, Col 26, Line 11, Col 27, "This type definition involves a cyclic reference through a spread."
                     Error 3901, Line 17, Col 34, Line 17, Col 35, "This type definition involves a cyclic reference through a spread."
-                    Warning 3897, Line 6, Col 45, Line 6, Col 51, "Spread field 'A: int' from type 'O.S' shadows an explicitly declared field with the same name."
                 ]
 
             [<Fact>]
@@ -1063,8 +1100,8 @@ but here has type
                 |> typecheck
                 |> shouldFail
                 |> withDiagnostics [
-                    Error 37, Line 4, Col 56, Line 4, Col 57, "Duplicate definition of field 'δ'"
                     Warning 3897, Line 4, Col 41, Line 4, Col 45, "Spread field 'α: int' from type 'S' shadows an explicitly declared field with the same name."
+                    Error 37, Line 4, Col 56, Line 4, Col 57, "Duplicate definition of field 'δ'"
                 ]
 
         module Nullability =
