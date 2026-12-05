@@ -38,18 +38,48 @@ type internal FsiCommandFilter(serviceProvider: System.IServiceProvider) =
     interface IOleCommandTarget with
         member x.Exec(pguidCmdGroup, nCmdId, nCmdexecopt, pvaIn, pvaOut) =
             if
+                pguidCmdGroup = VSConstants.VsStd11
+                && nCmdId = uint32 VSConstants.VSStd11CmdID.ExecuteSelectionInInteractive
+                && not Session.SessionsProperties.fsiUseInteractiveWindow
+            then
+                Hooks.OnMLSend fsiPackage.Value FsiEditorSendAction.ExecuteSelection null null
+                VSConstants.S_OK
+            elif
+                pguidCmdGroup = VSConstants.VsStd11
+                && nCmdId = uint32 VSConstants.VSStd11CmdID.ExecuteLineInInteractive
+                && not Session.SessionsProperties.fsiUseInteractiveWindow
+            then
+                Hooks.OnMLSend fsiPackage.Value FsiEditorSendAction.ExecuteLine null null
+                VSConstants.S_OK
+            elif
                 pguidCmdGroup = Guids.guidInteractive
                 && nCmdId = uint32 Guids.cmdIDDebugSelection
             then
                 Hooks.OnMLSend fsiPackage.Value FsiEditorSendAction.DebugSelection null null
                 VSConstants.S_OK
+            elif not (isNull nextTarget) then
+                nextTarget.Exec(&pguidCmdGroup, nCmdId, nCmdexecopt, pvaIn, pvaOut)
             else
-                match nextTarget with
-                | null -> VSConstants.E_FAIL
-                | target -> target.Exec(&pguidCmdGroup, nCmdId, nCmdexecopt, pvaIn, pvaOut)
+                VSConstants.E_FAIL
 
         member x.QueryStatus(pguidCmdGroup, cCmds, prgCmds, pCmdText) =
-            if pguidCmdGroup = Guids.guidInteractive then
+            if
+                pguidCmdGroup = VSConstants.VsStd11
+                && not Session.SessionsProperties.fsiUseInteractiveWindow
+            then
+                for i = 0 to int cCmds - 1 do
+                    if prgCmds.[i].cmdID = uint32 VSConstants.VSStd11CmdID.ExecuteSelectionInInteractive then
+                        prgCmds.[i].cmdf <- uint32 (OLECMDF.OLECMDF_SUPPORTED ||| OLECMDF.OLECMDF_ENABLED)
+                    elif prgCmds.[i].cmdID = uint32 VSConstants.VSStd11CmdID.ExecuteLineInInteractive then
+                        prgCmds.[i].cmdf <-
+                            uint32 (
+                                OLECMDF.OLECMDF_SUPPORTED
+                                ||| OLECMDF.OLECMDF_ENABLED
+                                ||| OLECMDF.OLECMDF_DEFHIDEONCTXTMENU
+                            )
+
+                VSConstants.S_OK
+            elif pguidCmdGroup = Guids.guidInteractive then
                 for i = 0 to int cCmds - 1 do
                     if prgCmds.[i].cmdID = uint32 Guids.cmdIDDebugSelection then
                         let dbgState = Hooks.GetDebuggerState fsiPackage.Value
@@ -60,10 +90,10 @@ type internal FsiCommandFilter(serviceProvider: System.IServiceProvider) =
                             prgCmds.[i].cmdf <- uint32 (OLECMDF.OLECMDF_SUPPORTED ||| OLECMDF.OLECMDF_ENABLED)
 
                 VSConstants.S_OK
+            elif not (isNull nextTarget) then
+                nextTarget.QueryStatus(&pguidCmdGroup, cCmds, prgCmds, pCmdText)
             else
-                match nextTarget with
-                | null -> VSConstants.E_FAIL
-                | target -> target.QueryStatus(&pguidCmdGroup, cCmds, prgCmds, pCmdText)
+                VSConstants.E_FAIL
 
 [<Export(typeof<IWpfTextViewCreationListener>)>]
 [<ContentType(FSharpConstants.FSharpContentTypeName)>]

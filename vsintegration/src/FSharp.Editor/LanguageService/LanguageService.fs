@@ -401,13 +401,19 @@ type internal FSharpPackage() as this =
                     let commandService = commandService :?> OleMenuCommandService
 
                     let interactiveWindow =
-                        exportProvider.GetExport<FSharp.Interactive.FSharpVsInteractiveWindowProvider>().Value
+                        exportProvider.GetExport<FSharp.Interactive.FSharpVsInteractiveWindowProvider>()
 
-                    let openInteractiveWindow =
-                        CommandID(FSharp.Interactive.Guids.guidFsiPackageCmdSet, int FSharp.Interactive.Guids.cmdIDLaunchFsiToolWindow)
+                    let openInteractiveWindow sender args =
+                        if FSharp.Interactive.Session.SessionsProperties.fsiUseInteractiveWindow then
+                            interactiveWindow.Value.Open(0, focus = true) |> ignore
+                        else
+                            FSharp.Interactive.Hooks.ShowToolWindow (this :> Package) sender args
 
                     commandService.AddCommand(
-                        MenuCommand((fun _ _ -> interactiveWindow.Open(0, focus = true) |> ignore), openInteractiveWindow)
+                        MenuCommand(
+                            EventHandler openInteractiveWindow,
+                            CommandID(FSharp.Interactive.Guids.guidFsiPackageCmdSet, int FSharp.Interactive.Guids.cmdIDLaunchFsiToolWindow)
+                        )
                     )
                 }
                 |> CancellableTask.startAsTask cancellationToken)

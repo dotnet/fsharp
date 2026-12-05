@@ -30,7 +30,10 @@ module private InteractiveCommand =
 
     [<return: Struct>]
     let (|SendToInteractive|_|) (group: Guid, commandId: uint32) =
-        match group = VSConstants.VsStd11, enum<VSConstants.VSStd11CmdID> (int commandId) with
+        match
+            group = VSConstants.VsStd11 && Session.SessionsProperties.fsiUseInteractiveWindow,
+            enum<VSConstants.VSStd11CmdID> (int commandId)
+        with
         | true, VSConstants.VSStd11CmdID.ExecuteSelectionInInteractive -> ValueSome Selection
         | true, VSConstants.VSStd11CmdID.ExecuteLineInInteractive -> ValueSome Line
         | _ -> ValueNone
@@ -82,7 +85,7 @@ module internal EditorSubmission =
                 }
 
 type internal FSharpInteractiveCommandFilter
-    (provider: FSharpVsInteractiveWindowProvider, documentFactory: ITextDocumentFactoryService, view: ITextView) =
+    (provider: Lazy<FSharpVsInteractiveWindowProvider>, documentFactory: ITextDocumentFactoryService, view: ITextView) =
 
     let mutable nextTarget: IOleCommandTarget | null = null
 
@@ -98,7 +101,7 @@ type internal FSharpInteractiveCommandFilter
             | SendToInteractive kind ->
                 EditorSubmission.readAndAdvanceCaret documentFactory view kind
                 |> ValueOption.iter (fun submission ->
-                    provider.SubmitFromEditor(submission.Text, submission.SourcePath, submission.OneBasedStartLine))
+                    provider.Value.SubmitFromEditor(submission.Text, submission.SourcePath, submission.OneBasedStartLine))
 
                 VSConstants.S_OK
             | _ ->
@@ -134,7 +137,7 @@ type internal FSharpInteractiveCommandFilter
 type internal FSharpInteractiveCommandFilterProvider
     [<ImportingConstructor>]
     (
-        provider: FSharpVsInteractiveWindowProvider,
+        provider: Lazy<FSharpVsInteractiveWindowProvider>,
         documentFactory: ITextDocumentFactoryService,
         editorFactory: IVsEditorAdaptersFactoryService
     ) =
