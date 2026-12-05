@@ -4,9 +4,9 @@ module FSharp.Core.UnitTests.Linq.QueryFSharpOperatorScenarios
 
 open System.Linq
 
-let private customers (data: Data) = Seq.ofList data.Customers
+let private customers (data: Data) = Seq.ofArray data.Customers
 
-let private lines (data: Data) = Seq.ofList data.Lines
+let private lines (data: Data) = Seq.ofArray data.Lines
 
 let private withoutLines (data: Data) =
     data.Orders |> Seq.filter (fun o -> o.Lines.Count = 0) |> Seq.map _.Id
