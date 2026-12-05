@@ -3181,7 +3181,7 @@ module Array =
     [<CompiledName("Zip")>]
     val zip: array1: 'T1 array -> array2: 'T2 array -> ('T1 * 'T2) array
 
-    /// <summary>Combines three arrays into an array of pairs. The three arrays must have equal lengths, otherwise an <c>ArgumentException</c> is
+    /// <summary>Combines three arrays into an array of triples. The three arrays must have equal lengths, otherwise an <c>ArgumentException</c> is
     /// raised.</summary>
     ///
     /// <param name="array1">The first input array.</param>
