@@ -3626,7 +3626,8 @@ type FSharpCheckFileResults
         | None -> [||]
         | Some(scope, _builderOpt) -> scope.GetSemanticClassification(range, ?relatedSymbolKinds = relatedSymbolKinds)
 
-    member this.GetSemanticClassification
+    [<CompiledName("GetSemanticClassification")>]
+    member this.GetSemanticClassificationWithOptionKinds
         (range: range option, relatedSymbolKinds: RelatedSymbolUseKind option)
         : SemanticClassificationItem[] =
         this.GetSemanticClassification(range, ?relatedSymbolKinds = Option.toValueOption relatedSymbolKinds)
@@ -3696,7 +3697,8 @@ type FSharpCheckFileResults
                         FSharpSymbolUse(symbolUse.DisplayEnv, symbol, inst, symbolUse.ItemOccurrence, symbolUse.Range)
             |]
 
-    member this.GetUsesOfSymbolInFile
+    [<CompiledName("GetUsesOfSymbolInFile")>]
+    member this.GetUsesOfSymbolInFileWithOptionKinds
         (symbol: FSharpSymbol, relatedSymbolKinds: RelatedSymbolUseKind option, ?cancellationToken: CancellationToken)
         : FSharpSymbolUse[] =
         this.GetUsesOfSymbolInFile(

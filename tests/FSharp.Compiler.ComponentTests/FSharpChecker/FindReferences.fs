@@ -1251,10 +1251,16 @@ let addOne x = x + 1
 
             #nowarn "44"
             let obsolete (kinds: RelatedSymbolUseKind option) =
-                result.GetUsesOfSymbolInFile(symbol, kinds) |> Array.map _.Range
+                result.GetUsesOfSymbolInFileWithOptionKinds(symbol, kinds) |> Array.map _.Range
             #warnon "44"
 
+            // Compiles only while F# sees one GetUsesOfSymbolInFile: next to a second overload,
+            // the argument without a type annotation is ambiguous (FS0041).
+            let named relatedSymbolKinds =
+                result.GetUsesOfSymbolInFile(symbol, relatedSymbolKinds = relatedSymbolKinds) |> Array.map _.Range
+
             let docs = RelatedSymbolUseKind.AllInCodeAndDocs
+            Assert.Equal<range array>(current (ValueSome docs), named docs)
             Assert.Equal<range array>(current ValueNone, obsolete None)
             Assert.Equal<range array>(current (ValueSome docs), obsolete (Some docs))
             Assert.True((obsolete (Some docs)).Length > (obsolete None).Length))
