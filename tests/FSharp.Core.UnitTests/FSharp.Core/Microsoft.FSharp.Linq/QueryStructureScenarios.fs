@@ -269,7 +269,7 @@ let private leftJoins () =
       |> Scenario.violating (nested [| "Join" |]) |]
 
 let private finalProjections () =
-    let customers (data: Data) = Seq.ofList data.Customers
+    let customers (data: Data) = Seq.ofArray data.Customers
 
     [|
       Scenario.rows
