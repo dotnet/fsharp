@@ -75,3 +75,22 @@ module FsiHelpTests =
             h.Exceptions |> shouldBe [ "System.ArgumentException", "Never, whatever System.Object is passed." ]
             h.Examples |> shouldBe [ "returnsTrue null", "Evaluates to true." ]
         | ValueNone -> Assert.True(false, "No xml documentation found")
+
+    /// <summary>Returns <paramref name="input"/> as a <typeparamref name="T"/>.</summary>
+    /// <example>
+    ///   <code>echo 1</code>
+    /// </example>
+    let echo<'T> (input: 'T) = input
+
+    [<Fact>]
+    let ``Help reads paramref and typeparamref as the names they give`` () =
+        match FSharp.Compiler.Interactive.FsiHelp.Logic.Quoted.tryGetHelp <@ echo<int> @> with
+        | ValueSome h -> h.Summary |> shouldBe "Returns input as a T."
+        | ValueNone -> Assert.True(false, "No xml documentation found")
+
+    [<Fact>]
+    let ``Help keeps the code of an example for the next call`` () =
+        for _ in 1..2 do
+            match FSharp.Compiler.Interactive.FsiHelp.Logic.Quoted.tryGetHelp <@ echo<int> @> with
+            | ValueSome h -> h.Examples |> shouldBe [ "echo 1", "" ]
+            | ValueNone -> Assert.True(false, "No xml documentation found")
