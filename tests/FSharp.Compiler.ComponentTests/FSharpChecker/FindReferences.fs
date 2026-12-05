@@ -1234,6 +1234,34 @@ let f {ref}x{/ref} = {ref}x{/ref}
 /// Plain text first: <param name="x">Text, not a tag.</param>
 let f {ref}x{/ref} = {ref}x{/ref}
 """, Label = "a doc that starts with plain text is an escaped summary and names nothing")>]
+    [<InlineData("""
+/// <typeparam name="{ref}T{/ref}">The element.</typeparam>
+let make () : {ref}'T{/ref} option =
+    let id (x: {ref}'T{/ref}) = x
+    let mutable state: 'T option = None
+    None
+""", Label = "typeparam of the return type, next to a local type variable of the same name")>]
+    [<InlineData("""
+/// <typeparam name="T">The element.</typeparam>
+let make () : 'T option =
+    let id (x: 'T) = x
+    let mutable state: {ref}'T{/ref} option = None
+    None
+""", Label = "a local type variable that only shares the name of a typeparam is not it")>]
+    [<InlineData("""
+type C() =
+    /// <typeparam name="{ref}T{/ref}">What is kept.</typeparam>
+    member _.Keep(x: {ref}'T{/ref}) = x
+""", Label = "typeparam of a member that is generic through an annotation")>]
+    [<InlineData("""
+/// <typeparam name="{ref}T{/ref}">The element.</typeparam>
+let rec keep (x: {ref}'T{/ref}) : {ref}'T{/ref} = if true then x else keep x
+""", Label = "typeparam of a recursive function that is generic through its annotations")>]
+    [<InlineData("""
+type Box<{ref}'T{/ref}>(value: {ref}'T{/ref}) =
+    /// <summary>The <typeparamref name="{ref}T{/ref}"/> that is held.</summary>
+    member _.Value: {ref}'T{/ref} = value
+""", Label = "typeparamref in a member doc to the type parameter of its type")>]
     let ``every caller finds the uses in code, only one that asks for the names in docs finds those too`` markedSource =
         expectDocUses markedSource
 
