@@ -5,8 +5,6 @@ applyTo:
 
 # File references
 
-For the causes of these rules, refer to [FileReferences.findings.md](FileReferences.findings.md).
-
 * To refer to a file, write a Markdown link. Start the path in the folder of the file that contains the link.
 * To refer to a skill, write a Markdown link to its `SKILL.md` file. Use the name of the skill as the text of the link.
 * Do not use `#file:'<path>'`.
