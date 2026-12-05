@@ -295,6 +295,7 @@ open Microsoft.FSharp.Linq.RuntimeHelpers.LeafExpressionConverter
 open Microsoft.FSharp.Quotations
 open Microsoft.FSharp.Quotations.Patterns
 open Microsoft.FSharp.Quotations.DerivedPatterns
+open Microsoft.FSharp.Reflection
 
 open Microsoft.FSharp.Linq.QueryRunExtensions
 
@@ -1841,7 +1842,7 @@ module Query =
     /// type arguments of the sequences and groups are followed, so that a type which holds a sequence of itself ends
     /// the search at once.
     let rec IsConvertedElement (ty: Type) =
-        Microsoft.FSharp.Reflection.FSharpType.IsTuple ty
+        FSharpType.IsTuple ty
         || isPartiallyImmutableRecord ty
         || ((IsIEnumerableTy ty || IsIQueryableTy ty) && IsConvertedElement (ty.GetGenericArguments().[0]))
         || (ty.IsGenericType
@@ -1853,24 +1854,24 @@ module Query =
     let rec IsRebuiltObject (ty: Type) =
         if ty.IsValueType then
             // A struct holds an object that is rebuilt when one of its parts is one
-            (Microsoft.FSharp.Reflection.FSharpType.IsTuple ty
-             && Microsoft.FSharp.Reflection.FSharpType.GetTupleElements ty |> Array.exists IsRebuiltObject)
+            (FSharpType.IsTuple ty
+             && FSharpType.GetTupleElements ty |> Array.exists IsRebuiltObject)
             || (isPartiallyImmutableRecord ty
-                && Microsoft.FSharp.Reflection.FSharpType.GetRecordFields ty
+                && FSharpType.GetRecordFields ty
                    |> Array.exists (fun field -> IsRebuiltObject field.PropertyType))
         else
-            Microsoft.FSharp.Reflection.FSharpType.IsTuple ty
+            FSharpType.IsTuple ty
             || isPartiallyImmutableRecord ty
             || ((IsIEnumerableTy ty || IsIQueryableTy ty) && IsConvertedElement (ty.GetGenericArguments().[0]))
 
     /// Whether the property is a part of the record or tuple it is read from, and not a member that computes something
     /// from it: such a member gets the object itself
-    let IsPartOf (owner: Type) (property: System.Reflection.PropertyInfo) =
-        if Microsoft.FSharp.Reflection.FSharpType.IsRecord owner then
-            Microsoft.FSharp.Reflection.FSharpType.GetRecordFields owner
+    let IsPartOf (owner: Type) (property: PropertyInfo) =
+        if FSharpType.IsRecord owner then
+            FSharpType.GetRecordFields owner
             |> Array.exists (fun field -> field.Name = property.Name)
         else
-            Microsoft.FSharp.Reflection.FSharpType.IsTuple owner
+            FSharpType.IsTuple owner
             && property.Name.StartsWith("Item", StringComparison.Ordinal)
 
     /// Whether the expression uses the element, or a tuple or record in it, as a value of its own, and not only for
