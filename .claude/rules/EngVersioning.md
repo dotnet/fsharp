@@ -6,4 +6,4 @@ paths:
   - "eng/Version.Details.props"
 ---
 
-Read `.github/instructions/EngVersioning.instructions.md`.
+Read [EngVersioning.instructions.md](../../.github/instructions/EngVersioning.instructions.md).
