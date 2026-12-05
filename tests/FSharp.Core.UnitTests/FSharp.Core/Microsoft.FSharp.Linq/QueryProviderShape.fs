@@ -96,15 +96,17 @@ type CapturingQueryProvider() =
 
         member this.CreateQuery(expression: Expression) : IQueryable =
             let elementType =
-                expression.Type.GetInterfaces()
-                |> Array.append [| expression.Type |]
-                |> Array.find (fun ty -> ty.IsGenericType && ty.GetGenericTypeDefinition() = typedefof<IEnumerable<_>>)
+                seq {
+                    yield! expression.Type.GetInterfaces()
+                    yield expression.Type
+                }
+                |> Seq.find (fun ty -> ty.IsGenericType && ty.GetGenericTypeDefinition() = typedefof<IEnumerable<_>>)
                 |> fun ty -> ty.GetGenericArguments().[0]
 
             typeof<CapturingQueryProvider>
-                .GetMethod(nameof Unchecked.defaultof<CapturingQueryProvider>.Derived)
-                .MakeGenericMethod(elementType)
-                .Invoke(this, [| expression |])
+            |> _.GetMethod(nameof Unchecked.defaultof<CapturingQueryProvider>.Derived)
+            |> _.MakeGenericMethod(elementType)
+            |> _.Invoke(this, [| expression |])
             :?> IQueryable
 
         member _.Execute<'TResult>(expression: Expression) : 'TResult =
