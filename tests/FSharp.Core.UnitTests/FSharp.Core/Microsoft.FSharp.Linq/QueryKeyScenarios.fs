@@ -266,10 +266,10 @@ let private groupings () =
                   let ages = [| for _, people in cities -> [| for p in people -> p.Age |] |]
 
                   length,
-                  List.sum
+                  Array.sum
                       [| for older in ages do
                              for younger in ages do
-                                 for y in younger -> older |> List.filter (fun o -> o > y) |> List.length |]))
+                                 for y in younger -> older |> Seq.filter (fun o -> o > y) |> Seq.length |]))
       |> Scenario.violating (newGroups 2)
 
       Scenario.rows
@@ -382,7 +382,7 @@ let private groupings () =
               customers data
               |> Seq.groupBy _.City
               |> Seq.map (fun (city, group) ->
-                  let elements = group |> Seq.map (fun c -> c.Name, c.Age) |> List.ofSeq
+                  let elements = group |> Seq.map (fun c -> c.Name, c.Age) |> Seq.toArray
                   Grouping(city, elements) :> IGrouping<_, _>, elements.Length))
       |> Scenario.violating newGroup
 
@@ -400,7 +400,7 @@ let private groupings () =
               seq { for c in data.Customers do for o in c.Orders -> c, o }
               |> Seq.groupBy (fun (c, _) -> c.City)
               |> Seq.map (fun (city, pairs) ->
-                  let elements = pairs |> Seq.map (fun (c, o) -> c.Name, o.Id) |> List.ofSeq
+                  let elements = pairs |> Seq.map (fun (c, o) -> c.Name, o.Id) |> Seq.toArray
                   Grouping(city, elements) :> IGrouping<_, _>, elements.Length))
       |> Scenario.violating newGroup
 
@@ -418,7 +418,7 @@ let private groupings () =
               seq { for c in data.Customers do for o in c.Orders -> c, o }
               |> Seq.groupBy (fun (c, _) -> c.City)
               |> Seq.map (fun (city, pairs) ->
-                  let elements = pairs |> Seq.map (fun (c, o) -> c.Name, o.Id) |> List.ofSeq
+                  let elements = pairs |> Seq.map (fun (c, o) -> c.Name, o.Id) |> Seq.toArray
                   Grouping(city, elements) :> IGrouping<_, _>, elements.Length))
       |> Scenario.violating newGroup
 
@@ -435,7 +435,7 @@ let private groupings () =
               customers data
               |> Seq.groupBy _.City
               |> Seq.map (fun (city, group) ->
-                  let elements = group |> Seq.map (fun c -> { PersonName = c.Name; PersonAge = c.Age }) |> List.ofSeq
+                  let elements = group |> Seq.map (fun c -> { PersonName = c.Name; PersonAge = c.Age }) |> Seq.toArray
                   Grouping(city, elements) :> IGrouping<_, _>, elements.Length))
       |> Scenario.violating newGroup
 
