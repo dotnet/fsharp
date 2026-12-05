@@ -434,7 +434,7 @@ let private consumers () =
       |> Scenario.flat [| "Select"; "Select"; "Count" |] |]
 
 let private finalProjections () =
-    let customers (data: Data) = Seq.ofList data.Customers
+    let customers (data: Data) = Seq.ofArray data.Customers
 
     [|
       Scenario.rows
