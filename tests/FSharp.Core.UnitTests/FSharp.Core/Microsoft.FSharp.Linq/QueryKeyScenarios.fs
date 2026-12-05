@@ -26,8 +26,8 @@ let private matchingLines (data: Data) =
 let private matchingLinesOrNone (data: Data) =
     seq {
         for o in data.Orders do
-            match matchingLines data |> Seq.filter (fun (order, _) -> order = o.Id) |> List.ofSeq with
-            | [] -> yield o.Id, -1
+            match matchingLines data |> Seq.filter (fun (order, _) -> order = o.Id) |> Seq.toArray with
+            | [||] -> yield o.Id, -1
             | matches -> yield! matches
     }
 
