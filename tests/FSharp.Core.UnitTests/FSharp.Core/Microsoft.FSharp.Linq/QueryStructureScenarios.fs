@@ -137,7 +137,7 @@ let private loops () =
       Scenario.rows
           "yield! after two for"
           (fun db -> query { for c in db.Customers do for o in c.Orders do yield! o.Lines })
-          (fun data -> Seq.ofList data.Lines)
+          (fun data -> Seq.ofArray data.Lines)
       |> Scenario.flat [| "SelectMany"; "SelectMany" |]
 
       Scenario.rows
