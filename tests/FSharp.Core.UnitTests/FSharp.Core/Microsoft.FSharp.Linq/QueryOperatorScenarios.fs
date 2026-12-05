@@ -7,15 +7,15 @@ open System.Linq
 open Microsoft.FSharp.Linq
 open Microsoft.FSharp.Linq.NullableOperators
 
-let private customers (data: Data) = Seq.ofList data.Customers
+let private customers (data: Data) = Seq.ofArray data.Customers
 
-let private lines (data: Data) = Seq.ofList data.Lines
+let private lines (data: Data) = Seq.ofArray data.Lines
 
 let private discountOrLowest (line: OrderLine) =
     if line.Discount.HasValue then line.Discount.Value else Int32.MinValue
 
 let private discounts (data: Data) =
-    data.Lines |> List.filter _.Discount.HasValue |> List.map _.Discount.Value
+    data.Lines |> Array.filter _.Discount.HasValue |> Array.map _.Discount.Value
 
 let private sequences () =
     [ Scenario.rows
@@ -177,21 +177,21 @@ let private values () =
       Scenario.value
           "minByNullable"
           (fun db -> query { for l in db.Lines do minByNullable l.Discount })
-          (discounts >> List.min >> Nullable)
+          (discounts >> Array.min >> Nullable)
 
       Scenario.value
           "maxByNullable"
           (fun db -> query { for l in db.Lines do maxByNullable l.Discount })
-          (discounts >> List.max >> Nullable)
+          (discounts >> Array.max >> Nullable)
 
       Scenario.value
           "sumByNullable"
           (fun db -> query { for l in db.Lines do sumByNullable l.Discount })
-          (discounts >> List.sum >> Nullable)
+          (discounts >> Array.sum >> Nullable)
 
       Scenario.value
           "averageByNullable"
           (fun db -> query { for l in db.Lines do averageByNullable (Nullable.float l.Discount) })
-          (discounts >> List.averageBy float >> Nullable) ]
+          (discounts >> Array.averageBy float >> Nullable) ]
 
 let cases () = sequences () @ values ()

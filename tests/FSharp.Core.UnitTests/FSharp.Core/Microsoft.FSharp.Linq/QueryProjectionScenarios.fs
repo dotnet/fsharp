@@ -6,7 +6,7 @@ open System.Linq.Expressions
 
 let private block = [ Violation.Statement ExpressionType.Block ]
 
-let private customers (data: Data) = Seq.ofList data.Customers
+let private customers (data: Data) = Seq.ofArray data.Customers
 
 let cases () =
     [ Scenario.rows "scalar" (fun db -> query { for c in db.Customers do select c.Name }) (customers >> Seq.map _.Name)

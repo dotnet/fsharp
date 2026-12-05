@@ -64,34 +64,34 @@ type Data() =
     let line id orderId productId quantity price discount =
         OrderLine(Id = id, OrderId = orderId, ProductId = productId, Quantity = quantity, Price = price, Discount = discount)
 
-    let order id customerId total (lines: OrderLine list) =
+    let order id customerId total (lines: OrderLine[]) =
         Order(Id = id, CustomerId = customerId, Total = total, Lines = List<OrderLine> lines)
 
-    let customer id name city age registered (orders: Order list) =
+    let customer id name city age registered (orders: Order[]) =
         Customer(Id = id, Name = name, City = city, Age = age, Registered = registered, Orders = List<Order> orders)
 
     let orders =
-        [ order 10 1 12.5 [ line 100 10 1 2 2.5 (Nullable 1); line 101 10 2 1 7.5 (Nullable()) ]
-          order 11 1 3.0 [ line 102 11 3 1 3.0 (Nullable 2) ]
-          order 12 2 5.0 [ line 103 12 1 2 2.5 (Nullable()) ]
-          order 13 3 0.0 [] ]
+        [| order 10 1 12.5 [| line 100 10 1 2 2.5 (Nullable 1); line 101 10 2 1 7.5 (Nullable()) |]
+           order 11 1 3.0 [| line 102 11 3 1 3.0 (Nullable 2) |]
+           order 12 2 5.0 [| line 103 12 1 2 2.5 (Nullable()) |]
+           order 13 3 0.0 [||] |]
 
     let ordersOf customerId =
-        orders |> List.filter (fun order -> order.CustomerId = customerId)
+        orders |> Array.filter (fun order -> order.CustomerId = customerId)
 
     member val Products =
-        [ Product(Id = 1, Name = "Pen", Category = "Office")
-          Product(Id = 2, Name = "Ink", Category = "Office")
-          Product(Id = 3, Name = "Tea", Category = "Food") ]
+        [| Product(Id = 1, Name = "Pen", Category = "Office")
+           Product(Id = 2, Name = "Ink", Category = "Office")
+           Product(Id = 3, Name = "Tea", Category = "Food") |]
 
     member val Customers =
-        [ customer 1 "Alice" "London" 30 (Nullable(DateTime(2020, 1, 1))) (ordersOf 1)
-          customer 2 "Bob" "Paris" 25 (Nullable()) (ordersOf 2)
-          customer 3 "Carol" "London" 35 (Nullable(DateTime(2021, 6, 15))) (ordersOf 3)
-          customer 4 "Dave" "Berlin" 28 (Nullable()) [] ]
+        [| customer 1 "Alice" "London" 30 (Nullable(DateTime(2020, 1, 1))) (ordersOf 1)
+           customer 2 "Bob" "Paris" 25 (Nullable()) (ordersOf 2)
+           customer 3 "Carol" "London" 35 (Nullable(DateTime(2021, 6, 15))) (ordersOf 3)
+           customer 4 "Dave" "Berlin" 28 (Nullable()) [||] |]
 
     member _.Orders = orders
-    member _.Lines = orders |> List.collect (fun order -> List.ofSeq order.Lines)
+    member _.Lines = orders |> Array.collect (fun order -> Array.ofSeq order.Lines)
 
 [<NoEquality; NoComparison>]
 type Db =

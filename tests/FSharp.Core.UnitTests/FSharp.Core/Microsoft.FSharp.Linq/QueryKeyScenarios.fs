@@ -12,7 +12,7 @@ let private block = [ Violation.Statement ExpressionType.Block ]
 let private blocks count =
     List.replicate count (Violation.Statement ExpressionType.Block)
 
-let private customers (data: Data) = Seq.ofList data.Customers
+let private customers (data: Data) = Seq.ofArray data.Customers
 
 /// Orders paired with the lines that share both the order number and, as quantity, the customer number.
 let private matchingLines (data: Data) =

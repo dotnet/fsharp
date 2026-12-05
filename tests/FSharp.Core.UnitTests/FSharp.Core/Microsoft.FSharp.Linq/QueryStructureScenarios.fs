@@ -37,7 +37,7 @@ let private leftJoinedOrdersAndProducts (data: Data) =
     seq {
         for c in data.Customers do
             for o in orDefault c.Orders do
-                for p in orDefault (data.Products |> List.filter (fun p -> p.Id = c.Id)) -> c.Name, idOrNone o, nameOrNone p
+                for p in orDefault (data.Products |> Array.filter (fun p -> p.Id = c.Id)) -> c.Name, idOrNone o, nameOrNone p
     }
 
 let private loops () =
@@ -94,7 +94,7 @@ let private loops () =
       Scenario.rows
           "for after sortBy"
           (fun db -> query { for c in db.Customers do sortBy c.Age; for p in db.Products do select (c.Name, p.Name) })
-          (fun data -> seq { for c in data.Customers |> List.sortBy _.Age do for p in data.Products -> c.Name, p.Name })
+          (fun data -> seq { for c in data.Customers |> Seq.sortBy _.Age do for p in data.Products -> c.Name, p.Name })
       |> Scenario.ordered
       |> Scenario.flat [ "OrderBy"; "SelectMany"; "Select"; "Select" ]
 
@@ -133,7 +133,7 @@ let private loops () =
       Scenario.rows
           "yield! of a navigation collection"
           (fun db -> query { for c in db.Customers do yield! c.Orders })
-          (fun data -> Seq.ofList data.Orders)
+          (fun data -> Seq.ofArray data.Orders)
       |> Scenario.flat [ "SelectMany" ]
 
       Scenario.rows
