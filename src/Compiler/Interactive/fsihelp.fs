@@ -107,6 +107,10 @@ module Parser =
                     | null, null -> ()
                     | null, langword -> yield langword.Value
                     | cref, _ -> yield cref.Value |> trimDotNet
+                | _ when child.Name = "paramref" || child.Name = "typeparamref" ->
+                    match child.Attributes.GetNamedItem("name") with
+                    | null -> ()
+                    | name -> yield name.Value
                 | _ when child.Name = "p" || child.Name = "para" -> yield $"\n%s{getTexts child}\n"
                 | _ -> yield getTexts child
         }
@@ -172,6 +176,8 @@ module Parser =
                     n.SelectNodes("example")
                     |> Seq.cast<XmlNode>
                     |> Seq.map (fun n ->
+                        // The document stays cached for the next `#help`, so the code comes out of a copy.
+                        let n = n.CloneNode(true)
                         let codeNode = n.SelectSingleNode("code")
 
                         let code =
