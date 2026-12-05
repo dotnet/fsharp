@@ -14,7 +14,7 @@ let private blocks count =
 let private reading typeName =
     [ Violation.ReadsUnnamedMember typeName ]
 
-let private customers (data: Data) = Seq.ofList data.Customers
+let private customers (data: Data) = Seq.ofArray data.Customers
 
 let cases () =
     [ Scenario.rows "Select a tuple" (fun db -> db.Customers.Select(fun c -> (c.Id, c.Name))) (customers >> Seq.map (fun c -> c.Id, c.Name))
