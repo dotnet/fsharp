@@ -20,7 +20,7 @@ type Outcome =
 type Scenario =
     { Name: string
       Run: Db -> Outcome
-      Expected: Data -> obj list
+      Expected: Data -> obj[]
       Ordered: bool
       Spine: string list voption
       Violations: Violation list }
@@ -115,7 +115,7 @@ module Scenario =
     let rows name (run: Db -> IQueryable<'T>) (expected: Data -> seq<'T>) =
         { Name = name
           Run = fun db -> Outcome.Rows(run db)
-          Expected = fun data -> [ for row in expected data -> box row ]
+          Expected = fun data -> [| for row in expected data -> box row |]
           Ordered = false
           Spine = ValueNone
           Violations = [] }
@@ -123,7 +123,7 @@ module Scenario =
     let value name (run: Db -> 'T) (expected: Data -> 'T) =
         { Name = name
           Run = fun db -> Outcome.Value(box (run db))
-          Expected = fun data -> [ box (expected data) ]
+          Expected = fun data -> [| box (expected data) |]
           Ordered = true
           Spine = ValueNone
           Violations = [] }
@@ -144,7 +144,7 @@ module Scenario =
     type private Observed =
         { Expression: Expression
           Violations: Violation list
-          Rows: obj list }
+          Rows: obj[] }
 
     let rec private rootCause (error: exn) =
         match error, error.InnerException with
@@ -164,39 +164,39 @@ module Scenario =
 
                     { Expression = rows.Expression
                       Violations = (if stayed then [] else [ Violation.LeftProvider ])
-                      Rows = [ for row in rows -> row ] }
+                      Rows = [| for row in rows -> row |] }
                 // A query that is counted, summed or searched is executed by the operator that gives the value.
                 // Enumerating the rows of a query is an execution too, and so is every query that a function on the
                 // client runs while it goes through those rows: the provider made the value only if every
                 // execution is such an operator. The last one is the expression that is checked as a whole; whatever
                 // ran before it went to the provider too.
                 | Outcome.Value value when provider.Executed.Count > 0 ->
-                    let executed = List.ofSeq provider.Executed
-                    let last = List.last executed
-                    let earlier = List.take (executed.Length - 1) executed
+                    let executed = Array.ofSeq provider.Executed
+                    let last = Array.last executed
+                    let earlier = Array.take (executed.Length - 1) executed
 
                     { Expression = last
                       Violations =
                         [ for expression in earlier do
                               yield! ProviderShape.violations expression
 
-                          if not (List.forall ProviderShape.isTerminalOperator executed) then
+                          if not (Array.forall ProviderShape.isTerminalOperator executed) then
                               Violation.LeftProvider ]
-                      Rows = [ value ] }
+                      Rows = [| value |] }
                 | Outcome.Value value ->
                     { Expression = Expression.Empty()
                       Violations = [ Violation.LeftProvider ]
-                      Rows = [ value ] }
+                      Rows = [| value |] }
             with error ->
                 { Expression = Expression.Empty()
                   Violations = [ Violation.Throws((rootCause error).GetType().Name) ]
-                  Rows = [] }
+                  Rows = [||] }
 
         data, observed
 
-    let private inOrder ordered (rows: obj list) =
-        let rendered = List.map render rows
-        if ordered then rendered else List.sort rendered
+    let private inOrder ordered (rows: obj[]) =
+        let rendered = Array.map render rows
+        if ordered then rendered else Array.sort rendered
 
     /// Everything the scenario gets wrong, empty when it behaves as described.
     let failures (scenario: Scenario) =
