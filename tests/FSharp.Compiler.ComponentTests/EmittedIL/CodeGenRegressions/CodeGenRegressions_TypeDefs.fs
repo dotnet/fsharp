@@ -287,3 +287,48 @@ type MyOption<'T> =
         ]
         |> ignore
 
+
+    // https://github.com/dotnet/fsharp/issues/19445
+    [<Theory>]
+    [<InlineData true>]
+    [<InlineData false>]
+    let ``Issue_19445_UnionWithNullaryCaseAndStaticBindings`` realSig =
+        FSharp """
+module Test
+
+open System.Reflection
+
+type G<'T> =
+    | A
+    | B of 'T
+    static let mutable count = 0
+    static let first : G<'T> = A
+    static let value =
+        count <- count + 1
+        try failwith "boom" with _ -> 42
+    static let mutable finallyRan = false
+    static let _ = try () finally finallyRan <- true
+    static member val X = 3
+    static member Value = value
+    static member Count = count
+    static member First = first
+    static member FinallyRan = finallyRan
+
+type N =
+    | NA
+    | NB of int
+    static let first = NA
+    static member First = first
+
+let check name cond = if not cond then failwith name
+check "value" (G<int>.Value = 42 && G<int>.Value = 42 && G<int>.Count = 1 && G<string>.Count = 1)
+check "singleton first" (obj.ReferenceEquals(G<string>.First, G<string>.A) && obj.ReferenceEquals(N.First, N.NA))
+check "finally" G<int>.FinallyRan
+check "member val" (G<int>.X = 3)
+check "one cctor" (typedefof<G<_>>.GetConstructors(BindingFlags.Static ||| BindingFlags.NonPublic).Length = 1)
+"""
+        |> asExe
+        |> withRealInternalSignature realSig
+        |> compileExeAndRun
+        |> shouldSucceed
+        |> ignore
