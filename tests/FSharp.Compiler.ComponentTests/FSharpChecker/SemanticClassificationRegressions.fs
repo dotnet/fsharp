@@ -96,7 +96,7 @@ let add x y = x + y
 
 #nowarn "44"
 let private obsoleteClassificationsWith (checkResults: FSharpCheckFileResults) (relatedSymbolKinds: RelatedSymbolUseKind option) =
-    checkResults.GetSemanticClassification(None, relatedSymbolKinds)
+    checkResults.GetSemanticClassificationWithOptionKinds(None, relatedSymbolKinds)
     |> Array.map (fun item -> item.Range, item.Type)
 #warnon "44"
 
@@ -120,7 +120,14 @@ let r1 = s.IsCircle
             checkResults.GetSemanticClassification(None, ?relatedSymbolKinds = relatedSymbolKinds)
             |> Array.map (fun item -> item.Range, item.Type)
 
+        // Compiles only while F# sees one GetSemanticClassification: next to a second overload,
+        // the argument without a type annotation is ambiguous (FS0041).
+        let named relatedSymbolKinds =
+            checkResults.GetSemanticClassification(None, relatedSymbolKinds = relatedSymbolKinds)
+            |> Array.map (fun item -> item.Range, item.Type)
+
         let kinds = RelatedSymbolUseKind.AllInCode
+        Assert.Equal<(Range * SemanticClassificationType) array>(current (ValueSome kinds), named kinds)
         Assert.Equal<(Range * SemanticClassificationType) array>(current ValueNone, obsoleteClassificationsWith checkResults None)
         Assert.Equal<(Range * SemanticClassificationType) array>(current (ValueSome kinds), obsoleteClassificationsWith checkResults (Some kinds))
         Assert.True((obsoleteClassificationsWith checkResults (Some kinds)).Length > (obsoleteClassificationsWith checkResults None).Length)
