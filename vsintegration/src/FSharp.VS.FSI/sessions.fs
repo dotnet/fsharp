@@ -72,7 +72,8 @@ type InteractiveOptions =
       CommandLineArgs: string
       ShadowCopy: bool
       DebugMode: bool
-      Preview: bool }
+      Preview: bool
+      UseInteractiveWindow: bool }
 
     static member Default =
         { PreferAnyCpuVersion = true
@@ -80,7 +81,8 @@ type InteractiveOptions =
           CommandLineArgs = "--optimize"
           ShadowCopy = true
           DebugMode = false
-          Preview = false }
+          Preview = false
+          UseInteractiveWindow = false }
 
 type SessionsProperties private () =
     [<VolatileField>]
@@ -94,6 +96,7 @@ type SessionsProperties private () =
     static member fsiShadowCopy = current.ShadowCopy
     static member fsiDebugMode = current.DebugMode
     static member fsiPreview = current.Preview
+    static member fsiUseInteractiveWindow = current.UseInteractiveWindow
     static member ServerPrompt = "SERVER-PROMPT>" + Environment.NewLine
 
 // This code pre-dates the events/object system.
