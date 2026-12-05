@@ -351,6 +351,14 @@ module internal Adapters =
     let rebuildsElement (element: Var) (expr: Expr) =
         rebuildsElementIn false element expr
 
+    module private Array =
+
+        /// The index of the first item that the predicate holds for, if there is one
+        let tryFindIndexV (predicate: 'T -> bool) (array: 'T[]) =
+            match System.Array.FindIndex(array, Predicate predicate) with
+            | -1 -> ValueNone
+            | index -> ValueSome index
+
     /// The part of the rebuilt element that a chain of member reads takes from the variable: the element itself, an
     /// item of a tuple or a field of a record in it, or an item or a field of one of those
     let rec partRead (v: Var) (rebuilt: Expr) (expr: Expr) =
@@ -365,8 +373,8 @@ module internal Adapters =
             | ValueSome(Patterns.NewRecord(recordType, parts)) ->
                 let fields = FSharpType.GetRecordFields recordType
 
-                match fields |> Array.tryFindIndex (fun field -> field.Name = property.Name) with
-                | Some index when index < parts.Length -> ValueSome parts.[index]
+                match fields |> Array.tryFindIndexV (fun field -> field.Name = property.Name) with
+                | ValueSome index when index < parts.Length -> ValueSome parts.[index]
                 | _ -> ValueNone
             | ValueSome(Patterns.NewTuple parts) when property.Name.StartsWith("Item", StringComparison.Ordinal) ->
                 match Int32.TryParse(property.Name.Substring 4) with
