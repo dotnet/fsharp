@@ -204,32 +204,38 @@ module Scenario =
 
         // Every occurrence counts: a tree with two blocks is not a tree with one
         let violations =
-            observed.Violations @ ProviderShape.violations observed.Expression
-            |> List.sort
+            seq {
+                yield! observed.Violations
+                yield! ProviderShape.violations observed.Expression
+            }
+            |> Seq.sort
+            |> Seq.toArray
 
         let threw =
             violations
-            |> List.exists (function
+            |> Array.exists (function
                 | Violation.Throws _ -> true
                 | _ -> false)
 
-        [ if violations <> List.sort scenario.Violations then
-              $"violations: expected %A{List.sort scenario.Violations}, got %A{violations}"
+        let expectedViolations = scenario.Violations |> Seq.sort |> Seq.toArray
 
-          if not threw then
-              let expected = inOrder scenario.Ordered (scenario.Expected data)
-              let actual = inOrder scenario.Ordered observed.Rows
+        [| if violations <> expectedViolations then
+               $"violations: expected %A{expectedViolations}, got %A{violations}"
 
-              if expected <> actual then
-                  $"rows: expected %A{expected}, got %A{actual}"
+           if not threw then
+               let expected = inOrder scenario.Ordered (scenario.Expected data)
+               let actual = inOrder scenario.Ordered observed.Rows
 
-              match scenario.Spine with
-              | ValueSome spine when spine <> ProviderShape.spine observed.Expression ->
-                  $"operators: expected %A{spine}, got %A{ProviderShape.spine observed.Expression}"
-              | _ -> () ]
-        |> List.map (fun failure -> $"{scenario.Name}: {failure}\n  in {observed.Expression}")
+               if expected <> actual then
+                   $"rows: expected %A{expected}, got %A{actual}"
+
+               match scenario.Spine with
+               | ValueSome spine when spine <> ProviderShape.spine observed.Expression ->
+                   $"operators: expected %A{spine}, got %A{ProviderShape.spine observed.Expression}"
+               | _ -> () |]
+        |> Array.map (fun failure -> $"{scenario.Name}: {failure}\n  in {observed.Expression}")
 
     let check scenario =
         match failures scenario with
-        | [] -> ()
+        | [||] -> ()
         | failures -> failwith (String.concat "\n" failures)
