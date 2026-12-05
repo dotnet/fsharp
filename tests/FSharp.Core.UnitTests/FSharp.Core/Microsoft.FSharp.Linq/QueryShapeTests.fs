@@ -458,7 +458,7 @@ type ProviderShapeValidatorTests() =
                         })
                     (fun data -> data.Customers.[0])
 
-            Scenario.failures scenario |> List.exists (fun failure -> failure.IndexOf("rows: expected", StringComparison.Ordinal) >= 0)
+            Scenario.failures scenario |> Array.exists (fun failure -> failure.IndexOf("rows: expected", StringComparison.Ordinal) >= 0)
 
         let copy (c: Customer) = Customer(Id = c.Id, Name = c.Name, City = c.City, Age = c.Age, Registered = c.Registered)
 
