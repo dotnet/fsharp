@@ -166,12 +166,12 @@ module internal Adapters =
         walk i e e.Type
 
     /// Reference and struct tuples of the same arity share one anonymous object type.
-    let RewriteTupleType (ty: Type) conv =
+    let RewriteTupleType (ty: Type) (conv: Type[] -> Type[]) =
         assert (FSharpType.IsTuple ty)
         let elementTypes = ty.GetGenericArguments()
         let mutableTupleType = anonObjectTypes.[elementTypes.Length - 1]
         // Recursively transform type arguments
-        mutableTupleType.MakeGenericType(elementTypes |> Array.toList |> conv |> Array.ofList)
+        mutableTupleType.MakeGenericType(conv elementTypes)
 
     let (|RecordFieldGetSimplification|_|) (expr: Expr) =
         match expr with
@@ -208,9 +208,9 @@ module internal Adapters =
 
             match convs with
             | x1 :: x2 :: x3 :: x4 :: x5 :: x6 :: x7 :: x8 :: tail ->
-                let els = [ x1; x2; x3; x4; x5; x6; x7; TupleConv(isStruct, x8 :: tail) ]
-                RewriteTupleType ty (List.map2 ConvImmutableTypeToMutableType els)
-            | _ -> RewriteTupleType ty (List.map2 ConvImmutableTypeToMutableType convs)
+                let els = [| x1; x2; x3; x4; x5; x6; x7; TupleConv(isStruct, x8 :: tail) |]
+                RewriteTupleType ty (Array.map2 ConvImmutableTypeToMutableType els)
+            | _ -> RewriteTupleType ty (Array.map2 ConvImmutableTypeToMutableType (List.toArray convs))
         | RecordConv(_, convs) ->
             assert (isPartiallyImmutableRecord ty)
             let types = [| for f in FSharpType.GetRecordFields ty -> f.PropertyType |]
