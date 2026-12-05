@@ -299,36 +299,36 @@ let private leftJoins () =
       |> Scenario.violating (nested [| "Join" |]) |]
 
 let private consumers () =
-    let totals (data: Data) = data.Orders |> List.map _.Total
-    let discounts (data: Data) = data.Lines |> List.filter _.Discount.HasValue |> List.map _.Discount.Value
+    let totals (data: Data) = data.Orders |> Array.map _.Total
+    let discounts (data: Data) = data.Lines |> Array.filter _.Discount.HasValue |> Array.map _.Discount.Value
 
     [|
       Scenario.value
           "all over two for"
           (fun db -> query { for c in db.Customers do for o in c.Orders do all (o.Total > 4.0 || c.City = "Paris") })
-          (fun data -> data.Customers |> List.forall (fun c -> c.Orders |> Seq.forall (fun o -> o.Total > 4.0 || c.City = "Paris")))
+          (fun data -> data.Customers |> Array.forall (fun c -> c.Orders |> Seq.forall (fun o -> o.Total > 4.0 || c.City = "Paris")))
 
-      Scenario.value "sumBy over two for" (fun db -> query { for c in db.Customers do for o in c.Orders do sumBy o.Total }) (totals >> List.sum)
+      Scenario.value "sumBy over two for" (fun db -> query { for c in db.Customers do for o in c.Orders do sumBy o.Total }) (totals >> Array.sum)
 
       Scenario.value
           "averageBy after a join"
           (fun db -> query { for c in db.Customers do join o in db.Orders on (c.Id = o.CustomerId); averageBy o.Total })
-          (totals >> List.average)
+          (totals >> Array.average)
 
       Scenario.value
           "minByNullable over two for"
           (fun db -> query { for o in db.Orders do for l in o.Lines do minByNullable l.Discount })
-          (discounts >> List.min >> System.Nullable)
+          (discounts >> Array.min >> System.Nullable)
 
       Scenario.value
           "sumByNullable after a join"
           (fun db -> query { for o in db.Orders do join l in db.Lines on (o.Id = l.OrderId); sumByNullable l.Discount })
-          (discounts >> List.sum >> System.Nullable)
+          (discounts >> Array.sum >> System.Nullable)
 
       Scenario.value
           "maxBy after a record select"
           (fun db -> query { for c in db.Customers do select { PersonName = c.Name; PersonAge = c.Age } into p; maxBy p.PersonAge })
-          (fun data -> data.Customers |> List.map _.Age |> List.max)
+          (fun data -> data.Customers |> Array.map _.Age |> Array.max)
 
       Scenario.value
           "exists after a record select"
