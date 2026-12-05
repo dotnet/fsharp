@@ -11535,7 +11535,6 @@ and TcNormalizedBinding declKind (cenv: cenv) env tpenv overallTy safeThisValOpt
     | NormalizedBinding(vis, kind, isInline, isMutable, attrs, xmlDoc, _, valSynData, pat, NormalizedBindingRhs(spatsL, _, rhsExpr), _, debugPoint) ->
         let (SynValData(memberFlags = memberFlagsOpt)) = valSynData
         let mBinding = pat.Range
-        let outerTpenv = tpenv
 
         let isClassLetBinding =
             match declKind, kind with
@@ -11775,16 +11774,7 @@ and TcNormalizedBinding declKind (cenv: cenv) env tpenv overallTy safeThisValOpt
             candidates.ToImmutable()
 
         let typarCandidates () =
-            let (UnscopedTyparEnv outer) = outerTpenv
-            let (UnscopedTyparEnv inner) = tpenv
-
-            XmlDocTyparCandidates
-                (seq {
-                    yield! declaredTypars
-                    for KeyValue(name, typar) in inner do
-                        if not (outer.ContainsKey name) then
-                            yield typar
-                })
+            XmlDocTyparCandidates(ListSet.unionFavourLeft typarEq declaredTypars (freeInTypeLeftToRight g false overallPatTy))
 
         ReportXmlDocRefUses cenv.tcSink xmlDoc parameterCandidates typarCandidates
 
