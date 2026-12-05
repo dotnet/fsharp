@@ -52,3 +52,26 @@ module FsiHelpTests =
         match FSharp.Compiler.Interactive.FsiHelp.Logic.Quoted.tryGetHelp <@ 23 @> with
         | ValueSome h -> Assert.True(false, "No xml documentation expected")
         | ValueNone -> ()
+
+    /// <summary>Returns <see langword="true"/> for any input.</summary>
+    /// <remarks><para>The input can be <see langword="null"/>.</para></remarks>
+    /// <param name="input"><para>Ignored, even when it is <see langword="null"/>.</para></param>
+    /// <returns>Always <see langword="true"/>.</returns>
+    /// <exception cref="T:System.ArgumentException">Never, whatever <see cref="T:System.Object"/> is passed.</exception>
+    /// <example>
+    ///   <code>returnsTrue null</code>
+    ///   Evaluates to <see langword="true"/>.
+    /// </example>
+    let returnsTrue (input: obj) = true
+
+    [<Fact>]
+    let ``Help keeps the word of see in every description`` () =
+        match FSharp.Compiler.Interactive.FsiHelp.Logic.Quoted.tryGetHelp <@ returnsTrue @> with
+        | ValueSome h ->
+            h.Summary |> shouldBe "Returns true for any input."
+            h.Remarks |> shouldBe (Some "The input can be null.")
+            h.Returns |> shouldBe (Some "Always true.")
+            h.Parameters |> shouldBe [ "input", "Ignored, even when it is null." ]
+            h.Exceptions |> shouldBe [ "System.ArgumentException", "Never, whatever System.Object is passed." ]
+            h.Examples |> shouldBe [ "returnsTrue null", "Evaluates to true." ]
+        | ValueNone -> Assert.True(false, "No xml documentation found")
