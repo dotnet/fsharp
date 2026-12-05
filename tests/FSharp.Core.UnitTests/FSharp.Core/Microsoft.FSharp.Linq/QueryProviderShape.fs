@@ -10,6 +10,15 @@ open System.Linq.Expressions
 open System.Reflection
 open Microsoft.FSharp.Reflection
 
+module private List =
+
+    /// The last item of a list, if it has one
+    let rec tryLastV (list: 'T list) =
+        match list with
+        | [] -> ValueNone
+        | [ last ] -> ValueSome last
+        | _ :: rest -> tryLastV rest
+
 type ICapturedQuery =
     abstract InMemory: IQueryable
 
@@ -366,20 +375,20 @@ module ProviderShape =
                 match call.Method.Name with
                 | "Select" ->
                     lambdas
-                    |> List.tryLast
-                    |> Option.exists (fun selector -> buildsUnnamed selector.Body || (returnsParameterAt 0 selector && this.Unnamed source))
+                    |> List.tryLastV
+                    |> ValueOption.exists (fun selector -> buildsUnnamed selector.Body || (returnsParameterAt 0 selector && this.Unnamed source))
                 | "SelectMany" ->
                     match lambdas with
                     | [ collection ] -> this.Unnamed collection.Body
                     | [ collection; result ] -> unnamedResult result collection.Body
                     | _ -> false
                 | "Join"
-                | "Zip" -> lambdas |> List.tryLast |> Option.exists (fun result -> unnamedResult result call.Arguments.[1])
+                | "Zip" -> lambdas |> List.tryLastV |> ValueOption.exists (fun result -> unnamedResult result call.Arguments.[1])
                 // The second parameter is the group of the matching inner elements, which no element is
                 | "GroupJoin" ->
                     lambdas
-                    |> List.tryLast
-                    |> Option.exists (fun result -> buildsUnnamed result.Body || (returnsParameterAt 0 result && this.Unnamed source))
+                    |> List.tryLastV
+                    |> ValueOption.exists (fun result -> buildsUnnamed result.Body || (returnsParameterAt 0 result && this.Unnamed source))
                 | "Where"
                 | "OrderBy"
                 | "OrderByDescending"
