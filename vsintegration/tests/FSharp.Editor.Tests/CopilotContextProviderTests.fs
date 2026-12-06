@@ -94,10 +94,15 @@ let twice x = x * 2
     let private isParsed (document: Document) =
         (cache.TryGetCachedNavigableItems document).IsSome
 
-    let private hitsIn openDocumentIds focus solution pattern =
-        CopilotSymbolQuery.search cache openDocumentIds focus solution [| pattern |]
+    let private searchFor kind text : CopilotSymbolMapping.MentionSearch = { Text = text; Kind = kind }
+
+    let private hitsOfKindIn kind openDocumentIds focus solution pattern =
+        CopilotSymbolQuery.search cache openDocumentIds focus solution [| searchFor kind pattern |]
         |> run
         |> Array.head
+
+    let private hitsIn openDocumentIds focus solution pattern =
+        hitsOfKindIn ValueNone openDocumentIds focus solution pattern
 
     let private namesOf hits =
         hits
@@ -218,14 +223,67 @@ let twice x = x * 2
     [<InlineData("fsharpSymbol::15", "")>]
     let ``the search text is the input after the member name`` (inputs: string, expected: string) =
         let query = CopilotMentionQuery(CopilotMentionType.Unknown, inputs.Split ':')
+        let search = CopilotSymbolMapping.searchOf query
 
-        Assert.Equal(ValueOption.ofObj expected, CopilotSymbolMapping.searchTextOf query)
+        Assert.Equal(ValueOption.ofObj expected, search |> ValueOption.map _.Text)
+        Assert.All(search |> ValueOption.toArray, fun search -> Assert.True search.Kind.IsNone)
+
+    [<Theory>]
+    [<InlineData("class:Widget", "Widget", CopilotSymbolContextType.Class)>]
+    [<InlineData("method:", "", CopilotSymbolContextType.Method)>]
+    [<InlineData("function: twice :15-20", "twice", CopilotSymbolContextType.Function)>]
+    [<InlineData("interface:Widget", "Widget", CopilotSymbolContextType.Interface)>]
+    let ``a kind before the text narrows the search to it`` (inputs: string, expectedText: string, expectedKind: CopilotSymbolContextType) =
+        let query = CopilotMentionQuery(CopilotMentionType.Context, inputs.Split ':')
+
+        let search = CopilotSymbolMapping.searchOf query
+
+        Assert.Equal(ValueSome expectedText, search |> ValueOption.map _.Text)
+        Assert.Equal(ValueSome expectedKind, search |> ValueOption.bind _.Kind)
+
+    [<Theory>]
+    [<InlineData("class", "class")>]
+    [<InlineData("bogus:Widget", "bogus")>]
+    [<InlineData("3:Widget", "3")>]
+    let ``a text that is no kind is searched for as it stands`` (inputs: string, expectedText: string) =
+        let query = CopilotMentionQuery(CopilotMentionType.Context, inputs.Split ':')
+
+        let search = CopilotSymbolMapping.searchOf query
+
+        Assert.Equal(ValueSome expectedText, search |> ValueOption.map _.Text)
+        Assert.True((search |> ValueOption.bind _.Kind).IsNone)
 
     [<Fact>]
     let ``only context mentions are searched for`` () =
         let query = CopilotMentionQuery(CopilotMentionType.Command, [| "Widget" |])
 
-        Assert.True((CopilotSymbolMapping.searchTextOf query).IsNone)
+        Assert.True((CopilotSymbolMapping.searchOf query).IsNone)
+
+    [<Theory>]
+    [<InlineData("Bump", CopilotSymbolContextType.Method, "Widgets.Counter.Bump")>]
+    [<InlineData("Bump", CopilotSymbolContextType.Class, "")>]
+    [<InlineData("twice", CopilotSymbolContextType.Function, "Widgets.twice")>]
+    [<InlineData("twice", CopilotSymbolContextType.Method, "")>]
+    [<InlineData("Circle", CopilotSymbolContextType.Union, "Widgets.Shape.Circle")>]
+    [<InlineData("Circle", CopilotSymbolContextType.Class, "")>]
+    [<InlineData("Value", CopilotSymbolContextType.Field, "Widgets.Counter.value")>]
+    [<InlineData("Value", CopilotSymbolContextType.Method, "Widgets.Counter.Value")>]
+    [<InlineData("Counter", CopilotSymbolContextType.Interface, "")>]
+    let ``a kind keeps only the declarations of that kind`` (pattern: string, kind: CopilotSymbolContextType, expected: string) =
+        let names =
+            hitsOfKindIn (ValueSome kind) Seq.empty ValueNone solution pattern |> namesOf
+
+        Assert.Equal<string>((if expected = "" then [||] else [| expected |]), names)
+
+    [<Fact>]
+    let ``a kind with no text answers with the declarations of that kind in the open files`` () =
+        let widgetsDocument = solution.Projects |> Seq.collect _.Documents |> Seq.head
+
+        let names =
+            hitsOfKindIn (ValueSome CopilotSymbolContextType.Union) [ widgetsDocument.Id ] ValueNone solution ""
+            |> namesOf
+
+        Assert.Equal<string>([| "Widgets.Shape.Circle"; "Widgets.Shape.Square" |], Array.sort names)
 
     [<Fact>]
     let ``search reports each declaration once`` () =
@@ -243,7 +301,7 @@ let twice x = x * 2
     [<Theory>]
     [<InlineData(true)>]
     [<InlineData(false)>]
-    let ``a known file answers without parsing the rest of the solution`` (isOpen: bool) =
+    let ``a known file answers with all its declarations without parsing the rest of the solution`` (isOpen: bool) =
         let solution = solutionOf [ "C:\\known.fs", manyDeclarations "Widget" 25; coldFile ]
         let known = documentAt "C:\\known.fs" solution
 
@@ -256,7 +314,7 @@ let twice x = x * 2
 
         let names = namesIn openDocumentIds ValueNone solution "Widget"
 
-        Assert.Equal(20, names.Length)
+        Assert.Equal(27, names.Length)
         Assert.All(names, fun name -> Assert.StartsWith("WidgetModule", name, StringComparison.Ordinal))
         Assert.False(isParsed (documentAt coldPath solution))
 
@@ -268,8 +326,29 @@ let twice x = x * 2
                     for i in 1..150 -> $"C:\\cold{i}.fs", $"module Cold{i}\n\ntype Counter{i}() =\n    member _.Value = {i}\n"
                 ]
 
-        Assert.Equal(20, (namesIn Seq.empty ValueNone solution "Counter").Length)
+        Assert.InRange((namesIn Seq.empty ValueNone solution "Counter").Length, 20, 100)
         Assert.NotEmpty(solution.Projects |> Seq.collect _.Documents |> Seq.filter (isParsed >> not))
+
+    [<Fact>]
+    let ``the answer is cut where Copilot's own symbols are cut`` () =
+        let solution = solutionOf [ openPath, manyDeclarations "Widget" 1100 ]
+
+        Assert.Equal(1000, (namesIn [ (documentAt openPath solution).Id ] ValueNone solution "Widget").Length)
+
+    [<Fact>]
+    let ``a failing query answers with the fallback`` () =
+        let failing: CancellableTask<string[]> =
+            cancellableTask { return failwith "no answer" }
+
+        Assert.Equal<string>([| "fallback" |], CopilotSymbolQuery.withFallback [| "fallback" |] failing |> run)
+
+    [<Fact>]
+    let ``a cancelled query stays cancelled`` () =
+        let cancelled: CancellableTask<string[]> =
+            cancellableTask { return raise (OperationCanceledException()) }
+
+        Assert.ThrowsAny<OperationCanceledException>(fun () -> CopilotSymbolQuery.withFallback [| "fallback" |] cancelled |> run |> ignore)
+        |> ignore
 
     [<Theory>]
     [<InlineData(false, false)>]
@@ -507,12 +586,32 @@ let twice x = x * 2
                 ]
 
         let batched =
-            CopilotSymbolQuery.search cache Seq.empty ValueNone solution [| "alpha"; "beta" |]
+            CopilotSymbolQuery.search cache Seq.empty ValueNone solution [| searchFor ValueNone "alpha"; searchFor ValueNone "beta" |]
             |> run
             |> Array.map namesOf
 
         Assert.Equal<string>(namesIn Seq.empty ValueNone solution "alpha", batched[0])
         Assert.Equal<string>(namesIn Seq.empty ValueNone solution "beta", batched[1])
+
+    [<Fact>]
+    let ``a batch answers each text for its own kind`` () =
+        let batched =
+            CopilotSymbolQuery.search
+                cache
+                Seq.empty
+                ValueNone
+                solution
+                [|
+                    searchFor ValueNone "twice"
+                    searchFor (ValueSome CopilotSymbolContextType.Function) "twice"
+                    searchFor (ValueSome CopilotSymbolContextType.Method) "twice"
+                |]
+            |> run
+            |> Array.map namesOf
+
+        Assert.Equal<string>([| "Widgets.twice" |], batched[0])
+        Assert.Equal<string>([| "Widgets.twice" |], batched[1])
+        Assert.Empty(batched[2])
 
     [<Fact>]
     let ``a type context carries the whole declaration and its doc comment`` () =

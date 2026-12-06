@@ -56,6 +56,12 @@ let symbolContextType kind =
     | NavigableItemKind.EnumCase -> CopilotSymbolContextType.Constant
     | NavigableItemKind.UnionCase -> CopilotSymbolContextType.Union
 
+/// The kind Copilot's "#class:" and "#method:" prefixes name: a number such as "3" parses as an enum value but is no prefix.
+let kindOf (token: string) =
+    match Enum.TryParse<CopilotSymbolContextType>(token, true) with
+    | true, kind when String.Equals(kind.ToString(), token, StringComparison.OrdinalIgnoreCase) -> ValueSome kind
+    | _ -> ValueNone
+
 let private imageId kind =
     match kind with
     | NavigableItemKind.Module
@@ -114,24 +120,36 @@ let hasFullyQualifiedName (candidate: string) (item: NavigableItem) =
      || candidate.EndsWith("``", StringComparison.Ordinal))
     && String.Equals(candidate, fullyQualifiedName item, StringComparison.Ordinal)
 
-/// The typed text split on ':' ("#fsharpSymbol:Ns.Type:15" arrives as three inputs), asked as Unknown before the picker resolves it.
-let searchTextOf (query: CopilotMentionQuery) =
-    let searchTextAt index (inputs: IReadOnlyList<string>) =
+[<Struct>]
+type MentionSearch =
+    {
+        Text: string
+        Kind: CopilotSymbolContextType voption
+    }
+
+/// The typed text split on ':' ("#fsharpSymbol:Ns.Type:15" arrives as three inputs, "#class:Name" as two), asked as Unknown before the picker resolves it.
+let searchOf (query: CopilotMentionQuery) =
+    let searchAt kind index (inputs: IReadOnlyList<string>) =
         if index < inputs.Count then
-            ValueSome(
-                match inputs[index] with
-                | null -> ""
-                | text -> text.Trim()
-            )
+            ValueSome
+                {
+                    Text =
+                        match inputs[index] with
+                        | null -> ""
+                        | text -> text.Trim()
+                    Kind = kind
+                }
         else
             ValueNone
 
     match query.Type, query.Inputs with
     | (CopilotMentionType.Context | CopilotMentionType.Unknown), inputs when inputs.Count > 0 ->
         if String.Equals(inputs[0], SymbolMember, StringComparison.Ordinal) then
-            searchTextAt 1 inputs
+            searchAt ValueNone 1 inputs
         else
-            searchTextAt 0 inputs
+            match kindOf inputs[0] with
+            | ValueSome kind when inputs.Count > 1 -> searchAt (ValueSome kind) 1 inputs
+            | _ -> searchAt ValueNone 0 inputs
     | _ -> ValueNone
 
 let private lineOf (content: string) offset =
