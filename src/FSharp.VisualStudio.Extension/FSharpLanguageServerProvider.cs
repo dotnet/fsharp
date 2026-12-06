@@ -234,6 +234,8 @@ internal class FSharpLanguageServerProvider : LanguageServerProvider
     /// </summary>
     private async Task<(FSharpScriptSettingsSource Source, IDisposable[] Subscriptions)> CreateScriptSettingsAsync(CancellationToken cancellationToken)
     {
+        const bool PreviewDefault = false;
+        const bool UseNetCoreDefault = true;
         var settings = this.Extensibility.Settings();
 
         static bool ValueOrDefault(SettingValue<bool> value, bool defaultValue)
@@ -247,31 +249,20 @@ internal class FSharpLanguageServerProvider : LanguageServerProvider
             return value.Value;
         }
 
-        var preview = ValueOrDefault(await settings.ReadEffectiveValueAsync(FSharpExtensionSettings.InteractivePreview, cancellationToken), false);
-        var useNetCore = ValueOrDefault(await settings.ReadEffectiveValueAsync(FSharpExtensionSettings.InteractiveUseNetCore, cancellationToken), true);
+        var preview = ValueOrDefault(await settings.ReadEffectiveValueAsync(FSharpExtensionSettings.InteractivePreview, cancellationToken), PreviewDefault);
+        var useNetCore = ValueOrDefault(await settings.ReadEffectiveValueAsync(FSharpExtensionSettings.InteractiveUseNetCore, cancellationToken), UseNetCoreDefault);
         var source = new FSharpScriptSettingsSource(new FSharpScriptSettings(previewEnabled: preview, assumeDotNetFramework: !useNetCore));
-
-        // The two subscriptions each update one field of the shared settings.
-        var gate = new object();
-
-        void Update(Func<FSharpScriptSettings, FSharpScriptSettings> change)
-        {
-            lock (gate)
-            {
-                source.Update(change(source.Current));
-            }
-        }
 
         IDisposable[] subscriptions =
         [
             await settings.SubscribeAsync(
                 FSharpExtensionSettings.InteractivePreview,
                 cancellationToken,
-                value => Update(current => new FSharpScriptSettings(ValueOrDefault(value, false), current.AssumeDotNetFramework))),
+                value => source.Update(current => new FSharpScriptSettings(ValueOrDefault(value, PreviewDefault), current.AssumeDotNetFramework))),
             await settings.SubscribeAsync(
                 FSharpExtensionSettings.InteractiveUseNetCore,
                 cancellationToken,
-                value => Update(current => new FSharpScriptSettings(current.PreviewEnabled, !ValueOrDefault(value, true)))),
+                value => source.Update(current => new FSharpScriptSettings(current.PreviewEnabled, !ValueOrDefault(value, UseNetCoreDefault)))),
         ];
 
         return (source, subscriptions);
@@ -297,13 +288,14 @@ internal class FSharpLanguageServerProvider : LanguageServerProvider
         // Only semantic tokens are wired up. Diagnostics and code actions stay
         // false here so the capabilities override (which also hardcodes them
         // off) and the feature config agree. Synthetic projects for scripts and
-        // loose files only serve LSP highlighting, so they follow the provider setting.
+        // loose files only serve LSP highlighting; this server only starts when
+        // that provider is selected (see InitializeAsync).
         var serverConfig = new FSharpLanguageServerConfig(
             new FSharpLanguageServerFeatures(
                 diagnostics: false,
                 codeActions: false,
                 semanticTokens: true,
-                syntheticProjects: await this.ReadEffectiveProviderAsync(cancellationToken) == FSharpExtensionSettings.LSP
+                syntheticProjects: true
                 ));
         _semanticTokensEnabled = serverConfig.EnabledFeatures.SemanticTokens;
 

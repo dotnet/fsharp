@@ -1,5 +1,7 @@
 namespace FSharp.Compiler.LanguageServer
 
+open System
+
 type FSharpLanguageServerFeatures =
     {
         Diagnostics: bool
@@ -43,11 +45,13 @@ type FSharpScriptSettingsSource(initial: FSharpScriptSettings) =
 
     member _.Current = lock gate (fun () -> current)
 
-    member _.Update(settings: FSharpScriptSettings) =
+    /// Applies the change to the current settings atomically.
+    member _.Update(change: Func<FSharpScriptSettings, FSharpScriptSettings>) =
         let isChanged =
             lock gate (fun () ->
-                let isChanged = settings <> current
-                current <- settings
+                let next = change.Invoke current
+                let isChanged = next <> current
+                current <- next
                 isChanged)
 
         if isChanged then

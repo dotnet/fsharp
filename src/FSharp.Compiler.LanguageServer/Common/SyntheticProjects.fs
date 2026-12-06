@@ -2,7 +2,6 @@ namespace FSharp.Compiler.LanguageServer.Common
 
 open System
 open System.Collections.Generic
-open System.IO
 open System.Text.RegularExpressions
 open System.Threading
 open System.Threading.Tasks
@@ -30,12 +29,55 @@ type SyntheticProjectsOptions =
             RetryInterval = TimeSpan.FromSeconds 5.
         }
 
+module private ScriptText =
+
+    let private directive =
+        Regex(@"^\s*#(r|reference|load|I|i)\b", RegexOptions.Compiled ||| RegexOptions.CultureInvariant)
+
+    let lines (text: string) = text.Split('\n')
+
+    /// The caret line, if it holds a directive.
+    let heldLine (lines: string[]) caretLine =
+        if caretLine < lines.Length && directive.IsMatch lines[caretLine] then
+            Some caretLine
+        else
+            None
+
+    /// The directives a build resolves: all but the held one.
+    let directives (lines: string[]) heldLine =
+        lines
+        |> Seq.indexed
+        |> Seq.filter (fun (index, line) -> Some index <> heldLine && directive.IsMatch line)
+        |> Seq.map (fun (_, line) -> line.Trim())
+        |> String.concat "\n"
+
+    /// The text a script project is built from: the held directive is blanked out.
+    let effective (text: string) heldLine =
+        match heldLine with
+        | None -> text
+        | Some held ->
+            let lines = lines text
+            lines[held] <- ""
+            String.Join("\n", lines)
+
+    /// The line the caret is on after a full-text change: the end of the changed region.
+    let caretLineAfter (oldText: string) (newText: string) =
+        let prefix = MemoryExtensions.CommonPrefixLength(oldText.AsSpan(), newText.AsSpan())
+        let maxSuffix = min oldText.Length newText.Length - prefix
+        let mutable suffix = 0
+
+        while suffix < maxSuffix
+              && oldText[oldText.Length - 1 - suffix] = newText[newText.Length - 1 - suffix] do
+            suffix <- suffix + 1
+
+        MemoryExtensions.Count(newText.AsSpan(0, newText.Length - suffix), '\n')
+
 type private ScriptState =
     {
         Text: string
-        /// The line the user is editing, approximated from the last change. Directives on it are not
-        /// resolved until the user edits another line, so half-typed package names are never restored.
-        CaretLine: int option
+        /// The line being edited, approximated from the last change, when it holds a directive. That directive
+        /// isn't resolved until the user edits another line, so half-typed package names are never restored.
+        HeldLine: int option
         /// The directives the latest build was requested for.
         Directives: string
         Building: bool
@@ -47,62 +89,26 @@ type private ScriptState =
         Generation: int64
     }
 
+    static member New(text: string) =
+        {
+            Text = text
+            HeldLine = None
+            Directives = ScriptText.directives (ScriptText.lines text) None
+            Building = false
+            Pending = false
+            NeedsRetry = false
+            LastBuild = DateTime.MinValue
+            Generation = 0L
+        }
+
 type private SyntheticProject =
-    {
-        Identifier: FSharpProjectIdentifier
-        /// None for loose files.
-        Script: ScriptState option
-    }
+    | Loose of FSharpProjectIdentifier
+    | Script of FSharpProjectIdentifier * ScriptState
 
-module private ScriptText =
-
-    let private directive =
-        Regex(@"^\s*#(r|reference|load|I|i)\b", RegexOptions.Compiled ||| RegexOptions.CultureInvariant)
-
-    let isDirective (line: string) = directive.IsMatch line
-
-    /// The text a script project is built from: the directive on the caret line is blanked out.
-    let effective (text: string) (caretLine: int option) =
-        let lines = text.Split('\n')
-
-        match caretLine with
-        | Some line when line < lines.Length && isDirective lines[line] ->
-            lines[line] <- ""
-            String.Join("\n", lines)
-        | _ -> text
-
-    let directives (text: string) =
-        text.Split('\n')
-        |> Seq.filter isDirective
-        |> Seq.map _.Trim()
-        |> String.concat "\n"
-
-    /// The line the caret is on after a full-text change: the end of the changed region.
-    let caretLineAfter (oldText: string) (newText: string) =
-        let maxCommon = min oldText.Length newText.Length
-        let mutable prefix = 0
-
-        while prefix < maxCommon && oldText[prefix] = newText[prefix] do
-            prefix <- prefix + 1
-
-        let mutable suffix = 0
-
-        while suffix < maxCommon - prefix
-              && oldText[oldText.Length - 1 - suffix] = newText[newText.Length - 1 - suffix] do
-            suffix <- suffix + 1
-
-        let caret = newText.Length - suffix
-        let mutable line = 0
-
-        for i in 0 .. caret - 1 do
-            if newText[i] = '\n' then
-                line <- line + 1
-
-        line
-
-    let lineAt (text: string) (line: int) =
-        let lines = text.Split('\n')
-        if line < lines.Length then lines[line] else ""
+    member this.Identifier =
+        match this with
+        | Loose identifier
+        | Script(identifier, _) -> identifier
 
 /// Projects for open documents that no registered project contains: a script gets its load closure,
 /// a loose .fs/.fsi file a single-file project, like the options the in-proc editor synthesizes.
@@ -117,36 +123,20 @@ type SyntheticProjects
         logger: ILspLogger
     ) =
     let enabled = config.EnabledFeatures.SyntheticProjects
-
-    let pathComparer =
-        if OperatingSystem.IsWindows() then
-            StringComparer.OrdinalIgnoreCase
-        else
-            StringComparer.Ordinal
-
     let gate = obj ()
     let projects = Dictionary<string, SyntheticProject>(pathComparer)
     let mutable generation = 0L
     let shutdown = new CancellationTokenSource()
 
-    let isScript (path: string) =
-        CompilerEnvironment.MustBeSingleFileProject path
-
-    let isLooseSource (path: string) =
-        let extension = Path.GetExtension path
-
-        String.Equals(extension, ".fs", StringComparison.OrdinalIgnoreCase)
-        || String.Equals(extension, ".fsi", StringComparison.OrdinalIgnoreCase)
-
-    let identifierFor (path: string) =
-        FSharpProjectIdentifier(path + ".fsproj", path + ".dll")
-
     let isSyntheticLocked identifier =
         projects.Values |> Seq.exists (fun project -> project.Identifier = identifier)
 
+    let registeredLocked (snapshots: FSharpProjectSnapshot[]) =
+        snapshots
+        |> Array.filter (fun snapshot -> not (isSyntheticLocked snapshot.Identifier))
+
     let hasRegisteredProjectLocked (uri: Uri) =
-        workspace.Query.GetProjectSnapshotsForFile uri
-        |> Array.exists (fun snapshot -> not (isSyntheticLocked snapshot.Identifier))
+        (registeredLocked (workspace.Query.GetProjectSnapshotsForFile uri)).Length > 0
 
     let removeLocked path =
         match projects.TryGetValue path with
@@ -155,220 +145,181 @@ type SyntheticProjects
             workspace.Projects.Remove project.Identifier
         | _ -> ()
 
-    let register (identifier: FSharpProjectIdentifier) referencesOnDisk otherOptions useScriptResolutionRules sourceFiles =
+    let registerScript (identifier: FSharpProjectIdentifier) (snapshot: FSharpProjectSnapshot) =
         let projectConfig =
             ProjectConfig(
                 identifier.ProjectFileName,
                 Some identifier.OutputFileName,
-                referencesOnDisk,
-                otherOptions,
-                useScriptResolutionRules = useScriptResolutionRules
+                snapshot.ReferencesOnDisk |> List.map _.Path,
+                snapshot.OtherOptions,
+                useScriptResolutionRules = true
             )
 
-        workspace.Projects.AddOrUpdate(projectConfig, (sourceFiles: string seq))
+        workspace.Projects.AddOrUpdate(projectConfig, snapshot.SourceFiles |> Seq.map _.FileName)
         |> ignore
 
-    let updateScriptLocked path (update: ScriptState -> ScriptState) =
+    let updateScriptLocked path update =
         match projects.TryGetValue path with
-        | true, ({ Script = Some script } as project) ->
-            projects[path] <-
-                { project with
-                    Script = Some(update script)
-                }
+        | true, Script(identifier, script) -> projects[path] <- Script(identifier, update script)
         | _ -> ()
+
+    let forEachScriptLocked action =
+        for KeyValue(path, project) in Seq.toArray projects do
+            match project with
+            | Script(_, script) -> action path script
+            | Loose _ -> ()
+
+    let tryCreateSnapshot path text (settings: FSharpScriptSettings) =
+        task {
+            try
+                let! snapshot, diagnostics =
+                    Async.StartAsTask(
+                        workspace.Checker.GetProjectSnapshotFromScript(
+                            path,
+                            SourceTextNew.ofString text,
+                            previewEnabled = settings.PreviewEnabled,
+                            assumeDotNetFramework = settings.AssumeDotNetFramework,
+                            userOpName = "LSP synthetic script project"
+                        ),
+                        cancellationToken = shutdown.Token
+                    )
+
+                return Some(snapshot, diagnostics)
+            with
+            | :? OperationCanceledException -> return None
+            | error ->
+                logger.LogException(error, "Unable to create a project for the script.", [||])
+                return None
+        }
 
     /// Builds run one at a time per script: a package restore can't be cancelled once it starts.
-    let rec startBuildLocked path =
-        match projects.TryGetValue path with
-        | true, { Script = Some script } ->
-            generation <- generation + 1L
-            let buildGeneration = generation
+    let rec startBuildLocked path (script: ScriptState) =
+        generation <- generation + 1L
+        let buildGeneration = generation
 
-            updateScriptLocked path (fun script ->
-                { script with
-                    Building = true
-                    Pending = false
-                    LastBuild = DateTime.UtcNow
-                    Generation = buildGeneration
-                })
+        updateScriptLocked path (fun script ->
+            { script with
+                Building = true
+                Pending = false
+                LastBuild = DateTime.UtcNow
+                Generation = buildGeneration
+            })
 
-            buildScript path (ScriptText.effective script.Text script.CaretLine) buildGeneration scriptSettings.Current
-        | _ -> ()
+        let text = ScriptText.effective script.Text script.HeldLine
+        let settings = scriptSettings.Current
 
-    and requestBuildLocked path =
-        match projects.TryGetValue path with
-        | true, { Script = Some script } when script.Building -> updateScriptLocked path (fun script -> { script with Pending = true })
-        | true, { Script = Some _ } -> startBuildLocked path
-        | _ -> ()
-
-    and buildScript path (text: string) buildGeneration (settings: FSharpScriptSettings) =
+        // Off the caller's thread, so a build that completes inline can't re-enter the lock mid-update.
         Task.Run(fun () ->
             task {
-                let! result =
-                    task {
-                        try
-                            let! snapshot, diagnostics =
-                                Async.StartAsTask(
-                                    workspace.Checker.GetProjectSnapshotFromScript(
-                                        path,
-                                        SourceTextNew.ofString text,
-                                        previewEnabled = settings.PreviewEnabled,
-                                        assumeDotNetFramework = settings.AssumeDotNetFramework,
-                                        userOpName = "LSP synthetic script project"
-                                    ),
-                                    cancellationToken = shutdown.Token
-                                )
+                let! result = tryCreateSnapshot path text settings
 
-                            return Some(snapshot, diagnostics)
-                        with
-                        | :? OperationCanceledException -> return None
-                        | error ->
-                            logger.LogException(error, "Unable to create a project for the script.", [||])
-                            return None
-                    }
-
-                if not shutdown.IsCancellationRequested then
-                    let registered =
-                        lock gate (fun () ->
-                            match projects.TryGetValue path with
-                            | true, ({ Script = Some script } as project) when script.Generation = buildGeneration ->
-                                updateScriptLocked path (fun script ->
-                                    { script with
-                                        Building = false
-                                        NeedsRetry =
-                                            match result with
-                                            | Some(_, diagnostics) ->
-                                                diagnostics
-                                                |> List.exists (fun d -> d.Severity = FSharpDiagnosticSeverity.Error)
-                                            | None -> true
-                                    })
-
-                                match result with
-                                | _ when script.Pending ->
-                                    startBuildLocked path
-                                    false
-                                | Some(snapshot, _) when not (hasRegisteredProjectLocked (Uri path)) ->
-                                    register
-                                        project.Identifier
-                                        (snapshot.ReferencesOnDisk |> List.map _.Path)
-                                        snapshot.OtherOptions
-                                        true
-                                        (snapshot.SourceFiles |> Seq.map _.FileName)
-
-                                    true
-                                | _ -> false
-                            | _ -> false)
-
-                    // Pulls answered before the project existed were lexical only.
-                    if registered then
-                        refreshQueue.Enqueue()
+                // Pulls answered before the project existed were lexical only.
+                if
+                    not shutdown.IsCancellationRequested
+                    && lock gate (fun () -> completeBuildLocked path buildGeneration result)
+                then
+                    refreshQueue.Enqueue()
             }
             :> Task)
         |> ignore
 
-    let retryLocked path (script: ScriptState) =
-        let caretOnDirective =
-            script.CaretLine
-            |> Option.exists (ScriptText.lineAt script.Text >> ScriptText.isDirective)
+    /// Records a finished build, and registers its project unless a newer build supersedes it.
+    and completeBuildLocked path buildGeneration result =
+        match projects.TryGetValue path with
+        | true, Script(identifier, script) when script.Generation = buildGeneration ->
+            let failed =
+                match result with
+                | Some(_, diagnostics) ->
+                    diagnostics
+                    |> List.exists (fun d -> d.Severity = FSharpDiagnosticSeverity.Error)
+                | None -> true
 
+            let script =
+                { script with
+                    Building = false
+                    NeedsRetry = failed
+                }
+
+            projects[path] <- Script(identifier, script)
+
+            match result with
+            | _ when script.Pending ->
+                startBuildLocked path script
+                false
+            | Some(snapshot, _) when not (hasRegisteredProjectLocked (Uri path)) ->
+                registerScript identifier snapshot
+                true
+            | _ -> false
+        | _ -> false
+
+    let requestBuildLocked path (script: ScriptState) =
+        if script.Building then
+            updateScriptLocked path (fun script -> { script with Pending = true })
+        else
+            startBuildLocked path script
+
+    /// Rebuilds a script whose last build failed or left something unresolved, unless its directive is being edited.
+    let retryLocked ignoreInterval path (script: ScriptState) =
         if
             script.NeedsRetry
             && not script.Building
-            && not caretOnDirective
-            && DateTime.UtcNow - script.LastBuild >= options.RetryInterval
+            && script.HeldLine.IsNone
+            && (ignoreInterval || DateTime.UtcNow - script.LastBuild >= options.RetryInterval)
         then
-            startBuildLocked path
+            startBuildLocked path script
+
+    let editScriptLocked path identifier (script: ScriptState) text =
+        let heldLine =
+            if script.Text = text then
+                script.HeldLine
+            else
+                ScriptText.heldLine (ScriptText.lines text) (ScriptText.caretLineAfter script.Text text)
+
+        let edited =
+            { script with
+                Text = text
+                HeldLine = heldLine
+                Directives = ScriptText.directives (ScriptText.lines text) heldLine
+            }
+
+        projects[path] <- Script(identifier, edited)
+
+        if edited.Directives <> script.Directives then
+            requestBuildLocked path edited
+        else
+            retryLocked false path edited
+
+    let addLocked path text =
+        if CompilerEnvironment.MustBeSingleFileProject path then
+            let script = ScriptState.New text
+            projects[path] <- Script(FSharpProjectIdentifier(path + ".fsproj", path + ".dll"), script)
+            startBuildLocked path script
+        else
+            projects[path] <- Loose(workspace.Projects.AddOrUpdate(path + ".fsproj", path + ".dll", [ path ], [], []))
 
     do
         if enabled then
-            scriptSettings.Changed.Add(fun () ->
-                lock gate (fun () ->
-                    for KeyValue(path, project) in Seq.toArray projects do
-                        if project.Script.IsSome then
-                            requestBuildLocked path))
+            scriptSettings.Changed.Add(fun () -> lock gate (fun () -> forEachScriptLocked requestBuildLocked))
 
     /// Creates, rebuilds or drops the synthetic project of an opened or changed document.
     member _.Update(uri: Uri, text: string) =
-        if enabled && uri.IsFile then
-            let path = uri.LocalPath
-            let script = isScript path
+        let path = uri.LocalPath
 
-            if script || isLooseSource path then
-                lock gate (fun () ->
-                    if hasRegisteredProjectLocked uri then
-                        removeLocked path
-                    else
-                        match projects.TryGetValue path with
-                        | true, { Script = Some state } ->
-                            let caretLine =
-                                if state.Text = text then
-                                    state.CaretLine
-                                else
-                                    Some(ScriptText.caretLineAfter state.Text text)
-
-                            let previousDirectives = state.Directives
-                            let directives = ScriptText.directives (ScriptText.effective text caretLine)
-
-                            let state =
-                                { state with
-                                    Text = text
-                                    CaretLine = caretLine
-                                    Directives = directives
-                                }
-
-                            updateScriptLocked path (fun _ -> state)
-
-                            if directives <> previousDirectives then
-                                requestBuildLocked path
-                            else
-                                retryLocked path state
-
-                        | true, { Script = None } -> ()
-                        | _ ->
-                            let identifier = identifierFor path
-
-                            if script then
-                                projects[path] <-
-                                    {
-                                        Identifier = identifier
-                                        Script =
-                                            Some
-                                                {
-                                                    Text = text
-                                                    CaretLine = None
-                                                    Directives = ScriptText.directives text
-                                                    Building = false
-                                                    Pending = false
-                                                    NeedsRetry = false
-                                                    LastBuild = DateTime.MinValue
-                                                    Generation = 0L
-                                                }
-                                    }
-
-                                startBuildLocked path
-                            else
-                                projects[path] <-
-                                    {
-                                        Identifier = identifier
-                                        Script = None
-                                    }
-
-                                register identifier [] [] false [ path ])
+        if enabled && uri.IsFile && CompilerEnvironment.IsCompilable path then
+            lock gate (fun () ->
+                if hasRegisteredProjectLocked uri then
+                    removeLocked path
+                else
+                    match projects.TryGetValue path with
+                    | true, Script(identifier, script) -> editScriptLocked path identifier script text
+                    | true, Loose _ -> ()
+                    | _ -> addLocked path text)
 
     /// Retries the builds of scripts that failed or left something unresolved, after any document was saved,
     /// since that may have created a missing #load target or referenced assembly.
     member _.DocumentSaved() =
         if enabled then
-            lock gate (fun () ->
-                for KeyValue(path, project) in Seq.toArray projects do
-                    match project.Script with
-                    | Some script ->
-                        retryLocked
-                            path
-                            { script with
-                                LastBuild = DateTime.MinValue
-                            }
-                    | None -> ())
+            lock gate (fun () -> forEachScriptLocked (retryLocked true))
 
     /// Drops the synthetic project of a closed document.
     member _.Remove(uri: Uri) =
@@ -387,9 +338,7 @@ type SyntheticProjects
             candidates
         else
             lock gate (fun () ->
-                let registered =
-                    candidates
-                    |> Array.filter (fun snapshot -> not (isSyntheticLocked snapshot.Identifier))
+                let registered = registeredLocked candidates
 
                 if registered.Length > 0 then
                     removeLocked uri.LocalPath

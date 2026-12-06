@@ -85,8 +85,7 @@ type SemanticTokensHandler() =
 
                     syntheticProject <-
                         document.Snapshot
-                        |> Option.exists (fun snapshot ->
-                            context.LspServices.GetRequiredService<SyntheticProjects>().IsSynthetic snapshot.Identifier)
+                        |> Option.exists (fun snapshot -> context.SyntheticProjects.IsSynthetic snapshot.Identifier)
 
                     let sourceFile =
                         document.Snapshot

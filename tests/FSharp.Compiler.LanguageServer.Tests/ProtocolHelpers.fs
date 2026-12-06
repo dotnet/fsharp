@@ -268,11 +268,18 @@ let withRefreshOptions delay retryDelays attemptTimeout (services: IServiceColle
     services.AddSingleton(
         { Common.SemanticTokensRefreshOptions.Default with Delay = delay; RetryDelays = retryDelays; AttemptTimeout = attemptTimeout }) |> ignore
 
-let waitUntil (condition: unit -> bool) =
+let waitUntilAsync (condition: unit -> Threading.Tasks.Task<bool>) =
     task {
         let elapsed = Stopwatch.StartNew()
-        while not (condition ()) do
-            if elapsed.Elapsed > TimeSpan.FromSeconds 30. then
-                failwith "Timed out waiting for the language server."
-            do! Threading.Tasks.Task.Delay 10
+        let mutable satisfied = false
+        while not satisfied do
+            let! result = condition ()
+            satisfied <- result
+            if not satisfied then
+                if elapsed.Elapsed > TimeSpan.FromSeconds 30. then
+                    failwith "Timed out waiting for the language server."
+                do! Threading.Tasks.Task.Delay 10
     }
+
+let waitUntil (condition: unit -> bool) =
+    waitUntilAsync (fun () -> Threading.Tasks.Task.FromResult(condition ()))

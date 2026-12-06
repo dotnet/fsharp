@@ -15,12 +15,22 @@ open Microsoft.Extensions.DependencyInjection
 
 #nowarn "57"
 
-let private looseFile (extension: string) (content: string) =
-    let directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString())
-    Directory.CreateDirectory directory |> ignore
-    let path = Path.Combine(directory, "Loose" + extension)
+let private looseFile extension (content: string) =
+    let path = Path.Combine(TestFramework.createTemporaryDirectory().FullName, "Loose" + extension)
     File.WriteAllText(path, content)
     Uri path
+
+let private scriptSnapshot (client: TestRpcClient) file =
+    match client.Workspace.Query.GetProjectSnapshotsForFile file with
+    | [| snapshot |] -> Some snapshot
+    | _ -> None
+
+/// The number of projects containing the file, once the server has processed earlier notifications.
+let private projectCount (client: TestRpcClient) file =
+    task {
+        let! _ = getProjectContexts client file
+        return client.Workspace.Query.GetProjectSnapshotsForFile(file).Length
+    }
 
 let private tokenTypeAt (client: TestRpcClient) file line character =
     task {
@@ -28,18 +38,12 @@ let private tokenTypeAt (client: TestRpcClient) file line character =
         return decodeSemanticTokens (getSemanticTokensLegend client) tokens.Data |> findTokenAtPosition line character |> Option.map _.TokenType
     }
 
-let private waitForTokenType (client: TestRpcClient) file line character expected =
-    task {
-        let deadline = DateTime.UtcNow.AddSeconds 60.
-        let mutable actual = None
-
-        while actual <> Some expected && DateTime.UtcNow < deadline do
+let private waitForTokenType client file line character expected =
+    waitUntilAsync (fun () ->
+        task {
             let! tokenType = tokenTypeAt client file line character
-            actual <- tokenType
-            if actual <> Some expected then do! Task.Delay 50
-
-        Assert.Equal(Some expected, actual)
-    }
+            return tokenType = Some expected
+        })
 
 [<Theory>]
 [<InlineData(true)>]
@@ -72,15 +76,7 @@ let ``Script projects are rebuilt when their load directives change`` () =
         let script = looseFile ".fsx" before
         File.WriteAllText(Path.Combine(Path.GetDirectoryName script.LocalPath, "Lib.fsx"), "let helper x = x + 1")
         do! openDocument client script before 1
-        let deadline = DateTime.UtcNow.AddSeconds 60.
-        let mutable contexts = 0
-
-        while contexts = 0 && DateTime.UtcNow < deadline do
-            let! result = getProjectContexts client script
-            contexts <- result.ProjectContexts.Length
-            if contexts = 0 then do! Task.Delay 50
-
-        Assert.Equal(1, contexts)
+        do! waitUntil (fun () -> (scriptSnapshot client script).IsSome)
         let! unresolved = tokenTypeAt client script 0 17
         Assert.NotEqual(Some "FSharp.Function", unresolved)
 
@@ -94,8 +90,8 @@ let ``Synthetic projects are dropped on close and superseded by registered proje
         let! client = initializeLanguageServer None
         let file = looseFile ".fs" cleanCode
         do! openDocument client file cleanCode 1
-        let! _ = getProjectContexts client file
-        Assert.Single(client.Workspace.Query.GetProjectSnapshotsForFile file) |> ignore
+        let! count = projectCount client file
+        Assert.Equal(1, count)
 
         client.Workspace.Projects.AddOrUpdate(ProjectConfig.Empty(name = "Registered"), [ file.LocalPath ]) |> ignore
         let! contexts = getProjectContexts client file
@@ -104,11 +100,11 @@ let ``Synthetic projects are dropped on close and superseded by registered proje
 
         let other = looseFile ".fs" cleanCode
         do! openDocument client other cleanCode 1
-        let! _ = getProjectContexts client other
-        Assert.Single(client.Workspace.Query.GetProjectSnapshotsForFile other) |> ignore
+        let! count = projectCount client other
+        Assert.Equal(1, count)
         do! closeDocument client other
-        let! _ = getProjectContexts client other
-        Assert.Empty(client.Workspace.Query.GetProjectSnapshotsForFile other)
+        let! count = projectCount client other
+        Assert.Equal(0, count)
     }
 
 [<Fact>]
@@ -122,21 +118,15 @@ let ``Script projects follow the script settings`` () =
         do! openDocument client script cleanCode 1
 
         let hasOptions expected =
-            match client.Workspace.Query.GetProjectSnapshotsForFile script with
-            | [| snapshot |] ->
+            scriptSnapshot client script
+            |> Option.exists (fun snapshot ->
                 let options = snapshot.OtherOptions
-                expected = (List.contains "--langversion:preview" options, List.contains "--targetprofile:mscorlib" options)
-            | _ -> false
+                expected = (List.contains "--langversion:preview" options, List.contains "--targetprofile:mscorlib" options))
 
         do! waitUntil (fun () -> hasOptions (true, false))
-        settings.Update { PreviewEnabled = false; AssumeDotNetFramework = true }
+        settings.Update(fun _ -> { PreviewEnabled = false; AssumeDotNetFramework = true })
         do! waitUntil (fun () -> hasOptions (false, true))
     }
-
-let private scriptSnapshot (client: TestRpcClient) script =
-    match client.Workspace.Query.GetProjectSnapshotsForFile script with
-    | [| snapshot |] -> Some snapshot
-    | _ -> None
 
 [<Fact>]
 let ``A directive on the line being edited is resolved once another line is edited`` () =

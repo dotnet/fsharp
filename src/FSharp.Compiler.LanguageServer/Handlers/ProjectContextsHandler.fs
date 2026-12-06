@@ -69,12 +69,6 @@ type ActiveProjectContextHandler() =
                         report "invalid"
                         return false
                     else
-                        let comparison =
-                            if OperatingSystem.IsWindows() then
-                                StringComparison.OrdinalIgnoreCase
-                            else
-                                StringComparison.Ordinal
-
                         let normalize projectFileName outputFileName =
                             Path.GetFullPath(outputFileName, Path.GetDirectoryName(Path.GetFullPath(projectFileName)))
 
@@ -82,19 +76,19 @@ type ActiveProjectContextHandler() =
                         let projectPath = Path.GetFullPath request.ProjectFileName
 
                         let snapshot =
-                            context.LspServices.GetRequiredService<SyntheticProjects>().ProjectsFor(request.Uri)
+                            context.SyntheticProjects.ProjectsFor(request.Uri)
                             |> Array.tryFind (fun snapshot ->
                                 let compilerOutput = snapshot.ProjectConfig.CommandLineOptions |> findOutputFileName
 
-                                String.Equals(Path.GetFullPath(snapshot.ProjectFileName), projectPath, comparison)
+                                String.Equals(Path.GetFullPath(snapshot.ProjectFileName), projectPath, pathComparison)
                                 && (String.Equals(
                                         normalize snapshot.ProjectFileName snapshot.Identifier.OutputFileName,
                                         outputPath,
-                                        comparison
+                                        pathComparison
                                     )
                                     || (compilerOutput
                                         |> Option.exists (fun output ->
-                                            String.Equals(normalize snapshot.ProjectFileName output, outputPath, comparison)))))
+                                            String.Equals(normalize snapshot.ProjectFileName output, outputPath, pathComparison)))))
 
                         match snapshot with
                         | None ->
@@ -140,8 +134,7 @@ type ProjectContextsHandler() =
             | null -> Task.FromResult(empty)
             | textDoc when isNull textDoc.Uri -> Task.FromResult(empty)
             | textDoc ->
-                let snapshots =
-                    context.LspServices.GetRequiredService<SyntheticProjects>().ProjectsFor(textDoc.Uri)
+                let snapshots = context.SyntheticProjects.ProjectsFor(textDoc.Uri)
 
                 let projectContexts =
                     snapshots

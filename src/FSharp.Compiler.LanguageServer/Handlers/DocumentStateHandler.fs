@@ -25,7 +25,7 @@ type DocumentStateHandler() =
             contextHolder.UpdateWorkspace _.Files.Open(request.TextDocument.Uri, request.TextDocument.Text)
             context.OpenDocument(request.TextDocument.Uri)
 
-            context.LspServices.GetRequiredService<SyntheticProjects>().Update(request.TextDocument.Uri, request.TextDocument.Text)
+            context.SyntheticProjects.Update(request.TextDocument.Uri, request.TextDocument.Text)
 
             telemetry.ReportEvent(TelemetryEvents.DocumentOpened, [| "uri_hash", hash request.TextDocument.Uri :> obj |])
 
@@ -38,10 +38,12 @@ type DocumentStateHandler() =
             =
             let contextHolder = context.LspServices.GetRequiredService<ContextHolder>()
 
-            contextHolder.UpdateWorkspace _.Files.Edit(request.TextDocument.Uri, request.ContentChanges.[0].Text)
+            let text = request.ContentChanges[0].Text
+
+            contextHolder.UpdateWorkspace _.Files.Edit(request.TextDocument.Uri, text)
             context.OpenDocument(request.TextDocument.Uri)
 
-            context.LspServices.GetRequiredService<SyntheticProjects>().Update(request.TextDocument.Uri, request.ContentChanges.[0].Text)
+            context.SyntheticProjects.Update(request.TextDocument.Uri, text)
 
             Task.FromResult(SemanticTokensDeltaPartialResult())
 
@@ -50,7 +52,7 @@ type DocumentStateHandler() =
         member _.HandleNotificationAsync
             (_request: DidSaveTextDocumentParams, context: FSharpRequestContext, _cancellationToken: CancellationToken)
             =
-            context.LspServices.GetRequiredService<SyntheticProjects>().DocumentSaved()
+            context.SyntheticProjects.DocumentSaved()
             Task.CompletedTask
 
     interface INotificationHandler<DidCloseTextDocumentParams, FSharpRequestContext> with
@@ -62,7 +64,7 @@ type DocumentStateHandler() =
             let contextHolder = context.LspServices.GetRequiredService<ContextHolder>()
 
             contextHolder.UpdateWorkspace _.Files.Close(request.TextDocument.Uri)
-            context.LspServices.GetRequiredService<SyntheticProjects>().Remove(request.TextDocument.Uri)
+            context.SyntheticProjects.Remove(request.TextDocument.Uri)
             context.CloseDocument(request.TextDocument.Uri)
             context.ClearActiveProjectContext(request.TextDocument.Uri)
 

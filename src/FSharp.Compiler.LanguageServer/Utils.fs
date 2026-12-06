@@ -19,6 +19,15 @@ module Utils =
 
     type LspRange = Microsoft.VisualStudio.LanguageServer.Protocol.Range
 
+    /// How the file system compares paths.
+    let pathComparison =
+        if OperatingSystem.IsWindows() then
+            StringComparison.OrdinalIgnoreCase
+        else
+            StringComparison.Ordinal
+
+    let pathComparer = StringComparer.FromComparison pathComparison
+
     /// Encodes a stable, round-trippable identifier for a project context. The encoding includes the
     /// output file name so that different target frameworks of a multi-targeting project produce
     /// distinct ids (their project file name is the same but their output file name differs).

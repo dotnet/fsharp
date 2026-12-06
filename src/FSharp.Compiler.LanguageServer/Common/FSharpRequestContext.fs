@@ -32,12 +32,6 @@ type FSharpRequestContext
         openDocuments: ConcurrentDictionary<string, byte>,
         document: Task<RequestDocument> option
     ) =
-    static let pathComparer =
-        if OperatingSystem.IsWindows() then
-            StringComparer.OrdinalIgnoreCase
-        else
-            StringComparer.Ordinal
-
     new(lspServices, logger, workspace) =
         FSharpRequestContext(lspServices, logger, workspace, ConcurrentDictionary(pathComparer), ConcurrentDictionary(pathComparer), None)
 
@@ -48,8 +42,7 @@ type FSharpRequestContext
         let explicitContext = tryGetProjectContext textDocument
         let activeContext = this.TryGetActiveProjectContext textDocument.Uri
 
-        let candidates =
-            lspServices.GetRequiredService<SyntheticProjects>().ProjectsFor textDocument.Uri
+        let candidates = this.SyntheticProjects.ProjectsFor textDocument.Uri
 
         let snapshot =
             Option.orElse activeContext explicitContext
@@ -82,6 +75,9 @@ type FSharpRequestContext
     member _.LspServices = lspServices
     member _.Logger = logger
     member _.Workspace = workspace
+
+    member _.SyntheticProjects: SyntheticProjects =
+        lspServices.GetRequiredService<SyntheticProjects>()
 
     member _.TryGetActiveProjectContext(uri: Uri) =
         match activeProjectContexts.TryGetValue uri.LocalPath with
