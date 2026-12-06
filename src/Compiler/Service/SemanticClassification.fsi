@@ -69,5 +69,5 @@ module internal TcResolutionsExtensions =
             amap: ImportMap *
             formatSpecifierLocations: (range * int)[] *
             range: range option *
-            [<Struct>] ?relatedSymbolKinds: RelatedSymbolUseKind ->
+            ?relatedSymbolKinds: RelatedSymbolUseKind ->
                 SemanticClassificationItem[]
