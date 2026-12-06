@@ -791,7 +791,7 @@ module LeafExpressionConverter =
                  | ctorInfo, None -> Expression.New(ctorInfo, argsP, tupleMembers ty) |> asExpr
                  | ctorInfo, Some nestedTy ->
                      let n = ctorInfo.GetParameters().Length - 1
-                     Expression.New(ctorInfo, Array.append argsP.[0..n-1] [| build nestedTy argsP.[n..] |], tupleMembers ty) |> asExpr
+                     Expression.New(ctorInfo, Array.init (n + 1) (fun i -> if i < n then argsP.[i] else build nestedTy argsP.[n..]), tupleMembers ty) |> asExpr
              build tupTy argsP
 
         | IfThenElse(g, t, e) ->
