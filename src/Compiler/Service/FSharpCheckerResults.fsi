@@ -430,7 +430,15 @@ type public FSharpCheckFileResults =
 
     /// <summary>Get any extra colorization info that is available after the typecheck</summary>
     member GetSemanticClassification:
-        range option * ?relatedSymbolKinds: RelatedSymbolUseKind -> SemanticClassificationItem[]
+        range option * [<Struct>] ?relatedSymbolKinds: RelatedSymbolUseKind -> SemanticClassificationItem[]
+
+    // The F# name differs from the compiled one: as a second overload in F#, this member would make
+    // relatedSymbolKinds = k ambiguous (FS0041) when k has no type annotation.
+    /// <summary>Get any extra colorization info that is available after the typecheck</summary>
+    [<Obsolete("This overload is kept for binary compatibility. Use the overload that takes relatedSymbolKinds as a struct option: relatedSymbolKinds = kinds, or ?relatedSymbolKinds = a voption.")>]
+    [<CompiledName("GetSemanticClassification")>]
+    member GetSemanticClassificationWithOptionKinds:
+        range option * relatedSymbolKinds: RelatedSymbolUseKind option -> SemanticClassificationItem[]
 
     /// <summary>Get the locations of format specifiers</summary>
     [<Obsolete("This member has been replaced by GetFormatSpecifierLocationsAndArity, which returns both range and arity of specifiers")>]
@@ -444,7 +452,17 @@ type public FSharpCheckFileResults =
 
     /// Get the textual usages that resolved to the given symbol throughout the file
     member GetUsesOfSymbolInFile:
-        symbol: FSharpSymbol * ?relatedSymbolKinds: RelatedSymbolUseKind * ?cancellationToken: CancellationToken ->
+        symbol: FSharpSymbol *
+        [<Struct>] ?relatedSymbolKinds: RelatedSymbolUseKind *
+        ?cancellationToken: CancellationToken ->
+            FSharpSymbolUse[]
+
+    // A different F# name for the same reason as GetSemanticClassificationWithOptionKinds.
+    /// Get the textual usages that resolved to the given symbol throughout the file
+    [<Obsolete("This overload is kept for binary compatibility. Use the overload that takes relatedSymbolKinds as a struct option: relatedSymbolKinds = kinds, or ?relatedSymbolKinds = a voption.")>]
+    [<CompiledName("GetUsesOfSymbolInFile")>]
+    member GetUsesOfSymbolInFileWithOptionKinds:
+        symbol: FSharpSymbol * relatedSymbolKinds: RelatedSymbolUseKind option * ?cancellationToken: CancellationToken ->
             FSharpSymbolUse[]
 
     member internal GetVisibleNamespacesAndModulesAtPoint: pos -> ModuleOrNamespaceRef[]
