@@ -535,7 +535,7 @@ type QueryRecursiveTypeTests() =
     [<Fact>]
     member _.``exists over a struct that holds a sequence of itself``() =
         let empty = Queryable.AsQueryable Seq.empty<TestData.Node>
-        let single = Queryable.AsQueryable [ { TestData.Node.Children = Seq.empty } ]
+        let single = Queryable.AsQueryable [| { TestData.Node.Children = Seq.empty } |]
 
         Assert.False(query { for n in empty do exists (Seq.isEmpty n.Children) })
         Assert.True(query { for n in single do exists (Seq.isEmpty n.Children) })
