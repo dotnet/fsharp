@@ -58,7 +58,7 @@ type LetReplacementDefaultTests() =
     [<Fact>]
     member _.``Without the switch a member that a let names is read once in a query``() =
         let counted = CountedName "ab"
-        let source = Queryable.AsQueryable [ counted ]
+        let source = Queryable.AsQueryable [| counted |]
 
         let result =
             query {
@@ -73,8 +73,8 @@ type LetReplacementDefaultTests() =
     [<Fact>]
     member _.``Without the switch a member that a let names is read once for the nested lambda that uses it``() =
         let counted = CountedName "b"
-        let source = Queryable.AsQueryable [ counted ]
-        let names = [ "a"; "b"; "b" ]
+        let source = Queryable.AsQueryable [| counted |]
+        let names = [| "a"; "b"; "b" |]
 
         let result =
             query {
@@ -96,7 +96,7 @@ type LetReplacementDefaultTests() =
 
     [<Fact>]
     member _.``Without the switch distinct uses the equality of a record written out of order``() =
-        let source = Queryable.AsQueryable [ 1; 2 ]
+        let source = Queryable.AsQueryable [| 1; 2 |]
 
         let rows =
             query {

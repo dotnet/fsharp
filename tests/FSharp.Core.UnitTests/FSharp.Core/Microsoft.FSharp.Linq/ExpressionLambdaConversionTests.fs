@@ -282,7 +282,7 @@ let ``Statement anywhere in the lambda keeps every let where it is written`` () 
 
 [<Fact>]
 let ``Enumerator bound by a let is one enumerator`` () =
-    let items = Collections.Generic.List<int>([ 10; 20 ])
+    let items = Collections.Generic.List<int>([| 10; 20 |])
 
     let lambda =
         LeafExpressionConverter.QuotationToLambdaExpression
@@ -332,7 +332,7 @@ let ``Call bound by a let and read once is made at that read`` () =
 
 [<Fact>]
 let ``Record fields are not reordered around a statement in a query over a queryable`` () =
-    let source = System.Linq.Queryable.AsQueryable [ 1; 2 ]
+    let source = System.Linq.Queryable.AsQueryable [| 1; 2 |]
 
     let rows =
         query {
@@ -343,9 +343,9 @@ let ``Record fields are not reordered around a statement in a query over a query
                     { First = y; Second = second }
                 )
         }
-        |> Seq.toList
+        |> Seq.toArray
 
-    Assert.Equal<Reading list>([ { First = 10; Second = 10 }; { First = 20; Second = 20 } ], rows)
+    Assert.Equal([| { First = 10; Second = 10 }; { First = 20; Second = 20 } |], rows)
 [<Fact>]
 let ``Call bound by a let runs before a member that is read ahead of the variable`` () =
     let lambda =
@@ -374,7 +374,7 @@ let ``Boxed value bound by a let is one object`` () =
 let ``Record fields are not reordered next to a statement in a query over a queryable`` () =
     let counter = Counter()
     let view = CustomerView(ViewAge = 1)
-    let source = System.Linq.Queryable.AsQueryable [ 1 ]
+    let source = System.Linq.Queryable.AsQueryable [| 1 |]
 
     let rows =
         query {
@@ -384,9 +384,9 @@ let ``Record fields are not reordered next to a statement in a query over a quer
                     { Second = counter.Next(); First = counter.Next() }
                 )
         }
-        |> Seq.toList
+        |> Seq.toArray
 
-    Assert.Equal<Reading list>([ { First = 2; Second = 1 } ], rows)
+    Assert.Equal([| { First = 2; Second = 1 } |], rows)
 
 [<Fact>]
 let ``Let written by hand is evaluated before the fields that follow it`` () =
@@ -401,7 +401,7 @@ let ``Let written by hand is evaluated before the fields that follow it`` () =
 [<Fact>]
 let ``Let written by hand is evaluated before the fields that follow it in a query over a queryable`` () =
     let counter = Counter()
-    let source = System.Linq.Queryable.AsQueryable [ 1 ]
+    let source = System.Linq.Queryable.AsQueryable [| 1 |]
 
     let rows =
         query {
@@ -411,9 +411,9 @@ let ``Let written by hand is evaluated before the fields that follow it in a que
                     { First = counter.Next(); Second = second }
                 )
         }
-        |> Seq.toList
+        |> Seq.toArray
 
-    Assert.Equal<Reading list>([ { First = 2; Second = 1 } ], rows)
+    Assert.Equal([| { First = 2; Second = 1 } |], rows)
 
 [<Fact>]
 let ``Hash of a nullable struct of the user's is computed once however often it is read`` () =
@@ -494,30 +494,30 @@ let ``Record fields written out of order are evaluated as written in an expressi
 [<Fact>]
 let ``Record fields written out of order are evaluated as written in a query over a queryable`` () =
     let counter = Counter()
-    let source = System.Linq.Queryable.AsQueryable [ 1 ]
+    let source = System.Linq.Queryable.AsQueryable [| 1 |]
 
     let rows =
         query {
             for _ in source do
                 select { Second = counter.Next(); First = counter.Next() }
         }
-        |> Seq.toList
+        |> Seq.toArray
 
-    Assert.Equal<Reading list>([ { First = 2; Second = 1 } ], rows)
+    Assert.Equal([| { First = 2; Second = 1 } |], rows)
 
 [<Fact>]
 let ``Record fields written out of order are evaluated as written in a tuple of a query over a queryable`` () =
     let counter = Counter()
-    let source = System.Linq.Queryable.AsQueryable [ 1; 2 ]
+    let source = System.Linq.Queryable.AsQueryable [| 1; 2 |]
 
     let rows =
         query {
             for x in source do
                 select (x, { Second = counter.Next(); First = counter.Next() })
         }
-        |> Seq.toList
+        |> Seq.toArray
 
-    Assert.Equal<(int * Reading) list>([ (1, { First = 2; Second = 1 }); (2, { First = 4; Second = 3 }) ], rows)
+    Assert.Equal([| (1, { First = 2; Second = 1 }); (2, { First = 4; Second = 3 }) |], rows)
     Assert.Equal(4, counter.Calls)
 
 [<Fact>]
@@ -529,25 +529,25 @@ let ``Record fields written out of order are evaluated as written in a tuple of 
             for x in [ 1; 2 ] do
                 select (x, { Second = counter.Next(); First = counter.Next() })
         }
-        |> Seq.toList
+        |> Seq.toArray
 
-    Assert.Equal<(int * Reading) list>([ (1, { First = 2; Second = 1 }); (2, { First = 4; Second = 3 }) ], rows)
+    Assert.Equal([| (1, { First = 2; Second = 1 }); (2, { First = 4; Second = 3 }) |], rows)
     Assert.Equal(4, counter.Calls)
 
 [<Fact>]
 let ``Record fields written out of order are evaluated after the items of the tuple that come before them`` () =
     let counter = Counter()
-    let source = System.Linq.Queryable.AsQueryable [ 1; 2 ]
+    let source = System.Linq.Queryable.AsQueryable [| 1; 2 |]
 
     let rows =
         query {
             for _ in source do
                 select (counter.Next(), (0, { Second = counter.Next(); First = counter.Next() }))
         }
-        |> Seq.toList
+        |> Seq.toArray
 
-    Assert.Equal<(int * (int * Reading)) list>(
-        [ (1, (0, { First = 3; Second = 2 })); (4, (0, { First = 6; Second = 5 })) ],
+    Assert.Equal(
+        [| (1, (0, { First = 3; Second = 2 })); (4, (0, { First = 6; Second = 5 })) |],
         rows
     )
 
@@ -568,7 +568,7 @@ type HeadOnly =
 
 [<Fact>]
 let ``Distinct tells apart the records of a query by their fields, written in order or not`` () =
-    let source = System.Linq.Queryable.AsQueryable [ 1; 2 ]
+    let source = System.Linq.Queryable.AsQueryable [| 1; 2 |]
 
     // The query makes anonymous objects of the records it selects, which are equal when their fields are. That holds
     // for the records with an equality of their own too, and fields written out of order change nothing about it.
@@ -591,7 +591,7 @@ let ``Let named like the record field it feeds is evaluated before the fields th
 [<Fact>]
 let ``Let named like the record field it feeds is evaluated before the fields that follow it in a query over a queryable`` () =
     let counter = Counter()
-    let source = System.Linq.Queryable.AsQueryable [ 1 ]
+    let source = System.Linq.Queryable.AsQueryable [| 1 |]
 
     let rows =
         query {
@@ -601,9 +601,9 @@ let ``Let named like the record field it feeds is evaluated before the fields th
                     { First = counter.Next(); Second = Second }
                 )
         }
-        |> Seq.toList
+        |> Seq.toArray
 
-    Assert.Equal<Reading list>([ { First = 2; Second = 1 } ], rows)
+    Assert.Equal([| { First = 2; Second = 1 } |], rows)
 
 [<Fact>]
 let ``String made by a call is one string where a use can tell one from another`` () =
@@ -661,7 +661,7 @@ let ``String made by a call is one string for every element of a nested lambda t
 
 [<Fact>]
 let ``String made by a call is made for every element of a nested lambda that only looks at it`` () =
-    let names = Collections.Generic.List<string>([ "a"; "AB"; "b"; "AB" ])
+    let names = Collections.Generic.List<string>([| "a"; "AB"; "b"; "AB" |])
 
     let lambda =
         LeafExpressionConverter.QuotationToLambdaExpression
@@ -729,7 +729,7 @@ let ``Member of the parameter that a let names is read at each use`` () =
 [<Fact>]
 let ``Member of the parameter that a nested lambda uses is read for each element of the nested lambda`` () =
     let person = CountedPerson()
-    let names = Collections.Generic.List<string>([ "a"; "ab"; "b"; "ab" ])
+    let names = Collections.Generic.List<string>([| "a"; "ab"; "b"; "ab" |])
 
     let lambda =
         LeafExpressionConverter.QuotationToLambdaExpression
@@ -758,7 +758,7 @@ let ``Let whose value would throw is not evaluated on a path that does not use i
 [<Fact>]
 let ``EvaluateQuotation replaces a let inside a lambda that goes to a provider`` () =
     let person = CountedPerson()
-    let people = System.Linq.Queryable.AsQueryable [ person ]
+    let people = System.Linq.Queryable.AsQueryable [| person |]
 
     let names =
         LeafExpressionConverter.EvaluateQuotation
@@ -820,7 +820,7 @@ let ``Let of a division by a character with an operator of the user's is convert
 [<Fact>]
 let ``Query that selects a let of a division by a captured native integer is translated`` () =
     let divisor = 2n
-    let numbers = System.Linq.Queryable.AsQueryable [ 4n; 10n ]
+    let numbers = System.Linq.Queryable.AsQueryable [| 4n; 10n |]
 
     let doubled = query { for n in numbers do select (let half = n / divisor in half + half) } |> Seq.toArray
 
@@ -830,11 +830,11 @@ let ``Query that selects a let of a division by a captured native integer is tra
 let ``Nested lets of made strings are converted once each`` () =
     // Converted twice each, these lets would have their bodies converted 2^24 times
     let s = Var("s", typeof<string>)
-    let variables = [ for i in 1..24 -> Var($"v{i}", typeof<string>) ]
+    let variables = [| for i in 1..24 -> Var($"v{i}", typeof<string>) |]
     let length (v: Var) = Expr.PropertyGet(Expr.Var v, typeof<string>.GetProperty "Length") |> Expr.Cast<int>
-    let sum = variables |> List.map length |> List.reduce (fun a b -> <@ %a + %b @>)
+    let sum = variables |> Array.map length |> Array.reduce (fun a b -> <@ %a + %b @>)
     let upper = Expr.Call(Expr.Var s, typeof<string>.GetMethod("ToUpper", Type.EmptyTypes), [])
-    let body = List.foldBack (fun v rest -> Expr.Let(v, upper, rest)) variables (sum :> Expr)
+    let body = Array.foldBack (fun v rest -> Expr.Let(v, upper, rest)) variables (sum :> Expr)
 
     let lambda =
         Expr.NewDelegate(typeof<Func<string, int>>, [ s ], body)
