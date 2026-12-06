@@ -22,7 +22,7 @@ let private calledMethod (body: Expression) =
 
 [<Fact>]
 let ``fst and snd read the tuple's items`` () =
-    for body, item in [ bodyOf <@ Func<int * string, int>(fun t -> fst t) @>, "Item1"; bodyOf <@ Func<int * string, string>(fun t -> snd t) @>, "Item2" ] do
+    for body, item in [| bodyOf <@ Func<int * string, int>(fun t -> fst t) @>, "Item1"; bodyOf <@ Func<int * string, string>(fun t -> snd t) @>, "Item2" |] do
         match body with
         | :? MemberExpression as read -> Assert.Equal(item, read.Member.Name)
         | body -> Assert.Fail $"Expected a read of {item}, got {body}"
@@ -74,22 +74,22 @@ let private compiled (quotation: Quotations.Expr<Func<'T, 'U>>) =
 
 [<Fact>]
 let ``Compiled math functions give what the F# functions give`` () =
-    let inputs = [ -7.5; -2.5; -0.5; 0.0; 0.5; 1.5; 2.5; 3.5; 9.25 ]
+    let inputs = [| -7.5; -2.5; -0.5; 0.0; 0.5; 1.5; 2.5; 3.5; 9.25 |]
 
-    let unary: (string * (float -> float) * Func<float, float>) list =
-        [ "abs", abs, compiled <@ Func<float, float>(fun x -> abs x) @>
-          "floor", floor, compiled <@ Func<float, float>(fun x -> floor x) @>
-          "ceil", ceil, compiled <@ Func<float, float>(fun x -> ceil x) @>
-          "round", round, compiled <@ Func<float, float>(fun x -> round x) @>
-          "truncate", truncate, compiled <@ Func<float, float>(fun x -> truncate x) @>
-          "exp", exp, compiled <@ Func<float, float>(fun x -> exp x) @>
-          "sin", sin, compiled <@ Func<float, float>(fun x -> sin x) @>
-          "cos", cos, compiled <@ Func<float, float>(fun x -> cos x) @>
-          "tan", tan, compiled <@ Func<float, float>(fun x -> tan x) @>
-          "atan", atan, compiled <@ Func<float, float>(fun x -> atan x) @>
-          "sinh", sinh, compiled <@ Func<float, float>(fun x -> sinh x) @>
-          "cosh", cosh, compiled <@ Func<float, float>(fun x -> cosh x) @>
-          "tanh", tanh, compiled <@ Func<float, float>(fun x -> tanh x) @> ]
+    let unary: (string * (float -> float) * Func<float, float>)[] =
+        [| "abs", abs, compiled <@ Func<float, float>(fun x -> abs x) @>
+           "floor", floor, compiled <@ Func<float, float>(fun x -> floor x) @>
+           "ceil", ceil, compiled <@ Func<float, float>(fun x -> ceil x) @>
+           "round", round, compiled <@ Func<float, float>(fun x -> round x) @>
+           "truncate", truncate, compiled <@ Func<float, float>(fun x -> truncate x) @>
+           "exp", exp, compiled <@ Func<float, float>(fun x -> exp x) @>
+           "sin", sin, compiled <@ Func<float, float>(fun x -> sin x) @>
+           "cos", cos, compiled <@ Func<float, float>(fun x -> cos x) @>
+           "tan", tan, compiled <@ Func<float, float>(fun x -> tan x) @>
+           "atan", atan, compiled <@ Func<float, float>(fun x -> atan x) @>
+           "sinh", sinh, compiled <@ Func<float, float>(fun x -> sinh x) @>
+           "cosh", cosh, compiled <@ Func<float, float>(fun x -> cosh x) @>
+           "tanh", tanh, compiled <@ Func<float, float>(fun x -> tanh x) @> |]
 
     for name, expected, actual in unary do
         for x in inputs do
@@ -130,7 +130,7 @@ let ``Compiled min and max give NaN when the other argument is NaN, as the F# fu
 
 [<Fact>]
 let ``fst of a tuple written in a query evaluates the other item`` () =
-    let source = System.Linq.Queryable.AsQueryable [ 1; 2 ]
+    let source = System.Linq.Queryable.AsQueryable [| 1; 2 |]
 
     Assert.Throws<DivideByZeroException>(fun () ->
         query {
@@ -138,13 +138,13 @@ let ``fst of a tuple written in a query evaluates the other item`` () =
                 select (x, "a") into t
                 select (fst (fst t, 1 / (fst t - fst t)))
         }
-        |> Seq.toList
+        |> Seq.toArray
         |> ignore)
     |> ignore
 
 [<Fact>]
 let ``snd of a tuple written in a query evaluates the other item`` () =
-    let source = System.Linq.Queryable.AsQueryable [ 1; 2 ]
+    let source = System.Linq.Queryable.AsQueryable [| 1; 2 |]
 
     Assert.Throws<DivideByZeroException>(fun () ->
         query {
@@ -152,6 +152,6 @@ let ``snd of a tuple written in a query evaluates the other item`` () =
                 select (x, "a") into t
                 select (snd (1 / (fst t - fst t), snd t))
         }
-        |> Seq.toList
+        |> Seq.toArray
         |> ignore)
     |> ignore
