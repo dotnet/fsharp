@@ -44,11 +44,11 @@ module TestData =
 
     type PairedTable = { PairKey: int * int; PairValue: string }
 
-    let pairedData = [
+    let pairedData = [|
         { PairKey = (1, 10); PairValue = "P" }
         { PairKey = (2, 20); PairValue = "Q" }
         { PairKey = (4, 40); PairValue = "R" }
-    ]
+    |]
 
 open TestData
 
@@ -64,9 +64,9 @@ type QueryTupleJoinTests() =
                 for a in t1 do
                 join p in paired on ((a.Id1, a.Id2) = p.PairKey)
                 select (a.Value1, p.PairValue)
-            } |> Seq.toList
+            } |> Seq.toArray
 
-        Assert.Equal<(string * string) list>([ ("A", "P"); ("B", "Q") ], result)
+        Assert.Equal([| ("A", "P"); ("B", "Q") |], result)
 
     [<Fact>]
     member _.``Inline tuple join returns correct matches - issue 7885``() =
