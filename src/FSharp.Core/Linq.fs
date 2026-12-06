@@ -718,7 +718,7 @@ module LeafExpressionConverter =
             | BoxQ (_, _, [x]) -> Expression.Convert(ConvExprToLinqInContext env x, typeof<obj>) |> asExpr
             | MathFunctionQ (mathMethod, args) ->
                 let argsP =
-                    [| for arg, parameter in List.zip args (List.ofArray (mathMethod.GetParameters())) ->
+                    [| for arg, parameter in Seq.zip args (mathMethod.GetParameters()) ->
                         let argP = ConvExprToLinqInContext env arg
                         if Type.op_Equality(argP.Type, parameter.ParameterType) then argP
                         else Expression.Convert(argP, parameter.ParameterType) |> asExpr |]

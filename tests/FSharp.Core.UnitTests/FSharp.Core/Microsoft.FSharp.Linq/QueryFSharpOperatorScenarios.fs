@@ -15,7 +15,8 @@ let private withLines (data: Data) =
     seq { for o in data.Orders do for l in o.Lines -> o.Id, l.Id }
 
 let private math () =
-    [ Scenario.rows
+    [|
+      Scenario.rows
           "abs and sign in where"
           (fun db -> query { for c in db.Customers do where (abs (c.Age - 30) < 5 && sign (c.Age - 30) < 0); select c.Name })
           (customers >> Seq.filter (fun c -> abs (c.Age - 30) < 5 && sign (c.Age - 30) < 0) >> Seq.map _.Name)
@@ -97,21 +98,22 @@ let private math () =
       Scenario.rows
           "sqrt of a float32 in where"
           (fun db -> query { for l in db.Lines do where (sqrt (float32 l.Price) > 1.6f); select l.Id })
-          (lines >> Seq.filter (fun l -> sqrt (float32 l.Price) > 1.6f) >> Seq.map _.Id) ]
+          (lines >> Seq.filter (fun l -> sqrt (float32 l.Price) > 1.6f) >> Seq.map _.Id) |]
 
 let private tuples () =
-    [ Scenario.rows
-          "fst and snd after select into"
-          (fun db -> query { for c in db.Customers do select (c.Id, c.Name) into t; where (fst t > 1); select (snd t) })
-          (customers >> Seq.filter (fun c -> c.Id > 1) >> Seq.map _.Name)
+    [| Scenario.rows
+           "fst and snd after select into"
+           (fun db -> query { for c in db.Customers do select (c.Id, c.Name) into t; where (fst t > 1); select (snd t) })
+           (customers >> Seq.filter (fun c -> c.Id > 1) >> Seq.map _.Name)
 
-      Scenario.rows
-          "fst and snd of a let-bound tuple"
-          (fun db -> query { for c in db.Customers do let t = (c.Id, c.Name) in where (fst t > 1); select (snd t, fst t) })
-          (customers >> Seq.filter (fun c -> c.Id > 1) >> Seq.map (fun c -> c.Name, c.Id)) ]
+       Scenario.rows
+           "fst and snd of a let-bound tuple"
+           (fun db -> query { for c in db.Customers do let t = (c.Id, c.Name) in where (fst t > 1); select (snd t, fst t) })
+           (customers >> Seq.filter (fun c -> c.Id > 1) >> Seq.map (fun c -> c.Name, c.Id)) |]
 
 let private nulls () =
-    [ Scenario.rows
+    [|
+      Scenario.rows
           "isNull in where"
           (fun db ->
               query {
@@ -148,10 +150,11 @@ let private nulls () =
       Scenario.rows
           "not in where"
           (fun db -> query { for c in db.Customers do where (not (c.Age > 28)); select c.Name })
-          (customers >> Seq.filter (fun c -> not (c.Age > 28)) >> Seq.map _.Name) ]
+          (customers >> Seq.filter (fun c -> not (c.Age > 28)) >> Seq.map _.Name) |]
 
 let private methodSyntax () =
-    [ Scenario.rows
+    [|
+      Scenario.rows
           "Where with abs and max"
           (fun db -> db.Customers.Where(fun c -> abs (c.Age - 30) <= 2 && max c.Age 29 = c.Age).Select(fun c -> c.Name))
           (customers >> Seq.filter (fun c -> abs (c.Age - 30) <= 2 && max c.Age 29 = c.Age) >> Seq.map _.Name)
@@ -179,6 +182,6 @@ let private methodSyntax () =
       Scenario.rows
           "Where with box compared with null"
           (fun db -> db.Customers.Where(fun c -> box c.Registered <> null).Select(fun c -> c.Name))
-          (customers >> Seq.filter (fun c -> c.Registered.HasValue) >> Seq.map _.Name) ]
+          (customers >> Seq.filter (fun c -> c.Registered.HasValue) >> Seq.map _.Name) |]
 
-let cases () = math () @ tuples () @ nulls () @ methodSyntax ()
+let cases () = [| yield! math (); yield! tuples (); yield! nulls (); yield! methodSyntax () |]
