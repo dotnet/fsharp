@@ -14,6 +14,7 @@ open Microsoft.VisualStudio.Shell.Interop
 
 open Microsoft.VisualStudio.FSharp.Editor.DebugHelpers
 
+open FSharp.Compiler.CodeAnalysis
 open FSharp.Compiler.CodeAnalysis.ProjectSnapshot
 
 open CancellableTasks
@@ -505,6 +506,14 @@ type internal FSharpReferenceChangeTracker(watcher: IFSharpFileChangeWatcher, ge
 
 [<RequireQualifiedAccess>]
 module internal ReferenceStamps =
+
+    /// The paths the reactor watches and the snapshot guard stamps, so the two sets cannot drift apart.
+    let referencePaths (options: FSharpProjectOptions) =
+        seq {
+            for option in options.OtherOptions do
+                if option.StartsWith("-r:", StringComparison.Ordinal) then
+                    option.Substring "-r:".Length
+        }
 
     /// A path with a different stamp on both sides also has its cached stamp dropped; a different path list drops nothing.
     let changed (stamps: IReferenceStamps) (current: ReferenceOnDisk list) (previous: ReferenceOnDisk list) =

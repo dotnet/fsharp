@@ -214,14 +214,11 @@ module private CheckerExtensions =
 
     let getOnDiskReferences (stamps: IReferenceStamps) (options: FSharpProjectOptions) =
         [
-            for option in options.OtherOptions do
-                if option.StartsWith("-r:", StringComparison.Ordinal) then
-                    let path = option.Substring "-r:".Length
-
-                    {
-                        Path = path
-                        LastModified = stamps.GetLastWriteTimeUtc path
-                    }
+            for path in ReferenceStamps.referencePaths options do
+                {
+                    Path = path
+                    LastModified = stamps.GetLastWriteTimeUtc path
+                }
         ]
 
     let referencesOnDiskChanged (project: Project) (oldSnapshot: FSharpProjectSnapshot) options =

@@ -180,17 +180,9 @@ type private FSharpProjectOptionsReactor(checker: FSharpChecker, fileChangeWatch
 
     let referenceWatches = Dictionary<ProjectId, HashSet<string>>()
 
-    let referencePaths (projectOptions: FSharpProjectOptions) =
-        let paths = HashSet<string>(StringComparer.OrdinalIgnoreCase)
-
-        for option in projectOptions.OtherOptions do
-            if option.StartsWith("-r:", StringComparison.Ordinal) then
-                paths.Add(option.Substring "-r:".Length) |> ignore
-
-        paths
-
     let watchReferenceFilesNoLock (projectId: ProjectId) (projectOptions: FSharpProjectOptions) =
-        let paths = referencePaths projectOptions
+        let paths =
+            HashSet<string>(ReferenceStamps.referencePaths projectOptions, StringComparer.OrdinalIgnoreCase)
 
         match referenceWatches.TryGetValue projectId with
         | true, previous ->

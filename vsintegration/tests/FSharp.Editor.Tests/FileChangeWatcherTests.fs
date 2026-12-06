@@ -12,6 +12,7 @@ open Xunit
 open Microsoft.VisualStudio.Shell
 open Microsoft.VisualStudio.FSharp.Editor
 open FSharp.Compiler.CodeAnalysis.ProjectSnapshot
+open FSharp.Editor.Tests.Helpers
 
 type internal MockWatchedFile(onDispose: unit -> unit) =
     let mutable isActive = true
@@ -532,6 +533,15 @@ module FileChangeWatcherTests =
         let stamps = RecordingStamps()
         Assert.True(ReferenceStamps.changed stamps (onDisk current) (onDisk previous))
         Assert.Equal<string list>(expectedInvalidated, stamps.Invalidated)
+
+    [<Fact>]
+    let ``Reference paths are the -r: options in order and nothing else`` () =
+        let options =
+            { RoslynTestHelpers.DefaultProjectOptions with
+                OtherOptions = [| "--noframework"; "-r:" + aDll; "--define:DEBUG"; "-r:" + bDll; "-r" |]
+            }
+
+        Assert.Equal<string list>([ aDll; bDll ], ReferenceStamps.referencePaths options |> List.ofSeq)
 
     [<Fact>]
     let ``Equal reference lists are unchanged and invalidate nothing`` () =
