@@ -18,7 +18,8 @@ let private discounts (data: Data) =
     data.Lines |> Array.filter _.Discount.HasValue |> Array.map _.Discount.Value
 
 let private sequences () =
-    [ Scenario.rows
+    [|
+      Scenario.rows
           "where"
           (fun db -> query { for c in db.Customers do where (c.Age > 26); select c.Name })
           (customers >> Seq.filter (fun c -> c.Age > 26) >> Seq.map _.Name)
@@ -48,28 +49,28 @@ let private sequences () =
           (fun db -> query { for c in db.Customers do sortBy c.City; thenByDescending c.Age; select c.Name })
           (customers >> Seq.sortBy (fun c -> c.City, -c.Age) >> Seq.map _.Name)
       |> Scenario.ordered
-      |> Scenario.flat [ "OrderBy"; "ThenByDescending"; "Select" ]
+      |> Scenario.flat [| "OrderBy"; "ThenByDescending"; "Select" |]
 
       Scenario.rows
           "sortByDescending, thenBy"
           (fun db -> query { for c in db.Customers do sortByDescending c.City; thenBy c.Age; select c.Name })
           (customers >> Seq.sortBy _.Age >> Seq.sortByDescending _.City >> Seq.map _.Name)
       |> Scenario.ordered
-      |> Scenario.flat [ "OrderByDescending"; "ThenBy"; "Select" ]
+      |> Scenario.flat [| "OrderByDescending"; "ThenBy"; "Select" |]
 
       Scenario.rows
           "sortByNullable, thenByNullableDescending"
           (fun db -> query { for l in db.Lines do sortByNullable l.Discount; thenByNullableDescending (Nullable l.Id); select l.Id })
           (lines >> Seq.sortBy (fun l -> discountOrLowest l, -l.Id) >> Seq.map _.Id)
       |> Scenario.ordered
-      |> Scenario.flat [ "OrderBy"; "ThenByDescending"; "Select" ]
+      |> Scenario.flat [| "OrderBy"; "ThenByDescending"; "Select" |]
 
       Scenario.rows
           "sortByNullableDescending, thenByNullable"
           (fun db -> query { for l in db.Lines do sortByNullableDescending l.Discount; thenByNullable (Nullable l.Id); select l.Id })
           (lines >> Seq.sortBy (fun l -> -(int64 (discountOrLowest l)), l.Id) >> Seq.map _.Id)
       |> Scenario.ordered
-      |> Scenario.flat [ "OrderByDescending"; "ThenBy"; "Select" ]
+      |> Scenario.flat [| "OrderByDescending"; "ThenBy"; "Select" |]
 
       Scenario.rows "distinct" (fun db -> query { for c in db.Customers do select c.City; distinct }) (customers >> Seq.map _.City >> Seq.distinct)
 
@@ -124,10 +125,11 @@ let private sequences () =
                   for o in data.Orders do
                       if o.Lines.Count = 0 then yield o.Id, true else for _ in o.Lines -> o.Id, false
               })
-      |> Scenario.violating [ Violation.RuntimeHelperCall "Operators.IsNull" ] ]
+      |> Scenario.violating [| Violation.RuntimeHelperCall "Operators.IsNull" |] |]
 
 let private values () =
-    [ Scenario.value "count" (fun db -> query { for c in db.Customers do where (c.Age > 26); count }) (fun _ -> 3)
+    [|
+      Scenario.value "count" (fun db -> query { for c in db.Customers do where (c.Age > 26); count }) (fun _ -> 3)
 
       Scenario.value "exists" (fun db -> query { for c in db.Customers do exists (c.City = "Paris") }) (fun _ -> true)
 
@@ -192,6 +194,6 @@ let private values () =
       Scenario.value
           "averageByNullable"
           (fun db -> query { for l in db.Lines do averageByNullable (Nullable.float l.Discount) })
-          (discounts >> Array.averageBy float >> Nullable) ]
+          (discounts >> Array.averageBy float >> Nullable) |]
 
-let cases () = sequences () @ values ()
+let cases () = [| yield! sequences (); yield! values () |]

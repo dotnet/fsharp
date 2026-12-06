@@ -22,8 +22,8 @@ type Scenario =
       Run: Db -> Outcome
       Expected: Data -> obj[]
       Ordered: bool
-      Spine: string list voption
-      Violations: Violation list }
+      Spine: string[] voption
+      Violations: Violation[] }
 
     override this.ToString() = this.Name
 
@@ -86,7 +86,7 @@ module Scenario =
                 // Reflection promises no order of the properties, and on .NET Framework two calls for one class gave two orders
                 |> Seq.sortBy (fun property -> property.Name)
                 |> Seq.map (fun property -> struct (property.Name, property.GetValue value))
-                |> Seq.toList
+                |> Seq.toArray
             )
         else
             ValueNone
@@ -118,7 +118,7 @@ module Scenario =
           Expected = fun data -> [| for row in expected data -> box row |]
           Ordered = false
           Spine = ValueNone
-          Violations = [] }
+          Violations = [||] }
 
     let value name (run: Db -> 'T) (expected: Data -> 'T) =
         { Name = name
@@ -126,7 +126,7 @@ module Scenario =
           Expected = fun data -> [| box (expected data) |]
           Ordered = true
           Spine = ValueNone
-          Violations = [] }
+          Violations = [||] }
 
     let ordered scenario = { scenario with Ordered = true }
 
@@ -143,7 +143,7 @@ module Scenario =
     [<NoEquality; NoComparison>]
     type private Observed =
         { Expression: Expression
-          Violations: Violation list
+          Violations: Violation[]
           Rows: obj[] }
 
     let rec private rootCause (error: exn) =
@@ -163,7 +163,7 @@ module Scenario =
                     let stayed = obj.ReferenceEquals(rows.Provider, provider)
 
                     { Expression = rows.Expression
-                      Violations = (if stayed then [] else [ Violation.LeftProvider ])
+                      Violations = (if stayed then [||] else [| Violation.LeftProvider |])
                       Rows = [| for row in rows -> row |] }
                 // A query that is counted, summed or searched is executed by the operator that gives the value.
                 // Enumerating the rows of a query is an execution too, and so is every query that a function on the
@@ -177,19 +177,19 @@ module Scenario =
 
                     { Expression = last
                       Violations =
-                        [ for expression in earlier do
-                              yield! ProviderShape.violations expression
+                        [| for expression in earlier do
+                               yield! ProviderShape.violations expression
 
-                          if not (Array.forall ProviderShape.isTerminalOperator executed) then
-                              Violation.LeftProvider ]
+                           if not (Array.forall ProviderShape.isTerminalOperator executed) then
+                               Violation.LeftProvider |]
                       Rows = [| value |] }
                 | Outcome.Value value ->
                     { Expression = Expression.Empty()
-                      Violations = [ Violation.LeftProvider ]
+                      Violations = [| Violation.LeftProvider |]
                       Rows = [| value |] }
             with error ->
                 { Expression = Expression.Empty()
-                  Violations = [ Violation.Throws((rootCause error).GetType().Name) ]
+                  Violations = [| Violation.Throws((rootCause error).GetType().Name) |]
                   Rows = [||] }
 
         data, observed
@@ -204,12 +204,8 @@ module Scenario =
 
         // Every occurrence counts: a tree with two blocks is not a tree with one
         let violations =
-            seq {
-                yield! observed.Violations
-                yield! ProviderShape.violations observed.Expression
-            }
-            |> Seq.sort
-            |> Seq.toArray
+            [| yield! observed.Violations; yield! ProviderShape.violations observed.Expression |]
+            |> Array.sort
 
         let threw =
             violations
@@ -217,7 +213,7 @@ module Scenario =
                 | Violation.Throws _ -> true
                 | _ -> false)
 
-        let expectedViolations = scenario.Violations |> Seq.sort |> Seq.toArray
+        let expectedViolations = scenario.Violations |> Array.sort
 
         [| if violations <> expectedViolations then
                $"violations: expected %A{expectedViolations}, got %A{violations}"

@@ -4,12 +4,13 @@ module FSharp.Core.UnitTests.Linq.QueryProjectionScenarios
 
 open System.Linq.Expressions
 
-let private block = [ Violation.Statement ExpressionType.Block ]
+let private block = [| Violation.Statement ExpressionType.Block |]
 
 let private customers (data: Data) = Seq.ofArray data.Customers
 
 let cases () =
-    [ Scenario.rows "scalar" (fun db -> query { for c in db.Customers do select c.Name }) (customers >> Seq.map _.Name)
+    [|
+      Scenario.rows "scalar" (fun db -> query { for c in db.Customers do select c.Name }) (customers >> Seq.map _.Name)
 
       Scenario.rows "entity" (fun db -> query { for c in db.Customers do select c }) customers
 
@@ -73,7 +74,7 @@ let cases () =
                   select name
               })
           (customers >> Seq.filter (fun c -> c.Id > 1) >> Seq.map _.Name)
-      |> Scenario.violating [ Violation.ReadsUnnamedMember "Tuple`2" ]
+      |> Scenario.violating [| Violation.ReadsUnnamedMember "Tuple`2" |]
 
       Scenario.rows
           "struct tuple taken apart by the next for"
@@ -84,7 +85,7 @@ let cases () =
                   select name
               })
           (customers >> Seq.filter (fun c -> c.Id > 1) >> Seq.map _.Name)
-      |> Scenario.violating [ Violation.ReadsUnnamedMember "ValueTuple`2" ]
+      |> Scenario.violating [| Violation.ReadsUnnamedMember "ValueTuple`2" |]
 
       Scenario.rows
           "record, fields in declaration order"
@@ -159,4 +160,4 @@ let cases () =
           (customers >> Seq.map (fun c -> CustomerView(ViewName = c.Name, ViewAge = c.Age)))
 
       Scenario.rows "option" (fun db -> query { for c in db.Customers do select (Some c.Age) }) (customers >> Seq.map (fun c -> Some c.Age))
-      |> Scenario.violating [ Violation.RuntimeHelperCall "FSharpOption`1.Some" ] ]
+      |> Scenario.violating [| Violation.RuntimeHelperCall "FSharpOption`1.Some" |] |]

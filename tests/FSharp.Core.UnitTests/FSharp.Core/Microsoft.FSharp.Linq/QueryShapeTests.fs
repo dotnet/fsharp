@@ -11,8 +11,8 @@ open Xunit
 
 type QueryShapeTests() =
 
-    static let rows (cases: Scenario list) =
-        cases |> Seq.map (fun scenario -> [| box scenario |])
+    static let rows (cases: Scenario[]) =
+        cases |> Array.map (fun scenario -> [| box scenario |])
 
     static member Projections = rows (QueryProjectionScenarios.cases ())
     static member Operators = rows (QueryOperatorScenarios.cases ())
@@ -45,12 +45,12 @@ module private ValidatorTrees =
     let customerPair = typeof<Tuple<int, string>>
     let orderPair = typeof<Tuple<int, float>>
 
-    let call (name: string) (typeArguments: Type list) (arguments: Expression list) =
-        Expression.Call(typeof<Queryable>, name, Array.ofList typeArguments, Array.ofList arguments) :> Expression
+    let call (name: string) (typeArguments: Type[]) (arguments: Expression[]) =
+        Expression.Call(typeof<Queryable>, name, typeArguments, arguments) :> Expression
 
     let quote (lambda: LambdaExpression) = Expression.Quote lambda :> Expression
 
-    let pair (tuple: Type) (arguments: Expression list) (named: bool) =
+    let pair (tuple: Type) (arguments: Expression[]) (named: bool) =
         let constructor = tuple.GetConstructors().[0]
 
         if named then
@@ -61,23 +61,23 @@ module private ValidatorTrees =
     /// customers.Select(c => new Tuple<int, string>(c.Id, c.Name)), with or without naming the members
     let customerPairs (named: bool) =
         let c = Expression.Parameter(typeof<Customer>, "c")
-        let body = pair customerPair [ Expression.Property(c, "Id"); Expression.Property(c, "Name") ] named
+        let body = pair customerPair [| Expression.Property(c, "Id"); Expression.Property(c, "Name") |] named
 
-        call "Select" [ typeof<Customer>; customerPair ] [ customers.Expression; quote (Expression.Lambda(body, c)) ]
+        call "Select" [| typeof<Customer>; customerPair |] [| customers.Expression; quote (Expression.Lambda(body, c)) |]
 
     /// orders.Select(o => new Tuple<int, double>(o.Id, o.Total)), with or without naming the members
     let orderPairs (named: bool) =
         let o = Expression.Parameter(typeof<Order>, "o")
-        let body = pair orderPair [ Expression.Property(o, "Id"); Expression.Property(o, "Total") ] named
+        let body = pair orderPair [| Expression.Property(o, "Id"); Expression.Property(o, "Total") |] named
 
-        call "Select" [ typeof<Order>; orderPair ] [ orders.Expression; quote (Expression.Lambda(body, o)) ]
+        call "Select" [| typeof<Order>; orderPair |] [| orders.Expression; quote (Expression.Lambda(body, o)) |]
 
     /// source.Where(t => t.Item1 > 0)
     let whereItem1Positive (source: Expression) (tuple: Type) =
         let t = Expression.Parameter(tuple, "t")
         let predicate = Expression.Lambda(Expression.GreaterThan(Expression.Property(t, "Item1"), Expression.Constant(0)), t)
 
-        call "Where" [ tuple ] [ source; quote predicate ]
+        call "Where" [| tuple |] [| source; quote predicate |]
 
     let item1 (p: ParameterExpression) = Expression.Property(p, "Item1") :> Expression
     let item2 (p: ParameterExpression) = Expression.Property(p, "Item2") :> Expression
@@ -102,16 +102,16 @@ module private ValidatorTrees =
 
         call
             "Join"
-            [ outerElement; innerElement; typeof<int>; resultBody.Type ]
-            [ outer
-              inner
-              quote (Expression.Lambda(outerKey o1, o1))
-              quote (Expression.Lambda(innerKey i1, i1))
-              quote (Expression.Lambda(resultBody, o2, i2)) ]
+            [| outerElement; innerElement; typeof<int>; resultBody.Type |]
+            [| outer
+               inner
+               quote (Expression.Lambda(outerKey o1, o1))
+               quote (Expression.Lambda(innerKey i1, i1))
+               quote (Expression.Lambda(resultBody, o2, i2)) |]
 
 type ProviderShapeValidatorTests() =
 
-    static let unnamedRead = [ Violation.ReadsUnnamedMember "Tuple`2" ]
+    static let unnamedRead = [| Violation.ReadsUnnamedMember "Tuple`2" |]
 
     static let reported tree = ProviderShape.violations tree
 
@@ -120,19 +120,19 @@ type ProviderShapeValidatorTests() =
         let unnamed = ValidatorTrees.whereItem1Positive (ValidatorTrees.customerPairs false) ValidatorTrees.customerPair
         let named = ValidatorTrees.whereItem1Positive (ValidatorTrees.customerPairs true) ValidatorTrees.customerPair
 
-        Assert.Equal<Violation list>(unnamedRead, reported unnamed)
+        Assert.Equal(unnamedRead, reported unnamed)
         Assert.Empty(reported named)
 
     [<Fact>]
     member _.``A chain inside the lambda of another operator is checked``() =
         let nested named =
             let inner = ValidatorTrees.whereItem1Positive (ValidatorTrees.orderPairs named) ValidatorTrees.orderPair
-            let any = ValidatorTrees.call "Any" [ ValidatorTrees.orderPair ] [ inner ]
+            let any = ValidatorTrees.call "Any" [| ValidatorTrees.orderPair |] [| inner |]
             let c = Expression.Parameter(typeof<Customer>, "c")
 
-            ValidatorTrees.call "Where" [ typeof<Customer> ] [ ValidatorTrees.customers.Expression; ValidatorTrees.quote (Expression.Lambda(any, c)) ]
+            ValidatorTrees.call "Where" [| typeof<Customer> |] [| ValidatorTrees.customers.Expression; ValidatorTrees.quote (Expression.Lambda(any, c)) |]
 
-        Assert.Equal<Violation list>(unnamedRead, reported (nested false))
+        Assert.Equal(unnamedRead, reported (nested false))
         Assert.Empty(reported (nested true))
 
     [<Fact>]
@@ -142,11 +142,11 @@ type ProviderShapeValidatorTests() =
             let o = Expression.Parameter(typeof<Order>, "o")
             let t = Expression.Parameter(ValidatorTrees.customerPair, "t")
             let predicate = Expression.Lambda(Expression.GreaterThan(Expression.Property(t, "Item1"), Expression.Property(o, "Id")), t)
-            let any = ValidatorTrees.call "Any" [ ValidatorTrees.customerPair ] [ Expression.Constant(captured) :> Expression; ValidatorTrees.quote predicate ]
+            let any = ValidatorTrees.call "Any" [| ValidatorTrees.customerPair |] [| Expression.Constant(captured) :> Expression; ValidatorTrees.quote predicate |]
 
-            ValidatorTrees.call "Where" [ typeof<Order> ] [ ValidatorTrees.orders.Expression; ValidatorTrees.quote (Expression.Lambda(any, o)) ]
+            ValidatorTrees.call "Where" [| typeof<Order> |] [| ValidatorTrees.orders.Expression; ValidatorTrees.quote (Expression.Lambda(any, o)) |]
 
-        Assert.Equal<Violation list>(unnamedRead, reported (capturing false))
+        Assert.Equal(unnamedRead, reported (capturing false))
         Assert.Empty(reported (capturing true))
 
     [<Fact>]
@@ -156,10 +156,10 @@ type ProviderShapeValidatorTests() =
         let identity =
             ValidatorTrees.call
                 "Select"
-                [ ValidatorTrees.customerPair; ValidatorTrees.customerPair ]
-                [ ValidatorTrees.customerPairs false; ValidatorTrees.quote (Expression.Lambda(t, t)) ]
+                [| ValidatorTrees.customerPair; ValidatorTrees.customerPair |]
+                [| ValidatorTrees.customerPairs false; ValidatorTrees.quote (Expression.Lambda(t, t)) |]
 
-        Assert.Equal<Violation list>(unnamedRead, reported (ValidatorTrees.whereItem1Positive identity ValidatorTrees.customerPair))
+        Assert.Equal(unnamedRead, reported (ValidatorTrees.whereItem1Positive identity ValidatorTrees.customerPair))
 
     [<Fact>]
     member _.``The elements of a collection selector stay unnamed after SelectMany``() =
@@ -170,10 +170,10 @@ type ProviderShapeValidatorTests() =
 
             ValidatorTrees.call
                 "SelectMany"
-                [ typeof<Customer>; ValidatorTrees.orderPair ]
-                [ ValidatorTrees.customers.Expression; ValidatorTrees.quote collection ]
+                [| typeof<Customer>; ValidatorTrees.orderPair |]
+                [| ValidatorTrees.customers.Expression; ValidatorTrees.quote collection |]
 
-        Assert.Equal<Violation list>(unnamedRead, reported (ValidatorTrees.whereItem1Positive (flattened false) ValidatorTrees.orderPair))
+        Assert.Equal(unnamedRead, reported (ValidatorTrees.whereItem1Positive (flattened false) ValidatorTrees.orderPair))
         Assert.Empty(reported (ValidatorTrees.whereItem1Positive (flattened true) ValidatorTrees.orderPair))
 
     [<Fact>]
@@ -203,7 +203,7 @@ type ProviderShapeValidatorTests() =
                 ValidatorTrees.item1
                 (fun _ _ -> ValidatorTrees.zero null)
 
-        Assert.Equal<Violation list>(unnamedRead, reported tree)
+        Assert.Equal(unnamedRead, reported tree)
 
     [<Fact>]
     member _.``An unnamed inner input of a join is checked against the second parameter of the result``() =
@@ -217,7 +217,7 @@ type ProviderShapeValidatorTests() =
                 ValidatorTrees.zero
                 (fun _ i -> ValidatorTrees.item2 i)
 
-        Assert.Equal<Violation list>(unnamedRead, reported tree)
+        Assert.Equal(unnamedRead, reported tree)
 
     [<Fact>]
     member _.``An unnamed inner input of a join is checked when the outer input is a plain source``() =
@@ -231,7 +231,7 @@ type ProviderShapeValidatorTests() =
                 ValidatorTrees.item1
                 (fun _ _ -> ValidatorTrees.zero null)
 
-        Assert.Equal<Violation list>(unnamedRead, reported tree)
+        Assert.Equal(unnamedRead, reported tree)
 
     [<Fact>]
     member _.``A selector that is not a lambda is passed over``() =
@@ -242,7 +242,7 @@ type ProviderShapeValidatorTests() =
             )
 
         let tree =
-            ValidatorTrees.call "Select" [ typeof<Customer>; typeof<int> ] [ ValidatorTrees.customers.Expression; selector :> Expression ]
+            ValidatorTrees.call "Select" [| typeof<Customer>; typeof<int> |] [| ValidatorTrees.customers.Expression; selector :> Expression |]
 
         Assert.Empty(reported tree)
 
@@ -255,12 +255,12 @@ type ProviderShapeValidatorTests() =
             Expression.Block([| x |], Expression.Assign(x, Expression.Property(c, "Id")), Expression.GreaterThan(x, Expression.Constant 0)) :> Expression
 
         let where (body: Expression) =
-            ValidatorTrees.call "Where" [ typeof<Customer> ] [ ValidatorTrees.customers.Expression; ValidatorTrees.quote (Expression.Lambda(body, c)) ]
+            ValidatorTrees.call "Where" [| typeof<Customer> |] [| ValidatorTrees.customers.Expression; ValidatorTrees.quote (Expression.Lambda(body, c)) |]
 
         let blockViolation = Violation.Statement ExpressionType.Block
 
-        Assert.Equal<Violation list>([ blockViolation ], reported (where (block "x")))
-        Assert.Equal<Violation list>([ blockViolation; blockViolation ], reported (where (Expression.AndAlso(block "x", block "y"))))
+        Assert.Equal([| blockViolation |], reported (where (block "x")))
+        Assert.Equal([| blockViolation; blockViolation |], reported (where (Expression.AndAlso(block "x", block "y"))))
 
     [<Fact>]
     member _.``A lambda that is invoked is reported``() =
@@ -270,9 +270,9 @@ type ProviderShapeValidatorTests() =
         let tree = Expression.Invoke(positive, Expression.Property(c, "Id"))
 
         let where =
-            ValidatorTrees.call "Where" [ typeof<Customer> ] [ ValidatorTrees.customers.Expression; ValidatorTrees.quote (Expression.Lambda(tree, c)) ]
+            ValidatorTrees.call "Where" [| typeof<Customer> |] [| ValidatorTrees.customers.Expression; ValidatorTrees.quote (Expression.Lambda(tree, c)) |]
 
-        Assert.Equal<Violation list>([ Violation.LambdaInvocation ], reported where)
+        Assert.Equal([| Violation.LambdaInvocation |], reported where)
 
     [<Fact>]
     member _.``A parameter that no lambda binds is reported``() =
@@ -282,11 +282,11 @@ type ProviderShapeValidatorTests() =
         let where =
             ValidatorTrees.call
                 "Where"
-                [ typeof<Customer> ]
-                [ ValidatorTrees.customers.Expression
-                  ValidatorTrees.quote (Expression.Lambda(Expression.GreaterThan(Expression.Property(c, "Id"), n), c)) ]
+                [| typeof<Customer> |]
+                [| ValidatorTrees.customers.Expression
+                   ValidatorTrees.quote (Expression.Lambda(Expression.GreaterThan(Expression.Property(c, "Id"), n), c)) |]
 
-        Assert.Equal<Violation list>([ Violation.UnboundParameter "n" ], reported where)
+        Assert.Equal([| Violation.UnboundParameter "n" |], reported where)
 
     [<Fact>]
     member _.``A count made by the provider passes``() =
@@ -296,11 +296,11 @@ type ProviderShapeValidatorTests() =
     [<Fact>]
     member _.``A count made over the rows of the provider leaves it``() =
         Scenario.value "count on the client" (fun db -> db.Customers.Where(fun c -> c.Age > 26).AsEnumerable().Count()) (fun _ -> 3)
-        |> Scenario.violating [ Violation.LeftProvider ]
+        |> Scenario.violating [| Violation.LeftProvider |]
         |> Scenario.check
 
         Scenario.value "count by Enumerable" (fun db -> Enumerable.Count(db.Customers.Where(fun c -> c.Age > 26))) (fun _ -> 3)
-        |> Scenario.violating [ Violation.LeftProvider ]
+        |> Scenario.violating [| Violation.LeftProvider |]
         |> Scenario.check
 
     [<Fact>]
@@ -310,14 +310,14 @@ type ProviderShapeValidatorTests() =
             "client count with a provider count in its projection"
             (fun db -> db.Customers.Where(fun c -> c.Age > 26).AsEnumerable().Select(fun _ -> db.Orders.Count()).Count())
             (fun _ -> 3)
-        |> Scenario.violating [ Violation.LeftProvider ]
+        |> Scenario.violating [| Violation.LeftProvider |]
         |> Scenario.check
 
         Scenario.value
             "client count with an inner provider count"
             (fun db -> Enumerable.Count(db.Customers.Select(fun _ -> db.Orders.Count())))
             (fun data -> data.Customers.Length)
-        |> Scenario.violating [ Violation.LeftProvider ]
+        |> Scenario.violating [| Violation.LeftProvider |]
         |> Scenario.check
 
     [<Fact>]
@@ -332,12 +332,12 @@ type ProviderShapeValidatorTests() =
 
             ValidatorTrees.call
                 "SelectMany"
-                [ ValidatorTrees.customerPair; typeof<int>; ValidatorTrees.customerPair ]
-                [ ValidatorTrees.customerPairs named
-                  ValidatorTrees.quote collection
-                  ValidatorTrees.quote (Expression.Lambda(first, first, item)) ]
+                [| ValidatorTrees.customerPair; typeof<int>; ValidatorTrees.customerPair |]
+                [| ValidatorTrees.customerPairs named
+                   ValidatorTrees.quote collection
+                   ValidatorTrees.quote (Expression.Lambda(first, first, item)) |]
 
-        Assert.Equal<Violation list>(unnamedRead, reported (ValidatorTrees.whereItem1Positive (flattened false) ValidatorTrees.customerPair))
+        Assert.Equal(unnamedRead, reported (ValidatorTrees.whereItem1Positive (flattened false) ValidatorTrees.customerPair))
         Assert.Empty(reported (ValidatorTrees.whereItem1Positive (flattened true) ValidatorTrees.customerPair))
 
     [<Fact>]
@@ -351,12 +351,12 @@ type ProviderShapeValidatorTests() =
 
             ValidatorTrees.call
                 "SelectMany"
-                [ typeof<Customer>; ValidatorTrees.orderPair; ValidatorTrees.orderPair ]
-                [ ValidatorTrees.customers.Expression
-                  ValidatorTrees.quote collection
-                  ValidatorTrees.quote (Expression.Lambda(order, owner, order)) ]
+                [| typeof<Customer>; ValidatorTrees.orderPair; ValidatorTrees.orderPair |]
+                [| ValidatorTrees.customers.Expression
+                   ValidatorTrees.quote collection
+                   ValidatorTrees.quote (Expression.Lambda(order, owner, order)) |]
 
-        Assert.Equal<Violation list>(unnamedRead, reported (ValidatorTrees.whereItem1Positive (collected false) ValidatorTrees.orderPair))
+        Assert.Equal(unnamedRead, reported (ValidatorTrees.whereItem1Positive (collected false) ValidatorTrees.orderPair))
         Assert.Empty(reported (ValidatorTrees.whereItem1Positive (collected true) ValidatorTrees.orderPair))
 
     [<Fact>]
@@ -373,9 +373,9 @@ type ProviderShapeValidatorTests() =
 
         let check tree = reported (ValidatorTrees.whereItem1Positive tree ValidatorTrees.customerPair)
 
-        Assert.Equal<Violation list>(unnamedRead, check (joined false true (fun o _ -> o)))
+        Assert.Equal(unnamedRead, check (joined false true (fun o _ -> o)))
         Assert.Empty(check (joined true false (fun o _ -> o)))
-        Assert.Equal<Violation list>(unnamedRead, check (joined true false (fun _ i -> i)))
+        Assert.Equal(unnamedRead, check (joined true false (fun _ i -> i)))
         Assert.Empty(check (joined false true (fun _ i -> i)))
 
     [<Fact>]
@@ -387,13 +387,13 @@ type ProviderShapeValidatorTests() =
             ValidatorTrees.whereItem1Positive
                 (ValidatorTrees.call
                     "Zip"
-                    [ ValidatorTrees.customerPair; ValidatorTrees.customerPair; ValidatorTrees.customerPair ]
-                    [ ValidatorTrees.customerPairs firstNamed
-                      ValidatorTrees.customerPairs secondNamed
-                      ValidatorTrees.quote (Expression.Lambda(a, a, b)) ])
+                    [| ValidatorTrees.customerPair; ValidatorTrees.customerPair; ValidatorTrees.customerPair |]
+                    [| ValidatorTrees.customerPairs firstNamed
+                       ValidatorTrees.customerPairs secondNamed
+                       ValidatorTrees.quote (Expression.Lambda(a, a, b)) |])
                 ValidatorTrees.customerPair
 
-        Assert.Equal<Violation list>(unnamedRead, reported (zipped false true))
+        Assert.Equal(unnamedRead, reported (zipped false true))
         Assert.Empty(reported (zipped true false))
 
     [<Fact>]
@@ -406,24 +406,24 @@ type ProviderShapeValidatorTests() =
 
             ValidatorTrees.call
                 "Aggregate"
-                [ ValidatorTrees.customerPair; typeof<int> ]
-                [ ValidatorTrees.customerPairs named; Expression.Constant 0; ValidatorTrees.quote func ]
+                [| ValidatorTrees.customerPair; typeof<int> |]
+                [| ValidatorTrees.customerPairs named; Expression.Constant 0; ValidatorTrees.quote func |]
 
-        Assert.Equal<Violation list>(unnamedRead, reported (summed false))
+        Assert.Equal(unnamedRead, reported (summed false))
         Assert.Empty(reported (summed true))
 
         // The accumulated value has the type of the elements here, and a member read from it is no read from an element
         let counted =
             let acc = Expression.Parameter(ValidatorTrees.customerPair, "acc")
             let pair = Expression.Parameter(ValidatorTrees.customerPair, "pair")
-            let seed = ValidatorTrees.pair ValidatorTrees.customerPair [ Expression.Constant 0; Expression.Constant "" ] true
+            let seed = ValidatorTrees.pair ValidatorTrees.customerPair [| Expression.Constant 0; Expression.Constant "" |] true
             let count = Expression.Add(ValidatorTrees.item1 acc, Expression.Constant 1)
-            let next = ValidatorTrees.pair ValidatorTrees.customerPair [ count; Expression.Constant "" ] true
+            let next = ValidatorTrees.pair ValidatorTrees.customerPair [| count; Expression.Constant "" |] true
 
             ValidatorTrees.call
                 "Aggregate"
-                [ ValidatorTrees.customerPair; ValidatorTrees.customerPair ]
-                [ ValidatorTrees.customerPairs false; seed :> Expression; ValidatorTrees.quote (Expression.Lambda(next, acc, pair)) ]
+                [| ValidatorTrees.customerPair; ValidatorTrees.customerPair |]
+                [| ValidatorTrees.customerPairs false; seed :> Expression; ValidatorTrees.quote (Expression.Lambda(next, acc, pair)) |]
 
         Assert.Empty(reported counted)
 
@@ -434,14 +434,14 @@ type ProviderShapeValidatorTests() =
             let a = Expression.Parameter(ValidatorTrees.customerPair, "a")
             let b = Expression.Parameter(ValidatorTrees.customerPair, "b")
             let sum = Expression.Add(ValidatorTrees.item1 a, ValidatorTrees.item1 b)
-            let body = ValidatorTrees.pair ValidatorTrees.customerPair [ sum; ValidatorTrees.item2 a ] true
+            let body = ValidatorTrees.pair ValidatorTrees.customerPair [| sum; ValidatorTrees.item2 a |] true
 
             ValidatorTrees.call
                 "Aggregate"
-                [ ValidatorTrees.customerPair ]
-                [ ValidatorTrees.customerPairs named; ValidatorTrees.quote (Expression.Lambda(body, a, b)) ]
+                [| ValidatorTrees.customerPair |]
+                [| ValidatorTrees.customerPairs named; ValidatorTrees.quote (Expression.Lambda(body, a, b)) |]
 
-        Assert.Equal<Violation list>(unnamedRead @ unnamedRead, reported (combined false))
+        Assert.Equal([| yield! unnamedRead; yield! unnamedRead |], reported (combined false))
         Assert.Empty(reported (combined true))
 
     [<Fact>]
