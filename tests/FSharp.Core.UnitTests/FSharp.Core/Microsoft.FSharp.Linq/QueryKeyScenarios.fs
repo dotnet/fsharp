@@ -6,11 +6,11 @@ open System.Linq
 open System.Linq.Expressions
 open Microsoft.FSharp.Linq.RuntimeHelpers
 
-let private block = [ Violation.Statement ExpressionType.Block ]
+let private block = [| Violation.Statement ExpressionType.Block |]
 
 /// A tree is pinned with every block it has: one that goes from three to two is a change as well
 let private blocks count =
-    List.replicate count (Violation.Statement ExpressionType.Block)
+    Array.replicate count (Violation.Statement ExpressionType.Block)
 
 let private customers (data: Data) = Seq.ofArray data.Customers
 
@@ -32,7 +32,8 @@ let private matchingLinesOrNone (data: Data) =
     }
 
 let private joins () =
-    [ Scenario.rows
+    [|
+      Scenario.rows
           "join on a scalar"
           (fun db -> query { for c in db.Customers do join o in db.Orders on (c.Id = o.CustomerId); select (c.Name, o.Id) })
           (fun data -> seq { for c in data.Customers do for o in c.Orders -> c.Name, o.Id })
@@ -114,10 +115,11 @@ let private joins () =
                   for l in lines do
                   select (o.Id, (if obj.ReferenceEquals(l, null) then -1 else l.Id))
               })
-          matchingLinesOrNone ]
+          matchingLinesOrNone |]
 
 let private groupings () =
-    [ Scenario.rows
+    [|
+      Scenario.rows
           "groupBy a scalar"
           (fun db -> query { for c in db.Customers do groupBy c.City into g; select (g.Key, g.Count()) })
           (customers >> Seq.countBy _.City)
@@ -136,7 +138,7 @@ let private groupings () =
           "groupBy a tuple, element of the key"
           (fun db -> query { for c in db.Customers do groupBy (c.City, c.Age > 28) into g; select (fst g.Key, g.Count()) })
           (customers >> Seq.countBy (fun c -> c.City, c.Age > 28) >> Seq.map (fun ((city, _), count) -> city, count))
-      |> Scenario.violating [ Violation.RuntimeHelperCall "Operators.Fst" ]
+      |> Scenario.violating [| Violation.RuntimeHelperCall "Operators.Fst" |]
 
       Scenario.rows
           "groupBy a struct tuple"
@@ -169,6 +171,6 @@ let private groupings () =
           "groupValBy a tuple of values"
           (fun db -> query { for c in db.Customers do groupValBy (c.Name, c.Age) c.City into g; select (g.Key, g.Count()) })
           (customers >> Seq.countBy _.City)
-      |> Scenario.violating [ Violation.RuntimeHelperCall "new Grouping`2" ] ]
+      |> Scenario.violating [| Violation.RuntimeHelperCall "new Grouping`2" |] |]
 
-let cases () = joins () @ groupings ()
+let cases () = [| yield! joins (); yield! groupings () |]

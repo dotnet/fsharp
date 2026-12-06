@@ -5,19 +5,20 @@ module FSharp.Core.UnitTests.Linq.QueryMethodSyntaxScenarios
 open System.Linq
 open System.Linq.Expressions
 
-let private block = [ Violation.Statement ExpressionType.Block ]
+let private block = [| Violation.Statement ExpressionType.Block |]
 
 /// A tree is pinned with every block it has: one that goes from three to two is a change as well
 let private blocks count =
-    List.replicate count (Violation.Statement ExpressionType.Block)
+    Array.replicate count (Violation.Statement ExpressionType.Block)
 
 let private reading typeName =
-    [ Violation.ReadsUnnamedMember typeName ]
+    [| Violation.ReadsUnnamedMember typeName |]
 
 let private customers (data: Data) = Seq.ofArray data.Customers
 
 let cases () =
-    [ Scenario.rows "Select a tuple" (fun db -> db.Customers.Select(fun c -> (c.Id, c.Name))) (customers >> Seq.map (fun c -> c.Id, c.Name))
+    [|
+      Scenario.rows "Select a tuple" (fun db -> db.Customers.Select(fun c -> (c.Id, c.Name))) (customers >> Seq.map (fun c -> c.Id, c.Name))
 
       Scenario.rows
           "Select a struct tuple"
@@ -71,13 +72,13 @@ let cases () =
           "Where taking a tuple apart"
           (fun db -> db.Customers.Select(fun c -> (c.Id, c.Name)).Where(fun (id, _) -> id > 1))
           (customers >> Seq.map (fun c -> c.Id, c.Name) >> Seq.filter (fun (id, _) -> id > 1))
-      |> Scenario.violating (reading "Tuple`2" @ blocks 2)
+      |> Scenario.violating [| yield! reading "Tuple`2"; yield! blocks 2 |]
 
       Scenario.rows
           "Where taking a struct tuple apart"
           (fun db -> db.Customers.Select(fun c -> struct (c.Id, c.Name)).Where(fun (struct (id, _)) -> id > 1))
           (customers >> Seq.map (fun c -> struct (c.Id, c.Name)) >> Seq.filter (fun (struct (id, _)) -> id > 1))
-      |> Scenario.violating (reading "ValueTuple`2" @ block)
+      |> Scenario.violating [| yield! reading "ValueTuple`2"; yield! block |]
 
       Scenario.rows
           "Where taking the last of nine apart"
@@ -87,7 +88,7 @@ let cases () =
                   .Where(fun (_, _, _, _, _, _, _, _, last) -> last > 1)
                   .Select(fun (_, name, _, _, _, _, _, _, _) -> name))
           (customers >> Seq.filter (fun c -> c.Id > 1) >> Seq.map _.Name)
-      |> Scenario.violating (reading "Tuple`8" @ reading "Tuple`8" @ blocks 18)
+      |> Scenario.violating [| yield! reading "Tuple`8"; yield! reading "Tuple`8"; yield! blocks 18 |]
 
       Scenario.rows
           "Where taking the last of a struct nine apart"
@@ -97,13 +98,13 @@ let cases () =
                   .Where(fun (struct (_, _, _, _, _, _, _, _, last)) -> last > 1)
                   .Select(fun (struct (_, name, _, _, _, _, _, _, _)) -> name))
           (customers >> Seq.filter (fun c -> c.Id > 1) >> Seq.map _.Name)
-      |> Scenario.violating (reading "ValueTuple`8" @ reading "ValueTuple`8" @ blocks 2)
+      |> Scenario.violating [| yield! reading "ValueTuple`8"; yield! reading "ValueTuple`8"; yield! blocks 2 |]
 
       Scenario.rows
           "Where over a query that selects a tuple"
           (fun db -> (query { for c in db.Customers do select (c.Id, c.Name) }).Where(fun (id, _) -> id > 1))
           (customers >> Seq.map (fun c -> c.Id, c.Name) >> Seq.filter (fun (id, _) -> id > 1))
-      |> Scenario.violating (reading "Tuple`2" @ blocks 2)
+      |> Scenario.violating [| yield! reading "Tuple`2"; yield! blocks 2 |]
 
       Scenario.rows
           "Where on a nullable property"
@@ -116,8 +117,8 @@ let cases () =
           (fun db -> db.Customers.Where(fun c -> db.Orders.Any(fun o -> o.CustomerId = c.Id)))
           (customers >> Seq.filter (fun c -> c.Orders.Count > 0))
       |> Scenario.violating
-          [ Violation.RuntimeHelperCall "LeafExpressionConverter.QuotationToLambdaExpression"
-            Violation.RuntimeHelperCall "LeafExpressionConverter.SubstHelper" ]
+          [| Violation.RuntimeHelperCall "LeafExpressionConverter.QuotationToLambdaExpression"
+             Violation.RuntimeHelperCall "LeafExpressionConverter.SubstHelper" |]
 
       Scenario.rows
           "OrderBy, ThenByDescending"
@@ -133,4 +134,4 @@ let cases () =
       Scenario.rows
           "SelectMany over a navigation collection"
           (fun db -> db.Customers.SelectMany(fun c -> c.Orders :> seq<Order>).Select(fun o -> o.Id))
-          (fun data -> data.Orders |> Seq.map _.Id) ]
+          (fun data -> data.Orders |> Seq.map _.Id) |]

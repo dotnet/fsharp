@@ -10,14 +10,13 @@ open System.Linq.Expressions
 open System.Reflection
 open Microsoft.FSharp.Reflection
 
-module private List =
+module private Array =
 
-    /// The last item of a list, if it has one
-    let rec tryLastV (list: 'T list) =
-        match list with
-        | [] -> ValueNone
-        | [ last ] -> ValueSome last
-        | _ :: rest -> tryLastV rest
+    /// The last item of an array, if it has one
+    let tryLastV (array: 'T[]) =
+        match array.Length with
+        | 0 -> ValueNone
+        | length -> ValueSome array.[length - 1]
 
 type ICapturedQuery =
     abstract InMemory: IQueryable
@@ -191,7 +190,7 @@ module ProviderShape =
                 | _ -> ValueNone
             | _ -> ValueNone
 
-        member _.Violations = List.ofSeq found
+        member _.Violations = found.ToArray()
 
         override _.VisitLambda<'T>(node: Expression<'T>) =
             let added = bind node.Parameters
@@ -351,7 +350,7 @@ module ProviderShape =
                 if yields parameter.Type sequence && readsMemberOf parameter lambda.Body then
                     found.Add(Violation.ReadsUnnamedMember parameter.Type.Name)
 
-        member _.Found = List.ofSeq found
+        member _.Found = found.ToArray()
 
         /// Whether the elements of the sequence were built without naming their members.
         member this.Unnamed(sequence: Expression) : bool =
@@ -360,10 +359,10 @@ module ProviderShape =
                 let source = call.Arguments.[0]
 
                 let lambdas =
-                    [ for index in 1 .. call.Arguments.Count - 1 do
-                          match lambdaAt call index with
-                          | ValueSome lambda -> lambda
-                          | ValueNone -> () ]
+                    [| for index in 1 .. call.Arguments.Count - 1 do
+                           match lambdaAt call index with
+                           | ValueSome lambda -> lambda
+                           | ValueNone -> () |]
 
                 // A function of an element of each of two sequences gives unnamed elements when it builds them without
                 // names, and when it gives back one of its parameters of which the sequence has unnamed elements
@@ -375,19 +374,19 @@ module ProviderShape =
                 match call.Method.Name with
                 | "Select" ->
                     lambdas
-                    |> List.tryLastV
+                    |> Array.tryLastV
                     |> ValueOption.exists (fun selector -> buildsUnnamed selector.Body || (returnsParameterAt 0 selector && this.Unnamed source))
                 | "SelectMany" ->
                     match lambdas with
-                    | [ collection ] -> this.Unnamed collection.Body
-                    | [ collection; result ] -> unnamedResult result collection.Body
+                    | [| collection |] -> this.Unnamed collection.Body
+                    | [| collection; result |] -> unnamedResult result collection.Body
                     | _ -> false
                 | "Join"
-                | "Zip" -> lambdas |> List.tryLastV |> ValueOption.exists (fun result -> unnamedResult result call.Arguments.[1])
+                | "Zip" -> lambdas |> Array.tryLastV |> ValueOption.exists (fun result -> unnamedResult result call.Arguments.[1])
                 // The second parameter is the group of the matching inner elements, which no element is
                 | "GroupJoin" ->
                     lambdas
-                    |> List.tryLastV
+                    |> Array.tryLastV
                     |> ValueOption.exists (fun result -> buildsUnnamed result.Body || (returnsParameterAt 0 result && this.Unnamed source))
                 | "Where"
                 | "OrderBy"
@@ -500,7 +499,7 @@ module ProviderShape =
     let violations (expression: Expression) =
         let visitor = ShapeVisitor()
         visitor.Visit expression |> ignore
-        visitor.Violations @ unnamedMemberReads expression
+        [| yield! visitor.Violations; yield! unnamedMemberReads expression |]
 
     /// Whether the expression calls a Queryable operator that gives a value and not a query, as a provider is asked
     /// to execute when a query is counted, summed or searched.
@@ -513,9 +512,15 @@ module ProviderShape =
 
     /// The LINQ operators along the source chain, outermost last.
     let spine (expression: Expression) =
-        let rec walk (expression: Expression) operators =
-            match expression with
-            | :? MethodCallExpression as call when isLinqOperator call -> walk call.Arguments.[0] (call.Method.Name :: operators)
-            | _ -> operators
+        let operators = ResizeArray<string>()
 
-        walk expression []
+        let rec walk (expression: Expression) =
+            match expression with
+            | :? MethodCallExpression as call when isLinqOperator call ->
+                operators.Add call.Method.Name
+                walk call.Arguments.[0]
+            | _ -> ()
+
+        walk expression
+        operators.Reverse()
+        operators.ToArray()
