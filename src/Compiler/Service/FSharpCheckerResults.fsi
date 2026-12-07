@@ -548,7 +548,6 @@ type internal CheckedProjectCompilation =
       ThisCcu: CcuThunk
       Signature: ModuleOrNamespaceType
       TopAttributes: TopAttribs option
-      AssemblyReference: ILAssemblyRef
       ImplementationFiles: CheckedImplFile list option }
 
 /// A handle to the results of CheckFileInProject.
