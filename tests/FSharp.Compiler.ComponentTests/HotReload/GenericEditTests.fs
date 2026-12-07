@@ -792,3 +792,28 @@ type Container<[<P("{attributeValue}")>] 'T>(value: 'T) =
             (genericParameterAttributeSource "a" "Hello ")
             (verify "Hello ")
             [ genericParameterAttributeSource "a" "Welcome ", verify "Welcome " ]
+
+    /// 'deep' nests 300 additions to the left, which is past the nesting depth that edit
+    /// classification supports.
+    let private deepExpressionSource (lastTerm: int) (step: int) =
+        "\nmodule Library\n\nlet deep (x: int) = x"
+        + String.replicate 299 " + 1"
+        + $" + {lastTerm}\nlet other () = List.map (fun z -> z + {step}) [ 1 ]\n"
+
+    [<Fact>]
+    let ``EmitDelta requires restart for edits in a file with an expression past the depth budget`` () =
+        let expected = [ "FSHRDL099"; "Expression identity exceeded the supported nesting depth." ]
+
+        emitDeltaAndExpectUnsupported
+            fullCapabilities
+            "deep-expression-edit"
+            (deepExpressionSource 1 1)
+            (deepExpressionSource 2 1)
+            expected
+
+        emitDeltaAndExpectUnsupported
+            fullCapabilities
+            "edit-beside-deep-expression"
+            (deepExpressionSource 1 1)
+            (deepExpressionSource 1 2)
+            expected
