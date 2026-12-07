@@ -514,6 +514,38 @@ let private nullableAnnotations (ty: TType) =
 
     if text.IndexOf('?') >= 0 then $"|nullable:{text}" else ""
 
+/// The kind of each byref parameter and return type, in order. IlxGen emits [In] and
+/// IsReadOnlyAttribute for an inref parameter, [Out] for an outref parameter, and
+/// modreq(InAttribute) for an inref return or a virtual inref parameter. The runtime type
+/// identity renders every kind as T&, so a kind change needs this separate record.
+/// Independent compilations have distinct intrinsic type references, so this matches a byref
+/// by its IL representation and its kind by the name of the kind type (In, Out or InOut).
+let private byrefKinds g (ty: TType) =
+    let kinds = StringBuilder()
+
+    let rec collect ty =
+        match stripTyEqns g ty with
+        | TType_app(tcref, _ :: kindTys, _) when
+            (match tcref.CompiledRepresentation with
+             | CompiledTypeRepr.ILAsmOpen(ILType.Byref _) -> true
+             | _ -> false)
+            ->
+            let kind =
+                match kindTys |> List.map (stripTyEqns g) with
+                | [ TType_app(kindTcref, [], _) ] -> kindTcref.LogicalName
+                | _ -> "InOut"
+
+            kinds.Append(kind).Append(';') |> ignore
+        | TType_forall(_, bodyTy) -> collect bodyTy
+        | TType_fun(domainTy, rangeTy, _) ->
+            collect domainTy
+            collect rangeTy
+        | TType_tuple(_, elementTys) -> List.iter collect elementTys
+        | _ -> ()
+
+    collect ty
+    if kinds.Length = 0 then "" else $"|byrefs:{kinds}"
+
 let private runtimeNamedTypeIdentity (typeName: string) (args: RuntimeTypeIdentity list) =
     RuntimeTypeIdentity.NamedType(typeName, args)
 
@@ -1851,6 +1883,7 @@ let private bindingMetadataIdentity denv (var: Val) =
             string var.IsCompiledAsTopLevel
             var.LiteralValue |> Option.map constDigest |> Option.defaultValue "none"
             nullableAnnotations var.Type
+            byrefKinds denv.g var.Type
             typarMetadataIdentity denv methodTypars
         ]
 

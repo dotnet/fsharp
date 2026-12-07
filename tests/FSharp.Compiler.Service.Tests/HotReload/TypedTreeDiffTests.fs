@@ -382,6 +382,26 @@ module TypedTreeDiffTests =
         diffEditWithAllCapabilities harness "type A = string" "type A = string | null"
         |> assertRestart RudeEditKind.TypeLayoutChange
 
+    // IlxGen emits [In] and IsReadOnlyAttribute for an inref parameter, [Out] for an outref
+    // parameter and modreq(InAttribute) for an inref return. A method body update keeps the old
+    // Param rows, and a changed return signature adds a second MethodDef.
+    [<Theory>]
+    [<InlineData("type C() = member _.M(x: inref<int>) = x", "type C() = member _.M(x: byref<int>) = x")>]
+    [<InlineData("type C() = member _.M(x: byref<int>) = x", "type C() = member _.M(x: inref<int>) = x")>]
+    [<InlineData("type C() = member _.M(x: outref<int>) = x <- 1", "type C() = member _.M(x: byref<int>) = x <- 1")>]
+    [<InlineData("let f (x: inref<int>) = x", "let f (x: byref<int>) = x")>]
+    [<InlineData("type C() =\n    static let mutable v = 1\n    member _.M() : inref<int> = &v", "type C() =\n    static let mutable v = 1\n    member _.M() : byref<int> = &v")>]
+    let ``byref kind change requires restart`` (before: string, after: string) =
+        use harness = new DiffTestHarness()
+        diffEditWithAllCapabilities harness before after |> assertRestart RudeEditKind.SignatureChange
+
+    [<Fact>]
+    let ``body edit of a member with an inref parameter stays a method body edit`` () =
+        use harness = new DiffTestHarness()
+
+        diffEditWithAllCapabilities harness "type C() = member _.M(x: inref<int>) = x + 1" "type C() = member _.M(x: inref<int>) = x + 2"
+        |> assertSingleMethodBodyEdit "M"
+
     [<Theory>]
     [<InlineData("[<Measure>] type m\n[<Measure>] type s\ntype A = float<m>\nlet f (x: A) = x", "[<Measure>] type m\n[<Measure>] type s\ntype A = float<s>\nlet f (x: A) = x")>]
     [<InlineData("[<Measure>] type m\n[<Measure>] type s\n[<Measure>] type q = m", "[<Measure>] type m\n[<Measure>] type s\n[<Measure>] type q = s")>]
