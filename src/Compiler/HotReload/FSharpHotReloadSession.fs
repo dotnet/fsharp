@@ -543,6 +543,11 @@ type internal FSharpHotReloadService
                                         lock hotReloadGate (fun () -> pendingOutputFingerprints[projectKey] <- outputFingerprint)
 
                                     return Result.Ok(toPublicDelta result.Delta)
+                                | Error HotReloadError.NoChanges ->
+                                    // This output is equivalent to the committed generation, so a later
+                                    // semantic edit needs a build newer than this one.
+                                    lock hotReloadGate (fun () -> committedOutputFingerprints[projectKey] <- outputFingerprint)
+                                    return Result.Error FSharpHotReloadError.NoChanges
                                 | Error error -> return Result.Error(mapHotReloadError error)
         }
 
@@ -769,6 +774,9 @@ type FSharpHotReloadSession
                 // promotes it alongside the pending baseline, Discard drops it so the next
                 // emit re-compares against the unchanged committed view.
                 lock trackedInputsGate (fun () -> pendingTrackedInputs[projectKey] <- currentTrackedInputs)
+            | Error FSharpHotReloadError.NoChanges ->
+                // The rebuilt output absorbed these inputs and left nothing to commit.
+                lock trackedInputsGate (fun () -> committedTrackedInputs[projectKey] <- currentTrackedInputs)
             | Error _ -> ()
 
             return result
