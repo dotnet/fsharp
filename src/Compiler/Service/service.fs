@@ -33,6 +33,7 @@ open FSharp.Compiler.Driver
 open FSharp.Compiler.DiagnosticsLogger
 open FSharp.Compiler.IlxGen
 open FSharp.Compiler.OptimizeInputs
+open FSharp.Compiler.StaticLinking
 open FSharp.Compiler.Symbols
 open FSharp.Compiler.Tokenization
 open FSharp.Compiler.Text
@@ -1314,6 +1315,8 @@ type FSharpChecker
                     lambdaInlineThreshold = 0
                     abstractBigTargets = false
                     reportingPhase = false
+                    // IlxGen reads the same setting. A mismatch leaves calls that code generation expects to be inlined.
+                    alwaysInline = tcConfig.alwaysInline
                 }
 
             let runtimeAsyncReportedRanges = System.Collections.Concurrent.ConcurrentDictionary<range, unit>()
@@ -1402,6 +1405,9 @@ type FSharpChecker
 
                 FSharp.Compiler.ClosureNameAllocationState.setAssignedClosureNames (tcGlobals.CompilerGlobalState.Value :> obj) assignedNames
 
+            let ctok = CompilationThreadToken()
+            let staticLinker = StaticLink(ctok, tcConfig, tcImports, tcGlobals)
+
             ReportTime tcConfig "CompileFromCheckedProject: TAST -> IL"
             let ilxGenerator = CreateIlxAssemblyGenerator(tcConfig, tcImports, tcGlobals, tcVal, generatedCcu)
 
@@ -1419,14 +1425,18 @@ type FSharpChecker
 
             let metadataVersion =
                 match tcConfig.metadataVersion with
-                | Some v -> v
-                | _ -> ""
-
-            let ctok = CompilationThreadToken()
+                | Some version -> version
+                | None ->
+                    tcImports.TryFindDllInfo(ctok, rangeStartup, tcConfig.primaryAssembly.Name, lookupOnly = true)
+                    |> Option.bind _.RawMetadata.TryGetILModuleDef()
+                    |> Option.map _.MetadataVersion
+                    |> Option.defaultValue ""
 
             // This writer always emits a deterministic image, even when the cached options omit that flag.
             let assemVerFromAttrib = getAssemblyVersion tcConfig tcGlobals topAttrs.assemblyAttrs true
             checkForErrors ()
+
+            let pdbPath = !!Path.ChangeExtension(outfile, ".pdb")
 
             let ilxMainModule =
                 let m =
@@ -1435,7 +1445,8 @@ type FSharpChecker
                         tcConfig,
                         tcGlobals,
                         tcImports,
-                        None,
+                        // A PDB path makes CreateMainModule add DebuggableAttribute. The runtime applies updates only with it.
+                        Some pdbPath,
                         generatedCcu.AssemblyName,
                         outfile,
                         topAttrs,
@@ -1447,8 +1458,8 @@ type FSharpChecker
                         metadataVersion,
                         secDecls
                     )
-                // Strip native resources — default.win32manifest may not exist on all platforms.
-                { m with NativeResources = [] }
+                // Native resources are left out because default.win32manifest may not exist on all platforms.
+                staticLinker { m with NativeResources = [] }
 
             let normalizeAssemblyRefs (aref: ILAssemblyRef) =
                 match tcImports.TryFindDllInfo(ctok, rangeStartup, aref.Name, lookupOnly = false) with
@@ -1487,7 +1498,7 @@ type FSharpChecker
                 {
                     ilg = tcGlobals.ilg
                     outfile = outfile
-                    pdbfile = Some(!!Path.ChangeExtension(outfile, ".pdb"))
+                    pdbfile = Some pdbPath
                     emitTailcalls = tcConfig.emitTailcalls
                     // The in-process path bypasses fsc's TcConfigBuilder determinism pins.
                     // Force deterministic PE/PDB emission without mutating the cached TcConfig.
@@ -1522,8 +1533,6 @@ type FSharpChecker
             | dir -> Directory.CreateDirectory dir |> ignore
 
             File.WriteAllBytes(outfile, assemblyBytes)
-
-            let pdbPath = !!Path.ChangeExtension(outfile, ".pdb")
 
             match pdbBytesOpt with
             | Some pdbBytes -> File.WriteAllBytes(pdbPath, pdbBytes)
