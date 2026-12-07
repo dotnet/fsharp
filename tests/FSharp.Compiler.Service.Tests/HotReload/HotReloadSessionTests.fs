@@ -1653,6 +1653,34 @@ let current () = FileB.derived () + {generation}
             Assert.Equal<string list>([ "added generation 2" ], userStringsOf delta))
 
     [<Fact>]
+    let ``An in-process emit without changes makes a later edit without a build stale`` () =
+        withProjectDir "fcs-hotreload-inprocess-no-changes" (fun projectDir ->
+            let sourcePath = Path.Combine(projectDir, "Library.fs")
+            let outputPath = Path.Combine(projectDir, "Library.dll")
+            let checker = createChecker ()
+            let options = prepareProjectOptions checker sourcePath outputPath (libSource 0) []
+            writeAndCompile checker sourcePath options (libSource 0) true
+            use session = checker.CreateHotReloadSession()
+            addProjectOrFail session (createProjectSnapshot options)
+
+            let edit (source: string) =
+                File.WriteAllText(sourcePath, source)
+                checker.NotifyFileChanged(sourcePath, options) |> Async.RunSynchronouslyImmediate
+                session.EmitDelta(createProjectSnapshot options) |> Async.RunSynchronouslyImmediate
+
+            // The in-process compile rewrites the output for an edit that changes no code.
+            withEnvVar "FSHARP_HOTRELOAD_INPROCESS_COMPILE" "1" (fun () ->
+                match edit (libSource 0 + "// note\n") with
+                | Error FSharpHotReloadError.NoChanges -> ()
+                | other -> failwithf "Expected NoChanges, got %A" other)
+
+            // This edit gets no in-process compile and no build, so the output is older than the edit.
+            match edit (libSource 1) with
+            | Error(FSharpHotReloadError.DeltaEmissionFailed message) ->
+                Assert.Contains("stale build output", message, StringComparison.OrdinalIgnoreCase)
+            | other -> failwithf "Expected the edit without a build to be rejected as stale, got %A" other)
+
+    [<Fact>]
     let ``Disk baseline tokens retain original metadata order for anonymous records`` () =
         withProjectDir "fcs-hotreload-session-original-metadata" (fun projectDir ->
             let fsPath = Path.Combine(projectDir, "Library.fs")
