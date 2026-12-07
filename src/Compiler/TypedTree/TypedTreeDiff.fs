@@ -994,7 +994,7 @@ let private collectLoweredShapeInfo (g: TcGlobals) (typarOrdinals: Map<Stamp, in
              | _ -> ())
 
             walk funcExpr
-            args |> List.iter walk
+            walkArgs args
         | Expr.Sequential(expr1, expr2, _, _) ->
             walk expr1
             walk expr2
@@ -1032,7 +1032,7 @@ let private collectLoweredShapeInfo (g: TcGlobals) (typarOrdinals: Map<Stamp, in
                     addDistinct collector.QueryStructuralOperations traitDigest
             | _ -> ()
 
-            args |> List.iter walk
+            walkArgs args
         | Expr.Obj(_, objTy, _, ctorCall, overrides, interfaceImpls, _) ->
             // Direct construction of a ResumableCode delegate (low-level resumable code,
             // `ResumableCode(fun sm -> ...)`) is state machine structure too.
@@ -1056,6 +1056,16 @@ let private collectLoweredShapeInfo (g: TcGlobals) (typarOrdinals: Map<Stamp, in
             walk onExpr
             walk elseExpr
 
+    // Walks the last argument with a tail call: a list literal or a computation expression
+    // continuation nests in it.
+    and walkArgs args =
+        match args with
+        | [] -> ()
+        | [ last ] -> walk last
+        | arg :: rest ->
+            walk arg
+            walkArgs rest
+
     walk expr
 
     let lambdaDigest = collector.LambdaArities |> Seq.map string |> String.concat ","
@@ -1066,11 +1076,18 @@ let private collectLoweredShapeInfo (g: TcGlobals) (typarOrdinals: Map<Stamp, in
 
     lambdaDigest, stateMachineDigest, queryDigest
 
-let rec private exprDigestCore (denv: DisplayEnv) (locals: LocalNames) (expr: Expr) =
+let rec private exprDigestCore (denv: DisplayEnv) (locals: LocalNames) (expr: Expr) = exprDigestChain denv locals 1 expr
+
+/// Folds the nodes that nest in their last child into `acc` and walks that child with a tail
+/// call, as exprChainIdentity does, so a long statement sequence does not use the stack.
+and private exprDigestChain (denv: DisplayEnv) (locals: LocalNames) (acc: int) (expr: Expr) =
     let recurse = exprDigestCore denv locals
 
     match expr with
-    | Expr.Const(c, _, ty) -> [ 1; stableHash (constDigest c); stableHash (tyToString denv ty) ] |> hashList
+    | Expr.Const(c, _, ty) ->
+        [ 1; stableHash (constDigest c); stableHash (tyToString denv ty) ]
+        |> hashList
+        |> hashCombine acc
     | Expr.Val(vref, _, _) ->
         // References to top-level values/members hash by compiled identity rather than stamps.
         // This keeps caller hashes stable when callees are recompiled with new stamps.
@@ -1082,28 +1099,31 @@ let rec private exprDigestCore (denv: DisplayEnv) (locals: LocalNames) (expr: Ex
                 // Hash by logical identity so unchanged method bodies stay stable across generations.
                 stableHash $"{locals.Identity vref.Deref}|ty={tyToString denv vref.Type}"
 
-        hashCombine 2 referenceHash
-    | Expr.App(funcExpr, _, _, args, _) ->
-        let funcHash = recurse funcExpr
-        let argHash = args |> Seq.map recurse |> hashList
-        hashCombine (hashCombine 3 funcHash) argHash
-    | Expr.Sequential(expr1, expr2, _, _) -> hashCombine (hashCombine 4 (recurse expr1)) (recurse expr2)
-    | Expr.Lambda(_, _, _, valParams, bodyExpr, _, _) ->
-        let paramsHash =
-            valParams |> Seq.map (locals.Identity >> stableHash) |> hashList
+        hashCombine acc (hashCombine 2 referenceHash)
+    | Expr.App(funcExpr, _, _, args, _) when not args.IsEmpty ->
+        let argsFront, rest = List.frontAndBack args
 
-        hashCombine (hashCombine 5 paramsHash) (recurse bodyExpr)
+        let nodeHash =
+            hashCombine (hashCombine 3 (recurse funcExpr)) (argsFront |> Seq.map recurse |> hashList)
+
+        exprDigestChain denv locals (hashCombine acc nodeHash) rest
+    | Expr.App(funcExpr, _, _, _, _) -> hashCombine acc (hashCombine (hashCombine 3 (recurse funcExpr)) (hashList []))
+    | Expr.Sequential(first, rest, _, _) -> exprDigestChain denv locals (hashCombine acc (hashCombine 4 (recurse first))) rest
+    | Expr.Lambda(_, _, _, valParams, rest, _, _) ->
+        let paramsHash = valParams |> Seq.map (locals.Identity >> stableHash) |> hashList
+
+        exprDigestChain denv locals (hashCombine acc (hashCombine 5 paramsHash)) rest
     | Expr.TyLambda(_, typars, bodyExpr, _, _) ->
         let typarHash = typars |> Seq.map (fun tp -> stableHash tp.DisplayName) |> hashList
 
-        hashCombine (hashCombine 6 typarHash) (recurse bodyExpr)
-    | Expr.Let(binding, bodyExpr, _, _) ->
+        hashCombine acc (hashCombine (hashCombine 6 typarHash) (recurse bodyExpr))
+    | Expr.Let(binding, rest, _, _) ->
         let bindHash = bindingDigest denv locals binding
-        hashCombine (hashCombine 7 bindHash) (recurse bodyExpr)
+        exprDigestChain denv locals (hashCombine acc (hashCombine 7 bindHash)) rest
     | Expr.LetRec(bindings, bodyExpr, _, _) ->
         let bindsHash = bindings |> Seq.map (bindingDigest denv locals) |> hashList
 
-        hashCombine (hashCombine 8 bindsHash) (recurse bodyExpr)
+        hashCombine acc (hashCombine (hashCombine 8 bindsHash) (recurse bodyExpr))
     | Expr.Match(_, _, _, targets, _, _) ->
         let targetsHash =
             targets
@@ -1115,13 +1135,20 @@ let rec private exprDigestCore (denv: DisplayEnv) (locals: LocalNames) (expr: Ex
                     hashCombine valsHash (recurse targetExpr))
             |> hashList
 
-        hashCombine 9 targetsHash
+        hashCombine acc (hashCombine 9 targetsHash)
     | Expr.Op(op, typeArgs, args, _) ->
         let opHash = stableHash (opDigest denv locals op)
-        let argsHash = args |> Seq.map recurse |> hashList
         let tyHash = typeArgs |> Seq.map (tyToString denv >> stableHash) |> hashList
 
-        [ 10; opHash; argsHash; tyHash ] |> hashList
+        match args with
+        | [] -> [ 10; opHash; hashList []; tyHash ] |> hashList |> hashCombine acc
+        | _ ->
+            let argsFront, rest = List.frontAndBack args
+
+            let nodeHash =
+                [ 10; opHash; argsFront |> Seq.map recurse |> hashList; tyHash ] |> hashList
+
+            exprDigestChain denv locals (hashCombine acc nodeHash) rest
     | Expr.Obj(_, objTy, _, ctorCall, overrides, interfaceImpls, _) ->
         let overridesHash =
             overrides
@@ -1144,15 +1171,16 @@ let rec private exprDigestCore (denv: DisplayEnv) (locals: LocalNames) (expr: Ex
             interfaceHash
         ]
         |> hashList
-    | Expr.Quote(quotedExpr, _, _, _, _) -> hashCombine 12 (recurse quotedExpr)
-    | Expr.DebugPoint(_, body) -> recurse body
-    | Expr.Link eref -> recurse eref.Value
+        |> hashCombine acc
+    | Expr.Quote(quotedExpr, _, _, _, _) -> hashCombine acc (hashCombine 12 (recurse quotedExpr))
+    | Expr.DebugPoint(_, rest) -> exprDigestChain denv locals acc rest
+    | Expr.Link eref -> hashCombine acc (recurse eref.Value)
     | Expr.TyChoose(typars, bodyExpr, _) ->
         let typarHash = typars |> Seq.map (fun tp -> stableHash tp.DisplayName) |> hashList
 
-        hashCombine (hashCombine 13 typarHash) (recurse bodyExpr)
-    | Expr.WitnessArg(traitInfo, _) -> hashCombine 14 (stableHash traitInfo.MemberLogicalName)
-    | Expr.StaticOptimization(_, onExpr, elseExpr, _) -> hashCombine (hashCombine 15 (recurse onExpr)) (recurse elseExpr)
+        hashCombine acc (hashCombine (hashCombine 13 typarHash) (recurse bodyExpr))
+    | Expr.WitnessArg(traitInfo, _) -> hashCombine acc (hashCombine 14 (stableHash traitInfo.MemberLogicalName))
+    | Expr.StaticOptimization(_, onExpr, elseExpr, _) -> hashCombine acc (hashCombine (hashCombine 15 (recurse onExpr)) (recurse elseExpr))
 
 and private bindingDigest denv locals (TBind(var, body, _)) =
     let sigHash = tyToString denv var.Type |> stableHash
@@ -1418,142 +1446,167 @@ let rec private exprIdentityCore (denv: DisplayEnv) (traversal: ExpressionIdenti
     traversal.EnterNode()
 
     try
-        let recurse = exprIdentityCore denv traversal
+        let chain = ResizeArray()
+        let last = exprChainIdentity denv traversal chain expr
 
-        let expressions values =
-            values |> Seq.map recurse |> identityNode "exprs"
-
-        let types values =
-            values |> Seq.map (tyToString denv) |> identityNode "types"
-
-        match expr with
-        | Expr.Const(value, _, ty) -> identityNode "const" [ constDigest value; tyToString denv ty ]
-        | Expr.Val(vref, _, _) -> valIdentity denv traversal.Locals vref
-        | Expr.App(functionExpr, _, typeArgs, args, _) -> identityNode "app" [ recurse functionExpr; types typeArgs; expressions args ]
-        | Expr.Sequential(first, second, kind, _) -> identityNode "sequential" [ string kind; recurse first; recurse second ]
-        | Expr.Lambda(_, _, _, parameters, body, _, _) ->
-            let parameterIdentity =
-                parameters
-                |> Seq.map (fun parameter ->
-                    identityNode "parameter" [ traversal.Locals.Identity parameter; tyToString denv parameter.Type ])
-                |> identityNode "parameters"
-
-            identityNode "lambda" [ parameterIdentity; recurse body ]
-        | Expr.TyLambda(_, typeParameters, body, _, _) ->
-            identityNode
-                "type-lambda"
-                [
-                    typeParameters
-                    |> Seq.map (fun parameter -> parameter.DisplayName)
-                    |> identityNode "type-parameters"
-                    recurse body
-                ]
-        | Expr.Let(binding, body, _, _) -> identityNode "let" [ bindingIdentityCore denv traversal binding; recurse body ]
-        | Expr.LetRec(bindings, body, _, _) ->
-            identityNode
-                "let-rec"
-                [
-                    bindings
-                    |> Seq.map (bindingIdentityCore denv traversal)
-                    |> identityNode "bindings"
-                    recurse body
-                ]
-        | Expr.Match(_, _, decision, targets, _, exprType) ->
-            let targetIdentity =
-                targets
-                |> Seq.map (fun (TTarget(boundValues, targetExpr, stateFlags)) ->
-                    identityNode
-                        "target"
-                        [
-                            boundValues
-                            |> Seq.map (fun value ->
-                                identityNode "bound" [ traversal.Locals.Identity value; tyToString denv value.Type ])
-                            |> identityNode "values"
-                            stateFlags
-                            |> Option.map (Seq.map string >> identityNode "state-flags")
-                            |> Option.defaultValue "none"
-                            recurse targetExpr
-                        ])
-                |> identityNode "targets"
-
-            identityNode
-                "match"
-                [
-                    decisionTreeIdentityCore denv traversal decision
-                    targetIdentity
-                    tyToString denv exprType
-                ]
-        | Expr.Op(op, typeArgs, args, _) -> identityNode "op" [ opIdentity denv traversal.Locals op; types typeArgs; expressions args ]
-        | Expr.Obj(_, objectType, baseValue, ctorCall, overrides, interfaceImpls, _) ->
-            let methodIdentity (TObjExprMethod(slotSignature, attributes, typeParameters, parameters, body, _)) =
-                identityNode
-                    "object-method"
-                    [
-                        slotSignatureIdentityCore denv traversal slotSignature
-                        attributes
-                        |> Seq.map (attribIdentityCore denv traversal)
-                        |> identityNode "attributes"
-                        typeParameters
-                        |> Seq.map (fun parameter -> parameter.DisplayName)
-                        |> identityNode "type-parameters"
-                        parameters
-                        |> Seq.concat
-                        |> Seq.map (fun parameter ->
-                            identityNode "parameter" [ traversal.Locals.Identity parameter; tyToString denv parameter.Type ])
-                        |> identityNode "parameters"
-                        recurse body
-                    ]
-
-            identityNode
-                "object"
-                [
-                    tyToString denv objectType
-                    baseValue
-                    |> Option.map (mkLocalValRef >> valIdentity denv traversal.Locals)
-                    |> Option.defaultValue "none"
-                    recurse ctorCall
-                    overrides |> Seq.map methodIdentity |> identityNode "overrides"
-                    interfaceImpls
-                    |> Seq.map (fun (interfaceType, methods) ->
-                        identityNode
-                            "interface"
-                            [
-                                tyToString denv interfaceType
-                                methods |> Seq.map methodIdentity |> identityNode "methods"
-                            ])
-                    |> identityNode "interfaces"
-                ]
-        | Expr.Quote(quotedExpr, _, isFromQueryExpression, _, quotedType) ->
-            identityNode "quote" [ string isFromQueryExpression; recurse quotedExpr; tyToString denv quotedType ]
-        | Expr.DebugPoint(_, body) -> recurse body
-        | Expr.Link expressionRef ->
-            traversal.EnterLink expressionRef
-
-            try
-                recurse expressionRef.Value
-            finally
-                traversal.ExitLink expressionRef
-        | Expr.TyChoose(typeParameters, body, _) ->
-            identityNode
-                "type-choose"
-                [
-                    typeParameters
-                    |> Seq.map (fun parameter -> parameter.DisplayName)
-                    |> identityNode "type-parameters"
-                    recurse body
-                ]
-        | Expr.WitnessArg(traitInfo, _) -> traitIdentity denv traitInfo
-        | Expr.StaticOptimization(conditions, whenTrue, whenFalse, _) ->
-            let conditionIdentity =
-                conditions
-                |> Seq.map (function
-                    | TTyconEqualsTycon(first, second) -> identityNode "type-equals" [ tyToString denv first; tyToString denv second ]
-                    | TTyconIsStruct ty -> identityNode "type-is-struct" [ tyToString denv ty ])
-                |> identityNode "conditions"
-
-            identityNode "static-optimization" [ conditionIdentity; recurse whenTrue; recurse whenFalse ]
+        if chain.Count = 0 then
+            last
+        else
+            chain.Add last
+            identityNode "chain" chain
     finally
         traversal.ExitNode()
+
+/// Statements, bindings, list elements and computation expression continuations nest in the
+/// last child of their node. Tail calls walk that child, so the length of such a chain uses
+/// neither the stack nor the nesting budget. Appends each node without its last child to the
+/// chain and returns the identity of the final expression.
+and private exprChainIdentity denv traversal (chain: ResizeArray<string>) (expr: Expr) =
+    let recurse = exprIdentityCore denv traversal
+
+    let expressions values =
+        values |> Seq.map recurse |> identityNode "exprs"
+
+    let types values =
+        values |> Seq.map (tyToString denv) |> identityNode "types"
+
+    match expr with
+    | Expr.Const(value, _, ty) -> identityNode "const" [ constDigest value; tyToString denv ty ]
+    | Expr.Val(vref, _, _) -> valIdentity denv traversal.Locals vref
+    | Expr.App(functionExpr, _, typeArgs, args, _) when not args.IsEmpty ->
+        let argsFront, rest = List.frontAndBack args
+        chain.Add(identityNode "app" [ recurse functionExpr; types typeArgs; expressions argsFront ])
+        exprChainIdentity denv traversal chain rest
+    | Expr.App(functionExpr, _, typeArgs, args, _) -> identityNode "app" [ recurse functionExpr; types typeArgs; expressions args ]
+    | Expr.Sequential(first, rest, kind, _) ->
+        chain.Add(identityNode "sequential" [ string kind; recurse first ])
+        exprChainIdentity denv traversal chain rest
+    | Expr.Lambda(_, _, _, parameters, rest, _, _) ->
+        let parameterIdentity =
+            parameters
+            |> Seq.map (fun parameter -> identityNode "parameter" [ traversal.Locals.Identity parameter; tyToString denv parameter.Type ])
+            |> identityNode "parameters"
+
+        chain.Add(identityNode "lambda" [ parameterIdentity ])
+        exprChainIdentity denv traversal chain rest
+    | Expr.TyLambda(_, typeParameters, body, _, _) ->
+        identityNode
+            "type-lambda"
+            [
+                typeParameters
+                |> Seq.map (fun parameter -> parameter.DisplayName)
+                |> identityNode "type-parameters"
+                recurse body
+            ]
+    | Expr.Let(binding, rest, _, _) ->
+        chain.Add(identityNode "let" [ bindingIdentityCore denv traversal binding ])
+        exprChainIdentity denv traversal chain rest
+    | Expr.LetRec(bindings, body, _, _) ->
+        identityNode
+            "let-rec"
+            [
+                bindings
+                |> Seq.map (bindingIdentityCore denv traversal)
+                |> identityNode "bindings"
+                recurse body
+            ]
+    | Expr.Match(_, _, decision, targets, _, exprType) ->
+        let targetIdentity =
+            targets
+            |> Seq.map (fun (TTarget(boundValues, targetExpr, stateFlags)) ->
+                identityNode
+                    "target"
+                    [
+                        boundValues
+                        |> Seq.map (fun value -> identityNode "bound" [ traversal.Locals.Identity value; tyToString denv value.Type ])
+                        |> identityNode "values"
+                        stateFlags
+                        |> Option.map (Seq.map string >> identityNode "state-flags")
+                        |> Option.defaultValue "none"
+                        recurse targetExpr
+                    ])
+            |> identityNode "targets"
+
+        identityNode
+            "match"
+            [
+                decisionTreeIdentityCore denv traversal decision
+                targetIdentity
+                tyToString denv exprType
+            ]
+    | Expr.Op(op, typeArgs, args, _) when not args.IsEmpty ->
+        let argsFront, rest = List.frontAndBack args
+        chain.Add(identityNode "op" [ opIdentity denv traversal.Locals op; types typeArgs; expressions argsFront ])
+        exprChainIdentity denv traversal chain rest
+    | Expr.Op(op, typeArgs, args, _) -> identityNode "op" [ opIdentity denv traversal.Locals op; types typeArgs; expressions args ]
+    | Expr.Obj(_, objectType, baseValue, ctorCall, overrides, interfaceImpls, _) ->
+        let methodIdentity (TObjExprMethod(slotSignature, attributes, typeParameters, parameters, body, _)) =
+            identityNode
+                "object-method"
+                [
+                    slotSignatureIdentityCore denv traversal slotSignature
+                    attributes
+                    |> Seq.map (attribIdentityCore denv traversal)
+                    |> identityNode "attributes"
+                    typeParameters
+                    |> Seq.map (fun parameter -> parameter.DisplayName)
+                    |> identityNode "type-parameters"
+                    parameters
+                    |> Seq.concat
+                    |> Seq.map (fun parameter ->
+                        identityNode "parameter" [ traversal.Locals.Identity parameter; tyToString denv parameter.Type ])
+                    |> identityNode "parameters"
+                    recurse body
+                ]
+
+        identityNode
+            "object"
+            [
+                tyToString denv objectType
+                baseValue
+                |> Option.map (mkLocalValRef >> valIdentity denv traversal.Locals)
+                |> Option.defaultValue "none"
+                recurse ctorCall
+                overrides |> Seq.map methodIdentity |> identityNode "overrides"
+                interfaceImpls
+                |> Seq.map (fun (interfaceType, methods) ->
+                    identityNode
+                        "interface"
+                        [
+                            tyToString denv interfaceType
+                            methods |> Seq.map methodIdentity |> identityNode "methods"
+                        ])
+                |> identityNode "interfaces"
+            ]
+    | Expr.Quote(quotedExpr, _, isFromQueryExpression, _, quotedType) ->
+        identityNode "quote" [ string isFromQueryExpression; recurse quotedExpr; tyToString denv quotedType ]
+    | Expr.DebugPoint(_, rest) -> exprChainIdentity denv traversal chain rest
+    | Expr.Link expressionRef ->
+        traversal.EnterLink expressionRef
+
+        try
+            recurse expressionRef.Value
+        finally
+            traversal.ExitLink expressionRef
+    | Expr.TyChoose(typeParameters, body, _) ->
+        identityNode
+            "type-choose"
+            [
+                typeParameters
+                |> Seq.map (fun parameter -> parameter.DisplayName)
+                |> identityNode "type-parameters"
+                recurse body
+            ]
+    | Expr.WitnessArg(traitInfo, _) -> traitIdentity denv traitInfo
+    | Expr.StaticOptimization(conditions, whenTrue, whenFalse, _) ->
+        let conditionIdentity =
+            conditions
+            |> Seq.map (function
+                | TTyconEqualsTycon(first, second) -> identityNode "type-equals" [ tyToString denv first; tyToString denv second ]
+                | TTyconIsStruct ty -> identityNode "type-is-struct" [ tyToString denv ty ])
+            |> identityNode "conditions"
+
+        identityNode "static-optimization" [ conditionIdentity; recurse whenTrue; recurse whenFalse ]
 
 and private bindingIdentityCore denv traversal (TBind(var, body, _)) =
     identityNode
@@ -1853,8 +1906,12 @@ let private extractLambdaOccurrences
     // Captures = free locals of the occurrence expression that come from enclosing scopes.
     // Module/member-level values are accessed via static call/field paths in IL, never
     // hoisted into closure fields, so they are not captures.
+    // A computation expression nests each continuation lambda in the previous one, so the
+    // free-variable walk needs the stack guard that moves it to a new thread.
+    let freeVarOptions = CollectTyparsAndLocalsWithStackGuard()
+
     let captureIdentities (lambdaExpr: Expr) =
-        let freeVars = freeInExpr CollectTyparsAndLocals lambdaExpr
+        let freeVars = freeInExpr freeVarOptions lambdaExpr
 
         let captures =
             freeVars.FreeLocals
@@ -1898,7 +1955,7 @@ let private extractLambdaOccurrences
         | Expr.Val _ -> ()
         | Expr.App(funcExpr, _, _, args, _) ->
             walk parentChain funcExpr
-            args |> List.iter (walk parentChain)
+            walkArgs (walk parentChain) args
         | Expr.Sequential(expr1, expr2, _, _) ->
             walk parentChain expr1
             walk parentChain expr2
@@ -1924,8 +1981,8 @@ let private extractLambdaOccurrences
                 // Loop/try operands are wrapped in compiler-generated delay lambdas
                 // (mkDummyLambda) that IlxGen always eliminates; they never become
                 // closures, so walk through them without creating occurrences.
-                args |> List.iter (walkThroughOperandLambda parentChain)
-            | _ -> args |> List.iter (walk parentChain)
+                walkArgs (walkThroughOperandLambda parentChain) args
+            | _ -> walkArgs (walk parentChain) args
         | Expr.Obj _ ->
             // Object expressions form closure classes through a separate IlxGen path.
             markUnsupported "an object expression"
@@ -1939,6 +1996,16 @@ let private extractLambdaOccurrences
         | Expr.StaticOptimization(_, onExpr, elseExpr, _) ->
             walk parentChain onExpr
             walk parentChain elseExpr
+
+    // Walks the last argument with a tail call: a list literal or a computation expression
+    // continuation nests in it.
+    and walkArgs walkArg args =
+        match args with
+        | [] -> ()
+        | [ last ] -> walkArg last
+        | arg :: rest ->
+            walkArg arg
+            walkArgs walkArg rest
 
     and walkThroughOperandLambda parentChain expr =
         match stripDebugPointsAndLinks expr with
