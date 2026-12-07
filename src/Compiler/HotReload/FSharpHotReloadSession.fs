@@ -1017,6 +1017,8 @@ type FSharpHotReloadSession
     /// <see cref="M:FSharp.Compiler.CodeAnalysis.FSharpHotReloadSession.Discard"/> drops the pending update.
     /// Returns <c>NoActiveSession</c> for projects the session does not track.
     /// The operation observes cancellation from its async computation, including waits for another operation or a stable output file.
+    /// A cancelled call can leave its update staged, so call
+    /// <see cref="M:FSharp.Compiler.CodeAnalysis.FSharpHotReloadSession.Discard"/> before the next emit.
     /// </summary>
     /// <param name="projectSnapshot">The snapshot describing the edited project.</param>
     /// <param name="userOpName">An optional string used for tracing compiler operations associated with this request.</param>
