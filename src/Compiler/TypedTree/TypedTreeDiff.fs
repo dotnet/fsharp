@@ -336,11 +336,51 @@ let private identityNode (tag: string) (fields: string seq) =
 
     builder.ToString()
 
-let private valIdentity denv (vref: ValRef) =
+exception private ExpressionIdentityTraversalFailed of string
+
+type private ExpressionIdentityTraversal() =
+    let activeLinks = HashSet<Expr ref>(HashIdentity.Reference)
+    let generatedLocals = Dictionary<Stamp, int>()
+    let mutable depth = 0
+
+    member _.EnterNode() =
+        // Expressions and decision trees share one budget because their mutually
+        // recursive traversal must fail closed before either shape exhausts the stack.
+        if depth >= 256 then
+            raise (ExpressionIdentityTraversalFailed "Expression identity exceeded the supported nesting depth.")
+
+        depth <- depth + 1
+
+    member _.ExitNode() = depth <- depth - 1
+
+    member _.EnterLink(expressionRef: Expr ref) =
+        if not (activeLinks.Add expressionRef) then
+            raise (ExpressionIdentityTraversalFailed "Expression identity encountered a cyclic link.")
+
+    member _.ExitLink(expressionRef: Expr ref) =
+        activeLinks.Remove expressionRef |> ignore
+
+    /// Names of compiler-generated locals can contain process-unique numbers,
+    /// so their order of first occurrence identifies them.
+    member _.LocalIdentity(local: Val) =
+        if local.IsCompilerGenerated then
+            let ordinal =
+                match generatedLocals.TryGetValue local.Stamp with
+                | true, ordinal -> ordinal
+                | _ ->
+                    let ordinal = generatedLocals.Count
+                    generatedLocals.Add(local.Stamp, ordinal)
+                    ordinal
+
+            identityNode "generated-local" [ string ordinal ]
+        else
+            identityNode "local" [ local.LogicalName ]
+
+let private valIdentity denv (traversal: ExpressionIdentityTraversal) (vref: ValRef) =
     let stableName =
         match tryStableValReferenceIdentity vref with
         | ValueSome identity -> identity
-        | ValueNone -> $"local:{vref.LogicalName}"
+        | ValueNone -> traversal.LocalIdentity vref.Deref
 
     identityNode "val" [ stableName; tyToString denv vref.Type ]
 
@@ -448,7 +488,7 @@ let private ilMethodReferenceIdentity (methodRef: ILMethodRef) =
 
 /// Produces an exhaustive, payload-sensitive identity for every TOp case. Debug-point
 /// payloads are intentionally excluded because they do not alter emitted instructions.
-let private opIdentity denv (op: TOp) =
+let private opIdentity denv traversal (op: TOp) =
     let tyconName = compiledTyconName
 
     let caseName (caseRef: UnionCaseRef) =
@@ -493,9 +533,9 @@ let private opIdentity denv (op: TOp) =
     | TOp.Goto label -> identityNode "goto" [ string label ]
     | TOp.Label label -> identityNode "label" [ string label ]
     | TOp.TraitCall traitInfo -> traitIdentity denv traitInfo
-    | TOp.LValueOp(operation, vref) -> identityNode "lvalue" [ string operation; valIdentity denv vref ]
+    | TOp.LValueOp(operation, vref) -> identityNode "lvalue" [ string operation; valIdentity denv traversal vref ]
     // Runtime-async lowering exposes this storage under a source-level debug name.
-    | TOp.DebugLocalScope(vref, name) -> identityNode "debug-local-scope" [ valIdentity denv vref; name ]
+    | TOp.DebugLocalScope(vref, name) -> identityNode "debug-local-scope" [ valIdentity denv traversal vref; name ]
     | TOp.ILCall(isVirtual,
                  isProtected,
                  isStruct,
@@ -523,29 +563,6 @@ let private opIdentity denv (op: TOp) =
                 types returnTypes
             ]
 
-exception private ExpressionIdentityTraversalFailed of string
-
-type private ExpressionIdentityTraversal() =
-    let activeLinks = HashSet<Expr ref>(HashIdentity.Reference)
-    let mutable depth = 0
-
-    member _.EnterNode() =
-        // Expressions and decision trees share one budget because their mutually
-        // recursive traversal must fail closed before either shape exhausts the stack.
-        if depth >= 256 then
-            raise (ExpressionIdentityTraversalFailed "Expression identity exceeded the supported nesting depth.")
-
-        depth <- depth + 1
-
-    member _.ExitNode() = depth <- depth - 1
-
-    member _.EnterLink(expressionRef: Expr ref) =
-        if not (activeLinks.Add expressionRef) then
-            raise (ExpressionIdentityTraversalFailed "Expression identity encountered a cyclic link.")
-
-    member _.ExitLink(expressionRef: Expr ref) =
-        activeLinks.Remove expressionRef |> ignore
-
 let rec private exprIdentityCore (denv: DisplayEnv) (traversal: ExpressionIdentityTraversal) (expr: Expr) =
     traversal.EnterNode()
 
@@ -560,13 +577,13 @@ let rec private exprIdentityCore (denv: DisplayEnv) (traversal: ExpressionIdenti
 
         match expr with
         | Expr.Const(value, _, ty) -> identityNode "const" [ constDigest value; tyToString denv ty ]
-        | Expr.Val(vref, _, _) -> valIdentity denv vref
+        | Expr.Val(vref, _, _) -> valIdentity denv traversal vref
         | Expr.App(functionExpr, _, typeArgs, args, _) -> identityNode "app" [ recurse functionExpr; types typeArgs; expressions args ]
         | Expr.Sequential(first, second, kind, _) -> identityNode "sequential" [ string kind; recurse first; recurse second ]
         | Expr.Lambda(_, _, _, parameters, body, _, _) ->
             let parameterIdentity =
                 parameters
-                |> Seq.map (fun parameter -> identityNode "parameter" [ parameter.LogicalName; tyToString denv parameter.Type ])
+                |> Seq.map (fun parameter -> identityNode "parameter" [ traversal.LocalIdentity parameter; tyToString denv parameter.Type ])
                 |> identityNode "parameters"
 
             identityNode "lambda" [ parameterIdentity; recurse body ]
@@ -595,7 +612,7 @@ let rec private exprIdentityCore (denv: DisplayEnv) (traversal: ExpressionIdenti
                         "target"
                         [
                             boundValues
-                            |> Seq.map (fun value -> identityNode "bound" [ value.LogicalName; tyToString denv value.Type ])
+                            |> Seq.map (fun value -> identityNode "bound" [ traversal.LocalIdentity value; tyToString denv value.Type ])
                             |> identityNode "values"
                             stateFlags
                             |> Option.map (Seq.map string >> identityNode "state-flags")
@@ -611,7 +628,7 @@ let rec private exprIdentityCore (denv: DisplayEnv) (traversal: ExpressionIdenti
                     targetIdentity
                     tyToString denv exprType
                 ]
-        | Expr.Op(op, typeArgs, args, _) -> identityNode "op" [ opIdentity denv op; types typeArgs; expressions args ]
+        | Expr.Op(op, typeArgs, args, _) -> identityNode "op" [ opIdentity denv traversal op; types typeArgs; expressions args ]
         | Expr.Obj(_, objectType, baseValue, ctorCall, overrides, interfaceImpls, _) ->
             let methodIdentity (TObjExprMethod(slotSignature, attributes, typeParameters, parameters, body, _)) =
                 identityNode
@@ -624,7 +641,8 @@ let rec private exprIdentityCore (denv: DisplayEnv) (traversal: ExpressionIdenti
                         typeParameters |> Seq.map _.DisplayName |> identityNode "type-parameters"
                         parameters
                         |> Seq.concat
-                        |> Seq.map (fun parameter -> identityNode "parameter" [ parameter.LogicalName; tyToString denv parameter.Type ])
+                        |> Seq.map (fun parameter ->
+                            identityNode "parameter" [ traversal.LocalIdentity parameter; tyToString denv parameter.Type ])
                         |> identityNode "parameters"
                         recurse body
                     ]
@@ -634,7 +652,7 @@ let rec private exprIdentityCore (denv: DisplayEnv) (traversal: ExpressionIdenti
                 [
                     tyToString denv objectType
                     baseValue
-                    |> Option.map (mkLocalValRef >> valIdentity denv)
+                    |> Option.map (mkLocalValRef >> valIdentity denv traversal)
                     |> Option.defaultValue "none"
                     recurse ctorCall
                     overrides |> Seq.map methodIdentity |> identityNode "overrides"
@@ -682,7 +700,7 @@ and private bindingIdentityCore denv traversal (TBind(var, body, _)) =
     identityNode
         "binding"
         [
-            var.LogicalName
+            traversal.LocalIdentity var
             tyToString denv var.Type
             exprIdentityCore denv traversal body
         ]
@@ -752,7 +770,7 @@ and private decisionTestIdentityCore denv traversal test =
                     identityNode
                         "active-pattern-value"
                         [
-                            valIdentity denv vref
+                            valIdentity denv traversal vref
                             typeArgs |> Seq.map (tyToString denv) |> identityNode "types"
                         ])
                 |> Option.defaultValue "none"
@@ -809,7 +827,7 @@ and private attribIdentityCore denv traversal (Attrib(typeRef, kind, unnamedArgs
     let kindIdentity =
         match kind with
         | AttribKind.ILAttrib methodRef -> identityNode "il-attribute" [ ilMethodReferenceIdentity methodRef ]
-        | AttribKind.FSAttrib valueRef -> identityNode "fs-attribute" [ valIdentity denv valueRef ]
+        | AttribKind.FSAttrib valueRef -> identityNode "fs-attribute" [ valIdentity denv traversal valueRef ]
 
     let namedArgIdentity (AttribNamedArg(name, ty, isField, value)) =
         identityNode "named-argument" [ name; tyToString denv ty; string isField; expressionIdentity value ]

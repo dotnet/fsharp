@@ -281,6 +281,26 @@ type TypedTreeDiffTests() =
         Assert.Equal(expectedMethod, edit.Symbol.LogicalName)
 
     [<Theory>]
+    [<InlineData("exception E of int")>]
+    [<InlineData("do printfn \"a\"")>]
+    [<InlineData("module M =\n    do printfn \"a\"\n    let value = 1")>]
+    [<InlineData("let (|Even|Odd|) v = if v % 2 = 0 then Even else Odd\nlet classify v = match v with Even -> 1 | Odd -> 2")>]
+    [<InlineData("let (|Even|Odd|) v = if v % 2 = 0 then Even else Odd\nlet kind = match 3 with Even -> 1 | Odd -> 2")>]
+    member _.``recompiled or moved declarations produce no edits`` (declaration: string) =
+        use harness = new DiffTestHarness()
+
+        let compile leadingLines =
+            harness.Rewrite(Sources.moduleHeader + leadingLines + declaration + "\n")
+            harness.Compile()
+
+        let baseline = compile ""
+
+        for updated in [ compile ""; compile "\n// moved\n\n" ] do
+            let result = harness.Diff baseline updated
+            Assert.Empty(result.SemanticEdits)
+            Assert.Empty(result.RudeEdits)
+
+    [<Theory>]
     [<InlineData("let f (x: string) = 1", "let f (x: string | null) = 1", "SignatureChange")>]
     [<InlineData("type R = { X: string }", "type R = { X: string | null }", "TypeLayoutChange")>]
     [<InlineData("type I = abstract M: string -> int", "type I = abstract M: (string | null) -> int", "TypeLayoutChange")>]
