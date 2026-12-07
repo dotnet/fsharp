@@ -1084,7 +1084,10 @@ and private exprDigestChain (denv: DisplayEnv) (locals: LocalNames) (acc: int) (
     let recurse = exprDigestCore denv locals
 
     match expr with
-    | Expr.Const(c, _, ty) -> [ 1; stableHash (constDigest c); stableHash (tyToString denv ty) ] |> hashList |> hashCombine acc
+    | Expr.Const(c, _, ty) ->
+        [ 1; stableHash (constDigest c); stableHash (tyToString denv ty) ]
+        |> hashList
+        |> hashCombine acc
     | Expr.Val(vref, _, _) ->
         // References to top-level values/members hash by compiled identity rather than stamps.
         // This keeps caller hashes stable when callees are recompiled with new stamps.
@@ -1099,13 +1102,15 @@ and private exprDigestChain (denv: DisplayEnv) (locals: LocalNames) (acc: int) (
         hashCombine acc (hashCombine 2 referenceHash)
     | Expr.App(funcExpr, _, _, args, _) when not args.IsEmpty ->
         let argsFront, rest = List.frontAndBack args
-        let nodeHash = hashCombine (hashCombine 3 (recurse funcExpr)) (argsFront |> Seq.map recurse |> hashList)
+
+        let nodeHash =
+            hashCombine (hashCombine 3 (recurse funcExpr)) (argsFront |> Seq.map recurse |> hashList)
+
         exprDigestChain denv locals (hashCombine acc nodeHash) rest
     | Expr.App(funcExpr, _, _, _, _) -> hashCombine acc (hashCombine (hashCombine 3 (recurse funcExpr)) (hashList []))
     | Expr.Sequential(first, rest, _, _) -> exprDigestChain denv locals (hashCombine acc (hashCombine 4 (recurse first))) rest
     | Expr.Lambda(_, _, _, valParams, rest, _, _) ->
-        let paramsHash =
-            valParams |> Seq.map (locals.Identity >> stableHash) |> hashList
+        let paramsHash = valParams |> Seq.map (locals.Identity >> stableHash) |> hashList
 
         exprDigestChain denv locals (hashCombine acc (hashCombine 5 paramsHash)) rest
     | Expr.TyLambda(_, typars, bodyExpr, _, _) ->
@@ -1139,7 +1144,10 @@ and private exprDigestChain (denv: DisplayEnv) (locals: LocalNames) (acc: int) (
         | [] -> [ 10; opHash; hashList []; tyHash ] |> hashList |> hashCombine acc
         | _ ->
             let argsFront, rest = List.frontAndBack args
-            let nodeHash = [ 10; opHash; argsFront |> Seq.map recurse |> hashList; tyHash ] |> hashList
+
+            let nodeHash =
+                [ 10; opHash; argsFront |> Seq.map recurse |> hashList; tyHash ] |> hashList
+
             exprDigestChain denv locals (hashCombine acc nodeHash) rest
     | Expr.Obj(_, objTy, _, ctorCall, overrides, interfaceImpls, _) ->
         let overridesHash =
@@ -1172,8 +1180,7 @@ and private exprDigestChain (denv: DisplayEnv) (locals: LocalNames) (acc: int) (
 
         hashCombine acc (hashCombine (hashCombine 13 typarHash) (recurse bodyExpr))
     | Expr.WitnessArg(traitInfo, _) -> hashCombine acc (hashCombine 14 (stableHash traitInfo.MemberLogicalName))
-    | Expr.StaticOptimization(_, onExpr, elseExpr, _) ->
-        hashCombine acc (hashCombine (hashCombine 15 (recurse onExpr)) (recurse elseExpr))
+    | Expr.StaticOptimization(_, onExpr, elseExpr, _) -> hashCombine acc (hashCombine (hashCombine 15 (recurse onExpr)) (recurse elseExpr))
 
 and private bindingDigest denv locals (TBind(var, body, _)) =
     let sigHash = tyToString denv var.Type |> stableHash
@@ -1477,8 +1484,7 @@ and private exprChainIdentity denv traversal (chain: ResizeArray<string>) (expr:
     | Expr.Lambda(_, _, _, parameters, rest, _, _) ->
         let parameterIdentity =
             parameters
-            |> Seq.map (fun parameter ->
-                identityNode "parameter" [ traversal.Locals.Identity parameter; tyToString denv parameter.Type ])
+            |> Seq.map (fun parameter -> identityNode "parameter" [ traversal.Locals.Identity parameter; tyToString denv parameter.Type ])
             |> identityNode "parameters"
 
         chain.Add(identityNode "lambda" [ parameterIdentity ])
@@ -1510,8 +1516,7 @@ and private exprChainIdentity denv traversal (chain: ResizeArray<string>) (expr:
                     "target"
                     [
                         boundValues
-                        |> Seq.map (fun value ->
-                            identityNode "bound" [ traversal.Locals.Identity value; tyToString denv value.Type ])
+                        |> Seq.map (fun value -> identityNode "bound" [ traversal.Locals.Identity value; tyToString denv value.Type ])
                         |> identityNode "values"
                         stateFlags
                         |> Option.map (Seq.map string >> identityNode "state-flags")
