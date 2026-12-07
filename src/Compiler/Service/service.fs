@@ -275,7 +275,6 @@ type FSharpChecker
                 ?cacheSizes = transparentCompilerCacheSizes
             )
             :> IBackgroundCompiler
-
         else
             BackgroundCompiler(
                 legacyReferenceResolver,
