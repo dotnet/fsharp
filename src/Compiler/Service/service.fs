@@ -130,6 +130,7 @@ module internal HotReloadIncrementalEmit =
         {
             Input: CheckedImplFile
             Output: CheckedImplFileAfterOptimization
+            OptimizationInfo: Optimizer.ImplFileOptimizationInfo
             Environment: Optimizer.IncrementalOptimizationEnv
             HidingInfo: SignatureHidingInfo
         }
@@ -194,12 +195,14 @@ module internal HotReloadIncrementalEmit =
                         lastReusedStep.Environment, lastReusedStep.HidingInfo
 
                 for index in reusablePrefixLength .. inputs.Length - 1 do
-                    let output, nextEnvironment, nextHidingInfo = optimize environment hidingInfo inputs[index]
+                    let output, optimizationInfo, nextEnvironment, nextHidingInfo =
+                        optimize environment hidingInfo inputs[index]
 
                     updatedSteps[index] <-
                         {
                             Input = inputs[index]
                             Output = output
+                            OptimizationInfo = optimizationInfo
                             Environment = nextEnvironment
                             HidingInfo = nextHidingInfo
                         }
@@ -219,7 +222,7 @@ module internal HotReloadIncrementalEmit =
                     printfn "[fsharp-hotreload][incremental-emit] reused-prefix=%d total=%d" reusablePrefixLength inputs.Length
 
                 // Preserve file order without an intermediate output array.
-                Array.foldBack (fun step outputs -> step.Output :: outputs) updatedSteps [])
+                Array.foldBack (fun step outputs -> (step.Output, step.OptimizationInfo) :: outputs) updatedSteps [])
 
     /// Runs the incremental path and falls back to the full threaded optimizer if it fails.
     let runWithFallback incremental fallback =
@@ -1322,7 +1325,7 @@ type FSharpChecker
             let runtimeAsyncReportedRanges = System.Collections.Concurrent.ConcurrentDictionary<range, unit>()
 
             let optimizeImplFile env hidingInfo implFile =
-                let (env', file, _optInfo, hidingInfo'), optDuringCodeGen =
+                let (env', file, optInfo, hidingInfo'), optDuringCodeGen =
                     Optimizer.OptimizeImplFile(
                         minimalSettings,
                         generatedCcu,
@@ -1347,6 +1350,7 @@ type FSharpChecker
                     ImplFile = file
                     OptimizeDuringCodeGen = optDuringCodeGen
                 },
+                optInfo,
                 env',
                 hidingInfo'
 
@@ -1354,11 +1358,10 @@ type FSharpChecker
                 typedImplFiles
                 |> List.mapFold
                     (fun (env, hidingInfo) implFile ->
-                        let file, env', hidingInfo' = optimizeImplFile env hidingInfo implFile
-                        file, (env', hidingInfo'))
+                        let file, optInfo, env', hidingInfo' = optimizeImplFile env hidingInfo implFile
+                        (file, optInfo), (env', hidingInfo'))
                     (optEnv0, SignatureHidingInfo.Empty)
                 |> fst
-                |> CheckedAssemblyAfterOptimization
 
             let optimizeWithCachedPerFileTrees () =
                 let context: HotReloadIncrementalEmit.OptimizationContext =
@@ -1370,16 +1373,22 @@ type FSharpChecker
                     }
 
                 hotReloadIncrementalEmitCache.Value.Optimize(outfile, context, optEnv0, typedImplFiles, optimizeImplFile)
-                |> CheckedAssemblyAfterOptimization
 
             let optimizedImpls, optDataResources =
-                let impls =
+                let files, optInfos =
                     if isEnvVarTruthy EnvironmentVariableNames.HotReloadIncrementalEmit then
                         HotReloadIncrementalEmit.runWithFallback optimizeWithCachedPerFileTrees optimizeWithThreadedEnvironment
                     else
                         optimizeWithThreadedEnvironment ()
+                    |> List.unzip
 
-                impls, []
+                ReportTime tcConfig "CompileFromCheckedProject: Encode Optimization Data"
+
+                // A project that compiles against this file reads the bodies of its inline functions from this data.
+                let optimizationData = Optimizer.UnionOptimizationInfos optInfos
+
+                CheckedAssemblyAfterOptimization files,
+                EncodeOptimizationData(tcGlobals, tcConfig, outfile, exportRemapping, (generatedCcu, optimizationData), false)
 
             match naming with
             | HotReloadEmitNaming.ClearForLineBasedBaseline -> ()
