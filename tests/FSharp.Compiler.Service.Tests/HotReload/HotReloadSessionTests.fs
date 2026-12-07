@@ -1689,6 +1689,43 @@ let current () = FileB.derived () + {generation}
             Assert.Equal<string list>([ "lib generation 1" ], userStringsOf delta))
 
     [<Fact>]
+    let ``A failed AddProject with a new output path does not redirect the in-process compile`` () =
+        withProjectDir "fcs-hotreload-failed-output-path-inprocess" (fun projectDir ->
+            let sourcePath = Path.Combine(projectDir, "Library.fs")
+            let outputPath = Path.Combine(projectDir, "Library.dll")
+            let missingOutputPath = Path.Combine(projectDir, "Missing.dll")
+            let checker = createChecker ()
+            let options = prepareProjectOptions checker sourcePath outputPath (libSource 0) []
+
+            let optionsWithoutOutput =
+                { options with
+                    OtherOptions =
+                        options.OtherOptions
+                        |> Array.filter (fun option -> not (option.StartsWith("-o:", StringComparison.Ordinal))) }
+
+            let snapshot () = createProjectSnapshot optionsWithoutOutput
+
+            writeAndCompile checker sourcePath options (libSource 0) true
+            use session = checker.CreateHotReloadSession()
+
+            match session.AddProject(snapshot (), outputPath = outputPath) |> Async.RunSynchronouslyImmediate with
+            | Ok() -> ()
+            | Error error -> failwithf "AddProject failed: %A" error
+
+            match session.AddProject(snapshot (), outputPath = missingOutputPath) |> Async.RunSynchronouslyImmediate with
+            | Error(FSharpHotReloadError.DeltaEmissionFailed _) -> ()
+            | other -> failwithf "Expected the missing output to fail the capture, got %A" other
+
+            File.WriteAllText(sourcePath, libSource 1)
+            checker.NotifyFileChanged(sourcePath, optionsWithoutOutput) |> Async.RunSynchronouslyImmediate
+
+            withEnvVar "FSHARP_HOTRELOAD_INPROCESS_COMPILE" "1" (fun () ->
+                let delta = emitOrFail session (snapshot ())
+                Assert.Equal<string list>([ "lib generation 1" ], userStringsOf delta))
+
+            Assert.False(File.Exists missingOutputPath))
+
+    [<Fact>]
     let ``An in-process emit without changes makes a later edit without a build stale`` () =
         withProjectDir "fcs-hotreload-inprocess-no-changes" (fun projectDir ->
             let sourcePath = Path.Combine(projectDir, "Library.fs")
