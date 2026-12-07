@@ -1471,6 +1471,62 @@ let current () = FileB.derived () + {generation}
             addProjectOrFail nextSession snapshot
             Assert.True((projectViewOrFail nextSession snapshot).Baseline.PortablePdb.IsNone))
 
+    /// Rebuilds the output and restores its previous timestamp, so only the bytes identify the new image.
+    let private rebuildKeepingTimestamp checker sourcePath (outputPath: string) options source =
+        let writeTime = File.GetLastWriteTimeUtc outputPath
+        writeAndCompile checker sourcePath options source false
+        File.SetLastWriteTimeUtc(outputPath, writeTime)
+
+    let private userStringsOf (delta: FSharpHotReloadDelta) =
+        delta.UserStringUpdates |> List.map (fun struct (_, _, value) -> value)
+
+    [<Fact>]
+    let ``A rebuilt output with an unchanged timestamp supplies delta method rows from the rebuilt image`` () =
+        withProjectDir "fcs-hotreload-same-timestamp-delta" (fun projectDir ->
+            let sourcePath = Path.Combine(projectDir, "Library.fs")
+            let outputPath = Path.Combine(projectDir, "Library.dll")
+            let otherFunction = "let otherValue () = \"other\"\n"
+            let checker = createChecker ()
+            let options = prepareProjectOptions checker sourcePath outputPath (libSource 0) []
+            writeAndCompile checker sourcePath options (libSource 0 + otherFunction) true
+            use session = checker.CreateHotReloadSession()
+            addProjectOrFail session (createProjectSnapshot options)
+
+            // Moving the edited function changes its MethodDef row in the rebuilt image.
+            let reordered =
+                (libSource 1).Replace("let libValue", otherFunction + "let libValue")
+
+            rebuildKeepingTimestamp checker sourcePath outputPath options reordered
+
+            let delta = emitOrFail session (createProjectSnapshot options)
+            Assert.Equal<string list>([ "lib generation 1" ], userStringsOf delta))
+
+    [<Fact>]
+    let ``A rebuilt output with an unchanged timestamp supplies baseline definitions from the rebuilt image`` () =
+        withProjectDir "fcs-hotreload-same-timestamp-baseline" (fun projectDir ->
+            let sourcePath = Path.Combine(projectDir, "Library.fs")
+            let outputPath = Path.Combine(projectDir, "Library.dll")
+
+            let sourceWithAddedFunction (generation: int) =
+                libSource 0 + $"\nlet added () = \"added generation {generation}\"\n"
+
+            let checker = createChecker ()
+            let options = prepareProjectOptions checker sourcePath outputPath (libSource 0) []
+            writeAndCompile checker sourcePath options (libSource 0) true
+
+            do
+                use firstSession = checker.CreateHotReloadSession()
+                addProjectOrFail firstSession (createProjectSnapshot options)
+
+            rebuildKeepingTimestamp checker sourcePath outputPath options (sourceWithAddedFunction 1)
+
+            use session = checker.CreateHotReloadSession()
+            addProjectOrFail session (createProjectSnapshot options)
+
+            writeAndCompile checker sourcePath options (sourceWithAddedFunction 2) false
+            let delta = emitOrFail session (createProjectSnapshot options)
+            Assert.Equal<string list>([ "added generation 2" ], userStringsOf delta))
+
     [<Fact>]
     let ``Disk baseline tokens retain original metadata order for anonymous records`` () =
         withProjectDir "fcs-hotreload-session-original-metadata" (fun projectDir ->
