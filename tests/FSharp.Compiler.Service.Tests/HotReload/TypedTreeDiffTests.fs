@@ -111,10 +111,13 @@ type private DiffTestHarness() =
 
         tcGlobals, implFile
 
-    member _.Diff baseline updated =
+    member _.DiffWith (capabilities: EditAndContinueCapabilities) baseline updated =
         let tcGlobals, baselineImpl = baseline
         let _, updatedImpl = updated
-        diffImplementationFile tcGlobals EditAndContinueCapabilities.All baselineImpl updatedImpl
+        diffImplementationFile tcGlobals capabilities baselineImpl updatedImpl
+
+    member this.Diff baseline updated =
+        this.DiffWith EditAndContinueCapabilities.All baseline updated
 
     interface IDisposable with
         member _.Dispose() =
@@ -207,6 +210,29 @@ type TypedTreeDiffTests() =
         let actual = result.RequiredCapabilities |> List.map (fun capability -> capability.Name)
         Assert.Equal<string list>(expected, actual)
 
+    /// Asserts that recompiling `before` gives no edits, then diffs `before` against `after`
+    /// with every runtime capability granted.
+    let diffEditWithAllCapabilities (harness: DiffTestHarness) (before: string) (after: string) =
+        let compile declaration =
+            harness.Rewrite(Sources.moduleHeader + declaration + "\n")
+            harness.Compile()
+
+        let baseline = compile before
+        let unchanged = harness.DiffWith EditAndContinueCapabilities.All baseline (compile before)
+        Assert.Empty(unchanged.SemanticEdits)
+        Assert.Empty(unchanged.RudeEdits)
+        harness.DiffWith EditAndContinueCapabilities.All baseline (compile after)
+
+    let assertRestart (expectedKind: RudeEditKind) (result: TypedTreeDiffResult) =
+        Assert.Empty(result.SemanticEdits)
+        Assert.Contains(result.RudeEdits, fun edit -> edit.Kind = expectedKind)
+
+    let assertSingleMethodBodyEdit (expectedMethod: string) (result: TypedTreeDiffResult) =
+        Assert.Empty(result.RudeEdits)
+        let edit = Assert.Single(result.SemanticEdits)
+        Assert.Equal(SemanticEditKind.MethodBody, edit.Kind)
+        Assert.Equal(expectedMethod, edit.Symbol.LogicalName)
+
     [<Theory>]
     [<InlineData("exception E of int", "exception E of string")>]
     [<InlineData("do printfn \"a\"", "do printfn \"b\"")>]
@@ -279,6 +305,21 @@ type TypedTreeDiffTests() =
 
         // Display names coincide, but the emitted base and interface tokens differ.
         Assert.Contains(result.RudeEdits, fun rude -> rude.Kind = RudeEditKind.TypeLayoutChange)
+
+    [<Theory>]
+    [<InlineData("let first x y = x", "let first x y = y")>]
+    [<InlineData("let pair x y = (x, y)", "let pair x y = (y, x)")>]
+    [<InlineData("type C() = member _.M x y = x", "type C() = member _.M x y = y")>]
+    member _.``inferred generic signature change requires restart`` (before: string, after: string) =
+        use harness = new DiffTestHarness()
+        diffEditWithAllCapabilities harness before after |> assertRestart RudeEditKind.SignatureChange
+
+    [<Theory>]
+    [<InlineData("let pair x y = (x, y)", "let pair x y = (x, y) |> id", "pair")>]
+    [<InlineData("type C() = member _.M x y = x", "type C() = member _.M x y = id x", "M")>]
+    member _.``inferred generic body edit stays a method body edit`` (before: string, after: string, expectedMethod: string) =
+        use harness = new DiffTestHarness()
+        diffEditWithAllCapabilities harness before after |> assertSingleMethodBodyEdit expectedMethod
 
     [<Fact>]
     member _.``unchanged file produces no edits`` () =
