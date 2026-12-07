@@ -708,3 +708,47 @@ module Lib =
                   let forIntString = pairDef.MakeGenericMethod(typeof<int>, typeof<string>)
                   let result = forIntString.Invoke(null, [| box 1; box "a" |]) :?> int * string
                   Assert.Equal((1, "a"), result)) ]
+
+    let private typeFunctionBaseline =
+        """
+namespace Sample
+
+module Lib =
+    let typeName<'T> = typeof<'T>.Name
+"""
+
+    let private invokeTypeName (assembly: Assembly) (expected: string) =
+        let libType = assembly.GetType("Sample.Lib", throwOnError = true)
+        let typeNameDef = libType.GetMethod("typeName", BindingFlags.Public ||| BindingFlags.Static)
+        Assert.True(typeNameDef.IsGenericMethodDefinition)
+        Assert.Equal(expected, typeNameDef.MakeGenericMethod(typeof<int>).Invoke(null, [||]) :?> string)
+
+    [<Fact>]
+    let ``ApplyUpdate succeeds for a type function body edit`` () =
+        // A type function is a generic method that runs on every call, not a one-time initializer.
+        applyGenerationsAndVerify
+            genericBodyUpdateCapabilities
+            "type-function-body-edit"
+            typeFunctionBaseline
+            (fun assembly -> invokeTypeName assembly "Int32")
+            [ typeFunctionBaseline.Replace(".Name", ".FullName"), (fun assembly -> invokeTypeName assembly "System.Int32") ]
+
+    let private functionValueBaseline =
+        """
+namespace Sample
+
+module Lib =
+    let addTo = List.map ((+) 1)
+    let run () = addTo [ 1; 2 ] |> List.sum
+"""
+
+    [<Fact>]
+    let ``EmitDelta rejects an edit to a function-typed module value`` () =
+        // IlxGen stores 'addTo' in a static field that the module initializer sets once, so an
+        // edit to its initializer cannot take effect in the running process.
+        emitDeltaAndExpectUnsupported
+            fullCapabilities
+            "function-typed-value-edit"
+            functionValueBaseline
+            (functionValueBaseline.Replace("((+) 1)", "((+) 2)"))
+            [ "initializer that already ran" ]
