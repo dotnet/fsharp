@@ -24,8 +24,8 @@ open FSharp.Compiler.CheckExpressionsOps
 open FSharp.Compiler.CodeAnalysis
 open FSharp.Compiler.CodeAnalysis.TransparentCompiler
 open FSharp.Compiler.CompilerConfig
-open FSharp.Compiler.CompilerImports
 open FSharp.Compiler.CompilerGeneratedNameMapState
+open FSharp.Compiler.CompilerImports
 open FSharp.Compiler.CompilerOptions
 open FSharp.Compiler.CreateILModule
 open FSharp.Compiler.Diagnostics
@@ -547,10 +547,9 @@ type FSharpChecker
             mapHotReloadError
         )
 
-    // Projects tracked by LIVE session entities created via CreateHotReloadSession, keyed by
-    // the resolved output path each AddProject baselined (most recent first). Compile consults
-    // this to resolve the scoped emission context — which session, and which project inside
-    // it, a given in-process compile serves. Disposing a session removes its entries.
+    // The process-global capture store belongs to its host, not to this checker.
+    // Fresh captures replace individual project slots without clearing other checker baselines.
+    // Session disposal removes only its own emission targets, ordered by most recent capture.
     let liveHotReloadEmissionTargets =
         ResizeArray<string * FSharp.Compiler.HotReloadState.HotReloadSessionStore * FSharp.Compiler.HotReloadState.HotReloadProjectKey>()
 
@@ -560,11 +559,8 @@ type FSharpChecker
     let normalizeOutputPathForEmissionTargets (path: string) =
         try
             Path.GetFullPath(path)
-        with
-        | :? ArgumentException
-        | :? NotSupportedException
-        | :? PathTooLongException
-        | :? System.Security.SecurityException -> path
+        with RecoverableException _ ->
+            path
 
     let outputPathComparison =
         if Path.DirectorySeparatorChar = '\\' then

@@ -8,21 +8,20 @@ open System.IO
 open System.Threading
 
 open Internal.Utilities.Library
-
 open FSharp.Compiler.AbstractIL.IL
 open FSharp.Compiler.CompilerConfig
 open FSharp.Compiler.CompilerGeneratedNameMapState
 open FSharp.Compiler.Diagnostics
 open FSharp.Compiler.EditAndContinue
-open FSharp.Compiler.EnvironmentHelpers
 open FSharp.Compiler.GeneratedNames
 open FSharp.Compiler.HotReload
-open FSharp.Compiler.HotReload.DeltaBuilder
 open FSharp.Compiler.HotReloadBaseline
+open FSharp.Compiler.HotReload.DeltaBuilder
 open FSharp.Compiler.IlxDeltaEmitter
 open FSharp.Compiler.SynthesizedTypeMaps
 open FSharp.Compiler.TcGlobals
 open FSharp.Compiler.TypedTree
+open FSharp.Compiler.EnvironmentHelpers
 
 /// Carries compiler errors from in-process emission to the session that requested the update.
 exception internal HotReloadCompilationFailed of FSharpDiagnostic[]
@@ -39,7 +38,6 @@ type FSharpHotReloadRudeEdit =
         SymbolName: string option
     }
 
-/// A failure from a hot reload session operation.
 [<RequireQualifiedAccess>]
 [<Experimental("This FCS API is experimental and subject to change.")>]
 type FSharpHotReloadError =
@@ -174,7 +172,6 @@ module internal FSharpHotReloadFileSystem =
         tryReadAllBytes File.ReadAllBytes pdbPath
         |> Option.filter (FSharp.Compiler.HotReloadPdb.matchesAssembly assemblyBytes)
 
-/// The kinds of updates that the compiler and runtime support.
 [<System.Flags>]
 [<Experimental("This FCS API is experimental and subject to change.")>]
 type FSharpHotReloadCapability =
@@ -185,7 +182,6 @@ type FSharpHotReloadCapability =
     | MultipleGenerations = 8
     | RuntimeApply = 16
 
-/// Reports the update kinds that the current environment supports.
 [<Experimental("This FCS API is experimental and subject to change.")>]
 type FSharpHotReloadCapabilities internal (flags: FSharpHotReloadCapability) =
     member _.Flags = flags
@@ -202,7 +198,6 @@ type FSharpHotReloadCapabilities internal (flags: FSharpHotReloadCapability) =
         let casted = enum<FSharpHotReloadCapability> (int flags)
         FSharpHotReloadCapabilities(casted)
 
-/// Identifies a method body and its local signature in an emitted delta.
 [<Experimental("This FCS API is experimental and subject to change.")>]
 type FSharpAddedOrChangedMethodInfo =
     {
@@ -212,7 +207,6 @@ type FSharpAddedOrChangedMethodInfo =
         CodeLength: int
     }
 
-/// A pending update that a host can apply to a runtime module.
 [<Experimental("This FCS API is experimental and subject to change.")>]
 type FSharpHotReloadDelta =
     {
@@ -302,7 +296,7 @@ type internal FSharpHotReloadService
             names
             |> Array.exists FSharp.Compiler.ClosureNameAllocator.isGenerationSuffixedClosureName)
 
-    let loadSynthesizedNameSnapshot (map: FSharpSynthesizedTypeMaps) (baseline: FSharpEmitBaseline) =
+    let loadSynthesizedNameSnapshot (baseline: FSharpEmitBaseline) (map: FSharpSynthesizedTypeMaps) =
         let snapshot =
             baseline.SynthesizedNameSnapshot
             |> Map.toSeq
@@ -324,7 +318,7 @@ type internal FSharpHotReloadService
 
                 let map = getOrCreateSynthesizedTypeMap projectKey
 
-                loadSynthesizedNameSnapshot map session.Baseline
+                loadSynthesizedNameSnapshot session.Baseline map
 
                 map.BeginSession()
                 setCompilerGeneratedNameMap (compilerState :> obj) (map :> ICompilerGeneratedNameMap)
@@ -407,7 +401,7 @@ type internal FSharpHotReloadService
                             let map =
                                 let targetMap = getOrCreateSynthesizedTypeMap projectKey
 
-                                loadSynthesizedNameSnapshot targetMap baseline
+                                loadSynthesizedNameSnapshot baseline targetMap
 
                                 targetMap.BeginSession()
                                 targetMap
@@ -518,7 +512,7 @@ type internal FSharpHotReloadService
                                         let compilerState = tcGlobals.CompilerGlobalState.Value
                                         let map = getOrCreateSynthesizedTypeMap projectKey
 
-                                        loadSynthesizedNameSnapshot map restoredSession.Baseline
+                                        loadSynthesizedNameSnapshot restoredSession.Baseline map
 
                                         map.BeginSession()
                                         setCompilerGeneratedNameMap (compilerState :> obj) (map :> ICompilerGeneratedNameMap)
@@ -806,8 +800,8 @@ type internal FSharpHotReloadService
             editAndContinueService.CommitAllPendingUpdates() |> ignore
 
             // Only the separate committed dictionary changes during enumeration.
-            for entry in pendingOutputFingerprints do
-                committedOutputFingerprints[entry.Key] <- entry.Value
+            for KeyValue(projectKey, value) in pendingOutputFingerprints do
+                committedOutputFingerprints[projectKey] <- value
 
             pendingOutputFingerprints.Clear())
 
@@ -951,9 +945,11 @@ type FSharpHotReloadSession
             operationGate.Release() |> ignore
 
     /// <summary>
-    /// Captures a project's baseline from its existing output on disk.
-    /// A project that the session already tracks receives a new baseline.
-    /// Other projects retain their baselines, and the session retains its capabilities and active statements.
+    /// Captures the baseline of one more project into the session (Roslyn analog: capturing the
+    /// per-module <c>EmitBaseline</c> when a module of the debugged process loads). The project's
+    /// built output must exist on disk; build it before adding. Adding a project the session
+    /// already tracks recaptures its baseline; other projects and the session-wide
+    /// capability/active-statement state are untouched.
     /// The operation observes cancellation from its async computation, including waits for another operation or a stable output file.
     /// </summary>
     /// <param name="projectSnapshot">The snapshot describing the project to track.</param>
@@ -1011,14 +1007,16 @@ type FSharpHotReloadSession
         runSerializedAsync operation
 
     /// <summary>
-    /// Emits a metadata/IL/PDB delta from the snapshot's typed trees and rebuilt output against the project's committed baseline.
-    /// The emitted update remains pending until the host applies it and calls
-    /// <see cref="M:FSharp.Compiler.CodeAnalysis.FSharpHotReloadSession.Commit"/>.
-    /// <see cref="M:FSharp.Compiler.CodeAnalysis.FSharpHotReloadSession.Discard"/> drops the pending update.
+    /// Emits a metadata/IL/PDB delta for the given project by diffing the snapshot's typed trees
+    /// and rebuilt output against the project's COMMITTED baseline. The emitted update is staged
+    /// as pending: after the host applies it (<c>MetadataUpdater.ApplyUpdate</c>), call
+    /// <see cref="M:FSharp.Compiler.CodeAnalysis.FSharpHotReloadSession.Commit"/> to advance the
+    /// committed view, or <see cref="M:FSharp.Compiler.CodeAnalysis.FSharpHotReloadSession.Discard"/>
+    /// to drop it (Roslyn's EmitSolutionUpdate/CommitSolutionUpdate/DiscardSolutionUpdate split).
     /// Returns <c>NoActiveSession</c> for projects the session does not track.
-    /// The operation observes cancellation from its async computation, including waits for another operation or a stable output file.
     /// A cancelled call can leave its update staged, so call
     /// <see cref="M:FSharp.Compiler.CodeAnalysis.FSharpHotReloadSession.Discard"/> before the next emit.
+    /// The operation observes cancellation from its async computation, including waits for another operation or a stable output file.
     /// </summary>
     /// <param name="projectSnapshot">The snapshot describing the edited project.</param>
     /// <param name="userOpName">An optional string used for tracing compiler operations associated with this request.</param>
@@ -1078,8 +1076,8 @@ type FSharpHotReloadSession
         runSerialized (fun () ->
             lock trackedInputsGate (fun () ->
                 // Only the separate committed dictionary changes during enumeration.
-                for entry in pendingTrackedInputs do
-                    committedTrackedInputs[entry.Key] <- entry.Value
+                for KeyValue(projectKey, value) in pendingTrackedInputs do
+                    committedTrackedInputs[projectKey] <- value
 
                 pendingTrackedInputs.Clear())
 

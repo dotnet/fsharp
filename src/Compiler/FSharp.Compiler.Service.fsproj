@@ -136,6 +136,7 @@
     <Compile Include="Utilities\HashMultiMap.fs" />
     <Compile Include="Utilities\EditDistance.fsi" />
     <Compile Include="Utilities\EditDistance.fs" />
+    <Compile Include="Utilities\EditAndContinueCapabilities.fs" />
     <Compile Include="Utilities\TaggedCollections.fsi" />
     <Compile Include="Utilities\TaggedCollections.fs" />
     <Compile Include="Utilities\Cancellable.fsi" />
@@ -168,7 +169,6 @@
     <Compile Include="Utilities\RidHelpers.fs" />
     <Compile Include="Utilities\range.fsi" />
     <Compile Include="Utilities\range.fs" />
-    <Compile Include="Utilities\EditAndContinueCapabilities.fs" />
     <EmbeddedText Include="Facilities\UtilsStrings.txt" />
     <Compile Include="Facilities\LanguageFeatures.fsi" />
     <Compile Include="Facilities\LanguageFeatures.fs" />
@@ -252,7 +252,6 @@
     <Compile Include="AbstractIL\EncMethodDebugInformation.fs" />
     <Compile Include="AbstractIL\ilwrite.fsi" />
     <Compile Include="AbstractIL\ilwrite.fs" />
-    <!-- Delta streams and tables require ilwrite's markerForUnicodeBytes for #US encoding. -->
     <!-- These metadata writers depend on markerForUnicodeBytes from ilwrite.fs. -->
     <Compile Include="AbstractIL\IlxDeltaStreams.fs" />
     <Compile Include="AbstractIL\DeltaMetadataEncoding.fs" />
@@ -380,7 +379,6 @@
     <Compile Include="TypedTree\TypedTreeOps.Transforms.fs" />
     <Compile Include="TypedTree\TypedTreeDiff.fs" />
     <Compile Include="TypedTree\ClosureNameAllocator.fs" />
-    <Compile Include="HotReload\DefinitionMap.fs" />
     <Compile Include="TypedTree\RuntimeAsync.fsi" />
     <Compile Include="TypedTree\RuntimeAsync.fs" />
     <Compile Include="TypedTree\TypedTreePickle.fsi" />
@@ -496,6 +494,7 @@
     <Compile Include="HotReload\ActiveStatements.fs" />
     <Compile Include="CodeGen\HotReloadBaseline.fs" />
     <Compile Include="CodeGen\HotReloadPdb.fs" />
+    <Compile Include="HotReload\DefinitionMap.fs" />
     <Compile Include="HotReload\FSharpSymbolChanges.fs" />
     <Compile Include="CodeGen\FSharpDefinitionIndex.fs" />
     <Compile Include="HotReload\SymbolMatcher.fs" />

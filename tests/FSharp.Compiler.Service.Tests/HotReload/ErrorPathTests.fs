@@ -110,8 +110,7 @@ module ErrorPathTests =
               UpdatedAccessors = []
               SymbolChanges = None
               RefreshedEncDebugInfos = Map.empty
-              RefreshedClosureNameRows = Map.empty
-              EmittedArtifacts = None }
+              RefreshedClosureNameRows = Map.empty }
 
         if cancel then
             let actual = Assert.Throws<OperationCanceledException>(fun () -> service.EmitDelta request |> ignore)

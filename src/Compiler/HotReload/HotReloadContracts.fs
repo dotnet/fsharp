@@ -64,11 +64,6 @@ type internal DeltaEmissionRequest =
         /// RefreshedEncDebugInfos. Callers without typed-tree access pass the empty map.
         /// </summary>
         RefreshedClosureNameRows: Map<int, Map<int list, string>>
-        /// <summary>
-        /// Bytes and token mappings from the updated assembly. The emitter rewrites the module
-        /// only when the caller supplies no artifacts.
-        /// </summary>
-        EmittedArtifacts: HotReloadEmittedArtifacts option
     }
 
 /// <summary>Payload returned to tooling after a delta has been produced.</summary>

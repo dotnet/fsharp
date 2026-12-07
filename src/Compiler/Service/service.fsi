@@ -76,8 +76,7 @@ type public FSharpChecker =
     [<Experimental("This FCS API is experimental and subject to change.")>]
     member CreateHotReloadSession: ?capabilities: string seq -> FSharpHotReloadSession
 
-    /// Reports the update kinds that the current environment supports.
-    [<Experimental("This FCS API is experimental and subject to change.")>]
+    /// Gets the hot reload features supported by this compiler and runtime.
     member HotReloadCapabilities: FSharpHotReloadCapabilities
 
     [<Experimental("This FCS API is experimental and subject to change.")>]

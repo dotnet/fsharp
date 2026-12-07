@@ -2591,8 +2591,7 @@ module DeltaEmitterTests =
               UpdatedAccessors = []
               SymbolChanges = None
               RefreshedEncDebugInfos = Map.empty
-              RefreshedClosureNameRows = Map.empty
-              EmittedArtifacts = None }
+              RefreshedClosureNameRows = Map.empty }
 
         let delta1 =
             match service.EmitDelta requestGen1 with
@@ -2619,8 +2618,7 @@ module DeltaEmitterTests =
               UpdatedAccessors = []
               SymbolChanges = None
               RefreshedEncDebugInfos = Map.empty
-              RefreshedClosureNameRows = Map.empty
-              EmittedArtifacts = None }
+              RefreshedClosureNameRows = Map.empty }
 
         let delta2 =
             match service.EmitDelta requestGen2 with
@@ -2646,8 +2644,7 @@ module DeltaEmitterTests =
               UpdatedAccessors = []
               SymbolChanges = None
               RefreshedEncDebugInfos = Map.empty
-              RefreshedClosureNameRows = Map.empty
-              EmittedArtifacts = None }
+              RefreshedClosureNameRows = Map.empty }
 
         let pendingDelta =
             match service.EmitDelta request with
@@ -2710,8 +2707,7 @@ module DeltaEmitterTests =
               UpdatedAccessors = []
               SymbolChanges = None
               RefreshedEncDebugInfos = Map.empty
-              RefreshedClosureNameRows = Map.empty
-              EmittedArtifacts = None }
+              RefreshedClosureNameRows = Map.empty }
 
         match service.EmitDelta request with
         | Ok result ->

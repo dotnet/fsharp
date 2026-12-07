@@ -10,9 +10,6 @@ open System.Reflection.Metadata.Ecma335
 open System.Reflection
 open System.Reflection.Emit
 open System.Reflection.PortableExecutable
-
-open Internal.Utilities.Library
-
 open FSharp.Compiler.AbstractIL.IL
 open FSharp.Compiler.AbstractIL.BinaryConstants
 open FSharp.Compiler.AbstractIL.ILDeltaHandles
@@ -30,6 +27,7 @@ open FSharp.Compiler.SynthesizedTypeMaps
 open FSharp.Compiler.Syntax.PrettyNaming
 open FSharp.Compiler.TypedTreeDiff
 open Internal.Utilities
+open Internal.Utilities.Library
 open FSharp.Compiler.EnvironmentHelpers
 
 module MetadataWriter = FSharp.Compiler.AbstractIL.FSharpDeltaMetadataWriter

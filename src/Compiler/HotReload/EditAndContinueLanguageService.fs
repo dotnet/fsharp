@@ -4,7 +4,6 @@ open System
 open System.IO
 
 open Internal.Utilities.Library
-
 open FSharp.Compiler
 open FSharp.Compiler.Diagnostics
 open FSharp.Compiler.AbstractIL.IL
@@ -130,7 +129,7 @@ type internal FSharpEditAndContinueLanguageService private (getSessionStore: uni
         if shouldTraceMethods () && not (List.isEmpty companions) then
             let names =
                 companions
-                |> List.map (fun key -> $"{key.DeclaringType}::{key.Name}")
+                |> Seq.map (fun key -> $"{key.DeclaringType}::{key.Name}")
                 |> String.concat ", "
 
             printfn "[fsharp-hotreload][service] compiler-generated companion methods selected: %s" names
@@ -247,8 +246,15 @@ type internal FSharpEditAndContinueLanguageService private (getSessionStore: uni
     /// modules read back from disk have no debug points, so the sibling PDB is the real
     /// source of the fresh sequence points for line-shift detection, active-statement remapping and
     /// the emitted PDB delta.
+    /// <paramref name="emittedArtifacts"/> retains original compiler bytes and matching tokens for disk-backed modules.
     /// </summary>
-    member _.EmitDelta(request: DeltaEmissionRequest, ?freshDebugPdb: byte[], ?projectKey: HotReloadState.HotReloadProjectKey) =
+    member _.EmitDelta
+        (
+            request: DeltaEmissionRequest,
+            ?freshDebugPdb: byte[],
+            ?emittedArtifacts: HotReloadEmittedArtifacts,
+            ?projectKey: HotReloadState.HotReloadProjectKey
+        ) =
         let trace = shouldTraceMetadata ()
 
         if trace then
@@ -304,7 +310,7 @@ type internal FSharpEditAndContinueLanguageService private (getSessionStore: uni
                         CurrentGeneration = session.CurrentGeneration
                         PreviousGenerationId = session.PreviousGenerationId
                         SynthesizedNames = Some synthesizedMap
-                        EmittedArtifacts = request.EmittedArtifacts
+                        EmittedArtifacts = emittedArtifacts
                     }
 
                 let delta =
@@ -372,8 +378,7 @@ type internal FSharpEditAndContinueLanguageService private (getSessionStore: uni
                             // information with the data recomputed from the fresh typed tree.
                             // The delta PDB does not carry EnC CDI rows, so this in-memory chain
                             // is what the closure mapping consumes.
-                            let updatedMethodTokens =
-                                delta.AddedOrChangedMethods |> List.map _.MethodToken
+                            let updatedMethodTokens = delta.AddedOrChangedMethods |> List.map _.MethodToken
 
                             let chainedBaseline =
                                 chainEncMethodDebugInfos updatedBaseline request.RefreshedEncDebugInfos updatedMethodTokens
@@ -526,7 +531,6 @@ type internal FSharpEditAndContinueLanguageService private (getSessionStore: uni
                                             updatedImplementation
                                             session.CurrentGeneration
                                         |> snd
-                                    EmittedArtifacts = emittedArtifacts
                                 }
 
                             Ok(request, hasUpdates))
@@ -535,7 +539,13 @@ type internal FSharpEditAndContinueLanguageService private (getSessionStore: uni
                 | Error error -> Error error
                 | Ok(request, hasUpdates) ->
                     let emitCoreResult =
-                        timeSync "emitCore" (fun () -> this.EmitDelta(request, ?freshDebugPdb = freshDebugPdb, ?projectKey = projectKey))
+                        timeSync "emitCore" (fun () ->
+                            this.EmitDelta(
+                                request,
+                                ?freshDebugPdb = freshDebugPdb,
+                                ?emittedArtifacts = emittedArtifacts,
+                                ?projectKey = projectKey
+                            ))
 
                     match emitCoreResult with
                     | Ok result ->
