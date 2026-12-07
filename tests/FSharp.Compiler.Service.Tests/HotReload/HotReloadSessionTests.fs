@@ -1027,16 +1027,61 @@ let run (gate: Task<int>) (cleanup: Task) (cleanupStarted: TaskCompletionSource)
 
                           reader.GetString definition.Name, body ]
 
-                reader.MetadataVersion, assemblyAttributes, readTypeNames assembly, methodBodies
+                let resources =
+                    [ for handle in reader.ManifestResources do
+                          let resource = reader.GetManifestResource handle
+                          reader.GetString resource.Name ]
+
+                reader.MetadataVersion, assemblyAttributes, readTypeNames assembly, methodBodies, resources
 
             compileProject checker options true
-            let driverVersion, driverAttributes, driverTypes, driverBodies = describe (File.ReadAllBytes output)
+
+            let driverVersion, driverAttributes, driverTypes, driverBodies, driverResources =
+                describe (File.ReadAllBytes output)
+
             let results = checkProjectOrFail checker options
-            let version, attributes, types, bodies = describe (compileFromCheckedProjectAndReadBytes checker results output)
+
+            let version, attributes, types, bodies, resources =
+                describe (compileFromCheckedProjectAndReadBytes checker results output)
+
             Assert.Equal(driverVersion, version)
             Assert.Equal<(string * byte[]) list>(driverAttributes, attributes)
             Assert.Equal<string list>(driverTypes, types)
-            Assert.Equal<(string * byte[]) list>(driverBodies, bodies))
+            Assert.Equal<(string * byte[]) list>(driverBodies, bodies)
+            Assert.Equal<string list>(driverResources, resources))
+
+    [<Fact>]
+    let ``A dependent project inlines from checked project emission as it does from fsc output`` () =
+        withProjectDir "fcs-hotreload-driver-parity-dependent" (fun projectDir ->
+            let source = "module Library\nlet inline add (x: ^T) (y: ^T) : ^T = x + y\n"
+            let path = Path.Combine(projectDir, "Library.fs")
+            let output = Path.Combine(projectDir, "Library.dll")
+            File.WriteAllText(path, source)
+            let checker = createChecker ()
+            let options = prepareProjectOptions checker path output source []
+
+            let appPath = Path.Combine(projectDir, "App.fs")
+            let appSource = "module App\nlet v = Library.add 1 2\n"
+            File.WriteAllText(appPath, appSource)
+
+            // The dependent compiles against the library file as it is on disk at that moment.
+            let membersCalledByDependent (label: string) =
+                let appOutput = Path.Combine(projectDir, $"App-{label}.dll")
+                let appOptions = prepareProjectOptions checker appPath appOutput appSource [ $"-r:{output}" ]
+                Assert.Empty(compileWithDriver checker appOptions appOutput |> errorsOf)
+                use image = new PEReader(new MemoryStream(File.ReadAllBytes appOutput))
+                let reader = image.GetMetadataReader()
+
+                [ for handle in reader.MemberReferences do
+                      let reference = reader.GetMemberReference handle
+                      reader.GetString reference.Name ]
+
+            compileProject checker options true
+            let againstDriverOutput = membersCalledByDependent "driver"
+            Assert.DoesNotContain("add", againstDriverOutput)
+            let results = checkProjectOrFail checker options
+            compileFromCheckedProjectAndReadBytes checker results output |> ignore
+            Assert.Equal<string list>(againstDriverOutput, membersCalledByDependent "checked"))
 
     [<Fact>]
     let ``In-process deterministic emission rejects a wildcard version from an edit`` () =
