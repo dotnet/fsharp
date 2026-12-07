@@ -1210,6 +1210,54 @@ let run (gate: Task<int>) (cleanup: Task) (cleanupStarted: TaskCompletionSource)
                 session.EmitDelta(createProjectSnapshot options) |> Async.RunSynchronouslyImmediate))
 
     [<Fact>]
+    let ``An in-process emit requires a restart for a generic parameter attribute edit`` () =
+        withProjectDir "fcs-hotreload-generic-parameter-attribute" (fun projectDir ->
+            let source (attributeValue: string) (greeting: string) =
+                $"""
+namespace Sample
+
+[<System.AttributeUsage(System.AttributeTargets.GenericParameter)>]
+type P(value: string) =
+    inherit System.Attribute()
+    member _.Value = value
+
+module Lib =
+    let describe<[<P("{attributeValue}")>] 'T> (value: 'T) = "{greeting}" + value.ToString()
+
+type Container<[<P("{attributeValue}")>] 'T>(value: 'T) =
+    member _.Describe() = "{greeting}" + value.ToString()
+"""
+
+            let path = Path.Combine(projectDir, "Library.fs")
+            let output = Path.Combine(projectDir, "Library.dll")
+            let checker = createChecker ()
+            let baseline = source "a" "Hello "
+            let options = prepareProjectOptions checker path output baseline []
+            writeAndCompile checker path options baseline true
+            // ChangeCustomAttributes is granted, but the delta writer emits no GenericParam rows.
+            use session = checker.CreateHotReloadSession(EditAndContinueCapabilities.AllNames)
+            addProjectOrFail session (createProjectSnapshot options)
+
+            let emitInProcess (text: string) =
+                File.WriteAllText(path, text)
+                checker.NotifyFileChanged(path, options) |> Async.RunSynchronouslyImmediate
+
+                withEnvVar "FSHARP_HOTRELOAD_INPROCESS_COMPILE" "1" (fun () ->
+                    session.EmitDelta(createProjectSnapshot options) |> Async.RunSynchronouslyImmediate)
+
+            match emitInProcess (source "b" "Hello ") with
+            | Error(FSharpHotReloadError.UnsupportedEdit rudeEdits) ->
+                let messages = rudeEdits |> List.map _.Message |> String.concat "\n"
+                Assert.Contains("describe", messages)
+                Assert.Contains("Container", messages)
+            | other -> failwithf "Expected a restart, got %A" other
+
+            // A rejected edit does not change the session. With the attribute unchanged, a body edit applies.
+            match emitInProcess (source "a" "Welcome ") with
+            | Ok delta -> Assert.Equal(2, delta.UpdatedMethods.Length)
+            | Error error -> failwithf "Expected a delta for the body edit, got %A" error)
+
+    [<Fact>]
     let ``In-process deterministic emission rejects a wildcard version from an edit`` () =
         withProjectDir "fcs-hotreload-wildcard-version" (fun projectDir ->
             let source version =
