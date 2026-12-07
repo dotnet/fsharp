@@ -145,6 +145,63 @@ module private Sources =
         ]
         |> String.concat "\n"
 
+    /// Each yield nests the rest of the sequence in a continuation lambda.
+    let longSequenceExpressionFunction yieldCount lastValue =
+        [
+            yield moduleHeader + "let value () ="
+            yield "    seq {"
+
+            for index in 1..yieldCount do
+                yield $"        yield {index}"
+
+            yield $"        yield {lastValue}"
+            yield "    }"
+        ]
+        |> String.concat "\n"
+
+    /// A left-nested sum: each addition nests in the first argument of the next one.
+    let deeplyNestedFunction termCount terminalValue =
+        let terms = List.replicate termCount "x" |> String.concat " + "
+        $"{moduleHeader}let value (x: int) = {terms} + {terminalValue}\n"
+
+    /// Builds a chain of `length` nodes that each nest the rest in their last child, as
+    /// statement sequences, list literals and computation expression continuations do.
+    let longExpressionChain (g: FSharp.Compiler.TcGlobals.TcGlobals) length (terminalValue: int) =
+        let m = range0
+        let constant (value: int) = Expr.Const(Const.Int32 value, m, g.int_ty)
+        let mutable chain = constant terminalValue
+
+        for index in 1..length do
+            chain <-
+                match index % 3 with
+                | 0 -> Expr.Sequential(constant index, chain, NormalSeq, m)
+                | 1 -> Expr.Op(TOp.Tuple(TupInfo.Const false), [ g.int_ty; g.int_ty ], [ constant index; chain ], m)
+                | _ -> Expr.App(constant index, g.int_ty, [], [ chain ], m)
+
+        chain
+
+    let replaceLambdaBody (body: Expr) (lambda: Expr) =
+        match lambda with
+        | Expr.Lambda(unique, ctorThisValue, baseValue, parameters, _, m, bodyType) ->
+            Expr.Lambda(unique, ctorThisValue, baseValue, parameters, body, m, bodyType)
+        | _ -> failwith "Expected the compiled function body to be a lambda."
+
+    let firstBindingBody (CheckedImplFile(contents = contents)) =
+        let rec tryFind contents =
+            match contents with
+            | ModuleOrNamespaceContents.TMDefs definitions -> definitions |> List.tryPick tryFind
+            | ModuleOrNamespaceContents.TMDefLet(TBind(expr = body), _) -> Some body
+            | ModuleOrNamespaceContents.TMDefRec(bindings = bindings) ->
+                bindings
+                |> List.tryPick (function
+                    | ModuleOrNamespaceBinding.Binding(TBind(expr = body)) -> Some body
+                    | ModuleOrNamespaceBinding.Module(_, nested) -> tryFind nested)
+            | _ -> None
+
+        match tryFind contents with
+        | Some body -> body
+        | None -> failwith "Could not locate a binding body in the compiled test input."
+
     let replaceBindingBodies replacement (CheckedImplFile(qualifiedName, signature, contents, hasEntryPoint, isScript, anonRecords, namedDebugPoints)) =
         let rec replaceBinding binding =
             match binding with
@@ -430,11 +487,45 @@ module TypedTreeDiffTests =
         Assert.Contains("Library.Sub.State", names)
 
     [<Fact>]
-    let ``deep expression identity fails closed before exhausting the process stack`` () =
+    let ``long statement sequence edit stays a method body edit`` () =
         use harness = new DiffTestHarness()
         harness.Rewrite(Sources.deeplySequentialFunction 600 1)
         let baseline = harness.Compile()
+        Assert.Empty((harness.Diff baseline (harness.Compile())).SemanticEdits)
         harness.Rewrite(Sources.deeplySequentialFunction 600 2)
+
+        harness.Diff baseline (harness.Compile()) |> assertSingleMethodBodyEdit "value"
+
+    [<Fact>]
+    let ``long computation expression edit stays a method body edit`` () =
+        use harness = new DiffTestHarness()
+        harness.Rewrite(Sources.longSequenceExpressionFunction 400 0)
+        let baseline = harness.Compile()
+        Assert.Empty((harness.Diff baseline (harness.Compile())).SemanticEdits)
+        harness.Rewrite(Sources.longSequenceExpressionFunction 400 1)
+
+        harness.Diff baseline (harness.Compile()) |> assertSingleMethodBodyEdit "value"
+
+    [<Fact>]
+    let ``long expression chain edit stays a method body edit without exhausting the stack`` () =
+        use harness = new DiffTestHarness()
+        harness.Rewrite(Sources.functionReturning "1")
+        let tcGlobals, baselineImpl = harness.Compile()
+        let functionBody = Sources.firstBindingBody baselineImpl
+
+        let withChainEndingIn terminalValue =
+            let chain = Sources.longExpressionChain tcGlobals 100_000 terminalValue
+            tcGlobals, Sources.replaceBindingBodies (Sources.replaceLambdaBody chain functionBody) baselineImpl
+
+        harness.Diff (withChainEndingIn 1) (withChainEndingIn 2)
+        |> assertSingleMethodBodyEdit "value"
+
+    [<Fact>]
+    let ``deep expression identity fails closed before exhausting the process stack`` () =
+        use harness = new DiffTestHarness()
+        harness.Rewrite(Sources.deeplyNestedFunction 600 1)
+        let baseline = harness.Compile()
+        harness.Rewrite(Sources.deeplyNestedFunction 600 2)
         let updated = harness.Compile()
 
         let result = harness.Diff baseline updated
