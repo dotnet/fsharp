@@ -54,8 +54,25 @@ type internal FSharpEditAndContinueLanguageService private (getSessionStore: uni
         |> List.fold (fun acc key -> if seen.Add key then key :: acc else acc) []
         |> List.rev
 
-    static let tryGetStartupRoot (declaringType: string) =
+    /// Index of the '@' that starts the generated part of a compiler-generated type name, or -1.
+    /// A baseline compiled without hot reload names (`lineNamed`) names these types after source
+    /// lines, `f@12`, where hot reload names them `f@hotreload`.
+    static let generatedNameMarkerIndex (lineNamed: bool) (declaringType: string) =
         let markerIndex = declaringType.IndexOf("@hotreload", StringComparison.Ordinal)
+
+        if markerIndex > 0 || not lineNamed then
+            markerIndex
+        else
+            let simpleName =
+                declaringType.Substring(max (declaringType.LastIndexOf('.')) (declaringType.LastIndexOf('+')) + 1)
+
+            if GeneratedNames.IsLineNumberedSynthesizedName simpleName then
+                declaringType.LastIndexOf('@')
+            else
+                -1
+
+    static let tryGetStartupRoot (lineNamed: bool) (declaringType: string) =
+        let markerIndex = generatedNameMarkerIndex lineNamed declaringType
 
         if markerIndex <= 0 then
             None
@@ -75,6 +92,18 @@ type internal FSharpEditAndContinueLanguageService private (getSessionStore: uni
         let baselineMethods =
             baseline.MethodTokens |> Map.toSeq |> Seq.map fst |> Seq.toArray
 
+        // Without hot reload names, closure types carry source line names. The emitter requires a
+        // restart when such a type moves, so the bodies of the types that keep their names update here.
+        let lineNamed = not (provesSynthesizedNameOrder baseline)
+        let tryGetStartupRoot = tryGetStartupRoot lineNamed
+
+        let isLineNamedTypeOf (memberName: string) (declaringType: string) =
+            let markerIndex = generatedNameMarkerIndex lineNamed declaringType
+
+            lineNamed
+            && markerIndex > 0
+            && declaringType.Substring(0, markerIndex).EndsWith("." + memberName, StringComparison.Ordinal)
+
         let globalStartupRoots =
             baselineMethods
             |> Array.choose (fun candidate -> tryGetStartupRoot candidate.DeclaringType)
@@ -90,6 +119,7 @@ type internal FSharpEditAndContinueLanguageService private (getSessionStore: uni
                     |> Array.choose (fun candidate ->
                         let matchesDeclaringType =
                             candidate.DeclaringType.IndexOf(marker, StringComparison.Ordinal) >= 0
+                            || isLineNamedTypeOf updatedMethod.Name candidate.DeclaringType
 
                         let matchesMethodName = candidate.Name.StartsWith(marker, StringComparison.Ordinal)
 
@@ -112,7 +142,7 @@ type internal FSharpEditAndContinueLanguageService private (getSessionStore: uni
                 baselineMethods
                 |> Array.choose (fun candidate ->
                     let isCompilerGeneratedCompanion =
-                        candidate.DeclaringType.IndexOf("@hotreload", StringComparison.Ordinal) >= 0
+                        generatedNameMarkerIndex lineNamed candidate.DeclaringType > 0
 
                     let inTransitiveScope =
                         startupRoots

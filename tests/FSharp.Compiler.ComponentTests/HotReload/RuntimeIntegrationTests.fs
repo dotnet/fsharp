@@ -5864,6 +5864,7 @@ let run () =
             let baselineSource = orderedHandlersSource "string (value + 1)" probeBody
             let movedSource = orderedHandlersSource "// this line moves the closures below\n    string (value + 2)" probeBody
             let handlerEditSource = orderedHandlersSource "string (value + 2)" probeBody
+            let closureEditSource = orderedHandlersSource "string (value + 2)" "String.length (endpoint input) + 1"
 
             let run (assembly: Assembly) =
                 assembly.GetType("Sample.Probe", throwOnError = true).GetMethod("run").Invoke(null, [||]) :?> string
@@ -5923,8 +5924,10 @@ let run () =
 
                 let expectedBaseline = fullBuild "full-baseline" baselineSource
                 let expectedHandlerEdit = fullBuild "full-handler-edit" handlerEditSource
+                let expectedClosureEdit = fullBuild "full-closure-edit" closureEditSource
                 Assert.Equal("5,foo=5,6,bar=5|2|12", expectedBaseline)
                 Assert.Equal("5,foo=5,6,bar=5|3|12", expectedHandlerEdit)
+                Assert.Equal("5,foo=5,6,bar=5|3|16", expectedClosureEdit)
 
                 let options = optionsFor dllPath fsPath
                 checker.InvalidateAll()
@@ -5981,6 +5984,9 @@ let run () =
 
                 // The session stays usable: an edit that keeps the closure lines applies.
                 Assert.Equal(expectedHandlerEdit, applyAndRun handlerEditSource)
+
+                // An edit inside the closure of `probe` keeps the closure names, so its body updates.
+                Assert.Equal(expectedClosureEdit, applyAndRun closureEditSource)
             finally
                 for context in contexts do
                     try context.Unload() with _ -> ()
