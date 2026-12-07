@@ -440,17 +440,24 @@ let private tyToString (_: DisplayEnv) (ty: TType) =
         let renderArgs tys =
             tys |> List.map render |> String.concat ","
 
+        let withNullness (nullness: Nullness) text =
+            match nullness.Evaluate() with
+            | NullnessInfo.WithNull -> text + "|null"
+            | NullnessInfo.WithoutNull
+            | NullnessInfo.AmbivalentToNull -> text
+
         match ty with
         | TType_forall(typars, bodyTy) ->
             let names = typars |> List.map (fun typar -> typar.DisplayName) |> String.concat ","
             $"forall<{names}>.{render bodyTy}"
-        | TType_app(tcref, typeArgs, _) ->
+        | TType_app(tcref, typeArgs, nullness) ->
             let name = compiledTyconName tcref
 
             if List.isEmpty typeArgs then
                 name
             else
                 $"{name}<{renderArgs typeArgs}>"
+            |> withNullness nullness
         | TType_anon(anonInfo, typeArgs) ->
             let name = anonInfo.ILTypeRef.FullName
 
@@ -461,16 +468,51 @@ let private tyToString (_: DisplayEnv) (ty: TType) =
         | TType_tuple(tupleInfo, typeArgs) ->
             let kind = if evalTupInfoIsStruct tupleInfo then "struct" else "ref"
             $"tuple:{kind}<{renderArgs typeArgs}>"
-        | TType_fun(domainTy, rangeTy, _) -> $"func<{render domainTy},{render rangeTy}>"
+        | TType_fun(domainTy, rangeTy, nullness) -> withNullness nullness $"func<{render domainTy},{render rangeTy}>"
         | TType_ucase(caseRef, typeArgs) -> $"ucase:{compiledTyconName caseRef.TyconRef}.{caseRef.CaseName}<{renderArgs typeArgs}>"
-        | TType_var(typar, _) ->
+        | TType_var(typar, nullness) ->
             match typar.Solution with
-            | Some solution -> render solution
+            | Some solution -> render (addNullnessToTy nullness solution)
             // Name, unlike DisplayName, omits the stamp of an unnamed inference variable.
-            | None -> $"typar:{typar.Name}"
+            | None -> withNullness nullness $"typar:{typar.Name}"
         | TType_measure _ -> normalizeTypeString (ty.ToString())
 
     render ty
+
+/// Nullable reference annotations change the emitted NullableAttribute data, but neither the
+/// runtime type identity nor the IL signature, so identities built on those add them separately.
+let private nullableAnnotations (ty: TType) =
+    let annotations = StringBuilder()
+
+    let annotate (nullness: Nullness) =
+        match nullness.Evaluate() with
+        | NullnessInfo.WithNull -> annotations.Append('?') |> ignore
+        | NullnessInfo.WithoutNull
+        | NullnessInfo.AmbivalentToNull -> annotations.Append('.') |> ignore
+
+    let rec collect ty =
+        match ty with
+        | TType_forall(_, bodyTy) -> collect bodyTy
+        | TType_app(_, typeArgs, nullness) ->
+            annotate nullness
+            List.iter collect typeArgs
+        | TType_fun(domainTy, rangeTy, nullness) ->
+            annotate nullness
+            collect domainTy
+            collect rangeTy
+        | TType_var(typar, nullness) ->
+            match typar.Solution with
+            | Some solution -> collect (addNullnessToTy nullness solution)
+            | None -> annotate nullness
+        | TType_anon(_, typeArgs)
+        | TType_tuple(_, typeArgs)
+        | TType_ucase(_, typeArgs) -> List.iter collect typeArgs
+        | TType_measure _ -> ()
+
+    collect ty
+    let text = annotations.ToString()
+
+    if text.IndexOf('?') >= 0 then $"|nullable:{text}" else ""
 
 let private runtimeNamedTypeIdentity (typeName: string) (args: RuntimeTypeIdentity list) =
     RuntimeTypeIdentity.NamedType(typeName, args)
@@ -1697,6 +1739,7 @@ let private bindingMetadataIdentity (var: Val) =
             string var.IsExtensionMember
             string var.IsCompiledAsTopLevel
             var.LiteralValue |> Option.map constDigest |> Option.defaultValue "none"
+            nullableAnnotations var.Type
         ]
 
 // ---------------------------------------------------------------------------
@@ -2656,7 +2699,8 @@ and private snapshotTycon g denv path (tycon: Tycon) =
         |> List.mapi (fun ordinal typar -> typar.Stamp, ordinal)
         |> Map.ofList
 
-    let renderEntityType = renderTypeForShapeDigest g typarOrdinals denv
+    let renderEntityType ty =
+        renderTypeForShapeDigest g typarOrdinals denv ty + nullableAnnotations ty
 
     let nonFieldText =
         let sb = StringBuilder()
