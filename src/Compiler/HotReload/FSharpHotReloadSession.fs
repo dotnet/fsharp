@@ -1010,6 +1010,8 @@ type FSharpHotReloadSession
     /// committed view, or <see cref="M:FSharp.Compiler.CodeAnalysis.FSharpHotReloadSession.Discard"/>
     /// to drop it (Roslyn's EmitSolutionUpdate/CommitSolutionUpdate/DiscardSolutionUpdate split).
     /// Returns <c>NoActiveSession</c> for projects the session does not track.
+    /// A cancelled call can leave its update staged, so call
+    /// <see cref="M:FSharp.Compiler.CodeAnalysis.FSharpHotReloadSession.Discard"/> before the next emit.
     /// </summary>
     /// <param name="projectSnapshot">The snapshot describing the edited project.</param>
     /// <param name="userOpName">An optional string used for tracing compiler operations associated with this request.</param>
