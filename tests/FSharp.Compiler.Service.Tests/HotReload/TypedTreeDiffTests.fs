@@ -330,6 +330,34 @@ module TypedTreeDiffTests =
         assertSingleMethodBodyEdit expectedMethod result
         assertRequiredCapabilities [ "Baseline"; "GenericUpdateMethod" ] result
 
+    [<Theory>]
+    [<InlineData("let mutable counter = 0\ndo counter <- 5\nlet snapshot = counter", "let mutable counter = 0\nlet snapshot = counter\ndo counter <- 5")>]
+    [<InlineData("let a = System.Console.ReadLine()\nlet b = System.Console.ReadLine()", "let b = System.Console.ReadLine()\nlet a = System.Console.ReadLine()")>]
+    [<InlineData("module A =\n    let a = System.Console.ReadLine()\nmodule B =\n    let b = System.Console.ReadLine()", "module B =\n    let b = System.Console.ReadLine()\nmodule A =\n    let a = System.Console.ReadLine()")>]
+    let ``reordering module initialization requires restart`` (before: string, after: string) =
+        use harness = new DiffTestHarness()
+        diffEditWithAllCapabilities harness before after |> assertRestart RudeEditKind.Unsupported
+
+    [<Theory>]
+    [<InlineData("let a = System.Console.ReadLine()\nlet b = System.Console.ReadLine()", "let a = System.Console.ReadLine()\nlet c = 3\nlet b = System.Console.ReadLine()")>]
+    [<InlineData("let a = 1\ndo printfn \"x\"", "let a = 1\nlet c = 3\ndo printfn \"x\"")>]
+    [<InlineData("let a = 1\nlet b = 2", "let a = 1\nmodule M =\n    let c = 3\nlet b = 2")>]
+    let ``inserting a module value keeps the startup order of existing initializers`` (before: string, after: string) =
+        use harness = new DiffTestHarness()
+        let result = diffEditWithAllCapabilities harness before after
+        Assert.Empty(result.RudeEdits)
+        Assert.NotEmpty(result.SemanticEdits)
+        Assert.All(result.SemanticEdits, fun edit -> Assert.Equal(SemanticEditKind.Insert, edit.Kind))
+
+    [<Theory>]
+    [<InlineData("let a = 1\nlet f () = 2", "let f () = 2\nlet a = 1")>]
+    [<InlineData("[<Literal>]\nlet A = 1\n[<Literal>]\nlet B = 2", "[<Literal>]\nlet B = 2\n[<Literal>]\nlet A = 1")>]
+    let ``moving a declaration that the module initializer does not run produces no edits`` (before: string, after: string) =
+        use harness = new DiffTestHarness()
+        let result = diffEditWithAllCapabilities harness before after
+        Assert.Empty(result.SemanticEdits)
+        Assert.Empty(result.RudeEdits)
+
     [<Fact>]
     let ``unchanged file produces no edits`` () =
         use harness = new DiffTestHarness()
