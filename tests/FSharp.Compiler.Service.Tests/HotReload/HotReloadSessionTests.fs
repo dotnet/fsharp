@@ -960,6 +960,116 @@ let run (gate: Task<int>) (cleanup: Task) (cleanupStarted: TaskCompletionSource)
             Assert.Equal<string list>(driverTypes, types)
             Assert.Equal<(string * byte[]) list>(driverBodies, bodies))
 
+    /// Applies an assembly or module attribute edit with `applyEdit`, which writes the source and emits.
+    /// The session must require a restart, and a later edit that restores the attributes must apply.
+    let private requireRestartForAssemblyAttributeEdit
+        (edit: string)
+        (withMethodEdit: bool)
+        (applyEdit: FSharpChecker -> string -> FSharpProjectOptions -> FSharpHotReloadSession -> string -> Result<FSharpHotReloadDelta, FSharpHotReloadError>)
+        =
+        withProjectDir "fcs-hotreload-assembly-attribute" (fun projectDir ->
+            let path = Path.Combine(projectDir, "Library.fs")
+            let output = Path.Combine(projectDir, "Library.dll")
+
+            // Each attribute: target, source text, attribute type name, expected value blob.
+            let stringValue (text: string) =
+                BitConverter.ToString [| 1uy; 0uy; byte text.Length; yield! Encoding.UTF8.GetBytes text; 0uy; 0uy |]
+
+            let description text =
+                "assembly", $"System.Reflection.AssemblyDescription(\"{text}\")", "AssemblyDescriptionAttribute", stringValue text
+
+            let company =
+                "assembly", "System.Reflection.AssemblyCompany(\"Contoso\")", "AssemblyCompanyAttribute", stringValue "Contoso"
+
+            // The parser rejects the module keyword as an attribute target; the escaped identifier names the same target.
+            let unverifiableCode =
+                "``module``", "System.Security.UnverifiableCode", "UnverifiableCodeAttribute", BitConverter.ToString [| 1uy; 0uy; 0uy; 0uy |]
+
+            // Every case keeps the same `do ()` binding, so the attribute is the only declaration that changes.
+            let before, after =
+                match edit with
+                | "changed" -> [ description "v1" ], [ description "v2" ]
+                | "added" -> [ description "v1" ], [ description "v1"; company ]
+                | "removed" -> [ description "v1"; company ], [ description "v1" ]
+                | "module" -> [ description "v1" ], [ description "v1"; unverifiableCode ]
+                | other -> failwithf "Unknown edit %s" other
+
+            let source attributes (value: int) =
+                let attributeLines =
+                    attributes
+                    |> List.map (fun (target, text, _, _) -> $"[<{target}: {text}>]\n")
+                    |> String.concat ""
+
+                $"module Library\n{attributeLines}do ()\nlet f () = {value}\n"
+
+            let expected attributes =
+                attributes
+                |> List.map (fun (target: string, _, name, value) -> target.Trim '`', name, value)
+
+            let editedNames =
+                [ for target: string, _, name, _ in before @ after -> target.Trim '`', name ] |> set
+
+            let readModuleLevelAttributes () =
+                use image = new PEReader(new MemoryStream(File.ReadAllBytes output))
+                let reader = image.GetMetadataReader()
+
+                let describe target (handles: CustomAttributeHandleCollection) =
+                    [ for handle in handles do
+                          let attribute = reader.GetCustomAttribute handle
+                          let constructor = reader.GetMemberReference(MemberReferenceHandle.op_Explicit attribute.Constructor)
+                          let attributeType = reader.GetTypeReference(TypeReferenceHandle.op_Explicit constructor.Parent)
+                          target, reader.GetString attributeType.Name, BitConverter.ToString(reader.GetBlobBytes attribute.Value) ]
+
+                [
+                    yield! describe "assembly" (reader.GetAssemblyDefinition().GetCustomAttributes())
+                    yield! describe "module" (reader.GetModuleDefinition().GetCustomAttributes())
+                ]
+                |> List.partition (fun (target, name, _) -> editedNames.Contains((target, name)))
+
+            let checker = createChecker ()
+            let baseline = source before 1
+            let options = prepareProjectOptions checker path output baseline []
+            writeAndCompile checker path options baseline true
+            use session = checker.CreateHotReloadSession()
+            addProjectOrFail session (createProjectSnapshot options)
+            let baselineEdited, baselineOther = readModuleLevelAttributes ()
+
+            let applyEdit = applyEdit checker path options session
+
+            match applyEdit (source after (if withMethodEdit then 2 else 1)) with
+            | Error(FSharpHotReloadError.UnsupportedEdit [ rudeEdit ]) ->
+                Assert.Equal("Adding, removing or changing an assembly or module attribute requires a rebuild.", rudeEdit.Message)
+            | Ok delta ->
+                failwithf
+                    "Expected a restart, got a delta with %d updated methods and %d updated types"
+                    delta.UpdatedMethods.Length
+                    delta.UpdatedTypes.Length
+            | Error error -> failwithf "Expected a restart, got %A" error
+
+            // The images confirm the scenario: only the edited attributes differ.
+            let editedEdited, editedOther = readModuleLevelAttributes ()
+            Assert.Equal<(string * string * string) list>(expected before, baselineEdited)
+            Assert.Equal<(string * string * string) list>(expected after, editedEdited)
+            Assert.Equal<(string * string * string) list>(baselineOther, editedOther)
+
+            // A rejected edit does not change the session. With the attributes restored, a body edit applies.
+            match applyEdit (source before 3) with
+            | Ok delta -> Assert.Equal(1, delta.UpdatedMethods.Length)
+            | Error error -> failwithf "Expected a delta after the attributes were restored, got %A" error)
+
+    [<Theory>]
+    [<InlineData("changed", false)>]
+    [<InlineData("changed", true)>]
+    [<InlineData("added", false)>]
+    [<InlineData("added", true)>]
+    [<InlineData("removed", false)>]
+    [<InlineData("removed", true)>]
+    [<InlineData("module", false)>]
+    let ``EmitDelta requires a restart for an assembly attribute edit`` (edit: string, withMethodEdit: bool) =
+        requireRestartForAssemblyAttributeEdit edit withMethodEdit (fun checker path options session source ->
+            writeAndCompile checker path options source false
+            session.EmitDelta(createProjectSnapshot options) |> Async.RunSynchronouslyImmediate)
+
     [<Fact>]
     let ``In-process deterministic emission rejects a wildcard version from an edit`` () =
         withProjectDir "fcs-hotreload-wildcard-version" (fun projectDir ->
