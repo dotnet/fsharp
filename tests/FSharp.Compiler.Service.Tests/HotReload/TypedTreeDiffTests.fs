@@ -19,6 +19,8 @@ open FSharp.Compiler.TypedTreeOps
 
 open FSharp.Compiler.Service.Tests.Common
 
+module EncDebugInfo = FSharp.Compiler.EncMethodDebugInformation
+
 type private DiffTestHarness(?otherOptions: string array) =
     let projectDir =
         let dir = Path.Combine(Path.GetTempPath(), "typed-tree-diff-tests", Guid.NewGuid().ToString("N"))
@@ -193,6 +195,17 @@ module private Sources =
     let deeplyNestedFunction termCount terminalValue =
         let terms = List.replicate termCount "x" |> String.concat " + "
         $"{moduleHeader}let value (x: int) = {terms} + {terminalValue}\n"
+
+    /// 'deep' nests 300 additions to the left, which is past the nesting depth that edit
+    /// classification supports. 'transform' has two lambda occurrences: the List.map argument
+    /// and the lambda nested inside it.
+    let deepExpressionBesideClosures (step: int) =
+        moduleHeader
+        + "let deep (x: int) = x"
+        + String.replicate 300 " + 1"
+        + "\nlet transform (values: int list) =\n"
+        + "    let offset = 1\n"
+        + $"    values |> List.map (fun v -> List.map (fun u -> u + offset + v + {step}) [ v ] |> List.sum)\n"
 
     /// Builds a chain of `length` nodes that each nest the rest in their last child, as
     /// statement sequences, list literals and computation expression continuations do.
@@ -677,6 +690,45 @@ type TypedTreeDiffTests() =
         Assert.Empty(result.SemanticEdits)
         let rudeEdit = Assert.Single(result.RudeEdits)
         Assert.Equal(RudeEditKind.Unsupported, rudeEdit.Kind)
+
+    [<Fact>]
+    member _.``edit beside an expression past the depth budget requires restart`` () =
+        use harness = new DiffTestHarness()
+        harness.Rewrite(Sources.deepExpressionBesideClosures 0)
+        let baseline = harness.Compile()
+        harness.Rewrite(Sources.deepExpressionBesideClosures 1)
+
+        let result = harness.Diff baseline (harness.Compile())
+
+        Assert.Empty(result.SemanticEdits)
+        let rudeEdit = Assert.Single(result.RudeEdits)
+        Assert.Equal(RudeEditKind.Unsupported, rudeEdit.Kind)
+        Assert.Equal("Expression identity exceeded the supported nesting depth.", rudeEdit.Message)
+
+    [<Fact>]
+    member _.``baseline debug information keeps sibling closures beside an expression past the depth budget`` () =
+        use harness = new DiffTestHarness()
+        harness.Rewrite(Sources.deepExpressionBesideClosures 0)
+        let tcGlobals, implFile = harness.Compile()
+
+        let transform =
+            collectMemberDebugInfoInputs tcGlobals implFile
+            |> List.find (fun input -> input.Symbol.LogicalName = "transform")
+
+        Assert.Equal(2, transform.LambdaOccurrences.Length)
+
+        // The rows that the flag-on compile hands to the portable PDB writer.
+        let rows =
+            EncDebugInfo.computeMethodCustomDebugInfoRows tcGlobals [ implFile ] Map.empty
+
+        let lambdaMap =
+            rows["transform"]
+            |> List.filter (fun row -> row.KindGuid = EncDebugInfo.PortableCustomDebugInfoKinds.encLambdaAndClosureMap)
+            |> Assert.Single
+
+        let _, closures, lambdas = EncDebugInfo.deserializeLambdaMap lambdaMap.Blob
+        Assert.Equal(2, lambdas.Length)
+        Assert.Equal(2, closures.Length)
 
     [<Fact>]
     member _.``deep decision tree identity fails closed before exhausting the process stack`` () =
