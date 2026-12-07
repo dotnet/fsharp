@@ -19,7 +19,7 @@ open FSharp.Compiler.TypedTreeOps
 
 open FSharp.Compiler.Service.Tests.Common
 
-type private DiffTestHarness() =
+type private DiffTestHarness(?otherOptions: string array) =
     let projectDir =
         let dir = Path.Combine(Path.GetTempPath(), "typed-tree-diff-tests", Guid.NewGuid().ToString("N"))
         Directory.CreateDirectory(dir) |> ignore
@@ -53,7 +53,8 @@ type private DiffTestHarness() =
             | getter -> getter.Invoke(projectResults, [||])
         | property -> property.GetValue(projectResults)
 
-    let args = mkProjectCommandLineArgs(dllPath, [ filePath ])
+    let args =
+        Array.append (mkProjectCommandLineArgs(dllPath, [ filePath ])) (defaultArg otherOptions [||])
 
     let projectOptions =
         {
@@ -320,6 +321,29 @@ type TypedTreeDiffTests() =
     member _.``inferred generic body edit stays a method body edit`` (before: string, after: string, expectedMethod: string) =
         use harness = new DiffTestHarness()
         diffEditWithAllCapabilities harness before after |> assertSingleMethodBodyEdit expectedMethod
+
+    [<Theory>]
+    [<InlineData("let f (x: string) = 1", "let f (x: string | null) = 1", "SignatureChange")>]
+    [<InlineData("let f (x: string) : string = x", "let f (x: string) : string | null = x", "SignatureChange")>]
+    [<InlineData("let f (x: list<string>) = 1", "let f (x: list<string | null>) = 1", "SignatureChange")>]
+    [<InlineData("type R = { X: string }", "type R = { X: string | null }", "TypeLayoutChange")>]
+    [<InlineData("type U = A of string", "type U = A of (string | null)", "TypeLayoutChange")>]
+    [<InlineData("type C() =\n    [<DefaultValue>] val mutable F: string", "type C() =\n    [<DefaultValue>] val mutable F: string | null", "TypeLayoutChange")>]
+    [<InlineData("type I = abstract M: string -> int", "type I = abstract M: (string | null) -> int", "TypeLayoutChange")>]
+    member _.``nullable annotation change requires restart`` (before: string, after: string, expectedKind: string) =
+        use harness = new DiffTestHarness([| "--checknulls+" |])
+        let result = diffEditWithAllCapabilities harness before after
+        Assert.Contains(result.RudeEdits, fun edit -> string edit.Kind = expectedKind)
+
+    [<Fact>]
+    member _.``body edit of a nullable-annotated function stays a method body edit`` () =
+        use harness = new DiffTestHarness([| "--checknulls+" |])
+
+        diffEditWithAllCapabilities
+            harness
+            "let f (x: string | null) = match x with null -> 0 | s -> s.Length"
+            "let f (x: string | null) = match x with null -> 0 | s -> s.Length + 1"
+        |> assertSingleMethodBodyEdit "f"
 
     [<Fact>]
     member _.``unchanged file produces no edits`` () =
