@@ -345,6 +345,39 @@ type TypedTreeDiffTests() =
             "let f (x: string | null) = match x with null -> 0 | s -> s.Length + 1"
         |> assertSingleMethodBodyEdit "f"
 
+    [<Theory>]
+    [<InlineData("type A = int", "type A = string")>]
+    [<InlineData("type A = int\nlet f () = box Unchecked.defaultof<A>", "type A = string\nlet f () = box Unchecked.defaultof<A>")>]
+    [<InlineData("type A = int\nlet f () = typeof<A>.Name", "type A = string\nlet f () = typeof<A>.Name")>]
+    [<InlineData("type A = int\nlet f () = sizeof<A>", "type A = int64\nlet f () = sizeof<A>")>]
+    [<InlineData("type Pair<'a> = 'a * 'a", "type Pair<'a> = 'a * int")>]
+    member _.``abbreviation retarget requires restart`` (before: string, after: string) =
+        use harness = new DiffTestHarness()
+        diffEditWithAllCapabilities harness before after |> assertRestart RudeEditKind.TypeLayoutChange
+
+    [<Fact>]
+    member _.``nullable abbreviation retarget requires restart`` () =
+        use harness = new DiffTestHarness([| "--checknulls+" |])
+
+        diffEditWithAllCapabilities harness "type A = string" "type A = string | null"
+        |> assertRestart RudeEditKind.TypeLayoutChange
+
+    [<Theory>]
+    [<InlineData("[<Measure>] type m\n[<Measure>] type s\ntype A = float<m>\nlet f (x: A) = x", "[<Measure>] type m\n[<Measure>] type s\ntype A = float<s>\nlet f (x: A) = x")>]
+    [<InlineData("[<Measure>] type m\n[<Measure>] type s\n[<Measure>] type q = m", "[<Measure>] type m\n[<Measure>] type s\n[<Measure>] type q = s")>]
+    member _.``measure-only abbreviation retarget produces no edits`` (before: string, after: string) =
+        use harness = new DiffTestHarness()
+        let result = diffEditWithAllCapabilities harness before after
+        Assert.Empty(result.SemanticEdits)
+        Assert.Empty(result.RudeEdits)
+
+    [<Fact>]
+    member _.``body edit beside an abbreviation stays a method body edit`` () =
+        use harness = new DiffTestHarness()
+
+        diffEditWithAllCapabilities harness "type A = int\nlet f (x: A) = x + 1" "type A = int\nlet f (x: A) = x + 2"
+        |> assertSingleMethodBodyEdit "f"
+
     [<Fact>]
     member _.``unchanged file produces no edits`` () =
         use harness = new DiffTestHarness()
