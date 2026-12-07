@@ -466,8 +466,8 @@ let private tyToString (_: DisplayEnv) (ty: TType) =
         | TType_var(typar, _) ->
             match typar.Solution with
             | Some solution -> render solution
-            | None when typar.IsCompilerGenerated -> "inference-variable"
-            | None -> $"typar:{typar.DisplayName}"
+            // Name, unlike DisplayName, omits the stamp of an unnamed inference variable.
+            | None -> $"typar:{typar.Name}"
         | TType_measure _ -> normalizeTypeString (ty.ToString())
 
     render ty

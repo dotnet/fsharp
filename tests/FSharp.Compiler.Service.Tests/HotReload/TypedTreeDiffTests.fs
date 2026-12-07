@@ -205,6 +205,44 @@ module TypedTreeDiffTests =
         let actual = result.RequiredCapabilities |> List.map (fun capability -> capability.Name)
         Assert.Equal<string list>(expected, actual)
 
+    /// Asserts that recompiling `before` gives no edits, then diffs `before` against `after`
+    /// with every runtime capability granted.
+    let private diffEditWithAllCapabilities (harness: DiffTestHarness) (before: string) (after: string) =
+        let compile declaration =
+            harness.Rewrite(Sources.moduleHeader + declaration + "\n")
+            harness.Compile()
+
+        let baseline = compile before
+        let unchanged = harness.DiffWith EditAndContinueCapabilities.All baseline (compile before)
+        Assert.Empty(unchanged.SemanticEdits)
+        Assert.Empty(unchanged.RudeEdits)
+        harness.DiffWith EditAndContinueCapabilities.All baseline (compile after)
+
+    let private assertRestart (expectedKind: RudeEditKind) (result: TypedTreeDiffResult) =
+        Assert.Empty(result.SemanticEdits)
+        Assert.Contains(result.RudeEdits, fun edit -> edit.Kind = expectedKind)
+
+    let private assertSingleMethodBodyEdit (expectedMethod: string) (result: TypedTreeDiffResult) =
+        Assert.Empty(result.RudeEdits)
+        let edit = Assert.Single(result.SemanticEdits)
+        Assert.Equal(SemanticEditKind.MethodBody, edit.Kind)
+        Assert.Equal(expectedMethod, edit.Symbol.LogicalName)
+
+    [<Theory>]
+    [<InlineData("let first x y = x", "let first x y = y")>]
+    [<InlineData("let pair x y = (x, y)", "let pair x y = (y, x)")>]
+    [<InlineData("type C() = member _.M x y = x", "type C() = member _.M x y = y")>]
+    let ``inferred generic signature change requires restart`` (before: string, after: string) =
+        use harness = new DiffTestHarness()
+        diffEditWithAllCapabilities harness before after |> assertRestart RudeEditKind.SignatureChange
+
+    [<Theory>]
+    [<InlineData("let pair x y = (x, y)", "let pair x y = (x, y) |> id", "pair")>]
+    [<InlineData("type C() = member _.M x y = x", "type C() = member _.M x y = id x", "M")>]
+    let ``inferred generic body edit stays a method body edit`` (before: string, after: string, expectedMethod: string) =
+        use harness = new DiffTestHarness()
+        diffEditWithAllCapabilities harness before after |> assertSingleMethodBodyEdit expectedMethod
+
     [<Fact>]
     let ``unchanged file produces no edits`` () =
         use harness = new DiffTestHarness()
