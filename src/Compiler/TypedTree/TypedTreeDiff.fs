@@ -778,7 +778,37 @@ let private constDigest (c: Const) =
 
 /// Generates a stable digest for TOp operations, handling F#-specific constructs
 /// that have non-informative ToString() output.
-let private opDigest (denv: DisplayEnv) (op: TOp) =
+/// Names locals the same way in every compilation of an unchanged body. The name of a
+/// compiler-generated local can carry a process-unique number, such as
+/// 'activePatternResult1234', so a generated local is named by its order of first occurrence.
+[<Sealed>]
+type private LocalNames() =
+    let generatedLocals = Dictionary<Stamp, int>()
+
+    member _.Identity(local: Val) =
+        if local.IsCompilerGenerated then
+            let ordinal =
+                match generatedLocals.TryGetValue local.Stamp with
+                | true, ordinal -> ordinal
+                | _ ->
+                    let ordinal = generatedLocals.Count
+                    generatedLocals.Add(local.Stamp, ordinal)
+                    ordinal
+
+            $"generated-local:{ordinal}"
+        else
+            $"local:{local.LogicalName}"
+
+let private valUseFlagIdentity denv (flag: ValUseFlag) =
+    match flag with
+    // The constrained type can be a solved inference variable, whose ToString includes its stamp.
+    | PossibleConstrainedCall ty -> $"PossibleConstrainedCall:{tyToString denv ty}"
+    | NormalValUse -> "NormalValUse"
+    | CtorValUsedAsSuperInit -> "CtorValUsedAsSuperInit"
+    | CtorValUsedAsSelfInit -> "CtorValUsedAsSelfInit"
+    | VSlotDirectCall -> "VSlotDirectCall"
+
+let private opDigest (denv: DisplayEnv) (locals: LocalNames) (op: TOp) =
     match op with
     | TOp.UnionCase ucref -> "UnionCase:" + ucref.CaseName
     | TOp.ExnConstr ecref -> "ExnConstr:" + ecref.LogicalName
@@ -836,8 +866,8 @@ let private opDigest (denv: DisplayEnv) (op: TOp) =
     | TOp.Goto label -> "Goto:" + string label
     | TOp.Label label -> "Label:" + string label
     | TOp.TraitCall traitInfo -> "TraitCall:" + traitInfo.MemberLogicalName
-    | TOp.LValueOp(lvOp, vref) -> "LValueOp:" + string lvOp + ":" + vref.LogicalName
-    | TOp.DebugLocalScope(vref, name) -> "DebugLocalScope:" + vref.LogicalName + ":" + name
+    | TOp.LValueOp(lvOp, vref) -> "LValueOp:" + string lvOp + ":" + locals.Identity vref.Deref
+    | TOp.DebugLocalScope(vref, name) -> "DebugLocalScope:" + locals.Identity vref.Deref + ":" + name
     | TOp.ILCall(isVirtual, isProtected, isStruct, isCtor, valUseFlag, isProperty, noTailCall, ilMethRef, _, _, _) ->
         "ILCall:"
         + string isVirtual
@@ -848,7 +878,7 @@ let private opDigest (denv: DisplayEnv) (op: TOp) =
         + ":"
         + string isCtor
         + ":"
-        + string valUseFlag
+        + valUseFlagIdentity denv valUseFlag
         + ":"
         + string isProperty
         + ":"
@@ -1036,8 +1066,8 @@ let private collectLoweredShapeInfo (g: TcGlobals) (typarOrdinals: Map<Stamp, in
 
     lambdaDigest, stateMachineDigest, queryDigest
 
-let rec private exprDigest (denv: DisplayEnv) (expr: Expr) =
-    let recurse = exprDigest denv
+let rec private exprDigestCore (denv: DisplayEnv) (locals: LocalNames) (expr: Expr) =
+    let recurse = exprDigestCore denv locals
 
     match expr with
     | Expr.Const(c, _, ty) -> [ 1; stableHash (constDigest c); stableHash (tyToString denv ty) ] |> hashList
@@ -1050,7 +1080,7 @@ let rec private exprDigest (denv: DisplayEnv) (expr: Expr) =
             | None ->
                 // Local/parameter stamps are reallocated each compilation.
                 // Hash by logical identity so unchanged method bodies stay stable across generations.
-                stableHash $"local:{vref.LogicalName}|ty={tyToString denv vref.Type}"
+                stableHash $"{locals.Identity vref.Deref}|ty={tyToString denv vref.Type}"
 
         hashCombine 2 referenceHash
     | Expr.App(funcExpr, _, _, args, _) ->
@@ -1060,7 +1090,7 @@ let rec private exprDigest (denv: DisplayEnv) (expr: Expr) =
     | Expr.Sequential(expr1, expr2, _, _) -> hashCombine (hashCombine 4 (recurse expr1)) (recurse expr2)
     | Expr.Lambda(_, _, _, valParams, bodyExpr, _, _) ->
         let paramsHash =
-            valParams |> Seq.map (fun v -> stableHash v.LogicalName) |> hashList
+            valParams |> Seq.map (locals.Identity >> stableHash) |> hashList
 
         hashCombine (hashCombine 5 paramsHash) (recurse bodyExpr)
     | Expr.TyLambda(_, typars, bodyExpr, _, _) ->
@@ -1068,10 +1098,10 @@ let rec private exprDigest (denv: DisplayEnv) (expr: Expr) =
 
         hashCombine (hashCombine 6 typarHash) (recurse bodyExpr)
     | Expr.Let(binding, bodyExpr, _, _) ->
-        let bindHash = bindingDigest denv binding
+        let bindHash = bindingDigest denv locals binding
         hashCombine (hashCombine 7 bindHash) (recurse bodyExpr)
     | Expr.LetRec(bindings, bodyExpr, _, _) ->
-        let bindsHash = bindings |> Seq.map (bindingDigest denv) |> hashList
+        let bindsHash = bindings |> Seq.map (bindingDigest denv locals) |> hashList
 
         hashCombine (hashCombine 8 bindsHash) (recurse bodyExpr)
     | Expr.Match(_, _, _, targets, _, _) ->
@@ -1080,14 +1110,14 @@ let rec private exprDigest (denv: DisplayEnv) (expr: Expr) =
             |> Array.map (fun tgt ->
                 match tgt with
                 | TTarget(boundVals, targetExpr, _) ->
-                    let valsHash = boundVals |> Seq.map (fun v -> stableHash v.LogicalName) |> hashList
+                    let valsHash = boundVals |> Seq.map (locals.Identity >> stableHash) |> hashList
 
                     hashCombine valsHash (recurse targetExpr))
             |> hashList
 
         hashCombine 9 targetsHash
     | Expr.Op(op, typeArgs, args, _) ->
-        let opHash = stableHash (opDigest denv op)
+        let opHash = stableHash (opDigest denv locals op)
         let argsHash = args |> Seq.map recurse |> hashList
         let tyHash = typeArgs |> Seq.map (tyToString denv >> stableHash) |> hashList
 
@@ -1124,9 +1154,11 @@ let rec private exprDigest (denv: DisplayEnv) (expr: Expr) =
     | Expr.WitnessArg(traitInfo, _) -> hashCombine 14 (stableHash traitInfo.MemberLogicalName)
     | Expr.StaticOptimization(_, onExpr, elseExpr, _) -> hashCombine (hashCombine 15 (recurse onExpr)) (recurse elseExpr)
 
-and private bindingDigest denv (TBind(var, body, _)) =
+and private bindingDigest denv locals (TBind(var, body, _)) =
     let sigHash = tyToString denv var.Type |> stableHash
-    hashCombine sigHash (exprDigest denv body)
+    hashCombine sigHash (exprDigestCore denv locals body)
+
+let private exprDigest denv expr = exprDigestCore denv (LocalNames()) expr
 
 let private identityNode (tag: string) (fields: string seq) =
     let builder = StringBuilder(tag)
@@ -1136,11 +1168,11 @@ let private identityNode (tag: string) (fields: string seq) =
 
     builder.ToString()
 
-let private valIdentity denv (vref: ValRef) =
+let private valIdentity denv (locals: LocalNames) (vref: ValRef) =
     let stableName =
         match tryStableValReferenceIdentity vref with
         | Some identity -> identity
-        | None -> $"local:{vref.LogicalName}"
+        | None -> locals.Identity vref.Deref
 
     identityNode "val" [ stableName; tyToString denv vref.Type ]
 
@@ -1273,7 +1305,7 @@ let rec private containsProvidedGeneratedType ty =
 
 /// Produces an exhaustive, payload-sensitive identity for every TOp case. Debug-point
 /// payloads are intentionally excluded because they do not alter emitted instructions.
-let private opIdentity denv (op: TOp) =
+let private opIdentity denv (locals: LocalNames) (op: TOp) =
     let caseName (caseRef: UnionCaseRef) =
         $"{compiledTyconName caseRef.TyconRef}.{caseRef.CaseName}"
 
@@ -1316,9 +1348,9 @@ let private opIdentity denv (op: TOp) =
     | TOp.Goto label -> identityNode "goto" [ string label ]
     | TOp.Label label -> identityNode "label" [ string label ]
     | TOp.TraitCall traitInfo -> traitIdentity denv traitInfo
-    | TOp.LValueOp(operation, vref) -> identityNode "lvalue" [ string operation; valIdentity denv vref ]
+    | TOp.LValueOp(operation, vref) -> identityNode "lvalue" [ string operation; valIdentity denv locals vref ]
     // Runtime-async lowering exposes this storage under a source-level debug name.
-    | TOp.DebugLocalScope(vref, name) -> identityNode "debug-local-scope" [ valIdentity denv vref; name ]
+    | TOp.DebugLocalScope(vref, name) -> identityNode "debug-local-scope" [ valIdentity denv locals vref; name ]
     | TOp.ILCall(isVirtual,
                  isProtected,
                  isStruct,
@@ -1347,7 +1379,7 @@ let private opIdentity denv (op: TOp) =
                 string isProtected
                 string isStruct
                 string isCtor
-                string valUseFlag
+                valUseFlagIdentity denv valUseFlag
                 string isProperty
                 string noTailCall
                 methodIdentity
@@ -1360,7 +1392,10 @@ exception private ExpressionIdentityTraversalFailed of string
 
 type private ExpressionIdentityTraversal() =
     let activeLinks = HashSet<Expr ref>(HashIdentity.Reference)
+    let locals = LocalNames()
     let mutable depth = 0
+
+    member _.Locals = locals
 
     member _.EnterNode() =
         // Expressions and decision trees share one budget because their mutually
@@ -1393,13 +1428,14 @@ let rec private exprIdentityCore (denv: DisplayEnv) (traversal: ExpressionIdenti
 
         match expr with
         | Expr.Const(value, _, ty) -> identityNode "const" [ constDigest value; tyToString denv ty ]
-        | Expr.Val(vref, _, _) -> valIdentity denv vref
+        | Expr.Val(vref, _, _) -> valIdentity denv traversal.Locals vref
         | Expr.App(functionExpr, _, typeArgs, args, _) -> identityNode "app" [ recurse functionExpr; types typeArgs; expressions args ]
         | Expr.Sequential(first, second, kind, _) -> identityNode "sequential" [ string kind; recurse first; recurse second ]
         | Expr.Lambda(_, _, _, parameters, body, _, _) ->
             let parameterIdentity =
                 parameters
-                |> Seq.map (fun parameter -> identityNode "parameter" [ parameter.LogicalName; tyToString denv parameter.Type ])
+                |> Seq.map (fun parameter ->
+                    identityNode "parameter" [ traversal.Locals.Identity parameter; tyToString denv parameter.Type ])
                 |> identityNode "parameters"
 
             identityNode "lambda" [ parameterIdentity; recurse body ]
@@ -1430,7 +1466,8 @@ let rec private exprIdentityCore (denv: DisplayEnv) (traversal: ExpressionIdenti
                         "target"
                         [
                             boundValues
-                            |> Seq.map (fun value -> identityNode "bound" [ value.LogicalName; tyToString denv value.Type ])
+                            |> Seq.map (fun value ->
+                                identityNode "bound" [ traversal.Locals.Identity value; tyToString denv value.Type ])
                             |> identityNode "values"
                             stateFlags
                             |> Option.map (Seq.map string >> identityNode "state-flags")
@@ -1446,7 +1483,7 @@ let rec private exprIdentityCore (denv: DisplayEnv) (traversal: ExpressionIdenti
                     targetIdentity
                     tyToString denv exprType
                 ]
-        | Expr.Op(op, typeArgs, args, _) -> identityNode "op" [ opIdentity denv op; types typeArgs; expressions args ]
+        | Expr.Op(op, typeArgs, args, _) -> identityNode "op" [ opIdentity denv traversal.Locals op; types typeArgs; expressions args ]
         | Expr.Obj(_, objectType, baseValue, ctorCall, overrides, interfaceImpls, _) ->
             let methodIdentity (TObjExprMethod(slotSignature, attributes, typeParameters, parameters, body, _)) =
                 identityNode
@@ -1461,7 +1498,8 @@ let rec private exprIdentityCore (denv: DisplayEnv) (traversal: ExpressionIdenti
                         |> identityNode "type-parameters"
                         parameters
                         |> Seq.concat
-                        |> Seq.map (fun parameter -> identityNode "parameter" [ parameter.LogicalName; tyToString denv parameter.Type ])
+                        |> Seq.map (fun parameter ->
+                            identityNode "parameter" [ traversal.Locals.Identity parameter; tyToString denv parameter.Type ])
                         |> identityNode "parameters"
                         recurse body
                     ]
@@ -1471,7 +1509,7 @@ let rec private exprIdentityCore (denv: DisplayEnv) (traversal: ExpressionIdenti
                 [
                     tyToString denv objectType
                     baseValue
-                    |> Option.map (mkLocalValRef >> valIdentity denv)
+                    |> Option.map (mkLocalValRef >> valIdentity denv traversal.Locals)
                     |> Option.defaultValue "none"
                     recurse ctorCall
                     overrides |> Seq.map methodIdentity |> identityNode "overrides"
@@ -1521,7 +1559,7 @@ and private bindingIdentityCore denv traversal (TBind(var, body, _)) =
     identityNode
         "binding"
         [
-            var.LogicalName
+            traversal.Locals.Identity var
             tyToString denv var.Type
             exprIdentityCore denv traversal body
         ]
@@ -1591,7 +1629,7 @@ and private decisionTestIdentityCore denv traversal test =
                     identityNode
                         "active-pattern-value"
                         [
-                            valIdentity denv vref
+                            valIdentity denv traversal.Locals vref
                             typeArgs |> Seq.map (tyToString denv) |> identityNode "types"
                         ])
                 |> Option.defaultValue "none"
@@ -1648,7 +1686,7 @@ and private attribIdentityCore denv traversal (Attrib(typeRef, kind, unnamedArgs
     let kindIdentity =
         match kind with
         | AttribKind.ILAttrib methodRef -> identityNode "il-attribute" [ ilMethodReferenceIdentity methodRef ]
-        | AttribKind.FSAttrib valueRef -> identityNode "fs-attribute" [ valIdentity denv valueRef ]
+        | AttribKind.FSAttrib valueRef -> identityNode "fs-attribute" [ valIdentity denv traversal.Locals valueRef ]
 
     let namedArgIdentity (AttribNamedArg(name, ty, isField, value)) =
         identityNode "named-argument" [ name; tyToString denv ty; string isField; expressionIdentity value ]
