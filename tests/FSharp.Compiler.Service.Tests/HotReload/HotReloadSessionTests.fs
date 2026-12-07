@@ -991,6 +991,53 @@ let run (gate: Task<int>) (cleanup: Task) (cleanupStarted: TaskCompletionSource)
                     Assert.Equal((expectedError = 0), File.Exists driverOutput)
                     Assert.Empty(emitEdit accepted))))
 
+    [<Theory>]
+    [<InlineData("")>]
+    [<InlineData("--always-inline+")>]
+    [<InlineData("--standalone")>]
+    let ``Checked project emission writes the same code and assembly metadata as fsc`` (flag: string) =
+        withProjectDir "fcs-hotreload-driver-parity" (fun projectDir ->
+            let source = "module Library\nlet inline twice (x: int) = x + x\nlet f (y: int) = twice y\n"
+            let path = Path.Combine(projectDir, "Library.fs")
+            let output = Path.Combine(projectDir, "Library.dll")
+            File.WriteAllText(path, source)
+            let checker = createChecker ()
+            let options = prepareProjectOptions checker path output source (if flag = "" then [] else [ flag ])
+
+            let describe (assembly: byte[]) =
+                use image = new PEReader(new MemoryStream(assembly))
+                let reader = image.GetMetadataReader()
+
+                let assemblyAttributes =
+                    [ for handle in reader.GetAssemblyDefinition().GetCustomAttributes() do
+                          let attribute = reader.GetCustomAttribute handle
+                          let constructor = reader.GetMemberReference(MemberReferenceHandle.op_Explicit attribute.Constructor)
+                          let attributeType = reader.GetTypeReference(TypeReferenceHandle.op_Explicit constructor.Parent)
+                          reader.GetString attributeType.Name, reader.GetBlobBytes attribute.Value ]
+
+                let methodBodies =
+                    [ for handle in reader.MethodDefinitions do
+                          let definition = reader.GetMethodDefinition handle
+
+                          let body =
+                              if definition.RelativeVirtualAddress = 0 then
+                                  [||]
+                              else
+                                  image.GetMethodBody(definition.RelativeVirtualAddress).GetILBytes()
+
+                          reader.GetString definition.Name, body ]
+
+                reader.MetadataVersion, assemblyAttributes, readTypeNames assembly, methodBodies
+
+            compileProject checker options true
+            let driverVersion, driverAttributes, driverTypes, driverBodies = describe (File.ReadAllBytes output)
+            let results = checkProjectOrFail checker options
+            let version, attributes, types, bodies = describe (compileFromCheckedProjectAndReadBytes checker results output)
+            Assert.Equal(driverVersion, version)
+            Assert.Equal<(string * byte[]) list>(driverAttributes, attributes)
+            Assert.Equal<string list>(driverTypes, types)
+            Assert.Equal<(string * byte[]) list>(driverBodies, bodies))
+
     [<Fact>]
     let ``In-process deterministic emission rejects a wildcard version from an edit`` () =
         withProjectDir "fcs-hotreload-wildcard-version" (fun projectDir ->
