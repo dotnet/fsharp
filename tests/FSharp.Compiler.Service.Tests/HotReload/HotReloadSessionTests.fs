@@ -132,7 +132,10 @@ module HotReloadSessionTests =
             )
             |> Async.RunSynchronouslyImmediate
 
+        // A project compiles with project rules. With script rules the in-process compile is not
+        // the compilation that fsc runs for the baseline.
         { projectOptions with
+            UseScriptResolutionRules = false
             SourceFiles = [| fsPath |]
             OtherOptions =
                 projectOptions.OtherOptions
@@ -2987,7 +2990,7 @@ let probe () =
         runCase "disk-started" true
 
     [<Fact>]
-    let ``G2 flag-on replay endpoint bucket uses recorded snapshot and old baselines fail closed`` () =
+    let ``G2 flag-on replay endpoint bucket emits from a recorded or reconstructed snapshot`` () =
         let runCase caseLabel disableSnapshotCdi =
             withProjectDir $"fcs-hotreload-session-g2-replay-endpoint-bucket-{caseLabel}" (fun projectDir ->
                 let fsPath = Path.Combine(projectDir, "Library.fs")
@@ -3069,25 +3072,15 @@ let probe input =
                         checker.NotifyFileChanged(fsPath, options) |> Async.RunSynchronouslyImmediate
                         session.EmitDelta(createProjectSnapshot options) |> Async.RunSynchronouslyImmediate)
 
-                if disableSnapshotCdi then
-                    match result with
-                    | Error(FSharpHotReloadError.UnsupportedEdit edits) ->
-                        let message =
-                            edits
-                            |> List.map (fun edit -> $"{edit.Id}: {edit.Message}")
-                            |> String.concat Environment.NewLine
-
-                        Assert.DoesNotContain("DeltaEmissionFailed", message)
-                    | Error other -> failwithf "Expected UnsupportedEdit, got %A" other
-                    | Ok _ -> failwith "Expected old replay-only baseline to fail closed."
-                else
-                    match result with
-                    | Ok _ ->
-                        File.ReadAllBytes dllPath
-                        |> readTypeNames
-                        |> assertReplayEndpointTypeNames $"G2 replay endpoint fresh {caseLabel}"
-                        |> ignore
-                    | Error error -> failwithf "Expected recorded replay-only baseline to emit a delta, got %A" error)
+                // A baseline without the recorded snapshot rebuilds this bucket from its IL. For this
+                // shape the delta then gives the same results as a full compile.
+                match result with
+                | Ok _ ->
+                    File.ReadAllBytes dllPath
+                    |> readTypeNames
+                    |> assertReplayEndpointTypeNames $"G2 replay endpoint fresh {caseLabel}"
+                    |> ignore
+                | Error error -> failwithf "Expected the replay-only baseline to emit a delta, got %A" error)
 
         runCase "recorded" false
         runCase "old-baseline-fallback" true
