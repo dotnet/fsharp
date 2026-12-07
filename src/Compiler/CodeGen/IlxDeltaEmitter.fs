@@ -46,6 +46,19 @@ let private normalizeGeneratedFieldName (name: string) =
     | idx when idx > 0 -> name.Substring(0, idx)
     | _ -> name
 
+/// The baseline holds the declared bytes. An image read extends the fresh data to the next data item.
+let private startsWithStaticData (baselineData: byte[]) (data: byte[]) =
+    data.Length >= baselineData.Length
+    && ReadOnlySpan<byte>(data, 0, baselineData.Length).SequenceEqual(ReadOnlySpan<byte>(baselineData))
+
+/// A constant-data value type has an explicit size and no fields.
+let private isStaticDataValueType (typeDef: ILTypeDef) =
+    typeDef.IsStructOrEnum
+    && typeDef.Fields.AsList().IsEmpty
+    && (match typeDef.Layout with
+        | ILTypeDefLayout.Explicit { Size = Some _ } -> true
+        | _ -> false)
+
 /// Returns a synthesized-type match only when structural matching produced one
 /// unambiguous candidate; recorded snapshots never justify choosing an arbitrary row.
 let internal tryGetUniqueSynthesizedTypeMatch (matches: 'T array) =
@@ -4284,6 +4297,15 @@ let private collectDefinitionMappings
                         (mkRefForNestedILTypeDef ILScopeRef.Local (enclosing, typeDef)).FullName
 
                     addAddedTypeDefinition enclosing typeDef fullName newTypeToken
+                | None when isStaticDataValueType typeDef ->
+                    let fullName =
+                        (mkRefForNestedILTypeDef ILScopeRef.Local (enclosing, typeDef)).FullName
+
+                    raise (
+                        HotReloadUnsupportedEditException(
+                            $"Edit adds constant data of a new size ('{fullName}'); hot reload deltas cannot express FieldRVA rows yet. Please rebuild."
+                        )
+                    )
                 | None when IsCompilerGeneratedName typeDef.Name ->
                     // A compiler-generated type (closure/CE-lowering class, under either the
                     // stable `@hotreload...` naming scheme or the external/fresh-fsc `@<line>`
@@ -4322,20 +4344,36 @@ let private collectDefinitionMappings
                 if declaringTypeIsAdded then
                     None
                 else
-                    match request.Baseline.FieldTokens |> Map.tryFind fieldKey with
-                    | Some token -> Some token
-                    | None ->
-                        let sanitizedTarget = normalizeGeneratedFieldName fieldDef.Name
-
-                        request.Baseline.FieldTokens
-                        |> Map.tryPick (fun key token ->
-                            if key.DeclaringType = baselineDeclaringType && key.FieldType = fieldDef.FieldType then
-                                if normalizeGeneratedFieldName key.Name = sanitizedTarget then
-                                    Some token
-                                else
-                                    None
+                    match fieldDef.Data with
+                    | Some data ->
+                        // The name of a static data field comes from a source line. Pairing by
+                        // data keeps the baseline row across a line shift, and changed data
+                        // never reuses a row whose bytes the runtime already mapped.
+                        request.Baseline.StaticFieldData
+                        |> Map.tryPick (fun key baselineData ->
+                            if
+                                key.DeclaringType = baselineDeclaringType
+                                && key.FieldType = fieldDef.FieldType
+                                && startsWithStaticData baselineData data
+                            then
+                                request.Baseline.FieldTokens |> Map.tryFind key
                             else
                                 None)
+                    | None ->
+                        match request.Baseline.FieldTokens |> Map.tryFind fieldKey with
+                        | Some token -> Some token
+                        | None ->
+                            let sanitizedTarget = normalizeGeneratedFieldName fieldDef.Name
+
+                            request.Baseline.FieldTokens
+                            |> Map.tryPick (fun key token ->
+                                if key.DeclaringType = baselineDeclaringType && key.FieldType = fieldDef.FieldType then
+                                    if normalizeGeneratedFieldName key.Name = sanitizedTarget then
+                                        Some token
+                                    else
+                                        None
+                                else
+                                    None)
 
             match baselineFieldTokenOpt with
             | Some baselineFieldToken ->
