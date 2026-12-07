@@ -229,7 +229,7 @@ module internal HotReloadIncrementalEmit =
         try
             incremental ()
         with
-        | HotReloadCompilationFailed _
+        | ReportedError _
         | :? OperationCanceledException
         | :? OutOfMemoryException
         | :? StackOverflowException
@@ -1182,7 +1182,27 @@ type FSharpChecker
     /// For dev-loop use only. Requires keepAssemblyContents=true.
     /// Writes the assembly and portable PDB to outfile and returns the emitted module
     /// parsed back from the written bytes.
-    member internal _.CompileFromCheckedProject(results: FSharpCheckProjectResults, outfile: string, naming: HotReloadEmitNaming) =
+    member internal this.CompileFromCheckedProject(results: FSharpCheckProjectResults, outfile: string, naming: HotReloadEmitNaming) =
+        async {
+            let diagnostics = CapturingDiagnosticsLogger("HotReloadEmit")
+
+            try
+                return! this.EmitCheckedProject(diagnostics, results, outfile, naming)
+            with ReportedError _ when diagnostics.ErrorCount > 0 ->
+                let tcConfig = results.CompilationData.TcConfig
+
+                return
+                    diagnostics.Diagnostics
+                    |> List.filter (fun diagnostic -> diagnostic.Severity = FSharpDiagnosticSeverity.Error)
+                    |> List.map (fun diagnostic -> FSharpDiagnostic.CreateFromException(diagnostic, true, tcConfig.flatErrors, None))
+                    |> List.toArray
+                    |> HotReloadCompilationFailed
+                    |> raise
+        }
+
+    member private _.EmitCheckedProject
+        (diagnostics: CapturingDiagnosticsLogger, results: FSharpCheckProjectResults, outfile: string, naming: HotReloadEmitNaming)
+        =
         async {
             let {
                     TcConfig = tcConfig
@@ -1195,22 +1215,16 @@ type FSharpChecker
                 } =
                 results.CompilationData
 
-            let diagnostics = CapturingDiagnosticsLogger("HotReloadEmit")
-
             let filtered =
                 CompilerDiagnostics.GetDiagnosticsLoggerFilteringByScopedNowarn(tcConfig.diagnosticsOptions, diagnostics)
 
             use _ = UseDiagnosticsLogger filtered
             use _ = UseBuildPhase BuildPhase.CodeGen
 
+            // Unwinds like `error`, which also raises ReportedError once the logger holds the diagnostic.
             let checkForErrors () =
                 if diagnostics.ErrorCount > 0 then
-                    diagnostics.Diagnostics
-                    |> List.filter (fun diagnostic -> diagnostic.Severity = FSharpDiagnosticSeverity.Error)
-                    |> List.map (fun diagnostic -> FSharpDiagnostic.CreateFromException(diagnostic, true, tcConfig.flatErrors, None))
-                    |> List.toArray
-                    |> HotReloadCompilationFailed
-                    |> raise
+                    raise (ReportedError None)
 
             // This fast path writes only the implementation assembly. Projects that request a
             // reference assembly must use the normal compiler pipeline so dependents never see a
@@ -1343,7 +1357,8 @@ type FSharpChecker
                 let file = LowerRuntimeAsync.TransformImplFile tcGlobals runtimeAsyncReportedRanges file
                 let file = LowerLocalMutables.TransformImplFile tcGlobals importMap file
                 let file = LowerCalls.LowerImplFile tcGlobals file
-                // Keep trees with lowering errors out of the reusable optimization prefix.
+                TailCallChecks.CheckImplFile(tcGlobals, importMap, file.Contents)
+                // The cache replays a reused prefix without diagnostics, so a rejected tree must not enter it.
                 checkForErrors ()
 
                 {
