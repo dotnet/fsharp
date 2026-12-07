@@ -817,3 +817,64 @@ type Container<[<P("{attributeValue}")>] 'T>(value: 'T) =
             (deepExpressionSource 1 1)
             (deepExpressionSource 1 2)
             expected
+
+    let private byrefParameterSource (kind: string) (increment: int) =
+        $"""
+module Library
+
+type C() =
+    member _.M(x: {kind}<int>) = x + {increment}
+
+let call () =
+    let mutable v = 41
+    C().M(&v)
+"""
+
+    let private byrefReturnSource (kind: string) =
+        $"""
+module Library
+
+type C() =
+    static let mutable v = 41
+    member _.M() : {kind}<int> = &v
+
+let call () = C().M() + 1
+"""
+
+    [<Fact>]
+    let ``EmitDelta requires restart for a byref kind change`` () =
+        // Before this check, an inref to byref parameter edit applied as a body update and left the
+        // [In] flag and IsReadOnlyAttribute on the parameter, and a return edit added a second M.
+        let expected = [ "FSHRDL001"; "Changing the signature of"; "M" ]
+
+        emitDeltaAndExpectUnsupported
+            fullCapabilities
+            "byref-parameter-kind"
+            (byrefParameterSource "inref" 1)
+            (byrefParameterSource "byref" 1)
+            expected
+
+        emitDeltaAndExpectUnsupported
+            fullCapabilities
+            "outref-parameter-kind"
+            ((byrefParameterSource "outref" 1).Replace("x + 1", "x <- 1"))
+            ((byrefParameterSource "byref" 1).Replace("x + 1", "x <- 1"))
+            expected
+
+        emitDeltaAndExpectUnsupported fullCapabilities "byref-return-kind" (byrefReturnSource "inref") (byrefReturnSource "byref") expected
+
+    [<Fact>]
+    let ``ApplyUpdate succeeds for a body edit of a member with an inref parameter`` () =
+        let verify (expected: int) (assembly: Assembly) =
+            let library = assembly.GetType("Library", throwOnError = true)
+            Assert.Equal(expected, library.GetMethod("call").Invoke(null, [||]) :?> int)
+
+            let parameter = assembly.GetType("Library+C", throwOnError = true).GetMethod("M").GetParameters()[0]
+            Assert.True(parameter.IsIn)
+
+        applyGenerationsAndVerify
+            [ "Baseline" ]
+            "inref-parameter-body-edit"
+            (byrefParameterSource "inref" 1)
+            (verify 42)
+            [ byrefParameterSource "inref" 2, verify 43 ]
