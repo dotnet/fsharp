@@ -481,6 +481,32 @@ module TypedTreeDiffTests =
             "let (|P|_|) (v: int) = if v > 0 then Some v else None\nlet f a b = match a, b with | P y, P x -> x - y | _ -> 0"
         |> assertSingleMethodBodyEdit "f"
 
+    [<Theory>]
+    [<InlineData("[<System.Obsolete>]\nmodule M =\n    let f () = 1", "module M =\n    let f () = 1")>]
+    [<InlineData("module private M =\n    let f () = 1", "module M =\n    let f () = 1")>]
+    [<InlineData("[<AutoOpen>]\nmodule M =\n    let f () = 1", "module M =\n    let f () = 1")>]
+    let ``module attribute or access change requires restart`` (before: string, after: string) =
+        use harness = new DiffTestHarness()
+        diffEditWithAllCapabilities harness before after |> assertRestart RudeEditKind.TypeLayoutChange
+
+    [<Fact>]
+    let ``added module is a type insert gated on the runtime capability`` () =
+        use harness = new DiffTestHarness()
+        let before = "let g () = 1"
+        let after = "let g () = 1\nmodule M =\n    begin end"
+        let withAllCapabilities = diffEditWithAllCapabilities harness before after
+        Assert.Empty(withAllCapabilities.RudeEdits)
+        let insert = Assert.Single(withAllCapabilities.SemanticEdits)
+        Assert.Equal(SemanticEditKind.Insert, insert.Kind)
+        Assert.Contains("NewTypeDefinition", withAllCapabilities.RequiredCapabilities |> List.map _.Name)
+
+        harness.Rewrite(Sources.moduleHeader + before + "\n")
+        let baseline = harness.Compile()
+        harness.Rewrite(Sources.moduleHeader + after + "\n")
+        let baselineOnly = harness.DiffWith EditAndContinueCapabilities.BaselineOnly baseline (harness.Compile())
+        Assert.Empty(baselineOnly.SemanticEdits)
+        Assert.Contains(baselineOnly.RudeEdits, fun edit -> edit.Kind = RudeEditKind.NotSupportedByRuntime)
+
     [<Fact>]
     let ``renaming a user local stays a method body edit`` () =
         use harness = new DiffTestHarness()
