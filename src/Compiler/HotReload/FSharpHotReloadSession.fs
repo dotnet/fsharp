@@ -172,6 +172,38 @@ module internal FSharpHotReloadFileSystem =
         tryReadAllBytes File.ReadAllBytes pdbPath
         |> Option.filter (FSharp.Compiler.HotReloadPdb.matchesAssembly assemblyBytes)
 
+/// Assembly and module attributes, which a hot reload delta cannot update.
+/// Roslyn reports a rude edit when one is added, removed or changed.
+module internal FSharpHotReloadModuleLevelAttributes =
+
+    open FSharp.Compiler.AbstractIL.ILBinaryReader
+
+    /// Reads the module attributes and the assembly attributes in metadata order. Read the baseline
+    /// and the fresh image with this function, so that the comparison does not depend on how each
+    /// image was produced. A struct tuple, because an anonymous record would be a public type.
+    let read (image: byte[]) : struct (ILAttribute list * ILAttribute list) =
+        let options: ILReaderOptions =
+            {
+                pdbDirPath = None
+                reduceMemoryUsage = ReduceMemoryFlag.Yes
+                metadataOnly = MetadataOnlyFlag.Yes
+                tryGetMetadataSnapshot = fun _ -> None
+            }
+
+        use reader = OpenILModuleReaderFromBytes "hot-reload-image" image options
+        let ilModule = reader.ILModuleDef
+
+        let assemblyAttributes =
+            match ilModule.Manifest with
+            | Some manifest -> manifest.CustomAttrs.AsList()
+            | None -> []
+
+        struct (ilModule.CustomAttrs.AsList(), assemblyAttributes)
+
+    let changed =
+        RudeEditDiagnostics.unsupported "Adding, removing or changing an assembly or module attribute requires a rebuild."
+        |> FSharpHotReloadRudeEditMapping.ofDiagnostic
+
 [<System.Flags>]
 [<Experimental("This FCS API is experimental and subject to change.")>]
 type FSharpHotReloadCapability =
@@ -260,6 +292,11 @@ type internal FSharpHotReloadService
     // Fingerprints staged by deferred-commit emits; promoted to committed on session commit.
     let pendingOutputFingerprints =
         Dictionary<FSharp.Compiler.HotReloadState.HotReloadProjectKey, (DateTime * byte[] option) option>()
+
+    // Assembly and module attributes of each project's baseline image. Every edit that changes
+    // them is rejected, so they stay the attributes of the running assembly until a recapture.
+    let baselineModuleLevelAttributes =
+        Dictionary<FSharp.Compiler.HotReloadState.HotReloadProjectKey, _>()
 
     let traceTiming =
         lazy (isEnvVarTruthy EnvironmentVariableNames.HotReloadTraceTiming)
@@ -367,13 +404,14 @@ type internal FSharpHotReloadService
                             let fingerprint =
                                 FSharpHotReloadFileSystem.fingerprintAssembly outputPath assemblyBytes
 
-                            Ok(baseline, implementationFiles, fingerprint)
+                            let moduleLevelAttributes = FSharpHotReloadModuleLevelAttributes.read assemblyBytes
+                            Ok(baseline, implementationFiles, fingerprint, moduleLevelAttributes)
                         with RecoverableException ex ->
                             Result.Error(FSharpHotReloadError.DeltaEmissionFailed($"Failed to create hot reload baseline: {ex.Message}"))
 
                     match baselineResult with
                     | Result.Error error -> return Result.Error error
-                    | Ok(baseline, implementationFiles, fingerprint) ->
+                    | Ok(baseline, implementationFiles, fingerprint, moduleLevelAttributes) ->
                         lock hotReloadGate (fun () ->
                             // Closure mapping: the per-method occurrence-chain -> closure-name
                             // tables were reconstructed from the on-disk CDI occurrence keys by
@@ -421,7 +459,8 @@ type internal FSharpHotReloadService
                                     outputPath
 
                             committedOutputFingerprints[projectKey] <- fingerprint
-                            pendingOutputFingerprints.Remove projectKey |> ignore)
+                            pendingOutputFingerprints.Remove projectKey |> ignore
+                            baselineModuleLevelAttributes[projectKey] <- moduleLevelAttributes)
 
                         return Result.Ok()
         }
@@ -676,13 +715,27 @@ type internal FSharpHotReloadService
                                                     )
                                                 )
 
+                                    // The typed tree diff does not see assembly and module attributes, and
+                                    // the delta cannot carry them. Compare the images instead.
+                                    let validateModuleLevelAttributes assemblyBytes =
+                                        let fresh = FSharpHotReloadModuleLevelAttributes.read assemblyBytes
+
+                                        lock hotReloadGate (fun () ->
+                                            match baselineModuleLevelAttributes.TryGetValue projectKey with
+                                            | true, baseline when baseline <> fresh ->
+                                                Some(FSharpHotReloadError.UnsupportedEdit [ FSharpHotReloadModuleLevelAttributes.changed ])
+                                            | _ -> None)
+
                                     match ilModuleResult with
                                     | Result.Error error -> return Result.Error error
                                     | Ok(ilModule, assemblyBytes) ->
                                         let outputFingerprint =
                                             FSharpHotReloadFileSystem.fingerprintAssembly outputPath assemblyBytes
 
-                                        match validateOutputFingerprint outputFingerprint with
+                                        match
+                                            validateOutputFingerprint outputFingerprint
+                                            |> Option.orElseWith (fun () -> validateModuleLevelAttributes assemblyBytes)
+                                        with
                                         | Some staleError -> return Result.Error staleError
                                         | None ->
                                             lock hotReloadGate (fun () ->
@@ -816,6 +869,7 @@ type internal FSharpHotReloadService
             synthesizedTypeMaps.Clear()
             committedOutputFingerprints.Clear()
             pendingOutputFingerprints.Clear()
+            baselineModuleLevelAttributes.Clear()
             editAndContinueService.ResetSessionState())
 
     /// Session-wide capability set (Roslyn parity: a DebuggingSession-level property).
