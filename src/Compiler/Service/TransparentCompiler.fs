@@ -131,13 +131,13 @@ type internal DependencyGraphType =
 [<Extension>]
 type internal Extensions =
     [<Extension>]
-    static member Key<'T when 'T :> IFileSnapshot>(fileSnapshots: 'T list, ?extraKeyFlag) =
+    static member Key<'T when 'T :> IFileSnapshot>(fileSnapshots: 'T[], ?extraKeyFlag) =
 
         { new ICacheKey<_, _> with
             member _.GetLabel() =
                 let lastFile =
                     fileSnapshots
-                    |> List.tryLast
+                    |> Array.tryLast
                     |> Option.map (fun f -> f.FileName |> shortPath)
                     |> Option.defaultValue "[no file]"
 
@@ -841,16 +841,16 @@ type internal TransparentCompiler
                 getProjectReferences projectSnapshot "ComputeTcConfigBuilder"
 
             let getSwitchValue (switchString: string) =
-                match commandLineArgs |> List.tryFindIndex (fun s -> s.StartsWithOrdinal switchString) with
-                | Some idx -> Some(commandLineArgs[idx].Substring(switchString.Length))
-                | _ -> None
+                commandLineArgs
+                |> List.tryFind (fun s -> s.StartsWithOrdinal switchString)
+                |> Option.map _.Substring(switchString.Length)
 
             let useSimpleResolution =
                 (getSwitchValue useSimpleResolutionSwitch) |> Option.isSome
 
             let! (loadClosureOpt: LoadClosure option) =
                 let lastScriptFile =
-                    match List.tryLast projectSnapshot.SourceFiles with
+                    match Array.tryLast projectSnapshot.SourceFiles with
                     | None -> None
                     | Some file -> if IsScript file.FileName then Some file else None
 
@@ -1256,7 +1256,7 @@ type internal TransparentCompiler
                 |> Seq.map (fun f -> LoadSource f isExe (f.FileName = bootstrapInfo.LastFileName))
                 |> MultipleDiagnosticsLoggers.Parallel
 
-            return ProjectSnapshotWithSources(projectSnapshot.ProjectConfig, projectSnapshot.ReferencedProjects, sources |> Array.toList)
+            return ProjectSnapshotWithSources(projectSnapshot.ProjectConfig, projectSnapshot.ReferencedProjects, sources)
 
         }
 
@@ -1287,8 +1287,14 @@ type internal TransparentCompiler
                             Activity.Tags.version, file.StringVersion
                         |]
 
-                let diagnosticsLogger =
-                    CompilationDiagnosticLogger("Parse", tcConfig.diagnosticsOptions)
+                // The parse result is cached without regard to the TcConfig, so the warn scopes of the file go into options
+                // of its own, to be merged into the options of each TcConfig the file is checked with.
+                let diagnosticOptions =
+                    { tcConfig.diagnosticsOptions with
+                        WarnScopeData = None
+                    }
+
+                let diagnosticsLogger = CompilationDiagnosticLogger("Parse", diagnosticOptions)
                 // Return the disposable object that cleans up
                 use _holder = new CompilationGlobalsScope(diagnosticsLogger, BuildPhase.Parse)
 
@@ -1297,14 +1303,16 @@ type internal TransparentCompiler
                 let sourceText = file.Source
 
                 let input =
-                    ParseOneInputSourceText(tcConfig, lexResourceManager, fileName, flags, diagnosticsLogger, sourceText)
+                    ParseOneInputSourceText(tcConfig, diagnosticOptions, lexResourceManager, fileName, flags, diagnosticsLogger, sourceText)
 
                 // TODO: Hashing of syntax tree
                 let inputHash = file.Version
 
                 fileParsed.Trigger(fileName, Unchecked.defaultof<_>)
 
-                return FSharpParsedFile(fileName, inputHash, sourceText, input, diagnosticsLogger.GetDiagnostics())
+                let warnScopes = WarnScopes.TryGetFileWarnScopes diagnosticOptions fileName
+
+                return FSharpParsedFile(fileName, inputHash, sourceText, input, diagnosticsLogger.GetDiagnostics(), warnScopes)
             }
         )
 
@@ -1446,6 +1454,10 @@ type internal TransparentCompiler
         let key = projectSnapshot.FileKey(index).WithExtraVersion(bootstrapInfo.Id)
 
         let _label, _k, _version = key.GetLabel(), key.GetKey(), key.GetVersion()
+
+        // Outside the cache: the diagnostics of a file whose check is cached are created again with these options.
+        projectSnapshot.SourceFiles[index].WarnScopes
+        |> Option.iter (WarnScopes.MergeFileWarnScopes bootstrapInfo.TcConfig.diagnosticsOptions)
 
         caches.TcIntermediate.Get(
             key,
@@ -1632,14 +1644,14 @@ type internal TransparentCompiler
                 |> Seq.map (ComputeParseFile projectSnapshot tcConfig)
                 |> MultipleDiagnosticsLoggers.Parallel
 
-            return ProjectSnapshotBase<_>(projectSnapshot.ProjectConfig, projectSnapshot.ReferencedProjects, parsedInputs |> Array.toList)
+            return ProjectSnapshotBase<_>(projectSnapshot.ProjectConfig, projectSnapshot.ReferencedProjects, parsedInputs)
         }
 
     /// Parse the files of a project, except the implementation files that have a signature file before them.
     /// These get an empty placeholder: a project that is type checked from its signatures does not need them.
     let parseSourceFilesExceptImplFilesWithSignatures (projectSnapshot: ProjectSnapshotWithSources) tcConfig =
         async {
-            let sourceFiles = projectSnapshot.SourceFiles |> List.toArray
+            let sourceFiles = projectSnapshot.SourceFiles
 
             let signatureIndexes =
                 sourceFiles
@@ -1693,19 +1705,19 @@ type internal TransparentCompiler
                                 )
                             )
 
-                        FSharpParsedFile(file.FileName, file.Version, file.Source, placeholder, [||]))
+                        FSharpParsedFile(file.FileName, file.Version, file.Source, placeholder, [||], None))
 
-            return ProjectSnapshotBase<_>(projectSnapshot.ProjectConfig, projectSnapshot.ReferencedProjects, parsedFiles |> Array.toList)
+            return ProjectSnapshotBase<_>(projectSnapshot.ProjectConfig, projectSnapshot.ReferencedProjects, parsedFiles)
         }
 
     // Type check file and all its dependencies
     let ComputeTcLastFile (bootstrapInfo: BootstrapInfo) (projectSnapshot: ProjectSnapshotWithSources) =
-        let fileName = projectSnapshot.SourceFiles |> List.last |> (fun f -> f.FileName)
+        let fileName = projectSnapshot.SourceFiles |> Array.last |> (fun f -> f.FileName)
 
         caches.TcLastFile.Get(
             projectSnapshot.FileKey fileName,
             async {
-                let file = projectSnapshot.SourceFiles |> List.last
+                let file = projectSnapshot.SourceFiles |> Array.last
 
                 use _ =
                     Activity.start "ComputeTcLastFile" [| Activity.Tags.fileName, file.FileName |> Path.GetFileName |> (!!) |]
@@ -1730,6 +1742,9 @@ type internal TransparentCompiler
     let getParseResult (projectSnapshot: ProjectSnapshot) creationDiags file (tcConfig: TcConfig) =
         async {
             let! parsedFile = ComputeParseFile projectSnapshot tcConfig file
+
+            parsedFile.WarnScopes
+            |> Option.iter (WarnScopes.MergeFileWarnScopes tcConfig.diagnosticsOptions)
 
             let parseDiagnostics =
                 DiagnosticHelpers.CreateDiagnostics(
@@ -1774,7 +1789,7 @@ type internal TransparentCompiler
 
                     let priorSnapshot = projectSnapshot.UpTo fileName
                     let! snapshotWithSources = LoadSources bootstrapInfo priorSnapshot
-                    let file = snapshotWithSources.SourceFiles |> List.last
+                    let file = snapshotWithSources.SourceFiles |> Array.last
 
                     let! parseResults = getParseResult projectSnapshot Seq.empty file bootstrapInfo.TcConfig
 
@@ -2307,10 +2322,10 @@ type internal TransparentCompiler
             | None, creationDiags -> return emptyParseResult fileName creationDiags
             | Some tcConfig, _ ->
                 let fileSnapshot =
-                    projectSnapshot.SourceFiles |> List.find (fun f -> f.FileName = fileName)
+                    projectSnapshot.SourceFiles |> Array.find (fun f -> f.FileName = fileName)
 
                 let isExe = tcConfig.target.IsExe
-                let isLastCompiland = fileName = List.last projectSnapshot.SourceFileNames
+                let isLastCompiland = fileName = (Array.last projectSnapshot.SourceFiles).FileName
                 let! file = LoadSource fileSnapshot isExe isLastCompiland
                 let! parseResult = getParseResult projectSnapshot Seq.empty file tcConfig
                 return parseResult
@@ -2611,6 +2626,18 @@ type internal TransparentCompiler
                         [||]
 
                 let otherFlags = defaultArg otherFlags extraFlags
+
+                // The snapshot doesn't carry assumeDotNetFramework, and the script closure is recomputed from
+                // the snapshot flags during checking, so persist an explicit .NET Framework choice as a flag.
+                let otherFlags =
+                    if
+                        assumeDotNetFramework
+                        && not (otherFlags |> Array.exists (fun f -> f.StartsWithOrdinal "--targetprofile:"))
+                    then
+                        Array.append otherFlags [| "--targetprofile:mscorlib" |]
+                    else
+                        otherFlags
+
                 use diagnostics = new DiagnosticsScope(otherFlags |> Array.contains "--flaterrors")
 
                 let useSimpleResolution =
@@ -2681,10 +2708,10 @@ type internal TransparentCompiler
                         fileName + ".fsproj",
                         None,
                         None,
-                        List.ofArray sourceFiles,
+                        sourceFiles,
                         references,
                         otherFlags,
-                        List.empty,
+                        [||],
                         false,
                         true,
                         loadedTimeStamp,
