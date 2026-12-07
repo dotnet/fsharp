@@ -2734,6 +2734,9 @@ module Demo =
 
     [<Fact>]
     let ``mdv validates method-body edit with async state machine`` () =
+        // Closure edits require the same capture flag on disk and in the session.
+        let compileProject = compileProjectWithOptions [| "--test:HotReloadDeltas" |]
+
         let checker =
             FSharpChecker.Create(
                 keepAssemblyContents = true,
