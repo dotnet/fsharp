@@ -281,6 +281,9 @@ type FSharpEmitBaseline =
         TypeTokens: Map<string, int>
         MethodTokens: Map<MethodDefinitionKey, int>
         FieldTokens: Map<FieldDefinitionKey, int>
+        /// Data of the fields that have a FieldRVA row, cut to the declared size of the field type.
+        /// A source line names such a field, so delta emission pairs fresh and baseline fields by this data.
+        StaticFieldData: Map<FieldDefinitionKey, byte[]>
         PropertyTokens: Map<PropertyDefinitionKey, int>
         EventTokens: Map<EventDefinitionKey, int>
         PropertyMapEntries: Map<string, int>
@@ -412,6 +415,7 @@ type private BaselineMaps =
         TypeTokens: Map<string, int>
         MethodTokens: Map<MethodDefinitionKey, int>
         FieldTokens: Map<FieldDefinitionKey, int>
+        StaticFieldData: Map<FieldDefinitionKey, byte[]>
         PropertyTokens: Map<PropertyDefinitionKey, int>
         EventTokens: Map<EventDefinitionKey, int>
         PropertyMapEntries: Map<string, int>
@@ -424,6 +428,7 @@ let private emptyMaps =
         TypeTokens = Map.empty
         MethodTokens = Map.empty
         FieldTokens = Map.empty
+        StaticFieldData = Map.empty
         PropertyTokens = Map.empty
         EventTokens = Map.empty
         PropertyMapEntries = Map.empty
@@ -482,10 +487,34 @@ let internal collectRecordedSynthesizedNameSnapshot (compilerGlobalState: obj) (
     map.Snapshot
     |> FSharp.Compiler.ClosureNameAllocationState.applySynthesizedNameOverrides overrides
 
+/// The declared size of the value type that holds a static data field.
+let private tryGetStaticDataSize (ilModule: ILModuleDef) (fieldType: ILType) =
+    let rec tryFind (typeDefs: ILTypeDefs) path =
+        match path with
+        | name :: rest when typeDefs.ExistsByName name ->
+            let typeDef = typeDefs.FindByName name
+
+            if List.isEmpty rest then
+                ValueSome typeDef
+            else
+                tryFind typeDef.NestedTypes rest
+        | _ -> ValueNone
+
+    match fieldType with
+    | ILType.Value typeSpec when typeSpec.Scope.IsLocalRef ->
+        match tryFind ilModule.TypeDefs [ yield! typeSpec.Enclosing; yield typeSpec.Name ] with
+        | ValueSome typeDef ->
+            match typeDef.Layout with
+            | ILTypeDefLayout.Explicit { Size = Some size } when size > 0 -> ValueSome size
+            | _ -> ValueNone
+        | ValueNone -> ValueNone
+    | _ -> ValueNone
+
 /// <summary>
 /// Populate the baseline token maps by walking type definitions and their nested members.
 /// </summary>
 let rec private collectType
+    (ilModule: ILModuleDef)
     (tokenMappings: ILTokenMappings)
     (scope: ILScopeRef)
     (enclosing: ILTypeDef list)
@@ -544,6 +573,14 @@ let rec private collectType
 
                 { acc with
                     FieldTokens = acc.FieldTokens |> Map.add key token
+                    StaticFieldData =
+                        match fdef.Data with
+                        | Some data ->
+                            // An image read extends the data to the next data item in the file.
+                            match tryGetStaticDataSize ilModule fdef.FieldType with
+                            | ValueSome size when data.Length >= size -> acc.StaticFieldData |> Map.add key (Array.sub data 0 size)
+                            | _ -> acc.StaticFieldData
+                        | None -> acc.StaticFieldData
                 })
             maps
 
@@ -611,7 +648,7 @@ let rec private collectType
         | [] -> maps
 
     tdef.NestedTypes.AsList()
-    |> List.fold (collectType tokenMappings scope (enclosing @ [ tdef ])) maps
+    |> List.fold (collectType ilModule tokenMappings scope (enclosing @ [ tdef ])) maps
 
 let private methodKeyFromRef (methodRef: ILMethodRef) =
     {
@@ -861,7 +898,7 @@ let private createCore
 
     let maps =
         ilModule.TypeDefs.AsList()
-        |> List.fold (collectType tokenMappings scope []) emptyMaps
+        |> List.fold (collectType ilModule tokenMappings scope []) emptyMaps
 
     let methodSemanticsEntries =
         collectMethodSemanticsEntries ilModule maps.MethodTokens maps.PropertyTokens maps.EventTokens
@@ -912,6 +949,7 @@ let private createCore
         TypeTokens = maps.TypeTokens
         MethodTokens = maps.MethodTokens
         FieldTokens = maps.FieldTokens
+        StaticFieldData = maps.StaticFieldData
         PropertyTokens = maps.PropertyTokens
         EventTokens = maps.EventTokens
         PropertyMapEntries = maps.PropertyMapEntries
@@ -1654,6 +1692,7 @@ let private tryReadFromAssemblyAndPdbBytesCore (assemblyBytes: byte[]) (portable
                 TypeTokens = typeTokens
                 MethodTokens = methodTokens
                 FieldTokens = Map.empty
+                StaticFieldData = Map.empty
                 PropertyTokens = Map.empty
                 EventTokens = Map.empty
                 PropertyMapEntries = Map.empty

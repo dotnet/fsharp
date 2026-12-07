@@ -1500,6 +1500,119 @@ module DeltaEmitterTests =
 
             Assert.True(containsField, "Updated baseline missing the added field token.")
 
+    /// Builds a type whose GetValue method loads a static data field, as a constant array does.
+    /// An image read returns the declared bytes of a field followed by the bytes up to the next data item.
+    let private createStaticDataModule (fields: (string * byte[]) list) (bytesAfterData: byte[]) referencedField returnValue =
+        let ilg = PrimaryAssemblyILGlobals
+        let holderName = "Sample.DataHolder"
+
+        let dataType (data: byte[]) =
+            mkILNonGenericValueTy (mkILNestedTyRef (ILScopeRef.Local, [ holderName ], $"T_{data.Length}Bytes@"))
+
+        let referencedData = fields |> List.find (fun (name, _) -> name = referencedField) |> snd
+
+        let fieldSpec =
+            mkILFieldSpecInTy (mkILNonGenericBoxedTy (mkILTyRef (ILScopeRef.Local, holderName)), referencedField, dataType referencedData)
+
+        let methodBody =
+            mkMethodBody (
+                false,
+                [],
+                2,
+                nonBranchingInstrsToCode [ I_ldtoken(ILToken.ILField fieldSpec); AI_pop; AI_ldc(DT_I4, ILConst.I4 returnValue); I_ret ],
+                None,
+                None
+            )
+
+        let typeDef =
+            mkILSimpleClass
+                ilg
+                (
+                    holderName,
+                    ILTypeDefAccess.Public,
+                    mkILMethods [ mkILNonGenericStaticMethod ("GetValue", ILMemberAccess.Public, [], mkILReturn ilg.typ_Int32, methodBody) ],
+                    mkILFields
+                        [ for name, data in fields ->
+                              mkILStaticField (name, dataType data, None, Some(Array.append data bytesAfterData), ILMemberAccess.Assembly) ],
+                    mkILTypeDefs
+                        [ for size in fields |> List.map (fun (_, data) -> data.Length) |> List.distinct ->
+                              mkRawDataValueTypeDef
+                                  (mkILNonGenericBoxedTy (mkILTyRef (ILScopeRef.Assembly mscorlibRef, "System.ValueType")))
+                                  ($"T_{size}Bytes@", size, 0us) ],
+                    mkILProperties [],
+                    mkILEvents [],
+                    emptyILCustomAttrs,
+                    ILTypeInit.BeforeField
+                )
+
+        mkILSimpleModule
+            "SampleAssembly"
+            "SampleModule"
+            true
+            (4, 0)
+            false
+            (mkILTypeDefs [ typeDef ])
+            None
+            None
+            0
+            (mkILExportedTypes [])
+            "v4.0.30319"
+
+    let private staticDataRequest (baseline: FSharpEmitBaseline) updatedModule =
+        {
+            IlxDeltaRequest.Baseline = baseline
+            UpdatedTypes = [ "Sample.DataHolder" ]
+            UpdatedMethods = [ TestHelpers.methodKeyByName baseline "Sample.DataHolder" "GetValue" ]
+            UpdatedAccessors = []
+            Module = updatedModule |> TestHelpers.withDebuggableAttribute
+            SymbolChanges = None
+            CurrentGeneration = 1
+            PreviousGenerationId = None
+            SynthesizedNames = None
+            EmittedArtifacts = None
+        }
+
+    [<Fact>]
+    let ``emitDelta pairs a static data field with the baseline field that holds the same data`` () =
+        // A line shift renames the field and moves its row. The data still selects the baseline row,
+        // and the bytes that follow the data in each image do not take part.
+        let data = [| 1uy; 2uy; 3uy; 4uy; 5uy; 6uy; 7uy; 8uy |]
+
+        let baselineModule =
+            createStaticDataModule [ "field3_1@", Array.create 8 9uy; "field5_1@", data ] [| 0xAAuy; 0xBBuy |] "field5_1@" 1
+
+        let baseline = (TestHelpers.createBaselineFromModule baselineModule).Baseline
+
+        let delta =
+            emitDelta (staticDataRequest baseline (createStaticDataModule [ "field9_1@", data ] [| 0xCCuy |] "field9_1@" 2))
+
+        let baselineFieldToken =
+            baseline.FieldTokens
+            |> Map.pick (fun key token -> if key.Name = "field5_1@" then Some token else None)
+
+        let bodyInfo = Assert.Single delta.MethodBodies
+        let deltaIl = delta.IL.AsSpan().Slice(bodyInfo.CodeOffset + 12, bodyInfo.CodeLength)
+        Assert.Equal(0xD0uy, deltaIl[0])
+        Assert.Equal(baselineFieldToken, BinaryPrimitives.ReadInt32LittleEndian(deltaIl.Slice(1, 4)))
+        Assert.DoesNotContain(delta.EncLog, fun (table, _, _) -> table = TableNames.Field)
+
+    [<Theory>]
+    [<InlineData(8, "FieldRVA")>]
+    [<InlineData(16, "constant data of a new size")>]
+    let ``emitDelta rejects static data that the baseline does not hold`` (updatedLength: int) (expectedMessage: string) =
+        // The field keeps its name, so only its data shows that the baseline row is stale.
+        let baseline =
+            (TestHelpers.createBaselineFromModule (createStaticDataModule [ "field5_1@", Array.create 8 1uy ] [||] "field5_1@" 1))
+                .Baseline
+
+        let request =
+            staticDataRequest baseline (createStaticDataModule [ "field5_1@", Array.create updatedLength 2uy ] [||] "field5_1@" 2)
+
+        let error =
+            Assert.Throws<HotReloadUnsupportedEditException>(fun () -> emitDelta request |> ignore)
+
+        Assert.Contains(expectedMessage, error.Message)
+
     [<Fact>]
     let ``emitDelta updates multiple methods`` () =
         let methods = [ "GetValue" , 1; "GetOther", 2 ]
