@@ -3745,8 +3745,7 @@ let private compareBindings
                 // constructor. Applying one therefore needs BOTH the static-field and the method
                 // runtime capabilities (Roslyn parity: a C# static field with initializer needs
                 // AddStaticFieldToExistingType, and our accessors additionally need
-                // AddMethodToExistingType). Generic module values (type functions) lower to
-                // generic methods, so the generic addition capabilities join the requirement.
+                // AddMethodToExistingType).
                 let addModuleValueInsertOrRude () =
                     insertOrRude (
                         [
@@ -3830,6 +3829,10 @@ let private compareBindings
                         // the same edit shape as adding a type member, gated the same way (generic
                         // functions, including auto-generalized ones, also need the generic
                         // addition capability).
+                        insertOrRude (capabilityForAddition AdditionKind.Method :: genericMethodAdditionCapabilities)
+                    | _ when not updatedBinding.IsOneTimeInitializer ->
+                        // A type function such as 'let empty<'T> : 'T list = []' takes no arguments,
+                        // but IlxGen emits it as a generic method with no field and no accessor.
                         insertOrRude (capabilityForAddition AdditionKind.Method :: genericMethodAdditionCapabilities)
                     | _ ->
                         // Immutable module-level value: static field (+ getter) initialized from the

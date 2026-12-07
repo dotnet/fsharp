@@ -856,13 +856,58 @@ type TypedTreeDiffTests() =
         Assert.Empty(result.RudeEdits)
         let edit = Assert.Single(result.SemanticEdits |> List.filter (fun edit -> edit.Symbol.LogicalName = "added"))
         Assert.Equal(SemanticEditKind.Insert, edit.Kind)
-        assertRequiredCapabilities
-            [
-                "Baseline"
-                "AddMethodToExistingType"
-                "AddStaticFieldToExistingType"
-            ]
-            result
+        // IlxGen emits 'added' as a static method with no field, so no field capability is needed.
+        assertRequiredCapabilities [ "Baseline"; "AddMethodToExistingType" ] result
+
+    /// IlxGen emits a type function as a generic method with no field and no accessor.
+    [<Theory>]
+    [<InlineData("let empty<'T> : 'T list = []")>]
+    [<InlineData("let typeName<'T> = typeof<'T>.Name")>]
+    member _.``adding a type function requires only the method capabilities`` (declaration: string) =
+        use harness = new DiffTestHarness()
+        harness.Rewrite("module Library\nlet existing () = 1\n")
+        let baseline = harness.Compile()
+        harness.Rewrite("module Library\nlet existing () = 1\n" + declaration + "\n")
+        let updated = harness.Compile()
+
+        let methodOnly =
+            EditAndContinueCapabilities.Parse [ "Baseline"; "AddMethodToExistingType"; "GenericAddMethodToExistingType" ]
+
+        let result = harness.DiffWith methodOnly baseline updated
+        Assert.Empty(result.RudeEdits)
+        let edit = Assert.Single(result.SemanticEdits)
+        Assert.Equal(SemanticEditKind.Insert, edit.Kind)
+        assertRequiredCapabilities [ "Baseline"; "AddMethodToExistingType"; "GenericAddMethodToExistingType" ] result
+
+        let nonGeneric =
+            EditAndContinueCapabilities.Parse [ "Baseline"; "AddMethodToExistingType"; "AddStaticFieldToExistingType" ]
+
+        let result = harness.DiffWith nonGeneric baseline updated
+        Assert.Empty(result.SemanticEdits)
+        let rudeEdit = Assert.Single(result.RudeEdits)
+        Assert.Equal(RudeEditKind.NotSupportedByRuntime, rudeEdit.Kind)
+        Assert.Contains("GenericAddMethodToExistingType", rudeEdit.Message)
+
+    /// A value that IlxGen stores in a static field still needs the field capability, including a
+    /// function-typed value.
+    [<Theory>]
+    [<InlineData("let newValue = System.DateTime.Now.Ticks")>]
+    [<InlineData("let addOne : int list -> int list = List.map ((+) 1)")>]
+    member _.``adding a field-backed module value without the field capability names it`` (declaration: string) =
+        use harness = new DiffTestHarness()
+        harness.Rewrite("module Library\nlet existing () = 1\n")
+        let baseline = harness.Compile()
+        harness.Rewrite("module Library\nlet existing () = 1\n" + declaration + "\n")
+        let updated = harness.Compile()
+
+        let methodOnly =
+            EditAndContinueCapabilities.Parse [ "Baseline"; "AddMethodToExistingType"; "GenericAddMethodToExistingType" ]
+
+        let result = harness.DiffWith methodOnly baseline updated
+        Assert.Empty(result.SemanticEdits)
+        let rudeEdit = Assert.Single(result.RudeEdits)
+        Assert.Equal(RudeEditKind.NotSupportedByRuntime, rudeEdit.Kind)
+        Assert.Contains("AddStaticFieldToExistingType", rudeEdit.Message)
 
     [<Fact>]
     member _.``deleting module function produces declaration-removed rude edit`` () =
