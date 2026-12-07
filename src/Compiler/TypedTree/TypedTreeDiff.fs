@@ -2426,11 +2426,24 @@ let private tryExtensionReceiverName (var: Val) expr =
         receiverName expr
     | _ -> None
 
-let rec private snapshotModuleBinding g denv onModuleAction (path: string list) (map, entities) binding =
+/// A step of the module initializer, in declaration order.
+[<RequireQualifiedAccess; NoComparison; NoEquality>]
+type private StartupStep =
+    | Action of path: string list * expr: Expr
+    | Initializer of BindingSnapshot
+
+let rec private addModuleBindingSnapshot g denv onStartupStep path map (binding: Binding) =
+    let snapshot = snapshotBinding g denv path binding
+
+    // A literal is metadata only; the module initializer does not set it.
+    if snapshot.IsOneTimeInitializer && binding.Var.LiteralValue.IsNone then
+        onStartupStep (StartupStep.Initializer snapshot)
+
+    Map.add (bindingKey snapshot) snapshot map
+
+and private snapshotModuleBinding g denv onStartupStep (path: string list) (map, entities) binding =
     match binding with
-    | ModuleOrNamespaceBinding.Binding b ->
-        let snapshot = snapshotBinding g denv path b
-        (Map.add (bindingKey snapshot) snapshot map, entities)
+    | ModuleOrNamespaceBinding.Binding b -> (addModuleBindingSnapshot g denv onStartupStep path map b, entities)
     | ModuleOrNamespaceBinding.Module(moduleEntity, contents) ->
         // Snapshot MODULE entities (not namespaces — namespaces have no TypeDef): a
         // module lowers to a sealed abstract static class, so an ADDED module is a new
@@ -2446,16 +2459,14 @@ let rec private snapshotModuleBinding g denv onModuleAction (path: string list) 
             else
                 entities
 
-        snapshotModuleContents g denv onModuleAction (path @ [ moduleEntity.LogicalName ]) (map, entities) contents
+        snapshotModuleContents g denv onStartupStep (path @ [ moduleEntity.LogicalName ]) (map, entities) contents
 
-and private snapshotModuleContents g denv onModuleAction path (map, entities) contents =
+and private snapshotModuleContents g denv onStartupStep path (map, entities) contents =
     match contents with
     | ModuleOrNamespaceContents.TMDefs defs ->
         ((map, entities), defs)
-        ||> List.fold (snapshotModuleContents g denv onModuleAction path)
-    | ModuleOrNamespaceContents.TMDefLet(binding, _) ->
-        let snapshot = snapshotBinding g denv path binding
-        (Map.add (bindingKey snapshot) snapshot map, entities)
+        ||> List.fold (snapshotModuleContents g denv onStartupStep path)
+    | ModuleOrNamespaceContents.TMDefLet(binding, _) -> (addModuleBindingSnapshot g denv onStartupStep path map binding, entities)
     | ModuleOrNamespaceContents.TMDefRec(_, _, tycons, bindings, _) ->
         let entitiesWithTypes =
             (entities, tycons)
@@ -2463,9 +2474,9 @@ and private snapshotModuleContents g denv onModuleAction path (map, entities) co
                 let snapshot = snapshotTycon g denv path tycon
                 Map.add (entityKey snapshot) snapshot acc)
 
-        List.fold (snapshotModuleBinding g denv onModuleAction path) (map, entitiesWithTypes) bindings
+        List.fold (snapshotModuleBinding g denv onStartupStep path) (map, entitiesWithTypes) bindings
     | ModuleOrNamespaceContents.TMDefDo(expr, _) ->
-        onModuleAction path expr
+        onStartupStep (StartupStep.Action(path, expr))
         map, entities
     | ModuleOrNamespaceContents.TMDefOpens _ -> (map, entities)
 
@@ -2944,11 +2955,39 @@ and private snapshotTycon g denv path (tycon: Tycon) =
     }
     : EntitySnapshot
 
-let private collectSnapshots g denv onModuleAction (CheckedImplFile(qualifiedNameOfFile = qual; contents = contents)) =
+let private collectSnapshots g denv onStartupStep (CheckedImplFile(qualifiedNameOfFile = qual; contents = contents)) =
     let initialPath = [ qual.Text ]
     let initialBindings: Map<string, BindingSnapshot> = Map.empty
     let initialEntities: Map<string, EntitySnapshot> = Map.empty
-    snapshotModuleContents g denv onModuleAction initialPath (initialBindings, initialEntities) contents
+    snapshotModuleContents g denv onStartupStep initialPath (initialBindings, initialEntities) contents
+
+/// A recorded startup step: a 'do' action by its expression identity, or a one-time
+/// initializer by its declaration.
+[<RequireQualifiedAccess>]
+type private StartupStepIdentity =
+    | Action of path: string list * identity: string
+    | Initializer of declaration: string
+
+/// Keeps every 'do' action and only the initializers that both versions declare, in
+/// declaration order. Added and removed initializers are classified by the binding diff,
+/// so they do not count as reordering.
+let private sharedStartupOrder (baselineSteps: StartupStepIdentity list) (updatedSteps: StartupStepIdentity list) =
+    let initializers steps =
+        steps
+        |> List.choose (function
+            | StartupStepIdentity.Initializer declaration -> Some declaration
+            | StartupStepIdentity.Action _ -> None)
+        |> Set.ofList
+
+    let shared = Set.intersect (initializers baselineSteps) (initializers updatedSteps)
+
+    let keepShared steps =
+        steps
+        |> List.filter (function
+            | StartupStepIdentity.Initializer declaration -> shared.Contains declaration
+            | StartupStepIdentity.Action _ -> true)
+
+    keepShared baselineSteps, keepShared updatedSteps
 
 /// Formats a structured message for a lambda-set change, naming the counts and ordinals
 /// of the added/removed occurrences (e.g. "1 lambda added at ordinal 2").
@@ -3865,7 +3904,7 @@ type MemberDebugInfoInput =
 /// occurrence list. Results are ordered deterministically by binding key.
 let collectMemberDebugInfoInputs (g: TcGlobals) (implFile: CheckedImplFile) : MemberDebugInfoInput list =
     let denv = DisplayEnv.Empty g
-    let bindings, _entities = collectSnapshots g denv (fun _ _ -> ()) implFile
+    let bindings, _entities = collectSnapshots g denv ignore implFile
 
     bindings
     |> Map.toList
@@ -3900,19 +3939,27 @@ let diffImplementationFile (g: TcGlobals) (capabilities: EditAndContinueCapabili
         try
             let denv = DisplayEnv.Empty g
 
-            let snapshotsWithActions implFile =
-                let mutable actions = []
+            let snapshotsWithStartupSteps implFile =
+                let steps = ResizeArray()
 
-                let recordAction path expr =
-                    actions <- struct (path, exprIdentity denv expr) :: actions
+                let recordStep step =
+                    match step with
+                    | StartupStep.Action(path, expr) -> steps.Add(StartupStepIdentity.Action(path, exprIdentity denv expr))
+                    | StartupStep.Initializer snapshot ->
+                        let containingEntity = snapshot.ContainingEntity |> Option.defaultValue ""
+                        steps.Add(StartupStepIdentity.Initializer $"{snapshot.Symbol.QualifiedName}|{containingEntity}")
 
-                let bindings, entities = collectSnapshots g denv recordAction implFile
-                bindings, entities, actions
+                let bindings, entities = collectSnapshots g denv recordStep implFile
+                bindings, entities, List.ofSeq steps
 
-            let baselineBindings, baselineEntities, baselineActions =
-                snapshotsWithActions baseline
+            let baselineBindings, baselineEntities, baselineStartupSteps =
+                snapshotsWithStartupSteps baseline
 
-            let updatedBindings, updatedEntities, updatedActions = snapshotsWithActions updated
+            let updatedBindings, updatedEntities, updatedStartupSteps =
+                snapshotsWithStartupSteps updated
+
+            let baselineStartupOrder, updatedStartupOrder =
+                sharedStartupOrder baselineStartupSteps updatedStartupSteps
 
             // Compiled names of entities ADDED by this edit: their member bindings are skipped by
             // the binding diff (they ride along with the entity-level Insert edit) regardless of
@@ -3940,8 +3987,8 @@ let diffImplementationFile (g: TcGlobals) (capabilities: EditAndContinueCapabili
                     [
                         yield! bindingRudeEdits
                         yield! entityRudeEdits
-                        // Startup actions execute once, in declaration order.
-                        if baselineActions <> updatedActions then
+                        // Startup actions and one-time initializers execute once, in declaration order.
+                        if baselineStartupOrder <> updatedStartupOrder then
                             yield
                                 {
                                     Symbol = None
