@@ -3905,7 +3905,6 @@ type internal CheckedProjectCompilation =
         ThisCcu: CcuThunk
         Signature: ModuleOrNamespaceType
         TopAttributes: TopAttribs option
-        AssemblyReference: ILAssemblyRef
         ImplementationFiles: CheckedImplFile list option
     }
 
@@ -3997,7 +3996,7 @@ type FSharpCheckProjectResults
         FSharpAssemblyContents(tcGlobals, thisCcu, Some ccuSig, tcImports, mimpls)
 
     member internal _.CompilationData: CheckedProjectCompilation =
-        let tcGlobals, tcImports, thisCcu, ccuSig, _, topAttribs, _, ilAssemRef, _, tcAssemblyExpr, _, _ =
+        let tcGlobals, tcImports, thisCcu, ccuSig, _, topAttribs, _, _, _, tcAssemblyExpr, _, _ =
             getDetails ()
 
         let tcConfig = getTcConfig ()
@@ -4009,7 +4008,6 @@ type FSharpCheckProjectResults
             ThisCcu = thisCcu
             Signature = ccuSig
             TopAttributes = topAttribs
-            AssemblyReference = ilAssemRef
             ImplementationFiles = tcAssemblyExpr
         }
 
