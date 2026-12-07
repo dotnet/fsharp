@@ -378,6 +378,36 @@ type TypedTreeDiffTests() =
         diffEditWithAllCapabilities harness "type A = int\nlet f (x: A) = x + 1" "type A = int\nlet f (x: A) = x + 2"
         |> assertSingleMethodBodyEdit "f"
 
+    [<Theory>]
+    [<InlineData("let f = List.map ((+) 1)", "let f = List.map ((+) 2)")>]
+    [<InlineData("let f : int -> int = id", "let f : int -> int = (fun x -> x + 1) >> id")>]
+    [<InlineData("let f : int -> string = id >> string", "let f : int -> string = id >> fun x -> string x + \"!\"")>]
+    member _.``function-typed module value initializer edit fails closed`` (before: string, after: string) =
+        use harness = new DiffTestHarness()
+        let result = diffEditWithAllCapabilities harness before after
+        Assert.Empty(result.SemanticEdits)
+
+        Assert.Contains(
+            result.RudeEdits,
+            fun edit -> edit.Kind = RudeEditKind.Unsupported && edit.Symbol |> Option.exists (fun symbol -> symbol.LogicalName = "f")
+        )
+
+    [<Fact>]
+    member _.``immediate lambda module value body edit stays a method body edit`` () =
+        use harness = new DiffTestHarness()
+
+        diffEditWithAllCapabilities harness "let f = fun x -> x + 1" "let f = fun x -> x + 2"
+        |> assertSingleMethodBodyEdit "f"
+
+    [<Theory>]
+    [<InlineData("let empty<'T> : 'T list = []", "let empty<'T> : 'T list = List.empty", "empty")>]
+    [<InlineData("let typeName<'T> = typeof<'T>.Name", "let typeName<'T> = typeof<'T>.FullName", "typeName")>]
+    member _.``type function body edit is a generic method body edit`` (before: string, after: string, expectedMethod: string) =
+        use harness = new DiffTestHarness()
+        let result = diffEditWithAllCapabilities harness before after
+        assertSingleMethodBodyEdit expectedMethod result
+        assertRequiredCapabilities [ "Baseline"; "GenericUpdateMethod" ] result
+
     [<Fact>]
     member _.``unchanged file produces no edits`` () =
         use harness = new DiffTestHarness()
