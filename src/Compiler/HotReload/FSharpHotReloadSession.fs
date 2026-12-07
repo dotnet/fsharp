@@ -971,11 +971,9 @@ type FSharpHotReloadSession
 
                 let projectKey = projectKeyOfSnapshot projectSnapshot
 
-                match outputPath with
-                | Some path -> lock outputPathGate (fun () -> outputPathOverrides[projectKey] <- path)
-                | None -> ()
-
-                let resolvedOutputPath = resolveOutputPath projectKey projectSnapshot
+                let resolvedOutputPath =
+                    outputPath
+                    |> Option.orElseWith (fun () -> resolveOutputPath projectKey projectSnapshot)
 
                 // Observe tracked inputs before the baseline capture so an input edited while the
                 // capture runs is seen as changed by the next emit rather than silently absorbed.
@@ -993,6 +991,10 @@ type FSharpHotReloadSession
                     // Dispose so an in-flight capture cannot resurrect a disposed session.
                     lock lifecycleGate (fun () ->
                         ensureNotDisposed ()
+
+                        // A failed capture keeps the earlier baseline, so it must also keep that baseline's path.
+                        if outputPath.IsSome then
+                            lock outputPathGate (fun () -> outputPathOverrides[projectKey] <- path)
 
                         lock trackedInputsGate (fun () ->
                             committedTrackedInputs[projectKey] <- trackedInputs
