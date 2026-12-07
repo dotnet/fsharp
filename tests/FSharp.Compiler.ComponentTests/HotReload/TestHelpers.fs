@@ -977,6 +977,7 @@ module internal TestHelpers =
               TypeTokens = typeTokens
               MethodTokens = methodTokens
               FieldTokens = Map.empty
+              StaticFieldData = Map.empty
               PropertyTokens = Map.empty
               EventTokens = Map.empty
               PropertyMapEntries = Map.empty

@@ -54,6 +54,7 @@ module ErrorPathTests =
             TypeTokens = Map.empty
             MethodTokens = Map.empty
             FieldTokens = Map.empty
+            StaticFieldData = Map.empty
             PropertyTokens = Map.empty
             EventTokens = Map.empty
             PropertyMapEntries = Map.empty
