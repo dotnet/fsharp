@@ -1766,6 +1766,22 @@ let private attribIdentity denv attribute =
 let private attribsDigest (denv: DisplayEnv) (attribs: Attrib list) =
     attribs |> List.map (attribIdentity denv) |> identityNode "attributes"
 
+/// Captures the GenericParam name and custom attributes that IlxGen.GenGenericParam emits.
+/// typarConstraintsDigest owns the constraints. Erased measure parameters emit no row.
+/// The delta writer emits no GenericParam or GenericParam-parented attribute rows, so this
+/// identity must stay out of AttributesDigest, which ChangeCustomAttributes can accept.
+let private typarMetadataIdentity denv (typars: Typar list) =
+    typars
+    |> Seq.filter (fun typar -> not typar.IsErased)
+    |> Seq.map (fun typar ->
+        identityNode
+            "type-parameter"
+            [
+                typar.ILName |> Option.defaultValue typar.Name
+                attribsDigest denv typar.Attribs
+            ])
+    |> identityNode "type-parameters"
+
 /// Captures emitted argument names and attributes, including return-value attributes.
 let private slotParameterMetadataIdentity denv (var: Val) =
     let argumentIdentity (argument: ArgReprInfo) =
@@ -1798,7 +1814,7 @@ let private slotParameterMetadataIdentity denv (var: Val) =
                 argumentIdentity result
             ]
 
-let private bindingMetadataIdentity (var: Val) =
+let private bindingMetadataIdentity denv (var: Val) =
     let memberFlags =
         match var.MemberInfo with
         | None -> "none"
@@ -1817,6 +1833,11 @@ let private bindingMetadataIdentity (var: Val) =
                     string memberInfo.IsImplemented
                 ]
 
+    // The enclosing type emits its own type parameters. The entity snapshot captures them.
+    let methodTypars =
+        var.Typars
+        |> List.skip (min var.Typars.Length (CountEnclosingTyparsOfActualParentOfVal var))
+
     identityNode
         "metadata"
         [
@@ -1827,6 +1848,7 @@ let private bindingMetadataIdentity (var: Val) =
             string var.IsCompiledAsTopLevel
             var.LiteralValue |> Option.map constDigest |> Option.defaultValue "none"
             nullableAnnotations var.Type
+            typarMetadataIdentity denv methodTypars
         ]
 
 // ---------------------------------------------------------------------------
@@ -2773,7 +2795,7 @@ and private snapshotBinding g denv path (TBind(var, expr, _)) =
         InlineInfo = var.InlineInfo
         SignatureText = signature
         ConstraintsText = constraints
-        MetadataIdentity = bindingMetadataIdentity var
+        MetadataIdentity = bindingMetadataIdentity denv var
         ParameterMetadataIdentity = parameterMetadataIdentity
         BodyIdentity = bodyIdentity
         BodyHash = bodyHash
@@ -2824,6 +2846,12 @@ and private snapshotTycon g denv path (tycon: Tycon) =
         sb.Append("|constraints:").Append(typarConstraintsDigest denv tycon.Typars)
         |> ignore
 
+        // A type with no members records its type parameter names nowhere else.
+        // Abbreviations emit no type definition.
+        if not tycon.IsTypeAbbrev then
+            sb.Append("|type-parameters:").Append(typarMetadataIdentity denv tycon.Typars)
+            |> ignore
+
         sb.Append("|attributes:").Append(attribsDigest denv tycon.Attribs) |> ignore
 
         // Abstract slots have no body binding, so the entity owns their complete metadata identity.
@@ -2836,7 +2864,7 @@ and private snapshotTycon g denv path (tycon: Tycon) =
                     memberRef.CompiledName None
                     tyToString denv memberRef.Type
                     typarConstraintsDigest denv memberRef.Typars
-                    bindingMetadataIdentity memberRef.Deref
+                    bindingMetadataIdentity denv memberRef.Deref
                     attribsDigest denv memberRef.Attribs
                     slotParameterMetadataIdentity denv memberRef.Deref
                 ])
