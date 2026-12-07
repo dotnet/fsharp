@@ -59,7 +59,11 @@ let symbolContextType kind =
 /// The kind Copilot's "#class:" and "#method:" prefixes name: a number such as "3" parses as an enum value but is no prefix.
 let kindOf (token: string) =
     match Enum.TryParse<CopilotSymbolContextType>(token, true) with
-    | true, kind when String.Equals(kind.ToString(), token, StringComparison.OrdinalIgnoreCase) -> ValueSome kind
+    | true, kind when
+        Enum.IsDefined(typeof<CopilotSymbolContextType>, kind)
+        && String.Equals(kind.ToString(), token, StringComparison.OrdinalIgnoreCase)
+        ->
+        ValueSome kind
     | _ -> ValueNone
 
 let private imageId kind =

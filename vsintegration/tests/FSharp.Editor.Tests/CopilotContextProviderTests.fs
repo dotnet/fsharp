@@ -245,6 +245,9 @@ let twice x = x * 2
     [<InlineData("class", "class")>]
     [<InlineData("bogus:Widget", "bogus")>]
     [<InlineData("3:Widget", "3")>]
+    [<InlineData("0:15", "0")>]
+    [<InlineData("-1:15", "-1")>]
+    [<InlineData("2147483647:15", "2147483647")>]
     let ``a text that is no kind is searched for as it stands`` (inputs: string, expectedText: string) =
         let query = CopilotMentionQuery(CopilotMentionType.Context, inputs.Split ':')
 
