@@ -983,6 +983,65 @@ type Type =
         with _ -> ()
 
     [<Fact>]
+    let ``EmitDelta rejects stale output assembly after a rebuild without semantic changes`` () =
+        let projectDir = Path.Combine(Path.GetTempPath(), "fcs-hotreload-stale-after-no-changes", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(projectDir) |> ignore
+
+        let fsPath = Path.Combine(projectDir, "Library.fs")
+        let dllPath = Path.Combine(projectDir, "Library.dll")
+        let resourcePath = Path.Combine(projectDir, "payload.xaml")
+
+        File.WriteAllText(fsPath, baselineSource)
+        File.WriteAllText(resourcePath, "<Page><TextBlock Text=\"v1\" /></Page>")
+
+        try
+            let checker = createChecker ()
+
+            let projectOptions =
+                prepareProjectOptions checker fsPath dllPath baselineSource |> withTrackedResourceInput <| resourcePath
+
+            checker.InvalidateAll()
+            compileProject checker projectOptions true
+
+            use session = checker.CreateHotReloadSession()
+
+            match session.AddProject(createProjectSnapshot projectOptions) |> Async.RunSynchronouslyImmediate with
+            | Error error -> failwithf "Failed to start session: %A" error
+            | Ok () -> ()
+
+            let emit () =
+                session.EmitDelta(createProjectSnapshot projectOptions) |> Async.RunSynchronouslyImmediate
+
+            // The rebuilt output embeds the new resource, so its bytes change with nothing to apply.
+            File.WriteAllText(resourcePath, "<Page><TextBlock Text=\"v2\" /></Page>")
+            checker.InvalidateConfiguration(projectOptions)
+            compileProject checker projectOptions false
+
+            for _ in 1..2 do
+                match emit () with
+                | Error FSharpHotReloadError.NoChanges -> ()
+                | other -> failwithf "Expected NoChanges for a rebuild without semantic changes, got %A" other
+
+            File.WriteAllText(fsPath, updatedSource)
+            checker.NotifyFileChanged(fsPath, projectOptions) |> Async.RunSynchronouslyImmediate
+
+            match emit () with
+            | Error(FSharpHotReloadError.DeltaEmissionFailed message) ->
+                Assert.Contains("stale build output", message, StringComparison.OrdinalIgnoreCase)
+            | other -> failwithf "Expected the source edit without a rebuild to be rejected as stale, got %A" other
+
+            let getValueToken = getMethodToken dllPath "Type" "GetValue"
+            compileProject checker projectOptions false
+
+            match emit () with
+            | Ok delta -> Assert.Contains(getValueToken, delta.UpdatedMethods)
+            | Error error -> failwithf "EmitDelta failed after rebuild: %A" error
+        finally
+            try
+                Directory.Delete(projectDir, true)
+            with _ -> ()
+
+    [<Fact>]
     let ``Tracked dependency invalidation keeps subsequent source edit hot-reloadable`` () =
         let projectDir = Path.Combine(Path.GetTempPath(), "fcs-hotreload-dependency-invalidation", Guid.NewGuid().ToString("N"))
         Directory.CreateDirectory(projectDir) |> ignore
