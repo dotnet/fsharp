@@ -3872,6 +3872,36 @@ let private collectDefinitionMappings
 
         accepted
 
+    // A baseline compiled without hot reload names identifies its closures only by the source
+    // line in their names. The pairing above matches a group with the same number of types by
+    // position, but when a line-named type of the group moves, the position does not prove which
+    // definition it is: a type can take the body of another definition, and instances that exist
+    // keep their baseline type. Such a group keeps its identity only with the same names as in the
+    // baseline. A group with another number of types does not pair by position, and the checks
+    // below handle it.
+    if not (provesSynthesizedNameOrder request.Baseline) then
+        let lineNamedGroups (infos: PositionalTypeInfo[]) =
+            infos
+            |> Array.filter (fun info -> IsLineNumberedSynthesizedName(snd (splitTypeFullName info.FullName)))
+            |> Array.groupBy positionalGroupKey
+            |> Array.map (fun (groupKey, items) -> groupKey, items |> Array.map _.Ordinal |> Set.ofArray)
+            |> Map.ofArray
+
+        let baselineGroups = lineNamedGroups (collectBaselinePositionalInfos ())
+
+        for KeyValue((enclosingFullName, basicName), freshOrdinals) in lineNamedGroups (collectFreshPositionalInfos ()) do
+            match Map.tryFind (enclosingFullName, basicName) baselineGroups with
+            | Some baselineOrdinals when
+                baselineOrdinals.Count = freshOrdinals.Count
+                && baselineOrdinals <> freshOrdinals
+                ->
+                raise (
+                    HotReloadUnsupportedEditException(
+                        $"The baseline was compiled without hot reload names, and the edit moves the compiler-generated types '{basicName}' in '{enclosingFullName}'. Their identity cannot be proved. Please rebuild."
+                    )
+                )
+            | _ -> ()
+
     let getAliasCandidates (typeName: string) =
         match synthesizedBuckets with
         // Generation-suffixed closure names (allocator format: {base}@hotreload#g{N}_o{i})

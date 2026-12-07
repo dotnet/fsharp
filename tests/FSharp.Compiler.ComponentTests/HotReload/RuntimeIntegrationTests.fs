@@ -5147,14 +5147,23 @@ let probe input = endpoints |> List.sumBy (fun endpoint -> endpoint input)
             (assertSingleUserMethodUpdate "pipe-line-shift-disk-start" "transform")
 
     [<Fact>]
-    let ``EmitDelta aligns ordinal-shifted value-list closures positionally`` () =
+    let ``EmitDelta requires a restart for line-shifted value-list closures without hot reload names`` () =
+        // Without --test:HotReloadDeltas the closures carry source line names, and the baseline
+        // does not show which closure each name denotes. The inserted line moves them.
         runSynthesizedAlignmentScenario
             "value-list-line-shift"
             false
             false
             positionalEndpointBaselineSource
             positionalEndpointLineShiftUpdate
-            (assertSingleUserMethodUpdate "value-list-line-shift" "handler")
+            (fun _ result ->
+                assertUnsupportedEdit "value-list-line-shift" result
+
+                match result with
+                | Error(FSharpHotReloadError.UnsupportedEdit edits) ->
+                    let message = edits |> List.map _.Message |> String.concat Environment.NewLine
+                    Assert.Contains("compiled without hot reload names", message)
+                | _ -> ())
 
     [<Fact>]
     let ``EmitDelta rejects positional pipe closure count mismatch`` () =
@@ -5483,7 +5492,11 @@ let probe () = List.sum (transform [ 1; 2; 3 ])
                     // ilwrite InternalError surfaced as DeltaEmissionFailed.
                     Assert.Contains("UnsupportedEdit", message)
                     Assert.DoesNotContain("DeltaEmissionFailed", message)
-                    Assert.Contains("closure chain", message)
+                    // The stage also moves the line-named closure of `transform`.
+                    Assert.True(
+                        message.Contains("closure chain") || message.Contains("compiled without hot reload names"),
+                        message
+                    )
                     Assert.Contains("Please rebuild", message)
             finally
                 try
@@ -5802,5 +5815,175 @@ type Type =
                 applyGeneration 3 (sourceFor "Hi" "world") "Hi, world"
 
             finally
+                try checker.InvalidateAll() with _ -> ()
+                try Directory.Delete(projectDir, true) with _ -> ()
+
+    /// Handlers whose results show which closure body runs. A `handler2Body` with a new line
+    /// moves the closures below it; `probeBody` is the body of the closure in `probe`.
+    let private orderedHandlersSource (handler2Body: string) (probeBody: string) =
+        $"""module Sample.Probe
+
+type Handler = int -> string
+
+let handler2 value =
+    {handler2Body}
+
+let endpoints : Handler list =
+    let local prefix value =
+        prefix + string value
+
+    [
+        fun value -> string value
+        local "foo="
+        fun value -> string (value + 1)
+        local "bar="
+    ]
+
+let probe input =
+    endpoints |> List.sumBy (fun endpoint -> {probeBody})
+
+let run () =
+    let e = endpoints
+    String.concat "," [ e.[0] 5; e.[1] 5; e.[2] 5; e.[3] 5 ] + "|" + handler2 1 + "|" + string (probe 7)
+"""
+
+    [<Fact>]
+    let ``A baseline without hot reload names requires a restart when closures move and then applies body edits`` () =
+        let modifiable = Environment.GetEnvironmentVariable("DOTNET_MODIFIABLE_ASSEMBLIES")
+
+        if not (String.Equals(modifiable, "debug", StringComparison.OrdinalIgnoreCase)) then
+            printfn "[skip] DOTNET_MODIFIABLE_ASSEMBLIES must be 'debug' for this test"
+        else
+            let checker = FSharpChecker.Create(keepAssemblyContents = true)
+            let projectDir = Path.Combine(Path.GetTempPath(), "fsharp-hotreload-noflag-closures", Guid.NewGuid().ToString("N"))
+            Directory.CreateDirectory(projectDir) |> ignore
+            let fsPath = Path.Combine(projectDir, "Library.fs")
+            let dllPath = Path.Combine(projectDir, "NoFlagClosureOrder.dll")
+            let contexts = ResizeArray<AssemblyLoadContext>()
+            let probeBody = "endpoint input |> String.length"
+            let baselineSource = orderedHandlersSource "string (value + 1)" probeBody
+            let movedSource = orderedHandlersSource "// this line moves the closures below\n    string (value + 2)" probeBody
+            let handlerEditSource = orderedHandlersSource "string (value + 2)" probeBody
+
+            let run (assembly: Assembly) =
+                assembly.GetType("Sample.Probe", throwOnError = true).GetMethod("run").Invoke(null, [||]) :?> string
+
+            let load (path: string) =
+                let context = new AssemblyLoadContext($"fsharp-hotreload-noflag-{Guid.NewGuid():N}", isCollectible = true)
+                contexts.Add context
+                context.LoadFromAssemblyPath path
+
+            try
+                File.WriteAllText(fsPath, baselineSource)
+
+                let scriptOptions, _ =
+                    checker.GetProjectOptionsFromScript(
+                        fsPath,
+                        SourceText.ofString baselineSource,
+                        assumeDotNetFramework = false,
+                        useSdkRefs = true,
+                        useFsiAuxLib = false
+                    )
+                    |> Async.RunSynchronouslyImmediate
+
+                // A project without the hot reload flag: closures get names from source lines.
+                let optionsFor (output: string) (source: string) =
+                    { scriptOptions with
+                        UseScriptResolutionRules = false
+                        SourceFiles = [| source |]
+                        OtherOptions =
+                            Array.append
+                                [| "--target:library"
+                                   "--langversion:preview"
+                                   "--optimize-"
+                                   "--debug:portable"
+                                   "--deterministic"
+                                   $"--out:{output}" |]
+                                scriptOptions.OtherOptions }
+
+                let compile (options: FSharpProjectOptions) =
+                    let diagnostics, _ =
+                        checker.Compile(Array.concat [ [| "fsc.exe" |]; options.OtherOptions; options.SourceFiles ])
+                        |> Async.RunSynchronouslyImmediate
+
+                    let errors = diagnostics |> Array.filter (fun d -> d.Severity = FSharpDiagnosticSeverity.Error)
+
+                    if errors.Length > 0 then
+                        failwithf "Compilation failed: %A" (errors |> Array.map (fun d -> d.Message))
+
+                // A full build of each source gives the expected result of `run`.
+                let fullBuild (label: string) (source: string) =
+                    let dir = Path.Combine(projectDir, label)
+                    Directory.CreateDirectory(dir) |> ignore
+                    let path = Path.Combine(dir, "Library.fs")
+                    let output = Path.Combine(dir, "NoFlagClosureOrder.dll")
+                    File.WriteAllText(path, source)
+                    compile (optionsFor output path)
+                    run (load output)
+
+                let expectedBaseline = fullBuild "full-baseline" baselineSource
+                let expectedHandlerEdit = fullBuild "full-handler-edit" handlerEditSource
+                Assert.Equal("5,foo=5,6,bar=5|2|12", expectedBaseline)
+                Assert.Equal("5,foo=5,6,bar=5|3|12", expectedHandlerEdit)
+
+                let options = optionsFor dllPath fsPath
+                checker.InvalidateAll()
+                compile options
+
+                use session =
+                    checker.CreateHotReloadSession(
+                        capabilities =
+                            [ "Baseline"
+                              "AddMethodToExistingType"
+                              "AddStaticFieldToExistingType"
+                              "AddInstanceFieldToExistingType"
+                              "NewTypeDefinition"
+                              "ChangeCustomAttributes"
+                              "UpdateParameters" ]
+                    )
+
+                match session.AddProject(snapshotOf options) |> Async.RunSynchronouslyImmediate with
+                | Error error -> failwithf "Failed to start the hot reload session: %A" error
+                | Ok() -> ()
+
+                let runtimeDllPath = Path.Combine(projectDir, "runtime", "NoFlagClosureOrder.dll")
+                Directory.CreateDirectory(Path.GetDirectoryName runtimeDllPath) |> ignore
+                File.Copy(dllPath, runtimeDllPath, true)
+                File.Copy(Path.ChangeExtension(dllPath, ".pdb"), Path.ChangeExtension(runtimeDllPath, ".pdb"), true)
+                let assembly = load runtimeDllPath
+                Assert.Equal(expectedBaseline, run assembly)
+
+                // Each edit goes through the external build that a project runs.
+                let rebuildAndEmit (source: string) =
+                    File.WriteAllText(fsPath, source)
+                    checker.NotifyFileChanged(fsPath, options) |> Async.RunSynchronouslyImmediate
+                    compile options
+                    session.EmitDelta(snapshotOf options) |> Async.RunSynchronouslyImmediate
+
+                let applyAndRun (source: string) =
+                    match rebuildAndEmit source with
+                    | Ok delta ->
+                        session.Commit()
+                        let pdbBytes = delta.Pdb |> Option.defaultValue Array.empty
+                        MetadataUpdater.ApplyUpdate(assembly, delta.Metadata.AsSpan(), delta.IL.AsSpan(), pdbBytes.AsSpan())
+                        run assembly
+                    | Error error -> failwithf "Expected the edit to emit a delta, got %A" error
+
+                // The new line moves the closures. Their names come from source lines, so the
+                // baseline cannot show which closure is which: the session requires a restart.
+                match rebuildAndEmit movedSource with
+                | Error(FSharpHotReloadError.UnsupportedEdit edits) ->
+                    let message = edits |> List.map _.Message |> String.concat Environment.NewLine
+                    Assert.Contains("compiled without hot reload names", message)
+                | other -> failwithf "Expected a restart for moved closures, got %A" other
+
+                Assert.Equal(expectedBaseline, run assembly)
+
+                // The session stays usable: an edit that keeps the closure lines applies.
+                Assert.Equal(expectedHandlerEdit, applyAndRun handlerEditSource)
+            finally
+                for context in contexts do
+                    try context.Unload() with _ -> ()
+
                 try checker.InvalidateAll() with _ -> ()
                 try Directory.Delete(projectDir, true) with _ -> ()

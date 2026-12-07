@@ -242,12 +242,15 @@ type internal DefaultHotReloadEmitHook(editAndContinueService: FSharpEditAndCont
             elif (tryGetActiveSession ()).IsSome then
                 // Preserve synthesized-name replay while a hot reload session is active,
                 // even when the output build itself is emitted without capture flags.
+                // A baseline compiled without hot reload names does not show the order of its
+                // names, and replay could give a closure the name of another closure. Such a
+                // compile keeps its own line names, as the in-process compile does.
                 let activeMap =
                     match tryGetCompilerGeneratedNameMap (compilerGlobalState :> obj) with
                     | Some existing -> Some existing
                     | None ->
                         match tryGetActiveSession () with
-                        | ValueSome session ->
+                        | ValueSome session when HotReloadBaseline.provesSynthesizedNameOrder session.Baseline ->
                             let restored = FSharpSynthesizedTypeMaps()
 
                             let snapshot =
@@ -260,7 +263,7 @@ type internal DefaultHotReloadEmitHook(editAndContinueService: FSharpEditAndCont
                             | SynthesizedNameSnapshotSource.Reconstructed -> restored.LoadSnapshot snapshot
 
                             Some(restored :> ICompilerGeneratedNameMap)
-                        | ValueNone -> None
+                        | _ -> None
 
                 match activeMap with
                 | Some map ->

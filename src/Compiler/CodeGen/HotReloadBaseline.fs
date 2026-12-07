@@ -357,6 +357,21 @@ let private emptyMaps =
         SynthesizedTypeShapes = Map.empty
     }
 
+/// <summary>
+/// True when a delta compile can give each synthesized definition the name that the same
+/// definition has in the baseline. A recorded snapshot and the occurrence-keyed closure tables
+/// record this directly, and replay names carry their allocation ordinal. A baseline compiled
+/// without hot reload names its closures after source lines, and its IL does not show the order
+/// in which the compiler allocated them.
+/// </summary>
+let provesSynthesizedNameOrder (baseline: FSharpEmitBaseline) =
+    baseline.SynthesizedNameSnapshotSource = SynthesizedNameSnapshotSource.Recorded
+    || not (Map.isEmpty baseline.EncClosureNames)
+    || not (
+        baseline.SynthesizedNameSnapshot
+        |> Map.exists (fun _ names -> names |> Array.exists GeneratedNames.IsLineNumberedSynthesizedName)
+    )
+
 let internal collectSynthesizedNameSnapshot (ilModule: ILModuleDef) =
     let buckets = Dictionary<string, ResizeArray<string>>(StringComparer.Ordinal)
 
