@@ -861,7 +861,8 @@ type private FileSnapshot =
     {
         Bindings: Map<string, BindingSnapshot list>
         Entities: Map<string, EntitySnapshot>
-        // Startup actions execute in declaration order. Source locations can move across builds.
+        // Startup actions and one-time initializers execute in declaration order.
+        // Source locations can move across builds.
         ModuleActions: struct (string list * string) list
     }
 
@@ -992,24 +993,25 @@ let private tryExtensionReceiverName (var: Val) expr =
 
 let rec private snapshotModuleBinding g denv (path: string list) (snapshots: FileSnapshot) binding =
     match binding with
-    | ModuleOrNamespaceBinding.Binding b ->
-        let snapshot = snapshotBinding g denv path b
-
-        { snapshots with
-            Bindings = addBinding snapshot snapshots.Bindings
-        }
+    | ModuleOrNamespaceBinding.Binding b -> addBinding path (snapshotBinding g denv path b) snapshots
     | ModuleOrNamespaceBinding.Module(moduleEntity, contents) ->
+        let snapshots =
+            if moduleEntity.IsModule then
+                let snapshot = snapshotTycon denv path moduleEntity
+
+                // A module and a type can share a name within one scope.
+                { snapshots with
+                    Entities = Map.add (entityKey snapshot + "|module") snapshot snapshots.Entities
+                }
+            else
+                snapshots
+
         snapshotModuleContents g denv [ yield! path; moduleEntity.LogicalName ] snapshots contents
 
 and private snapshotModuleContents g denv path snapshots contents =
     match contents with
     | ModuleOrNamespaceContents.TMDefs defs -> (snapshots, defs) ||> List.fold (snapshotModuleContents g denv path)
-    | ModuleOrNamespaceContents.TMDefLet(binding, _) ->
-        let snapshot = snapshotBinding g denv path binding
-
-        { snapshots with
-            Bindings = addBinding snapshot snapshots.Bindings
-        }
+    | ModuleOrNamespaceContents.TMDefLet(binding, _) -> addBinding path (snapshotBinding g denv path binding) snapshots
     | ModuleOrNamespaceContents.TMDefRec(_, _, tycons, moduleBindings, _) ->
         let entitiesWithTypes =
             (snapshots.Entities, tycons)
@@ -1070,12 +1072,6 @@ and private snapshotBinding g denv path (TBind(var, expr, _)) =
     let genericArity = tryGetMethodGenericArity var
     let bodyIdentity = exprIdentity denv expr
 
-    let isFieldBackedModuleValue =
-        var.IsCompiledAsTopLevel
-        && ValueOption.isNone memberKind
-        && totalArgCount = Some 0
-        && not (isFunTy g var.Type)
-
     {
         Symbol =
             symbolId
@@ -1100,7 +1096,7 @@ and private snapshotBinding g denv path (TBind(var, expr, _)) =
                 ]
         BodyIdentity = bodyIdentity
         IsSynthesized = var.IsCompilerGenerated
-        IsOneTimeInitializer = isFieldBackedModuleValue || var.IsClassConstructor
+        IsOneTimeInitializer = IsCompiledAsStaticProperty g var || var.IsClassConstructor
         ContainingEntity = containingEntity
     }
 
@@ -1273,10 +1269,18 @@ and private snapshotTycon denv path (tycon: Tycon) =
         CompiledFullName = compiledFullName
     }
 
-and private addBinding (snapshot: BindingSnapshot) (bindings: Map<string, BindingSnapshot list>) =
+and private addBinding path (snapshot: BindingSnapshot) (snapshots: FileSnapshot) =
     let key = bindingKey snapshot
-    let existing = bindings |> Map.tryFind key |> Option.defaultValue []
-    bindings |> Map.add key (snapshot :: existing)
+    let existing = snapshots.Bindings |> Map.tryFind key |> Option.defaultValue []
+
+    { snapshots with
+        Bindings = snapshots.Bindings |> Map.add key (snapshot :: existing)
+        ModuleActions =
+            if snapshot.IsOneTimeInitializer then
+                struct (path, identityNode "initializer" [ key ]) :: snapshots.ModuleActions
+            else
+                snapshots.ModuleActions
+    }
 
 let private collectSnapshots g denv (CheckedImplFile(qualifiedNameOfFile = qual; contents = contents)) =
     let initialPath = [ qual.Text ]

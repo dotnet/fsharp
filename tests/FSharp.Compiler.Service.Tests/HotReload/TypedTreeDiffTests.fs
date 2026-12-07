@@ -226,6 +226,16 @@ type TypedTreeDiffTests() =
     [<InlineData("let first x y = x", "let first x y = y", "SignatureChange")>]
     [<InlineData("type C() = member _.M x y = x", "type C() = member _.M x y = y", "SignatureChange")>]
     [<InlineData("type A = int\nlet f (x: A) = x", "type A = string\nlet f (x: A) = x", "TypeLayoutChange")>]
+    [<InlineData("[<System.Obsolete>]\nmodule M =\n    let f () = 1", "module M =\n    let f () = 1", "TypeLayoutChange")>]
+    [<InlineData("module private M =\n    let f () = 1", "module M =\n    let f () = 1", "TypeLayoutChange")>]
+    [<InlineData("", "module M =\n    begin end", "DeclarationAdded")>]
+    [<InlineData("let f = List.map ((+) 1)", "let f = List.map ((+) 2)", "Unsupported")>]
+    [<InlineData("let mutable counter = 0\ndo counter <- 5\nlet snapshot = counter",
+                 "let mutable counter = 0\nlet snapshot = counter\ndo counter <- 5",
+                 "Unsupported")>]
+    [<InlineData("let a = System.Console.ReadLine()\nlet b = System.Console.ReadLine()",
+                 "let b = System.Console.ReadLine()\nlet a = System.Console.ReadLine()",
+                 "Unsupported")>]
     member _.``edits to inferred signatures, entities or startup order require restart``
         (before: string, after: string, expectedKind: string)
         =
@@ -242,6 +252,33 @@ type TypedTreeDiffTests() =
         let changed = harness.Diff baseline (compile after)
         Assert.Empty(changed.SemanticEdits)
         Assert.Contains(changed.RudeEdits, fun edit -> string edit.Kind = expectedKind)
+
+    [<Theory>]
+    [<InlineData("type C() =\n    static let x = 1\n    member _.M() = x + 1", "type C() =\n    static let x = 1\n    member _.M() = x + 2", "M")>]
+    [<InlineData("type C() =\n    let x = 1\n    member _.X = x", "type C() =\n    let x = 2\n    member _.X = x", ".ctor")>]
+    [<InlineData("type C() =\n    member val P = 1 with get, set", "type C() =\n    member val P = 2 with get, set", ".ctor")>]
+    [<InlineData("module M =\n    do printfn \"a\"\n    let f () = 1", "module M =\n    do printfn \"a\"\n    let f () = 2", "f")>]
+    [<InlineData("exception E of int\nlet f () = 1", "exception E of int\nlet f () = 2", "f")>]
+    [<InlineData("let empty<'T> : 'T list = []", "let empty<'T> : 'T list = List.empty", "empty")>]
+    [<InlineData("let f = fun x -> x + 1", "let f = fun x -> x + 2", "f")>]
+    [<InlineData("let (|P|_|) (v: int) = if v > 0 then Some v else None\nlet f a b = match a, b with | P x, P y -> x - y | _ -> 0",
+                 "let (|P|_|) (v: int) = if v > 0 then Some v else None\nlet f a b = match a, b with | P y, P x -> x - y | _ -> 0",
+                 "f")>]
+    member _.``method edits beside one-time initialization stay method body edits``
+        (before: string, after: string, expectedMethod: string)
+        =
+        use harness = new DiffTestHarness()
+
+        let compile declaration =
+            harness.Rewrite(Sources.moduleHeader + declaration + "\n")
+            harness.Compile()
+
+        let result = harness.Diff (compile before) (compile after)
+
+        Assert.Empty(result.RudeEdits)
+        let edit = Assert.Single(result.SemanticEdits)
+        Assert.Equal(SemanticEditKind.MethodBody, edit.Kind)
+        Assert.Equal(expectedMethod, edit.Symbol.LogicalName)
 
     [<Theory>]
     [<InlineData("let f (x: string) = 1", "let f (x: string | null) = 1", "SignatureChange")>]
