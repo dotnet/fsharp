@@ -2657,12 +2657,6 @@ and private snapshotBinding g denv path (TBind(var, expr, _)) =
             IsModuleBinding = var.IsModuleBinding
         }
 
-    let isFieldBackedModuleValue =
-        var.IsCompiledAsTopLevel
-        && memberKind.IsNone
-        && totalArgCount = Some 0
-        && not (isFunTy g var.Type)
-
     {
         Symbol = symbol
         InlineInfo = var.InlineInfo
@@ -2677,7 +2671,10 @@ and private snapshotBinding g denv path (TBind(var, expr, _)) =
         QueryShapeDigest = queryShapeDigest
         LambdaOccurrenceData = lambdaOccurrenceData
         IsSynthesized = var.IsCompilerGenerated
-        IsOneTimeInitializer = isFieldBackedModuleValue || var.IsClassConstructor
+        // IlxGen stores a value with no type parameters and no arguments in a static field, which the
+        // module initializer sets once. That includes a function-typed value such as
+        // 'let f = List.map id'. A type function such as 'let empty<'T> = []' is a generic method.
+        IsOneTimeInitializer = IsCompiledAsStaticProperty g var || var.IsClassConstructor
         ContainingEntity = containingEntity
         InGenericContext = inGenericContext
         AttributesDigest = attribsDigest denv var.Attribs
