@@ -213,7 +213,8 @@ and private ilTypeSpecShapeName (typeSpec: ILTypeSpec) =
         let args = typeSpec.GenericArgs |> List.map ilTypeShapeName |> String.concat ","
         $"{typeSpec.TypeRef.QualifiedName}<{args}>"
 
-let internal shapeOfSynthesizedTypeDef (typeDef: ILTypeDef) : SynthesizedTypeShape =
+/// The part of a shape that the runtime keeps for an existing type.
+let internal inheritanceShapeOfSynthesizedTypeDef (typeDef: ILTypeDef) : SynthesizedTypeShape =
     {
         GenericArity = typeDef.GenericParams.Length
         BaseType = typeDef.Extends.Value |> Option.map ilTypeShapeName
@@ -221,6 +222,12 @@ let internal shapeOfSynthesizedTypeDef (typeDef: ILTypeDef) : SynthesizedTypeSha
             typeDef.Implements.Value
             |> List.map (fun implementation -> ilTypeShapeName implementation.Type)
             |> List.sort
+        FieldTypeNames = []
+        MethodNameAndArities = []
+    }
+
+let internal shapeOfSynthesizedTypeDef (typeDef: ILTypeDef) : SynthesizedTypeShape =
+    { inheritanceShapeOfSynthesizedTypeDef typeDef with
         FieldTypeNames =
             typeDef.Fields.AsList()
             |> List.map (fun fieldDef -> ilTypeShapeName fieldDef.FieldType)

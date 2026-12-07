@@ -1532,6 +1532,155 @@ module DeltaEmitterTests =
 
         Assert.Contains(expectedMessage, error.Message)
 
+    /// A change to a compiler-generated class that the runtime cannot apply to the baseline class.
+    type private GeneratedClassChange =
+        | NewConstructorParameter
+        | NewInterface
+        | NewBaseType
+
+    /// Builds a compiler-generated class and a user method that constructs it.
+    let private createModuleWithGeneratedClass (change: GeneratedClassChange option) =
+        let ilg = PrimaryAssemblyILGlobals
+        let generatedName = "make@2"
+        let systemType name = mkILNonGenericBoxedTy (mkILTyRef (ILScopeRef.Assembly mscorlibRef, name))
+
+        let captureTypes =
+            match change with
+            | Some NewConstructorParameter -> [ ilg.typ_Int32 ]
+            | _ -> []
+
+        let baseType =
+            match change with
+            | Some NewBaseType -> systemType "System.Exception"
+            | _ -> ilg.typ_Object
+
+        let interfaces =
+            match change with
+            | Some NewInterface -> [ InterfaceImpl.Create(systemType "System.IDisposable") ]
+            | _ -> []
+
+        let constructorBody =
+            mkMethodBody (
+                false,
+                [],
+                2,
+                nonBranchingInstrsToCode [ mkLdarg0; mkNormalCall (mkILCtorMethSpecForTy (baseType, [])); I_ret ],
+                None,
+                None
+            )
+
+        let generatedDef =
+            mkILGenericClass (
+                generatedName,
+                ILTypeDefAccess.Private,
+                [],
+                baseType,
+                interfaces,
+                mkILMethods
+                    [ mkILCtor (ILMemberAccess.Public, captureTypes |> List.map (fun ty -> mkILParamNamed ("capture", ty)), constructorBody) ],
+                mkILFields [],
+                emptyILTypeDefs,
+                mkILProperties [],
+                mkILEvents [],
+                emptyILCustomAttrs,
+                ILTypeInit.BeforeField
+            )
+
+        let createBody =
+            mkMethodBody (
+                false,
+                [],
+                2,
+                nonBranchingInstrsToCode
+                    [ for _ in captureTypes do
+                          yield AI_ldc(DT_I4, ILConst.I4 5)
+                      yield
+                          mkNormalNewobj (
+                              mkILCtorMethSpecForTy (mkILNonGenericBoxedTy (mkILTyRef (ILScopeRef.Local, generatedName)), captureTypes)
+                          )
+                      yield I_ret ],
+                None,
+                None
+            )
+
+        let userDef =
+            mkILSimpleClass
+                ilg
+                (
+                    "Sample.Type",
+                    ILTypeDefAccess.Public,
+                    mkILMethods [ mkILNonGenericStaticMethod ("Create", ILMemberAccess.Public, [], mkILReturn ilg.typ_Object, createBody) ],
+                    mkILFields [],
+                    emptyILTypeDefs,
+                    mkILProperties [],
+                    mkILEvents [],
+                    emptyILCustomAttrs,
+                    ILTypeInit.BeforeField
+                )
+
+        mkILSimpleModule
+            "SampleAssembly"
+            "SampleModule"
+            true
+            (4, 0)
+            false
+            (mkILTypeDefs [ userDef; generatedDef ])
+            None
+            None
+            0
+            (mkILExportedTypes [])
+            "v4.0.30319"
+
+    let private generatedClassRequest (baseline: FSharpEmitBaseline) updatedMethods change =
+        {
+            IlxDeltaRequest.Baseline = baseline
+            UpdatedTypes = [ "Sample.Type" ]
+            UpdatedMethods = updatedMethods
+            UpdatedAccessors = []
+            Module = createModuleWithGeneratedClass change |> TestHelpers.withDebuggableAttribute
+            SymbolChanges = None
+            CurrentGeneration = 1
+            PreviousGenerationId = None
+            SynthesizedNames = Some(FSharpSynthesizedTypeMaps())
+            EmittedArtifacts = None
+        }
+
+    let private assertGeneratedClassChangeRejected change (expectedMessage: string) =
+        let baseline =
+            (TestHelpers.createBaselineFromModule (createModuleWithGeneratedClass None)).Baseline
+
+        let request =
+            generatedClassRequest baseline [ TestHelpers.methodKeyByName baseline "Sample.Type" "Create" ] (Some change)
+
+        let error =
+            Assert.Throws<HotReloadUnsupportedEditException>(fun () -> emitDelta request |> ignore)
+
+        Assert.Contains(expectedMessage, error.Message)
+
+    [<Fact>]
+    let ``emitDelta rejects a call to a compiler-generated constructor that the baseline class does not have`` () =
+        // An object expression that gains a capture gets a new constructor signature.
+        assertGeneratedClassChangeRejected NewConstructorParameter "make@2::.ctor"
+
+    [<Fact>]
+    let ``emitDelta rejects IL that uses a compiler-generated class with a new interface`` () =
+        assertGeneratedClassChangeRejected NewInterface "interface set changed"
+
+    [<Fact>]
+    let ``emitDelta rejects IL that uses a compiler-generated class with a new base type`` () =
+        // A closure whose function type changed has another FSharpFunc base type.
+        assertGeneratedClassChangeRejected NewBaseType "base type changed"
+
+    [<Fact>]
+    let ``emitDelta accepts a changed compiler-generated class that the delta does not use`` () =
+        // A class that an earlier generation replaced stays in the fresh module under its baseline name.
+        let baseline =
+            (TestHelpers.createBaselineFromModule (createModuleWithGeneratedClass None)).Baseline
+
+        let delta = emitDelta (generatedClassRequest baseline [] (Some NewBaseType))
+
+        Assert.Empty delta.MethodBodies
+
     [<Fact>]
     let ``emitDelta updates multiple methods`` () =
         let methods = [ "GetValue" , 1; "GetOther", 2 ]
