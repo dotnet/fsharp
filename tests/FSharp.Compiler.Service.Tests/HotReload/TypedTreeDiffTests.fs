@@ -393,6 +393,44 @@ module TypedTreeDiffTests =
         Assert.Empty(result.SemanticEdits)
         Assert.Empty(result.RudeEdits)
 
+    [<Theory>]
+    [<InlineData("let (|Even|Odd|) v = if v % 2 = 0 then Even else Odd\nlet classify v = match v with Even -> 1 | Odd -> 2")>]
+    [<InlineData("let (|Even|Odd|) v = if v % 2 = 0 then Even else Odd\nlet kind = match 3 with Even -> 1 | Odd -> 2")>]
+    [<InlineData("let (|P|_|) (v: int) = if v > 0 then Some v else None\nlet f a = match a with | P x -> x | _ -> 0")>]
+    [<InlineData("let (|Even|Odd|) v = if v % 2 = 0 then Even else Odd\nlet f () = List.map (fun v -> match v with Even -> 1 | Odd -> 2) [ 1; 2 ]")>]
+    [<InlineData("type A = int\nlet f () = (Unchecked.defaultof<A>).ToString()")>]
+    let ``recompiling unchanged code with generated locals produces no edits`` (source: string) =
+        // Asserts inside the helper that the unchanged recompile has no edits.
+        use harness = new DiffTestHarness()
+        diffEditWithAllCapabilities harness source source |> ignore
+
+    [<Fact>]
+    let ``body edit beside generated locals stays a method body edit`` () =
+        use harness = new DiffTestHarness()
+
+        diffEditWithAllCapabilities
+            harness
+            "let (|Even|Odd|) v = if v % 2 = 0 then Even else Odd\nlet classify v = match v with Even -> 1 | Odd -> 2"
+            "let (|Even|Odd|) v = if v % 2 = 0 then Even else Odd\nlet classify v = match v with Even -> 1 | Odd -> 3"
+        |> assertSingleMethodBodyEdit "classify"
+
+    [<Fact>]
+    let ``swapping active pattern results stays a method body edit`` () =
+        use harness = new DiffTestHarness()
+
+        diffEditWithAllCapabilities
+            harness
+            "let (|P|_|) (v: int) = if v > 0 then Some v else None\nlet f a b = match a, b with | P x, P y -> x - y | _ -> 0"
+            "let (|P|_|) (v: int) = if v > 0 then Some v else None\nlet f a b = match a, b with | P y, P x -> x - y | _ -> 0"
+        |> assertSingleMethodBodyEdit "f"
+
+    [<Fact>]
+    let ``renaming a user local stays a method body edit`` () =
+        use harness = new DiffTestHarness()
+
+        diffEditWithAllCapabilities harness "let f x = let a = x + 1 in a * 2" "let f x = let b = x + 1 in b * 2"
+        |> assertSingleMethodBodyEdit "f"
+
     [<Fact>]
     let ``unchanged file produces no edits`` () =
         use harness = new DiffTestHarness()
