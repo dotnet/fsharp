@@ -169,6 +169,12 @@ module private Sources =
             |> Option.orElseWith (fun () -> tryFindMatchExpression body)
         | _ -> None
 
+    let genericParameterAttributeType =
+        "[<System.AttributeUsage(System.AttributeTargets.GenericParameter)>]\n"
+        + "type P(value: string) =\n"
+        + "    inherit System.Attribute()\n"
+        + "    member _.Value = value\n"
+
     /// Each yield nests the rest of the sequence in a continuation lambda.
     let longSequenceExpressionFunction yieldCount lastValue =
         [
@@ -549,6 +555,48 @@ type TypedTreeDiffTests() =
         let baselineOnly = harness.DiffWith EditAndContinueCapabilities.BaselineOnly baseline (harness.Compile())
         Assert.Empty(baselineOnly.SemanticEdits)
         Assert.Contains(baselineOnly.RudeEdits, fun edit -> edit.Kind = RudeEditKind.NotSupportedByRuntime)
+
+    [<Theory>]
+    [<InlineData("type I<'T> = interface end", "type I<'U> = interface end", "TypeLayoutChange")>]
+    [<InlineData("type C<[<P(\"a\")>] 'T>() = class end", "type C<[<P(\"b\")>] 'T>() = class end", "TypeLayoutChange")>]
+    [<InlineData("type C<'T>() = class end", "type C<[<P(\"a\")>] 'T>() = class end", "TypeLayoutChange")>]
+    [<InlineData("type C<[<P(\"a\")>] 'T>() = member _.M() = 1", "type C<[<P(\"b\")>] 'T>() = member _.M() = 1", "TypeLayoutChange")>]
+    [<InlineData("type I = abstract M<[<P(\"a\")>] 'T> : 'T -> int", "type I = abstract M<[<P(\"b\")>] 'T> : 'T -> int", "TypeLayoutChange")>]
+    [<InlineData("type C<'K>() = member _.M<[<P(\"a\")>] 'T>(x: 'T) = x", "type C<'K>() = member _.M<[<P(\"b\")>] 'T>(x: 'T) = x", "SignatureChange")>]
+    [<InlineData("let f<[<P(\"a\")>] 'T> (x: 'T) = x", "let f<[<P(\"b\")>] 'T> (x: 'T) = x", "SignatureChange")>]
+    [<InlineData("let f<'T> (x: 'T) = x", "let f<[<P(\"a\")>] 'T> (x: 'T) = x", "SignatureChange")>]
+    member _.``generic parameter name or attribute change requires restart with every runtime capability``
+        (before: string, after: string, expectedKind: string)
+        =
+        // ChangeCustomAttributes is granted, but the delta writer emits no GenericParam rows.
+        Assert.Contains("ChangeCustomAttributes", EditAndContinueCapabilities.AllNames)
+        use harness = new DiffTestHarness()
+
+        let result =
+            diffEditWithAllCapabilities harness (Sources.genericParameterAttributeType + before) (Sources.genericParameterAttributeType + after)
+
+        Assert.Contains(result.RudeEdits, fun edit -> string edit.Kind = expectedKind)
+
+    [<Theory>]
+    [<InlineData("type C<[<P(\"a\")>] 'T>() = member _.M(x: 'T, n: int) = n + 1", "type C<[<P(\"a\")>] 'T>() = member _.M(x: 'T, n: int) = n + 2", "M")>]
+    [<InlineData("type C() = member _.M<[<P(\"a\")>] 'T>(x: 'T, n: int) = n + 1", "type C() = member _.M<[<P(\"a\")>] 'T>(x: 'T, n: int) = n + 2", "M")>]
+    [<InlineData("let f<[<P(\"a\")>] 'T> (x: 'T) (n: int) = n + 1", "let f<[<P(\"a\")>] 'T> (x: 'T) (n: int) = n + 2", "f")>]
+    member _.``body edit beside generic parameter attributes stays a method body edit``
+        (before: string, after: string, expectedMethod: string)
+        =
+        use harness = new DiffTestHarness()
+
+        diffEditWithAllCapabilities harness (Sources.genericParameterAttributeType + before) (Sources.genericParameterAttributeType + after)
+        |> assertSingleMethodBodyEdit expectedMethod
+
+    [<Theory>]
+    [<InlineData("type I<[<Measure>] 'u> = interface end", "type I<[<Measure>] 'v> = interface end")>]
+    [<InlineData("type A<'T> = 'T list", "type A<'U> = 'U list")>]
+    member _.``generic parameter rename that emits no GenericParam row produces no edits`` (before: string, after: string) =
+        use harness = new DiffTestHarness()
+        let result = diffEditWithAllCapabilities harness before after
+        Assert.Empty(result.SemanticEdits)
+        Assert.Empty(result.RudeEdits)
 
     [<Fact>]
     member _.``renaming a user local stays a method body edit`` () =
