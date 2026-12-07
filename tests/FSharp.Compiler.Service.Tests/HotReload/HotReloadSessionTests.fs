@@ -1528,6 +1528,42 @@ let current () = FileB.derived () + {generation}
             Assert.Equal<string list>([ "added generation 2" ], userStringsOf delta))
 
     [<Fact>]
+    let ``A failed AddProject with a new output path keeps the last captured output path`` () =
+        withProjectDir "fcs-hotreload-failed-output-path" (fun projectDir ->
+            let sourcePath = Path.Combine(projectDir, "Library.fs")
+            let outputPath = Path.Combine(projectDir, "Library.dll")
+            let checker = createChecker ()
+            let options = prepareProjectOptions checker sourcePath outputPath (libSource 0) []
+
+            // Without an output option, the session only knows the path given to AddProject.
+            let optionsWithoutOutput =
+                { options with
+                    OtherOptions =
+                        options.OtherOptions
+                        |> Array.filter (fun option -> not (option.StartsWith("-o:", StringComparison.Ordinal))) }
+
+            let snapshot () = createProjectSnapshot optionsWithoutOutput
+
+            writeAndCompile checker sourcePath options (libSource 0) true
+            use session = checker.CreateHotReloadSession()
+
+            match session.AddProject(snapshot (), outputPath = outputPath) |> Async.RunSynchronouslyImmediate with
+            | Ok() -> ()
+            | Error error -> failwithf "AddProject failed: %A" error
+
+            let missingOutputPath = Path.Combine(projectDir, "Missing.dll")
+
+            match session.AddProject(snapshot (), outputPath = missingOutputPath) |> Async.RunSynchronouslyImmediate with
+            | Error(FSharpHotReloadError.DeltaEmissionFailed _) -> ()
+            | other -> failwithf "Expected the missing output to fail the capture, got %A" other
+
+            writeAndCompile checker sourcePath options (libSource 1) false
+            checker.NotifyFileChanged(sourcePath, optionsWithoutOutput) |> Async.RunSynchronouslyImmediate
+
+            let delta = emitOrFail session (snapshot ())
+            Assert.Equal<string list>([ "lib generation 1" ], userStringsOf delta))
+
+    [<Fact>]
     let ``Disk baseline tokens retain original metadata order for anonymous records`` () =
         withProjectDir "fcs-hotreload-session-original-metadata" (fun projectDir ->
             let fsPath = Path.Combine(projectDir, "Library.fs")
