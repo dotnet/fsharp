@@ -878,41 +878,118 @@ let run (gate: Task<int>) (cleanup: Task) (cleanupStarted: TaskCompletionSource)
         | Ok() -> ()
         | Error error -> failwithf "AddProject failed: %A" error
 
+    let private errorsOf (diagnostics: FSharpDiagnostic[]) =
+        diagnostics
+        |> Array.filter (fun diagnostic -> diagnostic.Severity = FSharpDiagnosticSeverity.Error)
+        |> Array.map (fun diagnostic -> diagnostic.ErrorNumber, diagnostic.Range.StartLine, diagnostic.Message)
+        |> Array.sort
+
+    /// Runs the ordinary compiler into a separate output, so the session output stays untouched.
+    let private compileWithDriver (checker: FSharpChecker) (options: FSharpProjectOptions) (output: string) =
+        let flags =
+            options.OtherOptions
+            |> Array.filter (fun flag -> not (flag.StartsWith("-o:", StringComparison.Ordinal)) && flag <> "--test:HotReloadDeltas")
+
+        let argv = [| "fsc.exe"; yield! flags; $"-o:{output}"; yield! options.SourceFiles |]
+        checker.Compile(argv) |> Async.RunSynchronouslyImmediate |> fst
+
+    let private runtimeAsyncLibrary body =
+        "module Library\nopen System\nopen System.Threading.Tasks\nopen System.Runtime.CompilerServices\nopen Microsoft.FSharp.Core.CompilerServices\n"
+        + body
+
+    let private tailRecursiveLibrary recursion =
+        $"module Library\n[<TailCall>]\nlet rec f (n: int) : int = if n = 0 then 0 else {recursion}\n"
+
+    // The rejected sources are compiled only. They never run.
     [<Theory>]
-    [<InlineData(false)>]
-    [<InlineData(true)>]
-    let ``EmitDelta reports a lowering diagnostic and preserves the last successful build`` (incremental: bool) =
-        withProjectDir "fcs-hotreload-lowering-error" (fun projectDir ->
+    [<InlineData("byref-like local after a suspension", false, 3919)>]
+    [<InlineData("byref-like local after a suspension", true, 3919)>]
+    [<InlineData("suspension outside a runtime async method", true, 3918)>]
+    [<InlineData("async sequence without a static recipe", true, 3922)>]
+    [<InlineData("custom marshaller", false, 980)>]
+    [<InlineData("non-tail call as an error", true, 3569)>]
+    [<InlineData("non-tail call as a warning", true, 0)>]
+    let ``EmitDelta rejects an edit exactly when the ordinary compiler does`` (edit: string, incremental: bool, expectedError: int) =
+        withProjectDir "fcs-hotreload-diagnostic-parity" (fun projectDir ->
+            let baseline, rejected, accepted, flags =
+                match edit with
+                | "byref-like local after a suspension" ->
+                    let library body = runtimeAsyncLibrary ("let f () : Task<int> =\n    StateMachineHelpers.__runtimeAsyncReturn (\n" + body + ")\n")
+
+                    library "        AsyncHelpers.Await(Task.Delay 1)\n        1",
+                    library "        let span = ReadOnlySpan<int>([| 1; 2 |])\n        AsyncHelpers.Await(Task.Delay 1)\n        span[0]",
+                    library "        AsyncHelpers.Await(Task.Delay 1)\n        2",
+                    []
+                | "suspension outside a runtime async method" ->
+                    let library body = runtimeAsyncLibrary ("let f () : Task<int> =\n" + body)
+
+                    library "    Task.FromResult 1\n",
+                    library "    AsyncHelpers.Await(Task.Delay 1)\n    Task.FromResult 1\n",
+                    library "    Task.FromResult 2\n",
+                    []
+                | "async sequence without a static recipe" ->
+                    let library body = runtimeAsyncLibrary ("let f (items: seq<int>) : obj = box (" + body + ")\n")
+
+                    library "items",
+                    library "StateMachineHelpers.__runtimeAsyncSequence (fun () -> items)",
+                    library "Seq.length items",
+                    []
+                | "custom marshaller" ->
+                    let library declaration (result: int) =
+                        "module Library\nopen System.Runtime.InteropServices\n" + declaration + $"let f () : int = {result}\n"
+
+                    library "" 1,
+                    library "[<DllImport(\"native\")>]\nextern void g([<MarshalAs(UnmanagedType.CustomMarshaler)>] int value)\n" 1,
+                    library "" 2,
+                    []
+                | "non-tail call as an error"
+                | "non-tail call as a warning" ->
+                    tailRecursiveLibrary "f (n - 1)",
+                    tailRecursiveLibrary "1 + f (n - 1)",
+                    tailRecursiveLibrary "f (n - 2)",
+                    (if expectedError = 0 then [] else [ "--warnaserror+" ])
+                | _ -> failwithf "Unknown edit '%s'" edit
+
             let path = Path.Combine(projectDir, "Library.fs")
             let output = Path.Combine(projectDir, "Library.dll")
             let pdb = Path.ChangeExtension(output, ".pdb")
-            let source expression =
-                "module Library\nopen System\nopen System.Threading.Tasks\nopen System.Runtime.CompilerServices\nopen Microsoft.FSharp.Core.CompilerServices\n"
-                + "let f (data: int[]) : Task<int> = StateMachineHelpers.__runtimeAsyncReturn (" + expression + ")\n"
-
-            let baseline = source "AsyncHelpers.Await(Task.Delay(1)); data[0]"
-            File.WriteAllText(path, baseline)
+            let driverOutput = Path.Combine(projectDir, "driver", "Library.dll")
+            Directory.CreateDirectory(Path.Combine(projectDir, "driver")) |> ignore
             let checker = createChecker ()
-            let options = prepareProjectOptions checker path output baseline [] |> withRuntimeAsyncCore
-            compileProject checker options true
-            let originalDll = File.ReadAllBytes output
-            let originalPdb = File.ReadAllBytes pdb
+            let options = prepareProjectOptions checker path output baseline flags |> withRuntimeAsyncCore
+            writeAndCompile checker path options baseline true
             use session = checker.CreateHotReloadSession()
             addProjectOrFail session (createProjectSnapshot options)
 
-            File.WriteAllText(path, source "let span = ReadOnlySpan<int>(data) in AsyncHelpers.Await(Task.Delay(1)); span[0]")
-            checker.NotifyFileChanged(path, options) |> Async.RunSynchronouslyImmediate
-            let edited = createProjectSnapshot options
+            let emitEdit (source: string) =
+                File.WriteAllText(path, source)
+                checker.NotifyFileChanged(path, options) |> Async.RunSynchronouslyImmediate
+                let driverErrors = compileWithDriver checker options driverOutput |> errorsOf
+                let committedDll = File.ReadAllBytes output
+                let committedPdb = File.ReadAllBytes pdb
+                let snapshot = createProjectSnapshot options
+
+                // A retry with the same checked input must give the same answer, even with a warm optimizer cache.
+                for _ in 1..2 do
+                    match session.EmitDelta(snapshot) |> Async.RunSynchronouslyImmediate with
+                    | Ok delta ->
+                        Assert.Empty(driverErrors)
+                        Assert.NotEmpty(delta.UpdatedMethods)
+                        session.Discard()
+                    | Error(FSharpHotReloadError.CompilationFailed diagnostics) ->
+                        Assert.Equal<(int * int * string)[]>(driverErrors, errorsOf diagnostics)
+                        Assert.Equal<byte>(committedDll, File.ReadAllBytes output)
+                        Assert.Equal<byte>(committedPdb, File.ReadAllBytes pdb)
+                    | Error other -> failwithf "Unexpected hot reload failure: %A" other
+
+                driverErrors |> Array.map (fun (number, _, _) -> number) |> Array.distinct
+
             withEnvVar "FSHARP_HOTRELOAD_INPROCESS_COMPILE" "1" (fun () ->
                 withEnvVar "FSHARP_HOTRELOAD_INCREMENTAL_EMIT" (if incremental then "1" else null) (fun () ->
-                    // A retry with the same checked input must report the error again, even with a warm optimizer cache.
-                    for _ in 1..2 do
-                        match session.EmitDelta(edited) |> Async.RunSynchronouslyImmediate with
-                        | Error(FSharpHotReloadError.CompilationFailed diagnostics) ->
-                            Assert.Contains(diagnostics, fun diagnostic -> diagnostic.ErrorNumber = 3919)
-                        | other -> failwithf "Expected compilation error FS3919, got %A" other
-                        Assert.Equal<byte>(originalDll, File.ReadAllBytes output)
-                        Assert.Equal<byte>(originalPdb, File.ReadAllBytes pdb))))
+                    let expected = if expectedError = 0 then [||] else [| expectedError |]
+                    Assert.Equal<int[]>(expected, emitEdit rejected)
+                    Assert.Equal((expectedError = 0), File.Exists driverOutput)
+                    Assert.Empty(emitEdit accepted))))
 
     [<Fact>]
     let ``In-process deterministic emission rejects a wildcard version from an edit`` () =
