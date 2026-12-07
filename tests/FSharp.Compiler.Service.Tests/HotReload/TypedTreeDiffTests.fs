@@ -134,6 +134,9 @@ module private Sources =
     let functionReturning value =
         $"{moduleHeader}let value () = {value}\n"
 
+    let deeplyNestedFunction operandCount terminalValue =
+        moduleHeader + "let value (x: int) = x" + String.replicate operandCount " + 1" + $" + {terminalValue}\n"
+
     let deeplySequentialFunction statementCount terminalValue =
         [
             yield moduleHeader + "let value () ="
@@ -374,11 +377,47 @@ type TypedTreeDiffTests() =
         Assert.Empty(result.RudeEdits)
 
     [<Fact>]
-    member _.``deep expression identity fails closed before exhausting the process stack`` () =
+    member _.``long statement chain produces a method body edit`` () =
         use harness = new DiffTestHarness()
         harness.Rewrite(Sources.deeplySequentialFunction 600 1)
         let baseline = harness.Compile()
         harness.Rewrite(Sources.deeplySequentialFunction 600 2)
+        let updated = harness.Compile()
+
+        let result = harness.Diff baseline updated
+
+        Assert.Empty(result.RudeEdits)
+        let edit = Assert.Single(result.SemanticEdits)
+        Assert.Equal(SemanticEditKind.MethodBody, edit.Kind)
+
+    [<Fact>]
+    member _.``statement chain identity does not consume the process stack`` () =
+        use harness = new DiffTestHarness()
+        harness.Rewrite(Sources.functionReturning "1")
+        let tcGlobals, baselineImpl = harness.Compile()
+
+        let statementChain =
+            let unitExpr = Expr.Const(Const.Unit, Range.range0, tcGlobals.unit_ty)
+            let mutable chain = Expr.Const(Const.Int32 1, Range.range0, tcGlobals.int_ty)
+
+            for _ in 1..100_000 do
+                chain <- Expr.Sequential(unitExpr, chain, SequentialOpKind.NormalSeq, Range.range0)
+
+            chain
+
+        let updatedImpl = Sources.replaceBindingBodies statementChain baselineImpl
+        let result = harness.Diff (tcGlobals, baselineImpl) (tcGlobals, updatedImpl)
+
+        Assert.Empty(result.RudeEdits)
+        let edit = Assert.Single(result.SemanticEdits)
+        Assert.Equal(SemanticEditKind.MethodBody, edit.Kind)
+
+    [<Fact>]
+    member _.``deep expression identity fails closed before exhausting the process stack`` () =
+        use harness = new DiffTestHarness()
+        harness.Rewrite(Sources.deeplyNestedFunction 600 1)
+        let baseline = harness.Compile()
+        harness.Rewrite(Sources.deeplyNestedFunction 600 2)
         let updated = harness.Compile()
 
         let result = harness.Diff baseline updated

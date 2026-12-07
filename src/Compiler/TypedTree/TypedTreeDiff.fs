@@ -567,134 +567,160 @@ let rec private exprIdentityCore (denv: DisplayEnv) (traversal: ExpressionIdenti
     traversal.EnterNode()
 
     try
-        let recurse = exprIdentityCore denv traversal
+        let chain = ResizeArray()
+        let last = exprChainIdentity denv traversal chain expr
 
-        let expressions values =
-            values |> Seq.map recurse |> identityNode "exprs"
-
-        let types values =
-            values |> Seq.map (tyToString denv) |> identityNode "types"
-
-        match expr with
-        | Expr.Const(value, _, ty) -> identityNode "const" [ constDigest value; tyToString denv ty ]
-        | Expr.Val(vref, _, _) -> valIdentity denv traversal vref
-        | Expr.App(functionExpr, _, typeArgs, args, _) -> identityNode "app" [ recurse functionExpr; types typeArgs; expressions args ]
-        | Expr.Sequential(first, second, kind, _) -> identityNode "sequential" [ string kind; recurse first; recurse second ]
-        | Expr.Lambda(_, _, _, parameters, body, _, _) ->
-            let parameterIdentity =
-                parameters
-                |> Seq.map (fun parameter -> identityNode "parameter" [ traversal.LocalIdentity parameter; tyToString denv parameter.Type ])
-                |> identityNode "parameters"
-
-            identityNode "lambda" [ parameterIdentity; recurse body ]
-        | Expr.TyLambda(_, typeParameters, body, _, _) ->
-            identityNode
-                "type-lambda"
-                [
-                    typeParameters |> Seq.map _.DisplayName |> identityNode "type-parameters"
-                    recurse body
-                ]
-        | Expr.Let(binding, body, _, _) -> identityNode "let" [ bindingIdentityCore denv traversal binding; recurse body ]
-        | Expr.LetRec(bindings, body, _, _) ->
-            identityNode
-                "let-rec"
-                [
-                    bindings
-                    |> Seq.map (bindingIdentityCore denv traversal)
-                    |> identityNode "bindings"
-                    recurse body
-                ]
-        | Expr.Match(_, _, decision, targets, _, exprType) ->
-            let targetIdentity =
-                targets
-                |> Seq.map (fun (TTarget(boundValues, targetExpr, stateFlags)) ->
-                    identityNode
-                        "target"
-                        [
-                            boundValues
-                            |> Seq.map (fun value -> identityNode "bound" [ traversal.LocalIdentity value; tyToString denv value.Type ])
-                            |> identityNode "values"
-                            stateFlags
-                            |> Option.map (Seq.map string >> identityNode "state-flags")
-                            |> Option.defaultValue "none"
-                            recurse targetExpr
-                        ])
-                |> identityNode "targets"
-
-            identityNode
-                "match"
-                [
-                    decisionTreeIdentityCore denv traversal decision
-                    targetIdentity
-                    tyToString denv exprType
-                ]
-        | Expr.Op(op, typeArgs, args, _) -> identityNode "op" [ opIdentity denv traversal op; types typeArgs; expressions args ]
-        | Expr.Obj(_, objectType, baseValue, ctorCall, overrides, interfaceImpls, _) ->
-            let methodIdentity (TObjExprMethod(slotSignature, attributes, typeParameters, parameters, body, _)) =
-                identityNode
-                    "object-method"
-                    [
-                        slotSignatureIdentityCore denv traversal slotSignature
-                        attributes
-                        |> Seq.map (attribIdentityCore denv traversal)
-                        |> identityNode "attributes"
-                        typeParameters |> Seq.map _.DisplayName |> identityNode "type-parameters"
-                        parameters
-                        |> Seq.concat
-                        |> Seq.map (fun parameter ->
-                            identityNode "parameter" [ traversal.LocalIdentity parameter; tyToString denv parameter.Type ])
-                        |> identityNode "parameters"
-                        recurse body
-                    ]
-
-            identityNode
-                "object"
-                [
-                    tyToString denv objectType
-                    baseValue
-                    |> Option.map (mkLocalValRef >> valIdentity denv traversal)
-                    |> Option.defaultValue "none"
-                    recurse ctorCall
-                    overrides |> Seq.map methodIdentity |> identityNode "overrides"
-                    interfaceImpls
-                    |> Seq.map (fun (interfaceType, methods) ->
-                        identityNode
-                            "interface"
-                            [
-                                tyToString denv interfaceType
-                                methods |> Seq.map methodIdentity |> identityNode "methods"
-                            ])
-                    |> identityNode "interfaces"
-                ]
-        | Expr.Quote(quotedExpr, _, isFromQueryExpression, _, quotedType) ->
-            identityNode "quote" [ string isFromQueryExpression; recurse quotedExpr; tyToString denv quotedType ]
-        | Expr.DebugPoint(_, body) -> recurse body
-        | Expr.Link expressionRef ->
-            traversal.EnterLink expressionRef
-
-            try
-                recurse expressionRef.Value
-            finally
-                traversal.ExitLink expressionRef
-        | Expr.TyChoose(typeParameters, body, _) ->
-            identityNode
-                "type-choose"
-                [
-                    typeParameters |> Seq.map _.DisplayName |> identityNode "type-parameters"
-                    recurse body
-                ]
-        | Expr.WitnessArg(traitInfo, _) -> traitIdentity denv traitInfo
-        | Expr.StaticOptimization(conditions, whenTrue, whenFalse, _) ->
-            let conditionIdentity =
-                conditions
-                |> Seq.map (function
-                    | TTyconEqualsTycon(first, second) -> identityNode "type-equals" [ tyToString denv first; tyToString denv second ]
-                    | TTyconIsStruct ty -> identityNode "type-is-struct" [ tyToString denv ty ])
-                |> identityNode "conditions"
-
-            identityNode "static-optimization" [ conditionIdentity; recurse whenTrue; recurse whenFalse ]
+        if chain.Count = 0 then
+            last
+        else
+            chain.Add last
+            identityNode "chain" chain
     finally
         traversal.ExitNode()
+
+/// Statements, bindings, list elements and computation expression continuations nest in the last child of their node.
+/// Tail calls walk that child, so the length of such a chain consumes neither the stack nor the nesting budget.
+/// Appends each node without its last child to the chain and returns the identity of the final expression.
+and private exprChainIdentity denv traversal (chain: ResizeArray<string>) (expr: Expr) =
+    let recurse = exprIdentityCore denv traversal
+
+    let expressions values =
+        values |> Seq.map recurse |> identityNode "exprs"
+
+    let types values =
+        values |> Seq.map (tyToString denv) |> identityNode "types"
+
+    match expr with
+    | Expr.Const(value, _, ty) -> identityNode "const" [ constDigest value; tyToString denv ty ]
+    | Expr.Val(vref, _, _) -> valIdentity denv traversal vref
+    | Expr.App(functionExpr, _, typeArgs, args, _) when not args.IsEmpty ->
+        let argsFront, rest = List.frontAndBack args
+        chain.Add(identityNode "app" [ recurse functionExpr; types typeArgs; expressions argsFront ])
+        exprChainIdentity denv traversal chain rest
+    | Expr.App(functionExpr, _, typeArgs, args, _) -> identityNode "app" [ recurse functionExpr; types typeArgs; expressions args ]
+    | Expr.Sequential(first, rest, kind, _) ->
+        chain.Add(identityNode "sequential" [ string kind; recurse first ])
+        exprChainIdentity denv traversal chain rest
+    | Expr.Lambda(_, _, _, parameters, rest, _, _) ->
+        let parameterIdentity =
+            parameters
+            |> Seq.map (fun parameter -> identityNode "parameter" [ traversal.LocalIdentity parameter; tyToString denv parameter.Type ])
+            |> identityNode "parameters"
+
+        chain.Add(identityNode "lambda" [ parameterIdentity ])
+        exprChainIdentity denv traversal chain rest
+    | Expr.TyLambda(_, typeParameters, body, _, _) ->
+        identityNode
+            "type-lambda"
+            [
+                typeParameters |> Seq.map _.DisplayName |> identityNode "type-parameters"
+                recurse body
+            ]
+    | Expr.Let(binding, rest, _, _) ->
+        chain.Add(identityNode "let" [ bindingIdentityCore denv traversal binding ])
+        exprChainIdentity denv traversal chain rest
+    | Expr.LetRec(bindings, body, _, _) ->
+        identityNode
+            "let-rec"
+            [
+                bindings
+                |> Seq.map (bindingIdentityCore denv traversal)
+                |> identityNode "bindings"
+                recurse body
+            ]
+    | Expr.Match(_, _, decision, targets, _, exprType) ->
+        let targetIdentity =
+            targets
+            |> Seq.map (fun (TTarget(boundValues, targetExpr, stateFlags)) ->
+                identityNode
+                    "target"
+                    [
+                        boundValues
+                        |> Seq.map (fun value -> identityNode "bound" [ traversal.LocalIdentity value; tyToString denv value.Type ])
+                        |> identityNode "values"
+                        stateFlags
+                        |> Option.map (Seq.map string >> identityNode "state-flags")
+                        |> Option.defaultValue "none"
+                        recurse targetExpr
+                    ])
+            |> identityNode "targets"
+
+        identityNode
+            "match"
+            [
+                decisionTreeIdentityCore denv traversal decision
+                targetIdentity
+                tyToString denv exprType
+            ]
+    | Expr.Op(op, typeArgs, args, _) when not args.IsEmpty ->
+        let argsFront, rest = List.frontAndBack args
+        chain.Add(identityNode "op" [ opIdentity denv traversal op; types typeArgs; expressions argsFront ])
+        exprChainIdentity denv traversal chain rest
+    | Expr.Op(op, typeArgs, args, _) -> identityNode "op" [ opIdentity denv traversal op; types typeArgs; expressions args ]
+    | Expr.Obj(_, objectType, baseValue, ctorCall, overrides, interfaceImpls, _) ->
+        let methodIdentity (TObjExprMethod(slotSignature, attributes, typeParameters, parameters, body, _)) =
+            identityNode
+                "object-method"
+                [
+                    slotSignatureIdentityCore denv traversal slotSignature
+                    attributes
+                    |> Seq.map (attribIdentityCore denv traversal)
+                    |> identityNode "attributes"
+                    typeParameters |> Seq.map _.DisplayName |> identityNode "type-parameters"
+                    parameters
+                    |> Seq.concat
+                    |> Seq.map (fun parameter ->
+                        identityNode "parameter" [ traversal.LocalIdentity parameter; tyToString denv parameter.Type ])
+                    |> identityNode "parameters"
+                    recurse body
+                ]
+
+        identityNode
+            "object"
+            [
+                tyToString denv objectType
+                baseValue
+                |> Option.map (mkLocalValRef >> valIdentity denv traversal)
+                |> Option.defaultValue "none"
+                recurse ctorCall
+                overrides |> Seq.map methodIdentity |> identityNode "overrides"
+                interfaceImpls
+                |> Seq.map (fun (interfaceType, methods) ->
+                    identityNode
+                        "interface"
+                        [
+                            tyToString denv interfaceType
+                            methods |> Seq.map methodIdentity |> identityNode "methods"
+                        ])
+                |> identityNode "interfaces"
+            ]
+    | Expr.Quote(quotedExpr, _, isFromQueryExpression, _, quotedType) ->
+        identityNode "quote" [ string isFromQueryExpression; recurse quotedExpr; tyToString denv quotedType ]
+    | Expr.DebugPoint(_, rest) -> exprChainIdentity denv traversal chain rest
+    | Expr.Link expressionRef ->
+        traversal.EnterLink expressionRef
+
+        try
+            recurse expressionRef.Value
+        finally
+            traversal.ExitLink expressionRef
+    | Expr.TyChoose(typeParameters, body, _) ->
+        identityNode
+            "type-choose"
+            [
+                typeParameters |> Seq.map _.DisplayName |> identityNode "type-parameters"
+                recurse body
+            ]
+    | Expr.WitnessArg(traitInfo, _) -> traitIdentity denv traitInfo
+    | Expr.StaticOptimization(conditions, whenTrue, whenFalse, _) ->
+        let conditionIdentity =
+            conditions
+            |> Seq.map (function
+                | TTyconEqualsTycon(first, second) -> identityNode "type-equals" [ tyToString denv first; tyToString denv second ]
+                | TTyconIsStruct ty -> identityNode "type-is-struct" [ tyToString denv ty ])
+            |> identityNode "conditions"
+
+        identityNode "static-optimization" [ conditionIdentity; recurse whenTrue; recurse whenFalse ]
 
 and private bindingIdentityCore denv traversal (TBind(var, body, _)) =
     identityNode
