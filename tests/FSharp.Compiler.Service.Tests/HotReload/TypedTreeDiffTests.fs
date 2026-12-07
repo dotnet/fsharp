@@ -134,6 +134,13 @@ module private Sources =
     let functionReturning value =
         $"{moduleHeader}let value () = {value}\n"
 
+    let genericParameterAttribute =
+        moduleHeader
+        + "[<System.AttributeUsage(System.AttributeTargets.GenericParameter)>]\n"
+        + "type P(value: string) =\n"
+        + "    inherit System.Attribute()\n"
+        + "    member _.Value = value\n"
+
     let deeplyNestedFunction operandCount terminalValue =
         moduleHeader + "let value (x: int) = x" + String.replicate operandCount " + 1" + $" + {terminalValue}\n"
 
@@ -866,3 +873,59 @@ module Library =
         let result = harness.Diff baseline updated
 
         Assert.Contains(result.RudeEdits, fun edit -> edit.Kind = RudeEditKind.SignatureChange)
+
+    [<Theory>]
+    [<InlineData("type I<'T> = interface end", "type I<'U> = interface end", "TypeLayoutChange")>]
+    [<InlineData("type C<[<P(\"a\")>] 'T>() = class end", "type C<[<P(\"b\")>] 'T>() = class end", "TypeLayoutChange")>]
+    [<InlineData("type C<'T>() = class end", "type C<[<P(\"a\")>] 'T>() = class end", "TypeLayoutChange")>]
+    [<InlineData("type I = abstract M<[<P(\"a\")>] 'T> : 'T -> int", "type I = abstract M<[<P(\"b\")>] 'T> : 'T -> int", "TypeLayoutChange")>]
+    [<InlineData("type C<'K>() = member _.M<[<P(\"a\")>] 'T>(x: 'T) = x", "type C<'K>() = member _.M<[<P(\"b\")>] 'T>(x: 'T) = x", "SignatureChange")>]
+    [<InlineData("let f<[<P(\"a\")>] 'T> (x: 'T) = x", "let f<[<P(\"b\")>] 'T> (x: 'T) = x", "SignatureChange")>]
+    [<InlineData("let f<'T> (x: 'T) = x", "let f<[<P(\"a\")>] 'T> (x: 'T) = x", "SignatureChange")>]
+    member _.``generic parameter name or attribute change requires restart`` (before: string, after: string, expectedKind: string) =
+        use harness = new DiffTestHarness()
+
+        let compile declaration =
+            harness.Rewrite(Sources.genericParameterAttribute + declaration + "\n")
+            harness.Compile()
+
+        let baseline = compile before
+        let unchanged = harness.Diff baseline (compile before)
+        Assert.Empty(unchanged.SemanticEdits)
+        Assert.Empty(unchanged.RudeEdits)
+        let changed = harness.Diff baseline (compile after)
+        Assert.Empty(changed.SemanticEdits)
+        Assert.Contains(changed.RudeEdits, fun edit -> string edit.Kind = expectedKind)
+
+    [<Theory>]
+    [<InlineData("type C<[<P(\"a\")>] 'T>() = member _.M(x: 'T, n: int) = n + 1", "type C<[<P(\"a\")>] 'T>() = member _.M(x: 'T, n: int) = n + 2", "M")>]
+    [<InlineData("type C() = member _.M<[<P(\"a\")>] 'T>(x: 'T, n: int) = n + 1", "type C() = member _.M<[<P(\"a\")>] 'T>(x: 'T, n: int) = n + 2", "M")>]
+    [<InlineData("let f<[<P(\"a\")>] 'T> (x: 'T) (n: int) = n + 1", "let f<[<P(\"a\")>] 'T> (x: 'T) (n: int) = n + 2", "f")>]
+    member _.``body edit beside generic parameter attributes stays a method body edit``
+        (before: string, after: string, expectedMethod: string)
+        =
+        use harness = new DiffTestHarness()
+
+        let compile declaration =
+            harness.Rewrite(Sources.genericParameterAttribute + declaration + "\n")
+            harness.Compile()
+
+        let result = harness.Diff (compile before) (compile after)
+
+        Assert.Empty(result.RudeEdits)
+        let edit = Assert.Single(result.SemanticEdits)
+        Assert.Equal(SemanticEditKind.MethodBody, edit.Kind)
+        Assert.Equal(expectedMethod, edit.Symbol.LogicalName)
+
+    [<Fact>]
+    member _.``erased measure parameter rename produces no edits`` () =
+        use harness = new DiffTestHarness()
+        harness.Rewrite(Sources.moduleHeader + "type I<[<Measure>] 'u> = interface end\n")
+        let baseline = harness.Compile()
+        harness.Rewrite(Sources.moduleHeader + "type I<[<Measure>] 'v> = interface end\n")
+        let updated = harness.Compile()
+
+        let result = harness.Diff baseline updated
+
+        Assert.Empty(result.SemanticEdits)
+        Assert.Empty(result.RudeEdits)

@@ -878,6 +878,20 @@ let private slotSignatureIdentity denv signature =
 let private attribIdentity denv attribute =
     attribIdentityCore denv (ExpressionIdentityTraversal()) attribute
 
+/// Captures the GenericParam name and custom attributes that IlxGen.GenGenericParam emits.
+/// typarConstraintsDigest owns the constraints. Erased measure parameters emit no row.
+let private typarMetadataIdentity denv (typars: Typar list) =
+    typars
+    |> Seq.filter (fun typar -> not typar.IsErased)
+    |> Seq.map (fun typar ->
+        identityNode
+            "type-parameter"
+            [
+                typar.ILName |> Option.defaultValue typar.Name
+                typar.Attribs |> Seq.map (attribIdentity denv) |> identityNode "attributes"
+            ])
+    |> identityNode "type-parameters"
+
 type private BindingSnapshot =
     {
         Symbol: SymbolId
@@ -1007,6 +1021,11 @@ let private bindingMetadataIdentity denv (var: Val) =
                     string memberInfo.IsImplemented
                 ]
 
+    // The enclosing type emits its own type parameters. The entity snapshot captures them.
+    let methodTypars =
+        var.Typars
+        |> List.skip (min var.Typars.Length (CountEnclosingTyparsOfActualParentOfVal var))
+
     identityNode
         "metadata"
         [
@@ -1018,6 +1037,7 @@ let private bindingMetadataIdentity denv (var: Val) =
             var.LiteralValue |> Option.map constDigest |> Option.defaultValue "none"
             var.Attribs |> Seq.map (attribIdentity denv) |> identityNode "attributes"
             parameterMetadataIdentity denv var
+            typarMetadataIdentity denv methodTypars
         ]
 
 /// Gets the emitted receiver name when an extension method lacks a signature argument name.
@@ -1157,6 +1177,12 @@ and private snapshotTycon denv path (tycon: Tycon) =
 
         sb.Append("|constraints:").Append(typarConstraintsDigest denv tycon.Typars)
         |> ignore
+
+        // A type with no members records its type parameter names nowhere else.
+        // Abbreviations emit no type definition.
+        if not tycon.IsTypeAbbrev then
+            sb.Append("|type-parameters:").Append(typarMetadataIdentity denv tycon.Typars)
+            |> ignore
 
         sb.Append("|attributes:").Append(tycon.Attribs |> Seq.map (attribIdentity denv) |> identityNode "attributes")
         |> ignore
