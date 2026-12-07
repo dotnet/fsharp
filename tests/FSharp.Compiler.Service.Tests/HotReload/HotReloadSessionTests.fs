@@ -1070,6 +1070,22 @@ let run (gate: Task<int>) (cleanup: Task) (cleanupStarted: TaskCompletionSource)
             writeAndCompile checker path options source false
             session.EmitDelta(createProjectSnapshot options) |> Async.RunSynchronouslyImmediate)
 
+    [<Theory>]
+    [<InlineData("changed", false)>]
+    [<InlineData("changed", true)>]
+    [<InlineData("added", false)>]
+    [<InlineData("added", true)>]
+    [<InlineData("removed", false)>]
+    [<InlineData("removed", true)>]
+    [<InlineData("module", true)>]
+    let ``An in-process emit requires a restart for an assembly attribute edit`` (edit: string, withMethodEdit: bool) =
+        requireRestartForAssemblyAttributeEdit edit withMethodEdit (fun checker path options session source ->
+            File.WriteAllText(path, source)
+            checker.NotifyFileChanged(path, options) |> Async.RunSynchronouslyImmediate
+
+            withEnvVar "FSHARP_HOTRELOAD_INPROCESS_COMPILE" "1" (fun () ->
+                session.EmitDelta(createProjectSnapshot options) |> Async.RunSynchronouslyImmediate))
+
     [<Fact>]
     let ``In-process deterministic emission rejects a wildcard version from an edit`` () =
         withProjectDir "fcs-hotreload-wildcard-version" (fun projectDir ->
