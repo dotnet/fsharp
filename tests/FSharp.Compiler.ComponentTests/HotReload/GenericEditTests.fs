@@ -878,3 +878,29 @@ let call () = C().M() + 1
             (byrefParameterSource "inref" 1)
             (verify 42)
             [ byrefParameterSource "inref" 2, verify 43 ]
+
+    [<Fact>]
+    let ``ApplyUpdate succeeds for added type functions with method capabilities only`` () =
+        // IlxGen emits a type function as a generic method with no field and no accessor, so the
+        // insert needs no field capability. 'g' calls each one with a reference and a value type.
+        let verify (expected: int) (assembly: Assembly) =
+            let library = assembly.GetType("Library", throwOnError = true)
+            Assert.Equal(expected, library.GetMethod("g").Invoke(null, [||]) :?> int)
+
+        applyGenerationsAndVerify
+            genericAddMethodCapabilities
+            "added-type-functions"
+            "\nmodule Library\n\nlet g () = 1\n"
+            (verify 1)
+            [
+                """
+module Library
+
+let empty<'T> : 'T list = []
+let typeName<'T> = typeof<'T>.Name
+
+let g () =
+    List.length empty<string> + List.length empty<System.Guid> + typeName<int>.Length + typeName<System.Guid>.Length
+""",
+                verify 9
+            ]
