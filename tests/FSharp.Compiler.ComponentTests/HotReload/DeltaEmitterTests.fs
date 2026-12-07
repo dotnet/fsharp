@@ -1762,6 +1762,163 @@ module DeltaEmitterTests =
 
         Assert.Empty delta.MethodBodies
 
+    /// Builds classes named after source lines, as a compile without hot reload names names its
+    /// closures, and a user method that constructs each class and returns a value.
+    let private createModuleWithLineNamedClasses (lines: int list) (value: int) =
+        let ilg = PrimaryAssemblyILGlobals
+        let classNames = lines |> List.map (fun line -> $"make@{line}")
+
+        let constructorBody =
+            mkMethodBody (
+                false,
+                [],
+                2,
+                nonBranchingInstrsToCode [ mkLdarg0; mkNormalCall (mkILCtorMethSpecForTy (ilg.typ_Object, [])); I_ret ],
+                None,
+                None
+            )
+
+        let classDef name =
+            mkILGenericClass (
+                name,
+                ILTypeDefAccess.Private,
+                [],
+                ilg.typ_Object,
+                [],
+                mkILMethods [ mkILCtor (ILMemberAccess.Public, [], constructorBody) ],
+                mkILFields [],
+                emptyILTypeDefs,
+                mkILProperties [],
+                mkILEvents [],
+                emptyILCustomAttrs,
+                ILTypeInit.BeforeField
+            )
+
+        let createBody =
+            mkMethodBody (
+                false,
+                [],
+                2,
+                nonBranchingInstrsToCode
+                    [ for name in classNames do
+                          yield mkNormalNewobj (mkILCtorMethSpecForTy (mkILNonGenericBoxedTy (mkILTyRef (ILScopeRef.Local, name)), []))
+                          yield AI_pop
+                      yield AI_ldc(DT_I4, ILConst.I4 value)
+                      yield I_ret ],
+                None,
+                None
+            )
+
+        let userDef =
+            mkILSimpleClass
+                ilg
+                (
+                    "Sample.Type",
+                    ILTypeDefAccess.Public,
+                    mkILMethods [ mkILNonGenericStaticMethod ("Create", ILMemberAccess.Public, [], mkILReturn ilg.typ_Int32, createBody) ],
+                    mkILFields [],
+                    emptyILTypeDefs,
+                    mkILProperties [],
+                    mkILEvents [],
+                    emptyILCustomAttrs,
+                    ILTypeInit.BeforeField
+                )
+
+        mkILSimpleModule
+            "SampleAssembly"
+            "SampleModule"
+            true
+            (4, 0)
+            false
+            (mkILTypeDefs (userDef :: List.map classDef classNames))
+            None
+            None
+            0
+            (mkILExportedTypes [])
+            "v4.0.30319"
+
+    let private lineNamedClassRequest (baseline: FSharpEmitBaseline) lines value =
+        {
+            IlxDeltaRequest.Baseline = baseline
+            UpdatedTypes = [ "Sample.Type" ]
+            UpdatedMethods = [ TestHelpers.methodKeyByName baseline "Sample.Type" "Create" ]
+            UpdatedAccessors = []
+            Module = createModuleWithLineNamedClasses lines value |> TestHelpers.withDebuggableAttribute
+            SymbolChanges = None
+            CurrentGeneration = 1
+            PreviousGenerationId = None
+            SynthesizedNames = Some(FSharpSynthesizedTypeMaps())
+            EmittedArtifacts = None
+        }
+
+    [<Fact>]
+    let ``a baseline proves the order of its synthesized names only through recorded or hot reload names`` () =
+        let baseline =
+            (TestHelpers.createBaselineFromModule (createModuleWithLineNamedClasses [ 2; 4 ] 1)).Baseline
+
+        // The snapshot is rebuilt from IL that has only line names.
+        Assert.Equal(SynthesizedNameSnapshotSource.Reconstructed, baseline.SynthesizedNameSnapshotSource)
+        Assert.False(provesSynthesizedNameOrder baseline)
+
+        Assert.True(
+            provesSynthesizedNameOrder
+                { baseline with
+                    SynthesizedNameSnapshotSource = SynthesizedNameSnapshotSource.Recorded
+                }
+        )
+
+        Assert.True(
+            provesSynthesizedNameOrder
+                { baseline with
+                    EncClosureNames = Map.ofList [ 1, Map.ofList [ [ 0 ], "make@hotreload" ] ]
+                }
+        )
+
+        Assert.True(
+            provesSynthesizedNameOrder
+                { baseline with
+                    SynthesizedNameSnapshot = Map.ofList [ "make", [| "make@hotreload"; "make@hotreload-1" |] ]
+                }
+        )
+
+    [<Theory>]
+    [<InlineData(3, 5)>]
+    [<InlineData(2, 5)>]
+    let ``emitDelta requires a restart when line-named classes of a baseline without hot reload names move`` (first: int, second: int) =
+        // Without hot reload names, the source line is the only identity of a closure class.
+        // Pairing moved classes by position could give a class the body of another one.
+        let baseline =
+            (TestHelpers.createBaselineFromModule (createModuleWithLineNamedClasses [ 2; 4 ] 1)).Baseline
+
+        Assert.False(provesSynthesizedNameOrder baseline)
+
+        let error =
+            Assert.Throws<HotReloadUnsupportedEditException>(fun () ->
+                emitDelta (lineNamedClassRequest baseline [ first; second ] 2) |> ignore)
+
+        Assert.Contains("compiled without hot reload names", error.Message)
+        Assert.Contains("'make'", error.Message)
+
+    [<FactForNETCOREAPP>]
+    let ``emitDelta applies a body edit beside line-named classes that keep their lines`` () =
+#if NETCOREAPP
+        let artifacts = TestHelpers.createBaselineFromModule (createModuleWithLineNamedClasses [ 2; 4 ] 1)
+        Assert.False(provesSynthesizedNameOrder artifacts.Baseline)
+        let delta = emitDelta (lineNamedClassRequest artifacts.Baseline [ 2; 4 ] 2)
+        // Only the user method changes. The classes keep their baseline rows.
+        Assert.Single delta.MethodBodies |> ignore
+
+        Assert.SkipUnless(MetadataUpdater.IsSupported, "Set DOTNET_MODIFIABLE_ASSEMBLIES=debug to enable runtime updates.")
+        let assembly = Assembly.Load(File.ReadAllBytes artifacts.AssemblyPath)
+        let create = assembly.GetType("Sample.Type").GetMethod("Create")
+        Assert.Equal(1, create.Invoke(null, [||]) :?> int)
+        let pdb = delta.Pdb |> Option.defaultValue [||]
+        MetadataUpdater.ApplyUpdate(assembly, delta.Metadata, delta.IL, pdb)
+        Assert.Equal(2, create.Invoke(null, [||]) :?> int)
+#else
+        ()
+#endif
+
     [<Fact>]
     let ``emitDelta updates multiple methods`` () =
         let methods = [ "GetValue" , 1; "GetOther", 2 ]
