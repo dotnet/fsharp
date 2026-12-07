@@ -1099,6 +1099,16 @@ type FSharpHotReloadSession
                         | true, committed -> committed <> currentTrackedInputs
                         | false, _ -> false)
 
+                // Script rules check the project as an interactive compile (INTERACTIVE instead of
+                // COMPILED, interactive code generation), which is not the compile that wrote the
+                // baseline. An in-process emit from it can differ from the baseline in ways that a
+                // delta cannot express, so the external build path handles such snapshots.
+                let inProcessCompile =
+                    if projectSnapshot.UseScriptResolutionRules then
+                        None
+                    else
+                        inProcessCompile
+
                 let! result =
                     hotReloadService.EmitHotReloadDelta
                         projectKey

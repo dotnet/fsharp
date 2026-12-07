@@ -5993,3 +5993,148 @@ let run () =
 
                 try checker.InvalidateAll() with _ -> ()
                 try Directory.Delete(projectDir, true) with _ -> ()
+
+    [<Fact>]
+    let ``An in-process emit for script options takes the external build path and keeps compiled code`` () =
+        let modifiable = Environment.GetEnvironmentVariable("DOTNET_MODIFIABLE_ASSEMBLIES")
+
+        if not (String.Equals(modifiable, "debug", StringComparison.OrdinalIgnoreCase)) then
+            printfn "[skip] DOTNET_MODIFIABLE_ASSEMBLIES must be 'debug' for this test"
+        else
+            let checker = FSharpChecker.Create(keepAssemblyContents = true)
+            let projectDir = Path.Combine(Path.GetTempPath(), "fsharp-hotreload-script-rules", Guid.NewGuid().ToString("N"))
+            Directory.CreateDirectory(projectDir) |> ignore
+            let fsPath = Path.Combine(projectDir, "Library.fs")
+            let dllPath = Path.Combine(projectDir, "ScriptRulesInProcess.dll")
+            let contexts = ResizeArray<AssemblyLoadContext>()
+
+            // Script rules check the file with INTERACTIVE defined. The fsc builds define COMPILED.
+            let sourceFor (argument: string) =
+                $"""module Sample.Probe
+
+let describe (n: int) =
+#if INTERACTIVE
+    "interactive " + string {argument}
+#else
+    "compiled " + string {argument}
+#endif
+
+let run () = describe 1
+"""
+
+            let baselineSource = sourceFor "n"
+            let editedSource = sourceFor "(n + 1)"
+
+            let run (assembly: Assembly) =
+                assembly.GetType("Sample.Probe", throwOnError = true).GetMethod("run").Invoke(null, [||]) :?> string
+
+            let load (path: string) =
+                let context = new AssemblyLoadContext($"fsharp-hotreload-script-{Guid.NewGuid():N}", isCollectible = true)
+                contexts.Add context
+                context.LoadFromAssemblyPath path
+
+            try
+                File.WriteAllText(fsPath, baselineSource)
+
+                let scriptOptions, _ =
+                    checker.GetProjectOptionsFromScript(
+                        fsPath,
+                        SourceText.ofString baselineSource,
+                        assumeDotNetFramework = false,
+                        useSdkRefs = true,
+                        useFsiAuxLib = false
+                    )
+                    |> Async.RunSynchronouslyImmediate
+
+                Assert.True(scriptOptions.UseScriptResolutionRules)
+
+                let optionsFor (output: string) (source: string) (captureFlag: bool) =
+                    { scriptOptions with
+                        SourceFiles = [| source |]
+                        OtherOptions =
+                            Array.append
+                                [| "--target:library"
+                                   "--langversion:preview"
+                                   "--optimize-"
+                                   "--debug:portable"
+                                   "--deterministic"
+                                   if captureFlag then "--test:HotReloadDeltas"
+                                   $"--out:{output}" |]
+                                scriptOptions.OtherOptions }
+
+                let compile (options: FSharpProjectOptions) =
+                    let diagnostics, _ =
+                        checker.Compile(Array.concat [ [| "fsc.exe" |]; options.OtherOptions; options.SourceFiles ])
+                        |> Async.RunSynchronouslyImmediate
+
+                    let errors = diagnostics |> Array.filter (fun d -> d.Severity = FSharpDiagnosticSeverity.Error)
+
+                    if errors.Length > 0 then
+                        failwithf "Compilation failed: %A" (errors |> Array.map (fun d -> d.Message))
+
+                // A full build of each source gives the expected result of `run`.
+                let fullBuild (label: string) (source: string) =
+                    let dir = Path.Combine(projectDir, label)
+                    Directory.CreateDirectory(dir) |> ignore
+                    let path = Path.Combine(dir, "Library.fs")
+                    let output = Path.Combine(dir, "ScriptRulesInProcess.dll")
+                    File.WriteAllText(path, source)
+                    compile (optionsFor output path false)
+                    run (load output)
+
+                let expectedBaseline = fullBuild "full-baseline" baselineSource
+                let expectedEdited = fullBuild "full-edited" editedSource
+                Assert.Equal("compiled 1", expectedBaseline)
+                Assert.Equal("compiled 2", expectedEdited)
+
+                let options = optionsFor dllPath fsPath true
+                checker.InvalidateAll()
+                compile options
+
+                use session = checker.CreateHotReloadSession()
+
+                match session.AddProject(snapshotOf options) |> Async.RunSynchronouslyImmediate with
+                | Error error -> failwithf "Failed to start the hot reload session: %A" error
+                | Ok() -> ()
+
+                let runtimeDllPath = Path.Combine(projectDir, "runtime", "ScriptRulesInProcess.dll")
+                Directory.CreateDirectory(Path.GetDirectoryName runtimeDllPath) |> ignore
+                File.Copy(dllPath, runtimeDllPath, true)
+                File.Copy(Path.ChangeExtension(dllPath, ".pdb"), Path.ChangeExtension(runtimeDllPath, ".pdb"), true)
+                let assembly = load runtimeDllPath
+                Assert.Equal(expectedBaseline, run assembly)
+
+                let previousInProcess = Environment.GetEnvironmentVariable "FSHARP_HOTRELOAD_INPROCESS_COMPILE"
+                Environment.SetEnvironmentVariable("FSHARP_HOTRELOAD_INPROCESS_COMPILE", "1")
+
+                try
+                    File.WriteAllText(fsPath, editedSource)
+                    checker.NotifyFileChanged(fsPath, options) |> Async.RunSynchronouslyImmediate
+                    let outputBeforeEmit = File.ReadAllBytes dllPath
+
+                    // The in-process compile would be the interactive one, so the session waits for
+                    // an external build and does not write the output itself.
+                    match session.EmitDelta(snapshotOf options) |> Async.RunSynchronouslyImmediate with
+                    | Error(FSharpHotReloadError.DeltaEmissionFailed message) -> Assert.Contains("stale build output", message)
+                    | other -> failwithf "Expected the stale output error before an external build, got %A" other
+
+                    Assert.Equal<byte>(outputBeforeEmit, File.ReadAllBytes dllPath)
+
+                    // After the external build, the delta applies and keeps the compiled branch.
+                    compile (optionsFor dllPath fsPath false)
+
+                    match session.EmitDelta(snapshotOf options) |> Async.RunSynchronouslyImmediate with
+                    | Ok delta ->
+                        session.Commit()
+                        let pdbBytes = delta.Pdb |> Option.defaultValue Array.empty
+                        MetadataUpdater.ApplyUpdate(assembly, delta.Metadata.AsSpan(), delta.IL.AsSpan(), pdbBytes.AsSpan())
+                        Assert.Equal(expectedEdited, run assembly)
+                    | Error error -> failwithf "Expected a delta after the external build, got %A" error
+                finally
+                    Environment.SetEnvironmentVariable("FSHARP_HOTRELOAD_INPROCESS_COMPILE", previousInProcess)
+            finally
+                for context in contexts do
+                    try context.Unload() with _ -> ()
+
+                try checker.InvalidateAll() with _ -> ()
+                try Directory.Delete(projectDir, true) with _ -> ()
