@@ -241,17 +241,25 @@ let private tyToString (_: DisplayEnv) (ty: TType) =
         let renderArgs tys =
             tys |> Seq.map render |> String.concat ","
 
+        // A nullable annotation changes emitted NullableAttribute data but not the compiled type.
+        let withNullness (nullness: Nullness) text =
+            match nullness.Evaluate() with
+            | NullnessInfo.WithNull -> text + "|null"
+            | NullnessInfo.WithoutNull
+            | NullnessInfo.AmbivalentToNull -> text
+
         match ty with
         | TType_forall(typars, bodyTy) ->
             let names = typars |> Seq.map _.DisplayName |> String.concat ","
             $"forall<{names}>.{render bodyTy}"
-        | TType_app(tcref, typeArgs, _) ->
+        | TType_app(tcref, typeArgs, nullness) ->
             let name = compiledTyconName tcref
 
             if List.isEmpty typeArgs then
                 name
             else
                 $"{name}<{renderArgs typeArgs}>"
+            |> withNullness nullness
         | TType_anon(anonInfo, typeArgs) ->
             let name = anonInfo.ILTypeRef.FullName
 
@@ -262,13 +270,13 @@ let private tyToString (_: DisplayEnv) (ty: TType) =
         | TType_tuple(tupleInfo, typeArgs) ->
             let kind = if evalTupInfoIsStruct tupleInfo then "struct" else "ref"
             $"tuple:{kind}<{renderArgs typeArgs}>"
-        | TType_fun(domainTy, rangeTy, _) -> $"func<{render domainTy},{render rangeTy}>"
+        | TType_fun(domainTy, rangeTy, nullness) -> withNullness nullness $"func<{render domainTy},{render rangeTy}>"
         | TType_ucase(caseRef, typeArgs) -> $"ucase:{compiledTyconName caseRef.TyconRef}.{caseRef.CaseName}<{renderArgs typeArgs}>"
-        | TType_var(typar, _) ->
+        | TType_var(typar, nullness) ->
             match typar.Solution with
-            | Some solution -> render solution
-            | None when typar.IsCompilerGenerated -> "inference-variable"
-            | None -> $"typar:{typar.DisplayName}"
+            | Some solution -> render (addNullnessToTy nullness solution)
+            // Name, unlike DisplayName, omits the stamp of an unnamed inference variable.
+            | None -> withNullness nullness $"typar:{typar.Name}"
         | TType_measure _ -> normalizeTypeString (ty.ToString())
 
     render ty
@@ -1233,7 +1241,10 @@ and private snapshotTycon denv path (tycon: Tycon) =
                 |> fun representation -> sb.Append(representation) |> ignore
             | TExnAbbrevRepr target -> sb.Append("|exception-alias:").Append(compiledTyconName target) |> ignore
             | TExnAsmRepr target -> sb.Append("|exception-il:").Append(ilTypeReferenceIdentity target) |> ignore
-            | TExnNone -> sb.Append("|norepr") |> ignore
+            | TExnNone ->
+                match tycon.TypeAbbrev with
+                | Some target -> sb.Append("|abbreviation:").Append(tyToString denv target) |> ignore
+                | None -> sb.Append("|norepr") |> ignore
 
         let superText =
             match tycon.TypeContents.tcaug_super with

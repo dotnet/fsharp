@@ -18,7 +18,7 @@ open FSharp.Compiler.TypedTreeOps
 
 open FSharp.Compiler.Service.Tests.Common
 
-type private DiffTestHarness() =
+type private DiffTestHarness(?otherOptions: string array) =
     let projectDir =
         let dir = Path.Combine(Path.GetTempPath(), "typed-tree-diff-tests", Guid.NewGuid().ToString("N"))
         Directory.CreateDirectory(dir) |> ignore
@@ -52,7 +52,8 @@ type private DiffTestHarness() =
             | getter -> getter.Invoke(projectResults, [||])
         | property -> property.GetValue(projectResults)
 
-    let args = mkProjectCommandLineArgs(dllPath, [ filePath ])
+    let args =
+        Array.append (mkProjectCommandLineArgs(dllPath, [ filePath ])) (defaultArg otherOptions [||])
 
     let projectOptions =
         {
@@ -220,6 +221,45 @@ type TypedTreeDiffTests() =
         Assert.Empty(unchanged.RudeEdits)
         let changed = harness.Diff baseline (compile after)
         Assert.NotEmpty(changed.RudeEdits)
+
+    [<Theory>]
+    [<InlineData("let first x y = x", "let first x y = y", "SignatureChange")>]
+    [<InlineData("type C() = member _.M x y = x", "type C() = member _.M x y = y", "SignatureChange")>]
+    [<InlineData("type A = int\nlet f (x: A) = x", "type A = string\nlet f (x: A) = x", "TypeLayoutChange")>]
+    member _.``edits to inferred signatures, entities or startup order require restart``
+        (before: string, after: string, expectedKind: string)
+        =
+        use harness = new DiffTestHarness()
+
+        let compile declaration =
+            harness.Rewrite("module Library\nlet unchanged () = ()\n" + declaration + "\n")
+            harness.Compile()
+
+        let baseline = compile before
+        let unchanged = harness.Diff baseline (compile before)
+        Assert.Empty(unchanged.SemanticEdits)
+        Assert.Empty(unchanged.RudeEdits)
+        let changed = harness.Diff baseline (compile after)
+        Assert.Empty(changed.SemanticEdits)
+        Assert.Contains(changed.RudeEdits, fun edit -> string edit.Kind = expectedKind)
+
+    [<Theory>]
+    [<InlineData("let f (x: string) = 1", "let f (x: string | null) = 1", "SignatureChange")>]
+    [<InlineData("type R = { X: string }", "type R = { X: string | null }", "TypeLayoutChange")>]
+    [<InlineData("type I = abstract M: string -> int", "type I = abstract M: (string | null) -> int", "TypeLayoutChange")>]
+    member _.``nullable annotation change requires restart`` (before: string, after: string, expectedKind: string) =
+        use harness = new DiffTestHarness([| "--checknulls+" |])
+
+        let compile declaration =
+            harness.Rewrite(Sources.moduleHeader + declaration + "\n")
+            harness.Compile()
+
+        let baseline = compile before
+        let unchanged = harness.Diff baseline (compile before)
+        Assert.Empty(unchanged.SemanticEdits)
+        Assert.Empty(unchanged.RudeEdits)
+        let changed = harness.Diff baseline (compile after)
+        Assert.Contains(changed.RudeEdits, fun edit -> string edit.Kind = expectedKind)
 
     [<Theory>]
     [<InlineData(false)>]
