@@ -2874,7 +2874,14 @@ and private snapshotTycon g denv path (tycon: Tycon) =
                 |> fun representation -> sb.Append(representation) |> ignore
             | TExnAbbrevRepr target -> sb.Append("|exception-alias:").Append(compiledTyconName target) |> ignore
             | TExnAsmRepr target -> sb.Append("|exception-il:").Append(ilTypeReferenceIdentity target) |> ignore
-            | TExnNone -> sb.Append("|norepr") |> ignore
+            | TExnNone ->
+                match tycon.TypeAbbrev with
+                // Code that uses an abbreviation compiles against its target, so a retarget changes
+                // that code's IL even when no signature names the abbreviation. Measure abbreviations
+                // and measure arguments erase from IL, which the runtime type identity reflects.
+                | Some target when tycon.TypeOrMeasureKind = TyparKind.Type ->
+                    sb.Append("|abbreviation:").Append(renderEntityType target) |> ignore
+                | _ -> sb.Append("|norepr") |> ignore
 
         // Base type and implemented interfaces are part of the type's runtime layout but
         // are not carried in TypeReprInfo, so fold them into the non-field digest here. A
