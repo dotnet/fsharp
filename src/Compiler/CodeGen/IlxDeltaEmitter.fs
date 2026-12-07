@@ -2950,6 +2950,14 @@ type private DefinitionTokenRemapper =
         RemapEventAssociationToken: int -> int
     }
 
+/// Why emitted IL cannot reference a fresh definition of an existing compiler-generated type.
+[<RequireQualifiedAccess>]
+type private UnresolvedDefinition =
+    /// The member has no baseline row and the delta does not add it.
+    | MissingMember of memberName: string
+    /// The baseline type has another base type, interface set or generic arity.
+    | ChangedTypeIdentity of typeName: string * mismatch: string
+
 type private DefinitionTokenRemapContext =
     {
         TypeTokenMap: Dictionary<int, int>
@@ -2957,6 +2965,7 @@ type private DefinitionTokenRemapContext =
         MethodTokenMap: Dictionary<int, int>
         PropertyTokenMap: Dictionary<int, int>
         EventTokenMap: Dictionary<int, int>
+        UnresolvedDefinitions: Dictionary<int, UnresolvedDefinition>
     }
 
 let private createDefinitionTokenRemapper (context: DefinitionTokenRemapContext) : DefinitionTokenRemapper =
@@ -2966,13 +2975,26 @@ let private createDefinitionTokenRemapper (context: DefinitionTokenRemapContext)
         | _ -> token
 
     let remapDefinitionToken token =
-        match classifyEntityTokenRemapKind token with
-        | EntityTokenRemapKind.TypeDef -> remapWith context.TypeTokenMap token
-        | EntityTokenRemapKind.FieldDef -> remapWith context.FieldTokenMap token
-        | EntityTokenRemapKind.MethodDef -> remapWith context.MethodTokenMap token
-        | EntityTokenRemapKind.Event -> remapWith context.EventTokenMap token
-        | EntityTokenRemapKind.Property -> remapWith context.PropertyTokenMap token
-        | _ -> token
+        match context.UnresolvedDefinitions.TryGetValue token with
+        | true, unresolved ->
+            // The runtime has no matching row for this token. Passing it through selects
+            // an unrelated baseline row.
+            let message =
+                match unresolved with
+                | UnresolvedDefinition.MissingMember memberName ->
+                    $"Edit references compiler-generated member '{memberName}', which has no baseline counterpart: a closure or object expression changed its captured values or signature. Please rebuild."
+                | UnresolvedDefinition.ChangedTypeIdentity(typeName, mismatch) ->
+                    $"Edit changes the type identity of compiler-generated type '{typeName}' ({mismatch}); hot reload cannot change the base type, interfaces or generic arity of an existing type. Please rebuild."
+
+            raise (HotReloadUnsupportedEditException message)
+        | _ ->
+            match classifyEntityTokenRemapKind token with
+            | EntityTokenRemapKind.TypeDef -> remapWith context.TypeTokenMap token
+            | EntityTokenRemapKind.FieldDef -> remapWith context.FieldTokenMap token
+            | EntityTokenRemapKind.MethodDef -> remapWith context.MethodTokenMap token
+            | EntityTokenRemapKind.Event -> remapWith context.EventTokenMap token
+            | EntityTokenRemapKind.Property -> remapWith context.PropertyTokenMap token
+            | _ -> token
 
     {
         RemapDefinitionToken = remapDefinitionToken
@@ -3594,6 +3616,8 @@ type private DeclarationMatches =
         FieldTokenMap: Dictionary<int, int>
         MethodTokenMap: Dictionary<int, int>
         MatchedMethodTokenPairs: Dictionary<int, int>
+        /// Fresh definitions of existing compiler-generated types that emitted IL cannot reference, by token.
+        UnresolvedDefinitions: Dictionary<int, UnresolvedDefinition>
         PropertyTokenMap: Dictionary<int, int>
         EventTokenMap: Dictionary<int, int>
         AddedMethodTokens: Dictionary<MethodDefinitionKey, int>
@@ -3639,6 +3663,7 @@ let private collectDefinitionMappings
     // remap IL), but the sequence-point analysis must see every matched method —
     // unchanged compiles keep identical tokens.
     let matchedMethodTokenPairs = Dictionary<int, int>()
+    let unresolvedDefinitions = Dictionary<int, UnresolvedDefinition>()
     let propertyTokenMap = Dictionary<int, int>()
     let eventTokenMap = Dictionary<int, int>()
 
@@ -4297,7 +4322,24 @@ let private collectDefinitionMappings
         if traceSynthesizedMappings.Value then
             printfn "[fsharp-hotreload][synthesized-map] visiting %s" fullName
 
-        let _, baselineTokenOpt = resolveBaselineTypeFullName enclosing typeDef
+        let baselineName, baselineTokenOpt = resolveBaselineTypeFullName enclosing typeDef
+
+        // The runtime keeps the base type, interfaces and generic arity of an existing type, so
+        // IL that uses a closure, object expression or state machine that changed them is invalid.
+        let changedTypeIdentity =
+            match baselineTokenOpt, request.Baseline.SynthesizedTypeShapes |> Map.tryFind baselineName with
+            | Some _, Some baselineShape when IsCompilerGeneratedName typeDef.Name ->
+                let baselineInheritance =
+                    { baselineShape with
+                        FieldTypeNames = []
+                        MethodNameAndArities = []
+                    }
+
+                tryFindSynthesizedTypeShapeMismatch
+                    (normalizeSelfReferencesInShape baselineName baselineInheritance)
+                    (normalizeSelfReferencesInShape fullName (inheritanceShapeOfSynthesizedTypeDef typeDef))
+                |> Option.map (fun mismatch -> UnresolvedDefinition.ChangedTypeIdentity(fullName, mismatch))
+            | _ -> None
 
         let baselineTypeToken =
             match baselineTokenOpt with
@@ -4488,7 +4530,11 @@ let private collectDefinitionMappings
                         emittedTokenMappings.FieldDefTokenMap (enclosing, typeDef) fieldDef
 
                     addedFieldTokens[fieldKey] <- newFieldToken
-            | None when synthesizedBuckets.IsSome && IsCompilerGeneratedName typeDef.Name -> ()
+            | None when synthesizedBuckets.IsSome && IsCompilerGeneratedName typeDef.Name ->
+                let newFieldToken =
+                    emittedTokenMappings.FieldDefTokenMap (enclosing, typeDef) fieldDef
+
+                unresolvedDefinitions[newFieldToken] <- UnresolvedDefinition.MissingMember $"{declaringTypeRef.FullName}::{fieldDef.Name}"
             | None when
                 (fieldDef.IsStatic || not typeDef.IsStructOrEnum)
                 && request.Baseline.TypeTokens |> Map.containsKey baselineDeclaringType
@@ -4603,7 +4649,9 @@ let private collectDefinitionMappings
                 // drop the fresh Invoke/.ctor body.
                 if not (addedMethodTokens.ContainsKey methodKey) then
                     addedMethodTokens[methodKey] <- newMethodToken
-            | None when synthesizedBuckets.IsSome && IsCompilerGeneratedName typeDef.Name -> ()
+            | None when synthesizedBuckets.IsSome && IsCompilerGeneratedName typeDef.Name ->
+                unresolvedDefinitions[newMethodToken] <-
+                    UnresolvedDefinition.MissingMember $"{declaringTypeRef.FullName}::{methodDef.Name}"
             | None ->
                 if not (addedMethodTokens.ContainsKey methodKey) then
                     addedMethodTokens[methodKey] <- newMethodToken)
@@ -4683,6 +4731,17 @@ let private collectDefinitionMappings
                     let rowId = newEventToken &&& 0x00FFFFFF
                     eventHandleLookup[eventKey] <- MetadataTokens.EventDefinitionHandle rowId)
 
+        match changedTypeIdentity with
+        | Some unresolved ->
+            unresolvedDefinitions[newTypeToken] <- unresolved
+
+            for fieldDef in typeDef.Fields.AsList() do
+                unresolvedDefinitions[emittedTokenMappings.FieldDefTokenMap (enclosing, typeDef) fieldDef] <- unresolved
+
+            for methodDef in typeDef.Methods.AsList() do
+                unresolvedDefinitions[emittedTokenMappings.MethodDefTokenMap (enclosing, typeDef) methodDef] <- unresolved
+        | None -> ()
+
         typeDef.NestedTypes.AsList()
         |> List.iter (fun nested -> collectTypeMappings (enclosing @ [ typeDef ]) nested)
 
@@ -4739,6 +4798,7 @@ let private collectDefinitionMappings
         FieldTokenMap = fieldTokenMap
         MethodTokenMap = methodTokenMap
         MatchedMethodTokenPairs = matchedMethodTokenPairs
+        UnresolvedDefinitions = unresolvedDefinitions
         PropertyTokenMap = propertyTokenMap
         EventTokenMap = eventTokenMap
         AddedMethodTokens = addedMethodTokens
@@ -5777,6 +5837,7 @@ let emitDeltaWithDebugData (freshDebugPdb: byte[] option) (request: IlxDeltaRequ
                 MethodTokenMap = methodTokenMap
                 PropertyTokenMap = propertyTokenMap
                 EventTokenMap = eventTokenMap
+                UnresolvedDefinitions = definitions.UnresolvedDefinitions
             }
 
     let metadataReferenceRemapper =
