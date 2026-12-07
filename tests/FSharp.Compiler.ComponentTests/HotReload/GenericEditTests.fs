@@ -752,3 +752,43 @@ module Lib =
             functionValueBaseline
             (functionValueBaseline.Replace("((+) 1)", "((+) 2)"))
             [ "initializer that already ran" ]
+
+    let private genericParameterAttributeSource (attributeValue: string) (greeting: string) =
+        $"""
+namespace Sample
+
+[<System.AttributeUsage(System.AttributeTargets.GenericParameter)>]
+type P(value: string) =
+    inherit System.Attribute()
+    member _.Value = value
+
+module Lib =
+    let describe<[<P("{attributeValue}")>] 'T> (value: 'T) = "{greeting}" + value.ToString()
+
+type Container<[<P("{attributeValue}")>] 'T>(value: 'T) =
+    member _.Describe() = "{greeting}" + value.ToString()
+"""
+
+    [<Fact>]
+    let ``EmitDelta rejects a generic parameter attribute edit with every runtime capability`` () =
+        // ChangeCustomAttributes is granted, but the delta writer emits no GenericParam or
+        // GenericParam-parented CustomAttribute rows, so the attribute edit needs a restart.
+        emitDeltaAndExpectUnsupported
+            fullCapabilities
+            "generic-parameter-attribute-edit"
+            (genericParameterAttributeSource "a" "Hello ")
+            (genericParameterAttributeSource "b" "Hello ")
+            [ "FSHRDL001"; "Changing the signature of"; "describe"; "FSHRDL003"; "Changing the representation of"; "Container" ]
+
+    [<Fact>]
+    let ``ApplyUpdate succeeds for body edits beside generic parameter attributes`` () =
+        let verify (expected: string) (assembly: Assembly) =
+            invokeDescribe assembly expected
+            invokeContainerDescribe assembly expected
+
+        applyGenerationsAndVerify
+            genericBodyUpdateCapabilities
+            "generic-parameter-attribute-body-edit"
+            (genericParameterAttributeSource "a" "Hello ")
+            (verify "Hello ")
+            [ genericParameterAttributeSource "a" "Welcome ", verify "Welcome " ]
