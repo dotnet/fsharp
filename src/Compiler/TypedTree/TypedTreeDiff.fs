@@ -2493,9 +2493,12 @@ let private symbolId
         ReturnTypeIdentity = returnTypeIdentity
     }
 
+let private bindingIdentityKey (symbol: SymbolId) (signatureText: string) (containingEntity: string option) =
+    let entityKey = containingEntity |> Option.defaultValue ""
+    $"{symbol.QualifiedName}|{signatureText}|{entityKey}"
+
 let private bindingKey (snapshot: BindingSnapshot) =
-    let entityKey = snapshot.ContainingEntity |> Option.defaultValue ""
-    $"{snapshot.Symbol.QualifiedName}|{snapshot.SignatureText}|{entityKey}"
+    bindingIdentityKey snapshot.Symbol snapshot.SignatureText snapshot.ContainingEntity
 
 let private entityKey (snapshot: EntitySnapshot) =
     // `module X` and `type X` can coexist (the module compiles with a ModuleSuffix);
@@ -2560,91 +2563,57 @@ type private StartupStep =
     | Action of path: string list * expr: Expr
     | Initializer of BindingSnapshot
 
-let rec private addModuleBindingSnapshot g denv onStartupStep path map (binding: Binding) =
-    let snapshot = snapshotBinding g denv path binding
+/// A declaration of an implementation file, with the path of its enclosing modules.
+[<RequireQualifiedAccess; NoComparison; NoEquality>]
+type private ModuleDeclaration =
+    | Binding of path: string list * binding: Binding
+    | Tycon of path: string list * tycon: Tycon
+    | Module of path: string list * moduleEntity: ModuleOrNamespace
+    | Action of path: string list * expr: Expr
 
-    // A literal is metadata only; the module initializer does not set it.
-    if snapshot.IsOneTimeInitializer && binding.Var.LiteralValue.IsNone then
-        onStartupStep (StartupStep.Initializer snapshot)
-
-    Map.add (bindingKey snapshot) snapshot map
-
-and private snapshotModuleBinding g denv onStartupStep (path: string list) (map, entities) binding =
-    match binding with
-    | ModuleOrNamespaceBinding.Binding b -> (addModuleBindingSnapshot g denv onStartupStep path map b, entities)
-    | ModuleOrNamespaceBinding.Module(moduleEntity, contents) ->
-        // Snapshot MODULE entities (not namespaces — namespaces have no TypeDef): a
-        // module lowers to a sealed abstract static class, so an ADDED module is a new
-        // type definition the emitter can express through the added-TypeDef
-        // machinery (gated on NewTypeDefinition like any other type addition). The
-        // module's bindings are snapshotted as ordinary module bindings below; when the
-        // module is added they classify through the long-standing module-function/
-        // module-value addition paths and ride into the same delta.
-        let entities =
-            if moduleEntity.IsModule then
-                let snapshot = snapshotModuleEntity denv moduleEntity path
-                Map.add (entityKey snapshot) snapshot entities
-            else
-                entities
-
-        snapshotModuleContents g denv onStartupStep (path @ [ moduleEntity.LogicalName ]) (map, entities) contents
-
-and private snapshotModuleContents g denv onStartupStep path (map, entities) contents =
+let rec private iterModuleDeclarations (visit: ModuleDeclaration -> unit) (path: string list) contents =
     match contents with
-    | ModuleOrNamespaceContents.TMDefs defs ->
-        ((map, entities), defs)
-        ||> List.fold (snapshotModuleContents g denv onStartupStep path)
-    | ModuleOrNamespaceContents.TMDefLet(binding, _) -> (addModuleBindingSnapshot g denv onStartupStep path map binding, entities)
+    | ModuleOrNamespaceContents.TMDefs definitions -> definitions |> List.iter (iterModuleDeclarations visit path)
+    | ModuleOrNamespaceContents.TMDefLet(binding, _) -> visit (ModuleDeclaration.Binding(path, binding))
     | ModuleOrNamespaceContents.TMDefRec(_, _, tycons, bindings, _) ->
-        let entitiesWithTypes =
-            (entities, tycons)
-            ||> List.fold (fun acc tycon ->
-                let snapshot = snapshotTycon g denv path tycon
-                Map.add (entityKey snapshot) snapshot acc)
+        for tycon in tycons do
+            visit (ModuleDeclaration.Tycon(path, tycon))
 
-        List.fold (snapshotModuleBinding g denv onStartupStep path) (map, entitiesWithTypes) bindings
-    | ModuleOrNamespaceContents.TMDefDo(expr, _) ->
-        onStartupStep (StartupStep.Action(path, expr))
-        map, entities
-    | ModuleOrNamespaceContents.TMDefOpens _ -> (map, entities)
+        for binding in bindings do
+            match binding with
+            | ModuleOrNamespaceBinding.Binding binding -> visit (ModuleDeclaration.Binding(path, binding))
+            | ModuleOrNamespaceBinding.Module(moduleEntity, nested) ->
+                visit (ModuleDeclaration.Module(path, moduleEntity))
+                iterModuleDeclarations visit (path @ [ moduleEntity.LogicalName ]) nested
+    | ModuleOrNamespaceContents.TMDefDo(expr, _) -> visit (ModuleDeclaration.Action(path, expr))
+    | ModuleOrNamespaceContents.TMDefOpens _ -> ()
 
-and private tryGetContainingEntityFullName (var: Val) =
-    match var.MemberInfo with
-    | Some memberInfo ->
-        try
-            let tyconRef =
-                if var.IsExtensionMember then
-                    (mkLocalValRef var).DeclaringEntity
-                else
-                    memberInfo.ApparentEnclosingEntity
+/// Visits the declarations of an implementation file in declaration order.
+let private iterImplFileDeclarations visit (CheckedImplFile(qualifiedNameOfFile = qual; contents = contents)) =
+    iterModuleDeclarations visit [ qual.Text ] contents
 
-            let ilTypeRef = tyconRef.CompiledRepresentationForNamedType
-            Some(ilTypeRef.FullName)
-        with RecoverableException _ ->
-            None
-    | None -> None
+/// The symbol of a binding, with the compiled-form facts that its other identities reuse.
+[<NoComparison; NoEquality>]
+type private BindingSymbolInfo =
+    {
+        Symbol: SymbolId
+        MethodTypeInfo: (Map<Stamp, int> * int * int) option
+        /// Method typar to IL ordinal map, so resumable-code and trait type instantiations
+        /// encode through the injective runtime identity rather than the non-injective debug
+        /// ToString() (see renderTypeForShapeDigest, FSHRDL013 fix).
+        TyparOrdinals: Map<Stamp, int>
+        IsInstanceMember: bool
+    }
 
-and private snapshotBinding g denv path (TBind(var, expr, _)) =
-    let signature = tyToString denv var.Type
-    let constraints = typarConstraintsDigest denv var.Typars
-    let bodyIdentity = exprIdentity denv expr
-    let bodyHash = exprDigest denv expr
-
+/// Computes the symbol of a binding without walking its body.
+let private bindingSymbolInfo g path (var: Val) =
     let methodTypeInfo = tryGetMethodTyparOrdinalsAndGenericArity g var
 
-    // Method typar -> IL ordinal map, needed before the shape digest so resumable-code /
-    // trait type instantiations encode through the injective runtime-identity path rather
-    // than the non-injective debug ToString() (see renderTypeForShapeDigest, FSHRDL013 fix).
     let typarOrdinals =
         methodTypeInfo
         |> Option.map (fun (ordinals, _, _) -> ordinals)
         |> Option.defaultValue Map.empty
 
-    let lambdaShapeDigest, stateMachineShapeDigest, queryShapeDigest =
-        collectLoweredShapeInfo g typarOrdinals denv expr
-
-    let containingEntity = tryGetContainingEntityFullName var
-    let memberKind = memberKindOfVal var
     let vref = mkLocalValRef var
 
     let compiledName =
@@ -2664,6 +2633,57 @@ and private snapshotBinding g denv path (TBind(var, expr, _)) =
                 max 0 (info.TotalArgCount - 1)
             else
                 info.TotalArgCount)
+
+    let genericArity = methodTypeInfo |> Option.map (fun (_, arity, _) -> arity)
+
+    {
+        Symbol =
+            symbolId
+                path
+                var.LogicalName
+                var.Stamp
+                SymbolKind.Value
+                (memberKindOfVal var)
+                var.IsCompilerGenerated
+                compiledName
+                totalArgCount
+                genericArity
+                (tryGetParameterTypeIdentities g typarOrdinals var)
+                (tryGetReturnTypeIdentity g typarOrdinals var)
+        MethodTypeInfo = methodTypeInfo
+        TyparOrdinals = typarOrdinals
+        IsInstanceMember = isInstanceMember
+    }
+
+let private tryGetContainingEntityFullName (var: Val) =
+    match var.MemberInfo with
+    | Some memberInfo ->
+        try
+            let tyconRef =
+                if var.IsExtensionMember then
+                    (mkLocalValRef var).DeclaringEntity
+                else
+                    memberInfo.ApparentEnclosingEntity
+
+            let ilTypeRef = tyconRef.CompiledRepresentationForNamedType
+            Some(ilTypeRef.FullName)
+        with RecoverableException _ ->
+            None
+    | None -> None
+
+let private snapshotBinding g denv path (TBind(var, expr, _)) =
+    let signature = tyToString denv var.Type
+    let constraints = typarConstraintsDigest denv var.Typars
+    let bodyIdentity = exprIdentity denv expr
+    let bodyHash = exprDigest denv expr
+    let symbolInfo = bindingSymbolInfo g path var
+    let symbol = symbolInfo.Symbol
+    let isInstanceMember = symbolInfo.IsInstanceMember
+
+    let lambdaShapeDigest, stateMachineShapeDigest, queryShapeDigest =
+        collectLoweredShapeInfo g symbolInfo.TyparOrdinals denv expr
+
+    let containingEntity = tryGetContainingEntityFullName var
 
     // Source names of the emitted IL parameters: curried/tupled argument groups flatten in
     // order; the implicit 'this' group of instance members (the first curried group) is
@@ -2716,41 +2736,22 @@ and private snapshotBinding g denv path (TBind(var, expr, _)) =
                 ]
         | None -> "none"
 
-    let genericArity = methodTypeInfo |> Option.map (fun (_, arity, _) -> arity)
-
     // Roslyn InGenericContext parity: the member itself is generic, or it is declared in
     // a generic type. When the compiled-form split is unavailable, fall back to the
     // declared typars (conservative: erased-only typars do not count).
     let inGenericContext =
-        match methodTypeInfo with
+        match symbolInfo.MethodTypeInfo with
         | Some(_, methodArity, enclosingArity) -> methodArity > 0 || enclosingArity > 0
         | None -> var.Typars |> List.exists (fun typar -> not typar.IsErased)
-
-    let parameterTypeIdentities = tryGetParameterTypeIdentities g typarOrdinals var
-    let returnTypeIdentity = tryGetReturnTypeIdentity g typarOrdinals var
-
-    let symbol =
-        symbolId
-            path
-            var.LogicalName
-            var.Stamp
-            SymbolKind.Value
-            memberKind
-            var.IsCompilerGenerated
-            compiledName
-            totalArgCount
-            genericArity
-            parameterTypeIdentities
-            returnTypeIdentity
 
     // Structured lambda occurrence sequence for the member body. Members with
     // constructs the model does not cover stay on the legacy whole-body digest path.
     let lambdaOccurrenceData =
-        extractLambdaOccurrences g denv typarOrdinals symbol var.ValReprInfo expr
+        extractLambdaOccurrences g denv symbolInfo.TyparOrdinals symbol var.ValReprInfo expr
 
     // Determine addition info for hot reload restrictions
     let additionInfo =
-        let isMethod = memberKind.IsSome
+        let isMethod = symbol.MemberKind.IsSome
 
         let isDispatchSlot =
             match var.MemberInfo with
@@ -2764,7 +2765,7 @@ and private snapshotBinding g denv path (TBind(var, expr, _)) =
 
         let isExplicitInterfaceImplementation =
             try
-                ValRefIsExplicitImpl g vref
+                ValRefIsExplicitImpl g (mkLocalValRef var)
             with RecoverableException _ ->
                 false
 
@@ -2821,7 +2822,7 @@ and private snapshotBinding g denv path (TBind(var, expr, _)) =
     }
     : BindingSnapshot
 
-and private snapshotTycon g denv path (tycon: Tycon) =
+let private snapshotTycon g denv path (tycon: Tycon) =
     // The field segment of class-like representations is kept separate so a pure field
     // addition (non-field digest unchanged, baseline fields preserved) can be classified
     // against the runtime field-addition capabilities instead of as a layout change.
@@ -3089,11 +3090,36 @@ and private snapshotTycon g denv path (tycon: Tycon) =
     }
     : EntitySnapshot
 
-let private collectSnapshots g denv onStartupStep (CheckedImplFile(qualifiedNameOfFile = qual; contents = contents)) =
-    let initialPath = [ qual.Text ]
-    let initialBindings: Map<string, BindingSnapshot> = Map.empty
-    let initialEntities: Map<string, EntitySnapshot> = Map.empty
-    snapshotModuleContents g denv onStartupStep initialPath (initialBindings, initialEntities) contents
+let private collectSnapshots g denv onStartupStep implFile =
+    let bindings = ref Map.empty<string, BindingSnapshot>
+    let entities = ref Map.empty<string, EntitySnapshot>
+
+    let addEntity (snapshot: EntitySnapshot) =
+        entities.Value <- Map.add (entityKey snapshot) snapshot entities.Value
+
+    implFile
+    |> iterImplFileDeclarations (fun declaration ->
+        match declaration with
+        | ModuleDeclaration.Binding(path, binding) ->
+            let snapshot = snapshotBinding g denv path binding
+
+            // A literal is metadata only; the module initializer does not set it.
+            if snapshot.IsOneTimeInitializer && binding.Var.LiteralValue.IsNone then
+                onStartupStep (StartupStep.Initializer snapshot)
+
+            bindings.Value <- Map.add (bindingKey snapshot) snapshot bindings.Value
+        | ModuleDeclaration.Tycon(path, tycon) -> addEntity (snapshotTycon g denv path tycon)
+        | ModuleDeclaration.Module(path, moduleEntity) ->
+            // A module lowers to a sealed abstract static class, so an added module is a new
+            // type definition, gated on NewTypeDefinition like any other type addition. A
+            // namespace has no type definition. The module's bindings are snapshotted as
+            // ordinary module bindings and classify through the module function and value
+            // addition paths.
+            if moduleEntity.IsModule then
+                addEntity (snapshotModuleEntity denv moduleEntity path)
+        | ModuleDeclaration.Action(path, expr) -> onStartupStep (StartupStep.Action(path, expr)))
+
+    bindings.Value, entities.Value
 
 /// A recorded startup step: a 'do' action by its expression identity, or a one-time
 /// initializer by its declaration.
@@ -4030,6 +4056,28 @@ type MemberDebugInfoInput =
         HasResumableStateMachine: bool
     }
 
+/// Computes the debug-info input of a binding, keyed like its diff snapshot. It computes no
+/// body identity, so a body that the diff rejects for its nesting depth still gets its
+/// closure occurrences and debug information.
+let private memberDebugInfoInput g denv path (TBind(var, expr, _)) =
+    let symbolInfo = bindingSymbolInfo g path var
+
+    let _, stateMachineShapeDigest, _ =
+        collectLoweredShapeInfo g symbolInfo.TyparOrdinals denv expr
+
+    let key =
+        bindingIdentityKey symbolInfo.Symbol (tyToString denv var.Type) (tryGetContainingEntityFullName var)
+
+    key,
+    {
+        Symbol = symbolInfo.Symbol
+        LambdaOccurrences =
+            match extractLambdaOccurrences g denv symbolInfo.TyparOrdinals symbolInfo.Symbol var.ValReprInfo expr with
+            | LambdaOccurrenceExtraction.Extracted occurrences -> occurrences
+            | LambdaOccurrenceExtraction.Unsupported _ -> []
+        HasResumableStateMachine = hasLoweredShapeDigestSegmentValues "resumable" stateMachineShapeDigest
+    }
+
 /// Per-member debug-info inputs for an implementation file, extracted with the same
 /// occurrence and lowered-shape model the typed-tree diff uses. Every member binding of
 /// the file is returned so callers can detect compiled-name collisions across ALL
@@ -4038,19 +4086,19 @@ type MemberDebugInfoInput =
 /// occurrence list. Results are ordered deterministically by binding key.
 let collectMemberDebugInfoInputs (g: TcGlobals) (implFile: CheckedImplFile) : MemberDebugInfoInput list =
     let denv = DisplayEnv.Empty g
-    let bindings, _entities = collectSnapshots g denv ignore implFile
+    let inputs = ref Map.empty<string, MemberDebugInfoInput>
 
-    bindings
-    |> Map.toList
-    |> List.map (fun (_, snapshot) ->
-        {
-            Symbol = snapshot.Symbol
-            LambdaOccurrences =
-                match snapshot.LambdaOccurrenceData with
-                | LambdaOccurrenceExtraction.Extracted occurrences -> occurrences
-                | LambdaOccurrenceExtraction.Unsupported _ -> []
-            HasResumableStateMachine = hasLoweredShapeDigestSegmentValues "resumable" snapshot.StateMachineShapeDigest
-        })
+    implFile
+    |> iterImplFileDeclarations (fun declaration ->
+        match declaration with
+        | ModuleDeclaration.Binding(path, binding) ->
+            let key, input = memberDebugInfoInput g denv path binding
+            inputs.Value <- Map.add key input inputs.Value
+        | ModuleDeclaration.Tycon _
+        | ModuleDeclaration.Module _
+        | ModuleDeclaration.Action _ -> ())
+
+    inputs.Value |> Map.toList |> List.map snd
 
 /// Per-member lambda occurrence sequences for an implementation file, extracted with the
 /// same occurrence model the typed-tree diff uses (consumed by baseline-time EnC

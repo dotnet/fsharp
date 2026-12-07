@@ -1,10 +1,13 @@
 namespace FSharp.Compiler.ComponentTests.HotReload
 
+open System
 open System.Collections.Immutable
 open System.IO
+open System.Reflection
 open System.Reflection.Metadata
 open System.Reflection.Metadata.Ecma335
 open System.Reflection.PortableExecutable
+open System.Runtime.Loader
 open Xunit
 
 open FSharp.Test
@@ -240,6 +243,41 @@ let transform (values: int list) =
         // Fail safe on non-PDB inputs too: empty and garbage images decode to the empty map.
         Assert.True(Map.isEmpty (readEncMethodDebugInfoFromPortablePdb Array.empty))
         Assert.True(Map.isEmpty (readEncMethodDebugInfoFromPortablePdb [| 0xBAuy; 0xADuy; 0xF0uy; 0x0Duy |]))
+
+    /// 'deep' nests 300 additions to the left, which is past the nesting depth that edit
+    /// classification supports. 'transform' is the closure sample above.
+    let private deepExpressionSource =
+        "\nmodule CdiDeepSample\n\nlet deep (x: int) = x"
+        + String.replicate 300 " + 1"
+        + "\n"
+        + sampleSource.Replace("\nmodule CdiSample\n", "")
+
+    [<Fact>]
+    let ``Compile with hot reload flag keeps closure debug information beside an expression past the depth budget`` () =
+        let assemblyPath = compileSource deepExpressionSource [ "--test:HotReloadDeltas" ]
+        let methodRowNumber = findMethodRowNumber assemblyPath "transform"
+
+        let lambdaMapBlobs =
+            readMethodCdiRows (pdbPathFor assemblyPath) methodRowNumber
+            |> List.filter (fun (kind, _) -> kind = PortableCustomDebugInfoKinds.encLambdaAndClosureMap)
+            |> List.map snd
+
+        Assert.True(lambdaMapBlobs.Length = 1, $"expected exactly one EnC lambda map CDI row, found %d{lambdaMapBlobs.Length}")
+        let _, closures, lambdas = deserializeLambdaMap lambdaMapBlobs.Head
+        Assert.Equal(2, lambdas.Length)
+        Assert.Equal(2, closures.Length)
+
+        let loadContext = new AssemblyLoadContext($"fsharp-hotreload-deep-{Guid.NewGuid():N}", isCollectible = true)
+
+        try
+            let assembly = loadContext.LoadFromStream(new MemoryStream(File.ReadAllBytes assemblyPath))
+            let sampleType = assembly.GetType("CdiDeepSample", throwOnError = true)
+            let invoke (name: string) (argument: obj) = sampleType.GetMethod(name).Invoke(null, [| argument |])
+
+            Assert.Equal(301, invoke "deep" (box 1) :?> int)
+            Assert.Equal<int list>([ 3; 5 ], invoke "transform" (box [ 1; 2 ]) :?> int list)
+        finally
+            loadContext.Unload()
 
     /// Two resume points in 'computeAsync' (one per let!), state numbers 1 and 2 in
     /// source order (LowerStateMachines.genPC assigns them positionally).
