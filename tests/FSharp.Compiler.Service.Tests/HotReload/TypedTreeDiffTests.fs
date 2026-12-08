@@ -628,6 +628,52 @@ module TypedTreeDiffTests =
         let rudeEdit = Assert.Single(result.RudeEdits)
         Assert.Equal(RudeEditKind.Unsupported, rudeEdit.Kind)
 
+    /// Ordinals and parent chains name closures in the debug information, so the walk must
+    /// visit lambda occurrences in source order: the function before its arguments, a binding
+    /// before its body, loop operands and match targets in order, and a lambda before the
+    /// lambdas inside it.
+    [<Fact>]
+    let ``lambda occurrences keep source order and parent chains`` () =
+        use harness = new DiffTestHarness()
+
+        harness.Rewrite(
+            Sources.moduleHeader
+            + "let ordered (values: int list) =\n"
+            + "    let offset = 1\n"
+            + "    let mapped = values |> List.map (fun v -> v + offset)\n"
+            + "    let nested = List.map (fun v -> List.map (fun u -> u + v) [ v ]) mapped\n"
+            + "    for items in nested do\n"
+            + "        List.iter (fun u -> ignore (u + offset)) items\n"
+            + "    let rec count n = if n = 0 then 0 else List.sumBy (fun v -> v + n) mapped + count (n - 1)\n"
+            + "    match mapped with\n"
+            + "    | [] -> List.sumBy (fun v -> v * 2) values + count 1\n"
+            + "    | _ -> List.sumBy (fun v -> v + offset) values\n"
+        )
+
+        let tcGlobals, implFile = harness.Compile()
+
+        let ordered =
+            collectMemberDebugInfoInputs tcGlobals implFile
+            |> List.find (fun input -> input.Symbol.LogicalName = "ordered")
+
+        let occurrences =
+            ordered.LambdaOccurrences
+            |> List.map (fun occurrence -> occurrence.Range.StartLine, occurrence.Id.Ordinal, occurrence.Id.ParentChain)
+
+        Assert.Equal<(int * int * int list) list>(
+            [
+                4, 0, []
+                5, 1, []
+                5, 2, [ 1 ]
+                7, 3, []
+                8, 4, []
+                8, 5, [ 4 ]
+                10, 6, []
+                11, 7, []
+            ],
+            occurrences
+        )
+
     [<Fact>]
     let ``deep decision tree identity fails closed before exhausting the process stack`` () =
         use harness = new DiffTestHarness()
