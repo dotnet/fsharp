@@ -491,6 +491,7 @@
     <Compile Include="CodeGen\IlxGen.fsi" />
     <Compile Include="CodeGen\IlxGen.fs" />
     <Compile Include="CodeGen\ILBaselineReader.fs" />
+    <Compile Include="CodeGen\HotReloadMetadataIdentity.fs" />
     <Compile Include="CodeGen\HotReloadBaseline.fs" />
     <Compile Include="Driver\FxResolver.fsi" />
     <Compile Include="Driver\FxResolver.fs" />
