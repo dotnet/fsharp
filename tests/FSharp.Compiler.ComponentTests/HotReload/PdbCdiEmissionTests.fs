@@ -23,14 +23,14 @@ module PdbCdiEmissionTests =
 
     /// Two lambda occurrences in 'transform': the outer List.map argument (ordinal 0,
     /// no parent) and the lambda nested inside it (ordinal 1, parent chain [0]).
-    let private sampleSource =
+    let private transformSource =
         """
-module CdiSample
-
 let transform (values: int list) =
     let offset = 1
     values |> List.map (fun v -> List.map (fun u -> u + offset + v) [ v ] |> List.sum)
 """
+
+    let private sampleSource = "\nmodule CdiSample\n" + transformSource
 
     let private getOutputPath result =
         match result with
@@ -250,7 +250,7 @@ let transform (values: int list) =
         "\nmodule CdiDeepSample\n\nlet deep (x: int) = x"
         + String.replicate 300 " + 1"
         + "\n"
-        + sampleSource.Replace("\nmodule CdiSample\n", "")
+        + transformSource
 
     [<Fact>]
     let ``Compile with hot reload flag keeps closure debug information beside an expression past the depth budget`` () =
