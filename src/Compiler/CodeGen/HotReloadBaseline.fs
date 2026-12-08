@@ -481,19 +481,21 @@ let private createCore image moduleId metadata portablePdb tokenMaps definitions
 
 let tryReadFromAssemblyAndPdbBytes (assemblyBytes: byte[]) (portablePdbBytes: byte[] option) =
     try
+        let image = Array.copy assemblyBytes
+
         match
-            ILBaselineReader.metadataSnapshotFromBytes assemblyBytes,
-            ILBaselineReader.BaselineMetadataReader.Create assemblyBytes,
-            ILBaselineReader.readModuleMvidFromBytes assemblyBytes
+            ILBaselineReader.metadataSnapshotFromBytes image,
+            ILBaselineReader.BaselineMetadataReader.Create image,
+            ILBaselineReader.readModuleMvidFromBytes image
         with
         | Some metadata, Some reader, Some moduleId when moduleId <> Guid.Empty ->
             let portablePdb =
-                match ILBaselineReader.readCodeViewContentIdFromBytes assemblyBytes with
+                match ILBaselineReader.readCodeViewContentIdFromBytes image with
                 | Some expectedContentId -> portablePdbBytes |> Option.bind (toPortablePdbSnapshot expectedContentId)
                 | None -> None
 
-            let image = Array.copy assemblyBytes
-            use peReader = new PEReader(ImmutableArray.Create<byte>(image))
+            use peReader =
+                new PEReader(System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsImmutableArray image)
 
             let definitions =
                 HotReloadMetadataIdentity.readDefinitionTokens (System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader peReader)
