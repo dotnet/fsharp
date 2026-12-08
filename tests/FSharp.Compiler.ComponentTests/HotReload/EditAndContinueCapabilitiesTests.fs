@@ -12,5 +12,5 @@ open FSharp.Compiler.EditAndContinue
 [<InlineData("AddDefinitionToExistingType", "Baseline AddMethodToExistingType AddStaticFieldToExistingType AddInstanceFieldToExistingType")>]
 [<InlineData("baseline UnknownCapability", "Baseline")>]
 let ``Runtime capability names parse to a set that always holds Baseline`` (advertised: string) (expected: string) =
-    let names = advertised.Split(' ', System.StringSplitOptions.RemoveEmptyEntries)
+    let names = advertised.Split([| ' ' |], System.StringSplitOptions.RemoveEmptyEntries)
     Assert.Equal(expected, string (EditAndContinueCapabilities.Parse names))
