@@ -866,6 +866,16 @@ let ``Baseline reader does not trust a portable PDB from another assembly`` () =
     Assert.Equal(SynthesizedNameSnapshotSource.Reconstructed, baseline.SynthesizedNameSnapshotSource)
 
 [<Fact>]
+let ``The portable PDB reader rejects an incomplete build output`` () =
+    let _, pdb = Plumbing.writeInMemory (Plumbing.buildModule [ "Compute" ]) Map.empty
+    let read = FSharp.Compiler.CodeGen.ILBaselineReader.readPortablePdbMetadata
+
+    Assert.True((read pdb).IsSome)
+
+    for length in 0 .. pdb.Length - 1 do
+        Assert.True((read pdb[.. length - 1]).IsNone, $"Accepted {length} of {pdb.Length} PDB bytes.")
+
+[<Fact>]
 let ``Baseline reader rejects an empty MVID`` () =
     let assemblyBytes, pdbBytes =
         Plumbing.writeInMemory (Plumbing.buildModule [ "Compute" ]) (Map.empty<string, PdbMethodCustomDebugInfo list>)

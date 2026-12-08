@@ -996,6 +996,15 @@ let readPortablePdbMetadata (pdbBytes: byte[]) =
             else
                 let streamHeaders = parseStreamHeaders pdbBytes 0
 
+                // A PDB that a build has not finished writing can have the content ID, which comes
+                // first, but its streams end past its bytes.
+                let isComplete =
+                    streamHeaders
+                    |> List.forall (fun stream ->
+                        stream.Offset >= 0
+                        && stream.Size >= 0
+                        && int64 stream.Offset + int64 stream.Size <= int64 pdbBytes.Length)
+
                 let tablesStream =
                     findStream streamHeaders "#~" |> Option.orElse (findStream streamHeaders "#-")
 
@@ -1009,7 +1018,8 @@ let readPortablePdbMetadata (pdbBytes: byte[]) =
                             EntryPointToken = parsePdbStream pdbBytes pdb
                         })
                     tablesStream
-                    (pdbStream |> Option.filter (fun stream -> stream.Size >= 24))
+                    (pdbStream |> Option.filter (fun stream -> isComplete && stream.Size >= 24))
         with
         | :? IndexOutOfRangeException
-        | :? ArgumentOutOfRangeException -> None
+        // Also ArgumentOutOfRangeException, and the error for a stream name without an end.
+        | :? ArgumentException -> None
