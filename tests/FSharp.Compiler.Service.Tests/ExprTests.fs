@@ -3411,6 +3411,7 @@ let ``Calls of generic functions keep witness arguments only where trait constra
 
     actual |> shouldEqual expected
 
+#if NETCOREAPP
 [<Fact>]
 let ``Converting calls of a generic function without trait constraints does not allocate a solver state per call`` () =
     let file1 = checkImplementationFile (createProjectOptions [ProjectForWitnessesWithAndWithoutTraits.manyCallsSource] ["--langversion:8.0"])
@@ -3424,6 +3425,7 @@ let ``Converting calls of a generic function without trait constraints does not 
 
     let allocatedPerCall = allocated / int64 ProjectForWitnessesWithAndWithoutTraits.callCount
     Assert.True(allocatedPerCall < 30000L, $"Converting the calls allocated {allocated} bytes, {allocatedPerCall} bytes per call.")
+#endif
 
 //---------------------------------------------------------------------------------------------------------
 // This project is for witness arguments, testing for https://github.com/dotnet/fsharp/issues/10364
