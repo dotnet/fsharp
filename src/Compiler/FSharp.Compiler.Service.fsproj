@@ -137,6 +137,7 @@
     <Compile Include="Utilities\HashMultiMap.fs" />
     <Compile Include="Utilities\EditDistance.fsi" />
     <Compile Include="Utilities\EditDistance.fs" />
+    <Compile Include="Utilities\EditAndContinueCapabilities.fs" />
     <Compile Include="Utilities\TaggedCollections.fsi" />
     <Compile Include="Utilities\TaggedCollections.fs" />
     <Compile Include="Utilities\Cancellable.fsi" />
