@@ -2000,7 +2000,27 @@ let private extractLambdaOccurrences
         | Expr.Lambda(_, _, _, valParams, bodyExpr, _, bodyTy) -> gatherCurriedGroups ((valParams, bodyTy) :: acc) bodyExpr
         | _ -> List.rev acc, expr
 
-    let rec walk (parentChain: int list) (expr: Expr) =
+    // The walk keeps the nodes it has still to visit on a heap stack, not on the thread stack.
+    // A statement sequence, a list literal or a computation expression continuation nests the
+    // rest of the body in its last child, so a recursive walk needs stack for each element.
+    // Tail calls do not remove that use: the optimized compiler makes the walk a void method,
+    // so the call through a unit closure cannot be a tail call. Each node pushes its children
+    // in reverse, so the walk visits them in source order and gives the same ordinals.
+    let pending = Stack<struct (int list * Expr)>()
+
+    let push parentChain expr =
+        pending.Push(struct (parentChain, expr))
+
+    let pushAll parentChain (exprs: Expr list) =
+        for expr in List.rev exprs do
+            push parentChain expr
+
+    let throughOperandLambda expr =
+        match stripDebugPointsAndLinks expr with
+        | Expr.Lambda(_, _, _, _, bodyExpr, _, _) -> bodyExpr
+        | other -> other
+
+    let rec visit (parentChain: int list) (expr: Expr) =
         match expr with
         | Expr.Lambda _ -> visitLambda parentChain expr
         | Expr.TyLambda _ ->
@@ -2009,24 +2029,23 @@ let private extractLambdaOccurrences
         | Expr.Const _ -> ()
         | Expr.Val _ -> ()
         | Expr.App(funcExpr, _, _, args, _) ->
-            walk parentChain funcExpr
-            walkArgs (walk parentChain) args
+            pushAll parentChain args
+            push parentChain funcExpr
         | Expr.Sequential(expr1, expr2, _, _) ->
-            walk parentChain expr1
-            walk parentChain expr2
+            push parentChain expr2
+            push parentChain expr1
         | Expr.Let(TBind(_, bindingExpr, _), bodyExpr, _, _) ->
-            walk parentChain bindingExpr
-            walk parentChain bodyExpr
+            push parentChain bodyExpr
+            push parentChain bindingExpr
         | Expr.LetRec(bindings, bodyExpr, _, _) ->
-            bindings
-            |> List.iter (fun (TBind(_, bindingExpr, _)) -> walk parentChain bindingExpr)
-
-            walk parentChain bodyExpr
+            push parentChain bodyExpr
+            pushAll parentChain (bindings |> List.map _.Expr)
         | Expr.Match(_, _, _, targets, _, _) ->
             // Mirrors the legacy digest traversal: classification is driven by the
             // expressions in the match targets.
-            targets
-            |> Array.iter (fun (TTarget(_, targetExpr, _)) -> walk parentChain targetExpr)
+            for index in targets.Length - 1 .. -1 .. 0 do
+                let (TTarget(_, targetExpr, _)) = targets[index]
+                push parentChain targetExpr
         | Expr.Op(op, _, args, _) ->
             match op with
             | TOp.While _
@@ -2036,36 +2055,21 @@ let private extractLambdaOccurrences
                 // Loop/try operands are wrapped in compiler-generated delay lambdas
                 // (mkDummyLambda) that IlxGen always eliminates; they never become
                 // closures, so walk through them without creating occurrences.
-                walkArgs (walkThroughOperandLambda parentChain) args
-            | _ -> walkArgs (walk parentChain) args
+                pushAll parentChain (args |> List.map throughOperandLambda)
+            | _ -> pushAll parentChain args
         | Expr.Obj _ ->
             // Object expressions form closure classes through a separate IlxGen path.
             markUnsupported "an object expression"
         | Expr.Quote _ ->
             // Quotation-bearing members stay entirely on the query/legacy digest paths.
             markUnsupported "a quotation"
-        | Expr.DebugPoint(_, body) -> walk parentChain body
-        | Expr.Link eref -> walk parentChain eref.Value
-        | Expr.TyChoose(_, bodyExpr, _) -> walk parentChain bodyExpr
+        | Expr.DebugPoint(_, body) -> push parentChain body
+        | Expr.Link eref -> push parentChain eref.Value
+        | Expr.TyChoose(_, bodyExpr, _) -> push parentChain bodyExpr
         | Expr.WitnessArg _ -> ()
         | Expr.StaticOptimization(_, onExpr, elseExpr, _) ->
-            walk parentChain onExpr
-            walk parentChain elseExpr
-
-    // Walks the last argument with a tail call: a list literal or a computation expression
-    // continuation nests in it.
-    and walkArgs walkArg args =
-        match args with
-        | [] -> ()
-        | [ last ] -> walkArg last
-        | arg :: rest ->
-            walkArg arg
-            walkArgs walkArg rest
-
-    and walkThroughOperandLambda parentChain expr =
-        match stripDebugPointsAndLinks expr with
-        | Expr.Lambda(_, _, _, _, bodyExpr, _, _) -> walk parentChain bodyExpr
-        | other -> walk parentChain other
+            push parentChain elseExpr
+            push parentChain onExpr
 
     and visitLambda parentChain lambdaExpr =
         let groups, innerBody = gatherCurriedGroups [] lambdaExpr
@@ -2073,7 +2077,7 @@ let private extractLambdaOccurrences
         let m = lambdaExpr.Range
 
         if m.StartLine = 1 && m.StartColumn = 0 && m.EndLine = 1 && m.EndColumn = 0 then
-            walk parentChain innerBody
+            push parentChain innerBody
         else
             let ordinal = nextOrdinal
             nextOrdinal <- nextOrdinal + 1
@@ -2087,7 +2091,7 @@ let private extractLambdaOccurrences
                 | _ -> 0L
 
             match groups with
-            | [] -> walk parentChain innerBody
+            | [] -> push parentChain innerBody
             | _ ->
                 let parameterTypes =
                     groups
@@ -2118,9 +2122,13 @@ let private extractLambdaOccurrences
                             }
                     | None -> ()
 
-                walk (ordinal :: parentChain) innerBody
+                push (ordinal :: parentChain) innerBody
 
-    walk [] (stripMemberTopLambdas valReprInfo expr)
+    push [] (stripMemberTopLambdas valReprInfo expr)
+
+    while pending.Count > 0 do
+        let struct (parentChain, expr) = pending.Pop()
+        visit parentChain expr
 
     match unsupported with
     | Some reason -> LambdaOccurrenceExtraction.Unsupported reason
