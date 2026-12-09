@@ -151,6 +151,7 @@ type internal TcGlobals =
         pathMap: Internal.Utilities.PathMap *
         langVersion: Features.LanguageVersion *
         realsig: bool *
+        emitHotReloadClassStateMachines: bool *
         compilationMode: CompilationMode ->
             TcGlobals
 
@@ -272,6 +273,8 @@ type internal TcGlobals =
     member ResumableCode_tcr: TypedTree.EntityRef
 
     member ResumableStateMachine_tcr: TypedTree.EntityRef
+
+    member TaskStateMachineData_tcr: TypedTree.EntityRef
 
     member System_Runtime_CompilerServices_RuntimeFeature_ty: TypedTree.TType option
 
@@ -924,6 +927,9 @@ type internal TcGlobals =
     member raw_expr_tcr: TypedTree.EntityRef
 
     member realsig: bool
+
+    /// Set by --test:HotReloadClassStateMachines: the state machines of task and backgroundTask compile to classes.
+    member emitHotReloadClassStateMachines: bool
 
     member ref_tuple1_tcr: TypedTree.EntityRef
 
