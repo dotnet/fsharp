@@ -296,6 +296,12 @@ zero-based UTF-16 start/end line/character positions, avoiding extra source
 scans or allocations merely for telemetry. Do not equate an LSP compiler-cache
 hit with the legacy editor-cache property.
 
+Server document events (`lsp/documentopened`, `lsp/documentclosed`,
+`lsp/getdiagnostics` and `lsp/getsemantictokens`) carry `uri_hash`, the
+document URI's `GetHashCode()`. It correlates events for the same document within
+one server session only: string hashing is randomized per process, so it is
+never a path and cannot be matched across sessions.
+
 Detail samples are bounded to one per five seconds per provider/request-kind
 stream. Use the VS client's `VS/LanguageServerClient/Request/AggregateStatistics`
 for method-level succeeded/failed/cancelled totals and successful-request
