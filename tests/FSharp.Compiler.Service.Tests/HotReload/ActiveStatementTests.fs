@@ -311,6 +311,111 @@ let target () = 41
                 Assert.Equal(2, lineUpdate.NewLine - lineUpdate.OldLine)
                 Assert.Equal(4, lineUpdate.OldLine))
 
+    let private firstFunctionSource (added: string) =
+        $"""module Sample.Lib
+
+[<Literal>]
+let Version = 1
+{added}
+"""
+
+    /// A module whose only declaration is a literal has a portable PDB without sequence points. The
+    /// first function an edit adds gives the session its first committed points, so a later edit
+    /// that only moves the function's code recompiles it or updates its lines. Without a portable
+    /// PDB, a session started from disk tracks no lines.
+    [<Theory>]
+    [<InlineData(true)>]
+    [<InlineData(false)>]
+    let ``A PDB without sequence points tracks the lines of the first function an edit adds`` (portablePdb: bool) =
+        withProject "fcs-hotreload-first-points" (fun fsPath dllPath ->
+            let baseline = firstFunctionSource ""
+            File.WriteAllText(fsPath, baseline)
+            let checker = createChecker ()
+
+            let projectOptions =
+                let options = prepareProjectOptions checker fsPath dllPath baseline
+                let debug = if portablePdb then "--debug:portable" else "--debug-"
+
+                { options with
+                    OtherOptions =
+                        options.OtherOptions
+                        |> Array.map (fun option -> if option = "--debug:portable" then debug else option)
+                }
+
+            checker.InvalidateAll()
+
+            // In-process capture needs debug symbols, so a baseline without them starts from disk.
+            if portablePdb then
+                compileBaseline checker projectOptions
+            else
+                compileUpdate checker projectOptions
+
+            Assert.Equal(portablePdb, File.Exists(Path.ChangeExtension(dllPath, ".pdb")))
+            use session = checker.CreateHotReloadSession([ "Baseline"; "AddMethodToExistingType" ])
+
+            match session.AddProject(snapshotOf projectOptions) |> Async.RunSynchronouslyImmediate with
+            | Error error -> failwithf "Failed to start session: %A" error
+            | Ok() -> ()
+
+            let emit (source: string) =
+                File.WriteAllText(fsPath, source)
+                checker.NotifyFileChanged(fsPath, projectOptions) |> Async.RunSynchronouslyImmediate
+                compileUpdate checker projectOptions
+                session.EmitDelta(snapshotOf projectOptions) |> Async.RunSynchronouslyImmediate
+
+            let deltaOf source =
+                match emit source with
+                | Ok delta -> delta
+                | Error error -> failwithf "Expected a delta, got %A" error
+
+            let expectNoChanges source =
+                match emit source with
+                | Error FSharpHotReloadError.NoChanges -> ()
+                | other -> failwithf "Expected NoChanges, got %A" other
+
+            let first = firstFunctionSource "let added (x: int) = x + 1"
+            let moved = firstFunctionSource "let added (x: int) =         x + 1"
+            let shifted = firstFunctionSource "// shifted\nlet added (x: int) =         x + 1"
+            let changed = firstFunctionSource "// shifted\nlet added (x: int) =         x + 2"
+
+            let addedToken = Assert.Single((deltaOf first).UpdatedMethods)
+            session.Commit()
+            expectNoChanges first
+
+            if portablePdb then
+                // The column move changes no IL, so only the sequence points recompile the function. A
+                // discarded update keeps the committed points, so the same build emits it again.
+                Assert.Equal<int list>([ addedToken ], (deltaOf moved).UpdatedMethods)
+                session.Discard()
+                let movedDelta = deltaOf moved
+                Assert.Equal<int list>([ addedToken ], movedDelta.UpdatedMethods)
+
+                // The PDB of the delta gives the debugger the new columns (zero-based).
+                let spans =
+                    decodeVisibleSequencePoints (Option.get movedDelta.Pdb)
+                    |> Map.toList
+                    |> List.collect (fun (_, points) ->
+                        points
+                        |> List.map (fun (_, span) -> span.StartLine, span.StartColumn, span.EndColumn))
+
+                Assert.Equal<(int * int * int) list>([ 4, 29, 34 ], spans)
+                session.Commit()
+
+                // A line move updates the debugger's lines alone.
+                let lineOnly = deltaOf shifted
+                Assert.Empty(lineOnly.UpdatedMethods)
+                let lineUpdate = Assert.Single(Assert.Single(lineOnly.SequencePointUpdates).LineUpdates)
+                Assert.Equal(4, lineUpdate.OldLine)
+                Assert.Equal(5, lineUpdate.NewLine)
+                session.Commit()
+            else
+                expectNoChanges moved
+
+            expectNoChanges shifted
+            Assert.Equal<int list>([ addedToken ], (deltaOf changed).UpdatedMethods)
+            session.Commit()
+            expectNoChanges changed)
+
     // ------------------------------------------------------------------------------------------
     // Active statement remapping
 
