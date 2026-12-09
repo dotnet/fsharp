@@ -41,17 +41,34 @@ type DiagnosticsLoggerUpToMaxErrors =
 
     override DiagnosticSink: diagnostic: PhasedDiagnostic -> unit
 
-/// When set for the current async flow, the compilation calls it after type checking, before optimization and code generation.
+/// Observes the type check of one compilation. OnTypeChecked runs after type checking, before optimization and code generation.
 /// The typed tree it receives is also used by the later phases, so a host must only read it.
-val internal TypeCheckedHook:
-    System.Threading.AsyncLocal<(TcConfig *
-    TcGlobals *
-    TcImports *
-    FSharp.Compiler.ParseAndCheckInputs.TcState *
-    FSharp.Compiler.CheckDeclarations.TopAttribs *
-    FSharp.Compiler.TypedTree.CheckedImplFile list *
-    string ->
-        unit) option>
+type TypeCheckObserver =
+    { NewFileSink: TcGlobals -> FSharp.Compiler.NameResolution.TcResultsSink
+      OnTypeChecked:
+          TcConfig *
+          TcGlobals *
+          TcImports *
+          FSharp.Compiler.ParseAndCheckInputs.TcState *
+          FSharp.Compiler.CheckDeclarations.TopAttribs *
+          FSharp.Compiler.TypedTree.CheckedImplFile list *
+          string
+              -> unit }
+
+/// Like CompileFromCommandLineArguments, with an observer of the type check
+val CompileFromCommandLineArgumentsObserved:
+    ctok: CompilationThreadToken *
+    argv: string[] *
+    legacyReferenceResolver: LegacyReferenceResolver *
+    bannerAlreadyPrinted: bool *
+    reduceMemoryUsage: ReduceMemoryFlag *
+    defaultCopyFSharpCore: CopyFSharpCoreFlag *
+    exiter: Exiter *
+    loggerProvider: IDiagnosticsLoggerProvider *
+    tcImportsCapture: (TcImports -> unit) option *
+    dynamicAssemblyCreator: (TcConfig * TcGlobals * string * ILModuleDef -> unit) option *
+    typeCheckObserver: TypeCheckObserver option ->
+        unit
 
 /// The main (non-incremental) compilation entry point used by fsc.exe
 val CompileFromCommandLineArguments:

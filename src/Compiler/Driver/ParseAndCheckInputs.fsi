@@ -220,8 +220,6 @@ val AddSignatureResultToTcImplEnv:
 
 val TransformDependencyGraph: graph: Graph<FileIndex> * filePairs: FilePairMap -> Graph<NodeToTypeCheck>
 
-val TypeCheckSinkFactory: System.Threading.AsyncLocal<(TcGlobals -> TcResultsSink) option>
-
 /// Finish the checking of multiple inputs
 val CheckMultipleInputsFinish:
     (TcEnv * TopAttribs * 'T option * 'U * 'V) list * TcState -> (TcEnv * TopAttribs * 'T list * 'U list) * TcState
@@ -237,6 +235,7 @@ val CheckClosedInputSet:
     tcImports: TcImports *
     tcGlobals: TcGlobals *
     prefixPathOpt: LongIdent option *
+    newFileSink: (TcGlobals -> TcResultsSink) *
     tcState: TcState *
     eagerFormat: (PhasedDiagnostic -> PhasedDiagnostic) *
     inputs: ParsedInput list ->

@@ -63,14 +63,14 @@ module CompileHelpers =
             Some e
 
     /// Compile using the given flags.  Source files names are resolved via the FileSystem API. The output file must be given by a -o flag.
-    let compileFromArgs (ctok, argv: string[], legacyReferenceResolver, tcImportsCapture, dynamicAssemblyCreator) =
+    let compileFromArgs (ctok, argv: string[], legacyReferenceResolver, tcImportsCapture, dynamicAssemblyCreator, typeCheckObserver) =
 
         let diagnostics, diagnosticsLogger, loggerProvider =
             mkCompilationDiagnosticsHandlers (argv |> Array.contains "--flaterrors")
 
         let result =
             tryCompile diagnosticsLogger (fun exiter ->
-                CompileFromCommandLineArguments(
+                CompileFromCommandLineArgumentsObserved(
                     ctok,
                     argv,
                     legacyReferenceResolver,
@@ -80,7 +80,8 @@ module CompileHelpers =
                     exiter,
                     loggerProvider,
                     tcImportsCapture,
-                    dynamicAssemblyCreator
+                    dynamicAssemblyCreator,
+                    typeCheckObserver
                 ))
 
         diagnostics.ToArray(), result
@@ -327,69 +328,55 @@ type FSharpChecker
 
         async {
             let ctok = CompilationThreadToken()
-            return CompileHelpers.compileFromArgs (ctok, argv, legacyReferenceResolver, None, None)
+            return CompileHelpers.compileFromArgs (ctok, argv, legacyReferenceResolver, None, None, None)
         }
 
     member _.CompileWithTypeCheckResults(argv: string[], onTypeChecked: FSharpCheckProjectResults -> unit, ?userOpName: string) =
         let _userOpName = defaultArg userOpName "Unknown"
-        use _ = Activity.start "FSharpChecker.CompileWithTypeCheckResults" [| Activity.Tags.userOpName, _userOpName |]
+
+        use _ =
+            Activity.start "FSharpChecker.CompileWithTypeCheckResults" [| Activity.Tags.userOpName, _userOpName |]
 
         async {
             let ctok = CompilationThreadToken()
 
             let sinks = System.Collections.Generic.List<TcResultsSinkImpl>()
 
-            // The callback and the sink factory serve only the first compile; a compile that starts later in this async flow gets neither.
-            let finished = ref false
+            let newFileSink tcGlobals =
+                let sink = TcResultsSinkImpl(tcGlobals)
+                lock sinks (fun () -> sinks.Add sink)
+                TcResultsSink.WithSink sink
 
-            let symbolUsesOnce () =
-                lock sinks (fun () ->
-                    if finished.Value then
-                        None
-                    else
-                        finished.Value <- true
-                        Some(sinks |> Seq.map (fun sink -> sink.GetSymbolUses()) |> Seq.toArray))
-
-            let callback
+            let onChecked
                 (_tcConfig: TcConfig, tcGlobals, tcImports, tcState: ParseAndCheckInputs.TcState, topAttrs, implFiles, assemblyName: string)
                 =
-                match symbolUsesOnce () with
-                | None -> ()
-                | Some symbolUses ->
-                    let details =
-                        (tcGlobals,
-                         tcImports,
-                         tcState.Ccu,
-                         tcState.CcuSig,
-                         Choice2Of2(async.Return(Seq.ofArray symbolUses)),
-                         Some topAttrs,
-                         (fun () -> None),
-                         AbstractIL.IL.mkSimpleAssemblyRef assemblyName,
-                         tcState.TcEnvFromImpls.AccessRights,
-                         Some implFiles,
-                         [||],
-                         None)
+                let symbolUses =
+                    lock sinks (fun () -> sinks |> Seq.map (fun sink -> sink.GetSymbolUses()) |> Seq.toArray)
 
-                    onTypeChecked (FSharpCheckProjectResults(assemblyName, None, true, [||], Some details))
+                let details =
+                    (tcGlobals,
+                     tcImports,
+                     tcState.Ccu,
+                     tcState.CcuSig,
+                     Choice2Of2(async.Return(Seq.ofArray symbolUses)),
+                     Some topAttrs,
+                     (fun () -> None),
+                     AbstractIL.IL.mkSimpleAssemblyRef assemblyName,
+                     tcState.TcEnvFromImpls.AccessRights,
+                     Some implFiles,
+                     [||],
+                     None)
 
-            TypeCheckedHook.Value <- Some callback
+                onTypeChecked (FSharpCheckProjectResults(assemblyName, None, true, [||], Some details))
 
-            ParseAndCheckInputs.TypeCheckSinkFactory.Value <-
-                Some(fun tcGlobals ->
-                    lock sinks (fun () ->
-                        if finished.Value then
-                            TcResultsSink.NoSink
-                        else
-                            let sink = TcResultsSinkImpl(tcGlobals)
-                            sinks.Add sink
-                            TcResultsSink.WithSink sink))
+            let observer =
+                {
+                    NewFileSink = newFileSink
+                    OnTypeChecked = onChecked
+                }
 
-            try
-                return CompileHelpers.compileFromArgs (ctok, argv, legacyReferenceResolver, None, None)
-            finally
-                lock sinks (fun () -> finished.Value <- true)
-                TypeCheckedHook.Value <- None
-                ParseAndCheckInputs.TypeCheckSinkFactory.Value <- None        }
+            return CompileHelpers.compileFromArgs (ctok, argv, legacyReferenceResolver, None, None, Some observer)
+        }
 
     /// This function is called when the entire environment is known to have changed for reasons not encoded in the ProjectOptions of any project/compilation.
     /// For example, the type provider approvals file may have changed.

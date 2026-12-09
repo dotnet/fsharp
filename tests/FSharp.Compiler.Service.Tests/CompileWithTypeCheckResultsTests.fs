@@ -30,9 +30,6 @@ let private withProject (sources: (string * string) list) (extraArgs: string lis
     finally
         try Directory.Delete(dir, true) with _ -> ()
 
-let private hookStateIsClear () =
-    FSharp.Compiler.Driver.TypeCheckedHook.Value.IsNone
-    && FSharp.Compiler.ParseAndCheckInputs.TypeCheckSinkFactory.Value.IsNone
 
 let private twoFiles =
     [ "A.fs", "module A\n\nlet inc (x: int) = x + 1\n"
@@ -96,8 +93,6 @@ let ``CompileWithTypeCheckResults does not leave its hook set for a later Compil
         |> Async.RunSynchronouslyImmediate
         |> ignore
 
-        hookStateIsClear () |> shouldEqual true
-
         checker.Compile args |> Async.RunSynchronouslyImmediate |> ignore
 
         calls |> shouldEqual 1)
@@ -137,8 +132,6 @@ let ``CompileWithTypeCheckResults returns the exception of the hook and does not
         | Some e -> e.Message.Contains "hook failed" |> shouldEqual true
         | None -> failwith "The exception of the hook was not returned."
 
-        hookStateIsClear () |> shouldEqual true
-
         checker.Compile args |> Async.RunSynchronouslyImmediate |> ignore
         checker.CompileWithTypeCheckResults(args, (fun _ -> laterCalls <- laterCalls + 1)) |> Async.RunSynchronouslyImmediate |> ignore
 
@@ -150,10 +143,13 @@ let ``CompileWithTypeCheckResults does not change the compiled assembly whatever
         let checker = FSharpChecker.Create()
         let mutable optimizedContentsThrew = false
 
-        checker.Compile args |> Async.RunSynchronouslyImmediate |> ignore
+        let _, plainExn = checker.Compile args |> Async.RunSynchronouslyImmediate
+        plainExn |> shouldEqual None
         let plain = File.ReadAllBytes dll
+        File.Delete dll
 
-        checker.CompileWithTypeCheckResults(args, (fun results ->
+        let _, observedExn =
+            checker.CompileWithTypeCheckResults(args, (fun results ->
             results.AssemblyContents.ImplementationFiles |> ignore
             results.GetAllUsesOfAllSymbols() |> ignore
 
@@ -163,9 +159,9 @@ let ``CompileWithTypeCheckResults does not change the compiled assembly whatever
                     false
                 with :? InvalidOperationException ->
                     true))
-        |> Async.RunSynchronouslyImmediate
-        |> ignore
+            |> Async.RunSynchronouslyImmediate
 
+        observedExn |> shouldEqual None
         optimizedContentsThrew |> shouldEqual true
         File.ReadAllBytes dll |> shouldEqual plain)
 
