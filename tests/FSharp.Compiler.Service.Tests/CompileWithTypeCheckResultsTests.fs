@@ -169,14 +169,16 @@ let ``CompileWithTypeCheckResults does not change the compiled assembly whatever
 let ``CompileWithTypeCheckResults does not call the hook for a compile that the hook starts`` () =
     withProject twoFiles [] (fun args _ ->
         let mutable calls = 0
+        let mutable childExn = Some(exn "child compile did not run")
         let checker = FSharpChecker.Create()
 
         checker.CompileWithTypeCheckResults(args, (fun _ ->
             calls <- calls + 1
-            checker.Compile args |> Async.RunSynchronouslyImmediate |> ignore))
+            childExn <- checker.Compile args |> Async.RunSynchronouslyImmediate |> snd))
         |> Async.RunSynchronouslyImmediate
         |> ignore
 
+        childExn |> shouldEqual None
         calls |> shouldEqual 1)
 
 [<Fact>]
@@ -186,7 +188,7 @@ let ``CompileWithTypeCheckResults does not call the hook for a compile that star
         let started = new System.Threading.ManualResetEventSlim(false)
         let release = new System.Threading.ManualResetEventSlim(false)
         let checker = FSharpChecker.Create()
-        let mutable child: System.Threading.Tasks.Task = null
+        let mutable child: System.Threading.Tasks.Task<exn option> = null
 
         checker.CompileWithTypeCheckResults(args, (fun _ ->
             calls <- calls + 1
@@ -194,13 +196,14 @@ let ``CompileWithTypeCheckResults does not call the hook for a compile that star
             child <-
                 System.Threading.Tasks.Task.Run(fun () ->
                     started.Set()
-                    release.Wait(TimeSpan.FromSeconds 60.0) |> ignore
-                    checker.Compile args |> Async.RunSynchronouslyImmediate |> ignore)))
+                    release.Wait(TimeSpan.FromSeconds 60.0) |> shouldEqual true
+                    checker.Compile args |> Async.RunSynchronouslyImmediate |> snd)))
         |> Async.RunSynchronouslyImmediate
         |> ignore
 
         started.Wait(TimeSpan.FromSeconds 60.0) |> shouldEqual true
         release.Set()
         child.Wait(TimeSpan.FromSeconds 120.0) |> shouldEqual true
+        child.Result |> shouldEqual None
 
         calls |> shouldEqual 1)

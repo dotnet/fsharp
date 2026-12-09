@@ -416,6 +416,8 @@ type public FSharpChecker =
     /// Compile like Compile, and pass the results of the compilation's own type check to onTypeChecked,
     /// before optimization and code generation. The typed tree is shared with the later phases of the
     /// compilation, so read the results only inside onTypeChecked, on the thread that calls it. Do not keep them.
+    /// Reading XmlDocSig of a symbol caches the documentation ID in the shared tree and adds it to the F# metadata of the output assembly.
+    /// onTypeChecked does not run when the compile stops before the end of the type check, for example on a type check error or on a warning that is an error.
     /// Diagnostics, including warnings, are only in the returned array: the results have none.
     /// GetOptimizedAssemblyContents throws, DependencyFiles is empty, and ProjectContext.ProjectOptions throws.
     /// In graph-based type checking, the order of symbol uses across files can differ from ParseAndCheckProject.
