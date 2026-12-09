@@ -1786,9 +1786,6 @@ let private buildPropertyEventAndSemanticsRows
                     }
             | _ -> None)
 
-    let mutable nextMethodSemanticsRowId =
-        baselineTableRowCounts.[TableNames.MethodSemantics.Index]
-
     // MethodSemantics rows for ADDED properties/events are derived from the fresh
     // compile's accessor relationships (Roslyn parity: DeltaMetadataWriter emits the
     // semantics rows from the symbol model, not from the edit list), so every added
@@ -1812,11 +1809,9 @@ let private buildPropertyEventAndSemanticsRows
                         )
                     )
 
-                nextMethodSemanticsRowId <- nextMethodSemanticsRowId + 1
-
                 Some
                     {
-                        MethodSemanticsMetadataUpdate.RowId = nextMethodSemanticsRowId
+                        MethodSemanticsMetadataUpdate.RowId = 0
                         MethodToken = mappedToken
                         Attributes = attrs
                         IsAdded = true
@@ -1896,7 +1891,14 @@ let private buildPropertyEventAndSemanticsRows
 
                 rows)
 
-        propertySemantics @ eventSemantics
+        // Row ids follow the table's sort key, so the rows of an event come before those of a
+        // property with the same row number. The stable sort keeps each member's accessor order.
+        [ yield! propertySemantics; yield! eventSemantics ]
+        |> List.sortBy _.AssociationInfo.HasSemanticsKey
+        |> List.mapi (fun index row ->
+            { row with
+                RowId = baselineTableRowCounts.[TableNames.MethodSemantics.Index] + index + 1
+            })
 
     // Fill parent map row ids for ADDED properties/events now that map rows are allocated;
     // the AddProperty/AddEvent EncLog entries carry the parent map token (CLR requirement).
