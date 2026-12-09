@@ -1,6 +1,7 @@
 namespace Microsoft.VisualStudio.FSharp.Editor
 
 open System
+open System.Collections.Concurrent
 open System.ComponentModel.Composition
 open System.Threading
 open System.Threading.Tasks
@@ -39,10 +40,18 @@ type internal LspProjectContextListener [<ImportingConstructor>] (broker: ILangu
                 broker.RequestAsync(request, cancellationToken))
         )
 
+    let views = ConcurrentDictionary<IWpfTextView, unit -> unit>()
+
+    // Covers the language client's startup, which the first context change usually precedes.
+    let contextRetryDelays = [ 500; 1000; 2000; 4000; 8000; 15000; 30000 ]
+
     let loaded =
         EventHandler<LanguageClientLoadedEventArgs>(fun _ args ->
             if args.ClientInstance.Client.Name = "FSharp Analyzer LSP server" then
-                telemetry.Configure true)
+                telemetry.Configure true
+                // A restarted server has lost the contexts it was sent.
+                for KeyValue(_, updateContext) in views do
+                    updateContext ())
 
     do broker.LanguageClientLoaded.AddHandler loaded
 
@@ -60,6 +69,7 @@ type internal LspProjectContextListener [<ImportingConstructor>] (broker: ILangu
 
             if provider = "lsp" then
                 let cancellation = new CancellationTokenSource()
+                let cancellationToken = cancellation.Token
                 let requests = ThreadHelper.JoinableTaskContext.CreateCollection()
                 let factory = ThreadHelper.JoinableTaskContext.CreateFactory requests
 
@@ -67,33 +77,59 @@ type internal LspProjectContextListener [<ImportingConstructor>] (broker: ILangu
 
                 view.GotAggregateFocus.AddHandler focused
 
+                // ValueNone when the document has no project context to send; ValueSome false while the
+                // language client or the server cannot accept it yet.
+                let trySendContext () =
+                    task {
+                        let document = view.TextSnapshot.GetOpenDocumentInCurrentContextWithChanges()
+
+                        match document with
+                        | null -> return ValueSome false
+                        | document when isNull document.Project.OutputFilePath -> return ValueNone
+                        | document ->
+                            // The Roslyn navbar does not populate the LSP client's navbar context.
+                            let parameters =
+                                {|
+                                    Uri = Uri(document.FilePath)
+                                    ProjectFileName = document.Project.FilePath
+                                    OutputFileName = document.Project.OutputFilePath
+                                |}
+
+                            let request =
+                                DocumentRequest<_, bool>(
+                                    TextBuffer = view.TextBuffer,
+                                    Method = "textDocument/fsharp/setActiveProjectContext",
+                                    LanguageServerName = "FSharp Analyzer LSP server",
+                                    ParameterFactory = (fun _ -> parameters)
+                                )
+
+                            let! accepted = broker.RequestAsync(request, cancellationToken)
+                            return ValueSome accepted
+                    }
+
+                // Each update supersedes the retries of an earlier one.
+                let generation = ref 0
+
                 let updateContext () =
+                    let current = Interlocked.Increment(&generation.contents)
+
                     factory
                         .RunAsync(fun () ->
                             task {
-                                let document = view.TextSnapshot.GetOpenDocumentInCurrentContextWithChanges()
+                                let mutable delays = contextRetryDelays
+                                let mutable sending = true
 
-                                if not (isNull document) && not (isNull document.Project.OutputFilePath) then
-                                    // The Roslyn navbar does not populate the LSP client's navbar context.
-                                    let parameters =
-                                        {|
-                                            Uri = Uri(document.FilePath)
-                                            ProjectFileName = document.Project.FilePath
-                                            OutputFileName = document.Project.OutputFilePath
-                                        |}
-
-                                    let request =
-                                        DocumentRequest<_, bool>(
-                                            TextBuffer = view.TextBuffer,
-                                            Method = "textDocument/fsharp/setActiveProjectContext",
-                                            LanguageServerName = "FSharp Analyzer LSP server",
-                                            ParameterFactory = (fun _ -> parameters)
-                                        )
-
-                                    let! accepted = broker.RequestAsync(request, cancellation.Token)
-
-                                    if not accepted then
-                                        System.Diagnostics.Trace.TraceWarning("F# LSP active project context was not accepted.")
+                                while sending && Volatile.Read(&generation.contents) = current do
+                                    match! trySendContext () with
+                                    | ValueSome false ->
+                                        match delays with
+                                        | delay :: rest ->
+                                            delays <- rest
+                                            do! Task.Delay(delay, cancellationToken)
+                                        | [] ->
+                                            sending <- false
+                                            System.Diagnostics.Trace.TraceWarning("F# LSP active project context was not accepted.")
+                                    | _ -> sending <- false
                             }
                             :> Task)
                         .FileAndForget(
@@ -108,8 +144,10 @@ type internal LspProjectContextListener [<ImportingConstructor>] (broker: ILangu
                             updateContext ())
 
                 workspace.DocumentActiveContextChanged.AddHandler handler
+                views[view] <- updateContext
 
                 view.Closed.Add(fun _ ->
+                    views.TryRemove view |> ignore
                     workspace.DocumentActiveContextChanged.RemoveHandler handler
                     cancellation.Cancel()
                     view.GotAggregateFocus.RemoveHandler focused

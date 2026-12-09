@@ -167,7 +167,10 @@ not a positional argument array.
 Visual Studio's existing F# navigation bar changes Roslyn's active document
 context rather than the LSP client's navigation-bar context. The in-process
 editor forwards those changes to `textDocument/fsharp/setActiveProjectContext`,
-with the document URI, project file and output file. Semantic-token requests
+with the document URI, project file and output file. Unaccepted sends are retried
+for about a minute, since the first context change usually precedes the language
+client's startup, and every open document's context is sent again when the
+language client loads, since a restarted server has lost them. Semantic-token requests
 without `_vs_projectContext` use that per-document selection; explicit request
 contexts still take precedence. A changed selection is recorded before the
 handler returns, and `workspace/semanticTokens/refresh`, when supported by the
