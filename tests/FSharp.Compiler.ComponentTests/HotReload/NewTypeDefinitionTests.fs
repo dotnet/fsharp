@@ -60,6 +60,7 @@ module NewTypeDefinitionTests =
 
     let private applyGenerationsAndVerifyCore
         (diskStartedSession: bool)
+        (retarget: FSharpProjectOptions -> FSharpProjectOptions)
         (capabilities: string list)
         (testLabel: string)
         (baselineSource: string)
@@ -115,6 +116,7 @@ module NewTypeDefinitionTests =
                                    "--deterministic"
                                    "--test:HotReloadDeltas"
                                    $"--out:{dllPath}" |] }
+                    |> retarget
 
                 checker.InvalidateAll()
 
@@ -182,7 +184,7 @@ module NewTypeDefinitionTests =
                 try Directory.Delete(projectDir, true) with _ -> ()
 
     let private applyGenerationsAndVerify capabilities testLabel baselineSource verifyBaseline generations =
-        applyGenerationsAndVerifyCore false capabilities testLabel baselineSource verifyBaseline generations
+        applyGenerationsAndVerifyCore false id capabilities testLabel baselineSource verifyBaseline generations
 
     let private emitDeltaAndHandleResult
         (capabilities: string list)
@@ -1010,6 +1012,7 @@ module Library =
         // still applies.
         applyGenerationsAndVerifyCore
             true
+            id
             moduleCapabilities
             "disk-started-added-module"
             baseline
@@ -1034,6 +1037,7 @@ module Library =
         // rows) still applies.
         applyGenerationsAndVerifyCore
             true
+            id
             newTypeCapabilities
             "disk-started-added-class"
             baseline
@@ -1173,3 +1177,69 @@ module Library =
             baseline
             updated
             [ "only classes, records, unions, structs, enums, interfaces, delegates, and modules" ]
+
+    // -----------------------------------------------------------------------------
+    // Framework types that the compiler embeds
+    // -----------------------------------------------------------------------------
+
+    /// Builds the library against the netstandard2.0 references instead of the SDK references. Like
+    /// .NET Framework, they lack DynamicDependencyAttribute, so the first record of the library makes
+    /// the compiler embed the attribute and its DynamicallyAccessedMemberTypes enum.
+    let private againstNetStandard20 (options: FSharpProjectOptions) =
+        let replaced (option: string) =
+            option.StartsWith("--targetprofile:", StringComparison.Ordinal)
+            || option.StartsWith("-r:", StringComparison.Ordinal)
+               && not (option.EndsWith("FSharp.Core.dll", StringComparison.OrdinalIgnoreCase))
+
+        { options with
+            OtherOptions =
+                [|
+                    for option in options.OtherOptions do
+                        if not (replaced option) then
+                            option
+                    if not (Array.contains "--noframework" options.OtherOptions) then
+                        "--noframework"
+                    "--targetprofile:netstandard"
+                    for reference in TargetFrameworkUtil.getFileReferences TargetFramework.NetStandard20 do
+                        $"-r:{reference}"
+                |] }
+
+    let private recordLibrary (types: string) (run: string) =
+        $"module Sample\n\n{types}let run () =\n    {run}\n"
+
+    // The edit of the Windows report: a class and the first record of the library.
+    let private firstRecordTypes =
+        "type Other(seed: int) =\n    member _.Run() = seed + 1\n    member val Label = \"a\" with get, set\n    interface System.IDisposable with\n        member _.Dispose() = ()\n\ntype Point = { X: int; Y: int }\n\n"
+
+    let private firstRecordRun =
+        "use other = new Other(41)\n    other.Run() + other.Label.Length + (if { X = 1; Y = 2 } = { X = 1; Y = 2 } then 100 else 0)"
+
+    [<Fact>]
+    let ``ApplyUpdate succeeds for the first record of a library that lacks DynamicDependencyAttribute, and the next record reuses it`` () =
+        let runOf (assembly: Assembly) =
+            assembly.GetType("Sample", true).GetMethod("run").Invoke(null, [||]) :?> int
+
+        let dependencyAttributeOf (assembly: Assembly) (record: string) =
+            assembly.GetType($"Sample+{record}", true).GetConstructors()
+            |> Seq.collect _.GetCustomAttributesData()
+            |> Seq.map _.AttributeType
+            |> Seq.find (fun attributeType -> attributeType.Name = "DynamicDependencyAttribute")
+
+        applyGenerationsAndVerifyCore
+            false
+            againstNetStandard20
+            newTypeCapabilities
+            "first-record-netstandard20"
+            (recordLibrary "" "1")
+            (fun assembly -> Assert.Equal(1, runOf assembly))
+            [ recordLibrary firstRecordTypes firstRecordRun,
+              (fun assembly ->
+                  Assert.Equal(143, runOf assembly)
+                  // The delta added the attribute to the running module.
+                  Assert.Same(assembly, (dependencyAttributeOf assembly "Point").Assembly))
+              recordLibrary
+                  (firstRecordTypes + "type Size = { Width: int; Height: int }\n\n")
+                  (firstRecordRun + " + (if { Width = 3; Height = 4 } = { Width = 3; Height = 4 } then 83 else 0)"),
+              (fun assembly ->
+                  Assert.Equal(226, runOf assembly)
+                  Assert.Same(dependencyAttributeOf assembly "Point", dependencyAttributeOf assembly "Size")) ]
