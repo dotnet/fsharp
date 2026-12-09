@@ -509,3 +509,211 @@ type Type =
                 let message = edits |> List.map (fun e -> $"{e.Id}: {e.Message}") |> String.concat System.Environment.NewLine
                 Assert.Contains("non-leaf", message, StringComparison.OrdinalIgnoreCase)
             | Error error -> failwithf "Expected UnsupportedEdit, got: %A" error)
+
+    // 'first' and 'second' sit on adjacent lines.
+    let private adjacentBaselineSource =
+        """module Sample.Lib
+
+
+let first () = 1
+let second () = 2
+"""
+
+    // 'first' moves up a line and the blank line moves between the functions, so 'second' keeps
+    // its line.
+    let private adjacentUpdatedSource =
+        """module Sample.Lib
+
+let first () = 1
+
+let second () = 2
+"""
+
+    // 'second' moves up a line, next to 'first' again.
+    let private adjacentRejoinedSource =
+        """module Sample.Lib
+
+let first () = 1
+let second () = 2
+"""
+
+    /// The line that a document's line updates give an old zero-based line: the last entry at or
+    /// before the line applies its delta.
+    let private mapLine (updates: FSharpSourceLineUpdate list) (oldLine: int) =
+        updates
+        |> List.filter (fun update -> update.OldLine <= oldLine)
+        |> List.tryLast
+        |> Option.map (fun update -> oldLine + update.NewLine - update.OldLine)
+        |> Option.defaultValue oldLine
+
+    /// The zero-based start line of the first visible sequence point of each method, from the PDB.
+    let private firstLines (dllPath: string) (methodNames: string list) =
+        use provider =
+            MetadataReaderProvider.FromPortablePdbStream(File.OpenRead(Path.ChangeExtension(dllPath, ".pdb")))
+
+        let reader = provider.GetMetadataReader()
+
+        methodNames
+        |> List.map (fun name ->
+            let rowId = getMethodToken dllPath "Lib" name &&& 0x00FFFFFF
+            let info = reader.GetMethodDebugInformation(MetadataTokens.MethodDebugInformationHandle rowId)
+            let point = info.GetSequencePoints() |> Seq.find (fun point -> not point.IsHidden)
+            point.StartLine - 1)
+
+    [<Fact>]
+    let ``A line update ends its shift before an adjacent method that keeps its line`` () =
+        withProject "fcs-hotreload-adjacent" (fun fsPath dllPath ->
+            File.WriteAllText(fsPath, adjacentBaselineSource)
+            let checker = createChecker ()
+            let projectOptions = prepareProjectOptions checker fsPath dllPath adjacentBaselineSource
+
+            checker.InvalidateAll()
+            compileBaseline checker projectOptions
+
+            use session = checker.CreateHotReloadSession()
+
+            match session.AddProject(snapshotOf projectOptions) |> Async.RunSynchronouslyImmediate with
+            | Error error -> failwithf "Failed to start session: %A" error
+            | Ok() -> ()
+
+            let names = [ "first"; "second" ]
+
+            // Builds the edit and returns the lines of the build before it.
+            let edit (source: string) =
+                let oldLines = firstLines dllPath names
+                File.WriteAllText(fsPath, source)
+                checker.NotifyFileChanged(fsPath, projectOptions) |> Async.RunSynchronouslyImmediate
+                compileUpdate checker projectOptions
+                oldLines
+
+            // The map must be the expected one, and it must take the old PDB lines to the new ones.
+            let emitAndCheck (oldLines: int list) (expected: FSharpSourceLineUpdate list) =
+                match session.EmitDelta(snapshotOf projectOptions) |> Async.RunSynchronouslyImmediate with
+                | Error error -> failwithf "Expected a line update, got %A" error
+                | Ok delta ->
+                    Assert.Empty(delta.UpdatedMethods)
+                    let updates = Assert.Single(delta.SequencePointUpdates)
+                    Assert.Equal<FSharpSourceLineUpdate list>(expected, updates.LineUpdates)
+                    Assert.Equal<int list>(firstLines dllPath names, oldLines |> List.map (mapLine updates.LineUpdates))
+
+            // 'first' moves from line 3 to 2. 'second' stays on line 4, so the shift ends there.
+            let oldLines = edit adjacentUpdatedSource
+            let expected = [ { OldLine = 3; NewLine = 2 }; { OldLine = 4; NewLine = 4 } ]
+            emitAndCheck oldLines expected
+
+            // Discard offers the same map again. Commit keeps the new lines, so nothing is left.
+            session.Discard()
+            emitAndCheck oldLines expected
+            session.Commit()
+
+            match session.EmitDelta(snapshotOf projectOptions) |> Async.RunSynchronouslyImmediate with
+            | Error FSharpHotReloadError.NoChanges -> ()
+            | other -> failwithf "Expected NoChanges after the commit, got %A" other
+
+            // The next edit maps from the committed lines: 'second' moves from line 4 to 3.
+            let committedLines = edit adjacentRejoinedSource
+            emitAndCheck committedLines [ { OldLine = 4; NewLine = 3 } ]
+            session.Commit())
+
+    /// The IL offset of the call to a method, where a debugger reports the frame of the caller.
+    let private getCallOffset (dllPath: string) (methodName: string) (calleeName: string) =
+        let calleeToken = getMethodToken dllPath "Lib" calleeName
+        use peReader = new PEReader(File.OpenRead(dllPath))
+        let metadataReader = peReader.GetMetadataReader()
+
+        let methodDef =
+            metadataReader.GetMethodDefinition(
+                MetadataTokens.MethodDefinitionHandle(getMethodToken dllPath "Lib" methodName &&& 0x00FFFFFF)
+            )
+
+        let il = peReader.GetMethodBody(methodDef.RelativeVirtualAddress).GetILBytes()
+
+        [ 0 .. il.Length - 5 ]
+        |> List.find (fun offset -> il[offset] = 0x28uy && BitConverter.ToInt32(il, offset + 1) = calleeToken)
+
+    let private callerSource (call: string) (tail: int) =
+        $"""module Sample.Lib
+
+let incA x = x + 1
+let incB x = x + 2
+
+let run x =
+    let y = {call} x
+    y + {tail}
+"""
+
+    let private emitWithActiveStatement
+        (testName: string)
+        (baseline: string)
+        (updated: string)
+        (statementOf: string -> FSharpManagedActiveStatementDebugInfo)
+        (check: FSharpHotReloadSession -> FSharpProjectSnapshot -> int -> unit)
+        =
+        withProject testName (fun fsPath dllPath ->
+            File.WriteAllText(fsPath, baseline)
+            let checker = createChecker ()
+            let projectOptions = prepareProjectOptions checker fsPath dllPath baseline
+
+            checker.InvalidateAll()
+            compileBaseline checker projectOptions
+
+            use session = checker.CreateHotReloadSession()
+
+            match session.AddProject(snapshotOf projectOptions) |> Async.RunSynchronouslyImmediate with
+            | Error error -> failwithf "Failed to start session: %A" error
+            | Ok() -> ()
+
+            session.SetActiveStatements([ statementOf dllPath ])
+            let runToken = getMethodToken dllPath "Lib" "run"
+
+            File.WriteAllText(fsPath, updated)
+            checker.NotifyFileChanged(fsPath, projectOptions) |> Async.RunSynchronouslyImmediate
+            compileUpdate checker projectOptions
+            check session (snapshotOf projectOptions) runToken)
+
+    let private rudeMessage (session: FSharpHotReloadSession) snapshot =
+        match session.EmitDelta(snapshot) |> Async.RunSynchronouslyImmediate with
+        | Error(FSharpHotReloadError.UnsupportedEdit edits) ->
+            edits |> List.map _.Message |> String.concat Environment.NewLine
+        | other -> failwithf "Expected a rude edit, got %A" other
+
+    [<Theory>]
+    // The call changes to another function of the same width, so every span stays the same.
+    [<InlineData("incB", 1)>]
+    // The call stays the same, and the next statement of the method changes.
+    [<InlineData("incA", 2)>]
+    let ``A non-leaf frame in a recompiled method is a rude edit, also when its call keeps its span``
+        (call: string, tail: int)
+        =
+        // The debugger reports the caller of incA, suspended at the call.
+        let caller dllPath =
+            mkActiveStatement
+                (getModuleId dllPath)
+                (getMethodToken dllPath "Lib" "run")
+                (getCallOffset dllPath "run" "incA")
+                FSharpActiveStatementFrameKind.NonLeaf
+
+        emitWithActiveStatement "fcs-hotreload-as-nonleaf-call" (callerSource "incA" 1) (callerSource call tail) caller (fun session snapshot runToken ->
+            Assert.Contains("non-leaf frame", rudeMessage session snapshot, StringComparison.Ordinal)
+
+            // The refused edit staged nothing: without the frame the same edit applies.
+            session.SetActiveStatements([])
+
+            match session.EmitDelta(snapshot) |> Async.RunSynchronouslyImmediate with
+            | Ok delta -> Assert.Equal<int list>([ runToken ], delta.UpdatedMethods)
+            | Error error -> failwithf "Expected the edit to apply once no statements are active: %A" error)
+
+    let private documentSource (fileName: string) =
+        $"""module Sample.Lib
+
+#line 40 "{fileName}"
+let run x = x + 1
+"""
+
+    [<Fact>]
+    let ``A leaf frame in a method that a line directive moves to another document is a rude edit`` () =
+        let leaf dllPath =
+            mkActiveStatement (getModuleId dllPath) (getMethodToken dllPath "Lib" "run") 0 FSharpActiveStatementFrameKind.Leaf
+
+        emitWithActiveStatement "fcs-hotreload-as-document" (documentSource "Earlier.fs") (documentSource "Current.fs") leaf (fun session snapshot _ ->
+            Assert.Contains("another document", rudeMessage session snapshot, StringComparison.Ordinal))

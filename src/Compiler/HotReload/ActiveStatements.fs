@@ -217,8 +217,9 @@ namespace FSharp.Compiler.HotReload
 /// Sequence-point analysis backing the active-statement machinery: decoding per-method
 /// sequence points from Portable PDBs, classifying how a method's sequence points changed between
 /// the committed state and a fresh compile, and merging per-method line shifts into the
-/// debugger-facing <see cref="T:FSharp.Compiler.CodeAnalysis.FSharpSequencePointUpdates"/> shape
-/// using Roslyn's <c>AbstractEditAndContinueAnalyzer.GetLineEdits</c> segment-merge algorithm.
+/// debugger-facing <see cref="T:FSharp.Compiler.CodeAnalysis.FSharpSequencePointUpdates"/> shape.
+/// The merge follows the one in Roslyn's <c>AbstractEditAndContinueAnalyzer.AnalyzeTrivia</c>,
+/// with one difference that <c>mergeLineShiftSegments</c> describes.
 /// </summary>
 module internal ActiveStatementAnalysis =
 
@@ -394,9 +395,9 @@ module internal ActiveStatementAnalysis =
     /// <summary>
     /// One per-method line-shift segment feeding the line-update merge: the method's visible
     /// sequence-point extent in the committed state (zero-based lines) plus the uniform line delta of
-    /// the fresh compile. Zero-delta segments are emitted for unchanged methods purely so overlaps
-    /// with shifted segments are detected (Roslyn parity). <see cref="MethodToken"/> is bookkeeping
-    /// for the recompile fallback and never serialized.
+    /// the fresh compile. Zero-delta segments are emitted for unchanged methods, so overlaps with
+    /// shifted segments are detected (Roslyn parity) and a shift ends before them.
+    /// <see cref="MethodToken"/> is bookkeeping for the recompile fallback and never serialized.
     /// </summary>
     type LineShiftSegment =
         {
@@ -430,12 +431,17 @@ module internal ActiveStatementAnalysis =
         | _ -> None
 
     /// <summary>
-    /// Merges per-method segments into per-document line updates, mirroring Roslyn's
-    /// <c>AbstractEditAndContinueAnalyzer.GetLineEdits</c>: segments are sorted by document and old
-    /// start line; a zero-delta entry is inserted when a shifted segment range ends before the next
-    /// segment so the shift does not leak past it; segments overlapping a previous segment with a
-    /// DIFFERENT delta cannot be expressed as line updates and are returned as method tokens to
-    /// recompile instead (Roslyn recompiles the overlapping member for the same reason).
+    /// Merges per-method segments into per-document line updates, after the merge at the end of
+    /// Roslyn's <c>AbstractEditAndContinueAnalyzer.AnalyzeTrivia</c>: segments are sorted by
+    /// document and old start line; a zero-delta entry is inserted when a shifted segment range ends
+    /// before the next segment so the shift does not leak past it; segments overlapping a previous
+    /// segment with a DIFFERENT delta cannot be expressed as line updates and are returned as method
+    /// tokens to recompile instead (Roslyn recompiles the overlapping member for the same reason).
+    ///
+    /// The debugger applies each entry to the lines from its old line up to the next entry's old
+    /// line, so a zero-delta segment that directly follows a shifted one also gets a zero-delta
+    /// entry. Roslyn's merge skips every zero-delta segment, which leaves such a segment under the
+    /// previous shift.
     /// </summary>
     let mergeLineShiftSegments (segments: LineShiftSegment list) : FSharpSequencePointUpdates list * int list =
         match segments with
@@ -497,8 +503,9 @@ module internal ActiveStatementAnalysis =
 
                         previousLineDelta <- 0
 
-                    // Skip zero-delta segments (overlap detection only) and repeated deltas.
-                    if segment.LineDelta <> 0 && segment.LineDelta <> previousLineDelta then
+                    // Skip a segment with the delta already in effect: a zero-delta segment with no
+                    // shift before it, or a repeated delta.
+                    if segment.LineDelta <> previousLineDelta then
                         documentLineEdits.Add
                             {
                                 OldLine = segment.OldStartLine
@@ -536,20 +543,26 @@ module internal ActiveStatementAnalysis =
     /// offset, and maps to the fresh visible sequence point with the same ordinal when both sides
     /// have the SAME number of visible points. Roslyn instead tracks statement spans through the
     /// syntax map; the F# diff is typed-tree based, so where the sequence-point alignment is
-    /// ambiguous the remap deliberately fails toward a rude edit (Roslyn parity for the
-    /// statement-destroying cases: deleting the active statement, or editing the statement a
-    /// non-leaf frame is suspended in, blocks the update):
+    /// ambiguous the remap deliberately fails toward a rude edit:
     ///
     /// <list type="bullet">
     ///   <item>stale / not-up-to-date / partially-executed statements in a recompiled method -> rude</item>
+    ///   <item>any NON-LEAF frame in a recompiled method -> rude. The frame resumes after its call in
+    ///   the new method body, so its statement must be the same code; Roslyn checks that on the
+    ///   syntax with <c>AreEquivalentActiveStatements</c>. Sequence points cannot show it: a call to
+    ///   another method of the same width keeps every span. So the frame is refused even when its
+    ///   own statement is unchanged and the edit is elsewhere in the method.</item>
     ///   <item>no committed sequence points for the method, or the IL offset resolves to no visible
     ///   point -> rude</item>
+    ///   <item>the committed or fresh sequence points of the method are not in one document, or the
+    ///   document changed (a <c>#line</c> edit) -> rude: an active statement update carries a span
+    ///   but no document</item>
     ///   <item>visible sequence-point counts differ (a statement was added or deleted around or at
     ///   the active statement) -> rude</item>
-    ///   <item>a NON-LEAF frame's statement whose aligned span changed by anything other than a pure
-    ///   line shift -> rude (the runtime cannot remap a frame that is not topmost; leaf frames are
-    ///   remapped by the debugger, so their statement may move freely)</item>
     /// </list>
+    ///
+    /// A LEAF frame maps to the span of the fresh point with the same ordinal. Leaf frames are
+    /// remapped by the debugger, so their statement may change.
     /// </summary>
     let remapActiveStatement
         (statement: FSharpManagedActiveStatementDebugInfo)
@@ -570,11 +583,17 @@ module internal ActiveStatementAnalysis =
             elif statement.Flags.IsPartiallyExecuted then
                 ActiveStatementRemapOutcome.Rude
                     $"Active statement in {describe} is partially executed and cannot be updated. Please rebuild."
+            elif statement.Flags.FrameKind.HasNonLeafFrame then
+                ActiveStatementRemapOutcome.Rude
+                    $"Edit changes the method that a non-leaf frame is suspended in ({describe}); the session cannot show that the frame's statement is unchanged, so the frame cannot be remapped. Please rebuild."
             else
                 match committedPoints with
                 | None ->
                     ActiveStatementRemapOutcome.Rude
                         $"Active statement in {describe} has no committed sequence points to remap from. Please rebuild."
+                | Some committed when committed.Document.IsNone || committed.Document <> fresh.Document ->
+                    ActiveStatementRemapOutcome.Rude
+                        $"Edit moves the active statement in {describe} to another document, or its method spans documents; an active statement update carries no document. Please rebuild."
                 | Some committed ->
                     // Resolve the instruction to the last visible committed point at or before
                     // its IL offset, tracking the point's ordinal among visible points.
@@ -606,24 +625,12 @@ module internal ActiveStatementAnalysis =
                             ActiveStatementRemapOutcome.Rude
                                 $"Edit adds or deletes statements around the active statement in {describe}; the active statement cannot be remapped. Please rebuild."
                         else
-                            let oldPoint = committedVisible[coveringOrdinal]
-                            let newPoint = freshVisible[coveringOrdinal]
-
-                            let pureLineShift =
-                                oldPoint.StartColumn = newPoint.StartColumn
-                                && oldPoint.EndColumn = newPoint.EndColumn
-                                && newPoint.EndLine - newPoint.StartLine = oldPoint.EndLine - oldPoint.StartLine
-
-                            if statement.Flags.FrameKind.HasNonLeafFrame && not pureLineShift then
-                                ActiveStatementRemapOutcome.Rude
-                                    $"Edit changes the active statement a non-leaf frame is suspended in ({describe}); the frame cannot be remapped. Please rebuild."
-                            else
-                                ActiveStatementRemapOutcome.Update
-                                    {
-                                        Method = instruction.Method
-                                        ILOffset = instruction.ILOffset
-                                        NewSpan = newPoint.ToSourceSpan()
-                                    }
+                            ActiveStatementRemapOutcome.Update
+                                {
+                                    Method = instruction.Method
+                                    ILOffset = instruction.ILOffset
+                                    NewSpan = freshVisible[coveringOrdinal].ToSourceSpan()
+                                }
 
     /// <summary>
     /// Remaps the host-supplied active statements against an emitted delta.
