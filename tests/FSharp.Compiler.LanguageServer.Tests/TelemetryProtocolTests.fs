@@ -62,6 +62,7 @@ let ``Semantic request telemetry distinguishes registered and synthetic projects
                 Uri(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString() + ".fs"))
 
         do! openDocument client uri content 1
+        do! waitUntil (fun () -> client.Workspace.Query.GetProjectSnapshotsForFile(uri).Length > 0)
         let! response =
             if rangeRequest then
                 pullSemanticTokensRange client uri (Range(Start = Position(Line = 0), End = Position(Line = 1, Character = 13)))

@@ -56,6 +56,9 @@ let ``Loose files are classified semantically only with synthetic projects enabl
         let file = looseFile ".fs" content
         do! openDocument client file content 1
 
+        if enabled then
+            do! waitUntil (fun () -> (scriptSnapshot client file).IsSome)
+
         let! tokenType = tokenTypeAt client file 2 13
         let! contexts = getProjectContexts client file
 
@@ -90,8 +93,7 @@ let ``Synthetic projects are dropped on close and superseded by registered proje
         let! client = initializeLanguageServer None
         let file = looseFile ".fs" cleanCode
         do! openDocument client file cleanCode 1
-        let! count = projectCount client file
-        Assert.Equal(1, count)
+        do! waitUntil (fun () -> (scriptSnapshot client file).IsSome)
 
         client.Workspace.Projects.AddOrUpdate(ProjectConfig.Empty(name = "Registered"), [ file.LocalPath ]) |> ignore
         let! contexts = getProjectContexts client file
@@ -100,8 +102,7 @@ let ``Synthetic projects are dropped on close and superseded by registered proje
 
         let other = looseFile ".fs" cleanCode
         do! openDocument client other cleanCode 1
-        let! count = projectCount client other
-        Assert.Equal(1, count)
+        do! waitUntil (fun () -> (scriptSnapshot client other).IsSome)
         do! closeDocument client other
         let! count = projectCount client other
         Assert.Equal(0, count)
@@ -179,4 +180,36 @@ let ``Script projects retry a missing load target after an edit or a save`` (sav
         do! waitUntil (fun () ->
             scriptSnapshot client script
             |> Option.exists (fun snapshot -> snapshot.SourceFiles |> Seq.exists (fun f -> f.FileName = lib)))
+    }
+
+[<Fact>]
+let ``Pressing Enter at the end of a line doesn't hold the directive below it`` () =
+    task {
+        let! client = initializeLanguageServer None
+        let text = "let a = 1\n#load \"Lib.fsx\"\nlet r = Lib.helper 1"
+        let script = looseFile ".fsx" text
+        let lib = Path.Combine(Path.GetDirectoryName script.LocalPath, "Lib.fsx")
+        File.WriteAllText(lib, "let helper x = x + 1")
+        do! openDocument client script "let a = 1\nlet r = Lib.helper 1" 1
+        do! waitUntil (fun () -> (scriptSnapshot client script).IsSome)
+
+        // Type the directive on its own line, then press Enter at the end of the line above it.
+        do! changeDocument client script text 2
+        do! changeDocument client script "let a = 1\n\n#load \"Lib.fsx\"\nlet r = Lib.helper 1" 3
+
+        do! waitUntil (fun () ->
+            scriptSnapshot client script
+            |> Option.exists (fun snapshot -> snapshot.SourceFiles |> Seq.exists (fun f -> f.FileName = lib)))
+    }
+
+[<Fact>]
+let ``Loose files are checked against .NET`` () =
+    task {
+        let! client = initializeLanguageServer None
+        let content = "module M\nlet d = System.DateOnly.MinValue"
+        let file = looseFile ".fs" content
+        do! openDocument client file content 1
+        do! waitUntil (fun () -> (scriptSnapshot client file).IsSome)
+        let! report = pullDiagnostics client file
+        Assert.Empty(report.Items)
     }

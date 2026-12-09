@@ -163,6 +163,7 @@ let ``Diagnostics for file not in any project`` () =
         let! client = initializeLanguageServer None
         let fileOnDisk = sourceFileOnDisk cleanCode
         do! openDocument client fileOnDisk cleanCode 1
+        do! waitUntil (fun () -> client.Workspace.Query.GetProjectSnapshotsForFile(fileOnDisk).Length > 0)
         let! response = pullDiagnosticResponse client fileOnDisk
         let report = response.First
         Assert.NotNull(report.Items)
