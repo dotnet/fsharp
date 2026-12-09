@@ -1102,3 +1102,224 @@ let ``Computation expression builder is classified as keyword`` () =
         Assert.True(token.IsSome, "Expected a token for the 'async' builder identifier")
         Assert.Equal(SemanticTokenTypes.Keyword, token.Value.TokenType)
     }
+
+// ---------------------------------------------------------------------------
+//  Delta Tests
+// ---------------------------------------------------------------------------
+
+[<Fact>]
+let ``Server capabilities advertise semantic tokens full delta support`` () =
+    task {
+        let! client = initializeLanguageServer None
+        let options = client.Capabilities.SemanticTokensOptions
+        Assert.NotNull(box options)
+        Assert.True(options.Full.HasValue)
+        let mutable fullOptions = Unchecked.defaultof<SemanticTokensFullOptions>
+        Assert.True(options.Full.Value.TryGetSecond(&fullOptions), "Full capability should be SemanticTokensFullOptions")
+        Assert.True(fullOptions.Delta, "Full capability should advertise delta = true")
+    }
+
+[<Fact>]
+let ``Full semantic tokens response has a resultId and range response does not`` () =
+    task {
+        let! client = initializeLanguageServer None
+        let content = "module M\nlet x = 1\nlet y = x + 2"
+        let file = setupSingleFileProject client content
+        let! full = openAndPullSemanticTokens client file content
+        let! ranged = pullSemanticTokensRange client file (Range(Start = Position(0, 0), End = Position(2, 0)))
+
+        Assert.False(String.IsNullOrEmpty full.ResultId, "Full response should include a ResultId")
+        Assert.True(isNull ranged.ResultId, "Range response should not include a ResultId")
+    }
+
+[<Theory>]
+[<InlineData("no_change")>]
+[<InlineData("insert_line")>]
+[<InlineData("delete_line")>]
+[<InlineData("edit_mid_line")>]
+[<InlineData("edit_start")>]
+[<InlineData("edit_end")>]
+let ``Delta semantic tokens after edits match a fresh full pull`` (editKind: string) =
+    task {
+        let! client = initializeLanguageServer None
+
+        let baseLines =
+            [|
+                "module M"
+                "let a = 1"
+                "let b x = x + a"
+                "let c = b 2"
+                "let d = c + 3"
+                "let e = d + 4"
+            |]
+
+        let initial = String.concat "\n" baseLines
+
+        let updated =
+            match editKind with
+            | "no_change" -> initial
+            | "insert_line" ->
+                String.concat "\n" (Array.concat [ baseLines[..2]; [| "let mid = b 10" |]; baseLines[3..] ])
+            | "delete_line" ->
+                String.concat "\n" (Array.concat [ baseLines[..3]; baseLines[5..] ])
+            | "edit_mid_line" ->
+                let copy = Array.copy baseLines
+                copy[2] <- "let b value = value + a + 1"
+                String.concat "\n" copy
+            | "edit_start" -> "open System\n" + initial
+            | "edit_end" -> initial + "\nlet f = e + 5"
+            | other -> failwith $"Unknown edit kind: {other}"
+
+        let file = setupSingleFileProject client initial
+        let! first = openAndPullSemanticTokens client file initial
+        Assert.False(String.IsNullOrEmpty first.ResultId)
+
+        do! changeDocument client file updated 2
+        let! deltaResponse = pullSemanticTokensDelta client file first.ResultId
+        let mutable delta = Unchecked.defaultof<SemanticTokensDelta>
+        Assert.True(deltaResponse.TryGetSecond(&delta), $"Expected SemanticTokensDelta for '{editKind}'")
+        Assert.False(String.IsNullOrEmpty delta.ResultId)
+        Assert.NotNull(delta.Edits)
+
+        if editKind = "no_change" then
+            Assert.Empty(delta.Edits)
+        else
+            Assert.NotEmpty(delta.Edits)
+
+        let reconstructed = applySemanticTokensEdits first.Data delta.Edits
+        let! freshFull = pullSemanticTokensFull client file
+        Assert.Equal<int>(freshFull.Data, reconstructed)
+
+        // The 2-slot cache retains the previous-but-one result (delta.ResultId) even after freshFull was stored.
+        let! secondDeltaResponse = pullSemanticTokensDelta client file delta.ResultId
+        let mutable secondDelta = Unchecked.defaultof<SemanticTokensDelta>
+        Assert.True(secondDeltaResponse.TryGetSecond(&secondDelta), "Second-most-recent resultId should still hit the cache")
+        Assert.Empty(secondDelta.Edits)
+    }
+
+[<Fact>]
+let ``Delta semantic tokens with unknown previousResultId falls back to full response`` () =
+    task {
+        let! client = initializeLanguageServer None
+        let content = "module M\nlet x = 1"
+        let file = setupSingleFileProject client content
+        do! openDocument client file content 1
+
+        let! response = pullSemanticTokensDelta client file "nonexistent-result-id"
+        let mutable full = Unchecked.defaultof<SemanticTokens>
+        Assert.True(response.TryGetFirst(&full), "Unknown previousResultId should return full SemanticTokens")
+        Assert.False(String.IsNullOrEmpty full.ResultId)
+        let! expected = pullSemanticTokensFull client file
+        Assert.Equal<int>(expected.Data, full.Data)
+    }
+
+[<Fact>]
+let ``Delta semantic tokens falls back to full response when edit is not smaller`` () =
+    task {
+        let! client = initializeLanguageServer None
+        let initial = "let a = 1"
+        let replaced = "type T = A | B"
+        let file = setupSingleFileProject client initial
+        let! first = openAndPullSemanticTokens client file initial
+
+        do! changeDocument client file replaced 2
+        let! response = pullSemanticTokensDelta client file first.ResultId
+        let mutable full = Unchecked.defaultof<SemanticTokens>
+        Assert.True(response.TryGetFirst(&full), "Full replacement with no shared prefix/suffix should fall back to full SemanticTokens")
+        Assert.False(String.IsNullOrEmpty full.ResultId)
+        let! expected = pullSemanticTokensFull client file
+        Assert.Equal<int>(expected.Data, full.Data)
+    }
+
+[<Fact>]
+let ``DidClose clears cached semantic token results`` () =
+    task {
+        let! client = initializeLanguageServer None
+        let content = "module M\nlet x = 1"
+        let file = setupSingleFileProject client content
+        let! first = openAndPullSemanticTokens client file content
+
+        do! closeDocument client file
+        do! openDocument client file content 1
+
+        let! response = pullSemanticTokensDelta client file first.ResultId
+        let mutable full = Unchecked.defaultof<SemanticTokens>
+        Assert.True(response.TryGetFirst(&full), "Closed document cache should be evicted so old resultId returns full tokens")
+        Assert.False(String.IsNullOrEmpty full.ResultId)
+    }
+
+[<Fact>]
+let ``Delta semantic token pulls interleaved with active context switches return valid results or ContentModified`` () =
+    task {
+        let! client =
+            createLanguageServerWithClient (FSharpWorkspace()) None (fun rpc ->
+                rpc.AddLocalRpcMethod("workspace/semanticTokens/refresh", Action(fun () -> ())))
+
+        let file, net8, net9 = setupMultiTargetLikeProject client multiTargetContent "multitarget-delta.fsproj" "NET8_0" "NET9_0"
+        do! openDocument client file multiTargetContent 1
+        let! accepted = setActiveProjectContext client file net8
+        Assert.True(accepted)
+
+        let! net8Full = pullSemanticTokensFull client file
+        let! net9Expected = pullSemanticTokensFullInContext client file (VSProjectContext(Id = makeProjectContextId net9))
+        Assert.NotEqual<int>(net8Full.Data, net9Expected.Data)
+
+        let pulls = ResizeArray()
+        for index in 0 .. 19 do
+            let expectedData, next = if index % 2 = 0 then net8Full.Data, net9 else net9Expected.Data, net8
+            pulls.Add((expectedData, pullSemanticTokensDelta client file net8Full.ResultId))
+            let! ok = setActiveProjectContext client file next
+            Assert.True(ok)
+
+        do! waitForAll (pulls |> Seq.map (fun (_, pull) -> pull :> Task))
+
+        for expectedData, pull in pulls do
+            if pull.IsCompletedSuccessfully then
+                let response = pull.Result
+                let mutable full = Unchecked.defaultof<SemanticTokens>
+                let mutable delta = Unchecked.defaultof<SemanticTokensDelta>
+
+                if response.TryGetFirst(&full) then
+                    Assert.Equal<int>(expectedData, full.Data)
+                elif response.TryGetSecond(&delta) then
+                    Assert.Equal<int>(expectedData, applySemanticTokensEdits net8Full.Data delta.Edits)
+                else
+                    Assert.Fail("Unexpected SumType state")
+            else
+                let error = Assert.IsType<RemoteInvocationException>(pull.Exception.InnerException)
+                Assert.Equal(contentModified, error.ErrorCode)
+    }
+
+[<Fact>]
+let ``computeEdits produces token-aligned edits that reconstruct the target array`` () =
+    let rng = Random(42)
+
+    let randomTokens count =
+        Array.init (count * 5) (fun _ -> rng.Next(0, 8))
+
+    let cases =
+        [|
+            [||], [||]
+            [||], randomTokens 4
+            randomTokens 4, [||]
+            let same = randomTokens 6 in same, Array.copy same
+            // Prefix/suffix/middle/all-different randomized pairs
+            for _ in 1 .. 40 do
+                let prefix = randomTokens (rng.Next(0, 5))
+                let suffix = randomTokens (rng.Next(0, 5))
+                let prevMid = randomTokens (rng.Next(0, 6))
+                let currMid = randomTokens (rng.Next(0, 6))
+                Array.concat [ prefix; prevMid; suffix ], Array.concat [ prefix; currMid; suffix ]
+        |]
+
+    for prev, curr in cases do
+        let edits = LspSemanticTokens.computeEdits prev curr
+
+        for edit in edits do
+            Assert.Equal(0, edit.Start % 5)
+            Assert.Equal(0, edit.DeleteCount % 5)
+            Assert.NotNull(edit.Data)
+            Assert.Equal(0, edit.Data.Length % 5)
+
+        Assert.Equal<int>(curr, applySemanticTokensEdits prev edits)
+

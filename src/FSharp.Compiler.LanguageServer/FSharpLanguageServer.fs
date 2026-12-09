@@ -108,6 +108,7 @@ type FSharpLanguageServer
                 .AddSingleton<IOnServerShutdown>(new LspServiceLifeCycleManager(logger))
                 .AddSingleton(SemanticTokensRefreshOptions.Default)
                 .AddSingleton<SemanticTokensRefreshQueue>()
+                .AddSingleton<SemanticTokensResultCache>()
                 .AddSingleton<IOnServerShutdown>(
                     Func<IServiceProvider, IOnServerShutdown>(fun services -> services.GetRequiredService<SemanticTokensRefreshQueue>())
                 )

@@ -100,6 +100,33 @@ let ``No source and empty responses have distinct outcomes`` () =
     }
 
 [<Fact>]
+let ``Delta semantic token telemetry records delta outcome and edit size`` () =
+    task {
+        let telemetry = RecordingTelemetry()
+        let! client = createClient telemetry
+        let initial = "module M\nlet a = 1\nlet b = a + 2"
+        let uri = setupSingleFileProject client initial
+        let! first = openAndPullSemanticTokens client uri initial
+
+        let! _ = pullSemanticTokensDelta client uri first.ResultId
+        let! unknownResponse = pullSemanticTokensDelta client uri "unknown-id"
+        do! changeDocument client uri "type T = A | B" 2
+        let! _ = pullSemanticTokensDelta client uri unknownResponse.First.ResultId
+
+        let deltaEvents =
+            measurements telemetry
+            |> Array.filter (fun p -> p["request_kind"] = box "delta")
+
+        Assert.Equal(3, deltaEvents.Length)
+        Assert.Equal(box "edits", deltaEvents[0]["delta_result"])
+        Assert.Equal(box 0, deltaEvents[0]["edit_data_length"])
+        Assert.Equal(box "unknown_previous", deltaEvents[1]["delta_result"])
+        Assert.False(deltaEvents[1].ContainsKey "edit_data_length")
+        Assert.Equal(box "full_fallback", deltaEvents[2]["delta_result"])
+        Assert.False(deltaEvents[2].ContainsKey "edit_data_length")
+    }
+
+[<Fact>]
 let ``Open state follows document notifications and close`` () =
     task {
         let telemetry = RecordingTelemetry()

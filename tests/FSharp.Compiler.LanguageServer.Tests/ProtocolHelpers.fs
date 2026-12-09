@@ -230,6 +230,11 @@ let pullSemanticTokensRange (client: TestRpcClient) (fileUri: Uri) (range: Range
         Methods.TextDocumentSemanticTokensRangeName,
         SemanticTokensRangeParams(TextDocument = TextDocumentIdentifier(Uri = fileUri), Range = range))
 
+let pullSemanticTokensDelta (client: TestRpcClient) (fileUri: Uri) (previousResultId: string) =
+    client.JsonRpc.InvokeWithParameterObjectAsync<SumType<SemanticTokens, SemanticTokensDelta>>(
+        Methods.TextDocumentSemanticTokensFullDeltaName,
+        SemanticTokensDeltaParams(TextDocument = TextDocumentIdentifier(Uri = fileUri), PreviousResultId = previousResultId))
+
 let openAndPullSemanticTokens (client: TestRpcClient) (fileUri: Uri) (content: string) =
     task {
         do! openDocument client fileUri content 1

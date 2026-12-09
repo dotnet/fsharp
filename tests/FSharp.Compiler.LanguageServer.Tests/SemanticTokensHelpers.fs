@@ -63,6 +63,18 @@ let decodeSemanticTokens (legend: SemanticTokensLegend) (data: int array) : Deco
               TokenType = tokenType
               TokenModifiers = modifiers } ]
 
+let applySemanticTokensEdits (previous: int array) (edits: SemanticTokensEdit array) : int array =
+    let data = ResizeArray<int>(previous)
+
+    for edit in edits |> Array.sortByDescending (fun e -> e.Start) do
+        if edit.DeleteCount > 0 then
+            data.RemoveRange(edit.Start, edit.DeleteCount)
+
+        if not (isNull edit.Data) && edit.Data.Length > 0 then
+            data.InsertRange(edit.Start, edit.Data)
+
+    data.ToArray()
+
 // Marker pattern: (*N*) where N is one or more characters.
 let private markerPattern = Regex(@"\(\*\d+\*\)", RegexOptions.Compiled)
 

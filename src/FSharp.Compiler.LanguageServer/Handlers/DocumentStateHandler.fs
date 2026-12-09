@@ -67,6 +67,7 @@ type DocumentStateHandler() =
             context.SyntheticProjects.Remove(request.TextDocument.Uri)
             context.CloseDocument(request.TextDocument.Uri)
             context.ClearActiveProjectContext(request.TextDocument.Uri)
+            context.LspServices.GetRequiredService<SemanticTokensResultCache>().Remove(request.TextDocument.Uri)
 
             telemetry.ReportEvent(TelemetryEvents.DocumentClosed, [| "uri_hash", hash request.TextDocument.Uri :> obj |])
 

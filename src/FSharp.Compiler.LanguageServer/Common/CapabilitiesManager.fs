@@ -38,7 +38,7 @@ type CapabilitiesManager(config: FSharpLanguageServerConfig, scOverrides: IServe
                     config.EnabledFeatures.SemanticTokens
                     (SemanticTokensOptions(
                         Legend = LspSemanticTokens.legend (),
-                        Full = System.Nullable(SumType<bool, SemanticTokensFullOptions>(true)),
+                        Full = System.Nullable(SumType<bool, SemanticTokensFullOptions>(SemanticTokensFullOptions(Delta = true))),
                         Range = System.Nullable(SumType<bool, obj>(true))
                     ))
         //CompletionProvider = CompletionOptions(TriggerCharacters = [| "."; " " |], ResolveProvider = true, WorkDoneProgress = true),

@@ -194,6 +194,18 @@ Range requests normalize semantic classifications only on requested lines and
 scan the lexer from the start to preserve multiline string/comment state, stopping
 at the range's last line. Token processing observes request cancellation per line.
 
+Full semantic-token responses include a monotonically increasing `resultId` and
+the server advertises `full.delta = true` whenever semantic tokens are enabled.
+`SemanticTokensResultCache` retains the last two full token payloads per document
+(keyed by path, independent of project context, and cleared on `textDocument/didClose`)
+so `textDocument/semanticTokens/full/delta` can diff against either the latest
+result or the one before it. Results are cached only after the active-context
+check succeeds, so a `ContentModified` failure never evicts the client's base
+result. Deltas are computed as a single token-aligned edit by trimming the common
+prefix and suffix; when `previousResultId` is unknown or the edit's replacement
+data is not smaller than the full payload, the handler falls back to a full
+`SemanticTokens` response.
+
 CLaSP is centrally managed through `eng/Packages.props` and tracked as a Roslyn
 dependency in `eng/Version.Details.xml` and `eng/Version.Details.props`, with the same
 version and source commit as the other Roslyn packages.
@@ -274,7 +286,10 @@ Outcomes distinguish `completed`, `cancelled`, and `faulted`; LSP also reports
 
 Legacy retains document/project IDs, `textSpanLength`, and its real editor
 `cacheHit`. LSP records `context_source` (`explicit`, `active`, `default`),
-`semantic_data_available`, and `token_count`. A completed lexical-only response
+`semantic_data_available`, and `token_count`, with `request_kind` set to `full`,
+`range`, or `delta`. Delta requests also record `delta_result` (`edits`,
+`unknown_previous`, or `full_fallback`) and, when returning edits, `edit_data_length`.
+A completed lexical-only response
 is not semantic-data success; an empty file is not a failure. Full requests and
 single-line ranges have `textSpanLength`; multi-line ranges instead carry their
 zero-based UTF-16 start/end line/character positions, avoiding extra source

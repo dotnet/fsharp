@@ -485,9 +485,56 @@ module LspSemanticTokens =
 
         data.ToArray()
 
+    [<Literal>]
+    let private intsPerToken = 5
+
+    let private tokensEqual (a: int array) aToken (b: int array) bToken =
+        let ai = aToken * intsPerToken
+        let bi = bToken * intsPerToken
+
+        a[ai] = b[bi]
+        && a[ai + 1] = b[bi + 1]
+        && a[ai + 2] = b[bi + 2]
+        && a[ai + 3] = b[bi + 3]
+        && a[ai + 4] = b[bi + 4]
+
+    /// Computes a single token-aligned edit transforming `previous` into `current`,
+    /// or an empty array when both payloads are identical.
+    let computeEdits (previous: int array) (current: int array) : SemanticTokensEdit array =
+        let prevTokens = previous.Length / intsPerToken
+        let currTokens = current.Length / intsPerToken
+        let minTokens = min prevTokens currTokens
+
+        let mutable prefix = 0
+
+        while prefix < minTokens && tokensEqual previous prefix current prefix do
+            prefix <- prefix + 1
+
+        if prefix = prevTokens && prefix = currTokens then
+            [||]
+        else
+            let maxSuffix = minTokens - prefix
+            let mutable suffix = 0
+
+            while suffix < maxSuffix
+                  && tokensEqual previous (prevTokens - 1 - suffix) current (currTokens - 1 - suffix) do
+                suffix <- suffix + 1
+
+            let start = prefix * intsPerToken
+            let deleteCount = (prevTokens - prefix - suffix) * intsPerToken
+            let insertCount = (currTokens - prefix - suffix) * intsPerToken
+
+            let data =
+                if insertCount = 0 then
+                    [||]
+                else
+                    Array.sub current start insertCount
+
+            [| SemanticTokensEdit(Start = start, DeleteCount = deleteCount, Data = data) |]
+
     let emptyResponse () = SemanticTokens(Data = [||])
 
-    let responseFor source fileName semanticItems range parsingOptions (cancellationToken: CancellationToken) =
+    let encodeFor source fileName semanticItems range parsingOptions (cancellationToken: CancellationToken) =
         cancellationToken.ThrowIfCancellationRequested()
 
         let tokens =
@@ -498,4 +545,7 @@ module LspSemanticTokens =
             |> filterRange range
 
         cancellationToken.ThrowIfCancellationRequested()
-        SemanticTokens(Data = encode tokens)
+        encode tokens
+
+    let responseFor source fileName semanticItems range parsingOptions (cancellationToken: CancellationToken) =
+        SemanticTokens(Data = encodeFor source fileName semanticItems range parsingOptions cancellationToken)

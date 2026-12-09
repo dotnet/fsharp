@@ -40,9 +40,15 @@ type SemanticTokensHandler() =
 
             opts)
 
-    member private this.GetSemanticTokens
-        (textDocument: TextDocumentIdentifier, context: FSharpRequestContext, range: Range option, cancellationToken: CancellationToken)
-        =
+    member private this.GetSemanticTokens<'TResponse>
+        (
+            textDocument: TextDocumentIdentifier,
+            context: FSharpRequestContext,
+            requestKind: string,
+            range: Range option,
+            buildResponse: int array -> 'TResponse * struct (string voption * int voption),
+            cancellationToken: CancellationToken
+        ) =
         cancellableTask {
             let stopwatch = Stopwatch.StartNew()
             let uri = textDocument.Uri
@@ -55,6 +61,8 @@ type SemanticTokensHandler() =
             let mutable documentLength = -1
             let mutable spanLength = -1
             let mutable tokenCount = 0
+            let mutable deltaResult = ValueNone
+            let mutable editDataLength = ValueNone
 
             try
                 try
@@ -104,8 +112,12 @@ type SemanticTokensHandler() =
 
                     match source with
                     | None ->
+                        ensureActiveContextUnchanged ()
+                        let response, struct (deltaOutcome, editLen) = buildResponse [||]
+                        deltaResult <- deltaOutcome
+                        editDataLength <- editLen
                         outcome <- "no_source"
-                        return LspSemanticTokens.emptyResponse ()
+                        return response
                     | Some source ->
                         documentLength <- source.Length
 
@@ -137,11 +149,14 @@ type SemanticTokensHandler() =
 
                         let parsingOptions = this.GetParsingOptions(uri, context, document.Snapshot)
 
-                        let response =
-                            LspSemanticTokens.responseFor source uri.LocalPath semanticItems range parsingOptions cancellationToken
+                        let data =
+                            LspSemanticTokens.encodeFor source uri.LocalPath semanticItems range parsingOptions cancellationToken
 
                         ensureActiveContextUnchanged ()
-                        tokenCount <- response.Data.Length / 5
+                        let response, struct (deltaOutcome, editLen) = buildResponse data
+                        deltaResult <- deltaOutcome
+                        editDataLength <- editLen
+                        tokenCount <- data.Length / 5
                         outcome <- "completed"
                         return response
                 with
@@ -159,7 +174,7 @@ type SemanticTokensHandler() =
                     TelemetryEvents.GetSemanticTokens
                     [|
                         "uri_hash", hash uri :> obj
-                        "request_kind", (if range.IsSome then "range" else "full") :> obj
+                        "request_kind", requestKind :> obj
                         "context_source", contextSource :> obj
                         "isOpenDocument", context.IsDocumentOpen uri :> obj
                         "outcome", outcome :> obj
@@ -172,6 +187,12 @@ type SemanticTokensHandler() =
                             "document_length", documentLength :> obj
                         if spanLength >= 0 then
                             "textSpanLength", spanLength :> obj
+                        match deltaResult with
+                        | ValueSome result -> "delta_result", result :> obj
+                        | ValueNone -> ()
+                        match editDataLength with
+                        | ValueSome length -> "edit_data_length", length :> obj
+                        | ValueNone -> ()
                         match range with
                         | Some r ->
                             "range_start_line", r.Start.Line :> obj
@@ -183,20 +204,107 @@ type SemanticTokensHandler() =
         }
         |> CancellableTask.start cancellationToken
 
+    member private this.GetFullSemanticTokens
+        (textDocument: TextDocumentIdentifier, context: FSharpRequestContext, cancellationToken: CancellationToken)
+        =
+        let resultCache =
+            context.LspServices.GetRequiredService<SemanticTokensResultCache>()
+
+        this.GetSemanticTokens(
+            textDocument,
+            context,
+            "full",
+            None,
+            (fun data ->
+                let resultId = resultCache.Store(textDocument.Uri, data)
+                SemanticTokens(ResultId = resultId, Data = data), struct (ValueNone, ValueNone)),
+            cancellationToken
+        )
+
+    member private this.GetRangeSemanticTokens
+        (textDocument: TextDocumentIdentifier, range: Range, context: FSharpRequestContext, cancellationToken: CancellationToken)
+        =
+        this.GetSemanticTokens(
+            textDocument,
+            context,
+            "range",
+            Some range,
+            (fun data -> SemanticTokens(Data = data), struct (ValueNone, ValueNone)),
+            cancellationToken
+        )
+
+    member private this.GetDeltaSemanticTokens
+        (
+            textDocument: TextDocumentIdentifier,
+            previousResultId: string | null,
+            context: FSharpRequestContext,
+            cancellationToken: CancellationToken
+        ) =
+        let resultCache =
+            context.LspServices.GetRequiredService<SemanticTokensResultCache>()
+
+        this.GetSemanticTokens(
+            textDocument,
+            context,
+            "delta",
+            None,
+            (fun data ->
+                let previous = resultCache.TryGet(textDocument.Uri, previousResultId)
+                let resultId = resultCache.Store(textDocument.Uri, data)
+
+                match previous with
+                | ValueNone ->
+                    SumType<SemanticTokens, SemanticTokensDelta>(SemanticTokens(ResultId = resultId, Data = data)),
+                    struct (ValueSome "unknown_previous", ValueNone)
+                | ValueSome previousData ->
+                    let edits = LspSemanticTokens.computeEdits previousData data
+
+                    match edits with
+                    | [||] ->
+                        SumType<SemanticTokens, SemanticTokensDelta>(SemanticTokensDelta(ResultId = resultId, Edits = [||])),
+                        struct (ValueSome "edits", ValueSome 0)
+                    | [| edit |] ->
+                        let editLen =
+                            match edit.Data with
+                            | null -> 0
+                            | editData -> editData.Length
+
+                        if editLen < data.Length then
+                            SumType<SemanticTokens, SemanticTokensDelta>(SemanticTokensDelta(ResultId = resultId, Edits = edits)),
+                            struct (ValueSome "edits", ValueSome editLen)
+                        else
+                            SumType<SemanticTokens, SemanticTokensDelta>(SemanticTokens(ResultId = resultId, Data = data)),
+                            struct (ValueSome "full_fallback", ValueNone)
+                    | _ ->
+                        SumType<SemanticTokens, SemanticTokensDelta>(SemanticTokens(ResultId = resultId, Data = data)),
+                        struct (ValueSome "full_fallback", ValueNone)),
+            cancellationToken
+        )
+
     interface ITextDocumentIdentifierHandler<SemanticTokensParams, TextDocumentIdentifier> with
         member _.GetTextDocumentIdentifier(request: SemanticTokensParams) = request.TextDocument
 
     interface ITextDocumentIdentifierHandler<SemanticTokensRangeParams, TextDocumentIdentifier> with
         member _.GetTextDocumentIdentifier(request: SemanticTokensRangeParams) = request.TextDocument
 
+    interface ITextDocumentIdentifierHandler<SemanticTokensDeltaParams, TextDocumentIdentifier> with
+        member _.GetTextDocumentIdentifier(request: SemanticTokensDeltaParams) = request.TextDocument
+
     interface IRequestHandler<SemanticTokensParams, SemanticTokens, FSharpRequestContext> with
         [<LanguageServerEndpoint(Methods.TextDocumentSemanticTokensFullName, LanguageServerConstants.DefaultLanguageName)>]
         member this.HandleRequestAsync(request: SemanticTokensParams, context: FSharpRequestContext, cancellationToken: CancellationToken) =
-            this.GetSemanticTokens(request.TextDocument, context, None, cancellationToken)
+            this.GetFullSemanticTokens(request.TextDocument, context, cancellationToken)
 
     interface IRequestHandler<SemanticTokensRangeParams, SemanticTokens, FSharpRequestContext> with
         [<LanguageServerEndpoint(Methods.TextDocumentSemanticTokensRangeName, LanguageServerConstants.DefaultLanguageName)>]
         member this.HandleRequestAsync
             (request: SemanticTokensRangeParams, context: FSharpRequestContext, cancellationToken: CancellationToken)
             =
-            this.GetSemanticTokens(request.TextDocument, context, Some request.Range, cancellationToken)
+            this.GetRangeSemanticTokens(request.TextDocument, request.Range, context, cancellationToken)
+
+    interface IRequestHandler<SemanticTokensDeltaParams, SumType<SemanticTokens, SemanticTokensDelta>, FSharpRequestContext> with
+        [<LanguageServerEndpoint(Methods.TextDocumentSemanticTokensFullDeltaName, LanguageServerConstants.DefaultLanguageName)>]
+        member this.HandleRequestAsync
+            (request: SemanticTokensDeltaParams, context: FSharpRequestContext, cancellationToken: CancellationToken)
+            =
+            this.GetDeltaSemanticTokens(request.TextDocument, request.PreviousResultId, context, cancellationToken)
