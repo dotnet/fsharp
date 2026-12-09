@@ -44,6 +44,8 @@ public class StandaloneFileHighlightingTests : FSharpApexTestBase
         AssertClassification(editor, "Greeter", ["class name"]);
         AssertClassification(editor, "Greet", ["method name"], occurrence: 2);
         AssertClassification(editor, "let mode = \"compiled\"", ["excluded code"]);
+        // Scripts define INTERACTIVE, so this branch must stay active.
+        AssertNotClassification(editor, "\"interactive\"", "excluded code");
     }
 
     [TestMethod]

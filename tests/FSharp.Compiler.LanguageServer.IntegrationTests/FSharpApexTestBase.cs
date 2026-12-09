@@ -128,6 +128,17 @@ public class FSharpApexTestBase : ApexTest
             $"All classifications: {string.Join(", ", editor.Classification.GetAllClassifications().Select(c => $"{c.Contents}:{c.Name}"))}");
     }
 
+    /// <summary>Checks the current classification, so call it once the document's classifications have arrived.</summary>
+    protected static void AssertNotClassification(ITextEditorTestExtension editor, string text, string unexpectedClassification, int occurrence = 1)
+    {
+        var position = PositionOf(editor.Contents, text, occurrence);
+        var classification = editor.Classification.GetClassification(editor.GetPositionFromBufferLocation(position));
+
+        Assert.IsFalse(
+            classification is not null && IsExpectedClassification(classification.Name, [unexpectedClassification]),
+            $"Expected '{text}' occurrence {occurrence} not to be classified as '{unexpectedClassification}', but got '{classification?.Name}'.");
+    }
+
     private static Classification WaitForClassification(
         ITextEditorTestExtension editor,
         string text,
