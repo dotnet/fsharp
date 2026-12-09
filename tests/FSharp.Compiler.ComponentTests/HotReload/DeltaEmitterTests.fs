@@ -3475,3 +3475,144 @@ module DeltaEmitterTests =
             finally
                 if File.Exists(tempMeta) then File.Delete(tempMeta)
                 if File.Exists(tempIl) then File.Delete(tempIl)
+
+    // -----------------------------------------------------------------------------
+    // Framework types that the compiler embeds
+    // -----------------------------------------------------------------------------
+
+    let private dependencyAttributeName =
+        "System.Diagnostics.CodeAnalysis.DynamicDependencyAttribute"
+
+    /// createModule with a top-level class named DynamicDependencyAttribute. The compiler embeds it as
+    /// an internal attribute marked CompilerGenerated. A source declares it as a public class.
+    let private createModuleWithDependencyAttribute compilerShape returnValue =
+        let ilg = PrimaryAssemblyILGlobals
+        let moduleDef = createModule returnValue
+
+        let compilerGenerated =
+            mkILCustomAttribute (
+                mkILTyRef (ilg.typ_Object.TypeRef.Scope, "System.Runtime.CompilerServices.CompilerGeneratedAttribute"),
+                [],
+                [],
+                []
+            )
+
+        let attributeType =
+            mkILGenericClass (
+                dependencyAttributeName,
+                (if compilerShape then ILTypeDefAccess.Private else ILTypeDefAccess.Public),
+                ILGenericParameterDefs.Empty,
+                ilg.typ_Attribute,
+                [],
+                mkILMethods [],
+                mkILFields [],
+                emptyILTypeDefs,
+                mkILProperties [],
+                mkILEvents [],
+                (if compilerShape then mkILCustomAttrs [ compilerGenerated ] else emptyILCustomAttrs),
+                ILTypeInit.BeforeField
+            )
+
+        { moduleDef with
+            TypeDefs = mkILTypeDefs (moduleDef.TypeDefs.AsList() @ [ attributeType ])
+        }
+
+    let private addedType (path: string list) (name: string) : SymbolId =
+        {
+            Path = path
+            LogicalName = name
+            Stamp = 0L
+            Kind = SymbolKind.Entity
+            MemberKind = None
+            IsSynthesized = false
+            CompiledName = None
+            TotalArgCount = None
+            GenericArity = None
+            ParameterTypeIdentities = None
+            ReturnTypeIdentity = None
+        }
+
+    /// A request for an edit that updates one method and declares the added types.
+    let private declaringRequest (baseline: FSharpEmitBaseline) (method: MethodDefinitionKey) moduleDef declared capabilities =
+        {
+            IlxDeltaRequest.Baseline = baseline
+            UpdatedTypes = [ method.DeclaringType ]
+            UpdatedMethods = [ method ]
+            UpdatedAccessors = []
+            Module = moduleDef
+            SymbolChanges =
+                Some
+                    {
+                        Added = declared
+                        Updated = []
+                        Deleted = []
+                        Synthesized = []
+                        RudeEdits = []
+                        RequiredCapabilities = capabilities
+                    }
+            CurrentGeneration = 1
+            PreviousGenerationId = None
+            SynthesizedNames = None
+            EmittedArtifacts = None
+        }
+
+    let private newTypeCapabilities =
+        [
+            EditAndContinueCapability.Baseline
+            EditAndContinueCapability.AddMethodToExistingType
+            EditAndContinueCapability.NewTypeDefinition
+        ]
+
+    let private addedTypeRows (delta: IlxDelta) =
+        delta.EncMap |> Array.filter (fun (table, _) -> table = TableNames.TypeDef)
+
+    [<Theory>]
+    [<InlineData(true, false)>]
+    [<InlineData(false, true)>]
+    let ``emitDelta adds a type with an embeddable name that the compiler embedded or the edit declares`` (compilerShape: bool, declared: bool) =
+        let baseline = (TestHelpers.createBaselineFromModule (createModule 42)).Baseline
+
+        let declaredTypes =
+            if declared then
+                [ addedType [ "System"; "Diagnostics"; "CodeAnalysis" ] "DynamicDependencyAttribute" ]
+            else
+                []
+
+        let moduleDef =
+            createModuleWithDependencyAttribute compilerShape 43 |> TestHelpers.withDebuggableAttribute
+
+        let delta =
+            emitDelta (declaringRequest baseline (methodKey baseline "GetValue") moduleDef declaredTypes newTypeCapabilities)
+
+        let row = baseline.Metadata.TableRowCounts.[TableNames.TypeDef.Index] + 1
+        Assert.Equal<(TableName * int) array>([| TableNames.TypeDef, row |], addedTypeRows delta)
+        Assert.Equal(0x02000000 ||| row, delta.UpdatedBaseline.Value.TypeTokens.[dependencyAttributeName])
+
+    // The emitter refuses a type with an embeddable name that the edit does not declare, unless the
+    // compiler embedded it and the edit already requires NewTypeDefinition. An edit that embeds a type
+    // without adding a declared type stays unsupported even on a runtime that has NewTypeDefinition.
+    [<Theory>]
+    [<InlineData(false, true, "which the edit does not declare")>]
+    [<InlineData(true, false, "adds no declared type")>]
+    let ``emitDelta refuses an undeclared type with an embeddable name unless the compiler embedded it for an edit that adds types``
+        (compilerShape: bool, requiresNewTypeDefinition: bool, reason: string)
+        =
+        let baseline = (TestHelpers.createBaselineFromModule (createModule 42)).Baseline
+
+        let capabilities =
+            if requiresNewTypeDefinition then
+                newTypeCapabilities
+            else
+                [ EditAndContinueCapability.Baseline ]
+
+        let moduleDef =
+            createModuleWithDependencyAttribute compilerShape 43 |> TestHelpers.withDebuggableAttribute
+
+        let request =
+            declaringRequest baseline (methodKey baseline "GetValue") moduleDef [] capabilities
+
+        let error =
+            Assert.Throws<HotReloadUnsupportedEditException>(fun () -> emitDelta request |> ignore)
+
+        Assert.Contains($"'{dependencyAttributeName}'", error.Message)
+        Assert.Contains(reason, error.Message)
