@@ -5387,7 +5387,7 @@ let private analyzeSequencePointChanges
     // Sequence-point analysis. Diff every baseline-matched method's fresh sequence
     // points against the committed snapshot (the debugger's current view of its lines):
     //   - UniformLineShift -> a line-edit segment (the debugger rebinds without recompilation;
-    //     Roslyn: AbstractEditAndContinueAnalyzer.GetLineEdits)
+    //     Roslyn: AbstractEditAndContinueAnalyzer.AnalyzeTrivia)
     //   - Different        -> recompile the method body so its debug information stays accurate
     //     (Roslyn: trivia edits force a member body update)
     // Methods already recompiled by the request are excluded (the debugger ignores line deltas
