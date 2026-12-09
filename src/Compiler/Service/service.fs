@@ -339,40 +339,57 @@ type FSharpChecker
 
             let sinks = System.Collections.Generic.List<TcResultsSinkImpl>()
 
-            let callback
-                (tcConfig: TcConfig, tcGlobals, tcImports, tcState: ParseAndCheckInputs.TcState, topAttrs, implFiles, assemblyName: string)
-                =
-                let details =
-                    (tcGlobals,
-                     tcImports,
-                     tcState.Ccu,
-                     tcState.CcuSig,
-                     Choice2Of2(async.Return(sinks |> Seq.map (fun sink -> sink.GetSymbolUses()) |> Seq.toArray |> Seq.ofArray)),
-                     Some topAttrs,
-                     (fun () -> None),
-                     AbstractIL.IL.mkSimpleAssemblyRef assemblyName,
-                     tcState.TcEnvFromImpls.AccessRights,
-                     Some implFiles,
-                     [||],
-                     None)
+            // The callback and the sink factory serve only the first compile; a compile that starts later in this async flow gets neither.
+            let finished = ref false
 
-                onTypeChecked (FSharpCheckProjectResults(assemblyName, Some tcConfig, true, [||], Some details))
+            let symbolUsesOnce () =
+                lock sinks (fun () ->
+                    if finished.Value then
+                        None
+                    else
+                        finished.Value <- true
+                        Some(sinks |> Seq.map (fun sink -> sink.GetSymbolUses()) |> Seq.toArray))
+
+            let callback
+                (_tcConfig: TcConfig, tcGlobals, tcImports, tcState: ParseAndCheckInputs.TcState, topAttrs, implFiles, assemblyName: string)
+                =
+                match symbolUsesOnce () with
+                | None -> ()
+                | Some symbolUses ->
+                    let details =
+                        (tcGlobals,
+                         tcImports,
+                         tcState.Ccu,
+                         tcState.CcuSig,
+                         Choice2Of2(async.Return(Seq.ofArray symbolUses)),
+                         Some topAttrs,
+                         (fun () -> None),
+                         AbstractIL.IL.mkSimpleAssemblyRef assemblyName,
+                         tcState.TcEnvFromImpls.AccessRights,
+                         Some implFiles,
+                         [||],
+                         None)
+
+                    onTypeChecked (FSharpCheckProjectResults(assemblyName, None, true, [||], Some details))
 
             TypeCheckedHook.Value <- Some callback
 
-            if isNull (Environment.GetEnvironmentVariable "FCS_CWTC_NOUSES") then
-                ParseAndCheckInputs.TypeCheckSinkFactory.Value <-
-                    Some(fun tcGlobals ->
-                        let sink = TcResultsSinkImpl(tcGlobals)
-                        lock sinks (fun () -> sinks.Add sink)
-                        sink :> ITypecheckResultsSink)
+            ParseAndCheckInputs.TypeCheckSinkFactory.Value <-
+                Some(fun tcGlobals ->
+                    lock sinks (fun () ->
+                        if finished.Value then
+                            TcResultsSink.NoSink
+                        else
+                            let sink = TcResultsSinkImpl(tcGlobals)
+                            sinks.Add sink
+                            TcResultsSink.WithSink sink))
 
             try
                 return CompileHelpers.compileFromArgs (ctok, argv, legacyReferenceResolver, None, None)
             finally
+                lock sinks (fun () -> finished.Value <- true)
                 TypeCheckedHook.Value <- None
-                ParseAndCheckInputs.TypeCheckSinkFactory.Value <- None
-        }
+                ParseAndCheckInputs.TypeCheckSinkFactory.Value <- None        }
 
     /// This function is called when the entire environment is known to have changed for reasons not encoded in the ProjectOptions of any project/compilation.
     /// For example, the type provider approvals file may have changed.
@@ -720,7 +737,6 @@ open FSharp.Compiler.CompilerConfig
 open FSharp.Compiler.EditorServices
 open FSharp.Compiler.Text.Range
 open FSharp.Compiler.DiagnosticsLogger
-open FSharp.Compiler.NameResolution
 
 type CompilerEnvironment() =
     /// Source file extensions

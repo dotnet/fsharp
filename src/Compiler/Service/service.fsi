@@ -414,9 +414,12 @@ type public FSharpChecker =
 
     /// <summary>
     /// Compile like Compile, and pass the results of the compilation's own type check to onTypeChecked,
-    /// before optimization and code generation. The results carry no diagnostics, because a type check
-    /// with errors stops the compilation before the call. Their typed tree is shared with the later
-    /// phases of the compilation, so onTypeChecked and its readers must not change it.
+    /// before optimization and code generation. The typed tree is shared with the later phases of the
+    /// compilation, so read the results only inside onTypeChecked, on the calling thread. Do not keep them.
+    /// Diagnostics, including warnings, are only in the returned array: the results have none.
+    /// GetOptimizedAssemblyContents throws, DependencyFiles is empty, and ProjectContext.ProjectOptions throws.
+    /// In graph-based type checking, the order of symbol uses across files can differ from ParseAndCheckProject.
+    /// A compile that onTypeChecked starts does not call onTypeChecked again.
     /// </summary>
     member CompileWithTypeCheckResults:
         argv: string[] * onTypeChecked: (FSharpCheckProjectResults -> unit) * ?userOpName: string ->

@@ -1342,11 +1342,11 @@ let DiagnosticsLoggerForInput (tcConfig: TcConfig, oldLogger) =
     GetDiagnosticsLoggerFilteringByScopedNowarn(tcConfig.diagnosticsOptions, oldLogger)
 
 let TypeCheckSinkFactory =
-    System.Threading.AsyncLocal<(TcGlobals -> ITypecheckResultsSink) option>()
+    System.Threading.AsyncLocal<(TcGlobals -> TcResultsSink) option>()
 
 let private newFileSink (tcGlobals: TcGlobals) =
     match TypeCheckSinkFactory.Value with
-    | Some create -> TcResultsSink.WithSink(create tcGlobals)
+    | Some create -> create tcGlobals
     | None -> TcResultsSink.NoSink
 
 /// Typecheck a single file (or interactive entry into F# Interactive)
@@ -1739,36 +1739,6 @@ let TransformDependencyGraph (graph: Graph<FileIndex>, filePairs: FilePairMap) =
             [| mkPhysicalFile fileIdx, mapDependencies fileIdx deps |])
     |> Graph.make
 
-let private implFileDependencies =
-    System.Runtime.CompilerServices.ConditionalWeakTable<CcuThunk, IReadOnlyDictionary<string, string array>>()
-
-let TryGetImplFileDependencies (ccu: CcuThunk) =
-    match implFileDependencies.TryGetValue ccu with
-    | true, deps -> Some deps
-    | _ -> None
-
-let private recordImplFileDependencies (ccu: CcuThunk) (sourceFiles: FileInProject array) (filePairs: FilePairMap) (graph: Graph<FileIndex>) =
-    let implIndex idx =
-        if filePairs.IsSignature idx then
-            filePairs.GetImplementationIndex idx
-        else
-            idx
-
-    let closure = Graph.transitive graph
-    let deps = Dictionary<string, string array>()
-
-    for KeyValue(idx, ds) in closure do
-        if not (filePairs.IsSignature idx) then
-            deps[sourceFiles[idx].FileName] <-
-                ds
-                |> Array.map implIndex
-                |> Array.filter (fun d -> d <> idx)
-                |> Array.distinct
-                |> Array.map (fun d -> sourceFiles[d].FileName)
-
-    implFileDependencies.Remove ccu |> ignore
-    implFileDependencies.Add(ccu, deps)
-
 /// Constructs a file dependency graph and type-checks the files in parallel where possible.
 let CheckMultipleInputsUsingGraphMode
     (
@@ -1800,8 +1770,6 @@ let CheckMultipleInputsUsingGraphMode
     let graph, trie = DependencyResolution.mkGraph filePairs sourceFiles
 
     let nodeGraph = TransformDependencyGraph(graph, filePairs)
-
-    recordImplFileDependencies tcState.Ccu sourceFiles filePairs graph
 
     // Persist the graph to a Mermaid diagram if specified.
     if tcConfig.typeCheckingConfig.DumpGraph then

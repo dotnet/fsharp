@@ -3892,6 +3892,9 @@ type FSharpCheckProjectResults
 
     let getTcConfig () =
         match tcConfigOption with
+        | None when details.IsSome ->
+            invalidOp
+                "The optimized assembly contents are not available for results that FSharpChecker.CompileWithTypeCheckResults passes to its callback. The compile optimizes the same typed tree itself."
         | None ->
             invalidOp (
                 "The project has no results due to critical errors in the project options. Check the HasCriticalErrors before accessing the detailed results. Errors: "
