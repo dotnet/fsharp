@@ -284,12 +284,13 @@ module Library =
     // -----------------------------------------------------------------------------
 
     [<Fact>]
-    let ``Parameter rename updates the Param row name after ApplyUpdate`` () =
+    let ``Parameter renamed in two generations updates the Param row name after ApplyUpdate`` () =
         // The baseline verify must not touch GetParameters/Invoke: the runtime caches a
         // method's ParameterInfo on first use, and a cache primed before ApplyUpdate keeps
         // serving the OLD name afterwards (parameter names are debugger-facing metadata;
         // reflection invalidation is not guaranteed). Reading the name for the first time
-        // AFTER the update observes the updated Param row.
+        // AFTER the last update observes the updated Param row. The second rename writes
+        // its name into its own delta heap, as the first does.
         applyGenerationsAndVerify
             [ "Baseline"; "UpdateParameters" ]
             "param-rename"
@@ -297,11 +298,12 @@ module Library =
             (fun assembly ->
                 let libType = assembly.GetType("Sample.Library", throwOnError = true)
                 Assert.NotNull(libType.GetMethod("compute", BindingFlags.Public ||| BindingFlags.Static)))
-            [ renamed,
+            [ renamed, ignore
+              renamed.Replace("renamed", "value"),
               (fun assembly ->
                   let libType = assembly.GetType("Sample.Library", throwOnError = true)
                   let compute = libType.GetMethod("compute", BindingFlags.Public ||| BindingFlags.Static)
-                  Assert.Equal("renamed", (Seq.exactlyOne (compute.GetParameters())).Name)
+                  Assert.Equal("value", (Seq.exactlyOne (compute.GetParameters())).Name)
                   Assert.Equal(42, compute.Invoke(null, [| box 41 |]) :?> int)) ]
 
     [<Fact>]
