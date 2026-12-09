@@ -59,6 +59,55 @@ let private isStaticDataValueType (typeDef: ILTypeDef) =
         | ILTypeDefLayout.Explicit { Size = Some _ } -> true
         | _ -> false)
 
+/// The attributes that IlxGenSupport puts on a framework type that it embeds. An F# source type
+/// carries CompilationMappingAttribute, which is not among them.
+let private embeddedFrameworkTypeAttributes =
+    set
+        [
+            "System.Runtime.CompilerServices.CompilerGeneratedAttribute"
+            "System.Diagnostics.DebuggerNonUserCodeAttribute"
+            "System.FlagsAttribute"
+        ]
+
+/// The name of a top-level type of another assembly. Any other scope gives ValueNone.
+let private tryReferencedTypeName (typeRef: ILTypeRef) =
+    match typeRef.Scope with
+    | ILScopeRef.Assembly _
+    | ILScopeRef.PrimaryAssembly when typeRef.Enclosing.IsEmpty -> ValueSome typeRef.Name
+    | _ -> ValueNone
+
+/// Whether a type that TcGlobals names as embeddable has the shape IlxGenSupport gives it: internal,
+/// no generic parameters, nested types, interfaces, MethodImpls or events, only framework
+/// attributes, and either an attribute marked CompilerGenerated or a sealed Flags enum. Callers
+/// check the name first, so this reads the attributes of no other type.
+let private hasEmbeddedFrameworkShape (typeDef: ILTypeDef) =
+    let attributes =
+        typeDef.CustomAttrs.AsList()
+        |> List.map (fun attribute -> tryReferencedTypeName attribute.Method.DeclaringType.TypeRef)
+
+    let marked name =
+        List.contains (ValueSome name) attributes
+
+    let baseTypeName =
+        match typeDef.Extends.Value with
+        | Some baseType -> tryReferencedTypeName baseType.TypeRef
+        | None -> ValueNone
+
+    typeDef.Access = ILTypeDefAccess.Private
+    && typeDef.GenericParams.IsEmpty
+    && typeDef.NestedTypes.AsList().IsEmpty
+    && typeDef.Implements.Value.IsEmpty
+    && typeDef.MethodImpls.AsList().IsEmpty
+    && typeDef.Events.AsList().IsEmpty
+    && attributes
+       |> List.forall (function
+           | ValueSome name -> embeddedFrameworkTypeAttributes.Contains name
+           | ValueNone -> false)
+    && match baseTypeName with
+       | ValueSome "System.Attribute" -> marked "System.Runtime.CompilerServices.CompilerGeneratedAttribute"
+       | ValueSome "System.Enum" -> typeDef.IsSealed && marked "System.FlagsAttribute"
+       | _ -> false
+
 /// Returns a synthesized-type match only when structural matching produced one
 /// unambiguous candidate; recorded snapshots never justify choosing an arbitrary row.
 let internal tryGetUniqueSynthesizedTypeMatch (matches: 'T array) =
@@ -3653,6 +3702,13 @@ let private collectDefinitionMappings
     let baselineTypeDefRowCount =
         request.Baseline.Metadata.TableRowCounts.[TableNames.TypeDef.Index]
 
+    // Classification requires NewTypeDefinition only for an edit that adds a declared type, and only
+    // when the runtime has it. The request does not carry the runtime's capabilities, so an embedded
+    // type is added only to such an edit.
+    let editRequiresNewTypeDefinition =
+        request.SymbolChanges
+        |> Option.exists (fun changes -> List.contains EditAndContinueCapability.NewTypeDefinition changes.RequiredCapabilities)
+
     let addedPropertyTokens =
         Dictionary<PropertyDefinitionKey, int>(HashIdentity.Structural)
 
@@ -4339,6 +4395,28 @@ let private collectDefinitionMappings
                         (mkRefForNestedILTypeDef ILScopeRef.Local (enclosing, typeDef)).FullName
 
                     addAddedTypeDefinition enclosing typeDef fullName newTypeToken
+                | None when
+                    enclosing.IsEmpty
+                    && FSharp.Compiler.TcGlobals.TcGlobals.IsInEmbeddableKnownSet typeDef.Name
+                    ->
+                    // A type named like a framework type that the compiler embeds when the referenced
+                    // framework lacks it, such as DynamicDependencyAttribute for the first record
+                    // against .NET Framework. The edit does not declare it and the running module
+                    // does not hold it.
+                    if not (hasEmbeddedFrameworkShape typeDef) then
+                        raise (
+                            HotReloadUnsupportedEditException(
+                                $"Edit adds the type '{fullName}', which the edit does not declare and which does not have the shape of a framework type that the compiler embeds. Please rebuild."
+                            )
+                        )
+                    elif not editRequiresNewTypeDefinition then
+                        raise (
+                            HotReloadUnsupportedEditException(
+                                $"Edit embeds the framework type '{fullName}' but adds no declared type, so it does not require the runtime capability {EditAndContinueCapability.NewTypeDefinition.Name}. Please rebuild."
+                            )
+                        )
+                    else
+                        addAddedTypeDefinition enclosing typeDef fullName newTypeToken
                 | None when isStaticDataValueType typeDef ->
                     let fullName =
                         (mkRefForNestedILTypeDef ILScopeRef.Local (enclosing, typeDef)).FullName
