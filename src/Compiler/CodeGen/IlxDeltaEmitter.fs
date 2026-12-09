@@ -3985,7 +3985,9 @@ let private collectDefinitionMappings
             | _ -> [| typeName |]
         | _ -> [| typeName |]
 
-    let resolveBaselineTypeFullName (enclosing: ILTypeDef list) (typeDef: ILTypeDef) =
+    /// The baseline full name and token of a type of the fresh build. Only a class that code
+    /// generation made (synthesized) can map to a baseline class of another name.
+    let resolveBaselineTypeFullName (enclosing: ILTypeDef list) (typeDef: ILTypeDef) (synthesized: bool) =
         let typeRef = mkRefForNestedILTypeDef ILScopeRef.Local (enclosing, typeDef)
         let newFullName = typeRef.FullName
 
@@ -4020,10 +4022,12 @@ let private collectDefinitionMappings
         let candidateNames =
             let aliases =
                 if
-                    usesRecordedSynthesizedSnapshot
-                    && isUpdatedMethodResumableCodeHelper typeDef
-                    && FSharp.Compiler.ClosureNameAllocator.isGenerationSuffixedClosureName typeDef.Name
+                    not synthesized
+                    || usesRecordedSynthesizedSnapshot
+                       && isUpdatedMethodResumableCodeHelper typeDef
+                       && FSharp.Compiler.ClosureNameAllocator.isGenerationSuffixedClosureName typeDef.Name
                 then
+                    // A type of the source is the type of its own name, however it is spelled.
                     [| typeDef.Name |]
                 else
                     getAliasCandidates typeDef.Name
@@ -4142,7 +4146,7 @@ let private collectDefinitionMappings
                     match tryGetPositionalBaselineMatch () with
                     | Some positionalMatch when
                         usesRecordedSynthesizedSnapshot
-                        && IsCompilerGeneratedName typeDef.Name
+                        && synthesized
                         && not (String.Equals(fst positionalMatch, fst single, StringComparison.Ordinal))
                         ->
                         Some positionalMatch
@@ -4160,7 +4164,7 @@ let private collectDefinitionMappings
                         match tryGetPositionalBaselineMatch () with
                         | Some positionalMatch when
                             usesRecordedSynthesizedSnapshot
-                            && IsCompilerGeneratedName typeDef.Name
+                            && synthesized
                             && not (String.Equals(fst positionalMatch, fst matchResult, StringComparison.Ordinal))
                             ->
                             Some positionalMatch
@@ -4320,13 +4324,17 @@ let private collectDefinitionMappings
         if traceSynthesizedMappings.Value then
             printfn "[fsharp-hotreload][synthesized-map] visiting %s" fullName
 
-        let baselineName, baselineTokenOpt = resolveBaselineTypeFullName enclosing typeDef
+        // Whether code generation made the type, rather than the source with a name like it.
+        let synthesized = isSynthesizedTypeDef enclosing typeDef
+
+        let baselineName, baselineTokenOpt =
+            resolveBaselineTypeFullName enclosing typeDef synthesized
 
         // The runtime keeps the base type, interfaces and generic arity of an existing type, so
         // IL that uses a closure, object expression or state machine that changed them is invalid.
         let changedTypeIdentity =
             match baselineTokenOpt, request.Baseline.SynthesizedTypeShapes |> Map.tryFind baselineName with
-            | Some _, Some baselineShape when IsCompilerGeneratedName typeDef.Name ->
+            | Some _, Some baselineShape when synthesized ->
                 let baselineInheritance =
                     { baselineShape with
                         FieldTypeNames = []
@@ -4428,7 +4436,7 @@ let private collectDefinitionMappings
                             $"Edit adds constant data of a new size ('{fullName}'); hot reload deltas cannot express FieldRVA rows yet. Please rebuild."
                         )
                     )
-                | None when IsCompilerGeneratedName typeDef.Name ->
+                | None when synthesized ->
                     // A compiler-generated type (closure/CE-lowering class, under either the
                     // stable `@hotreload...` naming scheme or the external/fresh-fsc `@<line>`
                     // scheme, e.g. `Pipe #1 stage #3 at line 16@16`) with no baseline
@@ -4527,7 +4535,7 @@ let private collectDefinitionMappings
                 let fieldDisplay = $"{declaringTypeRef.FullName}::{fieldDef.Name}"
 
                 let message =
-                    if IsCompilerGeneratedName typeDef.Name then
+                    if synthesized then
                         $"Edit changes the layout of state machine struct '{declaringTypeRef.FullName}': field '{fieldDef.Name}' has no baseline counterpart (a resume point or hoisted local changed); struct layouts cannot change under hot reload. Please rebuild."
                     else
                         $"Edit adds instance field '{fieldDisplay}' to a struct; struct layouts cannot change under hot reload. Please rebuild."
@@ -4550,7 +4558,7 @@ let private collectDefinitionMappings
                         emittedTokenMappings.FieldDefTokenMap (enclosing, typeDef) fieldDef
 
                     addedFieldTokens[fieldKey] <- newFieldToken
-            | None when synthesizedBuckets.IsSome && IsCompilerGeneratedName typeDef.Name ->
+            | None when synthesizedBuckets.IsSome && synthesized ->
                 let newFieldToken =
                     emittedTokenMappings.FieldDefTokenMap (enclosing, typeDef) fieldDef
 
@@ -4585,7 +4593,7 @@ let private collectDefinitionMappings
         // from the fresh compile of an existing compiler-generated struct (a removed
         // awaiter or hoisted local of a state machine) is the same immutable-layout
         // violation as an added field, and is invisible to the per-fresh-field loop.
-        if typeDef.IsStructOrEnum && IsCompilerGeneratedName typeDef.Name then
+        if typeDef.IsStructOrEnum && synthesized then
             let declaringTypeRef = mkRefForNestedILTypeDef ILScopeRef.Local (enclosing, typeDef)
             let baselineDeclaringType = tryGetBaselineTypeName declaringTypeRef.FullName
 
@@ -4669,7 +4677,7 @@ let private collectDefinitionMappings
                 // drop the fresh Invoke/.ctor body.
                 if not (addedMethodTokens.ContainsKey methodKey) then
                     addedMethodTokens[methodKey] <- newMethodToken
-            | None when synthesizedBuckets.IsSome && IsCompilerGeneratedName typeDef.Name ->
+            | None when synthesizedBuckets.IsSome && synthesized ->
                 unresolvedDefinitions[newMethodToken] <-
                     UnresolvedDefinition.MissingMember $"{declaringTypeRef.FullName}::{methodDef.Name}"
             | None ->
@@ -4707,7 +4715,7 @@ let private collectDefinitionMappings
                     addedPropertyTokenLookup[newPropertyToken] <- propertyKey
                     let rowId = newPropertyToken &&& 0x00FFFFFF
                     propertyHandleLookup[propertyKey] <- MetadataTokens.PropertyDefinitionHandle rowId
-            | None when synthesizedBuckets.IsSome && IsCompilerGeneratedName typeDef.Name -> ()
+            | None when synthesizedBuckets.IsSome && synthesized -> ()
             | None ->
                 if not (addedPropertyTokens.ContainsKey propertyKey) then
                     addedPropertyTokens[propertyKey] <- newPropertyToken
@@ -4743,7 +4751,7 @@ let private collectDefinitionMappings
                     addedEventTokenLookup[newEventToken] <- eventKey
                     let rowId = newEventToken &&& 0x00FFFFFF
                     eventHandleLookup[eventKey] <- MetadataTokens.EventDefinitionHandle rowId
-            | None when synthesizedBuckets.IsSome && IsCompilerGeneratedName typeDef.Name -> ()
+            | None when synthesizedBuckets.IsSome && synthesized -> ()
             | None ->
                 if not (addedEventTokens.ContainsKey eventKey) then
                     addedEventTokens[eventKey] <- newEventToken

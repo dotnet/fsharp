@@ -77,7 +77,7 @@ module FSharpSymbolMatcher =
             }
 
         match synthesizedBuckets with
-        | ValueSome buckets when IsCompilerGeneratedName typeDef.Name ->
+        | ValueSome buckets when isSynthesizedTypeDef enclosing typeDef ->
             let basicName = GetBasicNameOfPossibleCompilerGeneratedName typeDef.Name
             let mapKey = SynthesizedNameMapKey basicName
 
