@@ -3616,3 +3616,73 @@ module DeltaEmitterTests =
 
         Assert.Contains($"'{dependencyAttributeName}'", error.Message)
         Assert.Contains(reason, error.Message)
+
+    /// The class of createModuleWithProperties beside the class of createModuleWithEvents.
+    let private createModuleWithPropertiesAndEvents propertyNames eventNames =
+        let moduleDef = createModuleWithProperties propertyNames
+
+        { moduleDef with
+            TypeDefs = mkILTypeDefs (moduleDef.TypeDefs.AsList() @ (createModuleWithEvents eventNames).TypeDefs.AsList())
+        }
+
+    [<FactForNETCOREAPP>]
+    let ``emitDelta numbers the MethodSemantics rows of an added property and event by association`` () =
+#if NETCOREAPP
+        // The table sorts by its HasSemantics key, where Event is tag 0 and Property tag 1. Secondary
+        // and OnUpdated both take row 2 of their tables, so the rows of OnUpdated come first.
+        let artifacts =
+            TestHelpers.createBaselineFromModule (createModuleWithPropertiesAndEvents [ "Message" ] [ "OnChanged" ])
+
+        let accessorUpdate typeName memberKind name parameterTypes returnType =
+            TestHelpers.mkAccessorUpdate typeName memberKind (TestHelpers.methodKey typeName name parameterTypes returnType)
+
+        let delta =
+            emitDelta
+                {
+                    IlxDeltaRequest.Baseline = artifacts.Baseline
+                    UpdatedTypes = [ "Sample.PropertyDemo"; "Sample.EventDemo" ]
+                    UpdatedMethods = []
+                    UpdatedAccessors =
+                        [
+                            accessorUpdate
+                                "Sample.PropertyDemo"
+                                (SymbolMemberKind.PropertyGet "Secondary")
+                                "get_Secondary"
+                                []
+                                PrimaryAssemblyILGlobals.typ_String
+                            accessorUpdate
+                                "Sample.EventDemo"
+                                (SymbolMemberKind.EventAdd "OnUpdated")
+                                "add_OnUpdated"
+                                [ PrimaryAssemblyILGlobals.typ_Object ]
+                                ILType.Void
+                        ]
+                    Module =
+                        createModuleWithPropertiesAndEvents [ "Message"; "Secondary" ] [ "OnChanged"; "OnUpdated" ]
+                        |> TestHelpers.withDebuggableAttribute
+                    SymbolChanges = None
+                    CurrentGeneration = 1
+                    PreviousGenerationId = None
+                    SynthesizedNames = None
+                    EmittedArtifacts = None
+                }
+
+        Assert.Equal(
+            3,
+            delta.EncLog
+            |> Array.filter (fun (table, _, op) -> table = TableNames.MethodSemantics && op = EditAndContinueOperation.Default)
+            |> Array.length
+        )
+
+        // The runtime finds each accessor through the sorted table.
+        Assert.SkipUnless(MetadataUpdater.IsSupported, "Set DOTNET_MODIFIABLE_ASSEMBLIES=debug to enable runtime updates.")
+        let assembly = Assembly.Load(File.ReadAllBytes artifacts.AssemblyPath)
+        let pdb = delta.Pdb |> Option.defaultValue [||]
+        MetadataUpdater.ApplyUpdate(assembly, delta.Metadata, delta.IL, pdb)
+        let updated = assembly.GetType("Sample.EventDemo").GetEvent("OnUpdated")
+        Assert.Equal("get_Secondary", assembly.GetType("Sample.PropertyDemo").GetProperty("Secondary").GetMethod.Name)
+        Assert.Equal("add_OnUpdated", updated.AddMethod.Name)
+        Assert.Equal("remove_OnUpdated", updated.RemoveMethod.Name)
+#else
+        ()
+#endif

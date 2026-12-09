@@ -626,15 +626,10 @@ let emitWithTypeDefinitions
         let methodSemanticsEncLogEntries =
             ResizeArray<struct (TableName * int * EditAndContinueOperation)>()
 
-        let hasSemanticsKey row =
-            match row.AssociationInfo with
-            | MethodSemanticsAssociation.EventAssociation(_, rowId) -> rowId <<< 1
-            | MethodSemanticsAssociation.PropertyAssociation(_, rowId) -> (rowId <<< 1) ||| 1
-
         let methodSemanticsRows =
             methodSemanticsRows
             |> sortRowsByRowId "MethodSemantics" (fun row -> row.RowId)
-            |> validatePrimaryKeyOrder "MethodSemantics" hasSemanticsKey
+            |> validatePrimaryKeyOrder "MethodSemantics" _.AssociationInfo.HasSemanticsKey
 
         for row in methodSemanticsRows do
             if row.IsAdded then
