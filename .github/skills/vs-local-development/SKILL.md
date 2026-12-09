@@ -19,13 +19,13 @@ After making code changes to the VS extension, follow these steps **in order** t
 
 ### 1. Close All Experimental VS Instances
 
-Run the helper script to close any running experimental instances:
+Run the helper script to close any running instances of the `Exp` hive:
 
 ```powershell
 .github/skills/vs-local-development/scripts/close-exp-instances.ps1
 ```
 
-This kills all `devenv.exe` processes launched with `/rootsuffix`.
+This stops `devenv.exe` processes launched with `/rootsuffix Exp`. Other hives, such as `RoslynDev` used by the Apex integration tests, keep running; pass `-RootSuffix <hive>` to close a different one.
 
 ### 2. Rebuild the Solution
 
@@ -85,7 +85,7 @@ devenv /rootsuffix exp
 Full sequence for a rebuild cycle:
 
 ```powershell
-# 1. Stop experimental instances
+# 1. Stop Exp instances
 .github/skills/vs-local-development/scripts/close-exp-instances.ps1
 
 # 2. Rebuild
@@ -108,7 +108,7 @@ Visual Studio supports **experimental instances** (`/rootsuffix exp`) — isolat
 
 | Problem | Solution |
 |---|---|
-| VSIX install fails | Ensure all experimental VS instances are closed (`.github/skills/vs-local-development/scripts/close-exp-instances.ps1`) |
+| VSIX install fails | Ensure all `Exp` instances are closed (`.github/skills/vs-local-development/scripts/close-exp-instances.ps1`) |
 | Extension not appearing in VS | Re-run `deploy-to-vs.ps1` or manually run `devenv /rootsuffix exp /clearcache` and `/updateconfiguration` |
 | Old version still loaded | Delete `artifacts/` and rebuild |
 | `devenv.exe` not found | VS folders use numeric versions (e.g., `18`), not years. Use the discovery snippet in the Deploy section above |
