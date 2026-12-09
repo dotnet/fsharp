@@ -629,7 +629,28 @@ let ``Tokens on different lines have absolute deltaStart`` () =
 [<InlineData("(*1*)module Test", "(*1*)", "keyword")>]
 [<InlineData("(*1*)open System", "(*1*)", "keyword")>]
 [<InlineData("(*1*)if true then 1 else 2", "(*1*)", "keyword")>]
-let ``Keywords are classified as keyword`` (source: string, marker: string, expectedType: string) =
+// FCS reports the builder as both a value and a custom builder; only the latter should be classified.
+[<InlineData("let _ = (*1*)async {\n    let! v = async.Return 1\n    return v\n}", "(*1*)", "keyword")>]
+[<InlineData("let x = 1 (*1*)+ 2", "(*1*)", "operator")>]
+[<InlineData("open (*1*)System", "(*1*)", "namespace name")>]
+[<InlineData("type (*1*)Foo() = class end", "(*1*)", "class name")>]
+[<InlineData("[<Struct>]\ntype (*1*)Bar = { X: int }", "(*1*)", "struct name")>]
+[<InlineData("type (*1*)IFoo = abstract member Bar: unit -> unit", "(*1*)", "interface name")>]
+[<InlineData("type (*1*)Color = Red = 0 | Green = 1 | Blue = 2", "(*1*)", "enum name")>]
+[<InlineData("type Shape = (*1*)Circle | Square\nlet s = (*2*)Circle", "(*1*)", "enum name")>]
+[<InlineData("type Shape = (*1*)Circle | Square\nlet s = (*2*)Circle", "(*2*)", "enum name")>]
+[<InlineData("let f (x: (*1*)'a) = x", "(*1*)", "type parameter name")>]
+[<InlineData("let (*1*)add x y = x + y", "(*1*)", "FSharp.Function")>]
+[<InlineData("type T() =\n    member _.(*1*)Foo() = 1", "(*1*)", "method name")>]
+[<InlineData("type T() =\n    member _.(*1*)Value = 42", "(*1*)", "property name")>]
+[<InlineData("type R = { (*1*)Name: string }", "(*1*)", "property name")>]
+[<InlineData("open System\ntype T() =\n    let ev = new Event<EventHandler, EventArgs>()\n    [<CLIEvent>]\n    member _.(*1*)MyEvent = ev.Publish\nlet subscribe (t: T) = t.(*2*)MyEvent.Add(fun _ -> ())",
+             "(*1*)",
+             "event name")>]
+[<InlineData("open System\ntype T() =\n    let ev = new Event<EventHandler, EventArgs>()\n    [<CLIEvent>]\n    member _.(*1*)MyEvent = ev.Publish\nlet subscribe (t: T) = t.(*2*)MyEvent.Add(fun _ -> ())",
+             "(*2*)",
+             "event name")>]
+let ``Tokens are classified for VS highlighting`` (source: string, marker: string, expectedType: string) =
     task {
         let! client = initializeLanguageServer None
         let legend = getSemanticTokensLegend client
@@ -640,151 +661,8 @@ let ``Keywords are classified as keyword`` (source: string, marker: string, expe
 
         let tokens = decodeSemanticTokens legend result.Data
         let token = findTokenAtMarker markerPositions marker tokens
-        Assert.True(token.IsSome, $"Expected a token at marker {marker}")
+        Assert.True(token.IsSome, $"Expected a token at marker {marker} in: {source}")
         Assert.Equal(expectedType, token.Value.TokenType)
-    }
-
-[<Fact>]
-let ``Namespace is classified as namespace name for VS highlighting`` () =
-    task {
-        let! client = initializeLanguageServer None
-        let legend = getSemanticTokensLegend client
-        let source = "open (*1*)System"
-        let cleanSource, markerPositions = stripMarkers source
-        let fileOnDisk = setupSingleFileProject client cleanSource
-        let! result = openAndPullSemanticTokens client fileOnDisk cleanSource
-        Assert.NotNull(result)
-
-        let tokens = decodeSemanticTokens legend result.Data
-        let token = findTokenAtMarker markerPositions "(*1*)" tokens
-        Assert.True(token.IsSome, "Expected a token for 'System'")
-        Assert.Equal("namespace name", token.Value.TokenType)
-    }
-
-[<Fact>]
-let ``Reference type is classified as class name for VS highlighting`` () =
-    task {
-        let! client = initializeLanguageServer None
-        let legend = getSemanticTokensLegend client
-        let source = "type (*1*)Foo() = class end"
-        let cleanSource, markerPositions = stripMarkers source
-        let fileOnDisk = setupSingleFileProject client cleanSource
-        let! result = openAndPullSemanticTokens client fileOnDisk cleanSource
-        Assert.NotNull(result)
-
-        let tokens = decodeSemanticTokens legend result.Data
-        let token = findTokenAtMarker markerPositions "(*1*)" tokens
-        Assert.True(token.IsSome, "Expected a token for 'Foo'")
-        Assert.Equal("class name", token.Value.TokenType)
-    }
-
-[<Fact>]
-let ``Value type is classified as struct name for VS highlighting`` () =
-    task {
-        let! client = initializeLanguageServer None
-        let legend = getSemanticTokensLegend client
-        let source = "[<Struct>]\ntype (*1*)Bar = { X: int }"
-        let cleanSource, markerPositions = stripMarkers source
-        let fileOnDisk = setupSingleFileProject client cleanSource
-        let! result = openAndPullSemanticTokens client fileOnDisk cleanSource
-        Assert.NotNull(result)
-
-        let tokens = decodeSemanticTokens legend result.Data
-        let token = findTokenAtMarker markerPositions "(*1*)" tokens
-        Assert.True(token.IsSome, "Expected a token for 'Bar'")
-        Assert.Equal("struct name", token.Value.TokenType)
-    }
-
-[<Fact>]
-let ``Interface is classified as interface name for VS highlighting`` () =
-    task {
-        let! client = initializeLanguageServer None
-        let legend = getSemanticTokensLegend client
-        let source = "type (*1*)IFoo = abstract member Bar: unit -> unit"
-        let cleanSource, markerPositions = stripMarkers source
-        let fileOnDisk = setupSingleFileProject client cleanSource
-        let! result = openAndPullSemanticTokens client fileOnDisk cleanSource
-        Assert.NotNull(result)
-
-        let tokens = decodeSemanticTokens legend result.Data
-        let token = findTokenAtMarker markerPositions "(*1*)" tokens
-        Assert.True(token.IsSome, "Expected a token for 'IFoo'")
-        Assert.Equal("interface name", token.Value.TokenType)
-    }
-
-[<Fact>]
-let ``Enum is classified as enum name for VS highlighting`` () =
-    task {
-        let! client = initializeLanguageServer None
-        let legend = getSemanticTokensLegend client
-        let source = "type (*1*)Color = Red = 0 | Green = 1 | Blue = 2"
-        let cleanSource, markerPositions = stripMarkers source
-        let fileOnDisk = setupSingleFileProject client cleanSource
-        let! result = openAndPullSemanticTokens client fileOnDisk cleanSource
-        Assert.NotNull(result)
-
-        let tokens = decodeSemanticTokens legend result.Data
-        let token = findTokenAtMarker markerPositions "(*1*)" tokens
-        Assert.True(token.IsSome, "Expected a token for 'Color'")
-        Assert.Equal("enum name", token.Value.TokenType)
-    }
-
-[<Fact>]
-let ``Union case is classified as enum name for VS highlighting`` () =
-    task {
-        let! client = initializeLanguageServer None
-        let legend = getSemanticTokensLegend client
-        let source = "type Shape = (*1*)Circle | Square\nlet s = (*2*)Circle"
-        let cleanSource, markerPositions = stripMarkers source
-        let fileOnDisk = setupSingleFileProject client cleanSource
-        let! result = openAndPullSemanticTokens client fileOnDisk cleanSource
-        Assert.NotNull(result)
-
-        let tokens = decodeSemanticTokens legend result.Data
-
-        // Definition of union case
-        let defToken = findTokenAtMarker markerPositions "(*1*)" tokens
-        Assert.True(defToken.IsSome, "Expected a token for 'Circle' definition")
-        Assert.Equal("enum name", defToken.Value.TokenType)
-
-        // Usage of union case
-        let useToken = findTokenAtMarker markerPositions "(*2*)" tokens
-        Assert.True(useToken.IsSome, "Expected a token for 'Circle' usage")
-        Assert.Equal("enum name", useToken.Value.TokenType)
-    }
-
-[<Fact>]
-let ``Type parameter is classified as type parameter name for VS highlighting`` () =
-    task {
-        let! client = initializeLanguageServer None
-        let legend = getSemanticTokensLegend client
-        let source = "let f (x: (*1*)'a) = x"
-        let cleanSource, markerPositions = stripMarkers source
-        let fileOnDisk = setupSingleFileProject client cleanSource
-        let! result = openAndPullSemanticTokens client fileOnDisk cleanSource
-        Assert.NotNull(result)
-
-        let tokens = decodeSemanticTokens legend result.Data
-        let token = findTokenAtMarker markerPositions "(*1*)" tokens
-        Assert.True(token.IsSome, "Expected a token for type parameter 'a")
-        Assert.Equal("type parameter name", token.Value.TokenType)
-    }
-
-[<Fact>]
-let ``Function is classified with the F#-specific function token type`` () =
-    task {
-        let! client = initializeLanguageServer None
-        let legend = getSemanticTokensLegend client
-        let source = "let (*1*)add x y = x + y"
-        let cleanSource, markerPositions = stripMarkers source
-        let fileOnDisk = setupSingleFileProject client cleanSource
-        let! result = openAndPullSemanticTokens client fileOnDisk cleanSource
-        Assert.NotNull(result)
-
-        let tokens = decodeSemanticTokens legend result.Data
-        let token = findTokenAtMarker markerPositions "(*1*)" tokens
-        Assert.True(token.IsSome, "Expected a token for 'add'")
-        Assert.Equal("FSharp.Function", token.Value.TokenType)
     }
 
 [<Fact>]
@@ -815,94 +693,6 @@ let ``Semantic tokens classify names and printf specifiers for VS highlighting``
         assertToken "(*5*)" "FSharp.Printf" "Expected an F# printf token for the '%s' specifier"
         assertToken "(*6*)" "namespace name" "Expected a namespace-name token for 'Sample'"
         assertToken "(*7*)" "class name" "Expected a class-name token for the module 'Test'"
-    }
-
-[<Fact>]
-let ``Method is classified as method name for VS highlighting`` () =
-    task {
-        let! client = initializeLanguageServer None
-        let legend = getSemanticTokensLegend client
-        let source = "type T() =\n    member _.(*1*)Foo() = 1"
-        let cleanSource, markerPositions = stripMarkers source
-        let fileOnDisk = setupSingleFileProject client cleanSource
-        let! result = openAndPullSemanticTokens client fileOnDisk cleanSource
-        Assert.NotNull(result)
-
-        let tokens = decodeSemanticTokens legend result.Data
-        let token = findTokenAtMarker markerPositions "(*1*)" tokens
-        Assert.True(token.IsSome, "Expected a token for 'Foo'")
-        Assert.Equal("method name", token.Value.TokenType)
-    }
-
-[<Fact>]
-let ``Property is classified as property name for VS highlighting`` () =
-    task {
-        let! client = initializeLanguageServer None
-        let legend = getSemanticTokensLegend client
-        let source = "type T() =\n    member _.(*1*)Value = 42"
-        let cleanSource, markerPositions = stripMarkers source
-        let fileOnDisk = setupSingleFileProject client cleanSource
-        let! result = openAndPullSemanticTokens client fileOnDisk cleanSource
-        Assert.NotNull(result)
-
-        let tokens = decodeSemanticTokens legend result.Data
-        let token = findTokenAtMarker markerPositions "(*1*)" tokens
-        Assert.True(token.IsSome, "Expected a token for 'Value'")
-        Assert.Equal("property name", token.Value.TokenType)
-    }
-
-[<Fact>]
-let ``Record field is classified as field name for VS highlighting`` () =
-    task {
-        let! client = initializeLanguageServer None
-        let legend = getSemanticTokensLegend client
-        let source = "type R = { (*1*)Name: string }"
-        let cleanSource, markerPositions = stripMarkers source
-        let fileOnDisk = setupSingleFileProject client cleanSource
-        let! result = openAndPullSemanticTokens client fileOnDisk cleanSource
-        Assert.NotNull(result)
-
-        let tokens = decodeSemanticTokens legend result.Data
-        let token = findTokenAtMarker markerPositions "(*1*)" tokens
-        Assert.True(token.IsSome, "Expected a token for 'Name'")
-        Assert.Equal("property name", token.Value.TokenType)
-    }
-
-[<Fact>]
-let ``Operator is classified as operator`` () =
-    task {
-        let! client = initializeLanguageServer None
-        let legend = getSemanticTokensLegend client
-        let source = "let x = 1 (*1*)+ 2"
-        let cleanSource, markerPositions = stripMarkers source
-        let fileOnDisk = setupSingleFileProject client cleanSource
-        let! result = openAndPullSemanticTokens client fileOnDisk cleanSource
-        Assert.NotNull(result)
-
-        let tokens = decodeSemanticTokens legend result.Data
-        let token = findTokenAtMarker markerPositions "(*1*)" tokens
-        Assert.True(token.IsSome, "Expected a token for '+'")
-        Assert.Equal(SemanticTokenTypes.Operator, token.Value.TokenType)
-    }
-
-[<Fact>]
-let ``Event is classified as event name for VS highlighting`` () =
-    task {
-        let! client = initializeLanguageServer None
-        let legend = getSemanticTokensLegend client
-        let source =
-            "open System\ntype T() =\n    let ev = new Event<EventHandler, EventArgs>()\n    [<CLIEvent>]\n    member _.(*1*)MyEvent = ev.Publish\nlet subscribe (t: T) = t.(*2*)MyEvent.Add(fun _ -> ())"
-
-        let cleanSource, markerPositions = stripMarkers source
-        let fileOnDisk = setupSingleFileProject client cleanSource
-        let! result = openAndPullSemanticTokens client fileOnDisk cleanSource
-        Assert.NotNull(result)
-
-        let tokens = decodeSemanticTokens legend result.Data
-        for marker in [ "(*1*)"; "(*2*)" ] do
-            let token = findTokenAtMarker markerPositions marker tokens
-            Assert.True(token.IsSome, $"Expected a token for 'MyEvent' at {marker}")
-            Assert.Equal("event name", token.Value.TokenType)
     }
 
 // ---------------------------------------------------------------------------
@@ -1077,30 +867,6 @@ let ``Backticked qualified identifier keeps only the backticked tail`` () =
 
         assertToken "(*1*)" "class name" "Expected the 'Mod' module to be classified as a module/class"
         assertToken "(*2*)" "FSharp.Function" "Expected the backticked function to be classified as a function"
-    }
-
-[<Fact>]
-let ``Computation expression builder is classified as keyword`` () =
-    task {
-        let! client = initializeLanguageServer None
-        let legend = getSemanticTokensLegend client
-
-        // FCS captures the builder identifier as both Item.Value and Item.CustomBuilder; only
-        // the latter produces the ComputationExpression classification. The whole-file path
-        // (range = None) must apply the same dedup as the ranged path so 'async' renders as a
-        // keyword, the same way the legacy classifier paints it.
-        let source =
-            "let _ = (*1*)async {\n    let! v = async.Return 1\n    return v\n}"
-
-        let cleanSource, markerPositions = stripMarkers source
-        let fileOnDisk = setupSingleFileProject client cleanSource
-        let! result = openAndPullSemanticTokens client fileOnDisk cleanSource
-        Assert.NotNull(result)
-
-        let tokens = decodeSemanticTokens legend result.Data
-        let token = findTokenAtMarker markerPositions "(*1*)" tokens
-        Assert.True(token.IsSome, "Expected a token for the 'async' builder identifier")
-        Assert.Equal(SemanticTokenTypes.Keyword, token.Value.TokenType)
     }
 
 // ---------------------------------------------------------------------------
