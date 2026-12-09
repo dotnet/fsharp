@@ -239,6 +239,71 @@ let internal shapeOfSynthesizedTypeDef (typeDef: ILTypeDef) : SynthesizedTypeSha
             |> List.sort
     }
 
+/// The kind that CompilationMappingAttribute gives a type definition, when its constructor takes the
+/// SourceConstructFlags first.
+let private compilationMappingKind (attribute: ILAttribute) =
+    let constructor = attribute.Method
+
+    match constructor.FormalArgTypes with
+    | ILType.Value flags :: _ when
+        constructor.DeclaringType.TypeRef.FullName = "Microsoft.FSharp.Core.CompilationMappingAttribute"
+        && flags.TypeRef.FullName = "Microsoft.FSharp.Core.SourceConstructFlags"
+        ->
+        let data = getCustomAttrData attribute
+
+        if data.Length >= 6 && data[0] = 1uy && data[1] = 0uy then
+            let value =
+                int data[2]
+                ||| (int data[3] <<< 8)
+                ||| (int data[4] <<< 16)
+                ||| (int data[5] <<< 24)
+
+            ValueSome(enum<SourceConstructFlags> value &&& SourceConstructFlags.KindMask)
+        else
+            ValueNone
+    | _ -> ValueNone
+
+let private hasCompilationMappingKind (kinds: SourceConstructFlags list) (typeDef: ILTypeDef) =
+    typeDef.CustomAttrs.AsArray()
+    |> Array.exists (fun attribute ->
+        match compilationMappingKind attribute with
+        | ValueSome kind -> List.contains kind kinds
+        | ValueNone -> false)
+
+/// <summary>
+/// Whether the source declares the type definition, whatever its name spells. F# code generation
+/// marks each type, exception and module of the source with CompilationMappingAttribute of its
+/// kind, and nests the class of a union case in its union, which the class derives from. The
+/// classes that it makes for lambdas, object expressions and state machines have no such
+/// attribute, or SourceConstructFlags.Closure, and derive from no type that holds them.
+/// </summary>
+let private isDeclaredBySource (enclosing: ILTypeDef list) (typeDef: ILTypeDef) =
+    let declaredKinds =
+        [
+            SourceConstructFlags.SumType
+            SourceConstructFlags.RecordType
+            SourceConstructFlags.ObjectType
+            SourceConstructFlags.Exception
+            SourceConstructFlags.Module
+        ]
+
+    hasCompilationMappingKind declaredKinds typeDef
+    || match List.rev enclosing, typeDef.Extends.Value with
+       | union :: unionEnclosing, Some(ILType.Boxed baseType) ->
+           hasCompilationMappingKind [ SourceConstructFlags.SumType ] union
+           && String.Equals(baseType.TypeRef.Name, union.Name, StringComparison.Ordinal)
+           && baseType.TypeRef.Enclosing = (unionEnclosing |> List.rev |> List.map _.Name)
+       | _ -> false
+
+/// <summary>
+/// Whether code generation made the type definition: a closure, object expression, state machine
+/// or other class with a compiler-generated name that the source does not declare. The source can
+/// declare a type with such a name.
+/// </summary>
+let internal isSynthesizedTypeDef (enclosing: ILTypeDef list) (typeDef: ILTypeDef) =
+    IsCompilerGeneratedName typeDef.Name
+    && not (isDeclaredBySource enclosing typeDef)
+
 /// <summary>Portable PDB snapshot captured during baseline emission.</summary>
 type PortablePdbSnapshot =
     {
@@ -405,8 +470,9 @@ let internal collectSynthesizedNameSnapshot (ilModule: ILModuleDef) =
                 if not (bucket.Contains name) then
                     bucket.Add(name)
 
-    let rec collectTypeDef (typeDef: ILTypeDef) =
-        recordName typeDef.Name
+    let rec collectTypeDef (enclosing: ILTypeDef list) (typeDef: ILTypeDef) =
+        if isSynthesizedTypeDef enclosing typeDef then
+            recordName typeDef.Name
 
         typeDef.Fields.AsList() |> List.iter (fun fieldDef -> recordName fieldDef.Name)
 
@@ -418,9 +484,10 @@ let internal collectSynthesizedNameSnapshot (ilModule: ILModuleDef) =
 
         typeDef.Events.AsList() |> List.iter (fun eventDef -> recordName eventDef.Name)
 
-        typeDef.NestedTypes.AsList() |> List.iter collectTypeDef
+        typeDef.NestedTypes.AsList()
+        |> List.iter (collectTypeDef [ yield! enclosing; typeDef ])
 
-    ilModule.TypeDefs.AsList() |> List.iter collectTypeDef
+    ilModule.TypeDefs.AsList() |> List.iter (collectTypeDef [])
 
     buckets
     |> Seq.map (fun (KeyValue(key, bucket)) -> key, bucket.ToArray())
@@ -480,7 +547,7 @@ let rec private collectType
         }
 
     let maps =
-        if IsCompilerGeneratedName tdef.Name then
+        if isSynthesizedTypeDef enclosing tdef then
             { maps with
                 SynthesizedTypeShapes = maps.SynthesizedTypeShapes |> Map.add typeName (shapeOfSynthesizedTypeDef tdef)
             }
