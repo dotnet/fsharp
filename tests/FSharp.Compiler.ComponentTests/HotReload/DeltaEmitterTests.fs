@@ -3388,3 +3388,69 @@ module DeltaEmitterTests =
 #else
         ()
 #endif
+
+    /// createModuleWithParameterizedMethod with the first parameter of SumValues named `name`.
+    let private createModuleWithLeftParameterNamed (name: string) resultOffset =
+        let moduleDef = createModuleWithParameterizedMethod resultOffset false
+
+        let rename (methodDef: ILMethodDef) =
+            match methodDef.Parameters with
+            | left :: rest when methodDef.Name = "SumValues" -> methodDef.With(parameters = ({ left with Name = Some name } :: rest))
+            | _ -> methodDef
+
+        { moduleDef with
+            TypeDefs =
+                moduleDef.TypeDefs.AsList()
+                |> List.map (fun typeDef -> typeDef.With(methods = mkILMethods (typeDef.Methods.AsList() |> List.map rename)))
+                |> mkILTypeDefs
+        }
+
+    [<FactForNETCOREAPP>]
+    let ``emitDelta writes the name of a parameter renamed in two generations into each delta`` () =
+#if NETCOREAPP
+        // The first rename writes the new name into its delta heap, so the next baseline has no heap
+        // offset for the row. The second rename writes its name too: an offset into the fresh image
+        // names something else in the running module.
+        let artifacts =
+            TestHelpers.createBaselineFromModule (createModuleWithParameterizedMethod 0 false)
+
+        let sumValues = methodKey artifacts.Baseline "SumValues"
+
+        let request baseline name resultOffset =
+            {
+                IlxDeltaRequest.Baseline = baseline
+                UpdatedTypes = [ "Sample.Multi" ]
+                UpdatedMethods = [ sumValues ]
+                UpdatedAccessors = []
+                Module = createModuleWithLeftParameterNamed name resultOffset |> TestHelpers.withDebuggableAttribute
+                SymbolChanges = None
+                CurrentGeneration = 1
+                PreviousGenerationId = None
+                SynthesizedNames = None
+                EmittedArtifacts = None
+            }
+
+        let generation1 = emitDelta (request artifacts.Baseline "renamed" 1)
+
+        let generation2 =
+            emitDelta
+                { request generation1.UpdatedBaseline.Value "value" 2 with
+                    CurrentGeneration = 2
+                    PreviousGenerationId = Some generation1.GenerationId
+                }
+
+        Assert.SkipUnless(MetadataUpdater.IsSupported, "Set DOTNET_MODIFIABLE_ASSEMBLIES=debug to enable runtime updates.")
+        let assembly = Assembly.Load(File.ReadAllBytes artifacts.AssemblyPath)
+
+        for delta in [ generation1; generation2 ] do
+            let pdb = delta.Pdb |> Option.defaultValue [||]
+            MetadataUpdater.ApplyUpdate(assembly, delta.Metadata, delta.IL, pdb)
+
+        // The runtime caches ParameterInfo on first read, so the test reads the name once, after both
+        // updates.
+        let method = assembly.GetType("Sample.Multi").GetMethod("SumValues")
+        Assert.Equal("value", method.GetParameters().[0].Name)
+        Assert.Equal(5, method.Invoke(null, [| box 1; box 2 |]) :?> int)
+#else
+        ()
+#endif
