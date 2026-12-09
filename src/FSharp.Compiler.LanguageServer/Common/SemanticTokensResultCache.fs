@@ -39,16 +39,12 @@ type SemanticTokensResultCache() =
         | resultId ->
             match entries.TryGetValue uri.LocalPath with
             | true, existing ->
-                let mutable found = ValueNone
-                let mutable i = 0
-
-                while i < existing.Length && found.IsNone do
-                    if String.Equals(existing[i].Id, resultId, StringComparison.Ordinal) then
-                        found <- ValueSome existing[i].Data
-
-                    i <- i + 1
-
-                found
+                match
+                    existing
+                    |> Array.tryFind (fun entry -> String.Equals(entry.Id, resultId, StringComparison.Ordinal))
+                with
+                | Some entry -> ValueSome entry.Data
+                | None -> ValueNone
             | _ -> ValueNone
 
     member _.Remove(uri: Uri) =
