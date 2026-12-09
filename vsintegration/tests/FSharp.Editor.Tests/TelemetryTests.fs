@@ -299,6 +299,25 @@ type TelemetryTests() =
         Assert.True((telemetry.Configure options).Enabled)
 
     [<Theory>]
+    [<InlineData(false)>]
+    [<InlineData(true)>]
+    member _.``Server configuration replies deserialize with System.Text.Json``(webDefaults: bool) =
+        let options =
+            if webDefaults then
+                System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)
+            else
+                System.Text.Json.JsonSerializerOptions()
+
+        let result =
+            System.Text.Json.JsonSerializer.Deserialize<HighlightingTelemetryConfigurationResult>(
+                """{"Generation":5,"SemanticTokensEnabled":true}""",
+                options
+            )
+
+        Assert.Equal(5L, result.Generation)
+        Assert.True(result.SemanticTokensEnabled)
+
+    [<Theory>]
     [<InlineData("null")>]
     [<InlineData("timeout")>]
     [<InlineData("disconnect")>]

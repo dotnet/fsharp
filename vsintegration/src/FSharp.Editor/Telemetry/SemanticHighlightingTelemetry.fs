@@ -21,8 +21,9 @@ type internal HighlightingTelemetryConfiguration =
         Enabled: bool
     |}
 
+// Public so System.Text.Json, which only uses public constructors, can deserialize the server's reply.
 [<CLIMutable>]
-type internal HighlightingTelemetryConfigurationResult =
+type HighlightingTelemetryConfigurationResult =
     {
         Generation: int64
         SemanticTokensEnabled: bool
