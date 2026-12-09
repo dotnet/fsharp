@@ -1243,3 +1243,78 @@ module Library =
               (fun assembly ->
                   Assert.Equal(226, runOf assembly)
                   Assert.Same(dependencyAttributeOf assembly "Point", dependencyAttributeOf assembly "Size")) ]
+
+    // Types of the source with the names of generated classes: the exact occurrence form, a later
+    // generation, a type in a nested module, the case of a union, and '@' names that share a basic
+    // name. A lambda above them is a class that code generation makes.
+    let private declaredClassSource (step: int) (customerW: bool) (order: int) (itemA: bool) (itemC: int) =
+        let w = if customerW then "\n    member _.W = 5" else ""
+        let useW = if customerW then " + ``Customer@hotreload#g0_o0``().W" else ""
+        let a = if itemA then "type ``Item@a``() =\n    member _.V = 6\n\n" else ""
+        let useA = if itemA then " + ``Item@a``().V" else ""
+
+        $"""module Sample.Probe
+
+let numbers (xs: int list) = xs |> List.map (fun x -> x + {step}) |> List.sum
+
+type ``Customer@hotreload#g0_o0``() =
+    member _.V = 1{w}
+
+module Inner =
+    type ``Order@hotreload#guide``() =
+        member _.V = {order}
+
+type Shape =
+    | ``Circle@hotreload#g1_o0`` of int
+    | Square
+
+{a}type ``Item@b``() =
+    member _.V = 3
+
+type ``Item@c``() =
+    member _.V = {itemC}
+
+let radius shape =
+    match shape with
+    | ``Circle@hotreload#g1_o0`` r -> r
+    | Square -> 0
+
+let run () =
+    string (``Customer@hotreload#g0_o0``().V{useW}) + ","
+    + string (Inner.``Order@hotreload#guide``().V) + ","
+    + string (radius (``Circle@hotreload#g1_o0`` 9)) + ","
+    + string (``Item@b``().V + ``Item@c``().V{useA}) + ","
+    + string (numbers [ 1; 2; 3 ])
+"""
+
+    [<Theory>]
+    [<InlineData(true, false)>]
+    [<InlineData(false, false)>]
+    [<InlineData(true, true)>]
+    [<InlineData(false, true)>]
+    let ``Types that the source names like generated classes take edits like other types``
+        (withHotReloadNames: bool)
+        (diskStarted: bool)
+        =
+        // The session took each type with '@' in its name for a generated class. It refused a
+        // member added to such a type, and the type added next to others of the same basic name.
+        let names (options: FSharpProjectOptions) =
+            if withHotReloadNames then
+                options
+            else
+                { options with
+                    OtherOptions = options.OtherOptions |> Array.filter (fun option -> option <> "--test:HotReloadDeltas") }
+
+        let returns (expected: string) (assembly: Assembly) =
+            Assert.Equal(expected, assembly.GetType("Sample.Probe", true).GetMethod("run").Invoke(null, [||]) :?> string)
+
+        applyGenerationsAndVerifyCore
+            diskStarted
+            names
+            newTypeCapabilities
+            "declared-classes"
+            (declaredClassSource 1 false 2 false 4)
+            (returns "1,2,9,7,9")
+            [ declaredClassSource 1 true 2 false 4, returns "6,2,9,7,9"
+              declaredClassSource 2 true 8 false 4, returns "6,8,9,7,12"
+              declaredClassSource 2 true 8 true 7, returns "6,8,9,16,12" ]
