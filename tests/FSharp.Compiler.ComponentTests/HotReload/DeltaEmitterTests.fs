@@ -3055,3 +3055,266 @@ module DeltaEmitterTests =
         Assert.False(StringHandle.op_Implicit(moduleDef.Name).IsNil, "Module name handle should be present.")
 
         ()
+
+    // -----------------------------------------------------------------------------
+    // Framework types that the compiler embeds
+    // -----------------------------------------------------------------------------
+
+    let private dependencyAttributeName =
+        "System.Diagnostics.CodeAnalysis.DynamicDependencyAttribute"
+
+    /// createModule with a top-level class named DynamicDependencyAttribute. The compiler embeds it as
+    /// an internal attribute marked CompilerGenerated. A source declares it as a public class.
+    let private createModuleWithDependencyAttribute compilerShape returnValue =
+        let ilg = PrimaryAssemblyILGlobals
+        let moduleDef = createModule returnValue
+
+        let compilerGenerated =
+            mkILCustomAttribute (
+                mkILTyRef (ilg.typ_Object.TypeRef.Scope, "System.Runtime.CompilerServices.CompilerGeneratedAttribute"),
+                [],
+                [],
+                []
+            )
+
+        let attributeType =
+            mkILGenericClass (
+                dependencyAttributeName,
+                (if compilerShape then ILTypeDefAccess.Private else ILTypeDefAccess.Public),
+                ILGenericParameterDefs.Empty,
+                ilg.typ_Attribute,
+                [],
+                mkILMethods [],
+                mkILFields [],
+                emptyILTypeDefs,
+                mkILProperties [],
+                mkILEvents [],
+                (if compilerShape then mkILCustomAttrs [ compilerGenerated ] else emptyILCustomAttrs),
+                ILTypeInit.BeforeField
+            )
+
+        { moduleDef with
+            TypeDefs = mkILTypeDefs (moduleDef.TypeDefs.AsList() @ [ attributeType ])
+        }
+
+    let private addedType (path: string list) (name: string) : SymbolId =
+        {
+            Path = path
+            LogicalName = name
+            Stamp = 0L
+            Kind = SymbolKind.Entity
+            MemberKind = None
+            IsSynthesized = false
+            CompiledName = None
+            TotalArgCount = None
+            GenericArity = None
+            ParameterTypeIdentities = None
+            ReturnTypeIdentity = None
+        }
+
+    /// A request for an edit that updates one method and declares the added types.
+    let private declaringRequest (baseline: FSharpEmitBaseline) (method: MethodDefinitionKey) moduleDef declared capabilities =
+        {
+            IlxDeltaRequest.Baseline = baseline
+            UpdatedTypes = [ method.DeclaringType ]
+            UpdatedMethods = [ method ]
+            UpdatedAccessors = []
+            Module = moduleDef
+            SymbolChanges =
+                Some
+                    {
+                        Added = declared
+                        Updated = []
+                        Deleted = []
+                        Synthesized = []
+                        RudeEdits = []
+                        RequiredCapabilities = capabilities
+                    }
+            CurrentGeneration = 1
+            PreviousGenerationId = None
+            SynthesizedNames = None
+            EmittedArtifacts = None
+        }
+
+    let private newTypeCapabilities =
+        [
+            EditAndContinueCapability.Baseline
+            EditAndContinueCapability.AddMethodToExistingType
+            EditAndContinueCapability.NewTypeDefinition
+        ]
+
+    let private addedTypeRows (delta: IlxDelta) =
+        delta.EncMap |> Array.filter (fun (table, _) -> table = TableNames.TypeDef)
+
+    [<Theory>]
+    [<InlineData(true, false)>]
+    [<InlineData(false, true)>]
+    let ``emitDelta adds a type with an embeddable name that the compiler embedded or the edit declares`` (compilerShape: bool, declared: bool) =
+        let baseline = (TestHelpers.createBaselineFromModule (createModule 42)).Baseline
+
+        let declaredTypes =
+            if declared then
+                [ addedType [ "System"; "Diagnostics"; "CodeAnalysis" ] "DynamicDependencyAttribute" ]
+            else
+                []
+
+        let moduleDef =
+            createModuleWithDependencyAttribute compilerShape 43 |> TestHelpers.withDebuggableAttribute
+
+        let delta =
+            emitDelta (declaringRequest baseline (methodKey baseline "GetValue") moduleDef declaredTypes newTypeCapabilities)
+
+        let row = baseline.Metadata.TableRowCounts.[TableNames.TypeDef.Index] + 1
+        Assert.Equal<(TableName * int) array>([| TableNames.TypeDef, row |], addedTypeRows delta)
+        Assert.Equal(0x02000000 ||| row, delta.UpdatedBaseline.Value.TypeTokens.[dependencyAttributeName])
+
+    // The emitter refuses a type with an embeddable name that the edit does not declare, unless the
+    // compiler embedded it and the edit already requires NewTypeDefinition. An edit that embeds a type
+    // without adding a declared type stays unsupported even on a runtime that has NewTypeDefinition.
+    [<Theory>]
+    [<InlineData(false, true, "which the edit does not declare")>]
+    [<InlineData(true, false, "adds no declared type")>]
+    let ``emitDelta refuses an undeclared type with an embeddable name unless the compiler embedded it for an edit that adds types``
+        (compilerShape: bool, requiresNewTypeDefinition: bool, reason: string)
+        =
+        let baseline = (TestHelpers.createBaselineFromModule (createModule 42)).Baseline
+
+        let capabilities =
+            if requiresNewTypeDefinition then
+                newTypeCapabilities
+            else
+                [ EditAndContinueCapability.Baseline ]
+
+        let moduleDef =
+            createModuleWithDependencyAttribute compilerShape 43 |> TestHelpers.withDebuggableAttribute
+
+        let request =
+            declaringRequest baseline (methodKey baseline "GetValue") moduleDef [] capabilities
+
+        let error =
+            Assert.Throws<HotReloadUnsupportedEditException>(fun () -> emitDelta request |> ignore)
+
+        Assert.Contains($"'{dependencyAttributeName}'", error.Message)
+        Assert.Contains(reason, error.Message)
+
+    /// Compiles one generation of a library against the netstandard2.0 references, which lack
+    /// DynamicDependencyAttribute, and reads the image back as the module that a compile hands to the
+    /// emitter.
+    let private compileAgainstNetStandard20 (folder: string) (generation: int) (source: string) =
+        let generationFolder = Path.Combine(folder, $"gen{generation}")
+        Directory.CreateDirectory generationFolder |> ignore
+        let sourcePath = Path.Combine(generationFolder, "Library.fs")
+        let assemblyPath = Path.Combine(generationFolder, "Library.dll")
+        File.WriteAllText(sourcePath, source)
+
+        let diagnostics, _ =
+            FSharp.Compiler.CodeAnalysis.FSharpChecker.Create().Compile
+                [|
+                    "fsc.exe"
+                    "--target:library"
+                    "--noframework"
+                    "--targetprofile:netstandard"
+                    "--optimize-"
+                    "--debug:portable"
+                    "--deterministic"
+                    $"--out:{assemblyPath}"
+                    $"-r:{typeof<unit>.Assembly.Location}"
+                    for reference in FSharp.Test.Utilities.TargetFrameworkUtil.getFileReferences FSharp.Test.Utilities.TargetFramework.NetStandard20 do
+                        $"-r:{reference}"
+                    sourcePath
+                |]
+            |> Async.RunSynchronously
+
+        Assert.Empty(
+            diagnostics
+            |> Array.filter (fun diagnostic -> diagnostic.Severity = FSharp.Compiler.Diagnostics.FSharpDiagnosticSeverity.Error)
+        )
+
+        let options: FSharp.Compiler.AbstractIL.ILBinaryReader.ILReaderOptions =
+            {
+                pdbDirPath = None
+                reduceMemoryUsage = FSharp.Compiler.AbstractIL.ILBinaryReader.ReduceMemoryFlag.Yes
+                metadataOnly = FSharp.Compiler.AbstractIL.ILBinaryReader.MetadataOnlyFlag.No
+                tryGetMetadataSnapshot = fun _ -> None
+            }
+
+        (FSharp.Compiler.AbstractIL.ILBinaryReader.OpenILModuleReaderFromBytes assemblyPath (File.ReadAllBytes assemblyPath) options)
+            .ILModuleDef
+
+    let private recordLibrary (types: string) (run: string) =
+        $"module Sample\n\n{types}let run () =\n    {run}\n"
+
+    // The edit of the Windows report: a class and the first record of the library.
+    let private firstRecordTypes =
+        "type Other(seed: int) =\n    member _.Run() = seed + 1\n    member val Label = \"a\" with get, set\n    interface System.IDisposable with\n        member _.Dispose() = ()\n\ntype Point = { X: int; Y: int }\n\n"
+
+    let private firstRecordRun =
+        "use other = new Other(41)\n    other.Run() + other.Label.Length + (if { X = 1; Y = 2 } = { X = 1; Y = 2 } then 100 else 0)"
+
+    [<FactForNETCOREAPP>]
+    let ``emitDelta adds the framework types that the first record embeds, and the next record reuses them`` () =
+#if NETCOREAPP
+        let folder = Path.Combine(Path.GetTempPath(), "fsharp-hotreload-first-record", Guid.NewGuid().ToString("N"))
+
+        try
+            let compile = compileAgainstNetStandard20 folder
+            let artifacts = TestHelpers.createBaselineFromModule (compile 0 (recordLibrary "" "1"))
+            let run = methodKeyByName artifacts.Baseline "Sample" "run"
+
+            let generation1 =
+                emitDelta (
+                    declaringRequest
+                        artifacts.Baseline
+                        run
+                        (compile 1 (recordLibrary firstRecordTypes firstRecordRun))
+                        [ addedType [ "Sample" ] "Other"; addedType [ "Sample" ] "Point" ]
+                        newTypeCapabilities
+                )
+
+            // Other, Point, and the attribute and enum that the compiler embeds for the
+            // DynamicDependencyAttribute on the constructor of Point.
+            Assert.Equal(4, (addedTypeRows generation1).Length)
+
+            let generation2 =
+                emitDelta
+                    { declaringRequest
+                          generation1.UpdatedBaseline.Value
+                          run
+                          (compile
+                              2
+                              (recordLibrary
+                                  (firstRecordTypes + "type Size = { Width: int; Height: int }\n\n")
+                                  (firstRecordRun + " + (if { Width = 3; Height = 4 } = { Width = 3; Height = 4 } then 83 else 0)")))
+                          [ addedType [ "Sample" ] "Size" ]
+                          newTypeCapabilities with
+                        CurrentGeneration = 2
+                        PreviousGenerationId = Some generation1.GenerationId
+                    }
+
+            // The next record reuses the embedded types.
+            Assert.Equal(1, (addedTypeRows generation2).Length)
+
+            Assert.SkipUnless(MetadataUpdater.IsSupported, "Set DOTNET_MODIFIABLE_ASSEMBLIES=debug to enable runtime updates.")
+            let assembly = Assembly.Load(File.ReadAllBytes artifacts.AssemblyPath)
+
+            let dependencyAttributeOf (record: string) =
+                assembly.GetType($"Sample+{record}", true).GetConstructors()
+                |> Seq.collect _.GetCustomAttributesData()
+                |> Seq.map _.AttributeType
+                |> Seq.find (fun attributeType -> attributeType.FullName = dependencyAttributeName)
+
+            for delta, expected in [ generation1, 143; generation2, 226 ] do
+                let pdb = delta.Pdb |> Option.defaultValue [||]
+                MetadataUpdater.ApplyUpdate(assembly, delta.Metadata, delta.IL, pdb)
+                Assert.Equal(expected, assembly.GetType("Sample", true).GetMethod("run").Invoke(null, [||]) :?> int)
+
+            Assert.Same(assembly, (dependencyAttributeOf "Point").Assembly)
+            Assert.Same(dependencyAttributeOf "Point", dependencyAttributeOf "Size")
+        finally
+            try
+                Directory.Delete(folder, true)
+            with _ ->
+                ()
+#else
+        ()
+#endif
