@@ -139,10 +139,11 @@ let capabilityForAddition (kind: AdditionKind) : EditAndContinueCapability =
     | AdditionKind.StaticField -> EditAndContinueCapability.AddStaticFieldToExistingType
 
 /// Hot reload: when set, resumable computation expressions (task/taskSeq/user CEs) lower to
-/// reference-type (class) state machines, so adding/removing/reordering a let!/do!/yield is an
-/// AddInstanceFieldToExistingType + method update (Roslyn parity) rather than a forbidden
-/// struct re-layout. Must match the codegen gate (FSHARP_HOTRELOAD_CLASS_STATEMACHINES in
-/// IlxGen) so the classifier and the emitted state machine agree.
+/// reference-type (class) state machines, so a task that cannot suspend yet can take a new
+/// let!/do!/yield as an AddInstanceFieldToExistingType + method update (Roslyn parity) rather
+/// than a forbidden struct re-layout. Must match the codegen gate
+/// (FSHARP_HOTRELOAD_CLASS_STATEMACHINES in IlxGen) so the classifier and the emitted state
+/// machine agree.
 let classStateMachines (g: TcGlobals) =
     g.emitHotReloadClassStateMachines
     || isEnvVarTruthy EnvironmentVariableNames.HotReloadClassStateMachines
@@ -929,6 +930,8 @@ type private LoweredShapeCollector =
         // so the ORDER of the sequence is part of the state machine shape.
         ResumableCodeCalls: ResizeArray<string>
         QueryStructuralOperations: ResizeArray<string>
+        // False while every resumable call is a task builder step that cannot suspend.
+        mutable MayHaveResumePoint: bool
     }
 
 let private traitConstraintShapeDigest (g: TcGlobals) (typarOrdinals: Map<Stamp, int>) (denv: DisplayEnv) (traitInfo: TraitConstraintInfo) =
@@ -989,12 +992,33 @@ let rec private isReturnsResumableCodeAppTy g ty =
     else
         isResumableCodeAppTy g ty
 
+/// True for the intrinsic FSharp.Core TaskBuilderBase steps whose inline bodies reach no
+/// __resumableEntry (only ResumableCode.Yield has one), so a task built from them alone never
+/// suspends. Bind, ReturnFrom and the IAsyncDisposable Using can suspend.
+let private isTaskStepWithoutResumePoint (g: TcGlobals) (vref: ValRef) =
+    match vref.MemberInfo, vref.LogicalName with
+    | Some memberInfo, ("Delay" | "Zero" | "Return" | "Combine" | "While" | "TryWith" | "TryFinally" | "For") when
+        not vref.IsExtensionMember
+        ->
+        (try
+            // Baseline and updated trees can come from different imports. Match the assembly identity across both.
+            not vref.IsLocalRef
+            && vref.nlr.Ccu.ILScopeRef = g.fslibCcu.ILScopeRef
+            && memberInfo.ApparentEnclosingEntity.CompiledRepresentationForNamedType.FullName.Equals(
+                "Microsoft.FSharp.Control.TaskBuilderBase",
+                StringComparison.Ordinal
+            )
+         with RecoverableException _ ->
+             false)
+    | _ -> false
+
 let private collectLoweredShapeInfo (g: TcGlobals) (typarOrdinals: Map<Stamp, int>) (denv: DisplayEnv) (expr: Expr) =
     let collector =
         {
             LambdaArities = ResizeArray()
             ResumableCodeCalls = ResizeArray()
             QueryStructuralOperations = ResizeArray()
+            MayHaveResumePoint = false
         }
 
     // Strips wrappers off the applied function expression so builder member calls
@@ -1023,6 +1047,9 @@ let private collectLoweredShapeInfo (g: TcGlobals) (typarOrdinals: Map<Stamp, in
                      |> String.concat ","
 
                  collector.ResumableCodeCalls.Add $"{vref.LogicalName}<{instantiation}>({args.Length})"
+
+                 if not collector.MayHaveResumePoint && not (isTaskStepWithoutResumePoint g vref) then
+                     collector.MayHaveResumePoint <- true
              | _ -> ())
 
             walk funcExpr
@@ -1059,6 +1086,7 @@ let private collectLoweredShapeInfo (g: TcGlobals) (typarOrdinals: Map<Stamp, in
 
                 if isResumableTrait then
                     collector.ResumableCodeCalls.Add $"trait:{traitConstraintShapeDigest g typarOrdinals denv traitInfo}"
+                    collector.MayHaveResumePoint <- true
                 else
                     let traitDigest = traitConstraintShapeDigest g typarOrdinals denv traitInfo
                     addDistinct collector.QueryStructuralOperations traitDigest
@@ -1070,6 +1098,7 @@ let private collectLoweredShapeInfo (g: TcGlobals) (typarOrdinals: Map<Stamp, in
             // `ResumableCode(fun sm -> ...)`) is state machine structure too.
             if isResumableCodeAppTy g objTy then
                 collector.ResumableCodeCalls.Add "ResumableCode-delegate"
+                collector.MayHaveResumePoint <- true
 
             walk ctorCall
 
@@ -1106,7 +1135,7 @@ let private collectLoweredShapeInfo (g: TcGlobals) (typarOrdinals: Map<Stamp, in
 
     let queryDigest = formatLoweredShapeDigest collector.QueryStructuralOperations
 
-    lambdaDigest, stateMachineDigest, queryDigest
+    lambdaDigest, stateMachineDigest, queryDigest, collector.MayHaveResumePoint
 
 let rec private exprDigestCore (denv: DisplayEnv) (locals: LocalNames) (expr: Expr) = exprDigestChain denv locals 1 expr
 
@@ -2392,6 +2421,8 @@ type private BindingSnapshot =
         BodyHash: int
         LambdaShapeDigest: string
         StateMachineShapeDigest: string
+        /// False when the body cannot suspend, so no run can wait at a resume point of it.
+        MayHaveResumePoint: bool
         QueryShapeDigest: string
         // Structured lambda occurrence sequence (or the reason extraction was not possible,
         // in which case lambda classification falls back to LambdaShapeDigest).
@@ -2719,7 +2750,7 @@ let private snapshotBinding g denv path (TBind(var, expr, _)) =
     let symbol = symbolInfo.Symbol
     let isInstanceMember = symbolInfo.IsInstanceMember
 
-    let lambdaShapeDigest, stateMachineShapeDigest, queryShapeDigest =
+    let lambdaShapeDigest, stateMachineShapeDigest, queryShapeDigest, mayHaveResumePoint =
         collectLoweredShapeInfo g symbolInfo.TyparOrdinals denv expr
 
     let containingEntity = tryGetContainingEntityFullName var
@@ -2846,6 +2877,7 @@ let private snapshotBinding g denv path (TBind(var, expr, _)) =
         BodyHash = bodyHash
         LambdaShapeDigest = lambdaShapeDigest
         StateMachineShapeDigest = stateMachineShapeDigest
+        MayHaveResumePoint = mayHaveResumePoint
         QueryShapeDigest = queryShapeDigest
         LambdaOccurrenceData = lambdaOccurrenceData
         IsSynthesized = var.IsCompilerGenerated
@@ -3425,16 +3457,17 @@ let private compareBindings
         elif
             baselineBinding.StateMachineShapeDigest
             <> updatedBinding.StateMachineShapeDigest
-            && not (classStateMachines g)
+            && (baselineBinding.MayHaveResumePoint || not (classStateMachines g))
         then
             // The resumable-code call sequence changed: the lowering assigns resume-point
             // state numbers positionally, and the state machine struct's hoisted/awaiter
             // field layout follows the sequence, so adding, removing, or reordering steps
             // changes the state machine shape (C# parity: ChangingStateMachineShape; F#
             // task state machines are structs, so even append-only new awaits would
-            // change the immutable struct layout). Under class state machines (hot reload)
-            // this becomes an AddInstanceFieldToExistingType + method update and is handled
-            // below.
+            // change the immutable struct layout). Under class state machines (hot reload) a
+            // baseline that cannot suspend takes new steps as an AddInstanceFieldToExistingType
+            // + method update below. Otherwise a run suspended at a resume point resumes at its
+            // positional state number, which another step can hold after the edit.
             rude.Add(
                 {
                     Symbol = Some baselineBinding.Symbol
@@ -3495,10 +3528,14 @@ let private compareBindings
                             | LambdaEdit.CaptureSetChanged _ -> true
                             | _ -> false)
 
-                    if isResumableMember && classStateMachines g then
-                        // Class state machine (hot reload): adding/removing/reordering CE steps
-                        // (or churning their continuations/captures) grows or shrinks the state
-                        // machine's hoisted instance fields and updates MoveNext - an
+                    if
+                        isResumableMember
+                        && classStateMachines g
+                        && (not baselineBinding.MayHaveResumePoint || not hasStructuralLambdaEdit)
+                    then
+                        // Class state machine (hot reload): a baseline that cannot suspend can take
+                        // new CE steps, and any baseline can take edits inside its steps. New steps
+                        // grow the state machine's hoisted instance fields and update MoveNext - an
                         // AddInstanceFieldToExistingType + method update, not a forbidden struct
                         // re-layout (Roslyn parity: editing an existing state machine requires
                         // AddInstanceFieldToExistingType). The CE continuations are inlined into
@@ -3527,7 +3564,9 @@ let private compareBindings
                         // Even with an unchanged step sequence, structural lambda churn
                         // inside a resumable member (a CE continuation gained or lost, or
                         // its captures changed) re-lays-out the state machine struct's
-                        // hoisted fields; struct layouts are immutable under hot reload.
+                        // hoisted fields; struct layouts are immutable under hot reload. In a
+                        // class state machine that can suspend, a resumed run would read
+                        // hoisted values it never stored.
                         Some(
                             RudeEditKind.StateMachineShapeChange,
                             $"Resumable state-machine structure changed for '{baselineBinding.Symbol.QualifiedName}': computation-expression continuations were added, removed, or changed their captured values, which changes the state machine's hoisted-variable layout. This requires a rebuild."
@@ -4104,7 +4143,7 @@ type MemberDebugInfoInput =
 let private memberDebugInfoInput g denv path (TBind(var, expr, _)) =
     let symbolInfo = bindingSymbolInfo g path var
 
-    let _, stateMachineShapeDigest, _ =
+    let _, stateMachineShapeDigest, _, _ =
         collectLoweredShapeInfo g symbolInfo.TyparOrdinals denv expr
 
     let key =

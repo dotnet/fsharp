@@ -1121,8 +1121,9 @@ type Type =
 
     /// Runs an apply-update assertion with class-form resumable state machines enabled via the
     /// --test:HotReloadClassStateMachines compile flag (threaded through TcGlobals so the
-    /// baseline and delta compiles agree on the state machine shape), so that adding/removing a
-    /// let!/do! is an AddInstanceFieldToExistingType + method update rather than a struct re-layout.
+    /// baseline and delta compiles agree on the state machine shape), so that adding a let!/do! to a
+    /// task that cannot suspend yet is an AddInstanceFieldToExistingType + method update rather than a
+    /// struct re-layout.
     let private applyClassStateMachineUpdateAndAssertRuntimeResult testLabel baselineSource updatedSource baselineExpected updatedExpected =
         // The exact capabilities the class-state-machine shape edit requires (TypedTreeDiff's
         // requiredCapabilities for that path): an added hoisted field, plus the new/updated
@@ -1177,18 +1178,6 @@ type Type =
             taskClassSmAddBindSource
             "Hello, watch"
             "Hello, watch!"
-
-    [<Fact>]
-    let ``ApplyUpdate succeeds for task let-bang removal under class state machines`` () =
-        // Roslyn parity: removing an await/let! away from an active statement is an allowed
-        // Update (Yield_Delete). The baseline hoisted field simply becomes unused on the
-        // class state machine (reference types keep removed fields, like C#).
-        applyClassStateMachineUpdateAndAssertRuntimeResult
-            "task let-bang removal under class state machines"
-            taskClassSmAddBindSource
-            taskClassSmBaselineSource
-            "Hello, watch!"
-            "Hello, watch"
 
     let private taskClassSmLoopBaselineSource =
         """
@@ -1273,37 +1262,125 @@ type Type =
             "Hello, watch"
             "Hello, watch!"
 
-    [<Fact>]
-    let ``ApplyUpdate succeeds for task do-bang addition under class state machines`` () =
-        applyClassStateMachineUpdateAndAssertRuntimeResult
-            "task-do-bang-addition"
-            """
+    let private suspendedTaskSource (steps: string) =
+        $"""
 namespace Sample
 
 open System.Threading.Tasks
 
-type Type =
-    static member GetMessage() =
-        (task {
-            do! Task.Yield()
-            return "one"
-        }).GetAwaiter().GetResult()
-"""
-            """
-namespace Sample
-
-open System.Threading.Tasks
+type Gate() =
+    static member val Signal = TaskCompletionSource<string>() with get
+    static member val Runs = 0 with get, set
 
 type Type =
-    static member GetMessage() =
-        (task {
-            do! Task.Yield()
-            do! Task.Yield()
-            return "two"
-        }).GetAwaiter().GetResult()
+    static member Start() : Task<string> =
+        task {{
+            Gate.Runs <- Gate.Runs + 1
+{steps}
+        }}
+
+    static member Release(value: string) = Gate.Signal.SetResult value
+    static member Runs() = Gate.Runs
 """
-            "one"
-            "two"
+
+    /// A task suspends at its let! across two updates. Its body counts the runs, so a resume that
+    /// restarts the body shows as a second run. An edit that moves the resume point of the let! fails
+    /// before emission; the compatible update after it applies to the same generation.
+    [<Theory>]
+    [<InlineData("            return \"removed\"")>]
+    [<InlineData("            let! pre = Task.FromResult 41\n            let! extra = Gate.Signal.Task\n            return string pre + extra")>]
+    let ``A class state machine update that moves the resume point of a suspended task is rejected`` (refusedSteps: string) =
+        Assert.SkipUnless(MetadataUpdater.IsSupported, "Set DOTNET_MODIFIABLE_ASSEMBLIES=debug to enable runtime updates.")
+
+        let baselineSource =
+            suspendedTaskSource "            let! extra = Gate.Signal.Task\n            return \"baseline:\" + extra"
+
+        let checker = FSharpChecker.Create(keepAssemblyContents = true)
+        let projectDir = Path.Combine(Path.GetTempPath(), "fsharp-hotreload-suspended-task", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(projectDir) |> ignore
+        let fsPath = Path.Combine(projectDir, "Library.fs")
+        let dllPath = Path.Combine(projectDir, "Library.dll")
+        let runtimeDllPath = Path.Combine(projectDir, "Library.runtime.dll")
+        let loadContext = new AssemblyLoadContext($"fsharp-hotreload-suspended-{Guid.NewGuid():N}", isCollectible = true)
+
+        let compile (options: string[]) (sourceFiles: string[]) =
+            let diagnostics, _ =
+                checker.Compile(Array.concat [ [| "fsc.exe" |]; options; sourceFiles ]) |> Async.RunSynchronouslyImmediate
+
+            let errors = diagnostics |> Array.filter (fun d -> d.Severity = FSharpDiagnosticSeverity.Error)
+            if errors.Length > 0 then failwithf "compilation failed: %A" (errors |> Array.map _.Message)
+
+        try
+            File.WriteAllText(fsPath, baselineSource)
+
+            let projectOptions, _ =
+                checker.GetProjectOptionsFromScript(fsPath, SourceText.ofString baselineSource, assumeDotNetFramework = false, useSdkRefs = true, useFsiAuxLib = false)
+                |> Async.RunSynchronouslyImmediate
+
+            let projectOptions =
+                { projectOptions with
+                    SourceFiles = [| fsPath |]
+                    OtherOptions =
+                        Array.append
+                            [| "--target:library"; "--langversion:preview"; "--optimize-"; "--debug:portable"; "--deterministic"
+                               "--test:HotReloadDeltas"; "--test:HotReloadClassStateMachines"; $"--out:{dllPath}" |]
+                            projectOptions.OtherOptions }
+
+            checker.InvalidateAll()
+            compile projectOptions.OtherOptions projectOptions.SourceFiles
+
+            use session =
+                checker.CreateHotReloadSession(
+                    capabilities = [ "Baseline"; "AddInstanceFieldToExistingType"; "NewTypeDefinition"; "AddMethodToExistingType" ])
+
+            match session.AddProject(snapshotOf projectOptions) |> Async.RunSynchronouslyImmediate with
+            | Error error -> failwithf "failed to start hot reload session: %A" error
+            | Ok () -> ()
+
+            File.Copy(dllPath, runtimeDllPath, true)
+            File.Copy(Path.ChangeExtension(dllPath, ".pdb"), Path.ChangeExtension(runtimeDllPath, ".pdb"), true)
+            let assembly = loadContext.LoadFromAssemblyPath(runtimeDllPath)
+            let sampleType = assembly.GetType("Sample.Type", throwOnError = true)
+            let invoke name (args: obj[]) = sampleType.GetMethod(name, BindingFlags.Public ||| BindingFlags.Static).Invoke(null, args)
+
+            let running = invoke "Start" [||] :?> System.Threading.Tasks.Task<string>
+            Assert.False(running.IsCompleted, "The task must wait at its let! across the update.")
+            Assert.Equal(1, invoke "Runs" [||] :?> int)
+
+            let emitDelta (steps: string) =
+                File.WriteAllText(fsPath, suspendedTaskSource steps)
+                checker.NotifyFileChanged(fsPath, projectOptions) |> Async.RunSynchronouslyImmediate
+                compile projectOptions.OtherOptions projectOptions.SourceFiles
+                session.EmitDelta(snapshotOf projectOptions) |> Async.RunSynchronouslyImmediate
+
+            let generation () =
+                match session.TryGetProjectView(snapshotOf projectOptions) with
+                | ValueSome view -> view.CurrentGeneration, view.PreviousGenerationId, view.PendingUpdate.IsNone
+                | ValueNone -> failwith "Expected the session to hold the project."
+
+            let baselineGeneration = generation ()
+
+            match emitDelta refusedSteps with
+            | Error(FSharpHotReloadError.UnsupportedEdit edits) -> Assert.Contains(edits, fun edit -> edit.Id = "FSHRDL013")
+            | other -> failwithf "Expected FSHRDL013, got %A" other
+
+            Assert.Equal(baselineGeneration, generation ())
+
+            match emitDelta "            let! extra = Gate.Signal.Task\n            return \"edited:\" + extra" with
+            | Error error -> failwithf "EmitDelta failed: %A" error
+            | Ok delta ->
+                let pdb = delta.Pdb |> Option.defaultValue Array.empty
+                MetadataUpdater.ApplyUpdate(assembly, delta.Metadata.AsSpan(), delta.IL.AsSpan(), pdb.AsSpan())
+                session.Commit()
+
+            invoke "Release" [| box "x" |] |> ignore
+            Assert.True(running.Wait(TimeSpan.FromSeconds 10.0), "The task did not finish after the release.")
+            Assert.Equal("edited:x", running.Result)
+            Assert.Equal(1, invoke "Runs" [||] :?> int)
+        finally
+            try loadContext.Unload() with _ -> ()
+            try checker.InvalidateAll() with _ -> ()
+            try Directory.Delete(projectDir, true) with _ -> ()
 
     [<Fact>]
     let ``ApplyUpdate succeeds for a method-body edit around an unchanged task state machine`` () =

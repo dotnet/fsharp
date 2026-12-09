@@ -1282,6 +1282,68 @@ let runTask () =
         // The reorder surfaces as continuation capture churn inside a resumable member.
         Assert.Contains(result.RudeEdits, fun rude -> rude.Kind = RudeEditKind.StateMachineShapeChange)
 
+    /// With class state machines a task that cannot suspend can take new steps. A task that can keeps
+    /// its steps and their captures, because a suspended run resumes by position.
+    [<Theory>]
+    [<InlineData("added to a task that cannot suspend", false)>]
+    [<InlineData("appended after a resume point", true)>]
+    [<InlineData("reordered", true)>]
+    let ``class state machine steps change only where no run can be suspended`` (edit: string, rejected: bool) =
+        use harness = new DiffTestHarness([| "--test:HotReloadClassStateMachines" |])
+
+        let source (steps: string list) =
+            [ "module Library"; "open System.Threading.Tasks"; "let runTask () ="; "    task {"
+              for step in steps do
+                  "        " + step
+              "    }" ]
+            |> String.concat "\n"
+
+        let first = "let! first = Task.FromResult 1"
+        let second = "let! second = Task.FromResult 2"
+
+        let baselineSteps, updatedSteps =
+            match edit with
+            | "added to a task that cannot suspend" -> [ "return 0" ], [ first; "return first" ]
+            | "appended after a resume point" -> [ first; "return first" ], [ first; second; "return first - second" ]
+            | _ -> [ first; second; "return first - second" ], [ second; first; "return first - second" ]
+
+        harness.Rewrite(source baselineSteps)
+        let baseline = harness.Compile()
+        harness.Rewrite(source updatedSteps)
+        let updated = harness.Compile()
+
+        let result = harness.DiffWith EditAndContinueCapabilities.All baseline updated
+
+        if rejected then
+            Assert.Contains(result.RudeEdits, fun rude -> rude.Kind = RudeEditKind.StateMachineShapeChange)
+        else
+            Assert.Empty(result.RudeEdits)
+
+    [<Fact>]
+    let ``a custom resumable step can suspend even when its type and method names match FSharp.Core`` () =
+        use harness = new DiffTestHarness([| "--test:HotReloadClassStateMachines" |])
+
+        let source expression =
+            $"""
+namespace Microsoft.FSharp.Control
+
+open System.Threading.Tasks
+
+type TaskBuilderBase() =
+    member inline _.Return(t: Task<int>) : TaskCode<int, int> = task.Bind(t, task.Return)
+
+module Library =
+    let run (b: TaskBuilderBase) (t: Task<int>) = task.Run({expression})
+"""
+
+        harness.Rewrite(source "b.Return t")
+        let baseline = harness.Compile()
+        harness.Rewrite(source "if t.IsCompleted then b.Return (Task.FromResult 42) else b.Return t")
+        let updated = harness.Compile()
+
+        let result = harness.DiffWith EditAndContinueCapabilities.All baseline updated
+        Assert.Contains(result.RudeEdits, fun rude -> rude.Kind = RudeEditKind.StateMachineShapeChange)
+
     [<Fact>]
     let ``plain method gaining a while loop is a method body update`` () =
         use harness = new DiffTestHarness()
