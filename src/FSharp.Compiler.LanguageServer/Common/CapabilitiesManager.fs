@@ -33,15 +33,6 @@ type CapabilitiesManager(config: FSharpLanguageServerConfig, scOverrides: IServe
                         Identifier = "potato",
                         WorkspaceDiagnostics = true
                     )),
-            CodeActionProvider =
-                (if config.EnabledFeatures.CodeActions then
-                     System.Nullable(
-                         SumType<bool, CodeActionOptions>(
-                             CodeActionOptions(CodeActionKinds = [| CodeActionKind.QuickFix |], ResolveProvider = false)
-                         )
-                     )
-                 else
-                     System.Nullable()),
             SemanticTokensOptions =
                 addIf
                     config.EnabledFeatures.SemanticTokens

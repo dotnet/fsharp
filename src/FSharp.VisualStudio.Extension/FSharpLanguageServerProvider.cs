@@ -285,15 +285,14 @@ internal class FSharpLanguageServerProvider : LanguageServerProvider
 
         FSharp.Compiler.LanguageServer.Activity.listenToSome();
 
-        // Only semantic tokens are wired up. Diagnostics and code actions stay
-        // false here so the capabilities override (which also hardcodes them
-        // off) and the feature config agree. Synthetic projects for scripts and
+        // Only semantic tokens are wired up. Diagnostics stay false here so the
+        // capabilities override (which also hardcodes them off) and the feature
+        // config agree. Synthetic projects for scripts and
         // loose files only serve LSP highlighting; this server only starts when
         // that provider is selected (see InitializeAsync).
         var serverConfig = new FSharpLanguageServerConfig(
             new FSharpLanguageServerFeatures(
                 diagnostics: false,
-                codeActions: false,
                 semanticTokens: true,
                 syntheticProjects: true
                 ));

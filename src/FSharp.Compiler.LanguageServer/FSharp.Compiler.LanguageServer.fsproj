@@ -50,7 +50,6 @@
 		<Compile Include="Common\SemanticTokensRefreshQueue.fs" />
 		<Compile Include="Common\SyntheticProjects.fs" />
 		<Compile Include="Common\FSharpRequestContext.fs" />
-		<Compile Include="Handlers\CodeActionHandler.fs" />
 		<Compile Include="Handlers\LanguageFeaturesHandler.fs" />
 		<Compile Include="Handlers\SemanticTokensHandler.fs" />
 		<Compile Include="Handlers\ProjectContextsHandler.fs" />
