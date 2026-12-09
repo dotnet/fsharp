@@ -50,7 +50,7 @@ let private measurements (telemetry: RecordingTelemetry) =
 [<InlineData(false, true)>]
 [<InlineData(true, false)>]
 [<InlineData(true, true)>]
-let ``Semantic request telemetry distinguishes semantic data from lexical only results`` rangeRequest inProject =
+let ``Semantic request telemetry distinguishes registered and synthetic projects`` rangeRequest inProject =
     task {
         let telemetry = RecordingTelemetry()
         let! client = createClient telemetry
@@ -62,6 +62,7 @@ let ``Semantic request telemetry distinguishes semantic data from lexical only r
                 Uri(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString() + ".fs"))
 
         do! openDocument client uri content 1
+        do! waitUntil (fun () -> client.Workspace.Query.GetProjectSnapshotsForFile(uri).Length > 0)
         let! response =
             if rangeRequest then
                 pullSemanticTokensRange client uri (Range(Start = Position(Line = 0), End = Position(Line = 1, Character = 13)))
@@ -71,7 +72,8 @@ let ``Semantic request telemetry distinguishes semantic data from lexical only r
         Assert.NotEmpty(response.Data)
         let props = Assert.Single(measurements telemetry)
         Assert.Equal(box "completed", props["outcome"])
-        Assert.Equal(box inProject, props["semantic_data_available"])
+        Assert.Equal(box true, props["semantic_data_available"])
+        Assert.Equal(box (not inProject), props["synthetic_project"])
         Assert.Equal(box true, props["isOpenDocument"])
         Assert.Equal(box content.Length, props["document_length"])
         Assert.Equal(box (response.Data.Length / 5), props["token_count"])

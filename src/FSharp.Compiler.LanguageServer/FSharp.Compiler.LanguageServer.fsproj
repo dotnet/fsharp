@@ -48,6 +48,7 @@
 		<Compile Include="Common\LifecycleManager.fs" />
 		<Compile Include="Common\CapabilitiesManager.fs" />
 		<Compile Include="Common\SemanticTokensRefreshQueue.fs" />
+		<Compile Include="Common\SyntheticProjects.fs" />
 		<Compile Include="Common\FSharpRequestContext.fs" />
 		<Compile Include="Handlers\CodeActionHandler.fs" />
 		<Compile Include="Handlers\LanguageFeaturesHandler.fs" />

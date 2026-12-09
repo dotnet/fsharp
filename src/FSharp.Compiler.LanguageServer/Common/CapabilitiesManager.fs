@@ -22,7 +22,8 @@ type CapabilitiesManager(config: FSharpLanguageServerConfig, scOverrides: IServe
     let defaultCapabilities (_clientCapabilities: ClientCapabilities) =
         // TODO: don't register if dynamic registraion is supported
         ServerCapabilities(
-            TextDocumentSync = TextDocumentSyncOptions(OpenClose = true, Change = TextDocumentSyncKind.Full),
+            TextDocumentSync =
+                TextDocumentSyncOptions(OpenClose = true, Change = TextDocumentSyncKind.Full, Save = SumType<bool, SaveOptions>(true)),
             DiagnosticOptions =
                 addIf
                     config.EnabledFeatures.Diagnostics

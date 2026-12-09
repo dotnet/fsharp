@@ -25,6 +25,8 @@ type DocumentStateHandler() =
             contextHolder.UpdateWorkspace _.Files.Open(request.TextDocument.Uri, request.TextDocument.Text)
             context.OpenDocument(request.TextDocument.Uri)
 
+            context.SyntheticProjects.Update(request.TextDocument.Uri, request.TextDocument.Text)
+
             telemetry.ReportEvent(TelemetryEvents.DocumentOpened, [| "uri_hash", hash request.TextDocument.Uri :> obj |])
 
             Task.FromResult(SemanticTokensDeltaPartialResult())
@@ -36,10 +38,22 @@ type DocumentStateHandler() =
             =
             let contextHolder = context.LspServices.GetRequiredService<ContextHolder>()
 
-            contextHolder.UpdateWorkspace _.Files.Edit(request.TextDocument.Uri, request.ContentChanges.[0].Text)
+            let text = request.ContentChanges[0].Text
+
+            contextHolder.UpdateWorkspace _.Files.Edit(request.TextDocument.Uri, text)
             context.OpenDocument(request.TextDocument.Uri)
 
+            context.SyntheticProjects.Update(request.TextDocument.Uri, text)
+
             Task.FromResult(SemanticTokensDeltaPartialResult())
+
+    interface INotificationHandler<DidSaveTextDocumentParams, FSharpRequestContext> with
+        [<LanguageServerEndpoint(Methods.TextDocumentDidSaveName, LanguageServerConstants.DefaultLanguageName)>]
+        member _.HandleNotificationAsync
+            (_request: DidSaveTextDocumentParams, context: FSharpRequestContext, _cancellationToken: CancellationToken)
+            =
+            context.SyntheticProjects.DocumentSaved()
+            Task.CompletedTask
 
     interface INotificationHandler<DidCloseTextDocumentParams, FSharpRequestContext> with
         [<LanguageServerEndpoint(Methods.TextDocumentDidCloseName, LanguageServerConstants.DefaultLanguageName)>]
@@ -50,6 +64,7 @@ type DocumentStateHandler() =
             let contextHolder = context.LspServices.GetRequiredService<ContextHolder>()
 
             contextHolder.UpdateWorkspace _.Files.Close(request.TextDocument.Uri)
+            context.SyntheticProjects.Remove(request.TextDocument.Uri)
             context.CloseDocument(request.TextDocument.Uri)
             context.ClearActiveProjectContext(request.TextDocument.Uri)
 

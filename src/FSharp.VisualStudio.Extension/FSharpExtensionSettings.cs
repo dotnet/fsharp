@@ -41,5 +41,13 @@ namespace FSharp.VisualStudio.Extension
         [
             (SemanticClassificationProvider, OLD),
         ];
+
+        // Registered by F# Interactive (FSharp.Editor's Unified Settings registration) and only read here,
+        // so scripts outside any project are checked like the legacy editor checks them.
+        public static SettingIdentifier<bool> InteractiveUseNetCore { get; } =
+            SettingIdentifier.Custom<bool>("languages.fsharp.interactive.useNetCore");
+
+        public static SettingIdentifier<bool> InteractivePreview { get; } =
+            SettingIdentifier.Custom<bool>("languages.fsharp.interactive.preview");
     }
 }

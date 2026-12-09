@@ -82,9 +82,9 @@ let ``GetProjectContexts response format matches VS expectations`` () =
     }
 
 [<Fact>]
-let ``GetProjectContexts returns empty list for file not in any project`` () =
+let ``GetProjectContexts returns empty list for file not in any project when synthetic projects are disabled`` () =
     task {
-        let! client = initializeLanguageServer None
+        let! client = createLanguageServer (FSharpWorkspace()) withoutSyntheticProjects
         let fileOnDisk = sourceFileOnDisk cleanCode
         do! openDocument client fileOnDisk cleanCode 1
 

@@ -2,9 +2,14 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 using System;
+using System.Diagnostics;
+using System.Linq;
 using Microsoft.Test.Apex;
+using Microsoft.Test.Apex.Editor;
 using Microsoft.Test.Apex.VisualStudio;
+using Microsoft.Test.Apex.VisualStudio.Shell;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using IReadOnlyCollection = System.Collections.Generic.IReadOnlyCollection<string>;
 
 namespace FSharp.Compiler.LanguageServer.IntegrationTests;
 
@@ -100,5 +105,85 @@ public class FSharpApexTestBase : ApexTest
         {
             VsHost?.Stop();
         }
+    }
+
+    protected static void SetSemanticClassificationProvider(string provider)
+    {
+        var settings = VsHost.Get<UnifiedSettingsService>();
+        settings.SetValue("fsharp.semanticClassificationProvider", provider);
+    }
+
+    protected static void AssertClassification(
+        ITextEditorTestExtension editor,
+        string text,
+        IReadOnlyCollection expectedClassifications,
+        int occurrence = 1)
+    {
+        var classification = WaitForClassification(editor, text, expectedClassifications, occurrence);
+
+        Assert.IsTrue(
+            IsExpectedClassification(classification.Name, expectedClassifications),
+            $"Expected '{text}' occurrence {occurrence} to have one of classifications " +
+            $"[{string.Join(", ", expectedClassifications)}], but got '{classification.Name}'. " +
+            $"All classifications: {string.Join(", ", editor.Classification.GetAllClassifications().Select(c => $"{c.Contents}:{c.Name}"))}");
+    }
+
+    private static Classification WaitForClassification(
+        ITextEditorTestExtension editor,
+        string text,
+        IReadOnlyCollection expectedClassifications,
+        int occurrence)
+    {
+        var sw = Stopwatch.StartNew();
+        Classification? lastClassification = null;
+
+        while (sw.Elapsed < TimeSpan.FromSeconds(120))
+        {
+            var position = PositionOf(editor.Contents, text, occurrence);
+            lastClassification = editor.Classification.GetClassification(editor.GetPositionFromBufferLocation(position));
+
+            if (lastClassification is not null && IsExpectedClassification(lastClassification.Name, expectedClassifications))
+            {
+                return lastClassification;
+            }
+
+            System.Threading.Thread.Sleep(500);
+        }
+
+        Assert.Fail(
+            $"Timed out waiting for '{text}' occurrence {occurrence} to have one of classifications " +
+            $"[{string.Join(", ", expectedClassifications)}]. Last classification: '{lastClassification?.Name ?? "<none>"}'.");
+
+        throw new InvalidOperationException("Unreachable");
+    }
+
+    private static bool IsExpectedClassification(string actualClassification, IReadOnlyCollection expectedClassifications)
+    {
+        var actualClassificationParts = actualClassification.Split(';');
+
+        return expectedClassifications.Any(expectedClassification =>
+            string.Equals(actualClassification, expectedClassification, StringComparison.Ordinal) ||
+            actualClassificationParts.Any(part => string.Equals(part, expectedClassification, StringComparison.Ordinal)) ||
+            actualClassificationParts.Any(part => string.Equals(part, $"Semantic - {expectedClassification}", StringComparison.Ordinal)) ||
+            actualClassification.Contains($"Semantic - {expectedClassification}", StringComparison.Ordinal));
+    }
+
+    private static int PositionOf(string contents, string text, int occurrence)
+    {
+        var start = 0;
+
+        for (var i = 0; i < occurrence; i++)
+        {
+            var index = contents.IndexOf(text, start, StringComparison.Ordinal);
+            Assert.AreNotEqual(-1, index, $"Could not find occurrence {occurrence} of '{text}'.");
+            start = index + text.Length;
+
+            if (i == occurrence - 1)
+            {
+                return index;
+            }
+        }
+
+        throw new InvalidOperationException("Unreachable");
     }
 }

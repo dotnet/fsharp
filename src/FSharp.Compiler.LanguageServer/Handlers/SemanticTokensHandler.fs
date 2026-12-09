@@ -34,6 +34,7 @@ type SemanticTokensHandler() =
                 checker.GetParsingOptionsFromCommandLineArgs(
                     [ uri.LocalPath ],
                     snapshot.ProjectConfig.CommandLineOptions,
+                    isInteractive = snapshot.UseScriptResolutionRules,
                     isEditing = true
                 )
 
@@ -50,6 +51,7 @@ type SemanticTokensHandler() =
             let mutable outcome = "faulted"
             let mutable contextSource = "default"
             let mutable semanticData = false
+            let mutable syntheticProject = false
             let mutable documentLength = -1
             let mutable spanLength = -1
             let mutable tokenCount = 0
@@ -80,6 +82,10 @@ type SemanticTokensHandler() =
                             )
 
                     ensureActiveContextUnchanged ()
+
+                    syntheticProject <-
+                        document.Snapshot
+                        |> Option.exists (fun snapshot -> context.SyntheticProjects.IsSynthetic snapshot.Identifier)
 
                     let sourceFile =
                         document.Snapshot
@@ -158,6 +164,7 @@ type SemanticTokensHandler() =
                         "isOpenDocument", context.IsDocumentOpen uri :> obj
                         "outcome", outcome :> obj
                         "semantic_data_available", semanticData :> obj
+                        "synthetic_project", syntheticProject :> obj
                         "token_count", tokenCount :> obj
                         "provider_duration_ms", stopwatch.ElapsedMilliseconds :> obj
                         "duration_ms", handlerStopwatch.ElapsedMilliseconds :> obj
