@@ -99,6 +99,31 @@ let ``No source and empty responses have distinct outcomes`` () =
         Assert.Equal(box "completed", events[1]["outcome"])
     }
 
+[<Theory>]
+[<InlineData(true)>]
+[<InlineData(false)>]
+let ``Range telemetry sends positions only for multi-line ranges`` (singleLine: bool) =
+    task {
+        let telemetry = RecordingTelemetry()
+        let! client = createClient telemetry
+        let content = "module M\nlet value = 1"
+        let uri = setupSingleFileProject client content
+        do! openDocument client uri content 1
+
+        let range =
+            if singleLine then
+                Range(Start = Position(Line = 1, Character = 4), End = Position(Line = 1, Character = 9))
+            else
+                Range(Start = Position(Line = 0), End = Position(Line = 1, Character = 13))
+
+        let! _ = pullSemanticTokensRange client uri range
+        let props = Assert.Single(measurements telemetry)
+        Assert.Equal(singleLine, props.ContainsKey "textSpanLength")
+
+        for name in [ "range_start_line"; "range_start_character"; "range_end_line"; "range_end_character" ] do
+            Assert.Equal(not singleLine, props.ContainsKey name)
+    }
+
 [<Fact>]
 let ``Delta semantic token telemetry records delta outcome and edit size`` () =
     task {

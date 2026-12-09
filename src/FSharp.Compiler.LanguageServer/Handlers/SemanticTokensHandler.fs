@@ -194,12 +194,12 @@ type SemanticTokensHandler() =
                         | ValueSome length -> "edit_data_length", length :> obj
                         | ValueNone -> ()
                         match range with
-                        | Some r ->
+                        | Some r when r.Start.Line <> r.End.Line ->
                             "range_start_line", r.Start.Line :> obj
                             "range_start_character", r.Start.Character :> obj
                             "range_end_line", r.End.Line :> obj
                             "range_end_character", r.End.Character :> obj
-                        | None -> ()
+                        | _ -> ()
                     |]
         }
         |> CancellableTask.start cancellationToken
