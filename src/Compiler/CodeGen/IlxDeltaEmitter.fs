@@ -1365,13 +1365,13 @@ let private buildParameterDefinitionRowsSnapshot
                                 | Some baselineName when name <> Some baselineName -> None
                                 | _ -> Some offset
                             | None ->
-                                // Added parameter rows must write their name into the delta
-                                // string heap; fresh-compile heap offsets are not valid
-                                // against the baseline+delta heap layout.
-                                if isAdded || parameter.Name.IsNil then
-                                    None
-                                else
-                                    Some(StringOffset(MetadataTokens.GetHeapOffset parameter.Name))
+                                // No committed offset: the row was added, or an earlier delta
+                                // renamed it and wrote the name into its own heap. Either way
+                                // the row writes its name into this delta's string heap.
+                                // Fresh-compile heap offsets are not valid against the
+                                // baseline+delta heap layout: a second rename that took one
+                                // resolved to whatever name sat at that baseline offset.
+                                None
 
                         parameter.Attributes, int parameter.SequenceNumber, name, resolvedOffset
                     | _ ->
