@@ -5451,13 +5451,14 @@ let private analyzeSequencePointChanges
     //   - Different        -> recompile the method body so its debug information stays accurate
     //     (Roslyn: trivia edits force a member body update)
     // Methods already recompiled by the request are excluded (the debugger ignores line deltas
-    // for recompiled methods). An empty committed snapshot (no baseline PDB) keeps this inert.
+    // for recompiled methods). A baseline without a portable PDB keeps this inert, and its fresh
+    // PDB is not read. A baseline PDB without sequence points still counts: its committed snapshot
+    // is empty until a delta gives a method its first points.
     let committedSequencePoints = request.Baseline.SequencePointSnapshots
 
     let freshSequencePointsByToken =
-        match effectiveDebugPdb with
-        | Some freshPdbBytes when not (Map.isEmpty committedSequencePoints) ->
-            ActiveStatementAnalysis.decodeMethodSequencePoints freshPdbBytes
+        match request.Baseline.PortablePdb, effectiveDebugPdb with
+        | Some _, Some freshPdbBytes -> ActiveStatementAnalysis.decodeMethodSequencePoints freshPdbBytes
         | _ -> Map.empty
 
     let lineShiftSegments, triviaRecompileTokens =
