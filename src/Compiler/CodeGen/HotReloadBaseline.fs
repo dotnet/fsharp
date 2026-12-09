@@ -337,8 +337,9 @@ type FSharpEmitBaseline =
         /// with the fresh compile's sequence points (updated methods get their delta-PDB points;
         /// unchanged methods get their line-shift-adjusted points, matching the line updates the
         /// host applied to the debugger). Line-shift detection and active-statement remapping diff
-        /// fresh compiles against this map; empty when the baseline had no portable PDB, which
-        /// keeps the sequence-point/active-statement machinery inert (fail closed).
+        /// fresh compiles against this map. It is empty when the baseline has no portable PDB, which
+        /// keeps the sequence-point/active-statement machinery inert (fail closed), and also when
+        /// the baseline PDB has no sequence points. PortablePdb tells the two apart.
         /// </summary>
         SequencePointSnapshots: Map<int, ActiveStatementAnalysis.MethodSequencePoints>
     }
