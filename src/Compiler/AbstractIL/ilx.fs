@@ -126,6 +126,9 @@ let mkILFreeVar (name, compgen, ty) =
 
 type IlxClosureRef = IlxClosureRef of ILTypeRef * IlxClosureLambdas * IlxClosureFreeVar[]
 
+[<Literal>]
+let ClosureInstanceFieldName = "@_instance"
+
 type IlxClosureSpec =
     | IlxClosureSpec of IlxClosureRef * ILGenericArgs * ILType * useStaticField: bool
 
@@ -157,7 +160,7 @@ type IlxClosureSpec =
     member x.GetStaticFieldSpec() =
         assert x.UseStaticField
         let formalCloTy = mkILFormalBoxedTy x.TypeRef (mkILFormalTypars x.GenericArgs)
-        mkILFieldSpecInTy (x.ILType, "@_instance", formalCloTy)
+        mkILFieldSpecInTy (x.ILType, ClosureInstanceFieldName, formalCloTy)
 
     override x.ToString() = x.TypeRef.ToString()
 
