@@ -1432,11 +1432,13 @@ and FSharpImplementationFileContents(cenv, mimpl) =
         | TMDefs mdefs ->
             [ for mdef in mdefs do yield! getDeclarations mdef ]
 
+    let declarations = lazy (getDeclarations contents)
+
     member _.QualifiedName = qname.Text
 
     member _.FileName = qname.Range.FileName
 
-    member _.Declarations = getDeclarations contents
+    member _.Declarations = declarations.Value
 
     member _.HasExplicitEntryPoint = hasExplicitEntryPoint
 

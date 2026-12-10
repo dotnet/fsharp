@@ -3363,6 +3363,37 @@ let ``Test ProjectForWitnesses2`` () =
       |> shouldEqual expected
 
 //---------------------------------------------------------------------------------------------------------
+// Declarations of an implementation file are converted once
+
+[<Fact>]
+let ``Declarations of an implementation file are converted once`` () =
+    let source = """
+module M
+
+let useAdd (a: int) (b: int) = a + b
+
+type C() =
+    member _.Twice(x: int) = x + x
+    """
+
+    let options = createProjectOptions [source] []
+    let exprChecker = FSharpChecker.Create(keepAssemblyContents=true, useTransparentCompiler=CompilerAssertHelpers.UseTransparentCompiler)
+    let wholeProjectResults = exprChecker.ParseAndCheckProject(options) |> Async.RunSynchronouslyImmediate
+
+    wholeProjectResults.Diagnostics.Length |> shouldEqual 0
+    wholeProjectResults.AssemblyContents.ImplementationFiles.Length |> shouldEqual 1
+    let file1 = wholeProjectResults.AssemblyContents.ImplementationFiles[0]
+
+    let firstRead = file1.Declarations
+    let secondRead = file1.Declarations
+
+    Assert.True(obj.ReferenceEquals(firstRead, secondRead), "Two reads of Declarations returned different instances.")
+
+    let printed = printDeclarations None firstRead |> Seq.toList
+    printed |> shouldEqual (printDeclarations None secondRead |> Seq.toList)
+    Assert.NotEmpty printed
+
+//---------------------------------------------------------------------------------------------------------
 // This project is for witness arguments, testing for https://github.com/dotnet/fsharp/issues/10364
 
 module internal ProjectForWitnesses3 =
