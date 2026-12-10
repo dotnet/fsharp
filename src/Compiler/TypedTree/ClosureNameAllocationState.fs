@@ -90,6 +90,9 @@ type ClosureNameStateHolder() =
     member _.SetDeclaredTypeNames(names: HashSet<string>) =
         lock syncRoot (fun () -> declaredTypeNames <- names)
 
+    /// Whether replay names have types to skip. The emit hook installs them only with the replay map.
+    member _.HasDeclaredTypes = lock syncRoot (fun () -> declaredTypeNames.Count > 0)
+
     /// Whether the source declares a type with this reference. A closure cannot take its name.
     member _.IsDeclaredType(typeRef: ILTypeRef) =
         lock syncRoot (fun () -> declaredTypeNames.Contains typeRef.BasicQualifiedName)
