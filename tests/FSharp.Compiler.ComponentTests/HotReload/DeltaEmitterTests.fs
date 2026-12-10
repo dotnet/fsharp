@@ -2007,6 +2007,112 @@ module DeltaEmitterTests =
             File.Delete artifacts.AssemblyPath
             artifacts.PdbPath |> Option.iter File.Delete
 
+    /// Sample.MethodDemo.GetMessage with one debug point in each document, in order.
+    let private createMultiDocumentMethodModule (documents: string list) (message: string) =
+        let ilg = PrimaryAssemblyILGlobals
+
+        let points =
+            documents
+            |> List.mapi (fun i name ->
+                let line = 10 * (i + 1)
+                ILDebugPoint.Create(ILSourceDocument.Create(None, None, None, name), line, 1, line, 20))
+
+        let instrs =
+            [
+                for i, point in List.indexed points do
+                    I_seqpoint point
+                    I_ldstr message
+
+                    if i < points.Length - 1 then AI_pop else I_ret
+            ]
+
+        let body =
+            mkMethodBody (false, [], 2, nonBranchingInstrsToCode instrs, Some points.Head, None)
+
+        let methodDef =
+            mkILNonGenericStaticMethod ("GetMessage", ILMemberAccess.Public, [], mkILReturn ilg.typ_String, body)
+
+        let typeDef =
+            mkILSimpleClass
+                ilg
+                ("Sample.MethodDemo",
+                 ILTypeDefAccess.Public,
+                 mkILMethods [ methodDef ],
+                 mkILFields [],
+                 emptyILTypeDefs,
+                 mkILProperties [],
+                 mkILEvents [],
+                 emptyILCustomAttrs,
+                 ILTypeInit.BeforeField)
+
+        mkILSimpleModule "SampleAssembly" "SampleModule" true (4, 0) false (mkILTypeDefs [ typeDef ]) None None 0 (mkILExportedTypes []) "v4.0.30319"
+
+    /// Each sequence point of a method, as (IL offset, span, document name), resolving document rows
+    /// against the reader's own Document table. A row that the table lacks reads as "<no row N>".
+    let private documentedPoints (reader: MetadataReader) (info: MethodDebugInformation) =
+        [
+            for point in info.GetSequencePoints() do
+                let row = MetadataTokens.GetRowNumber(DocumentHandle.op_Implicit point.Document)
+
+                let name =
+                    if row >= 1 && row <= reader.Documents.Count then
+                        reader.GetString (reader.GetDocument point.Document).Name
+                    else
+                        $"<no row {row}>"
+
+                point.Offset, (point.StartLine, point.StartColumn, point.EndLine, point.EndColumn), name
+        ]
+
+    [<Fact>]
+    let ``emitDelta writes the documents of a multi-document method into the delta PDB`` () =
+        // The edit adds a point in AAA.fs, which sorts before both baseline documents, so the fresh PDB
+        // numbers its Document rows differently from the baseline.
+        let artifacts =
+            TestHelpers.createBaselineFromModule (createMultiDocumentMethodModule [ "MethodDemo.fs"; "Other.fs" ] "before")
+
+        let updated =
+            createMultiDocumentMethodModule [ "AAA.fs"; "MethodDemo.fs"; "Other.fs" ] "after"
+            |> TestHelpers.withDebuggableAttribute
+
+        // The fresh full compile of the edited module is what the delta must match.
+        let fresh = TestHelpers.createBaselineFromModule updated
+
+        try
+            let baseline = artifacts.Baseline
+            let key = methodKeyByName baseline "Sample.MethodDemo" "GetMessage"
+
+            let request =
+                { IlxDeltaRequest.Baseline = baseline
+                  UpdatedTypes = [ "Sample.MethodDemo" ]
+                  UpdatedMethods = [ key ]
+                  UpdatedAccessors = []
+                  Module = updated
+                  SymbolChanges = None
+                  CurrentGeneration = 1
+                  PreviousGenerationId = None
+                  SynthesizedNames = None
+                  EmittedArtifacts = None }
+
+            let pdb = (emitDelta request).Pdb |> Option.defaultWith (fun () -> failwith "Expected a portable PDB delta.")
+            use provider = MetadataReaderProvider.FromPortablePdbImage(ImmutableArray.CreateRange pdb)
+            let reader = provider.GetMetadataReader()
+            let info = reader.GetMethodDebugInformation(Assert.Single reader.MethodDebugInformation)
+            Assert.True(info.Document.IsNil, "A method with points in more than one document has a nil Document column.")
+
+            let freshPdb = File.ReadAllBytes(Option.get fresh.PdbPath)
+            use freshProvider = MetadataReaderProvider.FromPortablePdbImage(ImmutableArray.CreateRange freshPdb)
+            let freshReader = freshProvider.GetMetadataReader()
+            let freshRow = MetadataTokens.GetRowNumber(MetadataTokens.EntityHandle(fresh.Baseline.MethodTokens[key]))
+            let expected = documentedPoints freshReader (freshReader.GetMethodDebugInformation(MetadataTokens.MethodDebugInformationHandle freshRow))
+
+            Assert.Equal<(int * (int * int * int * int) * string) seq>(expected, documentedPoints reader info)
+        finally
+            for path in [ artifacts.AssemblyPath; fresh.AssemblyPath ] do
+                File.Delete path
+
+            for path in [ artifacts.PdbPath; fresh.PdbPath ] do
+                path |> Option.iter File.Delete
+
     [<Fact>]
     let ``emitDelta adds method metadata rows for new method`` () =
         let baselineArtifacts =

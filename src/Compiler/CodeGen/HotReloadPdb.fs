@@ -56,6 +56,58 @@ let createSnapshot (pdbBytes: byte[]) : PortablePdbSnapshot =
             EntryPointToken = pdbMeta.EntryPointToken
         }
 
+/// Copies the sequence points blob of a method whose Document column is nil, because its points are in more
+/// than one document, into a delta PDB. Such a blob names its documents by row: the initial document and each
+/// document-record. A delta PDB has its own Document table, and readers resolve those rows against it: Roslyn's
+/// delta writer writes them that way, and DiaSymReader's UpdateSymbolStore reads them that way. A row of the
+/// fresh PDB means nothing there. So each one becomes the delta's row for the same document. Every other value
+/// is copied as it is.
+let private copyMultiDocumentSequencePoints (reader: MetadataReader) (blobHandle: BlobHandle) (deltaDocumentRow: int -> int) =
+    let mutable blob = reader.GetBlobReader blobHandle
+    let builder = BlobBuilder()
+
+    // Header: the local signature, then the initial document.
+    builder.WriteCompressedInteger(blob.ReadCompressedInteger())
+    builder.WriteCompressedInteger(deltaDocumentRow (blob.ReadCompressedInteger()))
+
+    let mutable firstRecord = true
+    let mutable firstVisiblePoint = true
+
+    while blob.RemainingBytes > 0 do
+        let offsetDelta = blob.ReadCompressedInteger()
+        builder.WriteCompressedInteger offsetDelta
+
+        if offsetDelta = 0 && not firstRecord then
+            // Document-record.
+            builder.WriteCompressedInteger(deltaDocumentRow (blob.ReadCompressedInteger()))
+        else
+            firstRecord <- false
+            let lineDelta = blob.ReadCompressedInteger()
+            builder.WriteCompressedInteger lineDelta
+
+            let columnDelta =
+                if lineDelta = 0 then
+                    blob.ReadCompressedInteger()
+                else
+                    blob.ReadCompressedSignedInteger()
+
+            if lineDelta = 0 then
+                builder.WriteCompressedInteger columnDelta
+            else
+                builder.WriteCompressedSignedInteger columnDelta
+
+            // A hidden point ends here. A visible point has its start line and column.
+            if lineDelta <> 0 || columnDelta <> 0 then
+                if firstVisiblePoint then
+                    builder.WriteCompressedInteger(blob.ReadCompressedInteger())
+                    builder.WriteCompressedInteger(blob.ReadCompressedInteger())
+                    firstVisiblePoint <- false
+                else
+                    builder.WriteCompressedSignedInteger(blob.ReadCompressedSignedInteger())
+                    builder.WriteCompressedSignedInteger(blob.ReadCompressedSignedInteger())
+
+    builder
+
 /// Emit a PDB delta for the given hot reload generation.
 /// Takes the metadata EncLog and EncMap (using TableName for type safety)
 /// and produces a Portable PDB delta that matches the metadata delta.
@@ -184,7 +236,16 @@ let emitDelta
                             let sequencePointsHandle =
                                 if methodInfo.SequencePointsBlob.IsNil then
                                     BlobHandle()
+                                elif methodInfo.Document.IsNil then
+                                    let deltaDocumentRow row =
+                                        let target = getOrAddDocument (MetadataTokens.DocumentHandle row)
+                                        MetadataTokens.GetRowNumber(DocumentHandle.op_Implicit target)
+
+                                    metadata.GetOrAddBlob(
+                                        copyMultiDocumentSequencePoints reader methodInfo.SequencePointsBlob deltaDocumentRow
+                                    )
                                 else
+                                    // One document, named by the Document column: the blob holds no document rows.
                                     metadata.GetOrAddBlob(reader.GetBlobBytes methodInfo.SequencePointsBlob)
 
                             metadata.AddMethodDebugInformation(targetDocument, sequencePointsHandle)
