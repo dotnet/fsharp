@@ -1423,6 +1423,7 @@ type FSharpChecker
                         (assignedNames |> Map.toList)
 
                 FSharp.Compiler.ClosureNameAllocationState.setAssignedClosureNames (tcGlobals.CompilerGlobalState.Value :> obj) assignedNames
+                HotReloadEmitHook.installDeclaredTypeNames tcGlobals.CompilerGlobalState.Value optimizedImpls
 
             let ctok = CompilationThreadToken()
             let staticLinker = StaticLink(ctok, tcConfig, tcImports, tcGlobals)
