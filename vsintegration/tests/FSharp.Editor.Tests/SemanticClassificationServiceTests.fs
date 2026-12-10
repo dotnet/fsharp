@@ -34,9 +34,7 @@ type SemanticClassificationPolicyTests() =
     [<InlineData("lsp", "Custom", true, false, true)>]
     [<InlineData("old", WorkspaceKind.Host, true, false, true)>]
     [<InlineData("old", WorkspaceKind.Host, false, false, true)>]
-    member _.``Legacy classification skips only LSP rendered documents``
-        (provider, workspaceKind, isOpen, isMetadata, expected)
-        =
+    member _.``Legacy classification skips only LSP rendered documents``(provider, workspaceKind, isOpen, isMetadata, expected) =
         Assert.Equal(expected, FSharpClassificationService.ShouldClassify(provider, workspaceKind, isOpen, isMetadata))
 
     [<Theory>]
