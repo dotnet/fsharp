@@ -4390,6 +4390,19 @@ let private collectDefinitionMappings
         let baselineName, baselineTokenOpt =
             resolveBaselineTypeFullName enclosing typeDef synthesized
 
+        // A type that the edit adds cannot take the place of a class that code generation made
+        // under the same name, such as a closure with an occurrence name.
+        if
+            baselineTokenOpt.IsSome
+            && addedUserTypeNames.Contains(normalizeTypePathName fullName)
+            && request.Baseline.SynthesizedTypeShapes.ContainsKey baselineName
+        then
+            raise (
+                HotReloadUnsupportedEditException(
+                    $"Edit adds the type '{fullName}', which has the name of the compiler-generated type '{baselineName}' in the running module. Please rebuild."
+                )
+            )
+
         // The runtime keeps the base type, interfaces and generic arity of an existing type, so
         // IL that uses a closure, object expression or state machine that changed them is invalid.
         let changedTypeIdentity =
