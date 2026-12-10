@@ -774,16 +774,43 @@ let private cleanUpGeneratedTypeName (nm: string) =
         (nm, IllegalCharactersInTypeAndNamespaceNames)
         ||> Array.fold (fun nm c -> nm.Replace(string c, "-"))
 
-/// Simple (unqualified) names of every TypeDef in the module, nested types included.
-let internal collectTypeDefSimpleNames (ilModule: ILModuleDef) : Set<string> =
+/// <summary>
+/// Simple (unqualified) names of every TypeDef in the module, nested types included, and of the
+/// TypeDefs among them that code generation made. A closure does not take the name of a type that
+/// the source declares where the closure nests, but a type of the source in another type can have
+/// the name of the closure.
+/// </summary>
+let internal collectTypeDefSimpleNames (ilModule: ILModuleDef) =
     let names = HashSet<string>(StringComparer.Ordinal)
+    let synthesizedNames = HashSet<string>(StringComparer.Ordinal)
 
-    let rec visit (typeDef: ILTypeDef) =
+    let rec visit (enclosing: ILTypeDef list) (typeDef: ILTypeDef) =
         names.Add typeDef.Name |> ignore
-        typeDef.NestedTypes.AsList() |> List.iter visit
 
-    ilModule.TypeDefs.AsList() |> List.iter visit
-    Set.ofSeq names
+        if isSynthesizedTypeDef enclosing typeDef then
+            synthesizedNames.Add typeDef.Name |> ignore
+
+        typeDef.NestedTypes.AsList() |> List.iter (visit (enclosing @ [ typeDef ]))
+
+    ilModule.TypeDefs.AsList() |> List.iter (visit [])
+    struct (Set.ofSeq names, Set.ofSeq synthesizedNames)
+
+/// <summary>
+/// The first name that the closure-name tables of a delta give a closure when only types that the
+/// source declares have the name in the fresh image. Code generation gives such a closure another
+/// name, because the source declares a type with the name where the closure nests, so the name
+/// does not identify the closure.
+/// </summary>
+let tryFindClosureNameOfSourceType (ilModule: ILModuleDef) (closureNameRows: Map<int, Map<int list, string>>) =
+    if Map.isEmpty closureNameRows then
+        None
+    else
+        let struct (names, synthesizedNames) = collectTypeDefSimpleNames ilModule
+
+        closureNameRows
+        |> Map.toSeq
+        |> Seq.collect (fun (_, namesByChain) -> namesByChain |> Map.toSeq |> Seq.map snd)
+        |> Seq.tryFind (fun name -> names.Contains name && not (synthesizedNames.Contains name))
 
 /// <summary>
 /// Reconstructs the per-method occurrence-chain -> closure-class-name tables from the
@@ -796,16 +823,19 @@ let internal collectTypeDefSimpleNames (ilModule: ILModuleDef) : Set<string> =
 ///  - a baseline containing any generation-suffixed TypeDef of generation >= 1 is a
 ///    mid-session artifact (a flag-on recapture emitted under an active session, whose
 ///    added closures carry their first-allocation generation); its names are NOT
-///    derivable from generation-0 identity, so no table is reconstructed at all;
-///  - per occurrence, a derived name must exist as a baseline TypeDef simple name.
-///    Occurrences that never lowered to a closure class are omitted, while surviving
-///    occurrence-derived closures stay replayable. A reconstructed table can never
-///    claim a name the baseline does not contain.
+///    derivable from generation-0 identity, so no table is reconstructed at all. A type
+///    that the source declares with such a name also stops the reconstruction;
+///  - per occurrence, a derived name must exist as the simple name of a baseline TypeDef
+///    that code generation made (synthesizedTypeDefSimpleNames). Occurrences that never
+///    lowered to a closure class are omitted, while surviving occurrence-derived closures
+///    stay replayable. A reconstructed table can never claim a name the baseline does not
+///    contain, or a name that only types of the source have.
 /// </summary>
 let deriveEncClosureNamesFromEncDebugInfos
     (encMethodDebugInfos: Map<int, EncMethodDebugInformation>)
     (methodNamesByToken: Map<int, string>)
     (typeDefSimpleNames: Set<string>)
+    (synthesizedTypeDefSimpleNames: Set<string>)
     : Map<int, Map<int list, string>> =
 
     if Map.isEmpty encMethodDebugInfos then
@@ -824,7 +854,7 @@ let deriveEncClosureNamesFromEncDebugInfos
             let hasReplayNamedTypeDef nameBase =
                 let prefix = nameBase + "@hotreload"
 
-                typeDefSimpleNames
+                synthesizedTypeDefSimpleNames
                 |> Set.exists (fun name ->
                     name.StartsWith(prefix, StringComparison.Ordinal)
                     && not (GeneratedNames.IsHotReloadGenerationSuffixedName name))
@@ -845,7 +875,7 @@ let deriveEncClosureNamesFromEncDebugInfos
                                 let chain = decodeOccurrenceKey closure.SyntaxOffset
                                 let name = ClosureNameAllocator.formatGenerationSuffixedClosureName nameBase 0 chain
 
-                                if Set.contains name typeDefSimpleNames then
+                                if Set.contains name synthesizedTypeDefSimpleNames then
                                     Some(chain, name)
                                 else
                                     None)
@@ -873,7 +903,7 @@ let deriveEncClosureNamesFromEncDebugInfos
                 |> Set.ofSeq
 
             let hasReplayOnlyTypeDef =
-                typeDefSimpleNames
+                synthesizedTypeDefSimpleNames
                 |> Set.exists (fun name ->
                     let basicName = GetBasicNameOfPossibleCompilerGeneratedName name
 
@@ -996,10 +1026,14 @@ let private createCore
         // hook additionally validates the reconstruction against the emit-time
         // stamp -> name recording).
         EncClosureNames =
+            let struct (typeDefSimpleNames, synthesizedTypeDefSimpleNames) =
+                collectTypeDefSimpleNames ilModule
+
             deriveEncClosureNamesFromEncDebugInfos
                 encMethodDebugInfos
                 (methodNamesByToken maps.MethodTokens)
-                (collectTypeDefSimpleNames ilModule)
+                typeDefSimpleNames
+                synthesizedTypeDefSimpleNames
         SequencePointSnapshots = sequencePointSnapshots
         ModuleNameOffset = None
     }
@@ -1257,10 +1291,14 @@ let resolveClosureNameRowsByToken
 /// createCore derivation over the final EncMethodDebugInfos.
 /// </summary>
 let deriveEncClosureNames (ilModule: ILModuleDef) (baseline: FSharpEmitBaseline) : Map<int, Map<int list, string>> =
+    let struct (typeDefSimpleNames, synthesizedTypeDefSimpleNames) =
+        collectTypeDefSimpleNames ilModule
+
     deriveEncClosureNamesFromEncDebugInfos
         baseline.EncMethodDebugInfos
         (methodNamesByToken baseline.MethodTokens)
-        (collectTypeDefSimpleNames ilModule)
+        typeDefSimpleNames
+        synthesizedTypeDefSimpleNames
 
 /// Per-member compiled-name -> occurrence-list view of an implementation, restricted to
 /// compiled names claimed by exactly one member binding (the shared fail-closed keying).

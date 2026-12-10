@@ -227,7 +227,8 @@ let pipeline (inputs: int list) =
 
     /// Simple names of every TypeDef (mirrors the private
     /// HotReloadBaseline.collectTypeDefSimpleNames over the IL tree, where top-level
-    /// names carry their namespace and nested names are simple).
+    /// names carry their namespace and nested names are simple). The sample declares no
+    /// type with a compiler-generated name, so code generation made each type that has one.
     let private typeDefSimpleNamesFromDisk (reader: MetadataReader) =
         reader.TypeDefinitions
         |> Seq.map (fun handle ->
@@ -265,7 +266,7 @@ let pipeline (inputs: int list) =
             let typeNames = typeDefSimpleNamesFromDisk reader
 
             let derive () =
-                FSharp.Compiler.HotReloadBaseline.deriveEncClosureNamesFromEncDebugInfos encInfos methodNames typeNames
+                FSharp.Compiler.HotReloadBaseline.deriveEncClosureNamesFromEncDebugInfos encInfos methodNames typeNames typeNames
 
             let derived = derive ()
 
