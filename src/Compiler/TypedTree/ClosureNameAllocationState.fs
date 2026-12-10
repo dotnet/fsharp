@@ -9,6 +9,8 @@ open System
 open System.Collections.Generic
 open System.Runtime.CompilerServices
 
+open FSharp.Compiler.AbstractIL.IL
+
 /// The per-compilation closure-name state. Exposed (not private) so IlxGen can
 /// resolve the owner's holder ONCE per codegen run and consult it directly at the
 /// per-closure/per-state-machine call sites instead of probing the weak table for
@@ -18,6 +20,8 @@ type ClosureNameStateHolder() =
     let syncRoot = obj ()
     let mutable recordedNamesByStamp: Dictionary<int64, string> voption = ValueNone
     let mutable assignedNamesByStamp: Map<int64, string> = Map.empty
+    // The qualified IL names of the types that the source declares. A replay name skips them.
+    let mutable declaredTypeNames = HashSet<string>(StringComparer.Ordinal)
     let synthesizedNameOverrides = Dictionary<string, string>(StringComparer.Ordinal)
     // State machine resume points recorded by IlxGen lowering, keyed by the
     // emitted state machine struct's full type name. Shares the recording lifecycle of
@@ -83,10 +87,18 @@ type ClosureNameStateHolder() =
             |> Seq.map (fun (KeyValue(key, value)) -> key, value)
             |> Map.ofSeq)
 
+    member _.SetDeclaredTypeNames(names: HashSet<string>) =
+        lock syncRoot (fun () -> declaredTypeNames <- names)
+
+    /// Whether the source declares a type with this reference. A closure cannot take its name.
+    member _.IsDeclaredType(typeRef: ILTypeRef) =
+        lock syncRoot (fun () -> declaredTypeNames.Contains typeRef.BasicQualifiedName)
+
     member _.Clear() =
         lock syncRoot (fun () ->
             recordedNamesByStamp <- ValueNone
             assignedNamesByStamp <- Map.empty
+            declaredTypeNames <- HashSet<string>(StringComparer.Ordinal)
             synthesizedNameOverrides.Clear()
             recordedResumePointsByTypeName <- ValueNone)
 
@@ -153,6 +165,10 @@ let applySynthesizedNameOverrides
 /// Installs the allocator-assigned stamp -> closure-name table for a delta compile.
 let setAssignedClosureNames (owner: obj) (names: Map<int64, string>) =
     (getOrCreateHolder owner).SetAssignedNames(names)
+
+/// Installs the qualified IL names of the types that the source declares, which replay names skip.
+let setDeclaredTypeNames (owner: obj) (names: HashSet<string>) =
+    (getOrCreateHolder owner).SetDeclaredTypeNames(names)
 
 /// Clears all closure-name state for the owner (recording and assigned names).
 let clearClosureNameState (owner: obj) =
