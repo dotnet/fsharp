@@ -20,14 +20,18 @@ open FSharp.Test.Compiler
 [<Collection(nameof NotThreadSafeResourceCollection)>]
 module ClosureIdentityTests =
 
-    let private compileHotReloadLibrary outputDirectory source =
+    let private compileHotReloadLibraryWith (extraOptions: string list) outputDirectory source =
         FSharp source
         |> withOptions [ "--langversion:preview"; "--debug+"; "--test:HotReloadDeltas"; "--optimize-" ]
+        |> withOptions extraOptions
         |> asLibrary
         |> withName "ClosureIdentitySample"
         |> withOutputDirectory (Some outputDirectory)
         |> compile
         |> shouldSucceed
+
+    let private compileHotReloadLibrary outputDirectory source =
+        compileHotReloadLibraryWith [] outputDirectory source
 
     let private getOutputPath = function
         | CompilationResult.Success s ->
@@ -261,6 +265,67 @@ let transform (input: int list) =
                     | i -> name.Substring(i + 1)
 
                 Assert.Contains(simpleName, chainedNames)
+        finally
+            global.FSharp.Compiler.HotReload.FSharpEditAndContinueLanguageService.Instance.ResetSessionState()
+            outputDirectory.Delete(true)
+
+    let private replayNamedSource (step: int) =
+        $"""
+module ClosureIdentitySample
+
+type ``Make@hotreload``() =
+    member _.Value = 7
+
+[<CompiledName("Make@hotreload-1")>]
+type Taken() =
+    member _.Value = 8
+
+type Customer() =
+    member _.Make(k: int) = System.Func<int, int>(fun v -> v + k + {step})
+
+type Shape =
+    | ``Scale@hotreload`` of int
+    | Empty
+
+    member _.Scale(k: int) = System.Func<int, int>(fun v -> v * k + {step})
+
+module Other =
+    type ``Build@hotreload``() =
+        member _.Value = 9
+
+let Build (k: int) = System.Func<int, int>(fun v -> v * 2 + k + {step})
+
+module Elsewhere =
+    let Make (k: int) = System.Func<int, int>(fun v -> v - k - {step})
+"""
+
+    /// The class of a delegate takes a replay name. Under --realsig- the classes of Customer.Make and
+    /// Shape.Scale nest in the module, where the source declares the first two replay names of Make.
+    /// Under --realsig+ they nest in their own types, and the class of a case of Shape has the first
+    /// replay name of Scale. Other declares the replay name of Build, but the class of Build nests in
+    /// the module. Body edits keep every name.
+    [<Theory>]
+    [<InlineData("--realsig-",
+                 "ClosureIdentitySample+Make@hotreload-2 ClosureIdentitySample+Scale@hotreload ClosureIdentitySample+Build@hotreload ClosureIdentitySample+Elsewhere+Make@hotreload-3")>]
+    [<InlineData("--realsig+",
+                 "ClosureIdentitySample+Customer+Make@hotreload ClosureIdentitySample+Shape+Scale@hotreload-1 ClosureIdentitySample+Build@hotreload ClosureIdentitySample+Elsewhere+Make@hotreload-1")>]
+    let ``a closure skips the replay names of the types that the source declares where it nests`` (realsig: string, closures: string) =
+        let outputDirectory = Directory.CreateTempSubdirectory("fsharp-closure-identity-")
+
+        try
+            // FS1104 warns that names with '@' are reserved for code generation.
+            let compileStep step =
+                replayNamedSource step
+                |> compileHotReloadLibraryWith [ realsig; "--nowarn:1104" ] outputDirectory
+                |> getHotReloadTypeNames
+
+            let gen1Names = compileStep 1
+
+            for closure in closures.Split(' ') do
+                Assert.Contains(closure, gen1Names)
+
+            Assert.Equal<string list>(gen1Names, compileStep 2)
+            Assert.Equal<string list>(gen1Names, compileStep 3)
         finally
             global.FSharp.Compiler.HotReload.FSharpEditAndContinueLanguageService.Instance.ResetSessionState()
             outputDirectory.Delete(true)
