@@ -28,7 +28,7 @@ type FSharpLspServices(serviceCollection: IServiceCollection) as this =
 
         member _.GetRequiredServices() = serviceProvider.GetServices()
 
-        member _.Dispose() = serviceProvider.Dispose()
+        member _.DisposeAsync() = serviceProvider.DisposeAsync()
 
         member _.TryGetService(``type``, service) =
             match serviceProvider.GetService(``type``) with

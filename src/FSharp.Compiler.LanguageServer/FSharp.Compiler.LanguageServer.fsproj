@@ -16,7 +16,7 @@
 		<!-- Pinned below the central versions: this LSP host targets the VS 17.x servicing baseline. -->
 		<PackageReference Include="Microsoft.VisualStudio.Threading" VersionOverride="17.12.21" />
 		<!-- Direct dependency with no transitive floor and no central PackageVersion, so pin it explicitly. -->
-		<PackageReference Include="StreamJsonRpc" VersionOverride="2.26.10" />
+		<PackageReference Include="StreamJsonRpc" VersionOverride="2.26.114" />
 		<PackageReference Include="Microsoft.VisualStudio.LanguageServer.Protocol.Extensions" />
 		<!-- Lift the host to CLaSP's floor: the Proxy references CLaSP with PrivateAssets="all". -->
 		<PackageReference Include="System.Text.Json" />
