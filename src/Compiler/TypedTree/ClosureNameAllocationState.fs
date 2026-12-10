@@ -11,6 +11,12 @@ open System.Runtime.CompilerServices
 
 open FSharp.Compiler.AbstractIL.IL
 
+/// The part of an assigned name before "@hotreload#g", which each closure of a member shares.
+let private assignedNameBase (name: string) =
+    match name.LastIndexOf(GeneratedNames.HotReloadGenerationSuffixedNameInfix, StringComparison.Ordinal) with
+    | -1 -> name
+    | index -> name.Substring(0, index)
+
 /// The per-compilation closure-name state. Exposed (not private) so IlxGen can
 /// resolve the owner's holder ONCE per codegen run and consult it directly at the
 /// per-closure/per-state-machine call sites instead of probing the weak table for
@@ -20,6 +26,11 @@ type ClosureNameStateHolder() =
     let syncRoot = obj ()
     let mutable recordedNamesByStamp: Dictionary<int64, string> voption = ValueNone
     let mutable assignedNamesByStamp: Map<int64, string> = Map.empty
+    // The assigned names by the base of the name, which is the same for each closure of a member.
+    let mutable assignedNamesByBase: Map<string, string list> = Map.empty
+    // Whether the source declares an assigned name of a member where its closures nest, by the
+    // qualified name of the base of the member there.
+    let declaredAssignedNames = Dictionary<string, bool>(StringComparer.Ordinal)
     // The qualified IL names of the types that the source declares. A replay name skips them.
     let mutable declaredTypeNames = HashSet<string>(StringComparer.Ordinal)
     let synthesizedNameOverrides = Dictionary<string, string>(StringComparer.Ordinal)
@@ -73,12 +84,42 @@ type ClosureNameStateHolder() =
     member _.SetAssignedNames(names: Map<int64, string>) =
         lock syncRoot (fun () ->
             assignedNamesByStamp <- names
+
+            assignedNamesByBase <-
+                (Map.empty, names)
+                ||> Map.fold (fun byBase _ name ->
+                    let nameBase = assignedNameBase name
+                    let sameBase = byBase |> Map.tryFind nameBase |> Option.defaultValue []
+                    Map.add nameBase (name :: sameBase) byBase)
+
+            declaredAssignedNames.Clear()
             synthesizedNameOverrides.Clear())
 
-    member _.TryGetAssignedName(stamp: int64) =
+    /// The assigned name of the closure. When the source declares a type with an assigned name of the
+    /// same member in the type where the closure nests, no closure of the member that nests there
+    /// takes an assigned name, and each keeps its replay name.
+    member _.TryGetAssignedName(stamp: int64, closureTypeRef: string -> ILTypeRef) =
         lock syncRoot (fun () ->
             match assignedNamesByStamp.TryGetValue stamp with
-            | true, name -> ValueSome name
+            | true, name when declaredTypeNames.Count = 0 -> ValueSome name
+            | true, name ->
+                let nameBase = assignedNameBase name
+                let key = (closureTypeRef nameBase).BasicQualifiedName
+
+                let declared =
+                    match declaredAssignedNames.TryGetValue key with
+                    | true, declared -> declared
+                    | _ ->
+                        let declared =
+                            assignedNamesByBase
+                            |> Map.tryFind nameBase
+                            |> Option.defaultValue [ name ]
+                            |> List.exists (fun name -> declaredTypeNames.Contains (closureTypeRef name).BasicQualifiedName)
+
+                        declaredAssignedNames[key] <- declared
+                        declared
+
+                if declared then ValueNone else ValueSome name
             | _ -> ValueNone)
 
     member _.SynthesizedNameOverrides() =
@@ -88,7 +129,9 @@ type ClosureNameStateHolder() =
             |> Map.ofSeq)
 
     member _.SetDeclaredTypeNames(names: HashSet<string>) =
-        lock syncRoot (fun () -> declaredTypeNames <- names)
+        lock syncRoot (fun () ->
+            declaredTypeNames <- names
+            declaredAssignedNames.Clear())
 
     /// Whether replay names have types to skip. The emit hook installs them only with the replay map.
     member _.HasDeclaredTypes = lock syncRoot (fun () -> declaredTypeNames.Count > 0)
@@ -101,6 +144,8 @@ type ClosureNameStateHolder() =
         lock syncRoot (fun () ->
             recordedNamesByStamp <- ValueNone
             assignedNamesByStamp <- Map.empty
+            assignedNamesByBase <- Map.empty
+            declaredAssignedNames.Clear()
             declaredTypeNames <- HashSet<string>(StringComparer.Ordinal)
             synthesizedNameOverrides.Clear()
             recordedResumePointsByTypeName <- ValueNone)
