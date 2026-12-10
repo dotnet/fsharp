@@ -36,8 +36,7 @@ type StableNiceNameGenerator =
 
     /// Like GetUniqueCompilerGeneratedName, but each fresh name that isTaken rejects gives way to the
     /// next fresh name.
-    member GetUniqueCompilerGeneratedName:
-        name: string * m: range * uniq: int64 * isTaken: (string -> bool) -> string
+    member GetUniqueCompilerGeneratedName: name: string * m: range * uniq: int64 * isTaken: (string -> bool) -> string
 
     /// Reset the stable-name cache and inner occurrence counters, so both the cached stable names and
     /// the underlying occurrence counters are cleared. See NiceNameGenerator.ResetCompilerGeneratedNameState.
