@@ -3733,3 +3733,70 @@ let Run (k: int) = 40 + k + 2
                 session
                 (createProjectSnapshot options)
                 "Edit adds the type 'RemovedClosure.Run@hotreload#g0_o0', which has the name of the compiler-generated type 'RemovedClosure.Run@hotreload#g0_o0'")
+
+    /// Library holds the edited Run as a module function, a member of a type in a module, or a member
+    /// of a type in the namespace. Unrelated and Outer.Inner hold closures that no edit touches.
+    let private sameNameSource (layout: string) (otherName: string) (step: int) =
+        let edited =
+            match layout with
+            | "function" -> $"module Library =\n    let Run (k: int) =\n        let g = fun (v: int) -> v + k + {step}\n        g\n"
+            | "member" ->
+                $"module Library =\n    type Runner() =\n        static member Run(k: int) =\n            let g = fun (v: int) -> v + k + {step}\n            g\n"
+            | _ -> $"type Runner() =\n    static member Run(k: int) =\n        let g = fun (v: int) -> v + k + {step}\n        g\n"
+
+        $"""
+namespace SameName
+
+module Other =
+    let {otherName} (k: int) = List.head [ (fun (v: int) -> v + k) ]
+
+module Unrelated =
+    let skip (k: int) = id (fun (x: int) -> x * k + 5)
+
+module Outer =
+    module Inner =
+        let skipNested (k: int) = id (fun (x: int) -> x * k + 6)
+
+{edited}"""
+
+    /// When another module has a function Run, the closures of both keep replay names, and the class of
+    /// the other Run has the name Run@hotreload. A body edit must update the class g@hotreload of the
+    /// edited Run, which nests in its module, its type or the startup class of the file. No edit
+    /// updates a class of an unrelated module.
+    [<Theory>]
+    [<InlineData("function", "Run", "-")>]
+    [<InlineData("function", "Run", "+")>]
+    [<InlineData("member", "Run", "-")>]
+    [<InlineData("member", "Run", "+")>]
+    [<InlineData("type", "Run", "-")>]
+    [<InlineData("type", "Run", "+")>]
+    [<InlineData("function", "Other", "-")>]
+    [<InlineData("function", "Other", "+")>]
+    let ``A body edit updates its own closure and no closure of an unrelated module`` (layout: string, otherName: string, realsig: string) =
+        withProjectDir "fcs-hotreload-same-name-companions" (fun projectDir ->
+            let fsPath = Path.Combine(projectDir, "Library.fs")
+            let dllPath = Path.Combine(projectDir, "Library.dll")
+            let checker = createChecker ()
+
+            let baselineSource = sameNameSource layout otherName 1
+
+            let options =
+                prepareProjectOptions checker fsPath dllPath baselineSource [ $"--realsig{realsig}" ]
+
+            FSharpEditAndContinueLanguageService.Instance.ResetSessionState()
+            writeAndCompile checker fsPath options baselineSource true
+
+            let baselineBytes = File.ReadAllBytes dllPath
+
+            use session = checker.CreateHotReloadSession()
+            addProjectOrFail session (createProjectSnapshot options)
+
+            writeAndCompile checker fsPath options (sameNameSource layout otherName 2) true
+            let delta = emitOrFail session (createProjectSnapshot options)
+            let updated = updatedMethodNames baselineBytes delta.UpdatedMethods
+
+            let closure =
+                if otherName = "Run" then "g@hotreload" else "Run@hotreload#g0_o0"
+
+            Assert.Contains($"{closure}::Invoke", updated)
+            Assert.Empty(updated |> List.filter _.StartsWith("skip", StringComparison.Ordinal)))
