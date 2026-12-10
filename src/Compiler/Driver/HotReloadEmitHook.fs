@@ -52,17 +52,20 @@ let private declaredTypeNames (FSharp.Compiler.TypedTree.CheckedAssemblyAfterOpt
 
     for implFile in implFiles do
         for entity in FSharp.Compiler.TypedTreeOps.ExprRemapping.allEntitiesOfModDef implFile.ImplFile.Contents do
-            match entity.CompiledRepresentation with
-            | FSharp.Compiler.TypedTree.CompiledTypeRepr.ILAsmNamed(typeRef, _, _) when not (entity.IsNamespace || entity.IsTypeAbbrev) ->
-                names.Add typeRef.BasicQualifiedName |> ignore
+            // A namespace, an abbreviation or an erased type emits no class. An erased provided type
+            // or a provided namespace has no compiled representation to read.
+            if not (entity.IsNamespace || entity.IsTypeAbbrev || entity.IsErased) then
+                match entity.CompiledRepresentation with
+                | FSharp.Compiler.TypedTree.CompiledTypeRepr.ILAsmNamed(typeRef, _, _) ->
+                    names.Add typeRef.BasicQualifiedName |> ignore
 
-                if entity.IsUnionTycon then
-                    // The class of a case without fields has a "_" before the name of the case.
-                    for unionCase in entity.UnionCasesArray do
-                        for caseClassName in [ unionCase.CompiledName; "_" + unionCase.CompiledName ] do
-                            names.Add (mkILTyRefInTyRef (typeRef, caseClassName)).BasicQualifiedName
-                            |> ignore
-            | _ -> ()
+                    if entity.IsUnionTycon then
+                        // The class of a case without fields has a "_" before the name of the case.
+                        for unionCase in entity.UnionCasesArray do
+                            for caseClassName in [ unionCase.CompiledName; "_" + unionCase.CompiledName ] do
+                                names.Add (mkILTyRefInTyRef (typeRef, caseClassName)).BasicQualifiedName
+                                |> ignore
+                | FSharp.Compiler.TypedTree.CompiledTypeRepr.ILAsmOpen _ -> ()
 
     names
 
