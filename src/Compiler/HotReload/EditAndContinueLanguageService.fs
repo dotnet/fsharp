@@ -78,8 +78,10 @@ type internal FSharpEditAndContinueLanguageService private (getSessionStore: uni
                 None
 
     /// The types that hold the compiler-generated classes that a method body of the fresh module
-    /// creates. Without realsig, the classes of a member nest in the module that holds its type, or,
-    /// for a type in a namespace, in the startup class of its file.
+    /// creates, or whose cached instance it loads: a closure with no captured values keeps one
+    /// instance in a static field of its class.
+    /// Without realsig, the classes of a member nest in the module that holds its type, or, for a
+    /// type in a namespace, in the startup class of its file.
     static let holdersOfCreatedClasses (lineNamed: bool) (ilModule: ILModuleDef) (methodKey: MethodDefinitionKey) =
         let rec tryFindTypeDef (enclosing: ILTypeDef list) (typeDefs: ILTypeDef list) =
             typeDefs
@@ -105,6 +107,11 @@ type internal FSharpEditAndContinueLanguageService private (getSessionStore: uni
                             match instr with
                             | I_newobj(methodSpec, _) ->
                                 yield! Option.toList (tryGetStartupRoot lineNamed methodSpec.MethodRef.DeclaringTypeRef.FullName)
+                            | I_ldsfld(_, fieldSpec) when
+                                fieldSpec.Name = AbstractIL.ILX.Types.ClosureInstanceFieldName
+                                && fieldSpec.DeclaringTypeRef.Scope.IsLocalRef
+                                ->
+                                yield! Option.toList (tryGetStartupRoot lineNamed fieldSpec.DeclaringTypeRef.FullName)
                             | _ -> ()
                     | None -> ()
             ]
@@ -165,7 +172,7 @@ type internal FSharpEditAndContinueLanguageService private (getSessionStore: uni
                     if directRoots.Length > 0 then
                         // A name match can be a class of another member with the same name, or a type
                         // that the source declares, in another module. The classes of the method nest
-                        // in its own type or in the types that hold the classes its body creates.
+                        // in its own type or in the types that hold the classes its body creates or loads.
                         directRoots,
                         updatedMethod.DeclaringType
                         :: holdersOfCreatedClasses lineNamed ilModule updatedMethod

@@ -82,6 +82,10 @@ type IlxClosureFreeVar =
 
 type IlxClosureRef = IlxClosureRef of ILTypeRef * IlxClosureLambdas * IlxClosureFreeVar[]
 
+/// The name of the static field that holds the one instance of a closure with no free variables
+[<Literal>]
+val ClosureInstanceFieldName: string = "@_instance"
+
 /// Represents a usage of a closure
 type IlxClosureSpec =
     | IlxClosureSpec of IlxClosureRef * ILGenericArgs * ILType * useStaticField: bool

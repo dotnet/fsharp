@@ -2335,14 +2335,17 @@ let Run (k: int) = 40 + k + 2
                 "Edit adds the type 'RemovedClosure.Run@hotreload#g0_o0', which has the name of the compiler-generated type 'RemovedClosure.Run@hotreload#g0_o0'")
 
     /// Library holds the edited Run as a module function, a member of a type in a module, or a member
-    /// of a type in the namespace. Unrelated and Outer.Inner hold closures that no edit touches.
-    let private sameNameSource (layout: string) (otherName: string) (step: int) =
+    /// of a type in the namespace. Unrelated and Outer.Inner hold closures that no edit touches. A
+    /// closure that captures no value is cached in a static field of its class.
+    let private sameNameSource (layout: string) (otherName: string) (captures: bool) (step: int) =
+        let captured = if captures then "k + " else ""
+
         let edited =
             match layout with
-            | "function" -> $"module Library =\n    let Run (k: int) =\n        let g = fun (v: int) -> v + k + {step}\n        g\n"
+            | "function" -> $"module Library =\n    let Run (k: int) =\n        let g = fun (v: int) -> v + {captured}{step}\n        g\n"
             | "member" ->
-                $"module Library =\n    type Runner() =\n        static member Run(k: int) =\n            let g = fun (v: int) -> v + k + {step}\n            g\n"
-            | _ -> $"type Runner() =\n    static member Run(k: int) =\n        let g = fun (v: int) -> v + k + {step}\n        g\n"
+                $"module Library =\n    type Runner() =\n        static member Run(k: int) =\n            let g = fun (v: int) -> v + {captured}{step}\n            g\n"
+            | _ -> $"type Runner() =\n    static member Run(k: int) =\n        let g = fun (v: int) -> v + {captured}{step}\n        g\n"
 
         $"""
 namespace SameName
@@ -2361,24 +2364,29 @@ module Outer =
 
     /// When another module has a function Run, the closures of both keep replay names, and the class of
     /// the other Run has the name Run@hotreload. A body edit must update the class g@hotreload of the
-    /// edited Run, which nests in its module, its type or the startup class of the file. No edit
-    /// updates a class of an unrelated module.
+    /// edited Run, which nests in its module, its type or the startup class of the file, also when Run
+    /// loads the cached instance of g instead of creating one. No edit updates a class of an unrelated
+    /// module.
     [<Theory>]
-    [<InlineData("function", "Run", "-")>]
-    [<InlineData("function", "Run", "+")>]
-    [<InlineData("member", "Run", "-")>]
-    [<InlineData("member", "Run", "+")>]
-    [<InlineData("type", "Run", "-")>]
-    [<InlineData("type", "Run", "+")>]
-    [<InlineData("function", "Other", "-")>]
-    [<InlineData("function", "Other", "+")>]
-    let ``A body edit updates its own closure and no closure of an unrelated module`` (layout: string, otherName: string, realsig: string) =
+    [<InlineData("function", "Run", "-", true)>]
+    [<InlineData("function", "Run", "+", true)>]
+    [<InlineData("member", "Run", "-", true)>]
+    [<InlineData("member", "Run", "+", true)>]
+    [<InlineData("type", "Run", "-", true)>]
+    [<InlineData("type", "Run", "+", true)>]
+    [<InlineData("function", "Other", "-", true)>]
+    [<InlineData("function", "Other", "+", true)>]
+    [<InlineData("member", "Run", "-", false)>]
+    [<InlineData("member", "Run", "+", false)>]
+    [<InlineData("type", "Run", "-", false)>]
+    [<InlineData("type", "Run", "+", false)>]
+    let ``A body edit updates its own closure and no closure of an unrelated module`` (layout: string, otherName: string, realsig: string, captures: bool) =
         withProjectDir "fcs-hotreload-same-name-companions" (fun projectDir ->
             let fsPath = Path.Combine(projectDir, "Library.fs")
             let dllPath = Path.Combine(projectDir, "Library.dll")
             let checker = createChecker ()
 
-            let baselineSource = sameNameSource layout otherName 1
+            let baselineSource = sameNameSource layout otherName captures 1
 
             let options =
                 prepareProjectOptions checker fsPath dllPath baselineSource [ $"--realsig{realsig}" ]
@@ -2391,7 +2399,7 @@ module Outer =
             use session = checker.CreateHotReloadSession()
             addProjectOrFail session (createProjectSnapshot options)
 
-            writeAndCompile checker fsPath options (sameNameSource layout otherName 2) true
+            writeAndCompile checker fsPath options (sameNameSource layout otherName captures 2) true
             let delta = emitOrFail session (createProjectSnapshot options)
             let updated = updatedMethodNames baselineBytes delta.UpdatedMethods
 
