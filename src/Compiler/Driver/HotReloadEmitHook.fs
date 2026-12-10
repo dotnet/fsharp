@@ -2,6 +2,7 @@ module internal FSharp.Compiler.HotReloadEmitHook
 
 open FSharp.Compiler.EnvironmentHelpers
 open System
+open System.Collections.Generic
 open System.IO
 open FSharp.Compiler
 open FSharp.Compiler.AbstractIL.IL
@@ -44,6 +45,26 @@ let internal validateClosureNameRows (derivedRows: Map<int, Map<int list, string
                 $"Hot reload closure-name reconstruction disagrees with the emit-time recording for MethodDef tokens {tokenList}."
             )
         )
+
+/// The qualified IL names of the types that the source declares, with the classes of union cases.
+let private declaredTypeNames (FSharp.Compiler.TypedTree.CheckedAssemblyAfterOptimization implFiles) =
+    let names = HashSet<string>(StringComparer.Ordinal)
+
+    for implFile in implFiles do
+        for entity in FSharp.Compiler.TypedTreeOps.ExprRemapping.allEntitiesOfModDef implFile.ImplFile.Contents do
+            match entity.CompiledRepresentation with
+            | FSharp.Compiler.TypedTree.CompiledTypeRepr.ILAsmNamed(typeRef, _, _) when not (entity.IsNamespace || entity.IsTypeAbbrev) ->
+                names.Add typeRef.BasicQualifiedName |> ignore
+
+                if entity.IsUnionTycon then
+                    // The class of a case without fields has a "_" before the name of the case.
+                    for unionCase in entity.UnionCasesArray do
+                        for caseClassName in [ unionCase.CompiledName; "_" + unionCase.CompiledName ] do
+                            names.Add (mkILTyRefInTyRef (typeRef, caseClassName)).BasicQualifiedName
+                            |> ignore
+            | _ -> ()
+
+    names
 
 /// Hot reload emit hook implementation used when --test:HotReloadDeltas is active.
 type internal DefaultHotReloadEmitHook(editAndContinueService: FSharpEditAndContinueLanguageService) =
@@ -272,6 +293,13 @@ type internal DefaultHotReloadEmitHook(editAndContinueService: FSharpEditAndCont
                 | None -> clearCompilerGeneratedNameMap (compilerGlobalState :> obj)
             else
                 clearCompilerGeneratedNameMap (compilerGlobalState :> obj)
+
+            // A replay name skips the types that the source declares where the closure nests.
+            ClosureNameAllocationState.setDeclaredTypeNames
+                (compilerGlobalState :> obj)
+                (match tryGetCompilerGeneratedNameMap (compilerGlobalState :> obj) with
+                 | Some _ -> declaredTypeNames optimizedImpls
+                 | None -> HashSet<string>(StringComparer.Ordinal))
 
         member _.BeforeFileEmit(emitCaptureArtifacts, compilerGlobalState) =
             // Only clear the hot reload session when NOT in capture mode.
