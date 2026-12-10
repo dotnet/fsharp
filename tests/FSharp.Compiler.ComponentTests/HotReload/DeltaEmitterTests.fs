@@ -931,6 +931,7 @@ module DeltaEmitterTests =
               ParameterTypes = []
               Captures = []
               ReturnTypeIdentity = RuntimeTypeIdentity.VoidType
+              BindingName = ValueNone
               BodyHash = ordinal
               RootExprStamp = int64 ordinal
               Range = FSharp.Compiler.Text.Range.range0 }

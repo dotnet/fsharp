@@ -6001,10 +6001,18 @@ let run () =
         /// EmitDelta requires a restart with a message that contains the text, and the runtime keeps its state.
         | RequiresRestart of messagePart: string
 
+    /// How the session's project compiles each edit.
+    type private EditBuild =
+        /// Without --test:HotReloadDeltas, as the build of a project: the compile takes its closure names from the session.
+        | ProjectBuild
+        /// With --test:HotReloadDeltas: the compile takes its closure names from the previous compile of the same output.
+        | HotReloadBuild
+
     /// Starts a session from a baseline compiled with or without --test:HotReloadDeltas, sends
-    /// each edit through the external build that a project runs, and compares `Sample.Probe.run`
-    /// with a full build of the same source.
-    let private runEditsAgainstFullBuilds
+    /// each edit through the given build, and compares `Sample.Probe.run` with a full build of
+    /// the same source.
+    let private runEditsAgainstFullBuildsWith
+        (editBuild: EditBuild)
         (withHotReloadNames: bool)
         (label: string)
         (baselineSource: string)
@@ -6082,8 +6090,7 @@ let run () =
                 let expectedEdits = edits |> List.mapi (fun index (source, _) -> fullBuild (index + 1) source)
 
                 let baselineOptions = optionsFor dllPath fsPath withHotReloadNames
-                // Each edit is rebuilt without the flag, as the build of a project does.
-                let updatedOptions = optionsFor dllPath fsPath false
+                let updatedOptions = optionsFor dllPath fsPath editBuild.IsHotReloadBuild
                 checker.InvalidateAll()
                 compile baselineOptions
 
@@ -6139,6 +6146,9 @@ let run () =
 
                 try checker.InvalidateAll() with _ -> ()
                 try Directory.Delete(projectDir, true) with _ -> ()
+
+    /// Each edit is rebuilt without the flag, as the build of a project does.
+    let private runEditsAgainstFullBuilds = runEditsAgainstFullBuildsWith ProjectBuild
 
     let private staticDataSource (bytes: string) (array: string) (quotation: string) (lineAbove: string) (suffix: string) =
         $"""module Sample.Probe
@@ -6198,3 +6208,46 @@ let run () = (make 5).ToString() + "|" + numbers [ 1; 2; 3 ]
               generatedClassSource "\"b\"" "fun x -> x + 1", MatchesFullBuild
               generatedClassSource "\"b\"" "fun x -> float x + 0.5", RequiresRestart "type identity"
               generatedClassSource "\"c\"" "fun x -> x + 2", MatchesFullBuild ]
+
+    /// `run` keeps the closures that `handlers 0` returns on its first call, so after an edit it
+    /// calls closures made by the baseline code. A full build of the edited source makes them anew.
+    let private keptHandlersSource (handlerLines: string list) =
+        let handlers = handlerLines |> List.map (fun line -> "    " + line) |> String.concat "\n"
+
+        $"""module Sample.Probe
+
+let handlers (k: int) : (int -> int) list =
+{handlers}
+
+let mutable kept: (int -> int) list = []
+
+let run () =
+    if kept.IsEmpty then
+        kept <- handlers 0
+
+    kept |> List.map (fun handler -> string (handler 40)) |> String.concat ","
+"""
+
+    let private editBuildOf (projectBuild: bool) = if projectBuild then ProjectBuild else HotReloadBuild
+
+    [<Theory>]
+    [<InlineData(true)>]
+    [<InlineData(false)>]
+    let ``Kept closures run their own lambda when named lambdas of the same shape are inserted or removed beside them`` (projectBuild: bool) =
+        // Every lambda has the same parameter, return and captured value types: only the binding
+        // names tell the closure of `first` from the inserted lambda before it.
+        runEditsAgainstFullBuildsWith
+            (editBuildOf projectBuild)
+            true
+            "named-lambda-insertion"
+            (keptHandlersSource [ "let first = fun v -> v + k + 1"; "let last = fun v -> v + k + 100"; "[ first; last ]" ])
+            [ keptHandlersSource
+                  [ "let before = fun v -> v * k + 1"
+                    "let first = fun v -> v + k + 2"
+                    "let between = fun v -> v * k + 2"
+                    "let last = fun v -> v + k + 200"
+                    "ignore (before, between)"
+                    "[ first; last ]" ],
+              MatchesFullBuild
+              keptHandlersSource [ "let first = fun v -> v + k + 3"; "let last = fun v -> v + k + 300"; "[ first; last ]" ],
+              MatchesFullBuild ]
