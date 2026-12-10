@@ -66,6 +66,15 @@ let private declaredTypeNames (FSharp.Compiler.TypedTree.CheckedAssemblyAfterOpt
 
     names
 
+/// Gives the closure name state the types that the source declares when the replay map is
+/// installed. A replay name skips the types that the source declares where the closure nests.
+let internal installDeclaredTypeNames (compilerGlobalState: CompilerGlobalState) optimizedImpls =
+    ClosureNameAllocationState.setDeclaredTypeNames
+        (compilerGlobalState :> obj)
+        (match tryGetCompilerGeneratedNameMap (compilerGlobalState :> obj) with
+         | Some _ -> declaredTypeNames optimizedImpls
+         | None -> HashSet<string>(StringComparer.Ordinal))
+
 /// Hot reload emit hook implementation used when --test:HotReloadDeltas is active.
 type internal DefaultHotReloadEmitHook(editAndContinueService: FSharpEditAndContinueLanguageService) =
 
@@ -294,12 +303,7 @@ type internal DefaultHotReloadEmitHook(editAndContinueService: FSharpEditAndCont
             else
                 clearCompilerGeneratedNameMap (compilerGlobalState :> obj)
 
-            // A replay name skips the types that the source declares where the closure nests.
-            ClosureNameAllocationState.setDeclaredTypeNames
-                (compilerGlobalState :> obj)
-                (match tryGetCompilerGeneratedNameMap (compilerGlobalState :> obj) with
-                 | Some _ -> declaredTypeNames optimizedImpls
-                 | None -> HashSet<string>(StringComparer.Ordinal))
+            installDeclaredTypeNames compilerGlobalState optimizedImpls
 
         member _.BeforeFileEmit(emitCaptureArtifacts, compilerGlobalState) =
             // Only clear the hot reload session when NOT in capture mode.

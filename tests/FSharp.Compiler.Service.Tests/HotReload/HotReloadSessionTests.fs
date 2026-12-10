@@ -2600,6 +2600,74 @@ let probe input =
 
             Assert.NotEmpty freshEndpointNames)
 
+    /// The in-process compile replays the closure names of the baseline. A replay name that a type of
+    /// the source has where the closure nests stays skipped, as it was in the baseline compile.
+    [<Theory>]
+    [<InlineData("--realsig-", "SessionReplaySkip+Make@hotreload-2 SessionReplaySkip+Scale@hotreload SessionReplaySkip+Elsewhere+Make@hotreload-3")>]
+    [<InlineData("--realsig+",
+                 "SessionReplaySkip+Customer+Make@hotreload SessionReplaySkip+Shape+Scale@hotreload-1 SessionReplaySkip+Elsewhere+Make@hotreload-1")>]
+    let ``In-process edit skips the replay names of the types that the source declares`` (realsig: string, closures: string) =
+        withProjectDir "fcs-hotreload-session-inprocess-replay-skip" (fun projectDir ->
+            let fsPath = Path.Combine(projectDir, "Library.fs")
+            let dllPath = Path.Combine(projectDir, "Library.dll")
+
+            let source (step: int) =
+                $"""
+module SessionReplaySkip
+
+type ``Make@hotreload``() =
+    member _.Value = 7
+
+[<CompiledName("Make@hotreload-1")>]
+type Taken() =
+    member _.Value = 8
+
+type Customer() =
+    member _.Make(k: int) = System.Func<int, int>(fun v -> v + k + {step})
+
+type Shape =
+    | ``Scale@hotreload`` of int
+    | Empty
+
+    member _.Scale(k: int) = System.Func<int, int>(fun v -> v * k + {step})
+
+module Elsewhere =
+    let Make (k: int) = System.Func<int, int>(fun v -> v - k - {step})
+"""
+
+            File.WriteAllText(fsPath, source 1)
+
+            let checker = createChecker ()
+            // FS1104 warns that names with '@' are reserved for code generation.
+            let options = prepareProjectOptions checker fsPath dllPath (source 1) [ realsig; "--nowarn:1104" ]
+
+            checker.InvalidateAll()
+            compileProject checker options true
+
+            let baselineBytes = File.ReadAllBytes dllPath
+
+            use session = checker.CreateHotReloadSession()
+            addProjectOrFail session (createProjectSnapshot options)
+
+            withEnvVar "FSHARP_HOTRELOAD_INPROCESS_COMPILE" "1" (fun () ->
+                File.WriteAllText(fsPath, source 2)
+                checker.NotifyFileChanged(fsPath, options) |> Async.RunSynchronouslyImmediate
+                emitOrFail session (createProjectSnapshot options))
+            |> ignore
+
+            let freshBytes = File.ReadAllBytes dllPath
+            Assert.NotEqual<byte>(baselineBytes, freshBytes)
+
+            let replayNames (bytes: byte[]) =
+                readTypeNames bytes |> List.filter _.Contains("@hotreload") |> List.sort
+
+            let freshNames = replayNames freshBytes
+
+            for closure in closures.Split(' ') do
+                Assert.Contains(closure, freshNames)
+
+            Assert.Equal<string list>(replayNames baselineBytes, freshNames))
+
     [<Fact>]
     let ``In-process edit applies with unrelated inline computation-expression helpers`` () =
         withProjectDir "fcs-hotreload-session-inprocess-unrelated-helpers" (fun projectDir ->
