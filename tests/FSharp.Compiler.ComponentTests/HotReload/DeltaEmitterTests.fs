@@ -962,6 +962,68 @@ module DeltaEmitterTests =
         Assert.Equal("last", duplicateChains.RefreshedNamesByOccurrenceChain[[ 0; 2 ]])
 
     [<Fact>]
+    let ``lambda alignment is ambiguous when a lambda of the same shape is inserted or removed beside another`` () =
+        let symbol =
+            { Path = [ "Sample" ]
+              LogicalName = "member"
+              Stamp = 0L
+              Kind = SymbolKind.Value
+              MemberKind = Some SymbolMemberKind.Method
+              IsSynthesized = false
+              CompiledName = Some "member"
+              TotalArgCount = None
+              GenericArity = None
+              ParameterTypeIdentities = None
+              ReturnTypeIdentity = None }
+
+        // The arity stands for the shape, the binding name for the rest of the structural digest.
+        let occurrence (arity, name, body) =
+            { Id = { MemberSymbol = symbol; Ordinal = 0; ParentChain = [] }
+              CurriedArity = arity
+              ParameterTypes = []
+              Captures = []
+              ReturnTypeIdentity = RuntimeTypeIdentity.VoidType
+              BindingName = name
+              BodyHash = body
+              RootExprStamp = 0L
+              Range = FSharp.Compiler.Text.Range.range0 }
+
+        let align baseline updated =
+            alignLambdaOccurrenceIndexPairs (Array.map occurrence baseline) (Array.map occurrence updated)
+
+        let anonymous body = 1, ValueNone, body
+        let curried body = 2, ValueNone, body
+        let named name body = 1, ValueSome name, body
+
+        let unique baseline updated (expected: (int * int) list) =
+            match align baseline updated with
+            | LambdaOccurrenceAlignment.Unique pairs -> Assert.Equal<(int * int) list>(expected, List.sort pairs)
+            | other -> failwithf "Expected a unique alignment of %A with %A, got %A" baseline updated other
+
+        let ambiguous baseline updated =
+            Assert.True((align baseline updated).IsAmbiguous, $"Expected an ambiguous alignment of %A{baseline} with %A{updated}")
+
+        unique [| anonymous 1; anonymous 2 |] [| anonymous 3; anonymous 4 |] [ 0, 0; 1, 1 ]
+        unique [| anonymous 1; anonymous 2 |] [| anonymous 1; anonymous 3 |] [ 0, 0; 1, 1 ]
+        unique [| anonymous 1; anonymous 2 |] [| anonymous 1; anonymous 1 |] [ 0, 0; 1, 1 ]
+        unique [| anonymous 1 |] [| anonymous 2; curried 3 |] [ 0, 0 ]
+        unique [| anonymous 1; curried 2 |] [| curried 2; anonymous 1 |] [ 0, 1; 1, 0 ]
+        unique [| named "kept" 1 |] [| named "inserted" 2; named "kept" 3 |] [ 0, 1 ]
+        unique [| named "a" 1; named "b" 2 |] [| named "b" 3; named "a" 4 |] [ 0, 1; 1, 0 ]
+        // The lambda that keeps its body tells which lambda was added.
+        unique [| anonymous 1 |] [| anonymous 1; anonymous 2 |] [ 0, 0 ]
+        ambiguous [| anonymous 1 |] [| anonymous 2; anonymous 3 |]
+        ambiguous [| anonymous 1; anonymous 2 |] [| anonymous 3 |]
+        ambiguous [| anonymous 1 |] [| anonymous 1; anonymous 1 |]
+        ambiguous [| named "kept" 1 |] [| anonymous 2; anonymous 3 |]
+        // The curried baseline lambda can pair with either curried updated lambda.
+        ambiguous [| named "a" 1; named "b" 2; curried 3 |] [| curried 4; named "a" 5; curried 6; named "b" 7 |]
+        // The first fit gives the closure of a lambda that keeps its body to another lambda.
+        ambiguous [| anonymous 1 |] [| anonymous 2; anonymous 1 |]
+        ambiguous [| anonymous 1; anonymous 2 |] [| anonymous 2 |]
+        ambiguous [| anonymous 1; anonymous 2 |] [| anonymous 2; anonymous 1 |]
+
+    [<Fact>]
     let ``symbol matcher locates existing methods`` () =
         let moduleDef, baseline = createBaseline ()
         let matcher = FSharpSymbolMatcher.create moduleDef
