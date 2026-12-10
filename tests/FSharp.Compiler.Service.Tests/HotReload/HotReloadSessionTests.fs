@@ -3689,3 +3689,47 @@ let Run (k: int) =
                 session
                 (createProjectSnapshot options)
                 "The source declares a type named 'Run@hotreload#g1_o1', which is the name of a compiler-generated closure class in this session.")
+
+    /// An edit removes the lambda of Run and declares a type with the name of its closure class. No
+    /// class of the build claims the closure, so the type alone has the name of the live class. The
+    /// session asks for a rebuild instead of adding the members of the type to that class.
+    [<Fact>]
+    let ``An added type with the name of a live closure class requires a rebuild`` () =
+        withProjectDir "fcs-hotreload-added-type-over-closure" (fun projectDir ->
+            let fsPath = Path.Combine(projectDir, "Library.fs")
+            let dllPath = Path.Combine(projectDir, "Library.dll")
+            let checker = createChecker ()
+
+            let baselineSource =
+                """
+module RemovedClosure
+
+let Run (k: int) =
+    let g = fun (v: int) -> v + k + 1
+    g 40
+"""
+
+            let editedSource =
+                """
+module RemovedClosure
+
+type ``Run@hotreload#g0_o0``() =
+    member _.Value = 8
+
+let Run (k: int) = 40 + k + 2
+"""
+
+            let options = prepareProjectOptions checker fsPath dllPath baselineSource [ "--nowarn:1104" ]
+            FSharpEditAndContinueLanguageService.Instance.ResetSessionState()
+            writeAndCompile checker fsPath options baselineSource true
+            Assert.Contains("RemovedClosure+Run@hotreload#g0_o0", File.ReadAllBytes dllPath |> readTypeNames)
+
+            use session = checker.CreateHotReloadSession(typeEditCapabilities)
+            addProjectOrFail session (createProjectSnapshot options)
+
+            writeAndCompile checker fsPath options editedSource true
+
+            expectRebuild
+                session
+                (createProjectSnapshot options)
+                "Edit adds the type 'RemovedClosure.Run@hotreload#g0_o0', which has the name of the compiler-generated type 'RemovedClosure.Run@hotreload#g0_o0'")
