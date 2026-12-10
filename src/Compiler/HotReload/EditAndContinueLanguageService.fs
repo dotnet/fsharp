@@ -77,10 +77,46 @@ type internal FSharpEditAndContinueLanguageService private (getSessionStore: uni
             else
                 None
 
+    /// The types that hold the compiler-generated classes that a method body of the fresh module
+    /// creates. Without realsig, the classes of a member nest in the module that holds its type, or,
+    /// for a type in a namespace, in the startup class of its file.
+    static let holdersOfCreatedClasses (lineNamed: bool) (ilModule: ILModuleDef) (methodKey: MethodDefinitionKey) =
+        let rec tryFindTypeDef (enclosing: ILTypeDef list) (typeDefs: ILTypeDef list) =
+            typeDefs
+            |> List.tryPick (fun typeDef ->
+                let fullName =
+                    (mkRefForNestedILTypeDef ILScopeRef.Local (enclosing, typeDef)).FullName
+
+                if fullName = methodKey.DeclaringType then
+                    Some typeDef
+                elif methodKey.DeclaringType.StartsWith(fullName + ".", StringComparison.Ordinal) then
+                    tryFindTypeDef (enclosing @ [ typeDef ]) (typeDef.NestedTypes.AsList())
+                else
+                    None)
+
+        match tryFindTypeDef [] (ilModule.TypeDefs.AsList()) with
+        | None -> []
+        | Some typeDef ->
+            [
+                for methodDef in typeDef.Methods.FindByName methodKey.Name do
+                    match methodDef.Code with
+                    | Some code ->
+                        for instr in code.Instrs do
+                            match instr with
+                            | I_newobj(methodSpec, _) ->
+                                yield! Option.toList (tryGetStartupRoot lineNamed methodSpec.MethodRef.DeclaringTypeRef.FullName)
+                            | _ -> ()
+                    | None -> ()
+            ]
+
     // Roslyn parity intent: preserve user-authored method identity first, then include
     // compiler-generated companion methods tied to the same startup scope so transformed
     // CE/async output shapes apply in place.
-    static let augmentWithCompilerGeneratedCompanions (baseline: FSharpEmitBaseline) (updatedMethods: MethodDefinitionKey list) =
+    static let augmentWithCompilerGeneratedCompanions
+        (baseline: FSharpEmitBaseline)
+        (ilModule: ILModuleDef)
+        (updatedMethods: MethodDefinitionKey list)
+        =
         let baselineMethods =
             baseline.MethodTokens |> Map.toSeq |> Seq.map fst |> Seq.toArray
 
@@ -120,16 +156,21 @@ type internal FSharpEditAndContinueLanguageService private (getSessionStore: uni
                         else
                             None)
 
-                let startupRoots =
-                    let directRoots =
-                        directMatches
-                        |> Array.choose (fun candidate -> tryGetStartupRoot candidate.DeclaringType)
-                        |> Array.distinct
+                let directRoots =
+                    directMatches
+                    |> Array.choose (fun candidate -> tryGetStartupRoot candidate.DeclaringType)
+                    |> Array.distinct
 
+                let startupRoots, ownHolders =
                     if directRoots.Length > 0 then
-                        directRoots
+                        // A name match can be a class of another member with the same name, or a type
+                        // that the source declares, in another module. The classes of the method nest
+                        // in its own type or in the types that hold the classes its body creates.
+                        directRoots,
+                        updatedMethod.DeclaringType
+                        :: holdersOfCreatedClasses lineNamed ilModule updatedMethod
                     else
-                        globalStartupRoots
+                        globalStartupRoots, []
 
                 baselineMethods
                 |> Array.choose (fun candidate ->
@@ -139,6 +180,9 @@ type internal FSharpEditAndContinueLanguageService private (getSessionStore: uni
                     let inTransitiveScope =
                         startupRoots
                         |> Array.exists (fun root -> candidate.DeclaringType.StartsWith(root + ".", StringComparison.Ordinal))
+                        || (match tryGetStartupRoot candidate.DeclaringType with
+                            | Some holder -> List.contains holder ownHolders
+                            | None -> false)
 
                     if isCompilerGeneratedCompanion && inTransitiveScope then
                         Some candidate
@@ -504,7 +548,7 @@ type internal FSharpEditAndContinueLanguageService private (getSessionStore: uni
                 | Error mappingErrors -> Error(HotReloadError.UnsupportedEdit(mappingErrors |> List.map RudeEditDiagnostics.unsupported))
                 | Ok(updatedTypes, updatedMethods, accessorUpdates) ->
                     let updatedMethods =
-                        augmentWithCompilerGeneratedCompanions session.Baseline updatedMethods
+                        augmentWithCompilerGeneratedCompanions session.Baseline ilModule updatedMethods
 
                     // Insert-only edits (for example, adding an allowed non-virtual method) may not produce
                     // method-body updates, but still need to flow to IlxDeltaEmitter so new MethodDef rows are emitted.
