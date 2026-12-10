@@ -7860,19 +7860,17 @@ and GetIlxClosureFreeVars cenv m (thisVars: ValRef list) boxity eenv takenNames 
             // memoizes per stamp, so exactly one slot per closure): other synthesized names
             // sharing the same basic name then keep their baseline replay positions even when
             // an occurrence-keyed override below picks a different name for this closure.
-            // A replay name skips the types that the source declares in the type of the closure.
-            let isDeclaredType =
-                match cenv.hotReloadNameState with
-                | ValueSome hotReloadNameState -> fun name -> hotReloadNameState.IsDeclaredType(NestedTypeRefForCompLoc eenv.cloc name)
-                | ValueNone -> fun _ -> false
-
             let replayName =
-                compilerGlobalState.StableNameGenerator.GetUniqueCompilerGeneratedName(
-                    basenameSafeForUseAsTypename,
-                    nameRange,
-                    uniq,
-                    isDeclaredType
-                )
+                match cenv.hotReloadNameState with
+                | ValueSome hotReloadNameState when hotReloadNameState.HasDeclaredTypes ->
+                    // A replay name skips the types that the source declares in the type of the closure.
+                    compilerGlobalState.StableNameGenerator.GetUniqueCompilerGeneratedName(
+                        basenameSafeForUseAsTypename,
+                        nameRange,
+                        uniq,
+                        fun name -> hotReloadNameState.IsDeclaredType(NestedTypeRefForCompLoc eenv.cloc name)
+                    )
+                | _ -> compilerGlobalState.StableNameGenerator.GetUniqueCompilerGeneratedName(basenameSafeForUseAsTypename, nameRange, uniq)
 
             // Hot reload closure mapping: in a session's delta compile the emit
             // hook runs the occurrence-keyed allocator before lowering and installs a
