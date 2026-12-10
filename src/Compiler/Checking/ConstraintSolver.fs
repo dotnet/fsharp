@@ -4462,9 +4462,14 @@ let CodegenWitnessExprForTraitConstraint tcVal g amap m (traitInfo:TraitConstrai
     }
 
 /// Generate the lambda argument passed for a use of a generic construct that accepts trait witnesses
-let CodegenWitnessesForTyparInstWith tcVal g amap m typars tyargs f =
+let private codegenWitnessesForTyparInstWith (mkInfoReader: unit -> InfoReader) tcVal g amap m (typars: Typars) tyargs f =
+    let hasTraitConstraint (tp: Typar) =
+        tp.Constraints |> List.exists (function TyparConstraint.MayResolveMember _ -> true | _ -> false)
+
+    if not (List.exists hasTraitConstraint typars) then ResultD [] else
+
     trackErrors {
-        let css = CreateCodegenState tcVal g amap
+        let css = ConstraintSolverState.New(g, amap, mkInfoReader (), tcVal)
         let csenv = MakeConstraintSolverEnv ContextInfo.NoContext css m (DisplayEnv.Empty g)
         let ftps, _renaming, tinst = FreshenTypeInst g traitCtxtNone m typars
         let traitInfos = GetTraitConstraintInfosOfTypars g ftps
@@ -4481,8 +4486,14 @@ let CodegenWitnessesForTyparInstWith tcVal g amap m typars tyargs f =
         return [ for traitInfo in traitInfos -> f traitInfo (GenWitnessExprLambda amap g m traitInfo) ]
     }
 
+let CodegenWitnessesForTyparInstWith tcVal g amap m typars tyargs f =
+    codegenWitnessesForTyparInstWith (fun () -> InfoReader(g, amap)) tcVal g amap m typars tyargs f
+
 let CodegenWitnessesForTyparInst tcVal g amap m typars tyargs =
     CodegenWitnessesForTyparInstWith tcVal g amap m typars tyargs (fun _ -> id)
+
+let CodegenWitnessesForTyparInstUsing infoReader tcVal g amap m typars tyargs =
+    codegenWitnessesForTyparInstWith (fun () -> infoReader) tcVal g amap m typars tyargs (fun _ -> id)
 
 /// Generate the lambda argument passed for a use of a generic construct that accepts trait witnesses
 let CodegenWitnessArgForTraitConstraint tcVal g amap m traitInfo =
