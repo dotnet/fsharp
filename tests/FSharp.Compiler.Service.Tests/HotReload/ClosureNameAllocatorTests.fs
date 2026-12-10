@@ -44,6 +44,7 @@ module ClosureNameAllocatorTests =
             captures
             |> List.map (fun (name, ty) -> { LogicalName = name; Type = ty })
           ReturnTypeIdentity = intTy
+          BindingName = ValueNone
           BodyHash = bodyHash
           // The stamp bridge to IlxGen is extraction bookkeeping; synthetic
           // occurrences carry a dummy stamp (never part of identity or alignment).

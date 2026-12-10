@@ -6138,3 +6138,199 @@ let run () = describe 1
 
                 try checker.InvalidateAll() with _ -> ()
                 try Directory.Delete(projectDir, true) with _ -> ()
+
+    /// What an edit must do when a session emits it.
+    type private EditExpectation =
+        /// The delta applies, and `run` returns what a full build of the same source returns.
+        | MatchesFullBuild
+        /// EmitDelta requires a restart with a message that contains the text, and the runtime keeps its state.
+        | RequiresRestart of messagePart: string
+
+    /// How the session's project compiles each edit.
+    type private EditBuild =
+        /// Without --test:HotReloadDeltas, as the build of a project: the compile takes its closure names from the session.
+        | ProjectBuild
+        /// With --test:HotReloadDeltas: the compile takes its closure names from the previous compile of the same output.
+        | HotReloadBuild
+
+    /// Starts a session from a baseline compiled with or without --test:HotReloadDeltas, sends
+    /// each edit through the given build, and compares `Sample.Probe.run` with a full build of
+    /// the same source.
+    let private runEditsAgainstFullBuildsWith
+        (editBuild: EditBuild)
+        (withHotReloadNames: bool)
+        (label: string)
+        (baselineSource: string)
+        (edits: (string * EditExpectation) list)
+        =
+        let modifiable = Environment.GetEnvironmentVariable("DOTNET_MODIFIABLE_ASSEMBLIES")
+
+        if not (String.Equals(modifiable, "debug", StringComparison.OrdinalIgnoreCase)) then
+            printfn "[skip] DOTNET_MODIFIABLE_ASSEMBLIES must be 'debug' for '%s'" label
+        else
+            let checker = FSharpChecker.Create(keepAssemblyContents = true)
+            let projectDir = Path.Combine(Path.GetTempPath(), "fsharp-hotreload-full-build", Guid.NewGuid().ToString("N"))
+            Directory.CreateDirectory(projectDir) |> ignore
+            let fsPath = Path.Combine(projectDir, "Library.fs")
+            let dllPath = Path.Combine(projectDir, "FullBuildCompare.dll")
+            let contexts = ResizeArray<AssemblyLoadContext>()
+
+            let run (assembly: Assembly) =
+                assembly.GetType("Sample.Probe", throwOnError = true).GetMethod("run").Invoke(null, [||]) :?> string
+
+            let load (path: string) =
+                let context = new AssemblyLoadContext($"fsharp-hotreload-full-build-{Guid.NewGuid():N}", isCollectible = true)
+                contexts.Add context
+                context.LoadFromAssemblyPath path
+
+            try
+                File.WriteAllText(fsPath, baselineSource)
+
+                let scriptOptions, _ =
+                    checker.GetProjectOptionsFromScript(
+                        fsPath,
+                        SourceText.ofString baselineSource,
+                        assumeDotNetFramework = false,
+                        useSdkRefs = true,
+                        useFsiAuxLib = false
+                    )
+                    |> Async.RunSynchronouslyImmediate
+
+                let optionsFor (output: string) (source: string) (hotReloadNames: bool) =
+                    { scriptOptions with
+                        UseScriptResolutionRules = false
+                        SourceFiles = [| source |]
+                        OtherOptions =
+                            Array.concat
+                                [ [| "--target:library"
+                                     "--langversion:preview"
+                                     "--optimize-"
+                                     "--debug:portable"
+                                     "--deterministic" |]
+                                  (if hotReloadNames then [| "--test:HotReloadDeltas" |] else [||])
+                                  [| $"--out:{output}" |]
+                                  scriptOptions.OtherOptions ] }
+
+                let compile (options: FSharpProjectOptions) =
+                    let diagnostics, _ =
+                        checker.Compile(Array.concat [ [| "fsc.exe" |]; options.OtherOptions; options.SourceFiles ])
+                        |> Async.RunSynchronouslyImmediate
+
+                    let errors = diagnostics |> Array.filter (fun d -> d.Severity = FSharpDiagnosticSeverity.Error)
+
+                    if errors.Length > 0 then
+                        failwithf "[%s] compilation failed: %A" label (errors |> Array.map (fun d -> d.Message))
+
+                // A full build of each source gives the expected result of `run`.
+                let fullBuild (index: int) (source: string) =
+                    let dir = Path.Combine(projectDir, $"full{index}")
+                    Directory.CreateDirectory(dir) |> ignore
+                    let path = Path.Combine(dir, "Library.fs")
+                    let output = Path.Combine(dir, "FullBuildCompare.dll")
+                    File.WriteAllText(path, source)
+                    compile (optionsFor output path false)
+                    run (load output)
+
+                let expectedBaseline = fullBuild 0 baselineSource
+                let expectedEdits = edits |> List.mapi (fun index (source, _) -> fullBuild (index + 1) source)
+
+                let baselineOptions = optionsFor dllPath fsPath withHotReloadNames
+                let updatedOptions = optionsFor dllPath fsPath editBuild.IsHotReloadBuild
+                checker.InvalidateAll()
+                compile baselineOptions
+
+                use session =
+                    checker.CreateHotReloadSession(
+                        capabilities =
+                            [ "Baseline"
+                              "AddMethodToExistingType"
+                              "AddStaticFieldToExistingType"
+                              "AddInstanceFieldToExistingType"
+                              "NewTypeDefinition"
+                              "ChangeCustomAttributes"
+                              "UpdateParameters"
+                              "GenericUpdateMethod"
+                              "GenericAddMethodToExistingType"
+                              "GenericAddFieldToExistingType" ]
+                    )
+
+                match session.AddProject(snapshotOf baselineOptions) |> Async.RunSynchronouslyImmediate with
+                | Error error -> failwithf "[%s] failed to start the hot reload session: %A" label error
+                | Ok() -> ()
+
+                let runtimeDllPath = Path.Combine(projectDir, "runtime", "FullBuildCompare.dll")
+                Directory.CreateDirectory(Path.GetDirectoryName runtimeDllPath) |> ignore
+                File.Copy(dllPath, runtimeDllPath, true)
+                File.Copy(Path.ChangeExtension(dllPath, ".pdb"), Path.ChangeExtension(runtimeDllPath, ".pdb"), true)
+                let assembly = load runtimeDllPath
+                Assert.Equal(expectedBaseline, run assembly)
+
+                let mutable current = expectedBaseline
+
+                for index, ((source, expectation), expected) in List.indexed (List.zip edits expectedEdits) do
+                    File.WriteAllText(fsPath, source)
+                    checker.NotifyFileChanged(fsPath, baselineOptions) |> Async.RunSynchronouslyImmediate
+                    compile updatedOptions
+                    let result = session.EmitDelta(snapshotOf baselineOptions) |> Async.RunSynchronouslyImmediate
+
+                    match expectation, result with
+                    | MatchesFullBuild, Ok delta ->
+                        session.Commit()
+                        let pdbBytes = delta.Pdb |> Option.defaultValue Array.empty
+                        MetadataUpdater.ApplyUpdate(assembly, delta.Metadata.AsSpan(), delta.IL.AsSpan(), pdbBytes.AsSpan())
+                        Assert.Equal(expected, run assembly)
+                        current <- expected
+                    | RequiresRestart messagePart, Error(FSharpHotReloadError.UnsupportedEdit unsupported) ->
+                        let message = unsupported |> List.map _.Message |> String.concat Environment.NewLine
+                        Assert.Contains(messagePart, message)
+                        Assert.Equal(current, run assembly)
+                    | _ -> failwithf "[%s] edit %d: expected %A, got %A" label (index + 1) expectation result
+            finally
+                for context in contexts do
+                    try context.Unload() with _ -> ()
+
+                try checker.InvalidateAll() with _ -> ()
+                try Directory.Delete(projectDir, true) with _ -> ()
+
+    /// `run` keeps the closures that `handlers 0` returns on its first call, so after an edit it
+    /// calls closures made by the baseline code. A full build of the edited source makes them anew.
+    let private keptHandlersSource (handlerLines: string list) =
+        let handlers = handlerLines |> List.map (fun line -> "    " + line) |> String.concat "\n"
+
+        $"""module Sample.Probe
+
+let handlers (k: int) : (int -> int) list =
+{handlers}
+
+let mutable kept: (int -> int) list = []
+
+let run () =
+    if kept.IsEmpty then
+        kept <- handlers 0
+
+    kept |> List.map (fun handler -> string (handler 40)) |> String.concat ","
+"""
+
+    let private editBuildOf (projectBuild: bool) = if projectBuild then ProjectBuild else HotReloadBuild
+
+    [<Theory>]
+    [<InlineData(true)>]
+    [<InlineData(false)>]
+    let ``Kept closures run their own lambda when named lambdas of the same shape are inserted or removed beside them`` (projectBuild: bool) =
+        // Every lambda has the same parameter, return and captured value types: only the binding
+        // names tell the closure of `first` from the inserted lambda before it.
+        runEditsAgainstFullBuildsWith
+            (editBuildOf projectBuild)
+            true
+            "named-lambda-insertion"
+            (keptHandlersSource [ "let first = fun v -> v + k + 1"; "let last = fun v -> v + k + 100"; "[ first; last ]" ])
+            [ keptHandlersSource
+                  [ "let before = fun v -> v * k + 1"
+                    "let first = fun v -> v + k + 2"
+                    "let between = fun v -> v * k + 2"
+                    "let last = fun v -> v + k + 200"
+                    "ignore (before, between)"
+                    "[ first; last ]" ],
+              MatchesFullBuild
+              keptHandlersSource [ "let first = fun v -> v + k + 3"; "let last = fun v -> v + k + 300"; "[ first; last ]" ],
+              MatchesFullBuild ]

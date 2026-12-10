@@ -2321,6 +2321,41 @@ let evaluate (flag: bool) =
         )
 
     [<Fact>]
+    let ``a lambda inserted before a named lambda of the same shape is the added one`` () =
+        use harness = new DiffTestHarness()
+        let baseline_source = """
+module Library
+let evaluate (k: int) =
+    let kept = fun x -> x + k
+    kept 1
+"""
+        let updated_source = """
+module Library
+let evaluate (k: int) =
+    let inserted = fun x -> x * k
+    let kept = fun x -> x + k + 1
+    kept (inserted 1)
+"""
+        harness.Rewrite(baseline_source)
+        let baseline = harness.Compile()
+        harness.Rewrite(updated_source)
+        let updated = harness.Compile()
+
+        let capabilities = EditAndContinueCapabilities.Parse [ "NewTypeDefinition"; "AddMethodToExistingType" ]
+        let result = harness.DiffWith capabilities baseline updated
+
+        Assert.Empty(result.RudeEdits)
+
+        match allLambdaEdits result with
+        | [ LambdaEdit.Added added; LambdaEdit.BodyEdited(baselineOcc, updatedOcc) ] ->
+            Assert.Equal(ValueSome "inserted", added.BindingName)
+            Assert.Equal(0, added.Id.Ordinal)
+            Assert.Equal(ValueSome "kept", baselineOcc.BindingName)
+            Assert.Equal(0, baselineOcc.Id.Ordinal)
+            Assert.Equal(1, updatedOcc.Id.Ordinal)
+        | other -> failwithf "Expected the inserted lambda added and the kept lambda edited, got %A" other
+
+    [<Fact>]
     let ``nested lambda addition keeps outer occurrence matched`` () =
         use harness = new DiffTestHarness()
         let baseline_source = """

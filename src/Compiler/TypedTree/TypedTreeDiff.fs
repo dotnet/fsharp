@@ -218,6 +218,10 @@ type LambdaOccurrence =
         Captures: CaptureIdentity list
         /// Runtime type identity of the value produced after all curried groups are applied.
         ReturnTypeIdentity: RuntimeTypeIdentity
+        /// Source name of the local value the lambda is bound to (let f = fun x -> ..., let f x = ...).
+        /// Part of the structural digest, so a lambda with the same shape that is inserted or removed
+        /// beside a named lambda cannot take its closure.
+        BindingName: string voption
         /// Digest of the occurrence expression, used to detect pure body edits between two
         /// occurrences that share the same structural digest. Never part of identity.
         BodyHash: int
@@ -2020,6 +2024,13 @@ let private extractLambdaOccurrences
         | Expr.Lambda(_, _, _, _, bodyExpr, _, _) -> bodyExpr
         | other -> other
 
+    let bindingNamesByLambdaStamp = Dictionary<int64, string>()
+
+    let recordBindingName (TBind(v, bindingExpr, _)) =
+        match stripDebugPointsAndLinks bindingExpr with
+        | Expr.Lambda(uniq, _, _, _, _, _, _) when not v.IsCompilerGenerated -> bindingNamesByLambdaStamp[uniq] <- v.LogicalName
+        | _ -> ()
+
     let rec visit (parentChain: int list) (expr: Expr) =
         match expr with
         | Expr.Lambda _ -> visitLambda parentChain expr
@@ -2035,10 +2046,12 @@ let private extractLambdaOccurrences
         | Expr.Sequential(expr1, expr2, _, _) ->
             push parentChain expr2
             push parentChain expr1
-        | Expr.Let(TBind(_, bindingExpr, _), bodyExpr, _, _) ->
+        | Expr.Let(TBind(_, bindingExpr, _) as binding, bodyExpr, _, _) ->
+            recordBindingName binding
             push parentChain bodyExpr
             push parentChain bindingExpr
         | Expr.LetRec(bindings, bodyExpr, _, _) ->
+            List.iter recordBindingName bindings
             push parentChain bodyExpr
             pushAll parentChain (bindings |> List.map _.Expr)
         | Expr.Match(_, _, _, targets, _, _) ->
@@ -2117,6 +2130,10 @@ let private extractLambdaOccurrences
                                 ParameterTypes = parameterTypes
                                 Captures = captureIdentities lambdaExpr
                                 ReturnTypeIdentity = returnIdentity
+                                BindingName =
+                                    match bindingNamesByLambdaStamp.TryGetValue rootExprStamp with
+                                    | true, name -> ValueSome name
+                                    | false, _ -> ValueNone
                                 BodyHash = exprDigest denv lambdaExpr
                                 RootExprStamp = rootExprStamp
                                 Range = lambdaExpr.Range
@@ -2168,14 +2185,14 @@ let private lcsMatchIndexes (isEqual: int -> int -> bool) (oldCount: int) (newCo
 
     List.ofSeq pairs
 
-/// Full structural digest of an occurrence (sans body): position, shape, and captures.
+/// Full structural digest of an occurrence (sans body): position, shape, captures, and binding name.
 /// Occurrences equal under this key are perfectly matched.
 let private occurrenceStructuralKey (occ: LambdaOccurrence) =
-    occ.Id.ParentChain, occ.CurriedArity, occ.ParameterTypes, occ.ReturnTypeIdentity, occ.Captures
+    occ.Id.ParentChain, occ.CurriedArity, occ.ParameterTypes, occ.ReturnTypeIdentity, occ.Captures, occ.BindingName
 
-/// Shape-only digest of an occurrence: the structural digest without the capture set.
-/// Occurrences equal under this key but not under the structural key form a matched
-/// pair whose capture sets are incompatible.
+/// Shape-only digest of an occurrence: the structural digest without the capture set and
+/// binding name. Occurrences equal under this key but not under the structural key form a
+/// matched pair whose capture sets are incompatible or whose binding was renamed.
 let private occurrenceShapeKey (occ: LambdaOccurrence) =
     occ.Id.ParentChain, occ.CurriedArity, occ.ParameterTypes, occ.ReturnTypeIdentity
 
@@ -2264,7 +2281,7 @@ let private classifyCaptureScopeMoves (edits: LambdaEdit list) =
 /// sequence, shared by the lambda-edit classification (alignLambdaOccurrences)
 /// and the occurrence-keyed closure name allocator (ClosureNameAllocator).
 ///
-/// Pass 1 runs an LCS over the full structural digests (position, shape, captures);
+/// Pass 1 runs an LCS over the full structural digests (position, shape, captures, binding name);
 /// pass 2 re-aligns the leftovers on the shape-only digest (sans captures), pairing
 /// reordered survivors and capture-incompatible occurrences. The result is the list
 /// of (baselineIndex, updatedIndex) pairs; indexes absent from the pairs are
@@ -2301,7 +2318,7 @@ let alignLambdaOccurrenceIndexPairs (olds: LambdaOccurrence[]) (news: LambdaOccu
 
 /// Aligns the baseline and updated occurrence sequences of a matched member.
 ///
-/// Pass 1 runs an LCS over the full structural digests (position, shape, captures):
+/// Pass 1 runs an LCS over the full structural digests (position, shape, captures, binding name):
 /// pairs matched here are compatible and become BodyEdited when their bodies differ.
 /// Pass 2 re-aligns the leftovers on the shape-only digest: pairs matched here either
 /// survived a reordering (capture sets still equal → BodyEdited) or have incompatible
