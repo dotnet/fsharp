@@ -7879,11 +7879,13 @@ and GetIlxClosureFreeVars cenv m (thisVars: ValRef list) boxity eenv takenNames 
             // names. No state installed (flag-off, non-session compiles, or fail-closed
             // members) -> existing sequence-replay behavior, byte-identical, and no
             // side-channel traffic (the holder was resolved once per codegen run).
+            // The closures of a member keep their replay names where the source declares a
+            // type with one of the assigned names of the member.
             match cenv.hotReloadNameState with
             | ValueNone -> replayName
             | ValueSome hotReloadNameState ->
                 let cloName =
-                    match hotReloadNameState.TryGetAssignedName uniq with
+                    match hotReloadNameState.TryGetAssignedName(uniq, NestedTypeRefForCompLoc eenv.cloc) with
                     | ValueSome assignedName -> assignedName
                     | ValueNone -> replayName
 

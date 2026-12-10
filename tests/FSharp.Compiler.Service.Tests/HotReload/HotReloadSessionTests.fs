@@ -3426,3 +3426,266 @@ let changed () = IncrementalSupport.addOne {generation}
                     let secondDelta = emitOrFail session (createProjectSnapshot options)
                     Assert.Equal(1, secondDelta.UpdatedMethods.Length)
                     session.Commit())))
+
+    /// The names of the baseline methods that a delta updates, as Type::Method.
+    let private updatedMethodNames (assemblyBytes: byte[]) (methodTokens: int list) =
+        use stream = new MemoryStream(assemblyBytes, false)
+        use peReader = new PEReader(stream)
+        let reader = peReader.GetMetadataReader()
+
+        methodTokens
+        |> List.map (fun token -> methodDisplayName reader (MetadataTokens.MethodDefinitionHandle(token &&& 0x00FFFFFF)))
+
+    /// The closure names of the session tables.
+    let private sessionClosureNames (session: FSharpHotReloadSession) snapshot =
+        (projectViewOrFail session snapshot).Baseline.EncClosureNames
+        |> Map.toList
+        |> List.collect (fun (_, namesByChain) -> namesByChain |> Map.toList |> List.map snd)
+
+    // FS1104 warns that names with '@' are reserved for code generation.
+    let private occurrenceNameOptions realsig = [ "--nowarn:1104"; $"--realsig{realsig}" ]
+
+    let private siblingScopeTypeSource (multiFile: bool) =
+        let declaredType = "type ``Run@hotreload#g0_o0``() =\n    member _.Value = 1\n"
+
+        if multiFile then
+            $"module OccurrenceScope.Other\n\n{declaredType}"
+        else
+            ""
+
+    let private siblingScopeSource (multiFile: bool) (step: int) =
+        let otherModule =
+            if multiFile then
+                ""
+            else
+                "module Other =\n    type ``Run@hotreload#g0_o0``() =\n        member _.Value = 1\n"
+
+        $"""
+module OccurrenceScope.Library
+
+{otherModule}
+let Run (k: int) =
+    let g = fun (v: int) -> v + k + {step}
+    g
+"""
+
+    /// A type in another module, or in another file, has the occurrence name of the closure of Run.
+    /// The closure nests in OccurrenceScope.Library, so it keeps that name, the session tables read it
+    /// back from disk, and a body edit updates the closure class.
+    [<Theory>]
+    [<InlineData("-", false)>]
+    [<InlineData("+", false)>]
+    [<InlineData("-", true)>]
+    [<InlineData("+", true)>]
+    let ``A closure keeps its occurrence name when a type in another module has it`` (realsig: string) (multiFile: bool) =
+        withProjectDir "fcs-hotreload-occurrence-sibling-scope" (fun projectDir ->
+            let typesPath = Path.Combine(projectDir, "Types.fs")
+            let fsPath = Path.Combine(projectDir, "Library.fs")
+            let dllPath = Path.Combine(projectDir, "Library.dll")
+            let checker = createChecker ()
+
+            let baselineSource = siblingScopeSource multiFile 1
+
+            let options =
+                let options =
+                    prepareProjectOptions checker fsPath dllPath baselineSource (occurrenceNameOptions realsig)
+
+                if multiFile then
+                    File.WriteAllText(typesPath, siblingScopeTypeSource multiFile)
+                    { options with SourceFiles = [| typesPath; fsPath |] }
+                else
+                    options
+
+            FSharpEditAndContinueLanguageService.Instance.ResetSessionState()
+            writeAndCompile checker fsPath options baselineSource true
+
+            let baselineBytes = File.ReadAllBytes dllPath
+            let baselineTypeNames = readTypeNames baselineBytes
+            Assert.Contains("OccurrenceScope.Library+Run@hotreload#g0_o0", baselineTypeNames)
+
+            let sourceType =
+                if multiFile then
+                    "OccurrenceScope.Other+Run@hotreload#g0_o0"
+                else
+                    "OccurrenceScope.Library+Other+Run@hotreload#g0_o0"
+
+            Assert.Contains(sourceType, baselineTypeNames)
+
+            use session = checker.CreateHotReloadSession()
+            addProjectOrFail session (createProjectSnapshot options)
+            Assert.Contains("Run@hotreload#g0_o0", sessionClosureNames session (createProjectSnapshot options))
+
+            writeAndCompile checker fsPath options (siblingScopeSource multiFile 2) true
+            let delta = emitOrFail session (createProjectSnapshot options)
+
+            Assert.Contains("Run@hotreload#g0_o0::Invoke", updatedMethodNames baselineBytes delta.UpdatedMethods)
+            Assert.Equal<string list>(baselineTypeNames, File.ReadAllBytes dllPath |> readTypeNames))
+
+    let private memberScopeSource (step: int) =
+        $"""
+module OccurrenceHolder
+
+type ``Run@hotreload#g0_o0``() =
+    member _.Value = 1
+
+type Runner() =
+    member _.Run(k: int) =
+        let g = fun (v: int) -> v + k + {step}
+        g
+"""
+
+    /// The module that holds Runner declares the occurrence name of the closure of Runner.Run. With
+    /// --realsig- the closure nests in the module, so it keeps its replay name there. With --realsig+
+    /// it nests in Runner and keeps the occurrence name. A body edit updates the closure either way.
+    [<Theory>]
+    [<InlineData("-", "OccurrenceHolder+g@hotreload")>]
+    [<InlineData("+", "OccurrenceHolder+Runner+Run@hotreload#g0_o0")>]
+    let ``A closure checks occurrence names in the type where it nests`` (realsig: string) (closureType: string) =
+        withProjectDir "fcs-hotreload-occurrence-member-scope" (fun projectDir ->
+            let fsPath = Path.Combine(projectDir, "Library.fs")
+            let dllPath = Path.Combine(projectDir, "Library.dll")
+            let checker = createChecker ()
+
+            let baselineSource = memberScopeSource 1
+
+            let options =
+                prepareProjectOptions checker fsPath dllPath baselineSource (occurrenceNameOptions realsig)
+
+            FSharpEditAndContinueLanguageService.Instance.ResetSessionState()
+            writeAndCompile checker fsPath options baselineSource true
+
+            let baselineBytes = File.ReadAllBytes dllPath
+            let baselineTypeNames = readTypeNames baselineBytes
+            Assert.Contains(closureType, baselineTypeNames)
+            Assert.Contains("OccurrenceHolder+Run@hotreload#g0_o0", baselineTypeNames)
+
+            use session = checker.CreateHotReloadSession()
+            addProjectOrFail session (createProjectSnapshot options)
+
+            writeAndCompile checker fsPath options (memberScopeSource 2) true
+            let delta = emitOrFail session (createProjectSnapshot options)
+
+            let closureInvoke = closureType.Substring(closureType.LastIndexOf('+') + 1) + "::Invoke"
+            Assert.Contains(closureInvoke, updatedMethodNames baselineBytes delta.UpdatedMethods)
+            Assert.Equal<string list>(baselineTypeNames, File.ReadAllBytes dllPath |> readTypeNames))
+
+    let private occurrenceNamedTypeSource (declareType: bool) (step: int) =
+        let declaredType =
+            if declareType then
+                "type ``Run@hotreload#g0_o0``() =\n    member _.Value = 7\n"
+            else
+                ""
+
+        $"""
+module OccurrenceNamedType
+
+{declaredType}
+let Run (k: int) = List.head [ (fun (v: int) -> v + k + {step}) ]
+
+let Other (k: int) = List.head [ (fun (v: int) -> v - k - {step}) ]
+"""
+
+    /// The source declares a type with the occurrence name of the closure of Run where the closure
+    /// nests. The closures of Run keep replay names instead of a duplicate type, the other member keeps
+    /// its occurrence name, and a body edit applies with the same names.
+    [<Theory>]
+    [<InlineData("-")>]
+    [<InlineData("+")>]
+    let ``A member keeps replay closure names when the source declares one of its occurrence names`` (realsig: string) =
+        withProjectDir "fcs-hotreload-occurrence-named-type" (fun projectDir ->
+            let fsPath = Path.Combine(projectDir, "Library.fs")
+            let dllPath = Path.Combine(projectDir, "Library.dll")
+            let checker = createChecker ()
+
+            let baselineSource = occurrenceNamedTypeSource true 1
+
+            let options =
+                prepareProjectOptions checker fsPath dllPath baselineSource (occurrenceNameOptions realsig)
+
+            FSharpEditAndContinueLanguageService.Instance.ResetSessionState()
+            writeAndCompile checker fsPath options baselineSource true
+
+            let baselineBytes = File.ReadAllBytes dllPath
+            let baselineTypeNames = readTypeNames baselineBytes
+            Assert.Contains("OccurrenceNamedType+Run@hotreload#g0_o0", baselineTypeNames)
+            Assert.Contains("OccurrenceNamedType+Run@hotreload", baselineTypeNames)
+            Assert.Contains("OccurrenceNamedType+Other@hotreload#g0_o0", baselineTypeNames)
+
+            use session = checker.CreateHotReloadSession()
+            addProjectOrFail session (createProjectSnapshot options)
+            Assert.DoesNotContain("Run@hotreload#g0_o0", sessionClosureNames session (createProjectSnapshot options))
+
+            writeAndCompile checker fsPath options (occurrenceNamedTypeSource true 2) true
+            let delta = emitOrFail session (createProjectSnapshot options)
+
+            Assert.Contains("Run@hotreload::Invoke", updatedMethodNames baselineBytes delta.UpdatedMethods)
+            Assert.Equal<string list>(baselineTypeNames, File.ReadAllBytes dllPath |> readTypeNames))
+
+    let private addedClosureSource (addLambda: bool) (declareType: bool) (step: int) =
+        let declaredType =
+            if declareType then
+                "type ``Run@hotreload#g1_o1``() =\n    member _.Value = 7\n"
+            else
+                ""
+
+        let addedLambda =
+            if addLambda then
+                $"    let h = fun (v: int) -> v * k + {step}\n    ignore h\n"
+            else
+                ""
+
+        $"""
+module AddedClosure
+
+{declaredType}
+let Run (k: int) =
+    let g = fun (v: int) -> v + k + {step}
+{addedLambda}    g
+"""
+
+    // The session can add a type, so a refusal comes from the name of the type.
+    let private typeEditCapabilities =
+        [ "Baseline"
+          "AddMethodToExistingType"
+          "AddStaticFieldToExistingType"
+          "AddInstanceFieldToExistingType"
+          "NewTypeDefinition" ]
+
+    let private expectRebuild (session: FSharpHotReloadSession) snapshot (message: string) =
+        match session.EmitDelta(snapshot) |> Async.RunSynchronouslyImmediate with
+        | Error(FSharpHotReloadError.UnsupportedEdit [ rudeEdit ]) -> Assert.Contains(message, rudeEdit.Message)
+        | Ok delta -> failwithf "Expected a rebuild, got a delta with %d updated methods" delta.UpdatedMethods.Length
+        | Error error -> failwithf "Expected a rebuild, got %A" error
+
+    /// The session names the closure that an edit adds Run@hotreload#g1_o1. When the source declares a
+    /// type with that name where the closure nests, in the same edit or a later one, the compile gives
+    /// the closure another name, and the session asks for a rebuild before it emits a delta.
+    [<Theory>]
+    [<InlineData(false)>]
+    [<InlineData(true)>]
+    let ``A type with the name of an added closure class requires a rebuild`` (sameEdit: bool) =
+        withProjectDir "fcs-hotreload-added-occurrence-named-type" (fun projectDir ->
+            let fsPath = Path.Combine(projectDir, "Library.fs")
+            let dllPath = Path.Combine(projectDir, "Library.dll")
+            let checker = createChecker ()
+
+            let baselineSource = addedClosureSource false false 1
+            let options = prepareProjectOptions checker fsPath dllPath baselineSource [ "--nowarn:1104" ]
+            FSharpEditAndContinueLanguageService.Instance.ResetSessionState()
+            writeAndCompile checker fsPath options baselineSource true
+
+            use session = checker.CreateHotReloadSession(typeEditCapabilities)
+            addProjectOrFail session (createProjectSnapshot options)
+
+            if not sameEdit then
+                writeAndCompile checker fsPath options (addedClosureSource true false 2) true
+                emitOrFail session (createProjectSnapshot options) |> ignore
+                session.Commit()
+                Assert.Contains("AddedClosure+Run@hotreload#g1_o1", File.ReadAllBytes dllPath |> readTypeNames)
+
+            writeAndCompile checker fsPath options (addedClosureSource true true 3) true
+
+            expectRebuild
+                session
+                (createProjectSnapshot options)
+                "The source declares a type named 'Run@hotreload#g1_o1', which is the name of a compiler-generated closure class in this session.")

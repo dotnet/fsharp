@@ -319,6 +319,18 @@ type internal FSharpEditAndContinueLanguageService private (getSessionStore: uni
                         session.PreviousGenerationId
                         session.Baseline.EncId
 
+                // The session names each closure of a member with a baseline table. A closure does
+                // not take a name that the source gives to a type where the closure nests, so the
+                // name cannot identify the closure in this build.
+                match tryFindClosureNameOfSourceType request.IlModule request.RefreshedClosureNameRows with
+                | Some name ->
+                    raise (
+                        HotReloadUnsupportedEditException(
+                            $"The source declares a type named '{name}', which is the name of a compiler-generated closure class in this session. Please rebuild."
+                        )
+                    )
+                | None -> ()
+
                 let synthesizedMap = createSynthesizedMapFromBaseline session.Baseline
 
                 let deltaRequest =
