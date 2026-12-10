@@ -104,49 +104,13 @@ module PdbTests =
                 reader.GetMethodDebugInformation(handle).GetSequencePoints() |> Seq.isEmpty |> not)
         | _ -> failwith "Expected a portable PDB from every in-memory emission."
 
-    let private createBaselineWithArtifacts returnValue =
-        let moduleDef = createModuleWithSeqPoints returnValue
+    /// Capture method tokens and sequence points from the same emission.
+    let private emitBaseline moduleDef =
+        let image, pdbBytes, tokens, _ =
+            WriteILBinaryInMemoryWithArtifacts(defaultWriterOptionsForTests testIlGlobals, moduleDef, id)
 
-        let tokenMappings : ILTokenMappings =
-            {
-                TypeDefTokenMap = fun (_, _) -> 0x02000001
-                FieldDefTokenMap = fun _ _ -> 0x04000001
-                MethodDefTokenMap = fun _ _ -> 0x06000001
-                PropertyTokenMap = fun _ _ -> 0x17000001
-                EventTokenMap = fun _ _ -> 0x14000001
-            }
-
-        let metadataSnapshot : MetadataSnapshot =
-            {
-                HeapSizes =
-                    {
-                        StringHeapSize = 64
-                        UserStringHeapSize = 32
-                        BlobHeapSize = 64
-                        GuidHeapSize = 16
-                    }
-                TableRowCounts = Array.create 64 0
-                GuidHeapStart = 0
-            }
-
-        let portablePdbSnapshot : PortablePdbSnapshot =
-            {
-                Bytes = Array.empty
-                TableRowCounts = ImmutableArray.CreateRange(Array.create MetadataTokens.TableCount 0)
-                EntryPointToken = None
-            }
-
-        let moduleId = System.Guid.Parse("99999999-0000-0000-0000-111111111111")
-
-        let baseline =
-            FSharp.Compiler.HotReloadBaseline.create
-                moduleDef
-                tokenMappings
-                metadataSnapshot
-                moduleId
-                (Some portablePdbSnapshot)
-
-        moduleDef, baseline
+        let pdb = pdbBytes |> Option.map FSharp.Compiler.HotReloadPdb.createSnapshot
+        createFromEmittedArtifacts moduleDef tokens image pdb None
 
     let private baselineMethodKey (baseline: FSharpEmitBaseline) methodName =
         baseline.MethodTokens
@@ -242,50 +206,9 @@ module PdbTests =
             (mkILExportedTypes [])
             "v4.0.30319"
 
-    let private createBaselineWithTwoMethods () =
-        let moduleDef = createModuleWithTwoSeqPointMethods ()
-
-        let methodTokenMap =
-            [ "GetValueA", 0x06000001
-              "GetValueB", 0x06000002 ]
-            |> dict
-
-        let tokenMappings : ILTokenMappings =
-            { TypeDefTokenMap = fun (_, _) -> 0x02000001
-              FieldDefTokenMap = fun _ _ -> 0x04000001
-              MethodDefTokenMap = fun _ mdef -> methodTokenMap[mdef.Name]
-              PropertyTokenMap = fun _ _ -> 0x17000001
-              EventTokenMap = fun _ _ -> 0x14000001 }
-
-        let metadataSnapshot : MetadataSnapshot =
-            { HeapSizes =
-                { StringHeapSize = 96
-                  UserStringHeapSize = 32
-                  BlobHeapSize = 96
-                  GuidHeapSize = 16 }
-              TableRowCounts = Array.create 64 0
-              GuidHeapStart = 0 }
-
-        let portablePdbSnapshot : PortablePdbSnapshot =
-            { Bytes = Array.empty
-              TableRowCounts = ImmutableArray.CreateRange(Array.create MetadataTokens.TableCount 0)
-              EntryPointToken = None }
-
-        let moduleId = System.Guid.Parse("aaaaaaaa-0000-0000-0000-aaaaaaaaaaaa")
-
-        let baseline =
-            FSharp.Compiler.HotReloadBaseline.create
-                moduleDef
-                tokenMappings
-                metadataSnapshot
-                moduleId
-                (Some portablePdbSnapshot)
-
-        moduleDef, baseline
-
     [<Fact>]
     let ``emitDelta emits portable PDB delta with sequence points`` () =
-        let _, baseline = createBaselineWithArtifacts 42
+        let baseline = createModuleWithSeqPoints 42 |> emitBaseline
         let methodKey = baselineMethodKey baseline "GetValue"
         let methodToken = baseline.MethodTokens[methodKey]
 
@@ -317,7 +240,7 @@ module PdbTests =
         // Per Roslyn's DeltaMetadataWriter.cs:1367-1384, PDB delta EncMap should contain
         // MethodDebugInformation entries (which correspond 1:1 to MethodDef), not metadata tables.
         // PDB EncLog is not used.
-        let _, baseline = createBaselineWithArtifacts 42
+        let baseline = createModuleWithSeqPoints 42 |> emitBaseline
         let methodKey = baselineMethodKey baseline "GetValue"
         let updatedModule = createModuleWithSeqPoints 100
 
@@ -356,7 +279,7 @@ module PdbTests =
 
     [<Fact>]
     let ``PDB delta includes only updated methods and stable documents`` () =
-        let _, baseline = createBaselineWithTwoMethods ()
+        let baseline = createModuleWithTwoSeqPointMethods () |> emitBaseline
         let methodBKey = baselineMethodKey baseline "GetValueB"
 
         // Update only method B
