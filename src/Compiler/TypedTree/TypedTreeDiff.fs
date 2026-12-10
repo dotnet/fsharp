@@ -2183,25 +2183,34 @@ let private extractLambdaOccurrences
 // Lambda occurrence alignment
 // ---------------------------------------------------------------------------
 
-/// Longest-common-subsequence pairing of two sequences under the given equality,
-/// returning matched index pairs in order.
-let private lcsMatchIndexes (isEqual: int -> int -> bool) (oldCount: int) (newCount: int) =
-    let table = Array2D.zeroCreate (oldCount + 1) (newCount + 1)
+/// suffix[i, j] is the length of a longest pairing of the old elements from i on with the new
+/// elements from j on, where equal[i, j] says whether old i and new j can pair.
+let private lcsSuffixLengths (equal: bool[,]) =
+    let oldCount = Array2D.length1 equal
+    let newCount = Array2D.length2 equal
+    let suffix = Array2D.zeroCreate (oldCount + 1) (newCount + 1)
 
     for i in oldCount - 1 .. -1 .. 0 do
         for j in newCount - 1 .. -1 .. 0 do
-            table[i, j] <-
-                if isEqual i j then
-                    table[i + 1, j + 1] + 1
+            suffix[i, j] <-
+                if equal[i, j] then
+                    suffix[i + 1, j + 1] + 1
                 else
-                    max table[i + 1, j] table[i, j + 1]
+                    max suffix[i + 1, j] suffix[i, j + 1]
 
+    suffix
+
+/// Longest-common-subsequence pairing of two sequences under the given equality,
+/// returning matched index pairs in order.
+let private lcsMatchIndexes (isEqual: int -> int -> bool) (oldCount: int) (newCount: int) =
+    let equal = Array2D.init oldCount newCount isEqual
+    let table = lcsSuffixLengths equal
     let pairs = ResizeArray()
     let mutable i = 0
     let mutable j = 0
 
     while i < oldCount && j < newCount do
-        if isEqual i j then
+        if equal[i, j] then
             pairs.Add(i, j)
             i <- i + 1
             j <- j + 1
@@ -2211,6 +2220,29 @@ let private lcsMatchIndexes (isEqual: int -> int -> bool) (oldCount: int) (newCo
             j <- j + 1
 
     List.ofSeq pairs
+
+/// Every longest-common-subsequence pairing of two sequences under the given equality, as matched
+/// index pairs in order. Stops after limit + 1 pairings.
+let private longestPairings (limit: int) (isEqual: int -> int -> bool) (oldCount: int) (newCount: int) =
+    let equal = Array2D.init oldCount newCount isEqual
+    let suffix = lcsSuffixLengths equal
+    let pairings = ResizeArray<(int * int) list>()
+
+    // Each pairing is found once: by its first pair from (i, j) on, then the rest after that pair.
+    let rec extend i j (reversedPairs: (int * int) list) =
+        if pairings.Count <= limit then
+            let remaining = suffix[i, j]
+
+            if remaining = 0 then
+                pairings.Add(List.rev reversedPairs)
+            else
+                for p in i .. oldCount - 1 do
+                    for q in j .. newCount - 1 do
+                        if equal[p, q] && suffix[p + 1, q + 1] = remaining - 1 then
+                            extend (p + 1) (q + 1) ((p, q) :: reversedPairs)
+
+    extend 0 0 []
+    List.ofSeq pairings
 
 /// Full structural digest of an occurrence (sans body): position, shape, captures, and binding name.
 /// Occurrences equal under this key are perfectly matched.
@@ -2304,61 +2336,134 @@ let private classifyCaptureScopeMoves (edits: LambdaEdit list) =
                 LambdaEdit.CaptureSetChanged(baseline, updated, upgraded)
             | other -> other)
 
-/// Two-pass LCS index alignment of a baseline and an updated lambda occurrence
-/// sequence, shared by the lambda-edit classification (alignLambdaOccurrences)
-/// and the occurrence-keyed closure name allocator (ClosureNameAllocator).
+/// The pairing of baseline and updated lambda occurrences, as (baselineIndex, updatedIndex)
+/// pairs. Indexes absent from the pairs are removals (baseline side) or additions (updated side).
+[<RequireQualifiedAccess>]
+type LambdaOccurrenceAlignment =
+    /// No other pairing fits, and no lambda that keeps its body pairs with another lambda.
+    | Unique of pairs: (int * int) list
+    /// Same-shape occurrences were inserted, removed or moved. Another pairing fits as well, or
+    /// the pairs give the closure of a lambda that keeps its body to another lambda.
+    | Ambiguous of pairs: (int * int) list
+
+    member this.Pairs =
+        match this with
+        | Unique pairs
+        | Ambiguous pairs -> pairs
+
+/// Aligns the occurrences with one LCS pass per equality, each pass on the occurrences that the
+/// passes before it left, taking the first fit in each pass.
+let private firstFitPairsInPasses
+    (passes: (LambdaOccurrence -> LambdaOccurrence -> bool) list)
+    (olds: LambdaOccurrence[])
+    (news: LambdaOccurrence[])
+    =
+    let rec align passes (leftoverOld: int[]) (leftoverNew: int[]) pairs =
+        match passes with
+        | [] -> pairs
+        | sameOccurrence :: laterPasses ->
+            let passPairs =
+                lcsMatchIndexes (fun i j -> sameOccurrence olds[leftoverOld[i]] news[leftoverNew[j]]) leftoverOld.Length leftoverNew.Length
+                |> List.map (fun (i, j) -> leftoverOld[i], leftoverNew[j])
+
+            let matchedOld = HashSet(passPairs |> List.map fst)
+            let matchedNew = HashSet(passPairs |> List.map snd)
+
+            align
+                laterPasses
+                (leftoverOld |> Array.filter (matchedOld.Contains >> not))
+                (leftoverNew |> Array.filter (matchedNew.Contains >> not))
+                (pairs @ passPairs)
+
+    align passes [| 0 .. olds.Length - 1 |] [| 0 .. news.Length - 1 |] []
+
+/// The most pass pairings the alignment check walks; past it the check fails closed.
+let private alignmentPairingLimit = 256
+
+/// True when the passes give the expected pairs whichever longest pairing each pass takes.
+/// False also when the passes allow more than alignmentPairingLimit pairings.
+let private passesGiveOnly
+    (expected: Set<int * int>)
+    (passes: (LambdaOccurrence -> LambdaOccurrence -> bool) list)
+    (olds: LambdaOccurrence[])
+    (news: LambdaOccurrence[])
+    =
+    let mutable pairingCount = 0
+    let mutable givesOnlyExpected = true
+
+    let rec align passes (leftoverOld: int[]) (leftoverNew: int[]) pairs =
+        if givesOnlyExpected then
+            match passes with
+            | [] -> givesOnlyExpected <- set pairs = expected
+            | sameOccurrence :: laterPasses ->
+                let pairings =
+                    longestPairings
+                        (alignmentPairingLimit - pairingCount)
+                        (fun i j -> sameOccurrence olds[leftoverOld[i]] news[leftoverNew[j]])
+                        leftoverOld.Length
+                        leftoverNew.Length
+
+                pairingCount <- pairingCount + pairings.Length
+
+                if pairingCount > alignmentPairingLimit then
+                    givesOnlyExpected <- false
+                else
+                    for pairing in pairings do
+                        let passPairs = pairing |> List.map (fun (i, j) -> leftoverOld[i], leftoverNew[j])
+                        let matchedOld = HashSet(passPairs |> List.map fst)
+                        let matchedNew = HashSet(passPairs |> List.map snd)
+
+                        align
+                            laterPasses
+                            (leftoverOld |> Array.filter (matchedOld.Contains >> not))
+                            (leftoverNew |> Array.filter (matchedNew.Contains >> not))
+                            (pairs @ passPairs)
+
+    align passes [| 0 .. olds.Length - 1 |] [| 0 .. news.Length - 1 |] []
+    givesOnlyExpected
+
+/// LCS index alignment of a baseline and an updated lambda occurrence sequence, shared by the
+/// lambda-edit classification (tryAlignLambdaOccurrences) and the occurrence-keyed closure name
+/// allocator (ClosureNameAllocator).
 ///
 /// Pass 1 runs an LCS over the full structural digests (position, shape, captures, binding name);
 /// pass 2 re-aligns the leftovers on the shape-only digest (sans captures), pairing
-/// reordered survivors and capture-incompatible occurrences. The result is the list
-/// of (baselineIndex, updatedIndex) pairs; indexes absent from the pairs are
-/// removals (baseline side) or additions (updated side).
-let alignLambdaOccurrenceIndexPairs (olds: LambdaOccurrence[]) (news: LambdaOccurrence[]) : (int * int) list =
-    let pass1 =
-        lcsMatchIndexes (fun i j -> occurrenceStructuralKey olds[i] = occurrenceStructuralKey news[j]) olds.Length news.Length
-
-    let matchedOld = HashSet(pass1 |> List.map fst)
-    let matchedNew = HashSet(pass1 |> List.map snd)
-
-    let leftoverOld =
-        [|
-            for i in 0 .. olds.Length - 1 do
-                if not (matchedOld.Contains i) then
-                    yield i
-        |]
-
-    let leftoverNew =
-        [|
-            for j in 0 .. news.Length - 1 do
-                if not (matchedNew.Contains j) then
-                    yield j
-        |]
-
-    let pass2 =
-        lcsMatchIndexes
-            (fun i j -> occurrenceShapeKey olds[leftoverOld[i]] = occurrenceShapeKey news[leftoverNew[j]])
-            leftoverOld.Length
-            leftoverNew.Length
-        |> List.map (fun (i, j) -> leftoverOld[i], leftoverNew[j])
-
-    pass1 @ pass2
-
-/// Aligns the baseline and updated occurrence sequences of a matched member.
+/// reordered survivors and capture-incompatible occurrences. The pairs are always the first fit
+/// of these two passes.
 ///
-/// Pass 1 runs an LCS over the full structural digests (position, shape, captures, binding name):
-/// pairs matched here are compatible and become BodyEdited when their bodies differ.
-/// Pass 2 re-aligns the leftovers on the shape-only digest: pairs matched here either
-/// survived a reordering (capture sets still equal → BodyEdited) or have incompatible
-/// capture sets (→ CaptureSetChanged). Anything still unmatched is Added/Removed.
-///
-/// Two identical occurrences that are reordered are indistinguishable by construction
-/// and therefore align positionally — this is intentional (their closures are
-/// interchangeable, so positional identity is correct).
-let private alignLambdaOccurrences (baseline: LambdaOccurrence list) (updated: LambdaOccurrence list) =
-    let olds = Array.ofList baseline
-    let news = Array.ofList updated
+/// The check runs the passes again after a first pass that pairs the unchanged occurrences: those
+/// whose structure and body no other occurrence on either side has. The alignment is unique when
+/// each longest pairing of each pass leads to the same pairs. The compile cannot run the check: it
+/// digests the tree before code generation, where a body does not give its digest in the trees
+/// that the session keeps.
+let alignLambdaOccurrenceIndexPairs (olds: LambdaOccurrence[]) (news: LambdaOccurrence[]) =
+    let sameStructure (baselineOcc: LambdaOccurrence) (updatedOcc: LambdaOccurrence) =
+        occurrenceStructuralKey baselineOcc = occurrenceStructuralKey updatedOcc
 
-    let allPairs = alignLambdaOccurrenceIndexPairs olds news
+    let sameShape (baselineOcc: LambdaOccurrence) (updatedOcc: LambdaOccurrence) =
+        occurrenceShapeKey baselineOcc = occurrenceShapeKey updatedOcc
+
+    let isSoleWithItsBody (occs: LambdaOccurrence[]) (occ: LambdaOccurrence) =
+        occs
+        |> Seq.filter (fun other -> other.BodyHash = occ.BodyHash && sameStructure other occ)
+        |> Seq.truncate 2
+        |> Seq.length = 1
+
+    let unchanged (baselineOcc: LambdaOccurrence) (updatedOcc: LambdaOccurrence) =
+        baselineOcc.BodyHash = updatedOcc.BodyHash
+        && sameStructure baselineOcc updatedOcc
+        && isSoleWithItsBody olds baselineOcc
+        && isSoleWithItsBody news updatedOcc
+
+    let pairs = firstFitPairsInPasses [ sameStructure; sameShape ] olds news
+
+    if passesGiveOnly (set pairs) [ unchanged; sameStructure; sameShape ] olds news then
+        LambdaOccurrenceAlignment.Unique pairs
+    else
+        LambdaOccurrenceAlignment.Ambiguous pairs
+
+/// The lambda edits that a pairing of the occurrences describes.
+let private lambdaEditsOfPairs (olds: LambdaOccurrence[]) (news: LambdaOccurrence[]) (allPairs: (int * int) list) =
     let pairedOld = HashSet(allPairs |> List.map fst)
     let pairedNew = HashSet(allPairs |> List.map snd)
 
@@ -2397,6 +2502,26 @@ let private alignLambdaOccurrences (baseline: LambdaOccurrence list) (updated: L
     pairEdits @ removedEdits @ addedEdits
     |> classifyCaptureScopeMoves
     |> List.sortBy ordinalOf
+
+/// Aligns the baseline and updated occurrence sequences of a matched member.
+///
+/// Pass 1 runs an LCS over the full structural digests (position, shape, captures, binding name):
+/// pairs matched here are compatible and become BodyEdited when their bodies differ.
+/// Pass 2 re-aligns the leftovers on the shape-only digest: pairs matched here either
+/// survived a reordering (capture sets still equal → BodyEdited) or have incompatible
+/// capture sets (→ CaptureSetChanged). Anything still unmatched is Added/Removed.
+///
+/// Occurrences with the same digests differ only in their bodies, so a lambda of that shape
+/// inserted, removed or moved beside them leaves more than one pairing. Only lambdas that keep
+/// their bodies can decide it, because a body edit is allowed. ValueNone when the alignment is
+/// ambiguous, or when it pairs a lambda that keeps its body with another one.
+let private tryAlignLambdaOccurrences (baseline: LambdaOccurrence list) (updated: LambdaOccurrence list) =
+    let olds = Array.ofList baseline
+    let news = Array.ofList updated
+
+    match alignLambdaOccurrenceIndexPairs olds news with
+    | LambdaOccurrenceAlignment.Unique pairs -> ValueSome(lambdaEditsOfPairs olds news pairs)
+    | LambdaOccurrenceAlignment.Ambiguous _ -> ValueNone
 
 /// Properties needed to check if a method addition is allowed.
 /// Following Roslyn patterns for Edit and Continue restrictions.
@@ -3512,7 +3637,8 @@ let private compareBindings
             let lambdaRudeEdit =
                 match baselineBinding.LambdaOccurrenceData, updatedBinding.LambdaOccurrenceData with
                 | LambdaOccurrenceExtraction.Extracted baselineOccs, LambdaOccurrenceExtraction.Extracted updatedOccs ->
-                    let lambdaEditList = alignLambdaOccurrences baselineOccs updatedOccs
+                    let alignment = tryAlignLambdaOccurrences baselineOccs updatedOccs
+                    let lambdaEditList = alignment |> ValueOption.defaultValue []
 
                     if not lambdaEditList.IsEmpty then
                         memberLambdaEdits.Add
@@ -3522,10 +3648,11 @@ let private compareBindings
                             }
 
                     let hasStructuralLambdaEdit =
-                        lambdaEditList
-                        |> List.exists (function
-                            | LambdaEdit.BodyEdited _ -> false
-                            | _ -> true)
+                        alignment.IsNone
+                        || lambdaEditList
+                           |> List.exists (function
+                               | LambdaEdit.BodyEdited _ -> false
+                               | _ -> true)
 
                     let added =
                         lambdaEditList
@@ -3587,6 +3714,12 @@ let private compareBindings
                         Some(
                             RudeEditKind.StateMachineShapeChange,
                             $"Resumable state-machine structure changed for '{baselineBinding.Symbol.QualifiedName}': computation-expression continuations were added, removed, or changed their captured values, which changes the state machine's hoisted-variable layout. This requires a rebuild."
+                        )
+                    elif alignment.IsNone then
+                        // A retained closure would run the body of whichever lambda takes its class.
+                        Some(
+                            RudeEditKind.LambdaShapeChange,
+                            $"Lambdas of '{baselineBinding.Symbol.QualifiedName}' were added, removed or moved beside lambdas with the same parameter, return and captured value types, so the updated lambdas cannot be matched with the closures of the running code."
                         )
                     elif not captureChanged.IsEmpty then
                         // Capture-set changes of MATCHED occurrences stay rude this slice

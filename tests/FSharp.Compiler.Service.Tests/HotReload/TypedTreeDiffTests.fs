@@ -2517,6 +2517,32 @@ let evaluate (k: int) =
         | other -> failwithf "Expected the inserted lambda added and the kept lambda edited, got %A" other
 
     [<Fact>]
+    let ``an anonymous lambda inserted before an edited one of the same shape is a rude edit`` () =
+        use harness = new DiffTestHarness()
+        let baseline_source = """
+module Library
+let evaluate (k: int) =
+    [ (fun x -> x + k) ]
+"""
+        let updated_source = """
+module Library
+let evaluate (k: int) =
+    [ (fun x -> x * k); (fun x -> x + k + 1) ]
+"""
+        harness.Rewrite(baseline_source)
+        let baseline = harness.Compile()
+        harness.Rewrite(updated_source)
+        let updated = harness.Compile()
+
+        let capabilities = EditAndContinueCapabilities.Parse [ "NewTypeDefinition"; "AddMethodToExistingType" ]
+        let result = harness.DiffWith capabilities baseline updated
+
+        let rudeEdit = Assert.Single(result.RudeEdits)
+        Assert.Equal(RudeEditKind.LambdaShapeChange, rudeEdit.Kind)
+        Assert.Contains("cannot be matched with the closures of the running code", rudeEdit.Message)
+        Assert.Empty(allLambdaEdits result)
+
+    [<Fact>]
     let ``nested lambda addition keeps outer occurrence matched`` () =
         use harness = new DiffTestHarness()
         let baseline_source = """

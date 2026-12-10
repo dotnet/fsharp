@@ -129,10 +129,12 @@ let allocateMemberClosureNames
 
     // Same alignment as the lambda-edit classification: pass 1 on the full
     // structural digest, pass 2 (shape-only) pairing reordered survivors and
-    // capture-incompatible occurrences.
+    // capture-incompatible occurrences. The pairs are the first fit also when the
+    // alignment is ambiguous: the classification then refuses the edit, and the
+    // compile that undoes it gets the names of the running code back.
     let baselineIndexByFreshIndex = Dictionary<int, int>()
 
-    for i, j in alignLambdaOccurrenceIndexPairs olds news do
+    for i, j in (alignLambdaOccurrenceIndexPairs olds news).Pairs do
         baselineIndexByFreshIndex[j] <- i
 
     let baselineOccurrenceChains =
