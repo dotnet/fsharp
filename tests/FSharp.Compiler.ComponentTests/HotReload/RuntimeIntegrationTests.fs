@@ -5361,7 +5361,7 @@ type Type =
         // --test:HotReloadDeltas) names pipe-stage closures by debug pipe desugaring
         // ("Pipe #N stage #M at line L@L", see OptimizeDebugPipeRights in Optimizer.fs),
         // numbered by occurrence order within the chain, and persists no EnC CDI to
-        // reconstruct occurrence keys from. A NEW `|> List.map` stage inserted BEFORE the
+        // reconstruct occurrence keys from. A NEW `|> List.filter` stage inserted BEFORE the
         // existing stages shifts every later stage's name off its baseline row, so the
         // chain cannot be aligned. Before the compiler-generated-name predicate fix, only
         // the `@hotreload` spelling was recognized by the fail-closed guard, so this shape
@@ -5403,10 +5403,12 @@ let transform (input: int list) =
 let probe () = List.sum (transform [ 1; 2; 3 ])
 """
 
+            // A `List.map` stage there would have the shape of the stage after it, and the
+            // lambda alignment would refuse it before the closure chain checks.
             let updatedSource =
                 baselineSource.Replace(
                     "input\n    |> List.map (fun r -> r + 1)",
-                    "input\n    |> List.map (fun r -> r - 1)\n    |> List.map (fun r -> r + 1)")
+                    "input\n    |> List.filter (fun r -> r <> 7)\n    |> List.map (fun r -> r + 1)")
 
             Assert.NotEqual<string>(baselineSource, updatedSource)
 
@@ -6233,7 +6235,7 @@ let run () =
     [<Theory>]
     [<InlineData(true)>]
     [<InlineData(false)>]
-    let ``Kept closures run their own lambda when named lambdas of the same shape are inserted or removed beside them`` (projectBuild: bool) =
+    let ``Kept closures run their own lambda when named lambdas of the same shape are inserted, removed or moved beside them`` (projectBuild: bool) =
         // Every lambda has the same parameter, return and captured value types: only the binding
         // names tell the closure of `first` from the inserted lambda before it.
         runEditsAgainstFullBuildsWith
@@ -6250,4 +6252,28 @@ let run () =
                     "[ first; last ]" ],
               MatchesFullBuild
               keptHandlersSource [ "let first = fun v -> v + k + 3"; "let last = fun v -> v + k + 300"; "[ first; last ]" ],
+              MatchesFullBuild
+              keptHandlersSource [ "let last = fun v -> v + k + 400"; "let first = fun v -> v + k + 4"; "[ first; last ]" ],
               MatchesFullBuild ]
+
+    [<Fact>]
+    let ``Anonymous lambdas of the same shape keep their closures only when the edit tells them apart`` () =
+        // A compile with --test:HotReloadDeltas takes its closure names from the previous compile,
+        // also when the session refused that one, so this sequence runs as the build of a project.
+        let list (lambdas: string list) = "[ " + String.concat "; " lambdas + " ]"
+        let first body = $"(fun v -> v + k + {body})"
+        let last body = $"(fun v -> v + k + {body}00)"
+        let other = "(fun v -> v * k + 7)"
+
+        runEditsAgainstFullBuilds
+            true
+            "anonymous-lambda-insertion"
+            (keptHandlersSource [ list [ first 1; last 1 ] ])
+            [ keptHandlersSource [ list [ first 2; other; last 2 ] ], RequiresRestart "Changing lowered lambda shape"
+              keptHandlersSource [ list [ first 3; last 3 ] ], MatchesFullBuild
+              keptHandlersSource [ list [ first 4 ] ], RequiresRestart "Changing lowered lambda shape"
+              keptHandlersSource [ list [ first 5; last 5 ] ], MatchesFullBuild
+              // The lambdas that keep their bodies tell which lambda was added or removed.
+              keptHandlersSource [ $"let made = {list [ first 5; last 5 ]}"; $"ignore {other}"; "made" ], MatchesFullBuild
+              keptHandlersSource [ $"ignore {other}"; list [ first 5; last 5 ] ], RequiresRestart "Changing lowered lambda shape"
+              keptHandlersSource [ list [ first 5; last 5 ] ], MatchesFullBuild ]
