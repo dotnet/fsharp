@@ -67,17 +67,23 @@ module BuildOutputTests =
     let ``An assembly that a build writes while the read waits is read once it is stable`` () =
         withDirectory (fun directory ->
             let outputPath = Path.Combine(directory, "Library.dll")
-            let pending = BuildOutput.read outputPath |> Async.StartAsTask
+            let pauses = ref 0
 
-            Thread.Sleep 150
-            Assert.False(pending.IsCompleted, "The read did not wait for the assembly.")
+            // The first look finds no file. The build writes the assembly at the first pause and
+            // replaces it at the second, so the read must not take the first assembly it sees.
+            let build _ =
+                async {
+                    pauses.Value <- pauses.Value + 1
 
-            File.WriteAllBytes(outputPath, [| 1uy; 2uy; 3uy |])
-            Assert.True(pending.Wait(TimeSpan.FromSeconds 3.0), "The read did not see the written assembly.")
+                    match pauses.Value with
+                    | 1 -> File.WriteAllBytes(outputPath, [| 1uy; 2uy; 3uy |])
+                    | 2 -> File.WriteAllBytes(outputPath, [| 4uy; 5uy; 6uy; 7uy |])
+                    | _ -> ()
+                }
 
-            match pending.Result with
+            match BuildOutput.readWithPause build outputPath |> Async.RunSynchronouslyImmediate with
             | Ok contents ->
-                Assert.Equal<byte>([| 1uy; 2uy; 3uy |], contents.Image)
+                Assert.Equal<byte>([| 4uy; 5uy; 6uy; 7uy |], contents.Image)
                 Assert.True(contents.Pdb.IsNone)
             | Error error -> failwith $"The read failed: %A{error}")
 
@@ -86,31 +92,20 @@ module BuildOutputTests =
         withDirectory (fun directory ->
             let outputPath = Path.Combine(directory, "Library.dll")
             File.WriteAllBytes(outputPath, [| 0uy |])
-            use stop = new ManualResetEventSlim false
+            let pauses = ref 0
 
-            // Each pass deletes the assembly, or writes a longer one, so no two looks see the same file.
-            let rebuild =
-                Thread(fun () ->
-                    let mutable length = 1
+            // Each pause deletes the assembly, or writes a longer one, so no two looks see the same file.
+            let rebuild _ =
+                async {
+                    pauses.Value <- pauses.Value + 1
 
-                    while not (stop.Wait 5) do
-                        length <- length + 1
+                    if pauses.Value % 2 = 1 then
+                        File.Delete outputPath
+                    else
+                        File.WriteAllBytes(outputPath, Array.zeroCreate (pauses.Value + 1))
+                }
 
-                        if length % 2 = 0 then
-                            File.Delete outputPath
-                        else
-                            File.WriteAllBytes(outputPath, Array.zeroCreate length))
-
-            rebuild.Start()
-
-            let result =
-                try
-                    read outputPath
-                finally
-                    stop.Set()
-                    rebuild.Join()
-
-            match result with
+            match BuildOutput.readWithPause rebuild outputPath |> Async.RunSynchronouslyImmediate with
             | Error BuildOutput.ReadError.Unstable -> ()
             | other -> failwith $"Expected an unstable output, got %A{other}")
 

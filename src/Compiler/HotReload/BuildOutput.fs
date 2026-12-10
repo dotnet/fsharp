@@ -72,10 +72,9 @@ let private pdbMatchesImage (image: byte[]) (pdb: byte[]) =
     | Some contentId, Some metadata -> metadata.ContentId.AsSpan().SequenceEqual(contentId)
     | _ -> false
 
-/// Reads the assembly at the output path once it has the same write time and size on consecutive
-/// looks, and the PDB beside it when the same build wrote both. The read waits about five seconds at
-/// most. A rebuild can replace the assembly before the PDB, so a PDB that does not match is left out.
-let read (outputPath: string) =
+/// Reads as read does, but between two looks it runs pause with the milliseconds to wait. A test can
+/// change the file at each pause, so the file changes between looks without timing.
+let readWithPause (pause: int -> Async<unit>) (outputPath: string) =
     let rec look totalWaited sleepMillis previous stableLooks seen =
         async {
             let current = tryObserve outputPath
@@ -107,9 +106,14 @@ let read (outputPath: string) =
             if totalWaited >= StableFileMaxTotalWaitMs then
                 return Error(if seen then ReadError.Unstable else ReadError.Missing)
             else
-                do! Async.Sleep sleepMillis
+                do! pause sleepMillis
 
                 return! look (totalWaited + sleepMillis) (min StableFileMaxBackoffMs (sleepMillis * 2)) previous stableLooks seen
         }
 
     look 0 StableFileInitialDelayMs ValueNone 0 false
+
+/// Reads the assembly at the output path once it has the same write time and size on consecutive
+/// looks, and the PDB beside it when the same build wrote both. The read waits about five seconds at
+/// most. A rebuild can replace the assembly before the PDB, so a PDB that does not match is left out.
+let read (outputPath: string) = readWithPause Async.Sleep outputPath
