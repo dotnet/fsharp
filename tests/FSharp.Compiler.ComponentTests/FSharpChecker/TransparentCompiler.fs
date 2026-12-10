@@ -1157,6 +1157,54 @@ let ``Transparent Compiler ScriptClosure cache is populated after GetProjectOpti
         Assert.Equal(1, transparentChecker.Caches.ScriptClosure.Count)
     }
 
+let private checkScriptWithTransparentCompiler (source: string) (assumeDotNetFramework: bool option) =
+    task {
+        let scriptName = Path.Combine(__SOURCE_DIRECTORY__, "script.fsx")
+        let content = SourceTextNew.ofString source
+        let checker = FSharpChecker.Create(useTransparentCompiler = true)
+
+        let! fromSnapshot, snapshotDiags =
+            checker.GetProjectSnapshotFromScript(scriptName, content, ?assumeDotNetFramework = assumeDotNetFramework)
+
+        let! options, optionsDiags =
+            checker.GetProjectOptionsFromScript(scriptName, content, ?assumeDotNetFramework = assumeDotNetFramework)
+
+        Assert.Empty(snapshotDiags)
+        Assert.Empty(optionsDiags)
+
+        let! fromOptions =
+            FSharpProjectSnapshot.FromOptions(options, scriptName, 0, SourceText.ofString source, DocumentSource.FileSystem)
+
+        // Check with the warm checker as well as a fresh one so that a cached script closure cannot hide a lost setting.
+        for snapshot in [ fromSnapshot; fromOptions ] do
+            for checker in [ checker; FSharpChecker.Create(useTransparentCompiler = true) ] do
+                let! _, checkAnswer = checker.ParseAndCheckFileInProject(scriptName, snapshot)
+
+                match checkAnswer with
+                | FSharpCheckFileAnswer.Aborted -> failwith "Should not have aborted"
+                | FSharpCheckFileAnswer.Succeeded checkResults ->
+                    let diagnostics = checkResults.Diagnostics |> Array.map (fun d -> $"FS%04d{d.ErrorNumber}: {d.Message}")
+                    Assert.Equal("", String.Join("\n", diagnostics))
+    }
+
+// https://github.com/dotnet/fsharp/issues/21073
+[<FactForWINDOWS>]
+let ``Transparent Compiler honors explicit assumeDotNetFramework for scripts`` () =
+    checkScriptWithTransparentCompiler
+        """
+#r "System.Windows.Forms"
+let button = new System.Windows.Forms.Button()
+"""
+        (Some true)
+
+[<Theory>]
+[<InlineData(false)>]
+[<InlineData(true)>]
+let ``Transparent Compiler targets modern .NET for scripts by default`` explicitFalse =
+    checkScriptWithTransparentCompiler
+        "let d = System.DateOnly.MinValue"
+        (if explicitFalse then Some false else None)
+
 type private LoadClosureTestShim(currentFileSystem: IFileSystem) =
     inherit DefaultFileSystem()
     let mutable bDidUpdate = false

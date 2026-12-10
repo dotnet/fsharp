@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -229,8 +230,15 @@ class ContributorTests(unittest.TestCase):
                 self.assertEqual(compiled["with"]["script"].strip(), self.patch_check.strip())
                 artifact = next(step for step in lock["jobs"]["agent"]["steps"] if step.get("name") == "Upload agent artifacts")
                 self.assertIn("/tmp/gh-aw/aw-*.patch", artifact["with"]["path"])
-                self.assertTrue(all(path.lstrip("!").startswith("/tmp/gh-aw/")
-                                    for path in artifact["with"]["path"].splitlines()))
+                upload_paths = []
+                for line in artifact["with"]["path"].splitlines():
+                    if line.startswith("${{"):
+                        conditional = [value for value in re.findall(r"(?:&&|\|\|)\s*'([^']*)'", line) if value]
+                        self.assertTrue(conditional, line)
+                        upload_paths.extend(conditional)
+                    else:
+                        upload_paths.append(line.lstrip("!"))
+                self.assertTrue(all(path.startswith("/tmp/gh-aw/") for path in upload_paths), upload_paths)
                 download = next(step for step in steps if step.get("id") == "download-agent-output")
                 self.assertEqual(download["with"]["path"], "/tmp/gh-aw/")
                 checkout = next(step for step in steps if step.get("name") == "Check out the verified patch base without credentials")
