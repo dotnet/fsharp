@@ -610,7 +610,8 @@ type internal FSharpEditAndContinueLanguageService private (getSessionStore: uni
                     // session's committed state in this process, from the fresh tree alone in
                     // another one, or from a compile that the session refused.
                     let emittedClosureNames =
-                        if not hasUpdates then
+                        // Without a member to check, the PDB decode and the scan of the module find nothing.
+                        if not hasUpdates || List.isEmpty closureNames then
                             Ok sessionClosureNames
                         else
                             // A closure does not take a name that the source gives to a type where the closure nests.
