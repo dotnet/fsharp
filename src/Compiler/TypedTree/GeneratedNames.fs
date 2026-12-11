@@ -231,6 +231,11 @@ let private tryNormalizeLineOrdinalName (name: string) =
                 else
                     Some(positionalName baseName [ line; ordinal ])
 
+/// True for a name that carries the source line of its definition, such as `f@12` or `f@12-1`.
+/// A compile without hot reload names gives such names to closures and other generated definitions.
+let IsLineNumberedSynthesizedName (name: string) =
+    not (String.IsNullOrEmpty name) && (tryNormalizeLineOrdinalName name).IsSome
+
 let tryNormalizeSynthesizedTypeNameForPositionalPairing (name: string) =
     if String.IsNullOrWhiteSpace name then
         None

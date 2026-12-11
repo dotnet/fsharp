@@ -238,6 +238,9 @@ module internal ExprRemapping =
     /// Instantiate the generic type parameters in an expression, building a new one
     val instExpr: TcGlobals -> TyparInstantiation -> Expr -> Expr
 
+    /// The types, exceptions, modules and namespaces that the contents declare, nested ones included.
+    val allEntitiesOfModDef: ModuleOrNamespaceContents -> seq<Entity>
+
     val allValsOfModDef: ModuleOrNamespaceContents -> seq<Val>
 
     val allTopLevelValsOfModDef: ModuleOrNamespaceContents -> seq<Val>

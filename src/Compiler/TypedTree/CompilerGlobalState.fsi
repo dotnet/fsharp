@@ -34,6 +34,10 @@ type StableNiceNameGenerator =
     new: unit -> StableNiceNameGenerator
     member GetUniqueCompilerGeneratedName: name: string * m: range * uniq: int64 -> string
 
+    /// Like GetUniqueCompilerGeneratedName, but each fresh name that isTaken rejects gives way to the
+    /// next fresh name.
+    member GetUniqueCompilerGeneratedName: name: string * m: range * uniq: int64 * isTaken: (string -> bool) -> string
+
     /// Reset the stable-name cache and inner occurrence counters, so both the cached stable names and
     /// the underlying occurrence counters are cleared. See NiceNameGenerator.ResetCompilerGeneratedNameState.
     member ResetCompilerGeneratedNameState: unit -> unit
@@ -67,10 +71,9 @@ type internal CompilerGlobalState =
     /// under parallel optimization. See https://github.com/dotnet/fsharp/issues/19732.
     member NewFileScope: fileRange: range -> PerFileNamingScope
 
-    /// Reset all compiler-generated-name occurrence counters on this state, so successive in-process
-    /// codegen runs over the same source produce identical generated names (a fresh-process layout).
-    /// Callers must ensure no compilation is concurrently generating names (quiescence). Needed by
-    /// Edit-and-Continue style scenarios that re-emit from a warm checker.
+    /// Reset every compiler-generated-name allocator owned by this compiler state so repeated
+    /// codegen runs over the same source produce identical generated names. Callers must ensure
+    /// no compilation is concurrently generating names.
     member ResetCompilerGeneratedNameState: unit -> unit
 
 type Unique = int64
