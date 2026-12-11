@@ -3885,6 +3885,16 @@ type FSharpCheckFileResults
             return results
         }
 
+/// Typed implementation data retained for compiler-internal analysis.
+[<Struct; NoEquality; NoComparison>]
+type internal CheckedProjectImplementation =
+    {
+        TcGlobals: TcGlobals
+        ThisCcu: CcuThunk
+        TcImports: TcImports
+        ImplementationFiles: CheckedImplFile list
+    }
+
 [<Sealed>]
 // 'details' is an option because the creation of the tcGlobals etc. for the project may have failed.
 type FSharpCheckProjectResults
@@ -3937,7 +3947,7 @@ type FSharpCheckProjectResults
         FSharpAssemblySignature(tcGlobals, thisCcu, ccuSig, tcImports, topAttribs, ccuSig)
 
     // TODO: Looks like we don't need this
-    member _.TypedImplementationFiles =
+    member internal _.TypedImplementationFiles: CheckedProjectImplementation =
         if not keepAssemblyContents then
             invalidOp
                 "The 'keepAssemblyContents' flag must be set to true on the FSharpChecker in order to access the checked contents of assemblies"
@@ -3950,7 +3960,12 @@ type FSharpCheckProjectResults
             | None -> []
             | Some mimpls -> mimpls
 
-        tcGlobals, thisCcu, tcImports, mimpls
+        {
+            TcGlobals = tcGlobals
+            ThisCcu = thisCcu
+            TcImports = tcImports
+            ImplementationFiles = mimpls
+        }
 
     member info.AssemblyContents =
         if not keepAssemblyContents then
@@ -3967,12 +3982,12 @@ type FSharpCheckProjectResults
 
         FSharpAssemblyContents(tcGlobals, thisCcu, Some ccuSig, tcImports, mimpls)
 
-    member _.GetOptimizedAssemblyContents() =
+    member internal _.OptimizedImplementationFiles() =
         if not keepAssemblyContents then
             invalidOp
                 "The 'keepAssemblyContents' flag must be set to true on the FSharpChecker in order to access the checked contents of assemblies"
 
-        let tcGlobals, tcImports, thisCcu, ccuSig, _, _, _, _, _, tcAssemblyExpr, _, _ =
+        let tcGlobals, tcImports, thisCcu, _, _, _, _, _, _, tcAssemblyExpr, _, _ =
             getDetails ()
 
         let mimpls =
@@ -3991,9 +4006,14 @@ type FSharpCheckProjectResults
         let optimizedImpls, _optimizationData, _ =
             ApplyAllOptimizations(tcConfig, tcGlobals, tcVal, outfile, importMap, isIncrementalFragment, optEnv0, thisCcu, mimpls)
 
+        optimizedImpls
+
+    member this.GetOptimizedAssemblyContents() =
         let mimpls =
-            match optimizedImpls with
+            match this.OptimizedImplementationFiles() with
             | CheckedAssemblyAfterOptimization files -> files |> List.map (fun implFile -> implFile.ImplFile)
+
+        let tcGlobals, tcImports, thisCcu, ccuSig, _, _, _, _, _, _, _, _ = getDetails ()
 
         FSharpAssemblyContents(tcGlobals, thisCcu, Some ccuSig, tcImports, mimpls)
 

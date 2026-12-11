@@ -65,6 +65,12 @@ type MethodSemanticsAssociation =
     | PropertyAssociation of PropertyDefinitionKey * rowId: int
     | EventAssociation of EventDefinitionKey * rowId: int
 
+    /// The HasSemantics coded index that sorts the MethodSemantics table: Event is tag 0, Property tag 1.
+    member this.HasSemanticsKey =
+        match this with
+        | EventAssociation(_, rowId) -> rowId <<< 1
+        | PropertyAssociation(_, rowId) -> (rowId <<< 1) ||| 1
+
 /// Minimal shared types for hot-reload metadata tables.
 type RowElementData =
     {
