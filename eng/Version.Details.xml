@@ -18,41 +18,41 @@
       <Uri>https://github.com/dotnet/msbuild</Uri>
       <Sha>ad616f42ced6d62a1926a19641bd0c4353d185c3</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.CommonLanguageServerProtocol.Framework" Version="5.15.0-1.26570.9">
+    <Dependency Name="Microsoft.CommonLanguageServerProtocol.Framework" Version="5.15.0-1.26604.7">
       <Uri>https://github.com/dotnet/roslyn</Uri>
       <Sha>da9878a16b492563fdcefc4259f2692fc07ddb24</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.CodeAnalysis" Version="5.15.0-1.26570.9">
+    <Dependency Name="Microsoft.CodeAnalysis" Version="5.15.0-1.26604.7">
       <Uri>https://github.com/dotnet/roslyn</Uri>
-      <Sha>da9878a16b492563fdcefc4259f2692fc07ddb24</Sha>
+      <Sha>b1af1b7ed8a906bfeb989d4e35eebd438ed196e1</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.CodeAnalysis.Features" Version="5.15.0-1.26570.9">
+    <Dependency Name="Microsoft.CodeAnalysis.Features" Version="5.15.0-1.26604.7">
       <Uri>https://github.com/dotnet/roslyn</Uri>
-      <Sha>da9878a16b492563fdcefc4259f2692fc07ddb24</Sha>
+      <Sha>b1af1b7ed8a906bfeb989d4e35eebd438ed196e1</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.CodeAnalysis.EditorFeatures" Version="5.15.0-1.26570.9">
+    <Dependency Name="Microsoft.CodeAnalysis.EditorFeatures" Version="5.15.0-1.26604.7">
       <Uri>https://github.com/dotnet/roslyn</Uri>
-      <Sha>da9878a16b492563fdcefc4259f2692fc07ddb24</Sha>
+      <Sha>b1af1b7ed8a906bfeb989d4e35eebd438ed196e1</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.CodeAnalysis.EditorFeatures.Text" Version="5.15.0-1.26570.9">
+    <Dependency Name="Microsoft.CodeAnalysis.EditorFeatures.Text" Version="5.15.0-1.26604.7">
       <Uri>https://github.com/dotnet/roslyn</Uri>
-      <Sha>da9878a16b492563fdcefc4259f2692fc07ddb24</Sha>
+      <Sha>b1af1b7ed8a906bfeb989d4e35eebd438ed196e1</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.CodeAnalysis.CSharp" Version="5.15.0-1.26570.9">
+    <Dependency Name="Microsoft.CodeAnalysis.CSharp" Version="5.15.0-1.26604.7">
       <Uri>https://github.com/dotnet/roslyn</Uri>
-      <Sha>da9878a16b492563fdcefc4259f2692fc07ddb24</Sha>
+      <Sha>b1af1b7ed8a906bfeb989d4e35eebd438ed196e1</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.CodeAnalysis.Compilers" Version="5.15.0-1.26570.9">
+    <Dependency Name="Microsoft.CodeAnalysis.Compilers" Version="5.15.0-1.26604.7">
       <Uri>https://github.com/dotnet/roslyn</Uri>
-      <Sha>da9878a16b492563fdcefc4259f2692fc07ddb24</Sha>
+      <Sha>b1af1b7ed8a906bfeb989d4e35eebd438ed196e1</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.VisualStudio.LanguageServices" Version="5.15.0-1.26570.9">
+    <Dependency Name="Microsoft.VisualStudio.LanguageServices" Version="5.15.0-1.26604.7">
       <Uri>https://github.com/dotnet/roslyn</Uri>
-      <Sha>da9878a16b492563fdcefc4259f2692fc07ddb24</Sha>
+      <Sha>b1af1b7ed8a906bfeb989d4e35eebd438ed196e1</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.VisualStudio.LanguageServices.ExternalAccess" Version="5.15.0-1.26570.9">
+    <Dependency Name="Microsoft.VisualStudio.LanguageServices.ExternalAccess" Version="5.15.0-1.26604.7">
       <Uri>https://github.com/dotnet/roslyn</Uri>
-      <Sha>da9878a16b492563fdcefc4259f2692fc07ddb24</Sha>
+      <Sha>b1af1b7ed8a906bfeb989d4e35eebd438ed196e1</Sha>
     </Dependency>
     <!-- Necessary for source-build. This allows the live version of the package to be used by source-build. -->
     <Dependency Name="System.Collections.Immutable" Version="10.0.15">
@@ -86,9 +86,9 @@
     </Dependency>
   </ProductDependencies>
   <ToolsetDependencies>
-    <Dependency Name="Microsoft.DotNet.Arcade.Sdk" Version="11.0.0-beta.26569.5">
+    <Dependency Name="Microsoft.DotNet.Arcade.Sdk" Version="11.0.0-beta.26577.4">
       <Uri>https://github.com/dotnet/arcade</Uri>
-      <Sha>92e1cbf088f2ec432aea381ba69fbce83945ed89</Sha>
+      <Sha>cbe6b2dfc62f4b98b04a87c4ec59ea823b7ca258</Sha>
     </Dependency>
     <Dependency Name="optimization.windows_nt-x64.MIBC.Runtime" Version="1.0.0-prerelease.26527.2">
       <Uri>https://dev.azure.com/dnceng/internal/_git/dotnet-optimization</Uri>
@@ -110,9 +110,9 @@
       <Uri>https://dev.azure.com/dnceng/internal/_git/dotnet-optimization</Uri>
       <Sha>411c91bafab37c89be7d08e8aab491a7763fcbdf</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.DotNet.Helix.Sdk" Version="11.0.0-beta.26563.2">
+    <Dependency Name="Microsoft.DotNet.Helix.Sdk" Version="11.0.0-beta.26577.4">
       <Uri>https://github.com/dotnet/arcade</Uri>
-      <Sha>7e4c6d59b4397432afc16c70e761000bc8ba8bf1</Sha>
+      <Sha>cbe6b2dfc62f4b98b04a87c4ec59ea823b7ca258</Sha>
     </Dependency>
   </ToolsetDependencies>
 </Dependencies>
