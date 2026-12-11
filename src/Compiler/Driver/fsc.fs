@@ -42,6 +42,7 @@ open FSharp.Compiler.DiagnosticsLogger
 open FSharp.Compiler.IlxGen
 open FSharp.Compiler.InfoReader
 open FSharp.Compiler.IO
+open FSharp.Compiler.NameResolution
 open FSharp.Compiler.ParseAndCheckInputs
 open FSharp.Compiler.OptimizeInputs
 open FSharp.Compiler.ScriptClosure
@@ -136,8 +137,19 @@ let AbortOnError (diagnosticsLogger: DiagnosticsLogger, exiter: Exiter) =
         exiter.Exit 1
 
 let TypeCheck
-    (ctok, tcConfig, tcImports, tcGlobals, diagnosticsLogger: DiagnosticsLogger, assemblyName, tcEnv0, openDecls0, inputs, exiter: Exiter)
-    =
+    (
+        ctok,
+        tcConfig,
+        tcImports,
+        tcGlobals,
+        diagnosticsLogger: DiagnosticsLogger,
+        assemblyName,
+        tcEnv0,
+        openDecls0,
+        inputs,
+        newFileSink,
+        exiter: Exiter
+    ) =
     try
         if isNil inputs then
             error (Error(FSComp.SR.fscNoImplementationFiles (), rangeStartup))
@@ -156,6 +168,7 @@ let TypeCheck
             tcImports,
             tcGlobals,
             None,
+            newFileSink,
             tcInitialState,
             eagerFormat,
             inputs
@@ -427,6 +440,12 @@ let getParallelReferenceResolutionFromEnvironment () =
                 Some ParallelReferenceResolution.Off
         | false, _ -> None)
 
+type TypeCheckObserver =
+    {
+        NewFileSink: TcGlobals -> TcResultsSink
+        OnTypeChecked: TcConfig * TcGlobals * TcImports * TcState * TopAttribs * CheckedImplFile list * string -> unit
+    }
+
 /// First phase of compilation.
 ///   - Set up console encoding and code page settings
 ///   - Process command line, flags and collect filenames
@@ -444,6 +463,7 @@ let main1
         defaultCopyFSharpCore: CopyFSharpCoreFlag,
         exiter: Exiter,
         diagnosticsLoggerProvider: IDiagnosticsLoggerProvider,
+        typeCheckObserver: TypeCheckObserver option,
         disposables: DisposablesTracker
     ) =
 
@@ -675,11 +695,20 @@ let main1
     // Type check the inputs
     let inputs = inputs |> List.map fst
 
+    let newFileSink =
+        match typeCheckObserver with
+        | Some observer -> observer.NewFileSink
+        | None -> fun _ -> TcResultsSink.NoSink
+
     let tcState, topAttrs, typedAssembly, _tcEnvAtEnd =
-        TypeCheck(ctok, tcConfig, tcImports, tcGlobals, diagnosticsLogger, assemblyName, tcEnv0, openDecls0, inputs, exiter)
+        TypeCheck(ctok, tcConfig, tcImports, tcGlobals, diagnosticsLogger, assemblyName, tcEnv0, openDecls0, inputs, newFileSink, exiter)
 
     AbortOnError(diagnosticsLogger, exiter)
     ReportTime tcConfig "Typechecked"
+
+    match typeCheckObserver with
+    | Some observer -> observer.OnTypeChecked(tcConfig, tcGlobals, tcImports, tcState, topAttrs, typedAssembly, assemblyName)
+    | None -> ()
 
     Args(
         ctok,
@@ -1224,6 +1253,42 @@ let main6
 
     ReportTime tcConfig "Exiting"
 
+/// The compilation entry point with an observer of the type check
+let CompileFromCommandLineArgumentsObserved
+    (
+        ctok,
+        argv,
+        legacyReferenceResolver,
+        bannerAlreadyPrinted,
+        reduceMemoryUsage,
+        defaultCopyFSharpCore,
+        exiter: Exiter,
+        loggerProvider,
+        tcImportsCapture,
+        dynamicAssemblyCreator,
+        typeCheckObserver
+    ) =
+
+    use disposables = new DisposablesTracker()
+
+    main1 (
+        ctok,
+        argv,
+        legacyReferenceResolver,
+        bannerAlreadyPrinted,
+        reduceMemoryUsage,
+        defaultCopyFSharpCore,
+        exiter,
+        loggerProvider,
+        typeCheckObserver,
+        disposables
+    )
+    |> main2
+    |> main3
+    |> main4 (tcImportsCapture, dynamicAssemblyCreator)
+    |> main5
+    |> main6 dynamicAssemblyCreator
+
 /// The main (non-incremental) compilation entry point used by fsc.exe
 let CompileFromCommandLineArguments
     (
@@ -1238,10 +1303,7 @@ let CompileFromCommandLineArguments
         tcImportsCapture,
         dynamicAssemblyCreator
     ) =
-
-    use disposables = new DisposablesTracker()
-
-    main1 (
+    CompileFromCommandLineArgumentsObserved(
         ctok,
         argv,
         legacyReferenceResolver,
@@ -1250,10 +1312,7 @@ let CompileFromCommandLineArguments
         defaultCopyFSharpCore,
         exiter,
         loggerProvider,
-        disposables
+        tcImportsCapture,
+        dynamicAssemblyCreator,
+        None
     )
-    |> main2
-    |> main3
-    |> main4 (tcImportsCapture, dynamicAssemblyCreator)
-    |> main5
-    |> main6 dynamicAssemblyCreator
