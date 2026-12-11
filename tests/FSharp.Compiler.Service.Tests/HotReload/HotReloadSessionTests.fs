@@ -1757,7 +1757,7 @@ let current () = FileB.derived () + {generation}
             addProjectOrFail session snapshot
 
             let baselineFiles =
-                (projectViewOrFail session snapshot).ImplementationFiles |> implFiles
+                (projectViewOrFail session snapshot).ImplementationFiles.Checked |> implFiles
 
             let previousFlag =
                 Environment.GetEnvironmentVariable("FSHARP_HOTRELOAD_INPROCESS_COMPILE")
@@ -1775,7 +1775,7 @@ let current () = FileB.derived () + {generation}
                     match (projectViewOrFail session snapshot).PendingUpdate with
                     | Some(FSharp.Compiler.HotReloadState.Delta pending) ->
                         match pending.ImplementationFiles with
-                        | Some implementationFiles -> implFiles implementationFiles
+                        | Some implementationFiles -> implFiles implementationFiles.Checked
                         | None -> failwith "Expected pending implementation files after EmitDelta."
                     | Some(FSharp.Compiler.HotReloadState.LineOnly _) ->
                         failwith "Expected a metadata delta pending update after EmitDelta."
