@@ -54,31 +54,34 @@
       <Sha>3d32d464e2949f054086fbb5346e4beea0c6df56</Sha>
     </Dependency>
     <!-- Necessary for source-build. This allows the live version of the package to be used by source-build. -->
-    <Dependency Name="System.Collections.Immutable" Version="10.0.8">
-      <Uri>https://github.com/dotnet/runtime</Uri>
-      <Sha>
-      </Sha>
+    <Dependency Name="System.Collections.Immutable" Version="10.0.17">
+      <Uri>https://github.com/dotnet/dotnet</Uri>
+      <Sha>6b4ae8171d7f5b1b50486304b530129f41902460</Sha>
     </Dependency>
     <!-- Necessary for source-build. This allows the live version of the package to be used by source-build. -->
-    <Dependency Name="System.Composition" Version="10.0.8">
-      <Uri>https://github.com/dotnet/runtime</Uri>
-      <Sha>
-      </Sha>
+    <Dependency Name="System.Composition" Version="10.0.17">
+      <Uri>https://github.com/dotnet/dotnet</Uri>
+      <Sha>6b4ae8171d7f5b1b50486304b530129f41902460</Sha>
     </Dependency>
     <!-- Necessary for source-build. This allows the live version of the package to be used by source-build. -->
-    <Dependency Name="System.Diagnostics.DiagnosticSource" Version="10.0.8">
-      <Uri>https://github.com/dotnet/runtime</Uri>
-      <Sha>
-      </Sha>
+    <Dependency Name="System.Diagnostics.DiagnosticSource" Version="10.0.17">
+      <Uri>https://github.com/dotnet/dotnet</Uri>
+      <Sha>6b4ae8171d7f5b1b50486304b530129f41902460</Sha>
     </Dependency>
     <!-- Necessary for source-build. This allows the live version of the package to be used by source-build. -->
-    <Dependency Name="System.Reflection.Metadata" Version="10.0.8">
-      <Uri>https://github.com/dotnet/runtime</Uri>
-      <Sha>
-      </Sha>
+    <Dependency Name="System.Reflection.Metadata" Version="10.0.17">
+      <Uri>https://github.com/dotnet/dotnet</Uri>
+      <Sha>6b4ae8171d7f5b1b50486304b530129f41902460</Sha>
     </Dependency>
     <!-- Necessary for source-build. This allows the live version of the package to be used by source-build. -->
-    <Dependency Name="System.Security.Cryptography.Xml" Version="10.0.13">
+    <Dependency Name="System.Security.Cryptography.Xml" Version="10.0.17">
+      <Uri>https://github.com/dotnet/dotnet</Uri>
+      <Sha>6b4ae8171d7f5b1b50486304b530129f41902460</Sha>
+    </Dependency>
+    <!-- Necessary for source-build. This allows the live version of the package to be used by source-build.
+         Pinned at 10.0.16 to override the vulnerable 10.0.8 that MSBuild 18.9.27 brings transitively on net472
+         (GHSA-jhxf-6qff-p2jg, GHSA-mr7c-36pq-2g89). -->
+    <Dependency Name="System.Text.Json" Version="10.0.16" Pinned="true">
       <Uri>https://github.com/dotnet/runtime</Uri>
       <Sha>
       </Sha>
