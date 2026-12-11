@@ -2422,14 +2422,58 @@ let private passesGiveOnly
     align passes [| 0 .. olds.Length - 1 |] [| 0 .. news.Length - 1 |] []
     givesOnlyExpected
 
-/// LCS index alignment of a baseline and an updated lambda occurrence sequence, shared by the
-/// lambda-edit classification (tryAlignLambdaOccurrences) and the occurrence-keyed closure name
-/// allocator (ClosureNameAllocator).
-///
-/// Pass 1 runs an LCS over the full structural digests (position, shape, captures, binding name);
-/// pass 2 re-aligns the leftovers on the shape-only digest (sans captures), pairing
-/// reordered survivors and capture-incompatible occurrences. The pairs are always the first fit
-/// of these two passes.
+let private sameStructure (baselineOcc: LambdaOccurrence) (updatedOcc: LambdaOccurrence) =
+    occurrenceStructuralKey baselineOcc = occurrenceStructuralKey updatedOcc
+
+let private sameShape (baselineOcc: LambdaOccurrence) (updatedOcc: LambdaOccurrence) =
+    occurrenceShapeKey baselineOcc = occurrenceShapeKey updatedOcc
+
+/// LCS index pairs of a baseline and an updated lambda occurrence sequence, as
+/// (baselineIndex, updatedIndex). Pass 1 runs an LCS over the full structural digests (position,
+/// shape, captures, binding name); pass 2 re-aligns the leftovers on the shape-only digest (sans
+/// captures), pairing reordered survivors and capture-incompatible occurrences. Each pass takes
+/// its first fit. The occurrence-keyed closure name allocator (ClosureNameAllocator) names the
+/// closures from these pairs.
+let firstFitLambdaOccurrenceIndexPairs (olds: LambdaOccurrence[]) (news: LambdaOccurrence[]) =
+    firstFitPairsInPasses [ sameStructure; sameShape ] olds news
+
+/// The occurrences whose structure and body no other occurrence of the sequence has.
+let private soleWithTheirBodies (occurrences: LambdaOccurrence[]) =
+    let sole = HashSet<LambdaOccurrence>(HashIdentity.Reference)
+
+    for _, group in
+        occurrences
+        |> Array.groupBy (fun occurrence -> occurrenceStructuralKey occurrence, occurrence.BodyHash) do
+        match group with
+        | [| occurrence |] -> sole.Add occurrence |> ignore
+        | _ -> ()
+
+    sole
+
+/// True when each occurrence keeps its place and structure and no body that one place alone has on
+/// each side moves to another place. Then each pass pairs each place with itself and with no other.
+let private keepPlaces (olds: LambdaOccurrence[]) (news: LambdaOccurrence[]) (soleOlds: HashSet<_>) (soleNews: HashSet<_>) =
+    let soleBodyKey (occurrence: LambdaOccurrence) =
+        occurrenceStructuralKey occurrence, occurrence.BodyHash
+
+    olds.Length = news.Length
+    && Array.forall2 sameStructure olds news
+    && (let newPlaces = Dictionary(HashIdentity.Structural)
+
+        news
+        |> Array.iteri (fun place occurrence ->
+            if soleNews.Contains occurrence then
+                newPlaces[soleBodyKey occurrence] <- place)
+
+        olds
+        |> Array.indexed
+        |> Array.forall (fun (oldPlace, occurrence) ->
+            match soleOlds.Contains occurrence, newPlaces.TryGetValue(soleBodyKey occurrence) with
+            | true, (true, newPlace) -> newPlace = oldPlace
+            | _ -> true))
+
+/// The first-fit pairs (firstFitLambdaOccurrenceIndexPairs), with whether the lambda-edit
+/// classification (tryAlignLambdaOccurrences) can trust them.
 ///
 /// The check runs the passes again after a first pass that pairs the unchanged occurrences: those
 /// whose structure and body no other occurrence on either side has. The alignment is unique when
@@ -2437,30 +2481,25 @@ let private passesGiveOnly
 /// digests the tree before code generation, where a body does not give its digest in the trees
 /// that the session keeps.
 let alignLambdaOccurrenceIndexPairs (olds: LambdaOccurrence[]) (news: LambdaOccurrence[]) =
-    let sameStructure (baselineOcc: LambdaOccurrence) (updatedOcc: LambdaOccurrence) =
-        occurrenceStructuralKey baselineOcc = occurrenceStructuralKey updatedOcc
-
-    let sameShape (baselineOcc: LambdaOccurrence) (updatedOcc: LambdaOccurrence) =
-        occurrenceShapeKey baselineOcc = occurrenceShapeKey updatedOcc
-
-    let isSoleWithItsBody (occs: LambdaOccurrence[]) (occ: LambdaOccurrence) =
-        occs
-        |> Seq.filter (fun other -> other.BodyHash = occ.BodyHash && sameStructure other occ)
-        |> Seq.truncate 2
-        |> Seq.length = 1
+    let soleOlds = soleWithTheirBodies olds
+    let soleNews = soleWithTheirBodies news
 
     let unchanged (baselineOcc: LambdaOccurrence) (updatedOcc: LambdaOccurrence) =
         baselineOcc.BodyHash = updatedOcc.BodyHash
+        && soleOlds.Contains baselineOcc
+        && soleNews.Contains updatedOcc
         && sameStructure baselineOcc updatedOcc
-        && isSoleWithItsBody olds baselineOcc
-        && isSoleWithItsBody news updatedOcc
 
-    let pairs = firstFitPairsInPasses [ sameStructure; sameShape ] olds news
-
-    if passesGiveOnly (set pairs) [ unchanged; sameStructure; sameShape ] olds news then
-        LambdaOccurrenceAlignment.Unique pairs
+    if keepPlaces olds news soleOlds soleNews then
+        LambdaOccurrenceAlignment.Unique [ for place in 0 .. olds.Length - 1 -> place, place ]
     else
-        LambdaOccurrenceAlignment.Ambiguous pairs
+
+        let pairs = firstFitLambdaOccurrenceIndexPairs olds news
+
+        if passesGiveOnly (set pairs) [ unchanged; sameStructure; sameShape ] olds news then
+            LambdaOccurrenceAlignment.Unique pairs
+        else
+            LambdaOccurrenceAlignment.Ambiguous pairs
 
 /// The lambda edits that a pairing of the occurrences describes.
 let private lambdaEditsOfPairs (olds: LambdaOccurrence[]) (news: LambdaOccurrence[]) (allPairs: (int * int) list) =

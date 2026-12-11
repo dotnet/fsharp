@@ -462,8 +462,13 @@ let transform (input: int list) =
               RootExprStamp = 0L
               Range = FSharp.Compiler.Text.Range.range0 }
 
+        // The closure name allocator takes the first-fit pairs without the check.
         let align baseline updated =
-            alignLambdaOccurrenceIndexPairs (Array.map occurrence baseline) (Array.map occurrence updated)
+            let olds = Array.map occurrence baseline
+            let news = Array.map occurrence updated
+            let alignment = alignLambdaOccurrenceIndexPairs olds news
+            Assert.Equal<(int * int) list>(alignment.Pairs, firstFitLambdaOccurrenceIndexPairs olds news)
+            alignment
 
         let anonymous body = 1, ValueNone, body
         let curried body = 2, ValueNone, body
