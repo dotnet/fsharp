@@ -812,6 +812,10 @@ let tryFindClosureNameOfSourceType (ilModule: ILModuleDef) (closureNameRows: Map
         |> Seq.collect (fun (_, namesByChain) -> namesByChain |> Map.toSeq |> Seq.map snd)
         |> Seq.tryFind (fun name -> names.Contains name && not (synthesizedNames.Contains name))
 
+/// Why the session refuses a closure name that only types of the source have.
+let closureNameOfSourceTypeMessage (name: string) =
+    $"The source declares a type named '{name}', which is the name of a compiler-generated closure class in this session. Please rebuild."
+
 /// <summary>
 /// Reconstructs the per-method occurrence-chain -> closure-class-name tables from the
 /// decoded EnC CDI occurrence keys alone. Under occurrence-derived baseline

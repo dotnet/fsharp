@@ -16,11 +16,15 @@ open FSharp.Compiler.HotReloadBaseline
 open FSharp.Compiler.TypedTreeDiff
 
 /// The methods of the occurrence-named closure classes of a module, by class name. A name that
-/// more than one class has maps to more than one method list.
+/// more than one class has maps to more than one method list. A type of the source can have such a
+/// name, but it is not a closure.
 let private occurrenceNamedClassMethods (ilModule: ILModuleDef) =
-    let rec visit (acc: Map<string, int list list>) (typeDef: ILTypeDef) =
+    let rec visit (enclosing: ILTypeDef list) (acc: Map<string, int list list>) (typeDef: ILTypeDef) =
         let acc =
-            if isGenerationSuffixedClosureName typeDef.Name then
+            if
+                isGenerationSuffixedClosureName typeDef.Name
+                && isSynthesizedTypeDef enclosing typeDef
+            then
                 let methodTokens =
                     typeDef.Methods.AsList()
                     |> List.map (fun methodDef -> 0x06000000 ||| methodDef.MetadataIndex)
@@ -30,9 +34,10 @@ let private occurrenceNamedClassMethods (ilModule: ILModuleDef) =
             else
                 acc
 
-        (acc, typeDef.NestedTypes.AsList()) ||> List.fold visit
+        (acc, typeDef.NestedTypes.AsList())
+        ||> List.fold (visit (enclosing @ [ typeDef ]))
 
-    (Map.empty, ilModule.TypeDefs.AsList()) ||> List.fold visit
+    (Map.empty, ilModule.TypeDefs.AsList()) ||> List.fold (visit [])
 
 let private sameFile (left: string) (right: string) =
     String.Equals(Path.GetFullPath left, Path.GetFullPath right, StringComparison.Ordinal)
