@@ -41,6 +41,14 @@ type DiagnosticsLoggerUpToMaxErrors =
 
     override DiagnosticSink: diagnostic: PhasedDiagnostic -> unit
 
+/// Resolves the manifest version and reports conflicts with the command line or deterministic output.
+val getAssemblyVersion:
+    tcConfig: TcConfig ->
+    tcGlobals: TcGlobals ->
+    assemblyAttrs: FSharp.Compiler.TypedTree.Attrib list ->
+    deterministic: bool ->
+        ILVersionInfo option
+
 /// The main (non-incremental) compilation entry point used by fsc.exe
 val CompileFromCommandLineArguments:
     ctok: CompilationThreadToken *

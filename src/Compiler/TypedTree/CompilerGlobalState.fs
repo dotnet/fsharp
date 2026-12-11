@@ -83,6 +83,18 @@ type StableNiceNameGenerator(getCompilerGeneratedNameMap: unit -> ICompilerGener
         let key = basicName, uniq
         niceNames.GetOrAddLazy(key, fun (basicName, _) -> innerGenerator.FreshCompilerGeneratedNameOfBasicName(basicName, m))
 
+    member _.GetUniqueCompilerGeneratedName (name, m: range, uniq, isTaken: string -> bool) =
+        let basicName = GetBasicNameOfPossibleCompilerGeneratedName name
+        let key = basicName, uniq
+
+        niceNames.GetOrAddLazy(key, fun (basicName, _) ->
+            let rec fresh () =
+                match innerGenerator.FreshCompilerGeneratedNameOfBasicName(basicName, m) with
+                | name when isTaken name -> fresh ()
+                | name -> name
+
+            fresh ())
+
     new () = StableNiceNameGenerator(fun () -> None)
 
     /// Reset the stable-name cache and inner occurrence counters, so both the cached stable names and
