@@ -45,6 +45,7 @@ module ClosureNameAllocatorTests =
             |> List.map (fun (name, ty) -> { LogicalName = name; Type = ty })
           ReturnTypeIdentity = intTy
           BindingName = ValueNone
+          BindingPath = []
           BodyHash = bodyHash
           // The stamp bridge to IlxGen is extraction bookkeeping; synthetic
           // occurrences carry a dummy stamp (never part of identity or alignment).
@@ -458,6 +459,7 @@ let transform (input: int list) =
               Captures = []
               ReturnTypeIdentity = RuntimeTypeIdentity.VoidType
               BindingName = name
+              BindingPath = ValueOption.toList name
               BodyHash = body
               RootExprStamp = 0L
               Range = FSharp.Compiler.Text.Range.range0 }
@@ -495,6 +497,8 @@ let transform (input: int list) =
         ambiguous [| anonymous 1; anonymous 2 |] [| anonymous 3 |]
         ambiguous [| anonymous 1 |] [| anonymous 1; anonymous 1 |]
         ambiguous [| named "kept" 1 |] [| anonymous 2; anonymous 3 |]
+        // A lambda of another binding at the same place does not show that it holds the closures of g.
+        ambiguous [| named "g" 1 |] [| named "t" 2 |]
         // The curried baseline lambda can pair with either curried updated lambda.
         ambiguous [| named "a" 1; named "b" 2; curried 3 |] [| curried 4; named "a" 5; curried 6; named "b" 7 |]
         // The first fit gives the closure of a lambda that keeps its body to another lambda.
