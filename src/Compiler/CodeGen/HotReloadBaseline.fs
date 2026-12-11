@@ -1304,14 +1304,16 @@ let deriveEncClosureNames (ilModule: ILModuleDef) (baseline: FSharpEmitBaseline)
         typeDefSimpleNames
         synthesizedTypeDefSimpleNames
 
-/// Per-member compiled-name -> occurrence-list view of an implementation, restricted to
-/// compiled names claimed by exactly one member binding (the shared fail-closed keying).
-let private memberOccurrencesByUniqueNameInFiles
+/// Per-member compiled-name -> occurrence-list view of an implementation, ValueNone for a member
+/// whose lambdas the occurrence model cannot read, restricted to compiled names claimed by
+/// exactly one member binding (the shared fail-closed keying).
+let private memberExtractedOccurrencesByUniqueNameInFiles
     (g: TcGlobals)
     (implFiles: CheckedImplFile list)
-    : Map<string, TypedTreeDiff.LambdaOccurrence list> =
+    : Map<string, TypedTreeDiff.LambdaOccurrence list voption> =
     let allMembers =
-        implFiles |> List.collect (TypedTreeDiff.collectMemberLambdaOccurrences g)
+        implFiles
+        |> List.collect (TypedTreeDiff.collectMemberExtractedLambdaOccurrences g)
 
     let ambiguousNames =
         allMembers
@@ -1326,6 +1328,13 @@ let private memberOccurrencesByUniqueNameInFiles
         match symbol.CompiledName with
         | Some methName when not (ambiguousNames.Contains methName) -> Map.add methName occurrences acc
         | _ -> acc)
+
+/// Per-member compiled-name -> occurrence-list view of an implementation, restricted to
+/// compiled names claimed by exactly one member binding (the shared fail-closed keying).
+/// A member whose lambdas the occurrence model cannot read has none.
+let private memberOccurrencesByUniqueNameInFiles (g: TcGlobals) (implFiles: CheckedImplFile list) =
+    memberExtractedOccurrencesByUniqueNameInFiles g implFiles
+    |> Map.map (fun _ occurrences -> ValueOption.defaultValue [] occurrences)
 
 let private memberOccurrencesByUniqueName
     (g: TcGlobals)
@@ -1413,20 +1422,35 @@ let computeMemberClosureNamesWithScope
         let baselineOccurrencesByName =
             memberOccurrencesByUniqueNameInFiles g baselineImplFiles
 
-        let freshOccurrencesByName = memberOccurrencesByUniqueNameInFiles g freshImplFiles
+        let freshLambdasByName =
+            memberExtractedOccurrencesByUniqueNameInFiles g freshImplFiles
+
         let tokensByUniqueName = tokensByUniqueMethodName baseline
 
-        freshOccurrencesByName
+        freshLambdasByName
         |> Map.toList
-        |> List.choose (fun (methName, freshOccurrences) ->
+        |> List.choose (fun (methName, freshLambdas) ->
             let baselineTable =
                 Map.tryFind methName tokensByUniqueName
                 |> Option.bind (fun token ->
                     Map.tryFind token baseline.EncClosureNames
                     |> Option.map (fun table -> token, table))
 
-            match freshOccurrences, baselineTable with
-            | _ :: _, Some(methodToken, namesByChain) ->
+            match freshLambdas, baselineTable with
+            | ValueSome [], Some(methodToken, namesByChain) ->
+                // A member that loses its lambdas keeps an empty table. Without it, a lambda that the
+                // member gets later takes a replayed name, which can be the name of a closure class
+                // that the running code still has.
+                Some
+                    {
+                        MethodName = methName
+                        MethodToken = methodToken
+                        NameBase = cleanUpGeneratedTypeName methName
+                        BaselineNames = namesByChain |> Map.values |> Set.ofSeq
+                        FreshOccurrences = []
+                        Named = []
+                    }
+            | ValueSome(_ :: _ as freshOccurrences), Some(methodToken, namesByChain) ->
                 let baselineOccurrences =
                     Map.tryFind methName baselineOccurrencesByName |> Option.defaultValue []
 
@@ -1549,8 +1573,8 @@ let computeOccurrenceKeyedClosureNames
 /// after a delta, with exactly the chainEncMethodDebugInfos semantics: every updated or
 /// added method's table is replaced by the one recomputed from the fresh compile, or
 /// dropped when the fresh compile produced none (fail closed — the method's closures
-/// then fall back to sequence replay in later generations). Unchanged methods keep their
-/// baseline tables.
+/// then fall back to sequence replay in later generations). A method that loses all its
+/// lambdas gets an empty table, not none. Unchanged methods keep their baseline tables.
 /// </summary>
 let chainClosureNameRows
     (baseline: FSharpEmitBaseline)
