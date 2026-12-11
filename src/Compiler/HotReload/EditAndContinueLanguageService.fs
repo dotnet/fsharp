@@ -247,9 +247,18 @@ type internal FSharpEditAndContinueLanguageService private (getSessionStore: uni
                     activityTagHotReloadAction, "baseline"
                 |]
 
-        sessionStore().SetBaseline(baseline, CheckedAssemblyAfterOptimization [], ?capabilities = capabilities, ?key = projectKey)
+        sessionStore()
+            .SetBaseline(
+                baseline,
+                HotReloadState.HotReloadImplementationFiles.OfLowered(CheckedAssemblyAfterOptimization []),
+                ?capabilities = capabilities,
+                ?key = projectKey
+            )
 
-    /// <summary>Initialise or replace the current baseline together with its typed implementation files.</summary>
+    /// <summary>
+    /// Initialise or replace the current baseline together with the optimized implementation files
+    /// of the compile that captured it.
+    /// </summary>
     member _.StartSession
         (
             baseline: FSharpEmitBaseline,
@@ -265,7 +274,13 @@ type internal FSharpEditAndContinueLanguageService private (getSessionStore: uni
                     activityTagHotReloadAction, "baseline+impl"
                 |]
 
-        sessionStore().SetBaseline(baseline, implementationFiles, ?capabilities = capabilities, ?key = projectKey)
+        sessionStore()
+            .SetBaseline(
+                baseline,
+                HotReloadState.HotReloadImplementationFiles.OfLowered implementationFiles,
+                ?capabilities = capabilities,
+                ?key = projectKey
+            )
 
     /// <summary>
     /// Adds (or recaptures) the baseline of ONE project without replacing the other projects in
@@ -273,7 +288,11 @@ type internal FSharpEditAndContinueLanguageService private (getSessionStore: uni
     /// semantic; Roslyn analog: one more per-module <c>EmitBaseline</c> in a DebuggingSession).
     /// </summary>
     member _.AddProject
-        (projectKey: HotReloadState.HotReloadProjectKey, baseline: FSharpEmitBaseline, implementationFiles: CheckedAssemblyAfterOptimization) : HotReloadState.HotReloadSessionStart =
+        (
+            projectKey: HotReloadState.HotReloadProjectKey,
+            baseline: FSharpEmitBaseline,
+            implementationFiles: HotReloadState.HotReloadImplementationFiles
+        ) : HotReloadState.HotReloadSessionStart =
         use _ =
             Activity.start
                 "HotReload.AddProject"
@@ -513,12 +532,20 @@ type internal FSharpEditAndContinueLanguageService private (getSessionStore: uni
             ?freshDebugPdb: byte[],
             ?emittedArtifacts: HotReloadEmittedArtifacts,
             ?projectKey: HotReloadState.HotReloadProjectKey,
-            ?deferCommit: bool
+            ?deferCommit: bool,
+            ?updatedLoweredImplementation: CheckedAssemblyAfterOptimization
         ) : Result<DeltaEmissionResult, HotReloadError> =
         // Deferred commit (the session-entity flow): stage everything as the project's pending
         // update and let the host commit/discard all projects together (Roslyn's
         // EmitSolutionUpdate/CommitSolutionUpdate split). The legacy flow commits immediately.
         let deferCommit = defaultArg deferCommit false
+
+        // Without a lowered tree, the updated tree is the optimized tree of a capture compile.
+        let updatedFiles: HotReloadState.HotReloadImplementationFiles =
+            {
+                Checked = updatedImplementation
+                Lowered = defaultArg updatedLoweredImplementation updatedImplementation
+            }
 
         // Restore from the last committed snapshot before emitting if an overlapping
         // compile cleared the currently active session.
@@ -536,7 +563,7 @@ type internal FSharpEditAndContinueLanguageService private (getSessionStore: uni
                     |]
 
             let symbolChanges =
-                computeSymbolChanges tcGlobals session.Capabilities session.ImplementationFiles updatedImplementation
+                computeSymbolChanges tcGlobals session.Capabilities session.ImplementationFiles.Checked updatedImplementation
 
             if not (List.isEmpty symbolChanges.RudeEdits) then
                 // Carry the per-edit structured diagnostics (Id + Severity + Message, including
@@ -589,8 +616,8 @@ type internal FSharpEditAndContinueLanguageService private (getSessionStore: uni
                                 computeOccurrenceKeyedClosureNames
                                     tcGlobals
                                     session.Baseline
-                                    session.ImplementationFiles
-                                    updatedImplementation
+                                    session.ImplementationFiles.Lowered
+                                    updatedFiles.Lowered
                                     session.CurrentGeneration
                                 |> snd
                         }
@@ -610,10 +637,10 @@ type internal FSharpEditAndContinueLanguageService private (getSessionStore: uni
                             if deferCommit then
                                 // Stage the fresh diff inputs with the pending baseline; the
                                 // host's session-wide Commit advances both together.
-                                sessionStore().StagePendingImplementationFiles(updatedImplementation, ?key = projectKey)
+                                sessionStore().StagePendingImplementationFiles(updatedFiles, ?key = projectKey)
                             else
                                 this.CommitPendingUpdate(delta.GenerationId)
-                                sessionStore().UpdateImplementationFiles(updatedImplementation, ?key = projectKey)
+                                sessionStore().UpdateImplementationFiles(updatedFiles, ?key = projectKey)
 
                             Ok result
                         elif not (List.isEmpty delta.SequencePointUpdates) then
@@ -623,10 +650,10 @@ type internal FSharpEditAndContinueLanguageService private (getSessionStore: uni
                             match delta.ChainedSequencePoints with
                             | Some snapshots ->
                                 if deferCommit then
-                                    sessionStore().StageLineOnlyUpdate(snapshots, updatedImplementation, ?key = projectKey)
+                                    sessionStore().StageLineOnlyUpdate(snapshots, updatedFiles, ?key = projectKey)
                                 else
                                     sessionStore().UpdateCommittedSequencePoints(snapshots, ?key = projectKey)
-                                    sessionStore().UpdateImplementationFiles(updatedImplementation, ?key = projectKey)
+                                    sessionStore().UpdateImplementationFiles(updatedFiles, ?key = projectKey)
 
                                 Ok result
                             | None ->

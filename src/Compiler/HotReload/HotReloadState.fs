@@ -20,6 +20,19 @@ type HotReloadProjectKey =
     /// Legacy hosts without an output identity keep their state in this slot.
     | Ambient
 
+/// The typed trees of one generation of a project.
+type HotReloadImplementationFiles =
+    {
+        /// The checked tree, which edit classification compares.
+        Checked: CheckedAssemblyAfterOptimization
+        /// The tree as the compile optimizes it before code generation. The compile names the
+        /// closures of its lambdas, so the session names them from the same tree.
+        Lowered: CheckedAssemblyAfterOptimization
+    }
+
+    /// The trees of a compile that captures its own output, which has the optimized tree only.
+    static member OfLowered(files: CheckedAssemblyAfterOptimization) = { Checked = files; Lowered = files }
+
 /// <summary>
 /// Per-project committed hot reload state — the F# analogue of one entry in Roslyn's
 /// <c>DebuggingSession</c> project baselines (<c>ProjectId -&gt; ProjectBaseline</c>).
@@ -29,7 +42,7 @@ type HotReloadProjectKey =
 type HotReloadProjectState =
     {
         Baseline: FSharpEmitBaseline
-        ImplementationFiles: CheckedAssemblyAfterOptimization
+        ImplementationFiles: HotReloadImplementationFiles
         CurrentGeneration: int
         PreviousGenerationId: Guid option
         PendingUpdate: PendingHotReloadUpdate option
@@ -46,13 +59,13 @@ and PendingDeltaHotReloadUpdate =
         /// Implementation files staged by a deferred-commit emit (the session-entity flow,
         /// mirroring Roslyn's EmitSolutionUpdate/CommitSolutionUpdate split). None in the
         /// legacy auto-commit flow, where the language service updates them directly.
-        ImplementationFiles: CheckedAssemblyAfterOptimization option
+        ImplementationFiles: HotReloadImplementationFiles option
     }
 
 and PendingLineHotReloadUpdate =
     {
         SequencePointSnapshots: Map<int, FSharp.Compiler.HotReload.ActiveStatementAnalysis.MethodSequencePoints>
-        ImplementationFiles: CheckedAssemblyAfterOptimization
+        ImplementationFiles: HotReloadImplementationFiles
     }
 
 /// <summary>
@@ -62,7 +75,7 @@ and PendingLineHotReloadUpdate =
 type HotReloadSession =
     {
         Baseline: FSharpEmitBaseline
-        ImplementationFiles: CheckedAssemblyAfterOptimization
+        ImplementationFiles: HotReloadImplementationFiles
         CurrentGeneration: int
         PreviousGenerationId: Guid option
         PendingUpdate: PendingHotReloadUpdate option
@@ -86,7 +99,7 @@ type HotReloadSessionStart =
 
 let private toCommittedSnapshot (value: HotReloadProjectState) = { value with PendingUpdate = None }
 
-let private mkProjectState (value: FSharpEmitBaseline) (implementationFiles: CheckedAssemblyAfterOptimization) =
+let private mkProjectState (value: FSharpEmitBaseline) (implementationFiles: HotReloadImplementationFiles) =
     let previousGenerationId =
         if value.EncId = Guid.Empty then None else Some value.EncId
 
@@ -160,7 +173,7 @@ type internal HotReloadSessionStore() =
     member _.SetBaseline
         (
             value: FSharpEmitBaseline,
-            implementationFiles: CheckedAssemblyAfterOptimization,
+            implementationFiles: HotReloadImplementationFiles,
             ?capabilities: EditAndContinueCapabilities,
             ?key: HotReloadProjectKey
         ) : HotReloadSessionStart =
@@ -187,7 +200,7 @@ type internal HotReloadSessionStore() =
     /// capturing an <c>EmitBaseline</c> for one more module inside the same DebuggingSession).
     /// </summary>
     member _.AddProject
-        (key: HotReloadProjectKey, value: FSharpEmitBaseline, implementationFiles: CheckedAssemblyAfterOptimization)
+        (key: HotReloadProjectKey, value: FSharpEmitBaseline, implementationFiles: HotReloadImplementationFiles)
         : HotReloadSessionStart =
         lock sessionLock (fun () ->
             let hadExistingSlot = Map.containsKey key projects
@@ -266,7 +279,7 @@ type internal HotReloadSessionStore() =
     member _.SetActiveStatements(value: FSharpManagedActiveStatementDebugInfo list) =
         lock sessionLock (fun () -> sessionActiveStatements <- value)
 
-    member _.UpdateImplementationFiles(implementationFiles: CheckedAssemblyAfterOptimization, ?key: HotReloadProjectKey) =
+    member _.UpdateImplementationFiles(implementationFiles: HotReloadImplementationFiles, ?key: HotReloadProjectKey) =
         lock sessionLock (fun () ->
             updateProject
                 (resolveKey key)
@@ -327,7 +340,7 @@ type internal HotReloadSessionStore() =
     member _.StageLineOnlyUpdate
         (
             snapshots: Map<int, FSharp.Compiler.HotReload.ActiveStatementAnalysis.MethodSequencePoints>,
-            implementationFiles: CheckedAssemblyAfterOptimization,
+            implementationFiles: HotReloadImplementationFiles,
             ?key: HotReloadProjectKey
         ) =
         lock sessionLock (fun () ->
@@ -354,7 +367,7 @@ type internal HotReloadSessionStore() =
     /// deferred commit (the session-entity flow) can advance the committed diff inputs together
     /// with the baseline. No-op when the project has no pending update.
     /// </summary>
-    member _.StagePendingImplementationFiles(implementationFiles: CheckedAssemblyAfterOptimization, ?key: HotReloadProjectKey) =
+    member _.StagePendingImplementationFiles(implementationFiles: HotReloadImplementationFiles, ?key: HotReloadProjectKey) =
         lock sessionLock (fun () ->
             updateProject
                 (resolveKey key)
@@ -493,7 +506,7 @@ let createSessionStore () = HotReloadSessionStore()
 // Backward-compatible module functions delegate to the currently active store and operate on
 // its current (most recently started) project slot.
 let setBaseline (value: FSharpEmitBaseline) (implementationFiles: CheckedAssemblyAfterOptimization) =
-    getSessionStore().SetBaseline(value, implementationFiles)
+    getSessionStore().SetBaseline(value, HotReloadImplementationFiles.OfLowered implementationFiles)
 
 let clearBaseline () = getSessionStore().ClearBaseline()
 
@@ -506,7 +519,7 @@ let tryGetSession () = getSessionStore().TryGetSession()
 let tryRestoreSession () = getSessionStore().TryRestoreSession()
 
 let updateImplementationFiles (implementationFiles: CheckedAssemblyAfterOptimization) =
-    getSessionStore().UpdateImplementationFiles(implementationFiles)
+    getSessionStore().UpdateImplementationFiles(HotReloadImplementationFiles.OfLowered implementationFiles)
 
 let updateBaseline (baseline: FSharpEmitBaseline) =
     getSessionStore().UpdateBaseline(baseline)

@@ -264,7 +264,7 @@ type internal FSharpHotReloadService
         sessionStore: FSharp.Compiler.HotReloadState.HotReloadSessionStore,
         readAssembly: string -> ILModuleDef * byte[],
         createBaseline: string -> FSharpEmitBaseline * byte[],
-        getHotReloadDiffInputs: FSharpCheckProjectResults -> TcGlobals * CheckedAssemblyAfterOptimization,
+        getHotReloadDiffInputs: FSharpCheckProjectResults -> TcGlobals * FSharp.Compiler.HotReloadState.HotReloadImplementationFiles,
         getErrorDiagnostics: FSharpDiagnostic[] -> FSharpDiagnostic[],
         waitForStableFile: string -> Async<unit>,
         hasOutputFingerprintChanged: string -> (DateTime * byte[] option) option -> (DateTime * byte[] option) option -> bool,
@@ -481,7 +481,11 @@ type internal FSharpHotReloadService
                                 | ValueNone -> None
                                 | ValueSome session ->
                                     let symbolChanges =
-                                        computeSymbolChanges tcGlobals session.Capabilities session.ImplementationFiles implementationFiles
+                                        computeSymbolChanges
+                                            tcGlobals
+                                            session.Capabilities
+                                            session.ImplementationFiles.Checked
+                                            implementationFiles.Checked
 
                                     match mapSymbolChangesToDelta session.Baseline symbolChanges with
                                     | Error mappingErrors ->
@@ -580,12 +584,13 @@ type internal FSharpHotReloadService
                                 match
                                     editAndContinueService.EmitDeltaForCompilation(
                                         tcGlobals,
-                                        implementationFiles,
+                                        implementationFiles.Checked,
                                         ilModule,
                                         ?freshDebugPdb = freshDebugPdb,
                                         emittedArtifacts = emittedArtifacts,
                                         projectKey = projectKey,
-                                        deferCommit = true
+                                        deferCommit = true,
+                                        updatedLoweredImplementation = implementationFiles.Lowered
                                     )
                                 with
                                 | Ok result ->
