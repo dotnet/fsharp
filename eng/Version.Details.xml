@@ -78,6 +78,14 @@
       <Uri>https://github.com/dotnet/dotnet</Uri>
       <Sha>6b4ae8171d7f5b1b50486304b530129f41902460</Sha>
     </Dependency>
+    <!-- Necessary for source-build. This allows the live version of the package to be used by source-build.
+         Pinned at 10.0.16 to override the vulnerable 10.0.8 that MSBuild 18.9.27 brings transitively on net472
+         (GHSA-jhxf-6qff-p2jg, GHSA-mr7c-36pq-2g89). -->
+    <Dependency Name="System.Text.Json" Version="10.0.16" Pinned="true">
+      <Uri>https://github.com/dotnet/runtime</Uri>
+      <Sha>
+      </Sha>
+    </Dependency>
   </ProductDependencies>
   <ToolsetDependencies>
     <Dependency Name="Microsoft.DotNet.Arcade.Sdk" Version="11.0.0-beta.26369.1">
