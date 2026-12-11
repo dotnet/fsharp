@@ -610,46 +610,84 @@ type internal FSharpEditAndContinueLanguageService private (getSessionStore: uni
                                 || not (List.isEmpty accessorUpdates)
                                 || not (List.isEmpty symbolChanges.Added)
 
-                            // Sequence-point tracking: even when the typed-tree diff found no semantic edits (its hashes are
-                            // deliberately range-independent), the fresh compile's sequence points may have
-                            // moved — a line-shift edit (blank line/comment above a method). The emitter
-                            // detects those by diffing sequence points against the committed snapshot, so
-                            // emission proceeds and "no changes" is decided from the emitted artifacts
-                            // (Roslyn parity: line-only document changes are significant valid changes).
-                            let request: DeltaEmissionRequest =
-                                {
-                                    IlModule = ilModule
-                                    UpdatedTypes = updatedTypes
-                                    UpdatedMethods = updatedMethods
-                                    UpdatedAccessors = accessorUpdates
-                                    SymbolChanges = Some symbolChanges
-                                    // Recomputed occurrence data from the fresh typed tree; EmitDelta
-                                    // chains it into the next-generation baseline for the updated methods.
-                                    RefreshedEncDebugInfos =
-                                        computeRefreshedEncMethodDebugInfosWithScope
-                                            tcGlobals
-                                            session.Baseline
-                                            ImplementationFileScope.ReferenceChanged
-                                            (Some session.ImplementationFiles.Checked)
-                                            updatedImplementation
-                                    // Closure mapping: the same allocator run the emit hook used
-                                    // when the delta compile was lowered (deterministic over identical
-                                    // session state + fresh tree), keeping the chained tables in sync
-                                    // with the closure names the compile actually emitted.
-                                    RefreshedClosureNameRows =
-                                        // Each optimization makes new files, so the lowered trees have no unchanged file to skip.
-                                        computeOccurrenceKeyedClosureNamesWithScope
-                                            tcGlobals
-                                            session.Baseline
-                                            ImplementationFileScope.Full
-                                            session.ImplementationFiles.Lowered
-                                            updatedFiles.Lowered
-                                            session.CurrentGeneration
-                                        |> snd
-                                    EmittedArtifacts = emittedArtifacts
-                                }
+                            let closureNames =
+                                computeMemberClosureNamesWithScope
+                                    tcGlobals
+                                    session.Baseline
+                                    ImplementationFileScope.Full
+                                    session.ImplementationFiles.Lowered
+                                    updatedFiles.Lowered
+                                    session.CurrentGeneration
 
-                            Ok(request, hasUpdates))
+                            // The compile named its closures before the session saw the edit: from this
+                            // session's committed state in this process, from the fresh tree alone in
+                            // another one, or from a compile that the session refused.
+                            let emittedClosureNames =
+                                if hasUpdates then
+                                    // The sequence points of the emitter: the on-disk PDB, else the one of
+                                    // the in-process compile.
+                                    let freshSequencePoints =
+                                        freshDebugPdb
+                                        |> Option.orElse (emittedArtifacts |> Option.bind _.PdbBytes)
+                                        |> Option.map ActiveStatementAnalysis.decodeMethodSequencePoints
+                                        |> Option.defaultValue Map.empty
+
+                                    HotReloadClosureNameCheck.checkEmittedClosureNames
+                                        closureNames
+                                        (session.Baseline.TypeTokens |> Map.keys)
+                                        ilModule
+                                        freshSequencePoints
+                                else
+                                    closureNames
+                                    |> List.map (fun memberNames ->
+                                        memberNames.MethodToken,
+                                        memberNames.Named
+                                        |> List.map (fun (occurrence, assignment) ->
+                                            FSharp.Compiler.ClosureNameAllocator.occurrenceOrdinalChain occurrence, assignment.Name)
+                                        |> Map.ofList)
+                                    |> Map.ofList
+                                    |> Ok
+
+                            match emittedClosureNames with
+                            | Error mismatches ->
+                                Error(
+                                    HotReloadError.UnsupportedEdit
+                                        [
+                                            for mismatch in mismatches ->
+                                                RudeEditDiagnostics.unsupported
+                                                    $"{mismatch} The build did not compile against the closures of the running code. Rebuild and restart the application."
+                                        ]
+                                )
+                            | Ok emittedClosureNames ->
+
+                                // Sequence-point tracking: even when the typed-tree diff found no semantic edits (its hashes are
+                                // deliberately range-independent), the fresh compile's sequence points may have
+                                // moved — a line-shift edit (blank line/comment above a method). The emitter
+                                // detects those by diffing sequence points against the committed snapshot, so
+                                // emission proceeds and "no changes" is decided from the emitted artifacts
+                                // (Roslyn parity: line-only document changes are significant valid changes).
+                                let request: DeltaEmissionRequest =
+                                    {
+                                        IlModule = ilModule
+                                        UpdatedTypes = updatedTypes
+                                        UpdatedMethods = updatedMethods
+                                        UpdatedAccessors = accessorUpdates
+                                        SymbolChanges = Some symbolChanges
+                                        // Recomputed occurrence data from the fresh typed tree; EmitDelta
+                                        // chains it into the next-generation baseline for the updated methods.
+                                        RefreshedEncDebugInfos =
+                                            computeRefreshedEncMethodDebugInfosWithScope
+                                                tcGlobals
+                                                session.Baseline
+                                                ImplementationFileScope.ReferenceChanged
+                                                (Some session.ImplementationFiles.Checked)
+                                                updatedImplementation
+                                        // The closure names of the compile, which the next compile reuses.
+                                        RefreshedClosureNameRows = emittedClosureNames
+                                        EmittedArtifacts = emittedArtifacts
+                                    }
+
+                                Ok(request, hasUpdates))
 
                 match buildRequestResult with
                 | Error error -> Error error

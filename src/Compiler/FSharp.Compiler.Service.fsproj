@@ -496,6 +496,7 @@
     <Compile Include="CodeGen\EncMethodDebugInformation.fs" />
     <Compile Include="HotReload\ActiveStatements.fs" />
     <Compile Include="CodeGen\HotReloadBaseline.fs" />
+    <Compile Include="CodeGen\HotReloadClosureNameCheck.fs" />
     <Compile Include="CodeGen\HotReloadPdb.fs" />
     <Compile Include="HotReload\FSharpSymbolChanges.fs" />
     <Compile Include="CodeGen\FSharpDefinitionIndex.fs" />

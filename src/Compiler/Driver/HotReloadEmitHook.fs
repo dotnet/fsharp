@@ -108,11 +108,12 @@ type internal DefaultHotReloadEmitHook(editAndContinueService: FSharpEditAndCont
     // Build a baseline snapshot from the exact emitted artifacts and publish it to the
     // process-local capture slot (HotReloadState's module store, via the service this hook
     // was constructed with), then activate synthesized-name replay for subsequent deltas in
-    // the same process. The capture is SESSION-INDEPENDENT: capture compiles never run under
-    // a scoped emission context, the capture slot is not any session's store, and sessions
-    // never read it — they reconstruct baselines from the on-disk dll + pdb. The slot serves
-    // capture-to-capture name chaining for the same output, standalone fsc validation,
-    // and tests. A different output starts a fresh capture without name replay.
+    // the same process. The capture slot is not any session's store, and sessions never read
+    // it: they reconstruct baselines from the on-disk dll + pdb. A capture compile of an
+    // output that a live session tracks names its closures from that session's committed
+    // state. Otherwise the slot serves capture-to-capture name chaining for the same output,
+    // standalone fsc validation, and tests. A different output starts a fresh capture
+    // without name replay.
     let captureArtifacts (compilerGlobalState: CompilerGlobalState) (artifacts: CompilerEmitArtifacts) =
         let portablePdbSnapshot =
             artifacts.PortablePdbBytes |> Option.map HotReloadPdb.createSnapshot
@@ -142,13 +143,18 @@ type internal DefaultHotReloadEmitHook(editAndContinueService: FSharpEditAndCont
         let recordedRows =
             HotReloadBaseline.resolveClosureNameRowsByToken baseline artifacts.ClosureNameRows
 
+        let namedFromSession =
+            hasScopedEmissionContext ()
+            || match editAndContinueService.TryGetSession(projectKey = capturedOutputKey artifacts.OutputPath) with
+               | ValueSome session -> not (Map.isEmpty session.Baseline.EncClosureNames)
+               | ValueNone -> false
+
         let baseline =
-            match editAndContinueService.TryGetSession(projectKey = capturedOutputKey artifacts.OutputPath) with
-            | ValueSome session when not (Map.isEmpty session.Baseline.EncClosureNames) ->
+            if namedFromSession then
                 { baseline with
                     EncClosureNames = recordedRows
                 }
-            | _ ->
+            else
                 validateClosureNameRows baseline.EncClosureNames recordedRows
                 baseline
 
