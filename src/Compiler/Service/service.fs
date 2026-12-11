@@ -533,7 +533,14 @@ type FSharpChecker
         // Use non-optimized typed implementation trees for symbol diffing so method-body edits
         // keep user-authored identities (Roslyn parity), while IL deltas still come from built output.
         let implementation = projectResults.TypedImplementationFiles
-        implementation.TcGlobals, toHotReloadImplementationSnapshot implementation.ImplementationFiles
+
+        let implementationFiles: HotReloadState.HotReloadImplementationFiles =
+            {
+                Checked = toHotReloadImplementationSnapshot implementation.ImplementationFiles
+                Lowered = projectResults.OptimizedImplementationFiles()
+            }
+
+        implementation.TcGlobals, implementationFiles
 
     let createHotReloadService sessionStore =
         FSharpHotReloadService(

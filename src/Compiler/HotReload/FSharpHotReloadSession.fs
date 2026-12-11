@@ -267,7 +267,7 @@ type internal FSharpHotReloadService
         sessionStore: FSharp.Compiler.HotReloadState.HotReloadSessionStore,
         readAssembly: string -> ILModuleDef * byte[],
         createBaseline: string -> FSharpEmitBaseline * byte[],
-        getHotReloadDiffInputs: FSharpCheckProjectResults -> TcGlobals * CheckedAssemblyAfterOptimization,
+        getHotReloadDiffInputs: FSharpCheckProjectResults -> TcGlobals * FSharp.Compiler.HotReloadState.HotReloadImplementationFiles,
         getErrorDiagnostics: FSharpDiagnostic[] -> FSharpDiagnostic[],
         waitForStableFile: string -> Async<unit>,
         tryGetOutputFingerprint: string -> (DateTime * byte[] option) option,
@@ -363,7 +363,7 @@ type internal FSharpHotReloadService
                 HotReloadEmitNaming.PreserveInstalledState
                     {
                         Baseline = session.Baseline
-                        BaselineImplementation = session.ImplementationFiles
+                        BaselineImplementation = session.ImplementationFiles.Lowered
                         CurrentGeneration = session.CurrentGeneration
                     }
             | _ -> HotReloadEmitNaming.ClearForLineBasedBaseline)
@@ -656,8 +656,8 @@ type internal FSharpHotReloadService
                                                         computeSymbolChanges
                                                             tcGlobals
                                                             session.Capabilities
-                                                            session.ImplementationFiles
-                                                            implementationFiles
+                                                            session.ImplementationFiles.Checked
+                                                            implementationFiles.Checked
 
                                                     match mapSymbolChangesToDelta session.Baseline symbolChanges with
                                                     | Error mappingErrors ->
@@ -777,12 +777,13 @@ type internal FSharpHotReloadService
                                                 timeSync "emitDelta" (fun () ->
                                                     editAndContinueService.EmitDeltaForCompilation(
                                                         tcGlobals,
-                                                        implementationFiles,
+                                                        implementationFiles.Checked,
                                                         ilModule,
                                                         ?freshDebugPdb = freshDebugPdb,
                                                         emittedArtifacts = emittedArtifacts,
                                                         projectKey = projectKey,
-                                                        deferCommit = true
+                                                        deferCommit = true,
+                                                        updatedLoweredImplementation = implementationFiles.Lowered
                                                     ))
 
                                             match emitDeltaResult with

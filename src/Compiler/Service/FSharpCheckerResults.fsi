@@ -564,6 +564,10 @@ type public FSharpCheckProjectResults =
     /// (e.g. hot-reload symbol diffing). Only valid when 'keepAssemblyContents' is set.
     member internal TypedImplementationFiles: CheckedProjectImplementation
 
+    /// Get the implementation files as the compiler optimizes them before code generation, for
+    /// compiler-internal use. Only valid when 'keepAssemblyContents' is set.
+    member internal OptimizedImplementationFiles: unit -> CheckedAssemblyAfterOptimization
+
     /// Get a view of the overall contents of the assembly. Only valid to use if HasCriticalErrors is false.
     member AssemblyContents: FSharpAssemblyContents
 

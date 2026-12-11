@@ -204,7 +204,7 @@ type internal DefaultHotReloadEmitHook(editAndContinueService: FSharpEditAndCont
                      HotReloadBaseline.computeOccurrenceKeyedClosureNames
                          tcGlobals
                          session.Baseline
-                         session.ImplementationFiles
+                         session.ImplementationFiles.Lowered
                          optimizedImpls
                          session.CurrentGeneration
 
