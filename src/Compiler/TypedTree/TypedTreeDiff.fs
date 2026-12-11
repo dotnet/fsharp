@@ -222,6 +222,11 @@ type LambdaOccurrence =
         /// Part of the structural digest, so a lambda with the same shape that is inserted or removed
         /// beside a named lambda cannot take its closure.
         BindingName: string voption
+        /// Source names of the let bindings whose expressions hold the lambda, outermost first, with
+        /// the binding of the lambda itself last. Not part of the structural digest: the same local
+        /// name in another outer binding is another lambda, so the alignment does not trust a pair
+        /// that changes both the path and the body.
+        BindingPath: string list
         /// Digest of the occurrence expression, used to detect pure body edits between two
         /// occurrences that share the same structural digest. Never part of identity.
         BodyHash: int
@@ -2010,14 +2015,15 @@ let private extractLambdaOccurrences
     // Tail calls do not remove that use: the optimized compiler makes the walk a void method,
     // so the call through a unit closure cannot be a tail call. Each node pushes its children
     // in reverse, so the walk visits them in source order and gives the same ordinals.
-    let pending = Stack<struct (int list * Expr)>()
+    // Each node also carries the names of the let bindings whose expressions hold it, innermost first.
+    let pending = Stack<struct (int list * string list * Expr)>()
 
-    let push parentChain expr =
-        pending.Push(struct (parentChain, expr))
+    let push parentChain bindingPath expr =
+        pending.Push(struct (parentChain, bindingPath, expr))
 
-    let pushAll parentChain (exprs: Expr list) =
+    let pushAll parentChain bindingPath (exprs: Expr list) =
         for expr in List.rev exprs do
-            push parentChain expr
+            push parentChain bindingPath expr
 
     let throughOperandLambda expr =
         match stripDebugPointsAndLinks expr with
@@ -2031,9 +2037,15 @@ let private extractLambdaOccurrences
         | Expr.Lambda(uniq, _, _, _, _, _, _) when not v.IsCompilerGenerated -> bindingNamesByLambdaStamp[uniq] <- v.LogicalName
         | _ -> ()
 
-    let rec visit (parentChain: int list) (expr: Expr) =
+    let enterBinding (v: Val) (bindingPath: string list) =
+        if v.IsCompilerGenerated then
+            bindingPath
+        else
+            v.LogicalName :: bindingPath
+
+    let rec visit (parentChain: int list) (bindingPath: string list) (expr: Expr) =
         match expr with
-        | Expr.Lambda _ -> visitLambda parentChain expr
+        | Expr.Lambda _ -> visitLambda parentChain bindingPath expr
         | Expr.TyLambda _ ->
             // Local type functions lower through a different IlxGen path (erased or TyFunc
             // closures); keep members containing them on the legacy digest path for now.
@@ -2041,25 +2053,27 @@ let private extractLambdaOccurrences
         | Expr.Const _ -> ()
         | Expr.Val _ -> ()
         | Expr.App(funcExpr, _, _, args, _) ->
-            pushAll parentChain args
-            push parentChain funcExpr
+            pushAll parentChain bindingPath args
+            push parentChain bindingPath funcExpr
         | Expr.Sequential(expr1, expr2, _, _) ->
-            push parentChain expr2
-            push parentChain expr1
-        | Expr.Let(TBind(_, bindingExpr, _) as binding, bodyExpr, _, _) ->
+            push parentChain bindingPath expr2
+            push parentChain bindingPath expr1
+        | Expr.Let(TBind(boundVar, bindingExpr, _) as binding, bodyExpr, _, _) ->
             recordBindingName binding
-            push parentChain bodyExpr
-            push parentChain bindingExpr
+            push parentChain bindingPath bodyExpr
+            push parentChain (enterBinding boundVar bindingPath) bindingExpr
         | Expr.LetRec(bindings, bodyExpr, _, _) ->
             List.iter recordBindingName bindings
-            push parentChain bodyExpr
-            pushAll parentChain (bindings |> List.map _.Expr)
+            push parentChain bindingPath bodyExpr
+
+            for binding in List.rev bindings do
+                push parentChain (enterBinding binding.Var bindingPath) binding.Expr
         | Expr.Match(_, _, _, targets, _, _) ->
             // Mirrors the legacy digest traversal: classification is driven by the
             // expressions in the match targets.
             for index in targets.Length - 1 .. -1 .. 0 do
                 let (TTarget(_, targetExpr, _)) = targets[index]
-                push parentChain targetExpr
+                push parentChain bindingPath targetExpr
         | Expr.Op(op, _, args, _) ->
             match op with
             | TOp.While _
@@ -2069,29 +2083,29 @@ let private extractLambdaOccurrences
                 // Loop/try operands are wrapped in compiler-generated delay lambdas
                 // (mkDummyLambda) that IlxGen always eliminates; they never become
                 // closures, so walk through them without creating occurrences.
-                pushAll parentChain (args |> List.map throughOperandLambda)
-            | _ -> pushAll parentChain args
+                pushAll parentChain bindingPath (args |> List.map throughOperandLambda)
+            | _ -> pushAll parentChain bindingPath args
         | Expr.Obj _ ->
             // Object expressions form closure classes through a separate IlxGen path.
             markUnsupported "an object expression"
         | Expr.Quote _ ->
             // Quotation-bearing members stay entirely on the query/legacy digest paths.
             markUnsupported "a quotation"
-        | Expr.DebugPoint(_, body) -> push parentChain body
-        | Expr.Link eref -> push parentChain eref.Value
-        | Expr.TyChoose(_, bodyExpr, _) -> push parentChain bodyExpr
+        | Expr.DebugPoint(_, body) -> push parentChain bindingPath body
+        | Expr.Link eref -> push parentChain bindingPath eref.Value
+        | Expr.TyChoose(_, bodyExpr, _) -> push parentChain bindingPath bodyExpr
         | Expr.WitnessArg _ -> ()
         | Expr.StaticOptimization(_, onExpr, elseExpr, _) ->
-            push parentChain elseExpr
-            push parentChain onExpr
+            push parentChain bindingPath elseExpr
+            push parentChain bindingPath onExpr
 
-    and visitLambda parentChain lambdaExpr =
+    and visitLambda parentChain bindingPath lambdaExpr =
         let groups, innerBody = gatherCurriedGroups [] lambdaExpr
 
         let m = lambdaExpr.Range
 
         if m.StartLine = 1 && m.StartColumn = 0 && m.EndLine = 1 && m.EndColumn = 0 then
-            push parentChain innerBody
+            push parentChain bindingPath innerBody
         else
             let ordinal = nextOrdinal
             nextOrdinal <- nextOrdinal + 1
@@ -2105,7 +2119,7 @@ let private extractLambdaOccurrences
                 | _ -> 0L
 
             match groups with
-            | [] -> push parentChain innerBody
+            | [] -> push parentChain bindingPath innerBody
             | _ ->
                 let parameterTypes =
                     groups
@@ -2134,19 +2148,21 @@ let private extractLambdaOccurrences
                                     match bindingNamesByLambdaStamp.TryGetValue rootExprStamp with
                                     | true, name -> ValueSome name
                                     | false, _ -> ValueNone
+                                BindingPath = List.rev bindingPath
                                 BodyHash = exprDigest denv lambdaExpr
                                 RootExprStamp = rootExprStamp
                                 Range = lambdaExpr.Range
                             }
                     | None -> ()
 
-                push (ordinal :: parentChain) innerBody
+                // The bindings that hold the lambda hold the lambdas of its body too.
+                push (ordinal :: parentChain) bindingPath innerBody
 
-    push [] (stripMemberTopLambdas valReprInfo expr)
+    push [] [] (stripMemberTopLambdas valReprInfo expr)
 
     while pending.Count > 0 do
-        let struct (parentChain, expr) = pending.Pop()
-        visit parentChain expr
+        let struct (parentChain, bindingPath, expr) = pending.Pop()
+        visit parentChain bindingPath expr
 
     match unsupported with
     | Some reason -> LambdaOccurrenceExtraction.Unsupported reason
@@ -2315,8 +2331,9 @@ let private classifyCaptureScopeMoves (edits: LambdaEdit list) =
 type LambdaOccurrenceAlignment =
     /// No other pairing fits, and no lambda that keeps its body pairs with another lambda.
     | Unique of pairs: (int * int) list
-    /// Same-shape occurrences were inserted, removed or moved. Another pairing fits as well, or
-    /// the pairs give the closure of a lambda that keeps its body to another lambda.
+    /// Same-shape occurrences were inserted, removed or moved. Another pairing fits as well, the
+    /// pairs give the closure of a lambda that keeps its body to another lambda, or a pair joins
+    /// lambdas of different binding paths and bodies.
     | Ambiguous of pairs: (int * int) list
 
     member this.Pairs =
@@ -2450,9 +2467,9 @@ let private keepPlaces (olds: LambdaOccurrence[]) (news: LambdaOccurrence[]) (so
 ///
 /// The check runs the passes again after a first pass that pairs the unchanged occurrences: those
 /// whose structure and body no other occurrence on either side has. The alignment is unique when
-/// each longest pairing of each pass leads to the same pairs. The compile cannot run the check: it
-/// digests the tree before code generation, where a body does not give its digest in the trees
-/// that the session keeps.
+/// each longest pairing of each pass leads to the same pairs, and no pair changes both the binding
+/// path and the body of its lambda. The compile cannot run the check: it digests the tree before
+/// code generation, where a body does not give its digest in the trees that the session keeps.
 let alignLambdaOccurrenceIndexPairs (olds: LambdaOccurrence[]) (news: LambdaOccurrence[]) =
     let soleOlds = soleWithTheirBodies olds
     let soleNews = soleWithTheirBodies news
@@ -2463,16 +2480,30 @@ let alignLambdaOccurrenceIndexPairs (olds: LambdaOccurrence[]) (news: LambdaOccu
         && soleNews.Contains updatedOcc
         && sameStructure baselineOcc updatedOcc
 
-    if keepPlaces olds news soleOlds soleNews then
-        LambdaOccurrenceAlignment.Unique [ for place in 0 .. olds.Length - 1 -> place, place ]
-    else
-
-        let pairs = firstFitLambdaOccurrenceIndexPairs olds news
-
-        if passesGiveOnly (set pairs) [ unchanged; sameStructure; sameShape ] olds news then
-            LambdaOccurrenceAlignment.Unique pairs
+    let alignment =
+        if keepPlaces olds news soleOlds soleNews then
+            LambdaOccurrenceAlignment.Unique [ for place in 0 .. olds.Length - 1 -> place, place ]
         else
-            LambdaOccurrenceAlignment.Ambiguous pairs
+
+            let pairs = firstFitLambdaOccurrenceIndexPairs olds news
+
+            if passesGiveOnly (set pairs) [ unchanged; sameStructure; sameShape ] olds news then
+                LambdaOccurrenceAlignment.Unique pairs
+            else
+                LambdaOccurrenceAlignment.Ambiguous pairs
+
+    // A place or a local name does not show that the closures of a lambda belong to the lambda of
+    // another binding path, such as the same local name under another outer binding. A lambda that
+    // keeps its body keeps the code of its closures wherever it moves.
+    match alignment with
+    | LambdaOccurrenceAlignment.Unique pairs when
+        pairs
+        |> List.exists (fun (i, j) ->
+            olds[i].BindingPath <> news[j].BindingPath
+            && olds[i].BodyHash <> news[j].BodyHash)
+        ->
+        LambdaOccurrenceAlignment.Ambiguous pairs
+    | _ -> alignment
 
 /// The lambda edits that a pairing of the occurrences describes.
 let private lambdaEditsOfPairs (olds: LambdaOccurrence[]) (news: LambdaOccurrence[]) (allPairs: (int * int) list) =

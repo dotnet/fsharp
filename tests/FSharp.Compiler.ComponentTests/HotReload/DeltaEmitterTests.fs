@@ -932,6 +932,7 @@ module DeltaEmitterTests =
               Captures = []
               ReturnTypeIdentity = RuntimeTypeIdentity.VoidType
               BindingName = ValueNone
+              BindingPath = []
               BodyHash = ordinal
               RootExprStamp = int64 ordinal
               Range = FSharp.Compiler.Text.Range.range0 }
@@ -984,6 +985,7 @@ module DeltaEmitterTests =
               Captures = []
               ReturnTypeIdentity = RuntimeTypeIdentity.VoidType
               BindingName = name
+              BindingPath = ValueOption.toList name
               BodyHash = body
               RootExprStamp = 0L
               Range = FSharp.Compiler.Text.Range.range0 }
@@ -1021,6 +1023,8 @@ module DeltaEmitterTests =
         ambiguous [| anonymous 1; anonymous 2 |] [| anonymous 3 |]
         ambiguous [| anonymous 1 |] [| anonymous 1; anonymous 1 |]
         ambiguous [| named "kept" 1 |] [| anonymous 2; anonymous 3 |]
+        // A lambda of another binding at the same place does not show that it holds the closures of g.
+        ambiguous [| named "g" 1 |] [| named "t" 2 |]
         // The curried baseline lambda can pair with either curried updated lambda.
         ambiguous [| named "a" 1; named "b" 2; curried 3 |] [| curried 4; named "a" 5; curried 6; named "b" 7 |]
         // The first fit gives the closure of a lambda that keeps its body to another lambda.
