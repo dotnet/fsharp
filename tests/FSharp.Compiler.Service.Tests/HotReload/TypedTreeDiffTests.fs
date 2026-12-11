@@ -2320,6 +2320,74 @@ let evaluate (k: int) =
             Assert.Equal(1, updatedOcc.Id.Ordinal)
         | other -> failwithf "Expected the inserted lambda added and the kept lambda edited, got %A" other
 
+    /// The source of evaluate with the outer bindings in the given order. Each holds a lambda under the
+    /// inner name, or no lambda for an empty name. The form puts the lambda under the inner name.
+    let private outerBindingsSource (form: string) (step: int) (bindings: (string * string) list) =
+        let binding (outer: string, inner: string) =
+            let constant = if outer = "t" then 100 + step else step
+            let lambda = $"(fun (x: int) -> x + k + {constant})"
+
+            match inner, form with
+            | "", _ -> $"    let {outer} : (int -> int) list = []"
+            | _, "direct" -> $"    let {outer} =\n        let {inner} = {lambda}\n        [ {inner} ]"
+            | _, "call" -> $"    let {outer} =\n        let {inner} = 0\n        let h = pick {inner} {lambda}\n        [ h ]"
+            | _ -> $"    let {outer} =\n        let {inner} = List.head [ {lambda} ]\n        [ {inner} ]"
+
+        $"""
+module Library
+let pick (_: int) (f: int -> int) = f
+let evaluate (k: int) =
+{bindings |> List.map binding |> String.concat "\n"}
+    g @ t
+"""
+
+    let private diffOuterBindings (form: string) (baseline: (string * string) list) (updated: (string * string) list) =
+        use harness = new DiffTestHarness()
+        harness.Rewrite(outerBindingsSource form 1 baseline)
+        let baselineTree = harness.Compile()
+        harness.Rewrite(outerBindingsSource form 2 updated)
+        let updatedTree = harness.Compile()
+        let capabilities = EditAndContinueCapabilities.Parse [ "NewTypeDefinition"; "AddMethodToExistingType" ]
+        harness.DiffWith capabilities baselineTree updatedTree
+
+    /// The lambda of g moves to t under the same local name, at the same place. The closures of g
+    /// would run the code of t, so the edit is rude.
+    [<Theory>]
+    [<InlineData("head")>]
+    [<InlineData("direct")>]
+    [<InlineData("call")>]
+    let ``a lambda whose local name moves to another outer binding is a rude edit`` (form: string) =
+        let result = diffOuterBindings form [ "g", "item"; "t", "" ] [ "g", ""; "t", "item" ]
+
+        let rudeEdit = Assert.Single(result.RudeEdits)
+        Assert.Equal(RudeEditKind.LambdaShapeChange, rudeEdit.Kind)
+        Assert.Contains("cannot be matched with the closures of the running code", rudeEdit.Message)
+        Assert.Empty(allLambdaEdits result)
+
+    /// g and t trade places. A binding name pairs each lambda with the lambda of its own outer
+    /// binding at the other place. When g and t also trade inner names, or no binding names the
+    /// lambdas, the pairing by place changes the binding path of each lambda, so the edit is rude.
+    [<Fact>]
+    let ``lambdas of outer bindings that trade places keep their closures only by binding name`` () =
+        let kept = diffOuterBindings "direct" [ "g", "item"; "t", "entry" ] [ "t", "entry"; "g", "item" ]
+        Assert.Empty(kept.RudeEdits)
+
+        match allLambdaEdits kept with
+        | [ LambdaEdit.BodyEdited(firstBaseline, firstUpdated); LambdaEdit.BodyEdited(secondBaseline, secondUpdated) ] ->
+            for baselineOcc, updatedOcc in [ firstBaseline, firstUpdated; secondBaseline, secondUpdated ] do
+                Assert.Equal<string list>(baselineOcc.BindingPath, updatedOcc.BindingPath)
+                Assert.NotEqual(baselineOcc.Id.Ordinal, updatedOcc.Id.Ordinal)
+        | other -> failwithf "Expected both lambdas edited across places, got %A" other
+
+        for form, updated in
+            [ "direct", [ "t", "item"; "g", "entry" ]
+              "head", [ "t", "item"; "g", "entry" ]
+              "head", [ "t", "entry"; "g", "item" ] ] do
+            let result = diffOuterBindings form [ "g", "item"; "t", "entry" ] updated
+            let rudeEdit = Assert.Single(result.RudeEdits)
+            Assert.Equal(RudeEditKind.LambdaShapeChange, rudeEdit.Kind)
+            Assert.Empty(allLambdaEdits result)
+
     [<Fact>]
     let ``an anonymous lambda inserted before an edited one of the same shape is a rude edit`` () =
         use harness = new DiffTestHarness()

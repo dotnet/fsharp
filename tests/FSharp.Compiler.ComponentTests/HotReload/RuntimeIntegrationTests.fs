@@ -6288,6 +6288,61 @@ let run () =
               keptHandlersSource [ "let last = fun v -> v + k + 400"; "let first = fun v -> v + k + 4"; "[ first; last ]" ],
               MatchesFullBuild ]
 
+    /// The handlers of g and then t, each held by an outer binding under an inner name, or none for an
+    /// empty inner name. The inner name binds the lambda, or the head of a list that holds it.
+    let private outerBindingHandlers (form: string) (bindings: (string * string * int) list) =
+        keptHandlersSource
+            [ for outer, inner, constant in bindings do
+                  let lambda = $"(fun v -> v + k + {constant})"
+
+                  if inner = "" then
+                      yield $"let {outer} : (int -> int) list = []"
+                  else
+                      yield $"let {outer} ="
+
+                      if form = "direct" then
+                          yield $"    let {inner} = {lambda}"
+                      else
+                          yield $"    let {inner} = List.head [ {lambda} ]"
+
+                      yield $"    [ {inner} ]"
+              yield "g @ t" ]
+
+    [<Theory>]
+    [<InlineData(true)>]
+    [<InlineData(false)>]
+    let ``Kept closures stay with their outer binding when outer bindings trade places`` (projectBuild: bool) =
+        // Every lambda has the same shape. Its binding name pairs each lambda with the lambda of its own
+        // outer binding at the other place. When g and t also trade inner names, a place or a local name
+        // does not show which lambda an old closure holds, and the edit asks for a restart.
+        let handlers = outerBindingHandlers "direct"
+
+        runEditsAgainstFullBuildsWith
+            (editBuildOf projectBuild)
+            true
+            "outer-binding-swap"
+            (handlers [ "g", "item", 1; "t", "entry", 101 ])
+            [ handlers [ "t", "entry", 102; "g", "item", 2 ], MatchesFullBuild
+              handlers [ "t", "item", 103; "g", "entry", 3 ], RequiresRestart "Changing lowered lambda shape"
+              handlers [ "g", "item", 4; "t", "entry", 104 ], MatchesFullBuild ]
+
+    [<Theory>]
+    [<InlineData(true, "head")>]
+    [<InlineData(false, "head")>]
+    [<InlineData(true, "direct")>]
+    [<InlineData(false, "direct")>]
+    let ``Kept closures of a lambda whose local name moves to another outer binding ask for a restart`` (projectBuild: bool, form: string) =
+        let handlers = outerBindingHandlers form
+
+        runEditsAgainstFullBuildsWith
+            (editBuildOf projectBuild)
+            true
+            "outer-binding-move"
+            (handlers [ "g", "item", 1; "t", "", 0 ])
+            [ handlers [ "g", "", 0; "t", "item", 102 ], RequiresRestart "Changing lowered lambda shape"
+              handlers [ "t", "item", 103; "g", "entry", 3 ], RequiresRestart "Changing lowered lambda shape"
+              handlers [ "g", "item", 4; "t", "", 0 ], MatchesFullBuild ]
+
     [<Theory>]
     [<InlineData(true)>]
     [<InlineData(false)>]
