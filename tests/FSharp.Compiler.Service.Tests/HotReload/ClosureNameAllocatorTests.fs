@@ -46,6 +46,7 @@ module ClosureNameAllocatorTests =
           ReturnTypeIdentity = intTy
           BindingName = ValueNone
           BindingPath = []
+          UsePaths = []
           BodyHash = bodyHash
           // The stamp bridge to IlxGen is extraction bookkeeping; synthetic
           // occurrences carry a dummy stamp (never part of identity or alignment).
@@ -452,37 +453,55 @@ let transform (input: int list) =
               ReturnTypeIdentity = None }
 
         // The arity stands for the shape, the binding name for the rest of the structural digest.
-        let occurrence (arity, name, body) =
+        let occurrence (arity, name, path, uses, body) =
             { Id = { MemberSymbol = symbol; Ordinal = 0; ParentChain = [] }
               CurriedArity = arity
               ParameterTypes = []
               Captures = []
               ReturnTypeIdentity = RuntimeTypeIdentity.VoidType
               BindingName = name
-              BindingPath = ValueOption.toList name
+              BindingPath = path
+              UsePaths = uses
               BodyHash = body
               RootExprStamp = 0L
               Range = FSharp.Compiler.Text.Range.range0 }
 
-        // The closure name allocator takes the first-fit pairs without the check.
-        let align baseline updated =
+        // The binding names of a member are those on the binding paths of its lambdas, and the names of
+        // other bindings that hold no lambda. The closure name allocator takes the first-fit pairs
+        // without the check.
+        let alignBeside (otherBaselineNames: string list) (otherUpdatedNames: string list) baseline updated =
             let olds = Array.map occurrence baseline
             let news = Array.map occurrence updated
-            let alignment = alignLambdaOccurrenceIndexPairs olds news
+
+            let bindingNames (others: string list) (occurrences: LambdaOccurrence[]) =
+                set [ yield! others; for occ in occurrences do yield! occ.BindingPath ]
+
+            let alignment =
+                alignLambdaOccurrenceIndexPairs (bindingNames otherBaselineNames olds) (bindingNames otherUpdatedNames news) olds news
+
             Assert.Equal<(int * int) list>(alignment.Pairs, firstFitLambdaOccurrenceIndexPairs olds news)
             alignment
 
-        let anonymous body = 1, ValueNone, body
-        let curried body = 2, ValueNone, body
-        let named name body = 1, ValueSome name, body
+        let align baseline updated = alignBeside [] [] baseline updated
+
+        let anonymous body = 1, ValueNone, [], [], body
+        let curried body = 2, ValueNone, [], [], body
+        let named name body = 1, ValueSome name, [ name ], [], body
+        let inside (path: string list) body = 1, ValueNone, path, [], body
+        let usedAt name (uses: string list list) body = 1, ValueSome name, [ name ], uses, body
 
         let unique baseline updated (expected: (int * int) list) =
             match align baseline updated with
             | LambdaOccurrenceAlignment.Unique pairs -> Assert.Equal<(int * int) list>(expected, List.sort pairs)
             | other -> failwithf "Expected a unique alignment of %A with %A, got %A" baseline updated other
 
-        let ambiguous baseline updated =
-            Assert.True((align baseline updated).IsAmbiguous, $"Expected an ambiguous alignment of %A{baseline} with %A{updated}")
+        let ambiguousBeside otherBaselineNames otherUpdatedNames baseline updated =
+            Assert.True(
+                (alignBeside otherBaselineNames otherUpdatedNames baseline updated).IsAmbiguous,
+                $"Expected an ambiguous alignment of %A{baseline} with %A{updated}"
+            )
+
+        let ambiguous baseline updated = ambiguousBeside [] [] baseline updated
 
         unique [| anonymous 1; anonymous 2 |] [| anonymous 3; anonymous 4 |] [ 0, 0; 1, 1 ]
         unique [| anonymous 1; anonymous 2 |] [| anonymous 1; anonymous 3 |] [ 0, 0; 1, 1 ]
@@ -499,6 +518,24 @@ let transform (input: int list) =
         ambiguous [| named "kept" 1 |] [| anonymous 2; anonymous 3 |]
         // A lambda of another binding at the same place does not show that it holds the closures of g.
         ambiguous [| named "g" 1 |] [| named "t" 2 |]
+        // A lambda that keeps code no other lambda has keeps its closures when the edit only wraps it in
+        // new bindings, or only unwraps it from bindings that are gone.
+        unique [| anonymous 1; anonymous 2 |] [| inside [ "made" ] 1; inside [ "made" ] 2 |] [ 0, 0; 1, 1 ]
+        unique [| inside [ "g" ] 1 |] [| inside [ "g"; "wrapper" ] 1 |] [ 0, 0 ]
+        unique [| inside [ "made" ] 1 |] [| anonymous 1 |] [ 0, 0 ]
+        // The same holds when the edit only renames the binding of the lambda, and its uses stay.
+        unique [| usedAt "h0" [ [] ] 1 |] [| usedAt "h" [ [] ] 1 |] [ 0, 0 ]
+        // The same code does not show which lambda holds the closures when the lambda moves into, out of
+        // or between bindings that the member keeps, when its binding is renamed and its uses move, when
+        // another binding on its path is renamed, or when another lambda has the same code.
+        ambiguousBeside [ "t" ] [ "g" ] [| inside [ "g"; "item" ] 1 |] [| inside [ "t"; "item" ] 1 |]
+        ambiguousBeside [ "t" ] [] [| anonymous 1 |] [| inside [ "t" ] 1 |]
+        ambiguousBeside [] [ "made" ] [| inside [ "made" ] 1 |] [| anonymous 1 |]
+        ambiguous [| inside [ "g"; "item" ] 1 |] [| inside [ "t"; "item" ] 1 |]
+        ambiguous [| inside [ "g"; "item" ] 1 |] [| inside [ "g"; "entry" ] 1 |]
+        ambiguous [| usedAt "gFn" [ [ "g" ] ] 1 |] [| usedAt "tFn" [ [ "t" ] ] 1 |]
+        ambiguousBeside [] [ "h0" ] [| usedAt "h0" [ [] ] 1 |] [| usedAt "h" [ [] ] 1 |]
+        ambiguous [| inside [ "g"; "item" ] 1; inside [ "t"; "entry" ] 1 |] [| inside [ "t"; "item" ] 1; inside [ "g"; "entry" ] 1 |]
         // The curried baseline lambda can pair with either curried updated lambda.
         ambiguous [| named "a" 1; named "b" 2; curried 3 |] [| curried 4; named "a" 5; curried 6; named "b" 7 |]
         // The first fit gives the closure of a lambda that keeps its body to another lambda.

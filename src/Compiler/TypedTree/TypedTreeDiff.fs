@@ -225,9 +225,13 @@ type LambdaOccurrence =
         BindingName: string voption
         /// Source names of the let bindings whose expressions hold the lambda, outermost first, with
         /// the binding of the lambda itself last. Not part of the structural digest: the same local
-        /// name in another outer binding is another lambda, so the alignment does not trust a pair
-        /// that changes both the path and the body.
+        /// name in another outer binding is another lambda, so the alignment trusts a pair that
+        /// changes the path only with evidence that the closures still belong to the lambda.
         BindingPath: string list
+        /// Binding paths of the places that use the let binding of the lambda, in walk order. Empty
+        /// when no let binds the lambda. Not part of the structural digest: it tells a rename of that
+        /// binding from a move of the lambda to another receiver.
+        UsePaths: string list list
         /// Digest of the occurrence expression, used to detect pure body edits between two
         /// occurrences that share the same structural digest. Never part of identity.
         BodyHash: int
@@ -1935,7 +1939,9 @@ let private bindingMetadataIdentity denv (var: Val) =
 /// which classifies any lowered-shape change as rude exactly as before this model existed.
 [<RequireQualifiedAccess>]
 type private LambdaOccurrenceExtraction =
-    | Extracted of LambdaOccurrence list
+    /// The occurrences, and the source names of all let bindings of the member, also those that
+    /// hold no lambda.
+    | Extracted of occurrences: LambdaOccurrence list * bindingNames: Set<string>
     | Unsupported of reason: string
 
 /// Looks through wrappers that carry no structure of their own.
@@ -2058,16 +2064,35 @@ let private extractLambdaOccurrences
         | other -> other
 
     let bindingNamesByLambdaStamp = Dictionary<int64, string>()
+    let lambdaStampsByBindingStamp = Dictionary<Stamp, int64>()
+    let usePathsByLambdaStamp = Dictionary<int64, string list list>()
 
     let recordBindingName (TBind(v, bindingExpr, _)) =
         match stripDebugPointsAndLinks bindingExpr with
-        | Expr.Lambda(uniq, _, _, _, _, _, _) when not v.IsCompilerGenerated -> bindingNamesByLambdaStamp[uniq] <- v.LogicalName
+        | Expr.Lambda(uniq, _, _, _, _, _, _) when not v.IsCompilerGenerated ->
+            bindingNamesByLambdaStamp[uniq] <- v.LogicalName
+            lambdaStampsByBindingStamp[v.Stamp] <- uniq
         | _ -> ()
+
+    // The use paths are kept newest first until the walk ends.
+    let recordUse (vref: ValRef) (bindingPath: string list) =
+        match lambdaStampsByBindingStamp.TryGetValue vref.Stamp with
+        | true, lambdaStamp ->
+            let earlierPaths =
+                match usePathsByLambdaStamp.TryGetValue lambdaStamp with
+                | true, paths -> paths
+                | false, _ -> []
+
+            usePathsByLambdaStamp[lambdaStamp] <- List.rev bindingPath :: earlierPaths
+        | false, _ -> ()
+
+    let bindingNames = HashSet<string>(StringComparer.Ordinal)
 
     let enterBinding (v: Val) (bindingPath: string list) =
         if v.IsCompilerGenerated then
             bindingPath
         else
+            bindingNames.Add v.LogicalName |> ignore
             v.LogicalName :: bindingPath
 
     let rec visit (parentChain: int list) (bindingPath: string list) (expr: Expr) =
@@ -2078,7 +2103,7 @@ let private extractLambdaOccurrences
             // closures); keep members containing them on the legacy digest path for now.
             markUnsupported "a local type function"
         | Expr.Const _ -> ()
-        | Expr.Val _ -> ()
+        | Expr.Val(vref, _, _) -> recordUse vref bindingPath
         | Expr.App(funcExpr, _, _, args, _) ->
             pushAll parentChain bindingPath args
             push parentChain bindingPath funcExpr
@@ -2176,6 +2201,7 @@ let private extractLambdaOccurrences
                                     | true, name -> ValueSome name
                                     | false, _ -> ValueNone
                                 BindingPath = List.rev bindingPath
+                                UsePaths = []
                                 BodyHash = exprDigest denv lambdaExpr
                                 RootExprStamp = rootExprStamp
                                 Range = lambdaExpr.Range
@@ -2193,7 +2219,16 @@ let private extractLambdaOccurrences
 
     match unsupported with
     | Some reason -> LambdaOccurrenceExtraction.Unsupported reason
-    | None -> LambdaOccurrenceExtraction.Extracted(List.ofSeq occurrences)
+    | None ->
+        let withUsePaths (occurrence: LambdaOccurrence) =
+            match usePathsByLambdaStamp.TryGetValue occurrence.RootExprStamp with
+            | true, paths ->
+                { occurrence with
+                    UsePaths = List.rev paths
+                }
+            | false, _ -> occurrence
+
+        LambdaOccurrenceExtraction.Extracted(occurrences |> Seq.map withUsePaths |> Seq.toList, Set.ofSeq bindingNames)
 
 // ---------------------------------------------------------------------------
 // Lambda occurrence alignment
@@ -2359,8 +2394,8 @@ type LambdaOccurrenceAlignment =
     /// No other pairing fits, and no lambda that keeps its body pairs with another lambda.
     | Unique of pairs: (int * int) list
     /// Same-shape occurrences were inserted, removed or moved. Another pairing fits as well, the
-    /// pairs give the closure of a lambda that keeps its body to another lambda, or a pair joins
-    /// lambdas of different binding paths and bodies.
+    /// pairs give the closure of a lambda that keeps its body to another lambda, or a pair changes
+    /// the binding path of its lambda without evidence that the closures still belong to it.
     | Ambiguous of pairs: (int * int) list
 
     member this.Pairs =
@@ -2490,14 +2525,22 @@ let private keepPlaces (olds: LambdaOccurrence[]) (news: LambdaOccurrence[]) (so
             | _ -> true))
 
 /// The first-fit pairs (firstFitLambdaOccurrenceIndexPairs), with whether the lambda-edit
-/// classification (tryAlignLambdaOccurrences) can trust them.
+/// classification (tryAlignLambdaOccurrences) can trust them. The binding names are those of all let
+/// bindings of the baseline and the updated member.
 ///
 /// The check runs the passes again after a first pass that pairs the unchanged occurrences: those
 /// whose structure and body no other occurrence on either side has. The alignment is unique when
-/// each longest pairing of each pass leads to the same pairs, and no pair changes both the binding
-/// path and the body of its lambda. The compile cannot run the check: it digests the tree before
-/// code generation, where a body does not give its digest in the trees that the session keeps.
-let alignLambdaOccurrenceIndexPairs (olds: LambdaOccurrence[]) (news: LambdaOccurrence[]) =
+/// each longest pairing of each pass leads to the same pairs, and each pair that changes the binding
+/// path of its lambda keeps code that no other lambda has. Such a pair must only wrap the lambda in
+/// new bindings or unwrap it from bindings that are gone, or only rename the binding of the lambda,
+/// whose uses stay at the same binding paths. The compile cannot run the check: it digests the tree
+/// before code generation, where a body does not give its digest in the trees that the session keeps.
+let alignLambdaOccurrenceIndexPairs
+    (baselineBindingNames: Set<string>)
+    (updatedBindingNames: Set<string>)
+    (olds: LambdaOccurrence[])
+    (news: LambdaOccurrence[])
+    =
     let soleOlds = soleWithTheirBodies olds
     let soleNews = soleWithTheirBodies news
 
@@ -2519,17 +2562,54 @@ let alignLambdaOccurrenceIndexPairs (olds: LambdaOccurrence[]) (news: LambdaOccu
             else
                 LambdaOccurrenceAlignment.Ambiguous pairs
 
-    // A place or a local name does not show that the closures of a lambda belong to the lambda of
-    // another binding path, such as the same local name under another outer binding. A lambda that
-    // keeps its body keeps the code of its closures wherever it moves.
+    // The edit only puts the lambda in bindings that are new to the member, or only takes it out of
+    // bindings that are gone from it. A lambda that moves into, out of or between bindings that the
+    // member keeps can have another receiver.
+    let wrapsOrUnwraps (baselineOcc: LambdaOccurrence) (updatedOcc: LambdaOccurrence) =
+        List.filter baselineBindingNames.Contains updatedOcc.BindingPath = baselineOcc.BindingPath
+        || List.filter updatedBindingNames.Contains baselineOcc.BindingPath = updatedOcc.BindingPath
+
+    // The edit only renames the binding of the lambda to a name that is new to the member. The uses
+    // of the binding are not on its path, so they must stay at the same binding paths: a renamed
+    // binding whose uses move can give the closures to another receiver.
+    let renamesBinding (baselineOcc: LambdaOccurrence) (updatedOcc: LambdaOccurrence) =
+        let enclosingBindings (occurrence: LambdaOccurrence) =
+            List.truncate (occurrence.BindingPath.Length - 1) occurrence.BindingPath
+
+        match baselineOcc.BindingName, updatedOcc.BindingName with
+        | ValueSome baselineName, ValueSome updatedName ->
+            not (updatedBindingNames.Contains baselineName)
+            && not (baselineBindingNames.Contains updatedName)
+            && enclosingBindings baselineOcc = enclosingBindings updatedOcc
+            && baselineOcc.UsePaths = updatedOcc.UsePaths
+        | _ -> false
+
+    // A place, a local name or the same code does not show that the closures of a lambda belong to
+    // the lambda of another binding path, such as the same local name under another outer binding.
+    // A pair that is not trusted now would also give its closures to that lambda in later edits.
+    let changesBindingPath (i, j) =
+        olds[i].BindingPath <> news[j].BindingPath
+
     match alignment with
-    | LambdaOccurrenceAlignment.Unique pairs when
-        pairs
-        |> List.exists (fun (i, j) ->
-            olds[i].BindingPath <> news[j].BindingPath
-            && olds[i].BodyHash <> news[j].BodyHash)
-        ->
-        LambdaOccurrenceAlignment.Ambiguous pairs
+    | LambdaOccurrenceAlignment.Unique pairs when List.exists changesBindingPath pairs ->
+        // The code of a lambda is its shape, captures and body, whatever its binding name.
+        let code (occurrence: LambdaOccurrence) =
+            occurrenceShapeKey occurrence, occurrence.Captures, occurrence.BodyHash
+
+        let baselineCodes = olds |> Array.countBy code |> dict
+        let updatedCodes = news |> Array.countBy code |> dict
+
+        let trusted (i, j) =
+            not (changesBindingPath (i, j))
+            || code olds[i] = code news[j]
+               && baselineCodes[code olds[i]] = 1
+               && updatedCodes[code news[j]] = 1
+               && (wrapsOrUnwraps olds[i] news[j] || renamesBinding olds[i] news[j])
+
+        if List.forall trusted pairs then
+            alignment
+        else
+            LambdaOccurrenceAlignment.Ambiguous pairs
     | _ -> alignment
 
 /// The lambda edits that a pairing of the occurrences describes.
@@ -2585,11 +2665,16 @@ let private lambdaEditsOfPairs (olds: LambdaOccurrence[]) (news: LambdaOccurrenc
 /// inserted, removed or moved beside them leaves more than one pairing. Only lambdas that keep
 /// their bodies can decide it, because a body edit is allowed. ValueNone when the alignment is
 /// ambiguous, or when it pairs a lambda that keeps its body with another one.
-let private tryAlignLambdaOccurrences (baseline: LambdaOccurrence list) (updated: LambdaOccurrence list) =
+let private tryAlignLambdaOccurrences
+    (baselineBindingNames: Set<string>)
+    (baseline: LambdaOccurrence list)
+    (updatedBindingNames: Set<string>)
+    (updated: LambdaOccurrence list)
+    =
     let olds = Array.ofList baseline
     let news = Array.ofList updated
 
-    match alignLambdaOccurrenceIndexPairs olds news with
+    match alignLambdaOccurrenceIndexPairs baselineBindingNames updatedBindingNames olds news with
     | LambdaOccurrenceAlignment.Unique pairs -> ValueSome(lambdaEditsOfPairs olds news pairs)
     | LambdaOccurrenceAlignment.Ambiguous _ -> ValueNone
 
@@ -3706,8 +3791,11 @@ let private compareBindings
 
             let lambdaRudeEdit =
                 match baselineBinding.LambdaOccurrenceData, updatedBinding.LambdaOccurrenceData with
-                | LambdaOccurrenceExtraction.Extracted baselineOccs, LambdaOccurrenceExtraction.Extracted updatedOccs ->
-                    let alignment = tryAlignLambdaOccurrences baselineOccs updatedOccs
+                | LambdaOccurrenceExtraction.Extracted(baselineOccs, baselineBindingNames),
+                  LambdaOccurrenceExtraction.Extracted(updatedOccs, updatedBindingNames) ->
+                    let alignment =
+                        tryAlignLambdaOccurrences baselineBindingNames baselineOccs updatedBindingNames updatedOccs
+
                     let lambdaEditList = alignment |> ValueOption.defaultValue []
 
                     if not lambdaEditList.IsEmpty then
@@ -4379,7 +4467,7 @@ let private memberDebugInfoInput g denv path (TBind(var, expr, _)) =
         Symbol = symbolInfo.Symbol
         ExtractedLambdaOccurrences =
             match extractLambdaOccurrences g denv symbolInfo.TyparOrdinals symbolInfo.Symbol var.ValReprInfo expr with
-            | LambdaOccurrenceExtraction.Extracted occurrences -> ValueSome occurrences
+            | LambdaOccurrenceExtraction.Extracted(occurrences, _) -> ValueSome occurrences
             | LambdaOccurrenceExtraction.Unsupported _ -> ValueNone
         HasResumableStateMachine = hasLoweredShapeDigestSegmentValues "resumable" stateMachineShapeDigest
     }
