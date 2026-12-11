@@ -18,6 +18,10 @@
       <Uri>https://github.com/dotnet/msbuild</Uri>
       <Sha>ad616f42ced6d62a1926a19641bd0c4353d185c3</Sha>
     </Dependency>
+    <Dependency Name="Microsoft.CommonLanguageServerProtocol.Framework" Version="5.15.0-1.26604.7">
+      <Uri>https://github.com/dotnet/roslyn</Uri>
+      <Sha>da9878a16b492563fdcefc4259f2692fc07ddb24</Sha>
+    </Dependency>
     <Dependency Name="Microsoft.CodeAnalysis" Version="5.15.0-1.26604.7">
       <Uri>https://github.com/dotnet/roslyn</Uri>
       <Sha>b1af1b7ed8a906bfeb989d4e35eebd438ed196e1</Sha>
@@ -74,6 +78,11 @@
     <Dependency Name="System.Security.Cryptography.Xml" Version="10.0.15">
       <Uri>https://github.com/dotnet/dotnet</Uri>
       <Sha>295ff616832ba1f8b192f8178c4188a133affe93</Sha>
+    </Dependency>
+    <!-- Necessary for source-build. This allows the live version of the package to be used by source-build. -->
+    <Dependency Name="System.Text.Json" Version="10.0.16">
+      <Uri>https://github.com/dotnet/dotnet</Uri>
+      <Sha>70751fcf866e05a69b085a8d9e233b5da81aef80</Sha>
     </Dependency>
   </ProductDependencies>
   <ToolsetDependencies>
