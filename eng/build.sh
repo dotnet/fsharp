@@ -384,6 +384,16 @@ trap TrapAndReportError EXIT
 
 InitializeDotNetCli $restore
 
+# Install the .NET SDK shipped with the targeted VS release side by side with the build SDK.
+# Its Microsoft.NETCore.App.Ref pack matches the net10.0 test host runtime; FxResolver needs a
+# ref pack no newer than the running runtime to resolve default framework references.
+if [[ "$restore" == true && "$product_build" != true ]]; then
+  ReadGlobalVersion "dotnet-target-sdk"
+  if [[ ! -d "$DOTNET_INSTALL_DIR/sdk/$_ReadGlobalVersion" ]]; then
+    InstallDotNetSdk "$DOTNET_INSTALL_DIR" "$_ReadGlobalVersion"
+  fi
+fi
+
 # Resolve product TFM from centralized source of truth if not overridden via --tfm
 if [[ "$tfm" == "" ]]; then
   tfm=$("$DOTNET_INSTALL_DIR/dotnet" msbuild "$scriptroot/TargetFrameworks.props" -getProperty:FSharpNetCoreProductTargetFramework 2>/dev/null | tr -d '[:space:]')
