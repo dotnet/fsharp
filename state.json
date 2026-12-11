@@ -1,9 +1,9 @@
 {
-  "last_run": "2026-12-11T12:59:23.368Z",
+  "last_run": "2026-12-11T16:59:21.980Z",
   "last_result": {
     "result": "no_eligible_prs",
     "prs_processed": 0,
-    "note": "No open pull requests have the AI-Issue-Regression-PR label across all 207 open PRs."
+    "note": "No open pull requests have the AI-Issue-Regression-PR label."
   },
   "prs": {
     "20706": {
