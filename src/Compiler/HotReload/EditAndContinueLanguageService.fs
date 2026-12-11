@@ -393,12 +393,7 @@ type internal FSharpEditAndContinueLanguageService private (getSessionStore: uni
                 // not take a name that the source gives to a type where the closure nests, so the
                 // name cannot identify the closure in this build.
                 match tryFindClosureNameOfSourceType request.IlModule request.RefreshedClosureNameRows with
-                | Some name ->
-                    raise (
-                        HotReloadUnsupportedEditException(
-                            $"The source declares a type named '{name}', which is the name of a compiler-generated closure class in this session. Please rebuild."
-                        )
-                    )
+                | Some name -> raise (HotReloadUnsupportedEditException(closureNameOfSourceTypeMessage name))
                 | None -> ()
 
                 let synthesizedMap = createSynthesizedMapFromBaseline session.Baseline
@@ -601,39 +596,42 @@ type internal FSharpEditAndContinueLanguageService private (getSessionStore: uni
                             updatedFiles.Lowered
                             session.CurrentGeneration
 
+                    let sessionClosureNames =
+                        closureNames
+                        |> List.map (fun memberNames ->
+                            memberNames.MethodToken,
+                            memberNames.Named
+                            |> List.map (fun (occurrence, assignment) ->
+                                FSharp.Compiler.ClosureNameAllocator.occurrenceOrdinalChain occurrence, assignment.Name)
+                            |> Map.ofList)
+                        |> Map.ofList
+
                     // The compile named its closures before the session saw the edit: from this
                     // session's committed state in this process, from the fresh tree alone in
                     // another one, or from a compile that the session refused.
                     let emittedClosureNames =
-                        if hasUpdates then
-                            HotReloadClosureNameCheck.checkEmittedClosureNames
-                                closureNames
-                                (session.Baseline.TypeTokens |> Map.keys)
-                                ilModule
-                                (freshDebugPdb
-                                 |> Option.map ActiveStatementAnalysis.decodeMethodSequencePoints
-                                 |> Option.defaultValue Map.empty)
+                        if not hasUpdates then
+                            Ok sessionClosureNames
                         else
-                            closureNames
-                            |> List.map (fun memberNames ->
-                                memberNames.MethodToken,
-                                memberNames.Named
-                                |> List.map (fun (occurrence, assignment) ->
-                                    FSharp.Compiler.ClosureNameAllocator.occurrenceOrdinalChain occurrence, assignment.Name)
-                                |> Map.ofList)
-                            |> Map.ofList
-                            |> Ok
+                            // A closure does not take a name that the source gives to a type where the closure nests.
+                            match tryFindClosureNameOfSourceType ilModule sessionClosureNames with
+                            | Some name -> Error [ closureNameOfSourceTypeMessage name ]
+                            | None ->
+                                HotReloadClosureNameCheck.checkEmittedClosureNames
+                                    closureNames
+                                    (session.Baseline.TypeTokens |> Map.keys)
+                                    ilModule
+                                    (freshDebugPdb
+                                     |> Option.map ActiveStatementAnalysis.decodeMethodSequencePoints
+                                     |> Option.defaultValue Map.empty)
+                                |> Result.mapError (
+                                    List.map (fun mismatch ->
+                                        $"{mismatch} The build did not compile against the closures of the running code. Rebuild and restart the application.")
+                                )
 
                     match emittedClosureNames with
-                    | Error mismatches ->
-                        Error(
-                            HotReloadError.UnsupportedEdit
-                                [
-                                    for mismatch in mismatches ->
-                                        RudeEditDiagnostics.unsupported
-                                            $"{mismatch} The build did not compile against the closures of the running code. Rebuild and restart the application."
-                                ]
-                        )
+                    | Error messages ->
+                        Error(HotReloadError.UnsupportedEdit [ for message in messages -> RudeEditDiagnostics.unsupported message ])
                     | Ok emittedClosureNames ->
 
                         // Sequence-point tracking: even when the typed-tree diff found no semantic edits (its hashes are
