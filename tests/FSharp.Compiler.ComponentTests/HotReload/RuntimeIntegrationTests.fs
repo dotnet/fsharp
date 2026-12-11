@@ -6147,13 +6147,18 @@ let run () = describe 1
         | MatchesFullBuild
         /// EmitDelta requires a restart with a message that contains the text, and the runtime keeps its state.
         | RequiresRestart of messagePart: string
+        /// EmitDelta succeeds, the host discards the update, and the runtime keeps its state.
+        | Discarded
 
     /// How the session's project compiles each edit.
     type private EditBuild =
         /// Without --test:HotReloadDeltas, as the build of a project: the compile takes its closure names from the session.
         | ProjectBuild
-        /// With --test:HotReloadDeltas: the compile takes its closure names from the previous compile of the same output.
+        /// With --test:HotReloadDeltas in the session's process: the compile takes its closure names from the session.
         | HotReloadBuild
+        /// With --test:HotReloadDeltas in another fsc process, also for the baseline: the compile derives its closure
+        /// names from the source alone.
+        | ExternalBuild
 
     /// Starts a session from a baseline compiled with or without --test:HotReloadDeltas, sends
     /// each edit through the given build, and compares `Sample.Probe.run` with a full build of
@@ -6213,6 +6218,27 @@ let run () = describe 1
                                   [| $"--out:{output}" |]
                                   scriptOptions.OtherOptions ] }
 
+                let compileInAnotherProcess (options: FSharpProjectOptions) =
+                    let startInfo =
+                        ProcessStartInfo(
+                            TestFramework.initialConfig.DotNetExe,
+                            RedirectStandardOutput = true,
+                            RedirectStandardError = true
+                        )
+
+                    startInfo.ArgumentList.Add TestFramework.initialConfig.DOTNETFSCCOMPILERPATH
+
+                    for argument in Array.append options.OtherOptions options.SourceFiles do
+                        startInfo.ArgumentList.Add argument
+
+                    use fsc = Process.Start startInfo
+                    let output = fsc.StandardOutput.ReadToEndAsync()
+                    let errors = fsc.StandardError.ReadToEnd()
+                    fsc.WaitForExit()
+
+                    if fsc.ExitCode <> 0 then
+                        failwithf "[%s] fsc failed: %s%s" label output.Result errors
+
                 let compile (options: FSharpProjectOptions) =
                     let diagnostics, _ =
                         checker.Compile(Array.concat [ [| "fsc.exe" |]; options.OtherOptions; options.SourceFiles ])
@@ -6236,10 +6262,13 @@ let run () = describe 1
                 let expectedBaseline = fullBuild 0 baselineSource
                 let expectedEdits = edits |> List.mapi (fun index (source, _) -> fullBuild (index + 1) source)
 
+                let compileEdit =
+                    if editBuild.IsExternalBuild then compileInAnotherProcess else compile
+
                 let baselineOptions = optionsFor dllPath fsPath withHotReloadNames
-                let updatedOptions = optionsFor dllPath fsPath editBuild.IsHotReloadBuild
+                let updatedOptions = optionsFor dllPath fsPath (not editBuild.IsProjectBuild)
                 checker.InvalidateAll()
-                compile baselineOptions
+                compileEdit baselineOptions
 
                 use session =
                     checker.CreateHotReloadSession(
@@ -6272,7 +6301,7 @@ let run () = describe 1
                 for index, ((source, expectation), expected) in List.indexed (List.zip edits expectedEdits) do
                     File.WriteAllText(fsPath, source)
                     checker.NotifyFileChanged(fsPath, baselineOptions) |> Async.RunSynchronouslyImmediate
-                    compile updatedOptions
+                    compileEdit updatedOptions
                     let result = session.EmitDelta(snapshotOf baselineOptions) |> Async.RunSynchronouslyImmediate
 
                     match expectation, result with
@@ -6282,6 +6311,9 @@ let run () = describe 1
                         MetadataUpdater.ApplyUpdate(assembly, delta.Metadata.AsSpan(), delta.IL.AsSpan(), pdbBytes.AsSpan())
                         Assert.Equal(expected, run assembly)
                         current <- expected
+                    | Discarded, Ok _ ->
+                        session.Discard()
+                        Assert.Equal(current, run assembly)
                     | RequiresRestart messagePart, Error(FSharpHotReloadError.UnsupportedEdit unsupported) ->
                         let message = unsupported |> List.map _.Message |> String.concat Environment.NewLine
                         Assert.Contains(messagePart, message)
@@ -6339,16 +6371,18 @@ let run () =
               keptHandlersSource [ "let last = fun v -> v + k + 400"; "let first = fun v -> v + k + 4"; "[ first; last ]" ],
               MatchesFullBuild ]
 
-    [<Fact>]
-    let ``Anonymous lambdas of the same shape keep their closures only when the edit tells them apart`` () =
-        // A compile with --test:HotReloadDeltas takes its closure names from the previous compile,
-        // also when the session refused that one, so this sequence runs as the build of a project.
+    [<Theory>]
+    [<InlineData(true)>]
+    [<InlineData(false)>]
+    let ``Anonymous lambdas of the same shape keep their closures only when the edit tells them apart`` (projectBuild: bool) =
+        // After a refused or discarded edit, the next compile must name the closures as the running code does.
         let list (lambdas: string list) = "[ " + String.concat "; " lambdas + " ]"
         let first body = $"(fun v -> v + k + {body})"
         let last body = $"(fun v -> v + k + {body}00)"
         let other = "(fun v -> v * k + 7)"
 
-        runEditsAgainstFullBuildsWith ProjectBuild
+        runEditsAgainstFullBuildsWith
+            (editBuildOf projectBuild)
             true
             "anonymous-lambda-insertion"
             (keptHandlersSource [ list [ first 1; last 1 ] ])
@@ -6357,6 +6391,28 @@ let run () =
               keptHandlersSource [ list [ first 4 ] ], RequiresRestart "Changing lowered lambda shape"
               keptHandlersSource [ list [ first 5; last 5 ] ], MatchesFullBuild
               // The lambdas that keep their bodies tell which lambda was added or removed.
-              keptHandlersSource [ $"let made = {list [ first 5; last 5 ]}"; $"ignore {other}"; "made" ], MatchesFullBuild
-              keptHandlersSource [ $"ignore {other}"; list [ first 5; last 5 ] ], RequiresRestart "Changing lowered lambda shape"
-              keptHandlersSource [ list [ first 5; last 5 ] ], MatchesFullBuild ]
+              keptHandlersSource [ $"let made = {list [ first 5; last 5 ]}"; $"ignore {other}"; "made" ], Discarded
+              keptHandlersSource [ list [ first 6; last 6 ] ], MatchesFullBuild
+              keptHandlersSource [ $"let made = {list [ first 6; last 6 ]}"; $"ignore {other}"; "made" ], MatchesFullBuild
+              keptHandlersSource [ $"ignore {other}"; list [ first 6; last 6 ] ], RequiresRestart "Changing lowered lambda shape"
+              keptHandlersSource [ list [ first 6; last 6 ] ], MatchesFullBuild ]
+
+    [<Fact>]
+    let ``A build in another process updates kept closures only when its closure classes hold their lambdas`` () =
+        // Such a build names the closure classes by their place in the source, not as the running code does.
+        let handlers (lines: string list) =
+            keptHandlersSource [ yield! lines; "[ first; last ]" ]
+
+        let first body = $"let first = fun v -> v + k + {body}"
+        let last body = $"let last = fun v -> v + k + {body}00"
+
+        runEditsAgainstFullBuildsWith
+            ExternalBuild
+            true
+            "external-lambda-insertion"
+            (handlers [ first 1; last 1 ])
+            [ handlers [ first 2; last 2 ], MatchesFullBuild
+              handlers [ "let before = fun v -> v * k + 1"; "ignore before"; first 3; last 3 ],
+              RequiresRestart "holds the lambda at"
+              handlers [ first 4; last 4; "let after = fun v -> v * k + 2"; "ignore after" ], MatchesFullBuild
+              handlers [ first 5; last 5; "let after = fun v -> v * k + 3"; "ignore after" ], MatchesFullBuild ]

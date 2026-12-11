@@ -827,15 +827,12 @@ type FSharpChecker
 
             inlineEnabled || splitEnabled
 
-        // A non-capture compile of a project tracked by a live session entity is scoped to
-        // that session: the emit hook then replays the session's chained closure-name and
-        // synthesized-name state into this compile. Capture compiles stay session-independent
-        // (they publish to the process-local capture slot, never to a session's store).
+        // A compile of a project tracked by a live session entity is scoped to that session:
+        // the emit hook then names closures from the session's committed state. A capture
+        // compile still publishes to the process-local capture slot, never to a session's
+        // store, but it must not name closures from an earlier capture that the session refused.
         let emissionContext =
-            if
-                not (Volatile.Read(&hasLiveHotReloadEmissionTargets))
-                || hasTestArgument "HotReloadDeltas" argv
-            then
+            if not (Volatile.Read(&hasLiveHotReloadEmissionTargets)) then
                 None
             else
                 tryResolveHotReloadEmissionContext (tryGetOutputPathFromCommandLineOptions "" argv)

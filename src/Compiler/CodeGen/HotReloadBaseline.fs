@@ -1366,34 +1366,42 @@ let computeBaselineOccurrenceKeyedClosureNames (g: TcGlobals) (optimizedImpls: C
                 else
                     Map.add occurrence.RootExprStamp (ClosureNameAllocator.formatGenerationSuffixedClosureName nameBase 0 chain) acc))
 
+/// The closure names a delta compile must give the lambdas of one member.
+type MemberClosureNames =
+    {
+        MethodName: string
+        /// The baseline MethodDef token of the member.
+        MethodToken: int
+        /// The basic name of the member's closure classes.
+        NameBase: string
+        /// The closure names of the member in the previous generation.
+        BaselineNames: Set<string>
+        FreshOccurrences: TypedTreeDiff.LambdaOccurrence list
+        /// The fresh occurrences that get an occurrence-keyed name. The others keep replay naming.
+        Named: (TypedTreeDiff.LambdaOccurrence * ClosureNameAllocator.ClosureNameAssignment) list
+    }
+
 /// <summary>
 /// Runs the occurrence-keyed closure name allocator for a delta compile:
 /// aligns the fresh implementation's lambda occurrences with the previous generation's
 /// (the implementation files the session chains) and assigns each fresh occurrence its
 /// closure class name — the baseline name verbatim for compatible survivors, a
-/// generation-suffixed fresh name otherwise. Returns:
-///  - the stamp -> assigned-name table to install on the compiling CompilerGlobalState
-///    (the IlxGen closure call site consults it before sequence replay), and
-///  - the refreshed per-method occurrence-chain -> name tables keyed by baseline
-///    MethodDef token, to chain into the next-generation baseline alongside the
-///    refreshed EnC debug infos (see chainClosureNameRows).
+/// generation-suffixed fresh name otherwise.
 /// Fail closed at every join: members without a unique compiled name, without a
 /// resolvable baseline MethodDef token, or without a baseline chain -> name table get no
-/// assignments (their closures keep pure sequence-replay naming) and no refreshed table.
-/// Both tables are derived deterministically from session state + the fresh typed tree,
-/// so the emit-time install (fsc hook) and the delta-emission refresh (checker) agree.
+/// assignments (their closures keep pure sequence-replay naming).
 /// </summary>
-let computeOccurrenceKeyedClosureNamesWithScope
+let computeMemberClosureNamesWithScope
     (g: TcGlobals)
     (baseline: FSharpEmitBaseline)
     (scope: ImplementationFileScope)
     (baselineImplementation: CheckedAssemblyAfterOptimization)
     (freshImplementation: CheckedAssemblyAfterOptimization)
     (generation: int)
-    : Map<int64, string> * Map<int, Map<int list, string>> =
+    : MemberClosureNames list =
 
     if Map.isEmpty baseline.EncClosureNames then
-        Map.empty, Map.empty
+        []
     else
         let baselineImplFiles, freshImplFiles =
             scopedBaselineAndFreshImplFiles scope baselineImplementation freshImplementation
@@ -1404,8 +1412,9 @@ let computeOccurrenceKeyedClosureNamesWithScope
         let freshOccurrencesByName = memberOccurrencesByUniqueNameInFiles g freshImplFiles
         let tokensByUniqueName = tokensByUniqueMethodName baseline
 
-        ((Map.empty, Map.empty), freshOccurrencesByName)
-        ||> Map.fold (fun (assignedNames, refreshedRows) methName freshOccurrences ->
+        freshOccurrencesByName
+        |> Map.toList
+        |> List.choose (fun (methName, freshOccurrences) ->
             let baselineTable =
                 Map.tryFind methName tokensByUniqueName
                 |> Option.bind (fun token ->
@@ -1470,23 +1479,51 @@ let computeOccurrenceKeyedClosureNamesWithScope
                         | ClosureNameAllocator.ClosureNameAssignment.Fresh _ -> None)
                     |> Seq.toList
 
-                let assignedNames =
-                    (assignedNames, replayAssignments)
-                    ||> List.fold (fun acc (occurrence, assignment) ->
-                        // Stamp 0 is the extraction's "no root lambda" sentinel and can
-                        // never be a real Expr stamp; never install a name for it.
-                        if occurrence.RootExprStamp = 0L then
-                            acc
-                        else
-                            Map.add occurrence.RootExprStamp assignment.Name acc)
+                Some
+                    {
+                        MethodName = methName
+                        MethodToken = methodToken
+                        NameBase = freshNameBase
+                        BaselineNames = namesByChain |> Map.values |> Set.ofSeq
+                        FreshOccurrences = freshOccurrences
+                        Named = replayAssignments
+                    }
+            | _ -> None)
 
-                let refreshedNames =
-                    replayAssignments
-                    |> Seq.map (fun (occurrence, assignment) -> ClosureNameAllocator.occurrenceOrdinalChain occurrence, assignment.Name)
-                    |> Map.ofSeq
+/// <summary>
+/// The occurrence-keyed closure names of a delta compile (see computeMemberClosureNamesWithScope):
+///  - the stamp -> assigned-name table to install on the compiling CompilerGlobalState
+///    (the IlxGen closure call site consults it before sequence replay), and
+///  - the refreshed per-method occurrence-chain -> name tables keyed by baseline
+///    MethodDef token, to chain into the next-generation baseline alongside the
+///    refreshed EnC debug infos (see chainClosureNameRows).
+/// </summary>
+let computeOccurrenceKeyedClosureNamesWithScope
+    (g: TcGlobals)
+    (baseline: FSharpEmitBaseline)
+    (scope: ImplementationFileScope)
+    (baselineImplementation: CheckedAssemblyAfterOptimization)
+    (freshImplementation: CheckedAssemblyAfterOptimization)
+    (generation: int)
+    : Map<int64, string> * Map<int, Map<int list, string>> =
+    ((Map.empty, Map.empty), computeMemberClosureNamesWithScope g baseline scope baselineImplementation freshImplementation generation)
+    ||> List.fold (fun (assignedNames, refreshedRows) memberNames ->
+        let assignedNames =
+            (assignedNames, memberNames.Named)
+            ||> List.fold (fun acc (occurrence, assignment) ->
+                // Stamp 0 is the extraction's "no root lambda" sentinel and can
+                // never be a real Expr stamp; never install a name for it.
+                if occurrence.RootExprStamp = 0L then
+                    acc
+                else
+                    Map.add occurrence.RootExprStamp assignment.Name acc)
 
-                assignedNames, Map.add methodToken refreshedNames refreshedRows
-            | _ -> assignedNames, refreshedRows)
+        let refreshedNames =
+            memberNames.Named
+            |> Seq.map (fun (occurrence, assignment) -> ClosureNameAllocator.occurrenceOrdinalChain occurrence, assignment.Name)
+            |> Map.ofSeq
+
+        assignedNames, Map.add memberNames.MethodToken refreshedNames refreshedRows)
 
 let computeOccurrenceKeyedClosureNames
     (g: TcGlobals)
