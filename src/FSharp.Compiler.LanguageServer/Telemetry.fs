@@ -15,6 +15,9 @@ module TelemetryEvents =
     let GetDiagnostics = "lsp/getdiagnostics"
 
     [<Literal>]
+    let GetCodeActions = "lsp/getcodeactions"
+
+    [<Literal>]
     let DocumentOpened = "lsp/documentopened"
 
     [<Literal>]
