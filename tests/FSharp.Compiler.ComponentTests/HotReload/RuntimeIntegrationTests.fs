@@ -6398,6 +6398,61 @@ let run () =
     [<Theory>]
     [<InlineData(true)>]
     [<InlineData(false)>]
+    let ``Kept closures of lambdas with the same code ask for a restart when their outer bindings trade places`` (projectBuild: bool) =
+        // g and t trade places and inner names, and their lambdas keep the same code. Nothing shows which
+        // lambda an old closure holds. The pairing by place would give the class of g to the lambda of t,
+        // and a later edit of t would change the closures of g. `run` shows the kept closures and, after a
+        // bar, the closures that the running code makes now. A refused edit keeps the committed bodies.
+        let handlers bindings =
+            keptHandlersSourceWith true (outerBindingLines "head" bindings)
+
+        runEditsAgainstFullBuildsWith
+            (editBuildOf projectBuild)
+            true
+            "same-code-swap"
+            (handlers [ "g", "item", 1; "t", "entry", 1 ])
+            [ handlers [ "g", "item", 2; "t", "entry", 2 ], MatchesFullBuild
+              handlers [ "t", "item", 2; "g", "entry", 2 ], RequiresRestart "Changing lowered lambda shape"
+              handlers [ "t", "item", 103; "g", "entry", 3 ], RequiresRestart "Changing lowered lambda shape"
+              handlers [ "g", "item", 4; "t", "entry", 104 ], MatchesFullBuild ]
+
+    [<Theory>]
+    [<InlineData(true)>]
+    [<InlineData(false)>]
+    let ``A kept closure follows its lambda when the edit renames the binding and keeps its uses`` (projectBuild: bool) =
+        // The new name is new to the member, the lambda keeps its code, and the binding is used where it
+        // was. So the closure of first belongs to the lambda of renamed, and a later edit changes it.
+        runEditsAgainstFullBuildsWith
+            (editBuildOf projectBuild)
+            true
+            "renamed-binding"
+            (keptHandlersSourceWith true [ "let first = fun v -> v + k + 1"; "[ first ]" ])
+            [ keptHandlersSourceWith true [ "let renamed = fun v -> v + k + 1"; "[ renamed ]" ], MatchesFullBuild
+              keptHandlersSourceWith true [ "let renamed = fun v -> v + k + 2"; "[ renamed ]" ], MatchesFullBuild ]
+
+    [<Theory>]
+    [<InlineData(true)>]
+    [<InlineData(false)>]
+    let ``A kept closure asks for a restart when its unchanged lambda moves to another outer binding`` (projectBuild: bool) =
+        // The lambda of g moves to t with the same code, and g stays. No other lambda has that code, but
+        // the code does not show that the closure of g belongs to the lambda of t. A later edit of t would
+        // change the closure of g.
+        let handlers bindings =
+            keptHandlersSourceWith true (outerBindingLines "head" bindings)
+
+        runEditsAgainstFullBuildsWith
+            (editBuildOf projectBuild)
+            true
+            "same-code-move"
+            (handlers [ "g", "item", 1; "t", "", 0 ])
+            [ handlers [ "g", "item", 2; "t", "", 0 ], MatchesFullBuild
+              handlers [ "g", "", 0; "t", "item", 2 ], RequiresRestart "Changing lowered lambda shape"
+              handlers [ "g", "", 0; "t", "item", 103 ], RequiresRestart "Changing lowered lambda shape"
+              handlers [ "g", "item", 4; "t", "", 0 ], MatchesFullBuild ]
+
+    [<Theory>]
+    [<InlineData(true)>]
+    [<InlineData(false)>]
     let ``Anonymous lambdas of the same shape keep their closures only when the edit tells them apart`` (projectBuild: bool) =
         // After a refused or discarded edit, the next compile must name the closures as the running code does.
         let list (lambdas: string list) = "[ " + String.concat "; " lambdas + " ]"
