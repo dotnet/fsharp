@@ -6337,8 +6337,18 @@ let run () = describe 1
 
     /// `run` keeps the closures that `handlers 0` returns on its first call, so after an edit it
     /// calls closures made by the baseline code. A full build of the edited source makes them anew.
-    let private keptHandlersSource (handlerLines: string list) =
+    /// With `fresh`, `run` also shows, after a bar, the closures that `handlers 0` makes on this call.
+    let private keptHandlersSourceWith (fresh: bool) (handlerLines: string list) =
         let handlers = handlerLines |> List.map (fun line -> "    " + line) |> String.concat "\n"
+
+        let show (closures: string) =
+            closures + " |> List.map (fun handler -> string (handler 40)) |> String.concat \",\""
+
+        let shown =
+            if fresh then
+                "(" + show "kept" + ") + \"|\" + (" + show "handlers 0" + ")"
+            else
+                show "kept"
 
         $"""module Sample.Probe
 
@@ -6351,8 +6361,10 @@ let run () =
     if kept.IsEmpty then
         kept <- handlers 0
 
-    kept |> List.map (fun handler -> string (handler 40)) |> String.concat ","
+    {shown}
 """
+
+    let private keptHandlersSource (handlerLines: string list) = keptHandlersSourceWith false handlerLines
 
     let private editBuildOf (projectBuild: bool) = if projectBuild then ProjectBuild else HotReloadBuild
 
@@ -6380,25 +6392,27 @@ let run () =
               keptHandlersSource [ "let last = fun v -> v + k + 400"; "let first = fun v -> v + k + 4"; "[ first; last ]" ],
               MatchesFullBuild ]
 
-    /// The handlers of g and then t, each held by an outer binding under an inner name, or none for an
-    /// empty inner name. The inner name binds the lambda, or the head of a list that holds it.
-    let private outerBindingHandlers (form: string) (bindings: (string * string * int) list) =
-        keptHandlersSource
-            [ for outer, inner, constant in bindings do
-                  let lambda = $"(fun v -> v + k + {constant})"
+    /// The handler lines of g and then t, each held by an outer binding under an inner name, or none for
+    /// an empty inner name. The inner name binds the lambda, or the head of a list that holds it.
+    let private outerBindingLines (form: string) (bindings: (string * string * int) list) =
+        [ for outer, inner, constant in bindings do
+              let lambda = $"(fun v -> v + k + {constant})"
 
-                  if inner = "" then
-                      yield $"let {outer} : (int -> int) list = []"
+              if inner = "" then
+                  yield $"let {outer} : (int -> int) list = []"
+              else
+                  yield $"let {outer} ="
+
+                  if form = "direct" then
+                      yield $"    let {inner} = {lambda}"
                   else
-                      yield $"let {outer} ="
+                      yield $"    let {inner} = List.head [ {lambda} ]"
 
-                      if form = "direct" then
-                          yield $"    let {inner} = {lambda}"
-                      else
-                          yield $"    let {inner} = List.head [ {lambda} ]"
+                  yield $"    [ {inner} ]"
+          yield "g @ t" ]
 
-                      yield $"    [ {inner} ]"
-              yield "g @ t" ]
+    let private outerBindingHandlers (form: string) (bindings: (string * string * int) list) =
+        keptHandlersSource (outerBindingLines form bindings)
 
     [<Theory>]
     [<InlineData(true)>]
@@ -6441,27 +6455,28 @@ let run () =
     [<InlineData("external")>]
     let ``A lambda that a member gets after an edit removed all its lambdas takes a new closure class`` (build: string) =
         // The member keeps the closure that `run` holds, and its class keeps the code of g. The lambda
-        // that t gets later takes a new class. A build in another process gives it the name of the kept
-        // class, and the session refuses that build.
+        // that t gets later takes a new class, so a fresh closure runs the code of t. A build in another
+        // process gives it the name of the kept class, and the session refuses that build.
         let editBuild =
             match build with
             | "project" -> ProjectBuild
             | "hotreload" -> HotReloadBuild
             | _ -> ExternalBuild
 
-        let handlers = outerBindingHandlers "head"
+        let handlers bindings =
+            keptHandlersSourceWith true (outerBindingLines "head" bindings)
 
         runEditsAgainstFullBuildsWith
             editBuild
             true
             "lambda-after-removal"
             (handlers [ "g", "item", 1; "t", "", 0 ])
-            [ handlers [ "g", "", 0; "t", "", 0 ], Applies "41"
+            [ handlers [ "g", "", 0; "t", "", 0 ], Applies "41|"
               handlers [ "g", "", 0; "t", "item", 103 ],
               (if editBuild.IsExternalBuild then
                    RequiresRestart "which no lambda of the running code or of this edit has"
                else
-                   Applies "41") ]
+                   Applies "41|143") ]
 
     [<Theory>]
     [<InlineData(true)>]
