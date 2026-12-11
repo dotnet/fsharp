@@ -95,10 +95,12 @@ type internal DependencyGraphType =
 [<System.Runtime.CompilerServices.Extension; Class>]
 type internal Extensions =
 
+    /// The key of the dependency graph of the snapshot's source files. The graph is computed from their syntax trees,
+    /// which depend on the parsing options (for example the defines) as well as on the file names and versions.
     [<System.Runtime.CompilerServices.Extension>]
-    static member Key:
-        fileSnapshots: #IFileSnapshot array * ?extraKeyFlag: DependencyGraphType ->
-            ICacheKey<DependencyGraphType option * byte array, string>
+    static member DependencyGraphKey:
+        projectSnapshot: ProjectSnapshotBase<#IFileSnapshot> * graphType: DependencyGraphType ->
+            ICacheKey<FSharpProjectIdentifier * DependencyGraphType * string, string>
 
 [<Experimental("This FCS type is experimental and will likely change or be removed in the future.")>]
 type CacheSizes =
@@ -151,7 +153,11 @@ type internal CompilerCaches =
         AsyncMemoize<FSharpProjectIdentifier, string * string, int * TcImports * TcGlobals * TcInfo * Event<unit>>
 
     member DependencyGraph:
-        AsyncMemoize<DependencyGraphType option * byte array, string, Graph<NodeToTypeCheck> * Graph<FileIndex>>
+        AsyncMemoize<
+            FSharpProjectIdentifier * DependencyGraphType * string,
+            string,
+            Graph<NodeToTypeCheck> * Graph<FileIndex>
+         >
 
     member FrameworkImports: AsyncMemoize<string, FrameworkImportsCacheKey, TcGlobals * TcImports>
 
