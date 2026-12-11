@@ -4353,9 +4353,14 @@ let private compareEntities
 type MemberDebugInfoInput =
     {
         Symbol: SymbolId
-        LambdaOccurrences: LambdaOccurrence list
+        /// The lambda occurrences of the member, ValueNone when the occurrence model cannot read them.
+        ExtractedLambdaOccurrences: LambdaOccurrence list voption
         HasResumableStateMachine: bool
     }
+
+    /// The lambda occurrences of the member, none when the occurrence model cannot read them.
+    member input.LambdaOccurrences =
+        input.ExtractedLambdaOccurrences |> ValueOption.defaultValue []
 
 /// Computes the debug-info input of a binding, keyed like its diff snapshot. It computes no
 /// body identity, so a body that the diff rejects for its nesting depth still gets its
@@ -4372,10 +4377,10 @@ let private memberDebugInfoInput g denv path (TBind(var, expr, _)) =
     key,
     {
         Symbol = symbolInfo.Symbol
-        LambdaOccurrences =
+        ExtractedLambdaOccurrences =
             match extractLambdaOccurrences g denv symbolInfo.TyparOrdinals symbolInfo.Symbol var.ValReprInfo expr with
-            | LambdaOccurrenceExtraction.Extracted occurrences -> occurrences
-            | LambdaOccurrenceExtraction.Unsupported _ -> []
+            | LambdaOccurrenceExtraction.Extracted occurrences -> ValueSome occurrences
+            | LambdaOccurrenceExtraction.Unsupported _ -> ValueNone
         HasResumableStateMachine = hasLoweredShapeDigestSegmentValues "resumable" stateMachineShapeDigest
     }
 
@@ -4407,6 +4412,12 @@ let collectMemberDebugInfoInputs (g: TcGlobals) (implFile: CheckedImplFile) : Me
 let collectMemberLambdaOccurrences (g: TcGlobals) (implFile: CheckedImplFile) : (SymbolId * LambdaOccurrence list) list =
     collectMemberDebugInfoInputs g implFile
     |> List.map (fun input -> input.Symbol, input.LambdaOccurrences)
+
+/// Per-member lambda occurrence sequences for an implementation file, ValueNone for a member whose
+/// lambdas the occurrence model cannot read.
+let collectMemberExtractedLambdaOccurrences (g: TcGlobals) (implFile: CheckedImplFile) : (SymbolId * LambdaOccurrence list voption) list =
+    collectMemberDebugInfoInputs g implFile
+    |> List.map (fun input -> input.Symbol, input.ExtractedLambdaOccurrences)
 
 /// Computes semantic edits between two checked implementation files, classifying additions
 /// against the runtime capabilities negotiated for the active hot reload session.
