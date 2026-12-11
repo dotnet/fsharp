@@ -6149,6 +6149,9 @@ let run () = describe 1
         | RequiresRestart of messagePart: string
         /// EmitDelta succeeds, the host discards the update, and the runtime keeps its state.
         | Discarded
+        /// The delta applies, and `run` returns the text. The closures of a lambda that an edit removed
+        /// keep their code, which a full build does not have.
+        | Applies of run: string
 
     /// How the session's project compiles each edit.
     type private EditBuild =
@@ -6311,6 +6314,12 @@ let run () = describe 1
                         MetadataUpdater.ApplyUpdate(assembly, delta.Metadata.AsSpan(), delta.IL.AsSpan(), pdbBytes.AsSpan())
                         Assert.Equal(expected, run assembly)
                         current <- expected
+                    | Applies text, Ok delta ->
+                        session.Commit()
+                        let pdbBytes = delta.Pdb |> Option.defaultValue Array.empty
+                        MetadataUpdater.ApplyUpdate(assembly, delta.Metadata.AsSpan(), delta.IL.AsSpan(), pdbBytes.AsSpan())
+                        Assert.Equal(text, run assembly)
+                        current <- text
                     | Discarded, Ok _ ->
                         session.Discard()
                         Assert.Equal(current, run assembly)
@@ -6425,6 +6434,34 @@ let run () =
             [ handlers [ "g", "", 0; "t", "item", 102 ], RequiresRestart "Changing lowered lambda shape"
               handlers [ "t", "item", 103; "g", "entry", 3 ], RequiresRestart "Changing lowered lambda shape"
               handlers [ "g", "item", 4; "t", "", 0 ], MatchesFullBuild ]
+
+    [<Theory>]
+    [<InlineData("project")>]
+    [<InlineData("hotreload")>]
+    [<InlineData("external")>]
+    let ``A lambda that a member gets after an edit removed all its lambdas takes a new closure class`` (build: string) =
+        // The member keeps the closure that `run` holds, and its class keeps the code of g. The lambda
+        // that t gets later takes a new class. A build in another process gives it the name of the kept
+        // class, and the session refuses that build.
+        let editBuild =
+            match build with
+            | "project" -> ProjectBuild
+            | "hotreload" -> HotReloadBuild
+            | _ -> ExternalBuild
+
+        let handlers = outerBindingHandlers "head"
+
+        runEditsAgainstFullBuildsWith
+            editBuild
+            true
+            "lambda-after-removal"
+            (handlers [ "g", "item", 1; "t", "", 0 ])
+            [ handlers [ "g", "", 0; "t", "", 0 ], Applies "41"
+              handlers [ "g", "", 0; "t", "item", 103 ],
+              (if editBuild.IsExternalBuild then
+                   RequiresRestart "which no lambda of the running code or of this edit has"
+               else
+                   Applies "41") ]
 
     [<Theory>]
     [<InlineData(true)>]
