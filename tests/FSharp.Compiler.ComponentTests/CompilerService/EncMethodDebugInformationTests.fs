@@ -853,6 +853,29 @@ let ``Baseline reader populates token maps and uses reconstructed synthesized sn
     | None -> failwith "expected reconstructed endpoints bucket"
 
 [<Fact>]
+let ``A rebuilt method keeps its identity when an earlier type gains a method`` () =
+    let read firstTypeMethods =
+        let modul = Plumbing.buildModuleOfTypes [ "Left", firstTypeMethods; "Right", [ "Run" ] ]
+        let assembly, pdb = Plumbing.writeInMemory modul Map.empty
+        readFromAssemblyAndPdbBytes assembly (Some pdb)
+
+    let original = read [ "Run" ]
+    let rebuilt = read [ "Run"; "Extra" ]
+
+    let rightRunToken baseline =
+        baseline.TokenMaps.MethodTokens
+        |> Map.toSeq
+        |> Seq.find (fun (key, _) -> key.DeclaringType.Name = "Right" && key.Name = "Run")
+        |> snd
+
+    let originalToken = rightRunToken original
+    let rebuiltToken = rightRunToken rebuilt
+    Assert.NotEqual<int>(originalToken, rebuiltToken)
+
+    let key = original.Definitions.Methods |> Map.findKey (fun _ token -> token = originalToken)
+    Assert.Equal<int>(rebuiltToken, rebuilt.Definitions.Methods[key])
+
+[<Fact>]
 let ``Baseline reader does not trust a portable PDB from another assembly`` () =
     let assemblyBytes, _ =
         Plumbing.writeInMemory (Plumbing.buildModule [ "First" ]) (Map.empty<string, PdbMethodCustomDebugInfo list>)

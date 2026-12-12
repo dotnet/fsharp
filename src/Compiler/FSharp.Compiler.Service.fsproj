@@ -137,6 +137,7 @@
     <Compile Include="Utilities\HashMultiMap.fs" />
     <Compile Include="Utilities\EditDistance.fsi" />
     <Compile Include="Utilities\EditDistance.fs" />
+    <Compile Include="Utilities\EditAndContinueCapabilities.fs" />
     <Compile Include="Utilities\TaggedCollections.fsi" />
     <Compile Include="Utilities\TaggedCollections.fs" />
     <Compile Include="Utilities\Cancellable.fsi" />
@@ -490,6 +491,7 @@
     <Compile Include="CodeGen\IlxGen.fsi" />
     <Compile Include="CodeGen\IlxGen.fs" />
     <Compile Include="CodeGen\ILBaselineReader.fs" />
+    <Compile Include="CodeGen\HotReloadMetadataIdentity.fs" />
     <Compile Include="CodeGen\HotReloadBaseline.fs" />
     <Compile Include="Driver\FxResolver.fsi" />
     <Compile Include="Driver\FxResolver.fs" />
