@@ -48,8 +48,7 @@ let private tryNormalizeTrackedInputPath (projectDirectory: string) (path: strin
             ValueNone
 
 let private tryGetTrackedInputPath (projectDirectory: string) (option: string) =
-    let startsWith (prefix: string) =
-        option.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+    let startsWith (prefix: string) = option.StartsWithOrdinal prefix
 
     let rec valueFromPrefix prefixes =
         match prefixes with
@@ -90,9 +89,10 @@ let private tryGetTrackedInputPath (projectDirectory: string) (option: string) =
     else
         tryNormalizeTrackedInputPath projectDirectory option
 
+// fsc matches option names by case, and -O is its optimize switch.
 let private isSplitOutputOption (option: string) =
-    String.Equals(option, "-o", StringComparison.OrdinalIgnoreCase)
-    || String.Equals(option, "--out", StringComparison.OrdinalIgnoreCase)
+    String.Equals(option, "-o", StringComparison.Ordinal)
+    || String.Equals(option, "--out", StringComparison.Ordinal)
 
 /// Parses the command line options of a project for existing on-disk non-source inputs and
 /// records their current last-write timestamps. Relative paths resolve against the project

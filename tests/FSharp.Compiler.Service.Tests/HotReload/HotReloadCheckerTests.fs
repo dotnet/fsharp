@@ -902,6 +902,27 @@ type Type =
                 Directory.Delete(projectDir, true)
             with _ -> ()
 
+    // fsc matches option names by case: -O is the optimize switch and only -o names the output.
+    [<Fact>]
+    let ``Session tracked inputs keep the input that follows the optimize switch -O`` () =
+        let projectDir =
+            Path.Combine(Path.GetTempPath(), "fcs-hotreload-option-case-tracking", Guid.NewGuid().ToString("N"))
+
+        Directory.CreateDirectory(projectDir) |> ignore
+
+        let projectPath = Path.Combine(projectDir, "Library.fsproj")
+        let resourcePath = Path.Combine(projectDir, "payload.xaml")
+        File.WriteAllText(resourcePath, "<Page />")
+
+        try
+            let options = [| "-O"; $"--resource:{resourcePath},HotReloadPayload" |]
+
+            Assert.Equal<string list>([ resourcePath ], TrackedInputs.compute projectPath options |> List.map _.Path)
+        finally
+            try
+                Directory.Delete(projectDir, true)
+            with _ -> ()
+
     [<Fact>]
     let ``AddProject accepts short output option`` () =
         let projectDir = Path.Combine(Path.GetTempPath(), "fcs-hotreload-short-output", Guid.NewGuid().ToString("N"))
