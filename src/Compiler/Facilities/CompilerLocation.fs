@@ -348,14 +348,14 @@ module internal FSharpEnvironment =
             | _ ->
                 // Probe for netsdk install, dotnet. and dotnet.exe is a constant offset from the location of System.Int32
                 let candidate =
-                    let assemblyLocation =
-                        Path.GetDirectoryName(typeof<Int32>.GetTypeInfo().Assembly.Location)
+                    // The location is empty when System.Int32 is bundled in a self-contained single-file application
+                    match Path.GetDirectoryName(typeof<Int32>.GetTypeInfo().Assembly.Location) with
+                    | Null -> None
+                    | NonNull assemblyDir -> Some(Path.GetFullPath(Path.Combine(assemblyDir, "..", "..", "..", dotnet)))
 
-                    Path.GetFullPath(Path.Combine(!!assemblyLocation, "..", "..", "..", dotnet))
-
-                if fileExists candidate then
-                    Some candidate
-                else
+                match candidate with
+                | Some candidate when fileExists candidate -> Some candidate
+                | _ ->
                     match probePathForDotnetHost () with
                     | Some f -> Some(Path.Combine(f, dotnet))
                     | None -> getDotnetGlobalHostPath ()
