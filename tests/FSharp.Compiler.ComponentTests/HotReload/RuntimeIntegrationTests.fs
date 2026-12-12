@@ -6513,6 +6513,43 @@ let run () =
             [ keptHandlersSourceWith true [ "let renamed = fun v -> v + k + 1"; "[ renamed ]" ], MatchesFullBuild
               keptHandlersSourceWith true [ "let renamed = fun v -> v + k + 2"; "[ renamed ]" ], MatchesFullBuild ]
 
+    /// The handler lines of two bindings named slot in one scope, in the given order. Each holds a lambda,
+    /// directly or as the head of a list, and its own receiver g or t uses it.
+    let private shadowedSlotLines (form: string) (blocks: (string * int) list) =
+        [ for owner, constant in blocks do
+              let lambda = $"(fun v -> v + k + {constant})"
+
+              if form = "direct" then
+                  yield $"let slot = {lambda}"
+              else
+                  yield $"let slot = List.head [ {lambda} ]"
+
+              yield $"let {owner} = [ slot ]"
+          yield "g @ t" ]
+
+    [<Theory>]
+    [<InlineData("head", true)>]
+    [<InlineData("head", false)>]
+    [<InlineData("direct", true)>]
+    [<InlineData("direct", false)>]
+    let ``Kept closures of a name bound twice in one scope stay with the receiver that uses each binding`` (form: string, projectBuild: bool) =
+        // Both bindings hold their lambda at the same binding path, so the path does not tell the lambdas
+        // apart, but the uses by g and t do. While each binding keeps its receiver, the bodies can change
+        // apart. When the bindings trade places, the pairing by place would give the closure of g to the
+        // lambda that t uses, and a later edit of that lambda would change the closure of g.
+        let handlers blocks =
+            keptHandlersSourceWith true (shadowedSlotLines form blocks)
+
+        runEditsAgainstFullBuildsWith
+            (editBuildOf projectBuild)
+            true
+            "shadowed-slot"
+            (handlers [ "g", 1; "t", 1 ])
+            [ handlers [ "g", 2; "t", 2 ], MatchesFullBuild
+              handlers [ "t", 2; "g", 2 ], RequiresRestart "Changing lowered lambda shape"
+              handlers [ "t", 103; "g", 3 ], RequiresRestart "Changing lowered lambda shape"
+              handlers [ "g", 4; "t", 104 ], MatchesFullBuild ]
+
     [<Theory>]
     [<InlineData(true)>]
     [<InlineData(false)>]
