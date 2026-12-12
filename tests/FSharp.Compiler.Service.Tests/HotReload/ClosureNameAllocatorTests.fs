@@ -47,6 +47,7 @@ module ClosureNameAllocatorTests =
           BindingName = ValueNone
           BindingPath = []
           UsePaths = []
+          SharesBindingPath = false
           BodyHash = bodyHash
           // The stamp bridge to IlxGen is extraction bookkeeping; synthetic
           // occurrences carry a dummy stamp (never part of identity or alignment).
@@ -453,7 +454,7 @@ let transform (input: int list) =
               ReturnTypeIdentity = None }
 
         // The arity stands for the shape, the binding name for the rest of the structural digest.
-        let occurrence (arity, name, path, uses, body) =
+        let occurrence (arity, name, path, uses, shares, body) =
             { Id = { MemberSymbol = symbol; Ordinal = 0; ParentChain = [] }
               CurriedArity = arity
               ParameterTypes = []
@@ -462,6 +463,7 @@ let transform (input: int list) =
               BindingName = name
               BindingPath = path
               UsePaths = uses
+              SharesBindingPath = shares
               BodyHash = body
               RootExprStamp = 0L
               Range = FSharp.Compiler.Text.Range.range0 }
@@ -484,11 +486,13 @@ let transform (input: int list) =
 
         let align baseline updated = alignBeside [] [] baseline updated
 
-        let anonymous body = 1, ValueNone, [], [], body
-        let curried body = 2, ValueNone, [], [], body
-        let named name body = 1, ValueSome name, [ name ], [], body
-        let inside (path: string list) body = 1, ValueNone, path, [], body
-        let usedAt name (uses: string list list) body = 1, ValueSome name, [ name ], uses, body
+        let anonymous body = 1, ValueNone, [], [], false, body
+        let curried body = 2, ValueNone, [], [], false, body
+        let named name body = 1, ValueSome name, [ name ], [], false, body
+        let inside (path: string list) body = 1, ValueNone, path, [], false, body
+        let usedAt name (uses: string list list) body = 1, ValueSome name, [ name ], uses, false, body
+        // A lambda of one of two bindings of one name in one scope.
+        let shadowed (uses: string list list) body = 1, ValueNone, [ "slot" ], uses, true, body
 
         let unique baseline updated (expected: (int * int) list) =
             match align baseline updated with
@@ -536,6 +540,13 @@ let transform (input: int list) =
         ambiguous [| usedAt "gFn" [ [ "g" ] ] 1 |] [| usedAt "tFn" [ [ "t" ] ] 1 |]
         ambiguousBeside [] [ "h0" ] [| usedAt "h0" [ [] ] 1 |] [| usedAt "h" [ [] ] 1 |]
         ambiguous [| inside [ "g"; "item" ] 1; inside [ "t"; "entry" ] 1 |] [| inside [ "t"; "item" ] 1; inside [ "g"; "entry" ] 1 |]
+        // When two bindings of one name hold lambdas at one binding path, the uses of each binding tell its
+        // lambda apart. A pair must keep them, and lambdas that the uses do not tell apart either must keep
+        // one code between them.
+        unique [| shadowed [ [ "g" ] ] 1; shadowed [ [ "t" ] ] 1 |] [| shadowed [ [ "g" ] ] 2; shadowed [ [ "t" ] ] 3 |] [ 0, 0; 1, 1 ]
+        unique [| shadowed [ [] ] 1; shadowed [ [] ] 1 |] [| shadowed [ [] ] 2; shadowed [ [] ] 2 |] [ 0, 0; 1, 1 ]
+        ambiguous [| shadowed [ [ "g" ] ] 1; shadowed [ [ "t" ] ] 1 |] [| shadowed [ [ "t" ] ] 1; shadowed [ [ "g" ] ] 1 |]
+        ambiguous [| shadowed [ [] ] 1; shadowed [ [] ] 1 |] [| shadowed [ [] ] 2; shadowed [ [] ] 3 |]
         // The curried baseline lambda can pair with either curried updated lambda.
         ambiguous [| named "a" 1; named "b" 2; curried 3 |] [| curried 4; named "a" 5; curried 6; named "b" 7 |]
         // The first fit gives the closure of a lambda that keeps its body to another lambda.
