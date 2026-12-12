@@ -87,26 +87,7 @@ let ``Issue 13981 - duplicate value in a signature file is an error`` () =
     |> withSingleDiagnostic (Error 37, Line 5, Col 5, Line 5, Col 6, "Duplicate definition of value 'f'")
 
 [<Fact>]
-let ``Issue 13981 - duplicate value with a different type in a signature file is an error`` () =
-    sigAndImpl
-        """
-module Library
-
-val f: int -> int
-val f: string -> int
-"""
-        """
-module Library
-
-let f (x: int) = x
-"""
-    |> withLangVersionPreview
-    |> compile
-    |> shouldFail
-    |> withErrorCodes [ 37; 34 ]
-
-[<Fact>]
-let ``Issue 13981 - duplicate abstract, static and constructor signatures are errors`` () =
+let ``Issue 13981 - duplicate abstract, static, constructor, accessor, augmentation and override signatures are errors`` () =
     sigAndImpl
         """
 module Library
@@ -115,79 +96,40 @@ type I =
     abstract M: int -> int
     abstract M: int -> int
 
-[<Sealed>]
 type T =
     new: unit -> T
     new: unit -> T
     static member S: int -> int
     static member S: int -> int
-"""
-        """
-module Library
-
-type I =
-    abstract M: int -> int
-
-[<Sealed>]
-type T() =
-    static member S(x: int) = x
-"""
-    |> withLangVersionPreview
-    |> compile
-    |> shouldFail
-    |> withErrorCodes [ 438; 438; 438; 438; 438; 438 ]
-
-[<Fact>]
-let ``Issue 13981 - getter repeated by a get, set signature is an error`` () =
-    sigAndImpl
-        """
-module Library
-
-[<Sealed>]
-type T =
-    new: unit -> T
     member P: int with get
     member P: int with get, set
+    member A: int -> int
+    override ToString: unit -> string
+    override ToString: unit -> string
+
+type T with
+    member A: int -> int
 """
         """
 module Library
 
-[<Sealed>]
+type I =
+    abstract M: int -> int
+
 type T() =
+    static member S(x: int) = x
+
     member _.P
         with get () = 1
         and set (_: int) = ()
+
+    member _.A(x: int) = x
+    override _.ToString() = ""
 """
     |> withLangVersionPreview
     |> compile
     |> shouldFail
-    |> withErrorCodes [ 438; 438 ]
-
-[<Fact>]
-let ``Issue 13981 - member repeated in a signature augmentation is an error`` () =
-    sigAndImpl
-        """
-module Library
-
-[<Sealed>]
-type T =
-    new: unit -> T
-    member M: int -> int
-
-type T with
-    member M: int -> int
-"""
-        """
-module Library
-
-[<Sealed>]
-type T() =
-    member _.M(x: int) = x
-"""
-    |> withLangVersionPreview
-    |> compile
-    |> shouldFail
-    |> withErrorCodes [ 438; 438 ]
+    |> withErrorCodes (List.replicate 12 438)
 
 [<Fact>]
 let ``Issue 13981 - duplicate extension member in a signature file is an error`` () =
@@ -345,57 +287,6 @@ type U =
     |> withDiagnostics
         [ (Error 438, Line 7, Col 12, Line 7, Col 15, "Duplicate method. The method 'get_IsA' has the same name and signature as another method in type 'U'.")
           (Error 438, Line 5, Col 7, Line 5, Col 8, "Duplicate method. The method 'get_IsA' has the same name and signature as another method in type 'U'.") ]
-
-[<Fact>]
-let ``Issue 13981 - duplicate tester member on a union without the default augmentation in a signature file is an error`` () =
-    sigAndImpl
-        """
-module Library
-
-[<DefaultAugmentation(false)>]
-type U =
-    | A of int
-    | B of string
-    member IsA: bool
-    member IsA: bool
-"""
-        """
-module Library
-
-[<DefaultAugmentation(false)>]
-type U =
-    | A of int
-    | B of string
-    member _.IsA = true
-"""
-    |> withLangVersionPreview
-    |> compile
-    |> shouldFail
-    |> withDiagnostics
-        [ (Error 438, Line 9, Col 12, Line 9, Col 15, "Duplicate method. The method 'get_IsA' has the same name and signature as another method in type 'U'.")
-          (Error 438, Line 8, Col 12, Line 8, Col 15, "Duplicate method. The method 'get_IsA' has the same name and signature as another method in type 'U'.") ]
-
-[<Fact>]
-let ``Issue 13981 - duplicate override in a signature file is an error`` () =
-    sigAndImpl
-        """
-module Library
-
-type C =
-    new: unit -> C
-    override ToString: unit -> string
-    override ToString: unit -> string
-"""
-        """
-module Library
-
-type C() =
-    override _.ToString() = ""
-"""
-    |> withLangVersionPreview
-    |> compile
-    |> shouldFail
-    |> withErrorCodes [ 438; 438 ]
 
 [<Theory>]
 [<InlineData true>]

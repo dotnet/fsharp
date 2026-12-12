@@ -29,7 +29,7 @@ val CheckImplFile:
 
 /// Report values and members that a signature file declares more than once.
 val CheckSigFileForDuplicates:
-    g: TcGlobals * amap: ImportMap * denv: DisplayEnv * sigFileTy: ModuleOrNamespaceType -> unit
+    g: TcGlobals -> amap: ImportMap -> denv: DisplayEnv -> mty: ModuleOrNamespaceType -> unit
 
 /// It's unlikely you want to use this module except within
 /// PostInferenceChecks. It's exposed to allow testing.

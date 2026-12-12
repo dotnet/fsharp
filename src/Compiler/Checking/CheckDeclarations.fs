@@ -6392,7 +6392,7 @@ let CheckOneSigFile (g, amap, thisCcu, checkForErrors, conditionalDefines, tcSin
                 FinalTypeDefinitionChecksAtEndOfInferenceScope(cenv.infoReader, tcEnv.NameEnv, cenv.tcSink, false, tcEnv.DisplayEnv, tycon))
 
             if g.langVersion.SupportsFeature LanguageFeature.ErrorOnDuplicateSignatureMembers then
-                PostTypeCheckSemanticChecks.CheckSigFileForDuplicates(g, amap, tcEnv.DisplayEnv, sigFileType)
+                PostTypeCheckSemanticChecks.CheckSigFileForDuplicates g amap tcEnv.DisplayEnv sigFileType
         with RecoverableException exn -> errorRecovery exn sigFile.QualifiedName.Range
 
     // Run any additional checks registered to be run at the end of inference

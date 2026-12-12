@@ -2938,32 +2938,31 @@ let private CheckSigEntityForDuplicateMembers g amap denv (tycon: Entity) =
             | None -> tycon.Range
             | Some vref -> vref.DefinitionRange
 
-        let immediateMethsByLogicalName =
+        let minfosByName =
             GetImmediateIntrinsicMethInfosOfType (None, AccessibleFromSomewhere) g amap tycon.Range ty
             |> List.groupBy _.LogicalName
 
-        for nm, minfos in immediateMethsByLogicalName do
-            if not (List.isEmpty minfos.Tail) then
-                for minfo in minfos do
-                    let m = rangeOf minfo.ArbitraryValRef
+        for nm, minfos in minfosByName do
+            for minfo in minfos do
+                let m = rangeOf minfo.ArbitraryValRef
 
-                    let hasDup erasureFlag =
-                        minfos
-                        |> List.exists (fun minfo2 ->
-                            not (Object.ReferenceEquals(minfo, minfo2))
-                            && MethInfosAreDuplicates g amap erasureFlag m minfo minfo2)
+                let hasDup erasureFlag =
+                    minfos
+                    |> List.exists (fun minfo2 ->
+                        not (Object.ReferenceEquals(minfo, minfo2))
+                        && MethInfosAreDuplicates g amap erasureFlag m minfo minfo2)
 
-                    if hasDup EraseAll then
-                        if hasDup EraseNone then
-                            errorR(Error(FSComp.SR.chkDuplicateMethod(RichText.mkMethod nm, tyText ()), m))
-                        else
-                            errorR(Error(FSComp.SR.chkDuplicateMethodWithSuffix(RichText.mkMethod nm, tyText ()), m))
+                if hasDup EraseAll then
+                    if hasDup EraseNone then
+                        errorR(Error(FSComp.SR.chkDuplicateMethod(RichText.mkMethod nm, tyText ()), m))
+                    else
+                        errorR(Error(FSComp.SR.chkDuplicateMethodWithSuffix(RichText.mkMethod nm, tyText ()), m))
 
-        let immediatePropsByName =
+        let pinfosByName =
             GetImmediateIntrinsicPropInfosOfType (None, AccessibleFromSomewhere) g amap tycon.Range ty
             |> List.groupBy _.PropertyName
 
-        for nm, pinfos in immediatePropsByName do
+        for nm, pinfos in pinfosByName do
             pinfos
             |> List.iteri (fun i pinfo ->
                 let m = rangeOf pinfo.ArbitraryValRef
@@ -2975,7 +2974,7 @@ let private CheckSigEntityForDuplicateMembers g amap denv (tycon: Entity) =
                     else
                         errorR(Error(FSComp.SR.chkDuplicatePropertyWithSuffix(RichText.mkProperty nm, tyText ()), m)))
 
-let rec private CheckSigModuleForDuplicates (g: TcGlobals) amap (denv: DisplayEnv) (mty: ModuleOrNamespaceType) =
+let rec CheckSigFileForDuplicates (g: TcGlobals) amap (denv: DisplayEnv) (mty: ModuleOrNamespaceType) =
     for KeyValue(_, vs) in mty.AllValsAndMembersByLogicalNameUncached do
         match vs with
         | [] | [ _ ] -> ()
@@ -3003,12 +3002,9 @@ let rec private CheckSigModuleForDuplicates (g: TcGlobals) amap (denv: DisplayEn
     for entity in mty.AllEntities do
         if entity.IsModuleOrNamespace then
             let denv = denv.AddOpenModuleOrNamespace(mkLocalModuleRef entity)
-            CheckSigModuleForDuplicates g amap denv entity.ModuleOrNamespaceType
+            CheckSigFileForDuplicates g amap denv entity.ModuleOrNamespaceType
         else
             CheckSigEntityForDuplicateMembers g amap denv entity
-
-let CheckSigFileForDuplicates (g, amap, denv, sigFileTy) =
-    CheckSigModuleForDuplicates g amap denv sigFileTy
 
 let rec private collectInlineBindingBodies (acc: Dictionary<Stamp, Expr>) mdef =
     match mdef with
