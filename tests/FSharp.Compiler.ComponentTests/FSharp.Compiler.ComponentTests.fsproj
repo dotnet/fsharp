@@ -547,6 +547,7 @@
     <Compile Include="Signatures\MissingDiagnostic.fs" />
     <Compile Include="Signatures\HashConstraintTests.fs" />
     <Compile Include="Signatures\MemberTests.fs" />
+    <Compile Include="Signatures\DuplicateDeclarationTests.fs" />
     <Compile Include="StaticLinking\StaticLinking.fs" />
     <Compile Include="FSharpChecker\CommonWorkflows.fs" />
     <Compile Include="FSharpChecker\PathMap.fs" />

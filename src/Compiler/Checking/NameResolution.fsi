@@ -729,8 +729,6 @@ val NewAnonTypar: TyparKind * range * TyparRigidity * TyparStaticReq * TyparDyna
 
 val NewNamedInferenceMeasureVar: range * TyparRigidity * TyparStaticReq * Ident -> Typar
 
-val NewNamedInferenceMeasureVar: range * TyparRigidity * TyparStaticReq * Ident -> Typar
-
 val NewInferenceMeasurePar: unit -> Typar
 
 /// Create an inference type variable
