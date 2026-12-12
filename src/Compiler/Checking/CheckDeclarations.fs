@@ -5205,17 +5205,11 @@ module TcDeclarations =
         // Updates the types of the modules to contain the contents so far, which now includes values and members
         MutRecBindingChecking.TcMutRecDefns_UpdateModuleContents mutRecNSInfo mutRecDefnsAfterCore
 
-        // Generate the union augmentation values for all tycons.
-        let mutable vals = List.empty
-        (envMutRec, mutRecDefnsAfterCore)
-        ||> MutRecShapes.iterTyconsWithEnv (fun envForDecls ((tyconCore, _, _), tyconOpt, _, _, _) ->
-            let (MutRecDefnsPhase1DataForTycon (isAtOriginalTyconDefn=isAtOriginalTyconDefn)) = tyconCore
-            match tyconOpt with
-            | Some tycon when isAtOriginalTyconDefn ->
-                if tycon.IsUnionTycon && AddAugmentationDeclarations.ShouldAugmentUnion cenv.g tycon then
-                    let vspecs = AddAugmentationDeclarations.AddUnionAugmentationValues cenv envForDecls tycon
-                    vals <- vspecs @ vals
-            | _ -> ())
+        // The union augmentation values were generated in TcMutRecDefns_Phase1.
+        let vals =
+            mutRecDefnsAfterCore
+            |> MutRecShapes.collectTycons
+            |> List.collect (fun (_, _, _, _, vspecs) -> vspecs)
 
         // By now we've established the full contents of type definitions apart from their
         // members and any fields determined by implicit construction. We know the kinds and
@@ -6396,6 +6390,9 @@ let CheckOneSigFile (g, amap, thisCcu, checkForErrors, conditionalDefines, tcSin
         try
             sigFileType |> IterTyconsOfModuleOrNamespaceType (fun tycon ->
                 FinalTypeDefinitionChecksAtEndOfInferenceScope(cenv.infoReader, tcEnv.NameEnv, cenv.tcSink, false, tcEnv.DisplayEnv, tycon))
+
+            if g.langVersion.SupportsFeature LanguageFeature.ErrorOnDuplicateSignatureMembers then
+                PostTypeCheckSemanticChecks.CheckSigFileForDuplicates(g, amap, tcEnv.DisplayEnv, sigFileType)
         with RecoverableException exn -> errorRecovery exn sigFile.QualifiedName.Range
 
     // Run any additional checks registered to be run at the end of inference

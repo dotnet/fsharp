@@ -2507,6 +2507,27 @@ let CheckRecdField isUnion cenv env (tycon: Tycon) (rfield: RecdField) =
     CheckAttribs cenv env rfield.PropertyAttribs
     CheckAttribs cenv env rfield.FieldAttribs
 
+let private namesOfMethodsThatMayDifferOnlyInReturnType = ["op_Explicit";"op_Implicit"] (* hardwired *)
+
+let private MethInfosEquivWrtUniqueness g amap eraseFlag m (minfo: MethInfo) minfo2 =
+    if List.contains minfo.LogicalName namesOfMethodsThatMayDifferOnlyInReturnType || minfo.HasAllowOverloadOnReturnType
+    then MethInfosEquivByNameAndSig        eraseFlag true g amap m minfo minfo2
+    else MethInfosEquivByNameAndPartialSig eraseFlag true g amap m minfo minfo2 (* partial ignores return type *)
+
+// abstract/default pairs of duplicate methods are OK
+let private IsAbstractDefaultMethPair (minfo: MethInfo) (minfo2: MethInfo) =
+    (minfo.IsDispatchSlot && minfo2.IsDefiniteFSharpOverride) || (minfo2.IsDispatchSlot && minfo.IsDefiniteFSharpOverride)
+
+let private MethInfosAreDuplicates g amap erasureFlag m (minfo: MethInfo) (minfo2: MethInfo) =
+    not (IsAbstractDefaultMethPair minfo minfo2)
+    && (minfo.IsInstance = minfo2.IsInstance)
+    && MethInfosEquivWrtUniqueness g amap erasureFlag m minfo minfo2
+
+let private PropInfosAreDuplicates g amap erasureFlag m (pinfo: PropInfo) (pinfo2: PropInfo) =
+    // abstract/default pairs of duplicate properties are OK
+    not ((pinfo.IsDispatchSlot && pinfo2.IsDefiniteFSharpOverride) || (pinfo2.IsDispatchSlot && pinfo.IsDefiniteFSharpOverride))
+    && PropInfosEquivByNameAndPartialSig erasureFlag g amap m pinfo pinfo2 (* partial ignores return type *)
+
 let CheckEntityDefn cenv env (tycon: Entity) =
 #if !NO_TYPEPROVIDERS
     if tycon.IsProvidedGeneratedTycon then () else
@@ -2535,15 +2556,6 @@ let CheckEntityDefn cenv env (tycon: Entity) =
                 GetIntrinsicMethInfosOfType cenv.infoReader None AccessibleFromSomewhere AllowMultiIntfInstantiations.Yes IgnoreOverrides m superTy
                 |> List.filter (fun minfo -> minfo.IsVirtual)
             | None -> []
-
-        let namesOfMethodsThatMayDifferOnlyInReturnType = ["op_Explicit";"op_Implicit"] (* hardwired *)
-        let methodUniquenessIncludesReturnType (minfo: MethInfo) =
-            List.contains minfo.LogicalName namesOfMethodsThatMayDifferOnlyInReturnType ||
-            minfo.HasAllowOverloadOnReturnType
-        let MethInfosEquivWrtUniqueness eraseFlag m minfo minfo2 =
-            if methodUniquenessIncludesReturnType minfo
-            then MethInfosEquivByNameAndSig        eraseFlag true g cenv.amap m minfo minfo2
-            else MethInfosEquivByNameAndPartialSig eraseFlag true g cenv.amap m minfo minfo2 (* partial ignores return type *)
 
         let immediateMeths =
             [ for v in tycon.AllGeneratedInterfaceImplsAndOverrides do yield FSMeth (g, ty, v, None)
@@ -2575,15 +2587,7 @@ let CheckEntityDefn cenv env (tycon: Entity) =
             let nm = minfo.LogicalName
             let m = (match minfo.ArbitraryValRef with None -> m | Some vref -> vref.DefinitionRange)
             let others = getOtherMethods minfo
-            // abstract/default pairs of duplicate methods are OK
-            let IsAbstractDefaultPair (x: MethInfo) (y: MethInfo) =
-                x.IsDispatchSlot && y.IsDefiniteFSharpOverride
-            let IsAbstractDefaultPair2 (minfo: MethInfo) (minfo2: MethInfo) =
-                IsAbstractDefaultPair minfo minfo2 || IsAbstractDefaultPair minfo2 minfo
-            let checkForDup erasureFlag (minfo2: MethInfo) =
-                not (IsAbstractDefaultPair2 minfo minfo2)
-                && (minfo.IsInstance = minfo2.IsInstance)
-                && MethInfosEquivWrtUniqueness erasureFlag m minfo minfo2
+            let checkForDup erasureFlag minfo2 = MethInfosAreDuplicates g cenv.amap erasureFlag m minfo minfo2
 
             if others |> List.exists (checkForDup EraseAll) then
                 if others |> List.exists (checkForDup EraseNone) then
@@ -2593,7 +2597,7 @@ let CheckEntityDefn cenv env (tycon: Entity) =
 
             let numCurriedArgSets = minfo.NumArgs.Length
 
-            if numCurriedArgSets > 1 && others |> List.exists (fun minfo2 -> not (IsAbstractDefaultPair2 minfo minfo2)) then
+            if numCurriedArgSets > 1 && others |> List.exists (fun minfo2 -> not (IsAbstractDefaultMethPair minfo minfo2)) then
                 errorR(Error(FSComp.SR.chkDuplicateMethodCurried(RichText.mkMethod nm, NicePrint.minimalRichTextOfType cenv.denv ty), m))
 
             if numCurriedArgSets > 1 &&
@@ -2658,13 +2662,7 @@ let CheckEntityDefn cenv env (tycon: Entity) =
             if pinfo.HasGetter && pinfo.HasSetter && pinfo.GetterMethod.IsVirtual <> pinfo.SetterMethod.IsVirtual then
                 errorR(Error(FSComp.SR.chkGetterSetterDoNotMatchAbstract(RichText.mkProperty nm, NicePrint.minimalRichTextOfType cenv.denv ty), m))
 
-            let checkForDup erasureFlag pinfo2 =
-                  // abstract/default pairs of duplicate properties are OK
-                 let IsAbstractDefaultPair (x: PropInfo) (y: PropInfo) =
-                     x.IsDispatchSlot && y.IsDefiniteFSharpOverride
-
-                 not (IsAbstractDefaultPair pinfo pinfo2 || IsAbstractDefaultPair pinfo2 pinfo)
-                 && PropInfosEquivByNameAndPartialSig erasureFlag g cenv.amap m pinfo pinfo2 (* partial ignores return type *)
+            let checkForDup erasureFlag pinfo2 = PropInfosAreDuplicates g cenv.amap erasureFlag m pinfo pinfo2
 
             if others |> List.exists (checkForDup EraseAll) then
                 if others |> List.exists (checkForDup EraseNone) then
@@ -2929,6 +2927,88 @@ let CheckImplFileContents cenv env implFileTy implFileContents  =
     let env = { env with sigToImplRemapInfo = (mkRepackageRemapping rpi, mhi) :: env.sigToImplRemapInfo }
     UpdatePrettyTyparNames.updateModuleOrNamespaceType implFileTy
     CheckDefnInModule cenv env implFileContents
+
+let private CheckSigEntityForDuplicateMembers g amap denv (tycon: Entity) =
+    if not tycon.IsTypeAbbrev then
+        let ty = generalizedTyconRef g (mkLocalTyconRef tycon)
+        let tyText () = NicePrint.minimalRichTextOfType denv ty
+
+        let rangeOf (vref: ValRef option) =
+            match vref with
+            | None -> tycon.Range
+            | Some vref -> vref.DefinitionRange
+
+        let immediateMethsByLogicalName =
+            GetImmediateIntrinsicMethInfosOfType (None, AccessibleFromSomewhere) g amap tycon.Range ty
+            |> List.groupBy _.LogicalName
+
+        for nm, minfos in immediateMethsByLogicalName do
+            if not (List.isEmpty minfos.Tail) then
+                for minfo in minfos do
+                    let m = rangeOf minfo.ArbitraryValRef
+
+                    let hasDup erasureFlag =
+                        minfos
+                        |> List.exists (fun minfo2 ->
+                            not (Object.ReferenceEquals(minfo, minfo2))
+                            && MethInfosAreDuplicates g amap erasureFlag m minfo minfo2)
+
+                    if hasDup EraseAll then
+                        if hasDup EraseNone then
+                            errorR(Error(FSComp.SR.chkDuplicateMethod(RichText.mkMethod nm, tyText ()), m))
+                        else
+                            errorR(Error(FSComp.SR.chkDuplicateMethodWithSuffix(RichText.mkMethod nm, tyText ()), m))
+
+        let immediatePropsByName =
+            GetImmediateIntrinsicPropInfosOfType (None, AccessibleFromSomewhere) g amap tycon.Range ty
+            |> List.groupBy _.PropertyName
+
+        for nm, pinfos in immediatePropsByName do
+            pinfos
+            |> List.iteri (fun i pinfo ->
+                let m = rangeOf pinfo.ArbitraryValRef
+                let others = List.take i pinfos
+
+                if others |> List.exists (PropInfosAreDuplicates g amap EraseAll m pinfo) then
+                    if others |> List.exists (PropInfosAreDuplicates g amap EraseNone m pinfo) then
+                        errorR(Error(FSComp.SR.chkDuplicateProperty(RichText.mkProperty nm, tyText ()), m))
+                    else
+                        errorR(Error(FSComp.SR.chkDuplicatePropertyWithSuffix(RichText.mkProperty nm, tyText ()), m)))
+
+let rec private CheckSigModuleForDuplicates (g: TcGlobals) amap (denv: DisplayEnv) (mty: ModuleOrNamespaceType) =
+    for KeyValue(_, vs) in mty.AllValsAndMembersByLogicalNameUncached do
+        match vs with
+        | [] | [ _ ] -> ()
+        | _ ->
+            let vs = vs |> List.sortBy (fun v -> v.Range.StartLine, v.Range.StartColumn)
+
+            let extensionMembersClash (v: Val) (v2: Val) =
+                v2.IsExtensionMember
+                && not (valEq v v2)
+                && v.CompiledName g.CompilerGlobalState = v2.CompiledName g.CompilerGlobalState
+                && tyconRefEq g v.MemberApparentEntity v2.MemberApparentEntity
+                && (let ty = generalizedTyconRef g v.MemberApparentEntity
+                    let minfo = FSMeth(g, ty, mkLocalValRef v, Some 0UL)
+                    let minfo2 = FSMeth(g, ty, mkLocalValRef v2, Some 0UL)
+                    MethInfosEquivByNameAndSig EraseAll true g amap v.Range minfo minfo2)
+
+            vs
+            |> List.iteri (fun i v ->
+                if v.IsExtensionMember then
+                    if vs |> List.exists (extensionMembersClash v) then
+                        errorR(Duplicate("member", v.DisplayName, v.Range))
+                elif not v.IsMember && vs |> List.take i |> List.exists (fun v2 -> not v2.IsMember) then
+                    errorR(Duplicate("value", v.DisplayName, v.Range)))
+
+    for entity in mty.AllEntities do
+        if entity.IsModuleOrNamespace then
+            let denv = denv.AddOpenModuleOrNamespace(mkLocalModuleRef entity)
+            CheckSigModuleForDuplicates g amap denv entity.ModuleOrNamespaceType
+        else
+            CheckSigEntityForDuplicateMembers g amap denv entity
+
+let CheckSigFileForDuplicates (g, amap, denv, sigFileTy) =
+    CheckSigModuleForDuplicates g amap denv sigFileTy
 
 let rec private collectInlineBindingBodies (acc: Dictionary<Stamp, Expr>) mdef =
     match mdef with

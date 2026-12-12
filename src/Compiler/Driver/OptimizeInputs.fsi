@@ -47,5 +47,3 @@ val GenerateIlxCode:
 
 // Used during static linking
 val NormalizeAssemblyRefs: CompilationThreadToken * ILGlobals * TcImports -> (ILScopeRef -> ILScopeRef)
-
-val GetGeneratedILModuleName: CompilerTarget -> string -> string
