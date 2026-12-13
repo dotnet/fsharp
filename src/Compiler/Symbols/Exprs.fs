@@ -529,7 +529,7 @@ module FSharpExprConvert =
                 | TType_measure _ -> false
 
             let witnessExprs =
-                match ConstraintSolver.CodegenWitnessesForTyparInst cenv.tcValF g cenv.amap m tps tyargs with
+                match ConstraintSolver.CodegenWitnessesForTyparInstUsing cenv.infoReader cenv.tcValF g cenv.amap m tps tyargs with // fickl: shared InfoReader
                 // There is a case where optimized code makes expressions that do a shift-left on the 'char'
                 // type.  There is no witness for this case.  This is due to the code
                 //    let inline HashChar (x:char) = (# "or" (# "shl" x 16 : int #) x : int #)
@@ -554,6 +554,7 @@ module FSharpExprConvert =
                 // not comparison and failed for a different reason, we'd spuriously hide that failure here; but in fact the only code
                 // paths which get here have no other constraints.
                 | ErrorResult _ when List.exists hasConditionalTypar tyargs -> []
+                | ErrorResult (warns, err) -> ReportWarnings (err::warns); [] // temporary, ignores the error
                 | res -> CommitOperationResult res
             let env = { env with suppressWitnesses = true }
             witnessExprs |> List.map (fun arg ->

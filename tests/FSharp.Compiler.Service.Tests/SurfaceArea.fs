@@ -21,7 +21,7 @@ type SurfaceAreaTest() =
     member _.VerifySurfaceAreaFSharpCompilerService() =
         // System.Environment.SetEnvironmentVariable("TEST_UPDATE_BSL", "1")
 
-        let platform = "netstandard20"
+        let platform = "net10"
 
         let assembly =
             let path = Path.Combine(Path.GetDirectoryName(typeof<int list>.Assembly.Location), "FSharp.Compiler.Service.dll")

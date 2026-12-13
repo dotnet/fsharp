@@ -1,11 +1,35 @@
 ! AssemblyReference: FSharp.Core
-! AssemblyReference: System.Buffers
+! AssemblyReference: System.Collections
+! AssemblyReference: System.Collections.Concurrent
 ! AssemblyReference: System.Collections.Immutable
+! AssemblyReference: System.Collections.NonGeneric
+! AssemblyReference: System.Collections.Specialized
+! AssemblyReference: System.Console
 ! AssemblyReference: System.Diagnostics.DiagnosticSource
+! AssemblyReference: System.Diagnostics.Process
+! AssemblyReference: System.Diagnostics.TraceSource
+! AssemblyReference: System.IO.Compression
+! AssemblyReference: System.IO.MemoryMappedFiles
+! AssemblyReference: System.IO.Pipes
+! AssemblyReference: System.Linq
 ! AssemblyReference: System.Memory
 ! AssemblyReference: System.Reflection.Emit
 ! AssemblyReference: System.Reflection.Emit.ILGeneration
 ! AssemblyReference: System.Reflection.Metadata
+! AssemblyReference: System.Reflection.Primitives
+! AssemblyReference: System.Runtime
+! AssemblyReference: System.Runtime.InteropServices
+! AssemblyReference: System.Runtime.Numerics
+! AssemblyReference: System.Security.Cryptography
+! AssemblyReference: System.Text.Encoding.Extensions
+! AssemblyReference: System.Text.RegularExpressions
+! AssemblyReference: System.Threading
+! AssemblyReference: System.Threading.Tasks.Parallel
+! AssemblyReference: System.Threading.Thread
+! AssemblyReference: System.Xml.ReaderWriter
+! AssemblyReference: System.Xml.XDocument
+! AssemblyReference: System.Xml.XPath
+! AssemblyReference: System.Xml.XPath.XDocument
 ! AssemblyReference: netstandard
 FSharp.Compiler.AbstractIL.IL+ILArgConvention+Tags: Int32 CDecl
 FSharp.Compiler.AbstractIL.IL+ILArgConvention+Tags: Int32 Default
@@ -2370,6 +2394,7 @@ FSharp.Compiler.CodeAnalysis.FSharpCheckFileResults: System.Collections.Generic.
 FSharp.Compiler.CodeAnalysis.FSharpCheckFileResults: System.String ToString()
 FSharp.Compiler.CodeAnalysis.FSharpCheckFileResults: System.String[] DependencyFiles
 FSharp.Compiler.CodeAnalysis.FSharpCheckFileResults: System.String[] get_DependencyFiles()
+FSharp.Compiler.CodeAnalysis.FSharpCheckFileResults: System.Tuple`2[FSharp.Compiler.EditorServices.ToolTipText,Microsoft.FSharp.Collections.FSharpList`1[Microsoft.FSharp.Core.FSharpOption`1[FSharp.Compiler.Symbols.FSharpDocSource]]] GetToolTipParts(Int32, Int32, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], Int32, Microsoft.FSharp.Core.FSharpOption`1[System.Int32])
 FSharp.Compiler.CodeAnalysis.FSharpCheckFileResults: System.Tuple`2[FSharp.Compiler.Text.Range,System.Int32][] GetFormatSpecifierLocationsAndArity()
 FSharp.Compiler.CodeAnalysis.FSharpCheckProjectResults: Boolean HasCriticalErrors
 FSharp.Compiler.CodeAnalysis.FSharpCheckProjectResults: Boolean get_HasCriticalErrors()
@@ -2969,6 +2994,237 @@ FSharp.Compiler.CompilerEnvironment: Microsoft.FSharp.Collections.FSharpList`1[S
 FSharp.Compiler.CompilerEnvironment: Microsoft.FSharp.Collections.FSharpList`1[System.String] GetConditionalDefinesForEditing(FSharp.Compiler.CodeAnalysis.FSharpParsingOptions)
 FSharp.Compiler.CompilerEnvironment: Microsoft.FSharp.Core.FSharpOption`1[System.String] BinFolderOfDefaultFSharpCompiler(Microsoft.FSharp.Core.FSharpOption`1[System.String])
 FSharp.Compiler.CompilerEnvironment: System.Guid GetDebuggerLanguageID()
+FSharp.Compiler.Declarations.DeclarationChecker: Boolean WindowOpen(FSharp.Compiler.Declarations.FileStart, FSharp.Compiler.Declarations.DeclarationResult[], System.Threading.CancellationToken)
+FSharp.Compiler.Declarations.DeclarationChecker: FSharp.Compiler.CodeAnalysis.FSharpCheckFileResults ViewResults(FSharp.Compiler.Declarations.FileStart, FSharp.Compiler.Declarations.DeclarationResult[], FSharp.Compiler.CodeAnalysis.FSharpParseFileResults)
+FSharp.Compiler.Declarations.DeclarationChecker: FSharp.Compiler.CodeAnalysis.FSharpParseFileResults Parse(FSharp.Compiler.Declarations.ProjectContext, System.String, System.String)
+FSharp.Compiler.Declarations.DeclarationChecker: FSharp.Compiler.Declarations.DeclEnv ExtendEnv(FSharp.Compiler.Declarations.DeclEnv, FSharp.Compiler.Declarations.DeclarationResult)
+FSharp.Compiler.Declarations.DeclarationChecker: FSharp.Compiler.Declarations.DeclEnv ExtendEnvAdHoc(FSharp.Compiler.Declarations.DeclEnv, FSharp.Compiler.Declarations.DeclarationResult)
+FSharp.Compiler.Declarations.DeclarationChecker: FSharp.Compiler.Declarations.DeclarationContent Content(FSharp.Compiler.Declarations.ParsedDeclaration)
+FSharp.Compiler.Declarations.DeclarationChecker: FSharp.Compiler.Declarations.DeclarationResult CheckDeclaration(FSharp.Compiler.Declarations.FileStart, FSharp.Compiler.Declarations.DeclEnv, FSharp.Compiler.Declarations.ParsedDeclaration, System.Threading.CancellationToken)
+FSharp.Compiler.Declarations.DeclarationChecker: FSharp.Compiler.Declarations.DeclarationResult CheckDeclarationAdHoc(FSharp.Compiler.Declarations.FileStart, FSharp.Compiler.Declarations.DeclEnv, FSharp.Compiler.Declarations.ParsedDeclaration, System.Threading.CancellationToken)
+FSharp.Compiler.Declarations.DeclarationChecker: FSharp.Compiler.Declarations.FileResult CheckFile(FSharp.Compiler.Declarations.ProjectContext, Microsoft.FSharp.Collections.FSharpList`1[FSharp.Compiler.Declarations.FileSignature], FSharp.Compiler.CodeAnalysis.FSharpParseFileResults, Microsoft.FSharp.Core.FSharpOption`1[System.Boolean])
+FSharp.Compiler.Declarations.DeclarationChecker: FSharp.Compiler.Declarations.FileResult FinishFile(FSharp.Compiler.Declarations.FileStart, FSharp.Compiler.Declarations.DeclarationResult[], FSharp.Compiler.CodeAnalysis.FSharpParseFileResults)
+FSharp.Compiler.Declarations.DeclarationChecker: FSharp.Compiler.Declarations.FileSignature CheckSignatureFile(FSharp.Compiler.Declarations.ProjectContext, Microsoft.FSharp.Collections.FSharpList`1[FSharp.Compiler.Declarations.FileSignature], FSharp.Compiler.CodeAnalysis.FSharpParseFileResults)
+FSharp.Compiler.Declarations.DeclarationChecker: FSharp.Compiler.Declarations.ParsedDeclaration[] Split(FSharp.Compiler.CodeAnalysis.FSharpParseFileResults)
+FSharp.Compiler.Declarations.DeclarationChecker: FSharp.Compiler.Declarations.ProjectAssembly FailingProjectAssembly(System.String)
+FSharp.Compiler.Declarations.DeclarationChecker: FSharp.Compiler.Declarations.ProjectAssembly ProjectAssembly(FSharp.Compiler.Declarations.ProjectContext, Microsoft.FSharp.Collections.FSharpList`1[FSharp.Compiler.Declarations.FileResult], Microsoft.FSharp.Collections.FSharpList`1[FSharp.Compiler.Declarations.FileSignature])
+FSharp.Compiler.Declarations.DeclarationChecker: Int32 CountDeclarations(FSharp.Compiler.CodeAnalysis.FSharpParseFileResults)
+FSharp.Compiler.Declarations.DeclarationChecker: Int32[][] FileDependencies(FSharp.Compiler.Declarations.ProjectContext, FSharp.Compiler.CodeAnalysis.FSharpParseFileResults[])
+FSharp.Compiler.Declarations.DeclarationChecker: Microsoft.FSharp.Control.FSharpAsync`1[FSharp.Compiler.Declarations.ProjectContext] CreateProject(FSharp.Compiler.CodeAnalysis.FSharpProjectOptions)
+FSharp.Compiler.Declarations.DeclarationChecker: Microsoft.FSharp.Control.FSharpAsync`1[FSharp.Compiler.Declarations.ProjectContext] CreateProject(FSharp.Compiler.CodeAnalysis.FSharpProjectOptions, System.Collections.Generic.IReadOnlyDictionary`2[System.String,FSharp.Compiler.Declarations.ProjectAssembly])
+FSharp.Compiler.Declarations.DeclarationChecker: Microsoft.FSharp.Core.FSharpFunc`2[System.String,Microsoft.FSharp.Core.Unit] AfterUndoHook
+FSharp.Compiler.Declarations.DeclarationChecker: Microsoft.FSharp.Core.FSharpFunc`2[System.String,Microsoft.FSharp.Core.Unit] get_AfterUndoHook()
+FSharp.Compiler.Declarations.DeclarationChecker: Microsoft.FSharp.Core.FSharpOption`1[FSharp.Compiler.Text.Range] DefinitionLocation(FSharp.Compiler.CodeAnalysis.FSharpCheckFileResults, System.String, System.Threading.CancellationToken)
+FSharp.Compiler.Declarations.DeclarationChecker: Microsoft.FSharp.Core.FSharpOption`1[FSharp.Compiler.Text.Range] SignatureLocation(FSharp.Compiler.Declarations.ProjectContext, FSharp.Compiler.Declarations.FileSignature, System.String, Boolean, System.Threading.CancellationToken)
+FSharp.Compiler.Declarations.DeclarationChecker: Microsoft.FSharp.Core.FSharpOption`1[System.String] SymbolKey(FSharp.Compiler.Symbols.FSharpSymbol)
+FSharp.Compiler.Declarations.DeclarationChecker: Microsoft.FSharp.Core.FSharpValueOption`1[FSharp.Compiler.Declarations.DeclarationResult] Shift(FSharp.Compiler.Declarations.DeclarationResult, FSharp.Compiler.Declarations.ParsedDeclaration)
+FSharp.Compiler.Declarations.DeclarationChecker: System.String[] PrintsNow(FSharp.Compiler.Declarations.FileStart, FSharp.Compiler.Declarations.DeclarationResult[])
+FSharp.Compiler.Declarations.DeclarationChecker: System.Tuple`2[FSharp.Compiler.Declarations.FileStart,FSharp.Compiler.Declarations.DeclEnv] BeginFile(FSharp.Compiler.Declarations.ProjectContext, Microsoft.FSharp.Collections.FSharpList`1[FSharp.Compiler.Declarations.FileSignature], FSharp.Compiler.CodeAnalysis.FSharpParseFileResults)
+FSharp.Compiler.Declarations.DeclarationChecker: System.Tuple`2[System.String,System.String][] AccessPathTexts(FSharp.Compiler.Declarations.FileSignature)
+FSharp.Compiler.Declarations.DeclarationChecker: System.ValueTuple`3[FSharp.Compiler.Text.Range,System.Boolean,FSharp.Compiler.Symbols.FSharpSymbol][] SignatureUses(FSharp.Compiler.Declarations.ProjectContext, FSharp.Compiler.Declarations.FileSignature)
+FSharp.Compiler.Declarations.DeclarationChecker: System.ValueTuple`3[System.Int32[],System.Int32,System.Boolean] AnsweringDeclarations(FSharp.Compiler.Declarations.FileStart, FSharp.Compiler.Declarations.DeclarationResult[], FSharp.Compiler.CodeAnalysis.FSharpParseFileResults, Int32, Int32)
+FSharp.Compiler.Declarations.DeclarationChecker: Void set_AfterUndoHook(Microsoft.FSharp.Core.FSharpFunc`2[System.String,Microsoft.FSharp.Core.Unit])
+FSharp.Compiler.Declarations.DeclarationContent: Boolean AffectsAllLater
+FSharp.Compiler.Declarations.DeclarationContent: Boolean Equals(FSharp.Compiler.Declarations.DeclarationContent)
+FSharp.Compiler.Declarations.DeclarationContent: Boolean Equals(FSharp.Compiler.Declarations.DeclarationContent, System.Collections.IEqualityComparer)
+FSharp.Compiler.Declarations.DeclarationContent: Boolean Equals(System.Object)
+FSharp.Compiler.Declarations.DeclarationContent: Boolean Equals(System.Object, System.Collections.IEqualityComparer)
+FSharp.Compiler.Declarations.DeclarationContent: Boolean HasUnresolvable
+FSharp.Compiler.Declarations.DeclarationContent: Boolean get_AffectsAllLater()
+FSharp.Compiler.Declarations.DeclarationContent: Boolean get_HasUnresolvable()
+FSharp.Compiler.Declarations.DeclarationContent: Int32 CompareTo(FSharp.Compiler.Declarations.DeclarationContent)
+FSharp.Compiler.Declarations.DeclarationContent: Int32 CompareTo(System.Object)
+FSharp.Compiler.Declarations.DeclarationContent: Int32 CompareTo(System.Object, System.Collections.IComparer)
+FSharp.Compiler.Declarations.DeclarationContent: Int32 GetHashCode()
+FSharp.Compiler.Declarations.DeclarationContent: Int32 GetHashCode(System.Collections.IEqualityComparer)
+FSharp.Compiler.Declarations.DeclarationContent: System.String ToString()
+FSharp.Compiler.Declarations.DeclarationContent: System.String[] Augments
+FSharp.Compiler.Declarations.DeclarationContent: System.String[] Defines
+FSharp.Compiler.Declarations.DeclarationContent: System.String[] FieldOrCaseUses
+FSharp.Compiler.Declarations.DeclarationContent: System.String[] MemberUses
+FSharp.Compiler.Declarations.DeclarationContent: System.String[] Uses
+FSharp.Compiler.Declarations.DeclarationContent: System.String[] get_Augments()
+FSharp.Compiler.Declarations.DeclarationContent: System.String[] get_Defines()
+FSharp.Compiler.Declarations.DeclarationContent: System.String[] get_FieldOrCaseUses()
+FSharp.Compiler.Declarations.DeclarationContent: System.String[] get_MemberUses()
+FSharp.Compiler.Declarations.DeclarationContent: System.String[] get_Uses()
+FSharp.Compiler.Declarations.DeclarationContent: Void .ctor(System.String[], System.String[], System.String[], System.String[], Boolean, Boolean, System.String[])
+FSharp.Compiler.Declarations.DeclarationKey: Boolean Equals(FSharp.Compiler.Declarations.DeclarationKey)
+FSharp.Compiler.Declarations.DeclarationKey: Boolean Equals(FSharp.Compiler.Declarations.DeclarationKey, System.Collections.IEqualityComparer)
+FSharp.Compiler.Declarations.DeclarationKey: Boolean Equals(System.Object)
+FSharp.Compiler.Declarations.DeclarationKey: Boolean Equals(System.Object, System.Collections.IEqualityComparer)
+FSharp.Compiler.Declarations.DeclarationKey: FSharp.Compiler.Declarations.DeclarationKind Kind
+FSharp.Compiler.Declarations.DeclarationKey: FSharp.Compiler.Declarations.DeclarationKind get_Kind()
+FSharp.Compiler.Declarations.DeclarationKey: Int32 CompareTo(FSharp.Compiler.Declarations.DeclarationKey)
+FSharp.Compiler.Declarations.DeclarationKey: Int32 CompareTo(System.Object)
+FSharp.Compiler.Declarations.DeclarationKey: Int32 CompareTo(System.Object, System.Collections.IComparer)
+FSharp.Compiler.Declarations.DeclarationKey: Int32 GetHashCode()
+FSharp.Compiler.Declarations.DeclarationKey: Int32 GetHashCode(System.Collections.IEqualityComparer)
+FSharp.Compiler.Declarations.DeclarationKey: Int32 Ordinal
+FSharp.Compiler.Declarations.DeclarationKey: Int32 get_Ordinal()
+FSharp.Compiler.Declarations.DeclarationKey: Microsoft.FSharp.Collections.FSharpList`1[System.String] ModulePath
+FSharp.Compiler.Declarations.DeclarationKey: Microsoft.FSharp.Collections.FSharpList`1[System.String] get_ModulePath()
+FSharp.Compiler.Declarations.DeclarationKey: System.String Name
+FSharp.Compiler.Declarations.DeclarationKey: System.String ToString()
+FSharp.Compiler.Declarations.DeclarationKey: System.String get_Name()
+FSharp.Compiler.Declarations.DeclarationKey: Void .ctor(Microsoft.FSharp.Collections.FSharpList`1[System.String], System.String, FSharp.Compiler.Declarations.DeclarationKind, Int32)
+FSharp.Compiler.Declarations.DeclarationKind+Tags: Int32 Attribute
+FSharp.Compiler.Declarations.DeclarationKind+Tags: Int32 Augmentation
+FSharp.Compiler.Declarations.DeclarationKind+Tags: Int32 Do
+FSharp.Compiler.Declarations.DeclarationKind+Tags: Int32 Exception
+FSharp.Compiler.Declarations.DeclarationKind+Tags: Int32 Module
+FSharp.Compiler.Declarations.DeclarationKind+Tags: Int32 ModuleAbbrev
+FSharp.Compiler.Declarations.DeclarationKind+Tags: Int32 Open
+FSharp.Compiler.Declarations.DeclarationKind+Tags: Int32 RecGroup
+FSharp.Compiler.Declarations.DeclarationKind+Tags: Int32 Type
+FSharp.Compiler.Declarations.DeclarationKind+Tags: Int32 Value
+FSharp.Compiler.Declarations.DeclarationKind: Boolean Equals(FSharp.Compiler.Declarations.DeclarationKind)
+FSharp.Compiler.Declarations.DeclarationKind: Boolean Equals(FSharp.Compiler.Declarations.DeclarationKind, System.Collections.IEqualityComparer)
+FSharp.Compiler.Declarations.DeclarationKind: Boolean Equals(System.Object)
+FSharp.Compiler.Declarations.DeclarationKind: Boolean Equals(System.Object, System.Collections.IEqualityComparer)
+FSharp.Compiler.Declarations.DeclarationKind: Boolean IsAttribute
+FSharp.Compiler.Declarations.DeclarationKind: Boolean IsAugmentation
+FSharp.Compiler.Declarations.DeclarationKind: Boolean IsDo
+FSharp.Compiler.Declarations.DeclarationKind: Boolean IsException
+FSharp.Compiler.Declarations.DeclarationKind: Boolean IsModule
+FSharp.Compiler.Declarations.DeclarationKind: Boolean IsModuleAbbrev
+FSharp.Compiler.Declarations.DeclarationKind: Boolean IsOpen
+FSharp.Compiler.Declarations.DeclarationKind: Boolean IsRecGroup
+FSharp.Compiler.Declarations.DeclarationKind: Boolean IsType
+FSharp.Compiler.Declarations.DeclarationKind: Boolean IsValue
+FSharp.Compiler.Declarations.DeclarationKind: Boolean get_IsAttribute()
+FSharp.Compiler.Declarations.DeclarationKind: Boolean get_IsAugmentation()
+FSharp.Compiler.Declarations.DeclarationKind: Boolean get_IsDo()
+FSharp.Compiler.Declarations.DeclarationKind: Boolean get_IsException()
+FSharp.Compiler.Declarations.DeclarationKind: Boolean get_IsModule()
+FSharp.Compiler.Declarations.DeclarationKind: Boolean get_IsModuleAbbrev()
+FSharp.Compiler.Declarations.DeclarationKind: Boolean get_IsOpen()
+FSharp.Compiler.Declarations.DeclarationKind: Boolean get_IsRecGroup()
+FSharp.Compiler.Declarations.DeclarationKind: Boolean get_IsType()
+FSharp.Compiler.Declarations.DeclarationKind: Boolean get_IsValue()
+FSharp.Compiler.Declarations.DeclarationKind: FSharp.Compiler.Declarations.DeclarationKind Attribute
+FSharp.Compiler.Declarations.DeclarationKind: FSharp.Compiler.Declarations.DeclarationKind Augmentation
+FSharp.Compiler.Declarations.DeclarationKind: FSharp.Compiler.Declarations.DeclarationKind Do
+FSharp.Compiler.Declarations.DeclarationKind: FSharp.Compiler.Declarations.DeclarationKind Exception
+FSharp.Compiler.Declarations.DeclarationKind: FSharp.Compiler.Declarations.DeclarationKind Module
+FSharp.Compiler.Declarations.DeclarationKind: FSharp.Compiler.Declarations.DeclarationKind ModuleAbbrev
+FSharp.Compiler.Declarations.DeclarationKind: FSharp.Compiler.Declarations.DeclarationKind Open
+FSharp.Compiler.Declarations.DeclarationKind: FSharp.Compiler.Declarations.DeclarationKind RecGroup
+FSharp.Compiler.Declarations.DeclarationKind: FSharp.Compiler.Declarations.DeclarationKind Type
+FSharp.Compiler.Declarations.DeclarationKind: FSharp.Compiler.Declarations.DeclarationKind Value
+FSharp.Compiler.Declarations.DeclarationKind: FSharp.Compiler.Declarations.DeclarationKind get_Attribute()
+FSharp.Compiler.Declarations.DeclarationKind: FSharp.Compiler.Declarations.DeclarationKind get_Augmentation()
+FSharp.Compiler.Declarations.DeclarationKind: FSharp.Compiler.Declarations.DeclarationKind get_Do()
+FSharp.Compiler.Declarations.DeclarationKind: FSharp.Compiler.Declarations.DeclarationKind get_Exception()
+FSharp.Compiler.Declarations.DeclarationKind: FSharp.Compiler.Declarations.DeclarationKind get_Module()
+FSharp.Compiler.Declarations.DeclarationKind: FSharp.Compiler.Declarations.DeclarationKind get_ModuleAbbrev()
+FSharp.Compiler.Declarations.DeclarationKind: FSharp.Compiler.Declarations.DeclarationKind get_Open()
+FSharp.Compiler.Declarations.DeclarationKind: FSharp.Compiler.Declarations.DeclarationKind get_RecGroup()
+FSharp.Compiler.Declarations.DeclarationKind: FSharp.Compiler.Declarations.DeclarationKind get_Type()
+FSharp.Compiler.Declarations.DeclarationKind: FSharp.Compiler.Declarations.DeclarationKind get_Value()
+FSharp.Compiler.Declarations.DeclarationKind: FSharp.Compiler.Declarations.DeclarationKind+Tags
+FSharp.Compiler.Declarations.DeclarationKind: Int32 CompareTo(FSharp.Compiler.Declarations.DeclarationKind)
+FSharp.Compiler.Declarations.DeclarationKind: Int32 CompareTo(System.Object)
+FSharp.Compiler.Declarations.DeclarationKind: Int32 CompareTo(System.Object, System.Collections.IComparer)
+FSharp.Compiler.Declarations.DeclarationKind: Int32 GetHashCode()
+FSharp.Compiler.Declarations.DeclarationKind: Int32 GetHashCode(System.Collections.IEqualityComparer)
+FSharp.Compiler.Declarations.DeclarationKind: Int32 Tag
+FSharp.Compiler.Declarations.DeclarationKind: Int32 get_Tag()
+FSharp.Compiler.Declarations.DeclarationKind: System.String ToString()
+FSharp.Compiler.Declarations.DeclarationRef: Boolean Equals(FSharp.Compiler.Declarations.DeclarationRef)
+FSharp.Compiler.Declarations.DeclarationRef: Boolean Equals(FSharp.Compiler.Declarations.DeclarationRef, System.Collections.IEqualityComparer)
+FSharp.Compiler.Declarations.DeclarationRef: Boolean Equals(System.Object)
+FSharp.Compiler.Declarations.DeclarationRef: Boolean Equals(System.Object, System.Collections.IEqualityComparer)
+FSharp.Compiler.Declarations.DeclarationRef: Int32 CompareTo(FSharp.Compiler.Declarations.DeclarationRef)
+FSharp.Compiler.Declarations.DeclarationRef: Int32 CompareTo(System.Object)
+FSharp.Compiler.Declarations.DeclarationRef: Int32 CompareTo(System.Object, System.Collections.IComparer)
+FSharp.Compiler.Declarations.DeclarationRef: Int32 GetHashCode()
+FSharp.Compiler.Declarations.DeclarationRef: Int32 GetHashCode(System.Collections.IEqualityComparer)
+FSharp.Compiler.Declarations.DeclarationRef: Microsoft.FSharp.Core.FSharpOption`1[FSharp.Compiler.Declarations.DeclarationKey] Key
+FSharp.Compiler.Declarations.DeclarationRef: Microsoft.FSharp.Core.FSharpOption`1[FSharp.Compiler.Declarations.DeclarationKey] get_Key()
+FSharp.Compiler.Declarations.DeclarationRef: System.String File
+FSharp.Compiler.Declarations.DeclarationRef: System.String ToString()
+FSharp.Compiler.Declarations.DeclarationRef: System.String get_File()
+FSharp.Compiler.Declarations.DeclarationRef: Void .ctor(System.String, Microsoft.FSharp.Core.FSharpOption`1[FSharp.Compiler.Declarations.DeclarationKey])
+FSharp.Compiler.Declarations.DeclarationResult: Boolean DefinesEntities
+FSharp.Compiler.Declarations.DeclarationResult: Boolean DependsOnLaterDeclarations
+FSharp.Compiler.Declarations.DeclarationResult: Boolean IsSameDelta(FSharp.Compiler.Declarations.DeclarationResult)
+FSharp.Compiler.Declarations.DeclarationResult: Boolean LeavesFreeTypars
+FSharp.Compiler.Declarations.DeclarationResult: Boolean get_DefinesEntities()
+FSharp.Compiler.Declarations.DeclarationResult: Boolean get_DependsOnLaterDeclarations()
+FSharp.Compiler.Declarations.DeclarationResult: Boolean get_LeavesFreeTypars()
+FSharp.Compiler.Declarations.DeclarationResult: FSharp.Compiler.Declarations.DeclEnv EnvAfter
+FSharp.Compiler.Declarations.DeclarationResult: FSharp.Compiler.Declarations.DeclEnv get_EnvAfter()
+FSharp.Compiler.Declarations.DeclarationResult: FSharp.Compiler.Declarations.DeclarationKey Key
+FSharp.Compiler.Declarations.DeclarationResult: FSharp.Compiler.Declarations.DeclarationKey get_Key()
+FSharp.Compiler.Declarations.DeclarationResult: FSharp.Compiler.Declarations.DeclarationRef[] TypedUses
+FSharp.Compiler.Declarations.DeclarationResult: FSharp.Compiler.Declarations.DeclarationRef[] get_TypedUses()
+FSharp.Compiler.Declarations.DeclarationResult: FSharp.Compiler.Diagnostics.FSharpDiagnostic[] Diagnostics
+FSharp.Compiler.Declarations.DeclarationResult: FSharp.Compiler.Diagnostics.FSharpDiagnostic[] get_Diagnostics()
+FSharp.Compiler.Declarations.DeclarationResult: FSharp.Compiler.Text.Range CapturedScope
+FSharp.Compiler.Declarations.DeclarationResult: FSharp.Compiler.Text.Range get_CapturedScope()
+FSharp.Compiler.Declarations.DeclarationResult: System.String Fingerprint
+FSharp.Compiler.Declarations.DeclarationResult: System.String get_Fingerprint()
+FSharp.Compiler.Declarations.DeclarationResult: System.String[] DescribeOpenTypars()
+FSharp.Compiler.Declarations.FileResult: FSharp.Compiler.CodeAnalysis.FSharpCheckFileResults CheckResults
+FSharp.Compiler.Declarations.FileResult: FSharp.Compiler.CodeAnalysis.FSharpCheckFileResults CheckResultsNotKept
+FSharp.Compiler.Declarations.FileResult: FSharp.Compiler.CodeAnalysis.FSharpCheckFileResults get_CheckResults()
+FSharp.Compiler.Declarations.FileResult: FSharp.Compiler.CodeAnalysis.FSharpCheckFileResults get_CheckResultsNotKept()
+FSharp.Compiler.Declarations.FileResult: FSharp.Compiler.Declarations.FileSignature Signature
+FSharp.Compiler.Declarations.FileResult: FSharp.Compiler.Declarations.FileSignature get_Signature()
+FSharp.Compiler.Declarations.FileResult: FSharp.Compiler.Diagnostics.FSharpDiagnostic[] Diagnostics
+FSharp.Compiler.Declarations.FileResult: FSharp.Compiler.Diagnostics.FSharpDiagnostic[] get_Diagnostics()
+FSharp.Compiler.Declarations.FileResult: FSharp.Compiler.EditorServices.SemanticClassificationItem[] GetSemanticClassification(Microsoft.FSharp.Core.FSharpOption`1[FSharp.Compiler.Text.Range])
+FSharp.Compiler.Declarations.FileResult: Int32 Reused
+FSharp.Compiler.Declarations.FileResult: Int32 get_Reused()
+FSharp.Compiler.Declarations.FileResult: System.Collections.Generic.IReadOnlyDictionary`2[FSharp.Compiler.Declarations.DeclarationKey,System.String] Fingerprints
+FSharp.Compiler.Declarations.FileResult: System.Collections.Generic.IReadOnlyDictionary`2[FSharp.Compiler.Declarations.DeclarationKey,System.String] get_Fingerprints()
+FSharp.Compiler.Declarations.FileResult: System.Collections.Generic.IReadOnlyDictionary`2[System.String,System.Int64] PhaseAllocated
+FSharp.Compiler.Declarations.FileResult: System.Collections.Generic.IReadOnlyDictionary`2[System.String,System.Int64] PhaseTicks
+FSharp.Compiler.Declarations.FileResult: System.Collections.Generic.IReadOnlyDictionary`2[System.String,System.Int64] get_PhaseAllocated()
+FSharp.Compiler.Declarations.FileResult: System.Collections.Generic.IReadOnlyDictionary`2[System.String,System.Int64] get_PhaseTicks()
+FSharp.Compiler.Declarations.FileSignature: Boolean Failed
+FSharp.Compiler.Declarations.FileSignature: Boolean HasFingerprint
+FSharp.Compiler.Declarations.FileSignature: Boolean get_Failed()
+FSharp.Compiler.Declarations.FileSignature: Boolean get_HasFingerprint()
+FSharp.Compiler.Declarations.FileSignature: FSharp.Compiler.EditorServices.SemanticClassificationItem[] SemanticClassification
+FSharp.Compiler.Declarations.FileSignature: FSharp.Compiler.EditorServices.SemanticClassificationItem[] get_SemanticClassification()
+FSharp.Compiler.Declarations.FileSignature: System.String Fingerprint
+FSharp.Compiler.Declarations.FileSignature: System.String get_Fingerprint()
+FSharp.Compiler.Declarations.FileSignature: System.String[] OutOfScope()
+FSharp.Compiler.Declarations.FileSignature: System.String[] TyparNames()
+FSharp.Compiler.Declarations.FileStart: FSharp.Compiler.CodeAnalysis.FSharpParseFileResults Parse
+FSharp.Compiler.Declarations.FileStart: FSharp.Compiler.CodeAnalysis.FSharpParseFileResults get_Parse()
+FSharp.Compiler.Declarations.ParsedDeclaration: Boolean IsUnchangedFrom(FSharp.Compiler.Declarations.ParsedDeclaration)
+FSharp.Compiler.Declarations.ParsedDeclaration: FSharp.Compiler.Declarations.DeclarationKey Key
+FSharp.Compiler.Declarations.ParsedDeclaration: FSharp.Compiler.Declarations.DeclarationKey get_Key()
+FSharp.Compiler.Declarations.ParsedDeclaration: FSharp.Compiler.Text.Range Range
+FSharp.Compiler.Declarations.ParsedDeclaration: FSharp.Compiler.Text.Range get_Range()
+FSharp.Compiler.Declarations.ParsedDeclaration: Int32 SyntaxHash
+FSharp.Compiler.Declarations.ParsedDeclaration: Int32 get_SyntaxHash()
+FSharp.Compiler.Declarations.ParsedDeclaration: Microsoft.FSharp.Core.FSharpOption`1[FSharp.Compiler.Declarations.DeclarationKey] Within
+FSharp.Compiler.Declarations.ParsedDeclaration: Microsoft.FSharp.Core.FSharpOption`1[FSharp.Compiler.Declarations.DeclarationKey] get_Within()
+FSharp.Compiler.Declarations.ParsedDeclaration: System.String HeaderInputs
+FSharp.Compiler.Declarations.ParsedDeclaration: System.String Text
+FSharp.Compiler.Declarations.ParsedDeclaration: System.String get_HeaderInputs()
+FSharp.Compiler.Declarations.ParsedDeclaration: System.String get_Text()
+FSharp.Compiler.Declarations.ProjectAssembly: Boolean ReadsFileOnDisk
+FSharp.Compiler.Declarations.ProjectAssembly: Boolean get_ReadsFileOnDisk()
+FSharp.Compiler.Declarations.ProjectAssembly: System.String Fingerprint
+FSharp.Compiler.Declarations.ProjectAssembly: System.String get_Fingerprint()
+FSharp.Compiler.Declarations.ProjectContext: Boolean RefuseShifts
+FSharp.Compiler.Declarations.ProjectContext: Boolean get_RefuseShifts()
+FSharp.Compiler.Declarations.ProjectContext: Int32 CheckResultsBuilt
+FSharp.Compiler.Declarations.ProjectContext: Int32 get_CheckResultsBuilt()
+FSharp.Compiler.Declarations.ProjectContext: Int64 ShiftFinishMisses
+FSharp.Compiler.Declarations.ProjectContext: Int64 get_ShiftFinishMisses()
+FSharp.Compiler.Declarations.ProjectContext: Microsoft.FSharp.Core.FSharpFunc`2[System.String,Microsoft.FSharp.Core.Unit] ShiftRefusedHook
+FSharp.Compiler.Declarations.ProjectContext: Microsoft.FSharp.Core.FSharpFunc`2[System.String,Microsoft.FSharp.Core.Unit] get_ShiftRefusedHook()
+FSharp.Compiler.Declarations.ProjectContext: T HoldingCheckLock[T](System.String, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit,T])
+FSharp.Compiler.Declarations.ProjectContext: Void set_RefuseShifts(Boolean)
+FSharp.Compiler.Declarations.ProjectContext: Void set_ShiftRefusedHook(Microsoft.FSharp.Core.FSharpFunc`2[System.String,Microsoft.FSharp.Core.Unit])
+FSharp.Compiler.Declarations.StaleDependenciesException: Void .ctor(System.String)
+FSharp.Compiler.Declarations.SupersededLineDirectivesException: Void .ctor(System.String)
 FSharp.Compiler.DependencyManager.AssemblyResolutionProbe: System.Collections.Generic.IEnumerable`1[System.String] EndInvoke(System.IAsyncResult)
 FSharp.Compiler.DependencyManager.AssemblyResolutionProbe: System.Collections.Generic.IEnumerable`1[System.String] Invoke()
 FSharp.Compiler.DependencyManager.AssemblyResolutionProbe: System.IAsyncResult BeginInvoke(System.AsyncCallback, System.Object)
@@ -5399,6 +5655,14 @@ FSharp.Compiler.Interactive.Shell: FSharp.Compiler.Interactive.Shell+FsiEvaluati
 FSharp.Compiler.Interactive.Shell: FSharp.Compiler.Interactive.Shell+FsiEvaluationSessionHostConfig
 FSharp.Compiler.Interactive.Shell: FSharp.Compiler.Interactive.Shell+FsiValue
 FSharp.Compiler.Interactive.Shell: FSharp.Compiler.Interactive.Shell+Settings
+FSharp.Compiler.SourceCodeServices.InteractiveChecker: FSharp.Compiler.SourceCodeServices.InteractiveChecker Create(FSharp.Compiler.CodeAnalysis.FSharpProjectOptions)
+FSharp.Compiler.SourceCodeServices.InteractiveChecker: Microsoft.FSharp.Control.FSharpAsync`1[FSharp.Compiler.CodeAnalysis.FSharpCheckProjectResults] ParseAndCheckProject(System.String, System.String[], Microsoft.FSharp.Core.FSharpFunc`2[System.String,System.Tuple`2[System.Int32,System.Lazy`1[System.String]]], Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[FSharp.Compiler.Symbols.FSharpImplementationFileContents,Microsoft.FSharp.Core.Unit]])
+FSharp.Compiler.SourceCodeServices.InteractiveChecker: Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[FSharp.Compiler.Symbols.FSharpAssembly]] GetImportedAssemblies()
+FSharp.Compiler.SourceCodeServices.InteractiveChecker: Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit] ClearCache()
+FSharp.Compiler.SourceCodeServices.InteractiveChecker: Microsoft.FSharp.Control.FSharpAsync`1[System.String[]] GetDependentFiles(System.String, System.String[], Microsoft.FSharp.Core.FSharpFunc`2[System.String,System.Tuple`2[System.Int32,System.Lazy`1[System.String]]])
+FSharp.Compiler.SourceCodeServices.InteractiveChecker: Microsoft.FSharp.Control.FSharpAsync`1[System.Tuple`2[FSharp.Compiler.Diagnostics.FSharpDiagnostic[],Microsoft.FSharp.Core.FSharpOption`1[System.Exception]]] Compile(System.String[], Microsoft.FSharp.Core.FSharpFunc`2[System.String,System.Tuple`2[System.Int32,System.Lazy`1[System.String]]], System.String)
+FSharp.Compiler.SourceCodeServices.InteractiveChecker: Microsoft.FSharp.Control.FSharpAsync`1[System.Tuple`3[FSharp.Compiler.CodeAnalysis.FSharpParseFileResults,FSharp.Compiler.CodeAnalysis.FSharpCheckFileResults,FSharp.Compiler.CodeAnalysis.FSharpCheckProjectResults]] ParseAndCheckFileInProject(System.String, System.String[], Microsoft.FSharp.Core.FSharpFunc`2[System.String,System.Tuple`2[System.Int32,System.Lazy`1[System.String]]], System.String)
+FSharp.Compiler.SourceCodeServices.InteractiveChecker: Void SetAnonRecdTypesUnifiedAssembly(Microsoft.FSharp.Core.FSharpFunc`2[System.String,System.Boolean])
 FSharp.Compiler.Symbols.FSharpAbstractParameter: Boolean IsInArg
 FSharp.Compiler.Symbols.FSharpAbstractParameter: Boolean IsOptionalArg
 FSharp.Compiler.Symbols.FSharpAbstractParameter: Boolean IsOutArg
@@ -5509,6 +5773,26 @@ FSharp.Compiler.Symbols.FSharpDisplayContext: FSharp.Compiler.Symbols.FSharpDisp
 FSharp.Compiler.Symbols.FSharpDisplayContext: FSharp.Compiler.Symbols.FSharpDisplayContext WithSuffixGenericParameters()
 FSharp.Compiler.Symbols.FSharpDisplayContext: FSharp.Compiler.Symbols.FSharpDisplayContext WithTopLevelPrefixGenericParameters()
 FSharp.Compiler.Symbols.FSharpDisplayContext: FSharp.Compiler.Symbols.FSharpDisplayContext get_Empty()
+FSharp.Compiler.Symbols.FSharpDocOwner: Boolean Equals(FSharp.Compiler.Symbols.FSharpDocOwner)
+FSharp.Compiler.Symbols.FSharpDocOwner: Boolean Equals(FSharp.Compiler.Symbols.FSharpDocOwner, System.Collections.IEqualityComparer)
+FSharp.Compiler.Symbols.FSharpDocOwner: Boolean Equals(System.Object)
+FSharp.Compiler.Symbols.FSharpDocOwner: Boolean Equals(System.Object, System.Collections.IEqualityComparer)
+FSharp.Compiler.Symbols.FSharpDocOwner: Int32 CompareTo(FSharp.Compiler.Symbols.FSharpDocOwner)
+FSharp.Compiler.Symbols.FSharpDocOwner: Int32 CompareTo(System.Object)
+FSharp.Compiler.Symbols.FSharpDocOwner: Int32 CompareTo(System.Object, System.Collections.IComparer)
+FSharp.Compiler.Symbols.FSharpDocOwner: Int32 GetHashCode()
+FSharp.Compiler.Symbols.FSharpDocOwner: Int32 GetHashCode(System.Collections.IEqualityComparer)
+FSharp.Compiler.Symbols.FSharpDocOwner: System.String FileName
+FSharp.Compiler.Symbols.FSharpDocOwner: System.String Path
+FSharp.Compiler.Symbols.FSharpDocOwner: System.String ToString()
+FSharp.Compiler.Symbols.FSharpDocOwner: System.String get_FileName()
+FSharp.Compiler.Symbols.FSharpDocOwner: System.String get_Path()
+FSharp.Compiler.Symbols.FSharpDocOwner: Void .ctor(System.String, System.String)
+FSharp.Compiler.Symbols.FSharpDocSource: FSharp.Compiler.Symbols.FSharpXmlDoc Compose(Microsoft.FSharp.Core.FSharpFunc`2[FSharp.Compiler.Symbols.FSharpDocOwner,Microsoft.FSharp.Core.FSharpValueOption`1[FSharp.Compiler.Xml.XmlDoc]])
+FSharp.Compiler.Symbols.FSharpDocSource: Microsoft.FSharp.Collections.FSharpList`1[FSharp.Compiler.Symbols.FSharpDocOwner] InheritOwners
+FSharp.Compiler.Symbols.FSharpDocSource: Microsoft.FSharp.Collections.FSharpList`1[FSharp.Compiler.Symbols.FSharpDocOwner] Owners
+FSharp.Compiler.Symbols.FSharpDocSource: Microsoft.FSharp.Collections.FSharpList`1[FSharp.Compiler.Symbols.FSharpDocOwner] get_InheritOwners()
+FSharp.Compiler.Symbols.FSharpDocSource: Microsoft.FSharp.Collections.FSharpList`1[FSharp.Compiler.Symbols.FSharpDocOwner] get_Owners()
 FSharp.Compiler.Symbols.FSharpEntity: Boolean Equals(System.Object)
 FSharp.Compiler.Symbols.FSharpEntity: Boolean HasAssemblyCodeRepresentation
 FSharp.Compiler.Symbols.FSharpEntity: Boolean HasFSharpModuleSuffix

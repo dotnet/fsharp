@@ -259,8 +259,13 @@ and GetWitnessArgs cenv (env : QuotationTranslationEnv) m tps tyargs =
                 ConvWitnessInfo cenv env m traitInfo
             | Choice2Of2 arg ->
                 ConvExpr cenv env arg
-        ConstraintSolver.CodegenWitnessesForTyparInstWith cenv.tcVal g cenv.amap m tps tyargs convertWitness
-        |> CommitOperationResult
+        // Fable: a witness that cannot be solved yields no witness arguments instead of failing the conversion.
+        let witnesses =
+            try
+                ConstraintSolver.CodegenWitnessesForTyparInstWith cenv.tcVal g cenv.amap m tps tyargs (fun traitInfo arg -> traitInfo, arg)
+                |> CommitOperationResult
+            with _ -> []
+        witnesses |> List.map (fun (traitInfo, arg) -> convertWitness traitInfo arg)
     else
         []
 

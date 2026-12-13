@@ -216,10 +216,12 @@ let explainIncomparableMethodConcreteness<'T>
     let formalParams1 =
         meth1.Method.GetParamDatas(ctx.amap, ctx.m, meth1.Method.FormalMethodInst)
         |> List.concat
+        |> List.map fst
 
     let formalParams2 =
         meth2.Method.GetParamDatas(ctx.amap, ctx.m, meth2.Method.FormalMethodInst)
         |> List.concat
+        |> List.map fst
 
     // Use moreConcreteRule's exact firing gate (via the shared methodMentionsSRTP) so the FS0041
     // detail only explains cases the rule actually ranks: both parameter lists must mention a
@@ -448,7 +450,8 @@ let private getCached (cache: System.Collections.Generic.Dictionary<obj, 'v> vop
 let private getCachedParamData (ctx: OverloadResolutionContext) (meth: CalledMeth<Expr>) =
     getCached ctx.paramDataCache (meth :> obj) (fun () ->
         meth.Method.GetParamDatas(ctx.amap, ctx.m, meth.Method.FormalMethodInst)
-        |> List.concat)
+        |> List.concat
+        |> List.map fst)
 
 let private getCachedHasSRTP (ctx: OverloadResolutionContext) (meth: CalledMeth<Expr>) =
     getCached ctx.srtpCache (meth :> obj) (fun () -> methodMentionsSRTP ctx.g meth (getCachedParamData ctx meth))

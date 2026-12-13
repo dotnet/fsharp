@@ -5036,6 +5036,9 @@ and OptimizeBinding cenv isRec env (TBind(vref, expr, spBind)) =
         if vref.ShouldInline && IsPartialExprVal einfo.Info then
             errorR(InternalError("the inline value '"+vref.LogicalName+"' was not inferred to have a known value", vref.Range))
 
+#if !FABLE_CLI
+        // Many Fable packages inline functions that access internal values to resolve generics. That is fine for
+        // Fable but raises errors when an assembly is generated for precompilation, so Fable skips this check.
         if vref.ShouldInline && vref.IsMember && not g.compilingFSharpCore && canAccessFromEverywhere vref.Accessibility then
             // A publicly-accessible inline member whose body references a value that is not
             // accessible everywhere cannot be inlined at an external call site, so report it
@@ -5047,6 +5050,7 @@ and OptimizeBinding cenv isRec env (TBind(vref, expr, spBind)) =
             let fvs = freeInExpr CollectLocals exprOptimized
             if fvs.FreeLocals |> Zset.exists (fun v -> not v.ShouldInline && not (canAccessFromEverywhere v.Accessibility)) then
                 errorR(Error(FSComp.SR.optValueMarkedInlineButIncomplete(richTextOfValName g vref), vref.Range))
+#endif
 
         let env = BindInternalLocalVal cenv vref (mkValInfo einfo vref) env
 

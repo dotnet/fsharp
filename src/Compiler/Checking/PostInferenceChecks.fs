@@ -2216,6 +2216,11 @@ and AdjustAccess isHidden (cpath: unit -> CompilationPath) access =
 // at least as accessible as the value itself (FS1113). Inline callees are followed transitively because
 // the optimizer inlines them away; only module/member bindings can escape their scope.
 and CheckInlineValueIsSufficientlyAccessible cenv env (v: Val) bindRhs =
+#if FABLE_CLI
+    // fickle: Fable allows inline functions to use internal values (as precompiled packages do) and reports
+    // inlined private values itself, as it did when this check lived in the optimizer
+    ignore (cenv, env, v, bindRhs)
+#else
     if cenv.reportErrors && v.ShouldInline && not v.IsCompilerGenerated &&
        (v.IsMemberOrModuleBinding || v.IsMember) && not v.IsIncrClassGeneratedMember then
         let inlineAcc =
@@ -2234,6 +2239,7 @@ and CheckInlineValueIsSufficientlyAccessible cenv env (v: Val) bindRhs =
                      true))
         if escapes bindRhs then
             errorR(Error(FSComp.SR.optValueMarkedInlineButIncomplete(richTextOfValName cenv.g v), v.Range))
+#endif
 
 and CheckBinding cenv env alwaysCheckNoReraise ctxt (TBind(v, bindRhs, _) as bind) : Limit =
     let vref = mkLocalValRef v
@@ -2598,7 +2604,7 @@ let CheckEntityDefn cenv env (tycon: Entity) =
 
             if numCurriedArgSets > 1 &&
                (minfo.GetParamDatas(cenv.amap, m, minfo.FormalMethodInst)
-                |> List.existsSquared (fun (ParamData(isParamArrayArg, _isInArg, isOutArg, optArgInfo, callerInfo, _, reflArgInfo, ty)) ->
+                |> List.existsSquared (fun (ParamData(isParamArrayArg, _isInArg, isOutArg, optArgInfo, callerInfo, _, reflArgInfo, ty), _) ->
                     isParamArrayArg || isOutArg || reflArgInfo.AutoQuote || optArgInfo.IsOptional || callerInfo <> NoCallerInfo || isByrefLikeTy g m ty)) then
                 errorR(Error(FSComp.SR.chkCurriedMethodsCantHaveOutParams(), m))
 
@@ -2624,7 +2630,7 @@ let CheckEntityDefn cenv env (tycon: Entity) =
                     | ValueNone -> errorR(Error(FSComp.SR.tcCallerInfoWrongType(RichText.mkText (callerInfo |> string), RichText.mkText desiredTyName, NicePrint.minimalRichTextOfType cenv.denv ty), m))
 
                 minfo.GetParamDatas(cenv.amap, m, minfo.FormalMethodInst)
-                |> List.iterSquared (fun (ParamData(_, isInArg, _, optArgInfo, callerInfo, nameOpt, _, ty)) ->
+                |> List.iterSquared (fun (ParamData(_, isInArg, _, optArgInfo, callerInfo, nameOpt, _, ty), _) ->
                     ignore isInArg
 
                     let m =

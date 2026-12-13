@@ -385,6 +385,7 @@ module internal TypeRemapping =
                     tpinst = bindTypars tps (generalizeTypars tpsR) tyenv.tpinst
                 }
 
+            // A copy holds the originals' constraints until here: undoing this would give them back to it
             MutationLog.Unlogged(fun () ->
                 (tps, tpsR)
                 ||> List.iter2 (fun tporig tp ->
@@ -1660,7 +1661,7 @@ module internal TypeEquivalence =
         | _ -> false
 
     and anonInfoEquiv (anonInfo1: AnonRecdTypeInfo) (anonInfo2: AnonRecdTypeInfo) =
-        ccuEq anonInfo1.Assembly anonInfo2.Assembly
+        anonRecdCcuEq anonInfo1.Assembly anonInfo2.Assembly
         && structnessAEquiv anonInfo1.TupInfo anonInfo2.TupInfo
         && anonInfo1.SortedNames = anonInfo2.SortedNames
 

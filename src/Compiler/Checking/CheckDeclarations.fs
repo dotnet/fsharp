@@ -4027,7 +4027,7 @@ module EstablishTypeDefinitionCores =
 
                                             // Extract parameter attributes including optional and caller info flags
                                             // This ensures delegates have proper metadata for optional parameters
-                                            let (ParamAttribs(_, isInArg, isOutArg, optArgInfo, _, _)) = CrackParamAttribsInfo g (ty, argInfo)
+                                            let (ParamAttribs(_, isInArg, isOutArg, optArgInfo, _, _)), _ = CrackParamAttribsInfo g (ty, argInfo)
                                             TSlotParam(Option.map textOfId argInfo.Name, ty, isInArg, isOutArg, optArgInfo.IsOptional, argInfo.Attribs.AsList()))
                                   TFSharpDelegate (MakeSlotSig("Invoke", thisTy, ttps, [], [fparams], returnTy))
                               | _ ->

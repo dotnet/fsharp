@@ -101,6 +101,15 @@ let ccuEq (ccu1: CcuThunk) (ccu2: CcuThunk) =
      else
         ccu1.Contents === ccu2.Contents)
 
+/// Assemblies whose anonymous record types are one, as if compiled together (none unless set). Fable compiles an
+/// anonymous record to a structural value, so the assembly it belongs to does not matter to its output.
+let mutable anonRecdTypesUnifiedAssembly: string -> bool = fun _ -> false
+
+/// Equality on the assemblies of two anonymous record types
+let anonRecdCcuEq (ccu1: CcuThunk) (ccu2: CcuThunk) =
+    ccuEq ccu1 ccu2
+    || (anonRecdTypesUnifiedAssembly ccu1.AssemblyName && anonRecdTypesUnifiedAssembly ccu2.AssemblyName)
+
 /// For dereferencing in the middle of a pattern
 let (|ValDeref|) (vref: ValRef) = vref.Deref
 
@@ -172,10 +181,9 @@ let ccuOfValRef vref =
     | VRefLocal _ -> None
     | VRefNonLocal nlr -> Some nlr.Ccu
 
-let ccuOfTyconRef eref =
-    match eref with
-    | ERefLocal _ -> None
-    | ERefNonLocal nlr -> Some nlr.Ccu
+// fickl: IsLocalRef instead of |ERefLocal|ERefNonLocal|, which allocates a Choice on every call
+let ccuOfTyconRef (eref: EntityRef) =
+    if eref.IsLocalRef then None else Some eref.nlr.Ccu
 
 //--------------------------------------------------------------------------
 // Type parameters and inference unknowns

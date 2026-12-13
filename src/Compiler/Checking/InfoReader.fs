@@ -188,7 +188,22 @@ type PropertyCollector(g, amap, m, ty, optFilter, ad) =
         | _ ->
             ()
 
+#if FABLE_CLI
+    // The dictionary enumerates in hash order, and string hashes are randomized per process, so return the
+    // properties in declaration order: callers that print or pick members must not change from one run to the next.
+    member _.Close() =
+        [ for KeyValue(_, pinfo) in props -> pinfo ]
+        |> List.sortWith (fun pinfo1 pinfo2 ->
+            let rangeOf (pinfo: PropInfo) =
+                match pinfo.ArbitraryValRef with
+                | Some vref -> vref.Range
+                | None -> range0
+            match rangeOrder.Compare(rangeOf pinfo1, rangeOf pinfo2) with
+            | 0 -> String.CompareOrdinal(pinfo1.PropertyName, pinfo2.PropertyName)
+            | c -> c)
+#else
     member _.Close() = [ for KeyValue(_, pinfo) in props -> pinfo ]
+#endif
 
 let rec GetImmediateIntrinsicPropInfosOfTypeAux (optFilter, ad) g amap m withExplicitImpl origTy metadataTy =
 
@@ -1003,6 +1018,17 @@ type InfoReader(g: TcGlobals, amap: ImportMap) as this =
     member infoReader.GetIntrinsicMethInfosOfType optFilter ad allowMultiIntfInst findFlag m ty =
         infoReader.GetIntrinsicMethInfoSetsOfType optFilter ad allowMultiIntfInst findFlag m ty |> List.concat
 
+    /// Avoid override and hiding comparisons when no raw method can be a static abstract slot.
+    member infoReader.HasIntrinsicStaticAbstractMethod ad m ty =
+        let isStaticAbstract (meth: MethInfo) = not meth.IsInstance && meth.IsDispatchSlot && not meth.IsExtensionMember
+        let methodSets = infoReader.GetRawIntrinsicMethodSetsOfType(None, ad, AllowMultiIntfInstantiations.Yes, m, ty)
+
+        methodSets |> List.exists (List.exists isStaticAbstract) &&
+        (methodSets
+         |> FilterOverridesOfMethInfos IgnoreOverrides g amap m
+         |> ExcludeHiddenOfMethInfosImpl g amap m
+         |> List.exists isStaticAbstract)
+  
     /// Get the flattened list of intrinsic properties in the hierarchy
     member infoReader.GetIntrinsicPropInfosOfType optFilter ad allowMultiIntfInst findFlag m ty =
         infoReader.GetIntrinsicPropInfoSetsOfType optFilter ad allowMultiIntfInst findFlag m ty  |> List.concat
