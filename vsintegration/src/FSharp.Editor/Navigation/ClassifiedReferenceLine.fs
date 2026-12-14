@@ -15,6 +15,16 @@ open Microsoft.CodeAnalysis.Text
 
 open CancellableTasks
 
+let private noTelemetry =
+    SemanticHighlightingTelemetry(ignore, isMicrosoftInternal = (fun () -> false))
+
+/// Classifies a reference line whichever provider colors the editor, and counts none of it as highlighting.
+let classifierFor (document: Document) =
+    let options =
+        document.Project.Solution.Workspace.Services.GetService<EditorOptions>()
+
+    FSharpClassificationService("old", options, noTelemetry) :> IFSharpClassificationService
+
 /// From the first non-whitespace character of the reference's line to the end of the line.
 let lineSpanOf (sourceText: SourceText) (referenceSpan: TextSpan) =
     let line = sourceText.Lines.GetLineFromPosition referenceSpan.Start
