@@ -37,6 +37,12 @@ module internal FSharpEnvironment =
 
     val searchToolPaths: path: string option -> compilerToolPaths: seq<string> -> seq<string>
 
+    /// Existing design-time assembly paths in load-precedence order: compiler tool paths, then the nearest
+    /// tool folder holding the best host-compatible framework, then plain copies nearest first.
+    val getTypeProviderAssemblyCandidates:
+        runTimeAssemblyFileName: string * designTimeAssemblyFileName: string * compilerToolPaths: string list ->
+            seq<string>
+
     val getTypeProviderAssembly:
         runTimeAssemblyFileName: string *
         designTimeAssemblyName: string *
