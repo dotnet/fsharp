@@ -10,7 +10,7 @@ open FSharp.Compiler.AbstractIL.IL
 open FSharp.Compiler.AbstractIL.ILX.Types
 open FSharp.Compiler.TcGlobals
 
-/// Make the type definition for a union type
+/// Make the type definition for a union type, and the .cctor instructions that initialize its nullary case singletons.
 val mkClassUnionDef:
     addMethodGeneratedAttrs: (ILMethodDef -> ILMethodDef) *
     addPropertyGeneratedAttrs: (ILPropertyDef -> ILPropertyDef) *
@@ -22,4 +22,4 @@ val mkClassUnionDef:
         tref: ILTypeRef ->
         td: ILTypeDef ->
         cud: IlxUnionInfo ->
-            ILTypeDef
+            ILTypeDef * ILInstr list

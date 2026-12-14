@@ -864,36 +864,27 @@ let private emitRootConstructors (ctx: TypeDefContext) rootCaseFields tagFieldsI
             |> ctx.stamping.stampMethodAsGenerated
         ]
 
-/// Generate static constructor code to initialize nullary case singleton fields.
+/// The instructions initializing the nullary case singleton fields.
 let private emitConstFieldInitializers (ctx: TypeDefContext) (altNullaryFields: NullaryConstFieldInfo list) =
     let g = ctx.g
-    let cud = ctx.cud
     let baseTy = ctx.baseTy
 
-    fun (cd: ILTypeDef) ->
-        if List.isEmpty altNullaryFields then
-            cd
-        else
-            prependInstrsToClassCtor
-                [
-                    for r in altNullaryFields do
-                        let constFieldId = (r.Field.Name, baseTy)
-                        let constFieldSpec = mkConstFieldSpecFromId baseTy constFieldId
+    [
+        for r in altNullaryFields do
+            let constFieldId = (r.Field.Name, baseTy)
+            let constFieldSpec = mkConstFieldSpecFromId baseTy constFieldId
 
-                        match ctx.layout with
-                        | NoTagField -> yield mkNormalNewobj (mkILCtorMethSpecForTy (r.CaseType, []))
-                        | HasTagField ->
-                            if r.InRootClass then
-                                yield mkLdcInt32 r.CaseIndex
-                                yield mkNormalNewobj (mkILCtorMethSpecForTy (r.CaseType, [ mkTagFieldType g.ilg ]))
-                            else
-                                yield mkNormalNewobj (mkILCtorMethSpecForTy (r.CaseType, []))
+            match ctx.layout with
+            | NoTagField -> yield mkNormalNewobj (mkILCtorMethSpecForTy (r.CaseType, []))
+            | HasTagField ->
+                if r.InRootClass then
+                    yield mkLdcInt32 r.CaseIndex
+                    yield mkNormalNewobj (mkILCtorMethSpecForTy (r.CaseType, [ mkTagFieldType g.ilg ]))
+                else
+                    yield mkNormalNewobj (mkILCtorMethSpecForTy (r.CaseType, []))
 
-                        yield mkNormalStsfld constFieldSpec
-                ]
-                cud.DebugPoint
-                cud.DebugImports
-                cd
+            yield mkNormalStsfld constFieldSpec
+    ]
 
 /// Create the Tag property, get_Tag method, and Tags enum-like constants.
 let private emitTagInfrastructure (ctx: TypeDefContext) =
@@ -1032,12 +1023,32 @@ let private assembleUnionTypeDef
     let altTypeDefs = results |> List.collect (fun r -> r.NestedTypeDefs)
     let altDebugTypeDefs = results |> List.collect (fun r -> r.DebugProxyTypeDefs)
     let enumTypeDef = computeEnumTypeDef g td cud tagEnumFields
-    let addConstFieldInit = emitConstFieldInitializers ctx altNullaryFields
+    let constFieldInitInstrs = emitConstFieldInitializers ctx altNullaryFields
 
     let existingMeths = td.Methods.AsList()
     let existingProps = td.Properties.AsList()
     // The root type is abstract when every case has its own nested subtype.
     let isAbstract = (altTypeDefs.Length = cud.UnionCases.Length)
+
+    let allMeths =
+        ctorMeths
+        @ baseMethsFromAlt
+        @ rootCaseMethods
+        @ tagMeths
+        @ altUniqObjMeths
+        @ existingMeths
+
+    let allMeths =
+        match constFieldInitInstrs with
+        | [] -> allMeths
+        | instrs ->
+            match List.partition (fun (md: ILMethodDef) -> md.Name = ".cctor") allMeths with
+            | cctor :: rest, others -> prependInstrsToMethod instrs cctor :: rest @ others
+            | [], _ ->
+                let body =
+                    mkMethodBody (false, [], 1, nonBranchingInstrsToCode instrs, cud.DebugPoint, cud.DebugImports)
+
+                mkILClassCtor body :: allMeths
 
     let baseTypeDef: ILTypeDef =
         td
@@ -1054,15 +1065,7 @@ let private assembleUnionTypeDef
                     (match td.Extends.Value with
                      | None -> Some g.ilg.typ_Object |> notlazy
                      | _ -> td.Extends),
-                methods =
-                    mkILMethods (
-                        ctorMeths
-                        @ baseMethsFromAlt
-                        @ rootCaseMethods
-                        @ tagMeths
-                        @ altUniqObjMeths
-                        @ existingMeths
-                    ),
+                methods = mkILMethods allMeths,
                 fields =
                     mkILFields (
                         rootAndTagFields
@@ -1072,9 +1075,8 @@ let private assembleUnionTypeDef
                 properties = mkILProperties (tagProps @ basePropsFromAlt @ rootCaseProperties @ existingProps),
                 customAttrs = rootTypeNullableAttrs g td cud
             )
-        |> addConstFieldInit
 
-    baseTypeDef.WithAbstract(isAbstract).WithSealed(altTypeDefs.IsEmpty)
+    baseTypeDef.WithAbstract(isAbstract).WithSealed(altTypeDefs.IsEmpty), constFieldInitInstrs
 
 let mkClassUnionDef
     (
