@@ -34,7 +34,7 @@ let ``A reference line is classified from its first non-whitespace character wit
     let referenceSpan =
         TextSpan(source.LastIndexOf("add", System.StringComparison.Ordinal), 3)
 
-    let classifier = FSharpClassificationService() :> IFSharpClassificationService
+    let classifier = ClassifiedReferenceLine.classifierFor document
 
     let struct (classifiedSpans, highlightSpan) =
         (ClassifiedReferenceLine.classifyAsync classifier document sourceText referenceSpan) System.Threading.CancellationToken.None

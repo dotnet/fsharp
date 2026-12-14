@@ -50,7 +50,7 @@ module FSharpFindUsagesService =
                             |> ValueOption.map (fun (definitionItem, _) -> definitionItem)
                             |> ValueOption.defaultValue externalDefinitionItem
 
-                    let classifier = FSharpClassificationService() :> IFSharpClassificationService
+                    let classifier = ClassifiedReferenceLine.classifierFor doc
                     // REVIEW: OnReferenceFoundAsync is throwing inside Roslyn, putting a try/with so find-all refs doesn't fail.
                     try
                         let! struct (classifiedSpans, highlightSpan) =
