@@ -17,7 +17,8 @@ let private toPath root (relativePath: string) =
              "pkg/typeproviders/fsharp41/{best}/P.DesignTime.dll")>]
 [<InlineData("typeproviders/fsharp41/{best}/P.DesignTime.dll;pkg/typeproviders/fsharp41/netstandard2.0/P.DesignTime.dll",
              "pkg/typeproviders/fsharp41/netstandard2.0/P.DesignTime.dll")>]
-let ``Design-time assembly lookup prefers the nearest tool folder, then the best host framework`` (existingFiles: string, expected: string) =
+[<InlineData("typeproviders/fsharp41/{best}/P.DesignTime.dll;P.DesignTime.dll", "")>]
+let ``Design-time assembly lookup prefers the nearest tool folder and best host framework, within two levels`` (existingFiles: string, expected: string) =
     let root = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName())
 
     try
@@ -29,6 +30,7 @@ let ``Design-time assembly lookup prefers the nearest tool folder, then the best
         let candidates =
             getTypeProviderAssemblyCandidates (toPath root "pkg/lib/net45/P.dll", "P.DesignTime.dll", [])
 
-        Assert.Equal(toPath root expected, Seq.head candidates)
+        let expected = if expected = "" then None else Some(toPath root expected)
+        Assert.Equal(expected, Seq.tryHead candidates)
     finally
         Directory.Delete(root, true)

@@ -174,14 +174,18 @@ module internal FSharpEnvironment =
             | Some path -> yield! searchToolPath path
         }
 
-    let rec selfAndAncestorDirsUpToPackages (dir: string) =
+    // Published packages keep the design-time assembly at most at their root, two levels above lib/<tfm>/.
+    let maxDesignTimeAssemblySearchLevelsAboveRuntimeAssembly = 2
+
+    let rec selfAndAncestorDirsUpToPackages levelsAbove (dir: string) =
         seq {
             yield dir
 
             match Path.GetDirectoryName dir with
             | null -> ()
             | parentDir when parentDir = "" || parentDir = dir || Path.GetFileName dir = "packages" -> ()
-            | parentDir -> yield! selfAndAncestorDirsUpToPackages parentDir
+            | _ when levelsAbove = 0 -> ()
+            | parentDir -> yield! selfAndAncestorDirsUpToPackages (levelsAbove - 1) parentDir
         }
 
     let getTypeProviderAssemblyCandidates
@@ -191,7 +195,7 @@ module internal FSharpEnvironment =
             match Path.GetDirectoryName runTimeAssemblyFileName with
             | null -> []
             | dir when dir = "" -> []
-            | dir -> List.ofSeq (selfAndAncestorDirsUpToPackages dir)
+            | dir -> List.ofSeq (selfAndAncestorDirsUpToPackages maxDesignTimeAssemblySearchLevelsAboveRuntimeAssembly dir)
 
         seq {
             for toolPath in compilerToolPaths do
