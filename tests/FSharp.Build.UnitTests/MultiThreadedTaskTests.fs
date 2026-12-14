@@ -12,6 +12,27 @@ open FSharp.Build
 open Xunit
 open BuildTaskTestHelpers
 
+[<AutoOpen>]
+module private DotnetHost =
+    // CI only installs <repo>/.dotnet when the agent lacks the global.json SDK; otherwise Arcade puts the machine SDK first on PATH.
+    let resolveDotnetHost () =
+        let exe = if RuntimeInformation.IsOSPlatform OSPlatform.Windows then "dotnet.exe" else "dotnet"
+
+        let candidates =
+            [
+                Path.Combine(TestFramework.repoRoot, ".dotnet", exe)
+                Environment.GetEnvironmentVariable "DOTNET_HOST_PATH"
+                yield!
+                    (Environment.GetEnvironmentVariable "PATH" |> Option.ofObj |> Option.defaultValue "").Split(Path.PathSeparator)
+                    |> Seq.filter (String.IsNullOrWhiteSpace >> not)
+                    |> Seq.map (fun dir -> Path.Combine(dir, exe))
+            ]
+
+        candidates
+        |> List.tryFind (fun path -> not (String.IsNullOrEmpty path) && Path.GetFileName path = exe && File.Exists path)
+        |> Option.map Path.GetFullPath
+        |> Option.defaultWith (fun () -> failwith $"Could not locate '{exe}' in <repo>/.dotnet, DOTNET_HOST_PATH or PATH.")
+
 type FauxHostObject(?executeCompiler: bool) =
     let mutable flags: string[] = [||]
     let mutable sources: string[] = [||]
@@ -219,7 +240,7 @@ type FscFsiMultiThreadedTaskTests() =
                                 toolPaths.Add pathToTool
                                 base.GetProcessStartInfo(pathToTool, commands, responseFileSwitch) }
 
-                let toolDirectory = Path.GetFullPath(Path.Combine(TestFramework.repoRoot, ".dotnet")) + string Path.DirectorySeparatorChar
+                let toolDirectory = Path.GetDirectoryName(resolveDotnetHost ()) + string Path.DirectorySeparatorChar
                 let projectDirectory = Uri(directory.FullName + string Path.DirectorySeparatorChar)
                 task.ToolPath <- projectDirectory.MakeRelativeUri(Uri(toolDirectory)).ToString() |> Uri.UnescapeDataString
                 task.ToolExe <- if RuntimeInformation.IsOSPlatform OSPlatform.Windows then "dotnet.exe" else "dotnet"
