@@ -20,7 +20,7 @@
     </Dependency>
     <Dependency Name="Microsoft.CommonLanguageServerProtocol.Framework" Version="5.15.0-1.26604.7">
       <Uri>https://github.com/dotnet/roslyn</Uri>
-      <Sha>da9878a16b492563fdcefc4259f2692fc07ddb24</Sha>
+      <Sha>b1af1b7ed8a906bfeb989d4e35eebd438ed196e1</Sha>
     </Dependency>
     <Dependency Name="Microsoft.CodeAnalysis" Version="5.15.0-1.26604.7">
       <Uri>https://github.com/dotnet/roslyn</Uri>
