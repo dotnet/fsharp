@@ -250,11 +250,7 @@ type LambdaOccurrence =
         Range: range
     }
 
-/// A change to the captured-value set of a matched lambda occurrence pair, classified
-/// with C#-parity kinds (RenamingCapturedVariable / ChangingCapturedVariableType /
-/// ChangingCapturedVariableScope). All of these are permanently rude edits; capture
-/// additions are also rude today but may become applicable via the
-/// AddInstanceFieldToExistingType runtime capability once capture-field additions are supported.
+/// A change to the captured values of a matched lambda pair.
 [<RequireQualifiedAccess>]
 type CaptureSetChange =
     /// A captured value kept its type but changed its logical name
@@ -2102,8 +2098,7 @@ let private extractLambdaOccurrences
         match expr with
         | Expr.Lambda _ -> visitLambda parentChain bindingPath expr
         | Expr.TyLambda _ ->
-            // Local type functions lower through a different IlxGen path (erased or TyFunc
-            // closures); keep members containing them on the legacy digest path for now.
+            // IlxGen can erase local type functions or emit them as TyFunc closures.
             markUnsupported "a local type function"
         | Expr.Const _ -> ()
         | Expr.Val(vref, _, _) -> recordUse vref bindingPath
@@ -3474,8 +3469,6 @@ let private snapshotTycon g denv path (tycon: Tycon) =
 
         sb.ToString()
 
-    // Field digests append directly after the fs-kind segment today, so concatenation
-    // reproduces the historical representation text byte for byte.
     let reprText = nonFieldText + fieldSegment.ToString()
 
     let compiledFullName =
@@ -3940,9 +3933,7 @@ let private compareBindings
                             $"Lambdas of '{baselineBinding.Symbol.QualifiedName}' were added, removed or moved beside lambdas with the same parameter, return and captured value types, so the updated lambdas cannot be matched with the closures of the running code."
                         )
                     elif not captureChanged.IsEmpty then
-                        // Capture-set changes of MATCHED occurrences stay rude this slice
-                        // (the C#-parity allowance for compatible closure growth needs
-                        // capture-field mapping, a later slice).
+                        // A runtime capability to add fields does not provide a mapping for existing captures.
                         Some(RudeEditKind.LambdaShapeChange, formatCaptureSetChangeMessage baselineBinding.Symbol captureChanged)
                     elif not added.IsEmpty then
                         // ADDED lambdas lower to new closure classes (the name allocator assigns them

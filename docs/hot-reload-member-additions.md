@@ -262,7 +262,7 @@ Runtime validation: added properties are readable/writable through ordinary
 accessors); auto-property state follows C# EnC semantics (existing instances
 read `default(T)`, new instances run the updated ctor and see initializers).
 
-### Accessor edits and Property/Event row coordinates (follow-up closed)
+### Accessor edits and Property/Event row coordinates
 
 The fresh-vs-baseline row coordinate rule established for MethodDef rows
 ("read updated method rows from fresh-compile coordinates") also applies to
@@ -270,20 +270,10 @@ the Property/Event handles registered by the accessor-edit path
 (`UpdatedAccessors` -> `tryResolveAccessor` -> `registerProperty/EventDefinition`
 in `IlxDeltaEmitter.fs`):
 
-- The accessor lookup yields the FRESH reader's Property/Event handle; the
-  association remap (fresh -> chained baseline token) only names the emission
-  row. Re-registration previously rebuilt the handle FROM the chained baseline
-  token and indexed the fresh reader with it — once an earlier generation
-  added Property/Event rows ahead of the member in the fresh layout (e.g. a
-  property added to a type declared before another type's baseline property),
-  that read landed on the DISPLACED neighbour row. The handles now stay in
-  fresh coordinates, and the snapshot offsets follow the method-row rule
-  (heap offsets only from the on-disk baseline cache; otherwise the
-  name/signature is delta-heap content).
-- The displaced read was LATENT, never reaching emitted bytes: both delta
-  writers emit Property/Event (and PropertyMap/EventMap) rows only for ADDED
-  members, so an accessor BODY edit produces a MethodDef-only update — Roslyn
-  parity: an accessor body edit does not change the Property/Event row.
+- Read the Property or Event from the fresh reader with the handle from the accessor lookup.
+  Use the chained baseline token to identify the emission row. An added row can shift a later member in the fresh layout.
+  Take heap offsets from the on-disk baseline cache. Add new names and signatures to the delta heap.
+- An edit to an accessor body updates its MethodDef. Property and Event rows are emitted for additions.
   Pinned by `Added property survives an accessor edit when a later type
   displaces its fresh row` (RuntimeIntegrationTests): gen 1 adds a getter-only
   property whose chained row is displaced in later fresh compiles, gen 2 edits
@@ -310,13 +300,11 @@ in `IlxDeltaEmitter.fs`):
   EncMap readers reject ("EnCMap table not sorted or has missing records")
   and members the runtime could not link. Exposed by the mixed-additions
   chain (gen 1 update+add in the same table), previously latent.
-- Divergences from the recorded C# templates, all deliberate this slice:
+- The F# delta differs from the recorded C# templates.
   EncLog group ordering is the established F# one (see the added-closure-class
   notes below) rather
   than Roslyn's strict by-table interleaving; F# auto-property backing fields
   keep their F# names (`NewProp@`) instead of C#'s `<NewProp>k__BackingField`.
-  (Custom-attribute rows on added members were initially deferred and are now
-  emitted — see "Custom attribute rows" below.)
 
 ## New type definitions (added closure classes)
 
@@ -496,7 +484,7 @@ MethodDef names. An MVID-matched in-process capture is a consistency check,
 not the source of truth; disk-started watch sessions therefore reconstruct
 the same closure-name tables without process-local carry-over.
 
-Known divergences from the C# reference (deliberate this slice):
+Emission details for added closure types
 
 - Custom attributes on the added TypeDef are not emitted (C# adds
   `[CompilerGenerated]`). F# closure classes function without them; CA
@@ -526,8 +514,7 @@ Known divergences from the C# reference (deliberate this slice):
   (`ApplyUpdate succeeds for removed lambda leaving baseline closure
   unused`): the delta is a plain set of method updates touching no TypeDef
   rows, and the new behavior takes effect on apply.
-- `CaptureSetChanged` stays rude this slice (capture-field mapping is a
-  later slice).
+- `CaptureSetChanged` requires a restart. The emitter has no mapping for the changed capture fields.
 
 ## Generic edits
 
@@ -945,7 +932,7 @@ runtime-managed members.
 - Extern/pinvoke added methods (bodiless but needing ImplMap): fail closed
   precisely at the bodiless gate.
 
-## Known gaps / later slices
+## Known limits
 
 - Attribute changes on PARAMETERS (e.g. adding `[<Optional>]`) are not
   classified yet (the attribute digest covers member-level attributes only);

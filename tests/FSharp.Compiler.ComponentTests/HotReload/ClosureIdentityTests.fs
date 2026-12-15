@@ -9,14 +9,7 @@ open Xunit
 open FSharp.Test
 open FSharp.Test.Compiler
 
-/// Closure identity must be preserved across delta generations. These tests
-/// pin the metadata-level invariant the delta path relies on today (and that the
-/// added-lambda emitter extends): for pure body edits, every flag-on recompile of
-/// the same lambda set produces closure classes with EXACTLY the same names, so a
-/// delta can update the existing closure method bodies in place. Added/removed
-/// lambdas are handled by the occurrence-keyed allocator (ClosureNameAllocatorTests
-/// drives it over real occurrence extraction); the allocator is wired into IlxGen
-/// lowering as documented in docs/hot-reload-closure-mapping.md.
+// A method-body edit must retain the emitted closure type names so the delta can update those types.
 [<Collection(nameof NotThreadSafeResourceCollection)>]
 module ClosureIdentityTests =
 

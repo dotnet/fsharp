@@ -2562,8 +2562,6 @@ module Demo =
                     session.Commit()
                     delta
 
-            // TODO: Once checker-based multi-delta sessions forward EncId chaining, assert delta2.BaseGenerationId here.
-
             let meta2Path = Path.Combine(deltaDir, "2.meta")
             let il2Path = Path.Combine(deltaDir, "2.il")
             File.WriteAllBytes(meta2Path, delta2.Metadata)
@@ -2910,7 +2908,6 @@ module Demo =
                     session.Commit()
                     delta
 
-            // TODO: Once checker-based multi-delta sessions forward EncId chaining, assert delta2.BaseGenerationId here.
             Assert.NotEqual(delta1.GenerationId, delta2.GenerationId)
 
             let meta2Path = Path.Combine(deltaDir, "2.meta")

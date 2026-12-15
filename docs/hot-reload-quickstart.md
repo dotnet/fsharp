@@ -117,8 +117,8 @@ of resetting to 1.
 The `count` keeps climbing through every successful in-place apply. If it resets to 1, the
 process restarted. Try these, saving after each:
 
-1. **Change the string** — `"hello"` → anything. Applies in ~2–3 s.
-2. **Add a lambda** (the thing F# hot reload could never do before):
+1. **Change the string** from `"hello"` to another value.
+2. **Add a lambda.**
    ```fsharp
    member _.Message() =
        count <- count + 1
@@ -140,7 +140,7 @@ adding methods, functions, module values, fields, properties, events, and new ty
 (classes/records/unions/structs/modules/enums/interfaces/delegates); attribute edits;
 parameter renames; multiple projects in one watch session. The design docs in this folder
 (`hot-reload-architecture.md` is the entry point) record exactly what stays a rude edit
-and why — generally the same set as C#.
+and why.
 
 ## Troubleshooting
 
@@ -151,7 +151,3 @@ and why — generally the same set as C#.
 - **Want to see why a specific edit restarted**: `export DOTNET_WATCH_TRACE_FSHARP_HOTRELOAD=1`
   before `dotnet watch run` — the F# service logs its classification (e.g. which rude edit or
   missing runtime capability) for every emit.
-- **First edit is slow**: the first delta includes compiler-service warm-up; subsequent edits
-  are ~2–3 s. (Reducing this is roadmapped — the bulk is an FCS recheck that composes with
-  the in-flight compiler caching work in
-  [dotnet/fsharp#19267](https://github.com/dotnet/fsharp/pull/19267).)

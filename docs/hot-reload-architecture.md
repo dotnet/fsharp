@@ -1,16 +1,10 @@
 # Hot reload architecture: the session entity model
 
-Status: implemented on `hot-reload-v2` (June 2026). This documents the entity model the F#
-hot reload (Edit and Continue) support is built around, the snapshot-contract decision, and
-how the entities map onto Roslyn's.
+The F# compiler exposes an experimental session API for Edit and Continue.
 
 ## The entity model
 
-One `FSharpHotReloadSession` exists per host session (a `dotnet watch` run, a debug session).
-It is created from a checker (`FSharpChecker.CreateHotReloadSession`) and returned as an
-object the host holds and disposes. Sessions are independent instances: a second session does
-not clobber the first, and you cannot emit a delta without a session object that tracks the
-project — illegal states are unrepresentable.
+The host creates a `FSharpHotReloadSession` with `FSharpChecker.CreateHotReloadSession` and disposes it when the watch or debug session ends. Each session tracks its own projects.
 
 ```
 FSharpHotReloadSession                        (one per watch/debug session; IDisposable)
@@ -31,13 +25,7 @@ FSharpHotReloadSession                        (one per watch/debug session; IDis
       UpdateCapabilities / SetActiveStatements : session-wide
 ```
 
-Internally the session owns a `HotReloadSessionStore` instance (`HotReloadState.fs`): a map of
-per-project slots keyed by `HotReloadProjectKey` (the internal mirror of
-`FSharpProjectIdentifier`: `projectFileName * outputFileName`), plus the session-wide
-capability set and active statements. The per-project chained state — EnC method debug
-information (CDI occurrence chains), closure-name tables, committed sequence points — rides on
-`FSharpEmitBaseline`, so keying the baseline per project keys all of it; nothing in the delta
-engine below `EmitDeltaForCompilation` changed.
+Each session owns a `HotReloadSessionStore` with one slot per project and output path pair. The store also holds the session's capabilities and active statements. Each project's `FSharpEmitBaseline` holds its debug information, closure names, and committed sequence points.
 
 ### Emit / commit lifecycle
 
@@ -50,21 +38,11 @@ re-diffs against the unchanged committed view. This is Roslyn's
 `EmitSolutionUpdate` / `CommitSolutionUpdate` / `DiscardSolutionUpdate` split; partial
 cross-project commits are unrepresentable.
 
-Line-shift-only updates (no metadata/IL, no generation consumed) commit their rebound
-sequence-point view immediately in both flows — there is nothing to pass to `ApplyUpdate`, so
-there is nothing to stage.
+A line-only update consumes no generation. The host applies the line updates to its debugger, then calls `Commit()` to advance the session's sequence points and source snapshot. `Discard()` retains the committed view.
 
-## The snapshot contract decision
+## Snapshot inputs
 
-The session depends on the snapshot CONTRACT, not the workspace container. It takes
-`FSharpProjectSnapshot`s — immutable, content-hash versioned, composable, with recursive
-project-to-project references — and `FSharpWorkspace` remains an optional host adapter that
-manufactures snapshots from file events. If the experimental workspace API shifts, the session
-is untouched; a host with no workspace (Ionide, another LSP server) hands us snapshots some
-other way. This mirrors Roslyn's `ISolutionSnapshotProvider` seam (roslyn #82905): the host
-provides snapshots; the EnC service consumes them. MSBuild stays the authority on project
-discovery and evaluation — F# does not own a project system, and the session does not change
-that.
+`FSharpProjectSnapshot` supplies the project inputs and references. A host can use `FSharpWorkspace` to produce snapshots from file events. MSBuild owns project discovery and evaluation.
 
 ## Roslyn mapping
 
@@ -80,69 +58,20 @@ that.
 | `CommitSolutionUpdate` / `DiscardSolutionUpdate` | `Commit()` / `Discard()` | Solution-wide across all pending project updates |
 | `ISolutionSnapshotProvider` | the `FSharpProjectSnapshot` parameter | Hosts provide snapshots; the session consumes them |
 
-## The default-session compatibility shim — RETIRED
+## Emit-hook ownership
 
-The pre-entity `FSharpChecker` surface (`StartHotReloadSession`, `EmitHotReloadDelta`,
-`EndHotReloadSession`, `UpdateHotReloadCapabilities`, `SetHotReloadActiveStatements`,
-`HotReloadSessionActive`) and the checker-held default session store behind it are gone:
-`CreateHotReloadSession` is the only way to obtain hot reload behaviour from a checker, and
-the process-wide store registration (`HotReloadState.setSessionStore`) was deleted with the
-shim. All FCS test suites and the demo app drive the session-object API. (The sdk reflection
-bridge still needs its move to the session-object shape; that lives outside this repo.)
+- A session registers each baseline output path with its checker. For a tracked output, the checker scopes the emission context to the compile. The checker enables `--test:HotReloadHook` if the caller supplied neither hot reload flag. If multiple sessions track the path, the most recently registered live target supplies the context.
+- A capture compile with `--test:HotReloadDeltas` publishes its baseline to a process-local store. An explicit session reads its baseline from the DLL and portable PDB on disk.
+- The compiler keys closure allocation and generated names by `CompilerGlobalState`. The session owns the tables that persist across generations.
 
-### Emit-hook ownership after retirement
+## Deterministic capture and replay
 
-With no ambient registration, the fsc emit hook resolves its owner per compile:
+Replay consumes synthesized names in code generation order. Capture and replay must use the same order so a delta addresses the correct baseline tokens.
 
-- **In-process DELTA compiles** (the host rebuilding a session-tracked project through
-  `FSharpChecker.Compile`): each session registers the resolved output path of every project
-  it baselines (`AddProject`) with its owning checker; `Compile` matches a non-capture
-  compile's output path against that registry, arms `--test:HotReloadHook`, and sets a
-  SCOPED EMISSION CONTEXT (`HotReloadState.setCurrentEmissionContext`: the session's store +
-  the project key) around the compile. The hook prefers the scoped context, so the
-  closure-name allocator and synthesized-name replay run against the EMITTING session's
-  chained tables — and the hook never ends a scoped session's state (sessions own their
-  lifecycle; the legacy clear-on-build stays for context-less compiles). The most recently
-  baselined project wins when several live sessions track the same output.
-- **Flag-on BASELINE capture compiles** are session-independent: they read config + typed
-  tree and write artifacts (the deterministic dll/pdb) plus side-channels. Capture compiles
-  never run under a scoped context; the captured baseline is published to the process-local
-  module store in `HotReloadState` (a capture slot serving capture-to-capture name chaining
-  within one host, standalone-fsc validation and unit-level tests), which is never any
-  session's store. Creating a checker resets the slot — the freshness property the retired
-  per-checker store registration used to provide — so one owner's captures never chain
-  against another's. Sessions reconstruct baselines from the on-disk dll + pdb and never
-  read the capture slot.
-- `ClosureNameAllocationState` / compiler-generated-name-map side channels stay keyed by
-  `CompilerGlobalState` via `ConditionalWeakTable` — per-compile by construction, no
-  per-session keying needed.
+After option parsing, `applyHotReloadDeterminismPins` in `Driver/fsc.fs` sets these options for `--test:HotReloadDeltas` and `--test:HotReloadHook`.
 
-## Determinism pins for baseline capture
+- `deterministic <- true` for reproducible PE output.
+- `parallelIlxGen <- false` for consistent generated name order.
+- `optSettings.processingMode <- Sequential` for consistent input order in code generation.
 
-A hot reload baseline must be byte-reproducible: a capture compile of identical source in
-another process (the dotnet-watch topology) has to reproduce the exact row/heap layout the
-running process baselined, or every chained delta resolves against the wrong tokens. The
-per-compile hot reload machinery is deterministic by construction — occurrence keys are
-syntactic, emission walks list-ordered typed trees, and the delta emitter hardcodes
-deterministic output. Normal parallel/sequential codegen determinism is fixed by
-dotnet/fsharp #19929, but hot reload has a stricter baseline/replay contract: the replay map
-must consume generated names in the same order as the captured baseline, or a delta can target
-the wrong metadata rows even when the final non-hot-reload PE would be deterministic.
-
-`--test:HotReloadDeltas` therefore silently pins, at config finalization in
-`Driver/fsc.fs` (`main1`, after all flags are processed):
-
-- `deterministic <- true` — stable MVID/timestamp, deterministic PE emission (upstream MVID
-  determinism, dotnet/fsharp #19801, is already in the base);
-- `parallelIlxGen <- false` — keep hot reload replay-name consumption in the same codegen
-  call order as the captured baseline;
-- `optSettings.processingMode <- Sequential` — keep optimized method bodies feeding codegen
-  in the same order as the captured baseline.
-
-These are silent flag-implies-flag pins, not user-facing errors: msbuild cannot reliably
-switch parallelism off itself (dotnet/fsharp #19935), so the user has no meaningful way to
-choose otherwise, and under the already-required `--debug+ --optimize-` the pins have no
-optimization cost. Graph type-checking (`TypeCheckingMode.Graph`) is deliberately left as
-configured: lambda occurrence keys and typed-tree emission order derive from the
-compilation's file order, not from the order files are checked in, so checking-order
-parallelism cannot perturb captured output.
+Graph type checking retains its configured mode. Occurrence keys and emission order derive from the compilation file order.

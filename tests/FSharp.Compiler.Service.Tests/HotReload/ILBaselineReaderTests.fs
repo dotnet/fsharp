@@ -295,13 +295,9 @@ module ILBaselineReaderTests =
 
     [<Fact>]
     let ``readPortablePdbMetadata parses generated PDB from delta artifacts`` () =
-        // Use the test helper to create a real assembly with PDB
         let artifacts = MetadataDeltaTestHelpers.emitPropertyDeltaArtifacts None ()
 
-        // The PdbBytes field in AddedOrChangedMethodInfo contains PDB info
-        // But we need actual PDB bytes from compilation - check if available
-        // For now, test with baseline assembly bytes (which should fail as it's PE, not PDB)
-        // This validates the negative case
+        // BaselineBytes contains the PE image.
         let result = readPortablePdbMetadata artifacts.BaselineBytes
         Assert.True(result.IsNone, "PE bytes should not parse as PDB")
 

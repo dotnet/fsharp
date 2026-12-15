@@ -315,7 +315,7 @@ type Holder() =
 """
 
     // -----------------------------------------------------------------------------
-    // Sub-slice 1: CustomAttribute rows on ADDED members
+    // CustomAttribute rows on added members
     // -----------------------------------------------------------------------------
 
     [<Fact>]
@@ -506,7 +506,7 @@ module Library =
                 Assert.Contains(0x17, parentTables))
 
     // -----------------------------------------------------------------------------
-    // Sub-slice 2: attribute changes on EXISTING members (ChangeCustomAttributes)
+    // Attribute changes on existing members
     // -----------------------------------------------------------------------------
 
     let private attributedBaseline =

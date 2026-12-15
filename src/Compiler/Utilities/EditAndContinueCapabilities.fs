@@ -4,11 +4,7 @@ namespace FSharp.Compiler.EditAndContinue
 
 open System.Collections.Immutable
 
-/// <summary>
-/// Identifies a single edit-and-continue capability advertised by the runtime.
-/// Mirrors Roslyn's <c>EditAndContinueCapabilities</c> flags enum
-/// (roslyn: src/Features/Core/Portable/EditAndContinue/EditAndContinueCapabilities.cs).
-/// </summary>
+// Keep the runtime capability names in sync with Roslyn's EditAndContinueCapabilities.
 [<RequireQualifiedAccess>]
 type internal EditAndContinueCapability =
     /// <summary>Edit and continue is generally available with the set of capabilities that Mono 6, .NET Framework and .NET 5 have in common.</summary>
@@ -52,22 +48,13 @@ type internal EditAndContinueCapability =
         | EditAndContinueCapability.AddExplicitInterfaceImplementation -> "AddExplicitInterfaceImplementation"
         | EditAndContinueCapability.AddFieldRva -> "AddFieldRva"
 
-/// <summary>
-/// Immutable set of edit-and-continue capabilities negotiated for a hot reload session.
-/// Runtime-provided capability strings are parsed exactly once at the public session boundary
-/// (<see cref="Parse"/>); all downstream classification consults this typed model so capability
-/// checks are never string-based.
-/// </summary>
 [<Sealed>]
 type internal EditAndContinueCapabilities private (capabilities: ImmutableHashSet<EditAndContinueCapability>) =
 
     static let baselineOnly =
         EditAndContinueCapabilities(ImmutableHashSet.Create EditAndContinueCapability.Baseline)
 
-    // The full set, listed once here next to the cases. This is the single source of truth that
-    // replaces the capability lists previously hand-copied across the hot reload test suites; keep
-    // it in step with the EditAndContinueCapability cases above (the .Name match and Parse below
-    // are the other two places a new case must be added).
+    // Keep this set in sync with EditAndContinueCapability, Name, and Parse.
     static let all =
         EditAndContinueCapabilities(
             ImmutableHashSet.CreateRange
@@ -107,13 +94,11 @@ type internal EditAndContinueCapabilities private (capabilities: ImmutableHashSe
     /// <summary>Renders the negotiated capability names for tracing output.</summary>
     override this.ToString() = String.concat " " this.CapabilityNames
 
-    /// <summary>Structural equality over the underlying capability set.</summary>
     override _.Equals(other: obj) =
         match other with
         | :? EditAndContinueCapabilities as other -> capabilities.SetEquals other.Capabilities
         | _ -> false
 
-    /// <summary>Hash code consistent with structural equality.</summary>
     override _.GetHashCode() =
         capabilities |> Seq.fold (fun acc capability -> acc ^^^ hash capability) 0
 
@@ -134,13 +119,8 @@ type internal EditAndContinueCapabilities private (capabilities: ImmutableHashSe
     /// capabilities as strings (for example <c>CreateHotReloadSession</c>).</summary>
     static member AllNames: string list = allNames
 
-    /// <summary>
-    /// Parses runtime-provided capability names into the typed model. Each input string is a single
-    /// capability name; matching is exact (case-sensitive) and unknown names are ignored for forward
-    /// compatibility, mirroring Roslyn's <c>EditAndContinueCapabilitiesParser.Parse</c>. A session always
-    /// carries at least <see cref="EditAndContinueCapability.Baseline"/>: when no recognized capability
-    /// is present the result is <see cref="BaselineOnly"/>, so a capability-less session is unrepresentable.
-    /// </summary>
+    // Match names by case and ignore unknown names so newer runtimes can add capabilities.
+    // Every result includes Baseline.
     static member Parse(capabilityNames: string seq) =
         let parsed =
             (ImmutableHashSet<EditAndContinueCapability>.Empty, capabilityNames)

@@ -1294,23 +1294,8 @@ module PdbTests =
         | Some path when File.Exists(path) -> File.Delete(path)
         | _ -> ()
 
-    /// Regression for the T-Gro PDB EncMap bug: the PDB delta's EncMap
-    /// MethodDebugInformation row must address the BASELINE MethodDef row (the row the
-    /// metadata delta re-emits the method at), NOT the FRESH compile's row. They diverge
-    /// whenever an earlier edit ADDED a method (or otherwise shifted rows), so the fresh
-    /// layout puts a pre-existing method at a different MethodDef row than its baseline row.
-    /// The previous code recorded the fresh row in the PDB EncMap while the metadata delta
-    /// emitted the method at its baseline row, so ApplyUpdate attached sequence points to the
-    /// wrong method (or rejected the PDB delta) — breaking breakpoints/stepping after reload.
-    ///
-    /// LIMITATION: the in-memory emit harness cannot easily chain a real "gen-1 add then gen-2
-    /// edit" (that requires the gen-1 add to flow into the baseline MethodTokens AND the gen-2
-    /// fresh compile to lay the pre-existing method out at a shifted row). We reproduce the SAME
-    /// root condition faithfully and deterministically by REORDERING the methods in the fresh
-    /// module: the baseline declares [GetFirst; GetSecond] (baseline rows 1, 2) and the updated
-    /// module declares [GetSecond; GetFirst] (fresh rows 1, 2). Editing GetFirst then exercises a
-    /// method whose baseline MethodDef row (1) differs from its fresh MethodDef row (2) — the
-    /// exact skew an add-then-edit produces. The assertion is on the emitted PDB EncMap row.
+    // Reorder the fresh methods to reproduce the row shift that an added method can cause.
+    // The PDB EncMap row must use the same MethodDef row as the metadata delta.
     [<Fact>]
     let ``PDB EncMap addresses baseline MethodDef row when fresh row is shifted`` () =
         let ilg = PrimaryAssemblyILGlobals

@@ -138,7 +138,7 @@ module internal SignatureDecoder =
         | 0x1C -> ilg.typ_Object // ELEMENT_TYPE_OBJECT
         | 0x11 | 0x12 -> // ELEMENT_TYPE_VALUETYPE, ELEMENT_TYPE_CLASS
             let _token = decodeCompressedUInt &reader
-            // For now, return Object as a placeholder for class types
+            // This decoder reads the token but does not resolve its type.
             ilg.typ_Object
         | 0x1D -> // ELEMENT_TYPE_SZARRAY
             let elemType = decodeType mdReader &reader

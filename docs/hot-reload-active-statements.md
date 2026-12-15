@@ -31,7 +31,7 @@ field-for-field where semantics match:
 | `FSharpManagedActiveStatementUpdate` | `ManagedActiveStatementUpdate` | Method id BEFORE the change (echoed from the debugger), old IL offset, new span. |
 | `FSharpActiveStatementRemapResult` | — (F#-shaped) | Roslyn's `ManagedHotReloadUpdate.ActiveStatements` carries only remapped statements; F# also reports `MethodUpToDate of FSharpManagedInstructionId` explicitly so hosts/tests can assert untouched methods. |
 
-Delta surface (`FSharpHotReloadDelta`, service.fsi):
+The public delta type is `FSharpHotReloadDelta`.
 
 - `SequencePointUpdates: FSharpSequencePointUpdates list` — mirrors
   `ManagedHotReloadUpdate.SequencePoints`.
@@ -90,15 +90,14 @@ Pipeline (all inside `IlxDeltaEmitter.emitDeltaWithDebugData` + `ActiveStatement
 
 ### Line-shift-only deltas
 
-Previously a line-shift edit emitted `NoChanges` (the debugger's lines went silently stale).
-Now `EmitDeltaForCompilation` always runs the emitter and decides from the artifacts:
+`EmitDeltaForCompilation` uses the emitted artifacts to distinguish three outcomes.
 
 - semantic/trivia changes -> normal delta (line updates ride along for the methods that only moved);
 - ONLY line shifts -> a delta carrying ONLY `SequencePointUpdates`: `Metadata`/`IL` empty,
   `UpdatedMethods` empty, `GenerationId = Guid.Empty`, NO generation consumed. The updated
   sequence-point view and implementation files are staged as one pending line-only update;
   `Commit` advances them and `Discard` leaves the committed view unchanged.
-- nothing at all -> `NoChanges`, as before.
+- No metadata, IL, or line changes return `NoChanges`.
 
 **Documented deviation**: Roslyn emits a Module-row-only EnC generation for line-only updates (its
 `EmitDifference` always runs); the F# emitter deliberately skips the no-op `ApplyUpdate` — there is
@@ -106,10 +105,7 @@ nothing for the runtime to apply, hosts just rebind the debugger's lines. If byt
 Roslyn's generation chain ever matters here, the empty-update emit path is the place to add the
 Module-row-only delta.
 
-Also note: emits with NO semantic edits no longer register unmatched fresh definitions as
-additions — regeneration noise (e.g. a generative type provider re-emitting its members under a
-changed static argument with unchanged consumed IL) previously hid behind the `NoChanges`
-short-circuit and would otherwise materialize into spurious delta rows.
+Without semantic edits, the emitter does not register unmatched fresh definitions as additions. A generative type provider can emit fresh definitions even if the compiled code that uses them stays the same.
 
 ## Active statement remapping
 
@@ -134,7 +130,8 @@ statement-destroying classes `ActiveStatementUpdate`/`DeleteActiveStatement`):
 | Condition | Outcome |
 |---|---|
 | visible-point counts differ (statement added/deleted at or around the active statement) | rude |
-| NON-LEAF frame and the aligned span changed by anything other than a pure line shift (same columns + line extent) | rude (the runtime cannot remap a non-topmost frame; LEAF frames may move freely — the debugger remaps them) |
+| a method with a non-leaf frame needs recompilation | rude |
+| the old and new sequence points use different documents or span multiple documents | rude |
 | statement is `Stale` or not `MethodUpToDate` and its method is updated again | rude (the executing version is older than the committed view; alignment would be a guess) |
 | `PartiallyExecuted` statement in an updated method | rude (Roslyn: partially executed statements can't be edited) |
 | no committed or no fresh sequence points for an updated method (no PDB, lost debug info) | rude |
@@ -153,17 +150,14 @@ tree — see "Deferred".
 - `src/Compiler/CodeGen/IlxDeltaEmitter.fs` — `emitDeltaWithDebugData`, in-emitter analysis,
   trivia-recompile injection, committed-view chaining, `IlxDelta.SequencePointUpdates` /
   `ChainedSequencePoints` / `ActiveStatementUpdates`.
-- `src/Compiler/HotReload/EditAndContinueLanguageService.fs` — emit-or-NoChanges decision,
-  line-only commit, remap + rude gating.
-- `src/Compiler/HotReload/HotReloadState.fs` — session `ActiveStatements`,
-  `UpdateActiveStatements`, `UpdateCommittedSequencePoints`.
-- `src/Compiler/Service/service.fs(i)` — `FSharpHotReloadDelta.SequencePointUpdates` /
-  `ActiveStatementUpdates`, `FSharpHotReloadSession.SetActiveStatements`, on-disk PDB plumbing.
+- `src/Compiler/HotReload/EditAndContinueLanguageService.fs` stages line-only updates and checks active-statement remaps before it publishes a delta.
+- `src/Compiler/HotReload/HotReloadState.fs` stores active statements and pending sequence-point updates.
+- `src/Compiler/HotReload/FSharpHotReloadSession.fs` defines the public delta and session methods.
 - `tests/FSharp.Compiler.Service.Tests/HotReload/ActiveStatementTests.fs` — line-shift (incl.
   disk-restarted session), remap-to-new-span cross-checked against the delta PDB's sequence-point
   table, MethodUpToDate, delete-statement rude, non-leaf-edit rude.
 
-## Host integration notes (future watch/debugger wiring)
+## Host integration
 
 - **dotnet-watch (no debugger)**: leave the session's active-statement set empty; consume
   `SequencePointUpdates` to decide that a line-only change needs NO restart and NO `ApplyUpdate`

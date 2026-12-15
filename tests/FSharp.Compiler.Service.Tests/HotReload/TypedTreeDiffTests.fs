@@ -2746,9 +2746,6 @@ let evaluate () =
 
     [<Fact>]
     let ``capturing an additional value produces capture-set rude edit`` () =
-        // Additive captures are rude today; the message records that they may become
-        // applicable via the AddInstanceFieldToExistingType capability (Roslyn emits a new
-        // closure field for them).
         use harness = new DiffTestHarness()
         let baseline_source = """
 module Library
