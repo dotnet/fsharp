@@ -210,7 +210,7 @@ module SharedImportedCcuInvalidationTests =
                     | FSharpCheckFileAnswer.Succeeded results ->
                         return
                             results.TryGetCurrentTcImports().Value.GetCcusInDeclOrder()
-                            |> List.find (fun ccu -> ccu.AssemblyName = "CSharp_Analysis")
+                            |> Seq.find (fun ccu -> ccu.AssemblyName = "CSharp_Analysis")
                 }
 
             let! ccu1 = importedCcuOfNewProject ()

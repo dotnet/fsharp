@@ -45,7 +45,10 @@ let AddExternalCcuToOptimizationEnv tcGlobals optEnv (ccuinfo: ImportedAssembly)
 let GetInitialOptimizationEnv (tcImports: TcImports, tcGlobals: TcGlobals) =
     let ccuinfos = tcImports.GetImportedAssemblies()
     let optEnv = Optimizer.IncrementalOptimizationEnv.Empty
-    let optEnv = List.fold (AddExternalCcuToOptimizationEnv tcGlobals) optEnv ccuinfos
+
+    let optEnv =
+        ImmutableArray.fold (AddExternalCcuToOptimizationEnv tcGlobals) optEnv ccuinfos
+
     optEnv
 
 /// Result of the 'FirstLoop' phase
