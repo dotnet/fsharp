@@ -11,7 +11,6 @@ open FSharp.Compiler.HotReload
 open FSharp.Compiler.HotReloadBaseline
 open FSharp.Compiler.Service.Tests.Common
 
-/// Reads of real build output on disk, as a hot reload session reads it after each build.
 module BuildOutputTests =
 
     let private withDirectory test =
@@ -25,7 +24,6 @@ module BuildOutputTests =
         finally
             Directory.Delete(directory, true)
 
-    /// Compiles a library with a portable PDB, and returns the path of the assembly.
     let private build directory (answer: int) =
         Directory.CreateDirectory directory |> ignore
         let sourcePath = Path.Combine(directory, "Library.fs")
@@ -54,14 +52,18 @@ module BuildOutputTests =
         | Ok contents -> contents
         | Error error -> failwith $"The read of '{outputPath}' failed: %A{error}"
 
-    /// Holds a file open the way a build that is writing it does.
     let private holdOpen path =
         new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)
 
     [<Fact>]
     let ``A path that has no assembly while the read waits is missing`` () =
         withDirectory (fun directory ->
-            Assert.Equal(Error BuildOutput.ReadError.Missing, read (Path.Combine(directory, "Library.dll"))))
+            let outputPath = Path.Combine(directory, "Library.dll")
+
+            let result =
+                BuildOutput.readWithPause (fun _ -> async.Return()) outputPath |> Async.RunSynchronouslyImmediate
+
+            Assert.Equal(Error BuildOutput.ReadError.Missing, result))
 
     [<Fact>]
     let ``An assembly that a build writes while the read waits is read once it is stable`` () =
@@ -69,8 +71,7 @@ module BuildOutputTests =
             let outputPath = Path.Combine(directory, "Library.dll")
             let pauses = ref 0
 
-            // The first look finds no file. The build writes the assembly at the first pause and
-            // replaces it at the second, so the read must not take the first assembly it sees.
+            // The replacement has a different size so the test works with coarse file timestamps.
             let build _ =
                 async {
                     pauses.Value <- pauses.Value + 1
@@ -94,7 +95,6 @@ module BuildOutputTests =
             File.WriteAllBytes(outputPath, [| 0uy |])
             let pauses = ref 0
 
-            // Each pause deletes the assembly, or writes a longer one, so no two looks see the same file.
             let rebuild _ =
                 async {
                     pauses.Value <- pauses.Value + 1
