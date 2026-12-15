@@ -175,6 +175,25 @@ let Picked = if true then Root else $"{1}"
         |> typecheck
         |> shouldSucceed
 
+    [<Theory>]
+    [<InlineData("preview")>]
+    [<InlineData("11.2")>]
+    let ``A hole that is not evaluated still has the type its format specifier needs`` (langVersion: string) =
+        FSharp """
+module Program
+
+[<Literal>]
+let Root = "api/v2"
+
+[<Literal>]
+let Unevaluated = false && ($"%d{Root}" = "")
+"""
+        |> withLangVersion langVersion
+        |> typecheck
+        |> shouldFail
+        |> withDiagnostics
+            [ Error 1, Line 8, Col 34, Line 8, Col 38, "The type 'string' is not compatible with any of the types byte,int16,int32,int64,sbyte,uint16,uint32,uint64,nativeint,unativeint, arising from the use of a printf-style format string" ]
+
     [<Fact>]
     let ``Before the preview language version a constant interpolated string is still rejected`` () =
         FSharp """
