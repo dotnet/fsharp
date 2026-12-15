@@ -33,6 +33,24 @@ module private DotnetHost =
         |> Option.map Path.GetFullPath
         |> Option.defaultWith (fun () -> failwith $"Could not locate '{exe}' in <repo>/.dotnet, DOTNET_HOST_PATH or PATH.")
 
+    // A relative path cannot cross drives, so reach the dotnet directory through a link inside the project directory.
+    let linkDotnetDirectory (directory: DirectoryInfo) name =
+        let link = Path.Combine(directory.FullName, name)
+        let target = Path.GetDirectoryName(resolveDotnetHost ())
+
+        if RuntimeInformation.IsOSPlatform OSPlatform.Windows then
+            let startInfo = Diagnostics.ProcessStartInfo("cmd.exe", UseShellExecute = false, CreateNoWindow = true)
+            for argument in [ "/c"; "mklink"; "/J"; link; target ] do
+                startInfo.ArgumentList.Add argument
+            use mklink = Diagnostics.Process.Start startInfo
+            mklink.WaitForExit()
+            Assert.Equal(0, mklink.ExitCode)
+        else
+            Directory.CreateSymbolicLink(link, target) |> ignore
+
+        { new IDisposable with
+            member _.Dispose() = Directory.Delete link }
+
 type FauxHostObject(?executeCompiler: bool) =
     let mutable flags: string[] = [||]
     let mutable sources: string[] = [||]
@@ -240,9 +258,8 @@ type FscFsiMultiThreadedTaskTests() =
                                 toolPaths.Add pathToTool
                                 base.GetProcessStartInfo(pathToTool, commands, responseFileSwitch) }
 
-                let toolDirectory = Path.GetDirectoryName(resolveDotnetHost ()) + string Path.DirectorySeparatorChar
-                let projectDirectory = Uri(directory.FullName + string Path.DirectorySeparatorChar)
-                task.ToolPath <- projectDirectory.MakeRelativeUri(Uri(toolDirectory)).ToString() |> Uri.UnescapeDataString
+                use _ = linkDotnetDirectory directory "dotnet-host"
+                task.ToolPath <- "dotnet-host"
                 task.ToolExe <- if RuntimeInformation.IsOSPlatform OSPlatform.Windows then "dotnet.exe" else "dotnet"
                 task.BuildEngine <- engine
                 task.HostObject <- FauxHostObject(executeCompiler = true)
