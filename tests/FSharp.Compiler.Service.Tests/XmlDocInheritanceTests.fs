@@ -1,15 +1,16 @@
 module FSharp.Compiler.Service.Tests.XmlDocInheritanceTests
 
+open System.Collections.Generic
+open System.Collections.Immutable
 open System.Text.RegularExpressions
 open FSharp.Compiler.Symbols
 open FSharp.Compiler.Xml
 open FSharp.Compiler.XmlDocInheritance
 open Xunit
 
-let expandWith (crefMap: (string * string) list) (implicitTarget: string option) (xml: string) : string =
-    let map = Map.ofList crefMap
+let expandWith (crefMap: ImmutableDictionary<string, string>) (implicitTarget: string option) (xml: string) : string =
     let resolve cref =
-        match map.TryGetValue cref with
+        match crefMap.TryGetValue cref with
         | true, xml -> ValueSome xml
         | _ -> ValueNone
     expandInheritDocFromXmlText resolve implicitTarget Set.empty xml
@@ -49,10 +50,9 @@ let xmlText (xml: FSharpXmlDoc) =
 let ``engine recursively expands multi-level inheritdoc chain`` () =
     let result =
         expandWith
-            [
-                "B", """<inheritdoc cref="C"/>"""
-                "C", """<summary>Leaf summary text</summary>"""
-            ]
+            (ImmutableDictionary<string, string>.Empty
+                .Add("B", """<inheritdoc cref="C"/>""")
+                .Add("C", """<summary>Leaf summary text</summary>"""))
             None
             """<inheritdoc cref="B"/>"""
 
@@ -63,11 +63,10 @@ let ``engine recursively expands multi-level inheritdoc chain`` () =
 let ``engine expands shared diamond target in each branch`` () =
     let result =
         expandWith
-            [
-                "B", """<inheritdoc cref="C"/>"""
-                "C", """<v>shared</v>"""
-                "D", """<inheritdoc cref="C"/>"""
-            ]
+            (ImmutableDictionary<string, string>.Empty
+                .Add("B", """<inheritdoc cref="C"/>""")
+                .Add("C", """<v>shared</v>""")
+                .Add("D", """<inheritdoc cref="C"/>"""))
             None
             """<part1><inheritdoc cref="B"/></part1><part2><inheritdoc cref="D"/></part2>"""
 
@@ -78,7 +77,7 @@ let ``engine expands shared diamond target in each branch`` () =
 let ``engine removes self-cycle inheritdoc`` () =
     let result =
         expandWith
-            [ "A", """<inheritdoc cref="A"/>""" ]
+            (ImmutableDictionary<string, string>.Empty.Add("A", """<inheritdoc cref="A"/>"""))
             None
             """<inheritdoc cref="A"/>"""
 
@@ -88,10 +87,9 @@ let ``engine removes self-cycle inheritdoc`` () =
 let ``engine removes indirect cycle inheritdoc`` () =
     let result =
         expandWith
-            [
-                "A", """<inheritdoc cref="B"/>"""
-                "B", """<inheritdoc cref="A"/>"""
-            ]
+            (ImmutableDictionary<string, string>.Empty
+                .Add("A", """<inheritdoc cref="B"/>""")
+                .Add("B", """<inheritdoc cref="A"/>"""))
             None
             """<inheritdoc cref="A"/>"""
 
@@ -101,9 +99,8 @@ let ``engine removes indirect cycle inheritdoc`` () =
 let ``engine path selects summary without remarks`` () =
     let result =
         expandWith
-            [
-                "A", """<summary>Selected summary</summary><remarks>Skipped remarks</remarks>"""
-            ]
+            (ImmutableDictionary<string, string>.Empty
+                .Add("A", """<summary>Selected summary</summary><remarks>Skipped remarks</remarks>"""))
             None
             """<inheritdoc cref="A" path="/summary"/>"""
 
@@ -115,9 +112,8 @@ let ``engine path selects summary without remarks`` () =
 let ``engine default inheritdoc excludes top-level overloads`` () =
     let result =
         expandWith
-            [
-                "A", """<overloads>Skipped overload text</overloads><summary>Kept summary text</summary>"""
-            ]
+            (ImmutableDictionary<string, string>.Empty
+                .Add("A", """<overloads>Skipped overload text</overloads><summary>Kept summary text</summary>"""))
             None
             """<inheritdoc cref="A"/>"""
 
@@ -129,7 +125,7 @@ let ``engine default inheritdoc excludes top-level overloads`` () =
 [<Fact>]
 let ``engine removes unresolvable cref inheritdoc and preserves surrounding content`` () =
     let result =
-        expandWith [] None """<summary>Before <inheritdoc cref="Missing"/> After</summary>"""
+        expandWith (ImmutableDictionary<string, string>.Empty) None """<summary>Before <inheritdoc cref="Missing"/> After</summary>"""
 
     Assert.Contains("Before", result)
     Assert.Contains("After", result)
@@ -139,7 +135,7 @@ let ``engine removes unresolvable cref inheritdoc and preserves surrounding cont
 let ``engine removes invalid XPath inheritdoc without inherited content`` () =
     let result =
         expandWith
-            [ "A", """<summary>Inherited summary</summary>""" ]
+            (ImmutableDictionary<string, string>.Empty.Add("A", """<summary>Inherited summary</summary>"""))
             None
             """<summary>Before <inheritdoc cref="A" path="///["/> After</summary>"""
 
@@ -152,7 +148,7 @@ let ``engine removes invalid XPath inheritdoc without inherited content`` () =
 let ``engine removes malformed inherited content inheritdoc`` () =
     let result =
         expandWith
-            [ "A", """<summary>Malformed summary""" ]
+            (ImmutableDictionary<string, string>.Empty.Add("A", """<summary>Malformed summary"""))
             None
             """Before <inheritdoc cref="A"/> After"""
 
@@ -163,7 +159,7 @@ let ``engine removes malformed inherited content inheritdoc`` () =
 
 [<Fact>]
 let ``engine removes implicit inheritdoc without target`` () =
-    let result = expandWith [] None """<summary>Before <inheritdoc/> After</summary>"""
+    let result = expandWith (ImmutableDictionary<string, string>.Empty) None """<summary>Before <inheritdoc/> After</summary>"""
 
     Assert.Contains("Before", result)
     Assert.Contains("After", result)
@@ -291,7 +287,7 @@ let ``engine does not leak implicit target across cref chains`` () =
     // NOT A's implicit target. The bogus implicit target below must never be consulted.
     let result =
         expandWith
-            [ "B", """<summary>B summary</summary><inheritdoc/>""" ]
+            (ImmutableDictionary<string, string>.Empty.Add("B", """<summary>B summary</summary><inheritdoc/>"""))
             (Some "SHOULD_NOT_BE_USED")
             """<inheritdoc cref="B"/>"""
 
@@ -662,7 +658,7 @@ let ``engine path filter selecting text nodes degrades gracefully`` () =
     // swallow it and degrade to dropping the directive rather than crashing.
     let result =
         expandWith
-            [ "B", "<summary>Hello <b>world</b></summary>" ]
+            (ImmutableDictionary<string, string>.Empty.Add("B", "<summary>Hello <b>world</b></summary>"))
             None
             """<inheritdoc cref="B" path="/summary/node()"/>"""
 
@@ -676,10 +672,9 @@ let ``engine explicit cref recursion does not leak the caller's implicit target`
     // in, injecting the wrong ("CALLER") documentation.
     let result =
         expandWith
-            [
-                "Other", "<summary>OTHER <inheritdoc/></summary>"
-                "Caller", "<summary>CALLER</summary>"
-            ]
+            (ImmutableDictionary<string, string>.Empty
+                .Add("Other", "<summary>OTHER <inheritdoc/></summary>")
+                .Add("Caller", "<summary>CALLER</summary>"))
             (Some "Caller")
             """<inheritdoc cref="Other"/>"""
 
@@ -923,8 +918,9 @@ let ``engine caps a deep acyclic inheritdoc chain`` () =
     // instead of resolving all the way to the leaf.
     let depth = 300
     let crefMap =
-        [ for i in 0 .. depth - 1 -> $"c{i}", $"""<inheritdoc cref="c{i + 1}"/>""" ]
-        @ [ $"c{depth}", "<summary>DEEP LEAF CONTENT</summary>" ]
+        seq { for i in 0 .. depth - 1 -> KeyValuePair($"c{i}", $"""<inheritdoc cref="c{i + 1}"/>""") }
+        |> ImmutableDictionary.CreateRange
+        |> _.Add($"c{depth}", "<summary>DEEP LEAF CONTENT</summary>")
 
     let result = expandWith crefMap None """<inheritdoc cref="c0"/>"""
 
@@ -939,8 +935,9 @@ let ``engine survives an extremely deep acyclic inheritdoc chain without overflo
     // guarantee is simply that this returns at all.
     let depth = 50000
     let crefMap =
-        [ for i in 0 .. depth - 1 -> $"c{i}", $"""<inheritdoc cref="c{i + 1}"/>""" ]
-        @ [ $"c{depth}", "<summary>UNREACHABLE LEAF</summary>" ]
+        seq { for i in 0 .. depth - 1 -> KeyValuePair($"c{i}", $"""<inheritdoc cref="c{i + 1}"/>""") }
+        |> ImmutableDictionary.CreateRange
+        |> _.Add($"c{depth}", "<summary>UNREACHABLE LEAF</summary>")
 
     let result = expandWith crefMap None """<inheritdoc cref="c0"/>"""
 
@@ -956,7 +953,7 @@ let ``engine splices whole inherited doc when inheritdoc is nested inside an ele
     // and works correctly; this test pins the nested-case behavior so a future change is deliberate.
     let bDoc = "<summary>Base summary</summary><remarks>Base remarks</remarks>"
     let src = """<summary>Prefix <inheritdoc cref="B"/> suffix</summary>"""
-    let result = expandWith [ "B", bDoc ] None src
+    let result = expandWith (ImmutableDictionary<string, string>.Empty.Add("B", bDoc)) None src
 
     Assert.Contains("Base summary", result)
     Assert.Contains("Base remarks", result)

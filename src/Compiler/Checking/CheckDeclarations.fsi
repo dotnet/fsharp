@@ -16,7 +16,7 @@ open FSharp.Compiler.TypedTree
 val AddLocalRootModuleOrNamespace: TcGlobals -> ImportMap -> range -> TcEnv -> ModuleOrNamespaceType -> TcEnv
 
 val CreateInitialTcEnv:
-    TcGlobals * ImportMap * range * assemblyName: string * ImmutableArray<CcuThunk * string list * string list> ->
+    TcGlobals * ImportMap * range * assemblyName: string * ImmutableArray<struct (CcuThunk * string[] * string[])> ->
         OpenDeclaration list * TcEnv
 
 val AddCcuToTcEnv:
@@ -26,8 +26,8 @@ val AddCcuToTcEnv:
     TcEnv *
     assemblyName: string *
     ccu: CcuThunk *
-    autoOpens: string list *
-    internalsVisibleToAttributes: string list ->
+    autoOpens: string[] *
+    internalsVisibleToAttributes: string[] ->
         OpenDeclaration list * TcEnv
 
 type TopAttribs =
