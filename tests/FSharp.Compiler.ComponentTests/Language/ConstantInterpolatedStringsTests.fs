@@ -116,6 +116,8 @@ type FromLiteral = Provided.Text<Items>"""
     [<InlineData("{-0.0}", 267)>]
     [<InlineData("{0.00001}", 267)>]
     [<InlineData("{1e15}", 267)>]
+    [<InlineData("{2.0 ** 2.0}", 267)>]
+    [<InlineData("{1.0 ** (0.0 / 0.0)}", 267)>]
     [<InlineData("{1.5f}", 267)>]
     [<InlineData("{Root,10}", 267)>]
     [<InlineData("%x{Version}", 267)>]

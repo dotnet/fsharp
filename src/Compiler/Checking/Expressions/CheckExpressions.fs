@@ -4293,9 +4293,22 @@ let tryEvalConstant (g: TcGlobals) (expr: Expr) =
     | ReportedError _
     | :? DivideByZeroException -> ValueNone
 
+// Math.Pow gives different results on .NET Framework and .NET, such as 1.0 ** nan
+let usesExponentiation (g: TcGlobals) (expr: Expr) =
+    let folder =
+        { ExprFolder0 with
+            exprIntercept =
+                fun _ noInterceptF found expr ->
+                    match expr with
+                    | SpecificBinopExpr g g.exponentiation_vref _ -> true
+                    | _ -> found || noInterceptF found expr }
+
+    FoldExpr folder false expr
+
 let tryConstantHoleText (g: TcGlobals) (formatting: SynInterpolationFormatting) (hole: Expr) =
     match formatting, tryEvalConstant g hole with
-    | SynInterpolationFormatting.DotNet(None, None), ValueSome(Expr.Const(ConstText text, _, ty)) when not (isEnumTy g ty) -> ValueSome text
+    | SynInterpolationFormatting.DotNet(None, None), ValueSome(Expr.Const(ConstText text, _, ty)) when not (isEnumTy g ty || usesExponentiation g hole) ->
+        ValueSome text
     | SynInterpolationFormatting.Printf(spec, _), ValueSome(Expr.Const(ConstText text, _, _)) when isBareSpecifierFor g spec (tyOfExpr g hole) -> ValueSome text
     | _ -> ValueNone
 
