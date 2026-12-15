@@ -120,5 +120,38 @@ type Holder(item: int) =
     member _.Value = item
 """,
              Label = "param of a primary constructor documented on the type follows the parameter")>]
+[<InlineData("""
+/// <param name="x">The addend.</param>
+let addOne x = x + 1
+""",
+             "x = x + 1",
+             "``a&b``",
+             """
+/// <param name="a&amp;b">The addend.</param>
+let addOne ``a&b`` = ``a&b`` + 1
+""",
+             Label = "a name with an ampersand is escaped in the tag")>]
+[<InlineData("""
+/// <param name="a&amp;b">The addend.</param>
+let addOne ``a&b`` = ``a&b`` + 1
+""",
+             "a&b`` =",
+             "x",
+             """
+/// <param name="x">The addend.</param>
+let addOne x = x + 1
+""",
+             Label = "an escaped name in the tag is replaced as a whole")>]
+[<InlineData("""
+/// <param name="a.b">The addend.</param>
+let addOne ``a.b`` = ``a.b`` + 1
+""",
+             "a.b`` =",
+             "count",
+             """
+/// <param name="count">The addend.</param>
+let addOne count = count + 1
+""",
+             Label = "a name with a dot in the tag is replaced as a whole")>]
 let ``Renaming a symbol renames the names its doc tags hold`` (source: string, caretAt: string, newName: string, expected: string) =
     Assert.Equal(expected, renamedSource source caretAt newName)

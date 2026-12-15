@@ -34,27 +34,19 @@ type internal InlineRenameLocationSet
     inherit FSharpInlineRenameLocationSet()
 
     static let docTagName (replacementText: string) =
-        if
-            replacementText.StartsWith("'", StringComparison.Ordinal)
-            || replacementText.StartsWith("^", StringComparison.Ordinal)
-        then
-            replacementText.Substring(1)
-        elif Tokenizer.isDoubleBacktickIdent replacementText then
-            replacementText.Substring(2, replacementText.Length - 4)
-        else
-            replacementText
+        let name =
+            if
+                replacementText.StartsWith("'", StringComparison.Ordinal)
+                || replacementText.StartsWith("^", StringComparison.Ordinal)
+            then
+                replacementText.Substring(1)
+            elif Tokenizer.isDoubleBacktickIdent replacementText then
+                replacementText.Substring(2, replacementText.Length - 4)
+            else
+                replacementText
 
-    static let isXmlDocLine (sourceText: SourceText) (span: TextSpan) =
-        let line = sourceText.Lines.GetLineFromPosition(span.Start)
-        let mutable i = line.Start
-
-        while i < line.End && Char.IsWhiteSpace sourceText[i] do
-            i <- i + 1
-
-        i + 3 <= line.End
-        && sourceText[i] = '/'
-        && sourceText[i + 1] = '/'
-        && sourceText[i + 2] = '/'
+        // The name is written into an attribute: ``a&b`` has to become a&amp;b. A "'" stays, as in x'.
+        name.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;")
 
     static let rec applyChanges
         (replacementText: string)
@@ -75,7 +67,7 @@ type internal InlineRenameLocationSet
                         locations
                         |> List.map (fun l ->
                             let text =
-                                if isXmlDocLine oldSource l.TextSpan then
+                                if Tokenizer.isXmlDocLine oldSource l.TextSpan then
                                     docName
                                 else
                                     replacementText
