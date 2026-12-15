@@ -465,3 +465,80 @@ type ProviderShapeValidatorTests() =
         Assert.True(fails (fun c -> Customer(Id = c.Id, Name = "CORRUPTED", City = c.City, Age = -1, Registered = c.Registered)))
         Assert.True(fails (fun c -> Customer(Id = c.Id, Name = c.Name, City = c.City, Age = c.Age)))
         Assert.False(fails copy)
+
+
+/// Whether the last Select of a query names the members of the tuple it builds.
+type FinalProjectionTests() =
+
+    /// The object the last Select of the query builds, or the last operator of the query when that is not a Select.
+    static let lastConstruction (query: Db -> IQueryable<'T>) =
+        let rows = query (Db.inMemory (CapturingQueryProvider()) (Data()))
+
+        match rows.Expression with
+        | :? MethodCallExpression as call when String.Equals(call.Method.Name, "Select", StringComparison.Ordinal) ->
+            match call.Arguments.[1] with
+            | :? UnaryExpression as quote ->
+                match (quote.Operand :?> LambdaExpression).Body with
+                | :? NewExpression as construction -> construction
+                | body -> failwith $"Expected the last Select to build a tuple, got {body}"
+            | argument -> failwith $"Expected a quoted lambda, got {argument}"
+        | expression -> failwith $"Expected the last operator to be a Select, got {expression}"
+
+    [<Fact>]
+    member _.``A tuple that a query selects names its members``() =
+        let construction =
+            lastConstruction (fun db ->
+                query {
+                    for c in db.Customers do
+                    for o in c.Orders do
+                    select (c.Name, o.Id)
+                })
+
+        Assert.Equal([| "Item1"; "Item2" |], [| for m in construction.Members -> m.Name |])
+
+    // EF Core 10 fails with "Nullable object must have a value" on a query that keeps the group of a leftOuterJoin in
+    // scope below a for, when its last Select names the members of the tuple it builds, as a C# anonymous type does
+    [<Fact>]
+    member _.``A tuple that a query selects after the group of a leftOuterJoin does not name its members``() =
+        let construction =
+            lastConstruction (fun db ->
+                query {
+                    for c in db.Customers do
+                    for o in c.Orders do
+                    leftOuterJoin p in db.Products on (c.Id = p.Id) into products
+                    for p in products do
+                    select (c.Name, o.Id, p.Name)
+                })
+
+        Assert.Null construction.Members
+        Assert.Equal(3, construction.Arguments.Count)
+
+    [<Fact>]
+    member _.``A record that a query selects after the group of a leftOuterJoin does not name its members``() =
+        let construction =
+            lastConstruction (fun db ->
+                query {
+                    for c in db.Customers do
+                    for o in c.Orders do
+                    leftOuterJoin p in db.Products on (c.Id = p.Id) into products
+                    for p in products do
+                    select { PersonName = c.Name; PersonAge = o.Id }
+                })
+
+        Assert.Null construction.Members
+        Assert.Equal(2, construction.Arguments.Count)
+
+    [<Fact>]
+    member _.``A struct tuple that a query selects after the group of a leftOuterJoin does not name its members``() =
+        let construction =
+            lastConstruction (fun db ->
+                query {
+                    for c in db.Customers do
+                    for o in c.Orders do
+                    leftOuterJoin p in db.Products on (c.Id = p.Id) into products
+                    for p in products do
+                    select (struct (c.Name, o.Id))
+                })
+
+        Assert.Null construction.Members
+        Assert.Equal(2, construction.Arguments.Count)
