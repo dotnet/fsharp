@@ -50,10 +50,10 @@ type SemanticTokensHandler() =
             cancellationToken: CancellationToken
         ) =
         cancellableTask {
-            let stopwatch = Stopwatch.StartNew()
+            let providerStart = Stopwatch.GetTimestamp()
             let uri = textDocument.Uri
             let telemetry = context.LspServices.GetRequiredService<ILspTelemetry>()
-            let handlerStopwatch = Stopwatch.StartNew()
+            let handlerStart = Stopwatch.GetTimestamp()
             let mutable outcome = "faulted"
             let mutable contextSource = "default"
             let mutable semanticData = false
@@ -169,6 +169,12 @@ type SemanticTokensHandler() =
                     ExceptionDispatchInfo.Capture(error).Throw()
                     return Unchecked.defaultof<_>
             finally
+                // One end timestamp keeps provider_duration_ms >= duration_ms.
+                let endTimestamp = Stopwatch.GetTimestamp()
+
+                let elapsedMs start =
+                    (endTimestamp - start) * 1000L / Stopwatch.Frequency
+
                 Telemetry.reportEvent
                     telemetry
                     TelemetryEvents.GetSemanticTokens
@@ -181,8 +187,8 @@ type SemanticTokensHandler() =
                         "semantic_data_available", semanticData :> obj
                         "synthetic_project", syntheticProject :> obj
                         "token_count", tokenCount :> obj
-                        "provider_duration_ms", stopwatch.ElapsedMilliseconds :> obj
-                        "duration_ms", handlerStopwatch.ElapsedMilliseconds :> obj
+                        "provider_duration_ms", elapsedMs providerStart :> obj
+                        "duration_ms", elapsedMs handlerStart :> obj
                         if documentLength >= 0 then
                             "document_length", documentLength :> obj
                         if spanLength >= 0 then
