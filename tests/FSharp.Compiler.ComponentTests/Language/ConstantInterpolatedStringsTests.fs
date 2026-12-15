@@ -179,6 +179,24 @@ let Text = $"{1m / 0m}"
               Error 837, Line 5, Col 12, Line 5, Col 24, "This is not a valid constant expression" ]
 
     [<Fact>]
+    let ``A numeric hole can have a unit of measure`` () =
+        preview """
+module Program
+
+[<Measure>]
+type m
+
+[<Literal>]
+let Units = $"{5<m>}|{1.5<m>}|{2L<m>}"
+
+printfn "%s|%b" Units (Units = $"{5<m>}|{1.5<m>}|{2L<m>}")
+"""
+        |> asExe
+        |> compileExeAndRun
+        |> shouldSucceed
+        |> withStdOutContains "5|1.5|2|true"
+
+    [<Fact>]
     let ``Only the first hole that breaks a rule is reported`` () =
         preview """
 module Program
