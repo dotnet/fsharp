@@ -2391,17 +2391,7 @@ type internal TypeCheckInfo
     member _.GetReferenceResolutionStructuredToolTipText(line, col, width) =
 
         let pos = mkPos line col
-
-        let isPosMatch (pos, ar: AssemblyReference) : bool =
-            let isRangeMatch = (rangeContainsPos ar.Range pos)
-
-            let isNotSpecialRange =
-                not (equals ar.Range rangeStartup)
-                && not (equals ar.Range range0)
-                && not (equals ar.Range rangeCmdArgs)
-
-            let isMatch = isRangeMatch && isNotSpecialRange
-            isMatch
+        let cursor = mkRange mainInputFileName pos pos
 
         let dataTipOfReferences () =
             let matches =
@@ -2410,11 +2400,10 @@ type internal TypeCheckInfo
                 | Some(loadClosure) ->
                     loadClosure.References
                     |> List.collect snd
-                    |> List.filter (fun ar -> isPosMatch (pos, ar.originalReference))
+                    |> List.filter (fun ar -> rangeContainsRange ar.originalReference.Range cursor)
 
             match matches with
-            | resolved :: _ // Take the first seen
-            | [ resolved ] ->
+            | resolved :: _ -> // Take the first seen
                 let tip =
                     wordL (TaggedText.tagStringLiteral ((resolved.prepareToolTip ()).TrimEnd([| '\n' |])))
 
@@ -2429,7 +2418,7 @@ type internal TypeCheckInfo
                     | None -> None
                     | Some(loadClosure) ->
                         loadClosure.PackageReferences
-                        |> Array.tryFind (fun (m, _) -> rangeContainsPos m pos)
+                        |> Array.tryFind (fun (m, _) -> rangeContainsRange m cursor)
 
                 match matches with
                 | None -> emptyToolTip
