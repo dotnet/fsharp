@@ -722,7 +722,7 @@ module IncrementalBuilderHelpers =
             try
                 let! tcImports = TcImports.BuildNonFrameworkTcImports(tcConfigP, frameworkTcImports, nonFrameworkResolutions, unresolvedReferences, dependencyProvider)
 #if !NO_TYPEPROVIDERS
-                tcImports.GetTypeProviderCcusExcludingBase() |> Seq.iter (fun ccu ->
+                tcImports.GetTypeProviderCcusExcludingBase() |> ImmutableArray.iter (fun ccu ->
                     // When a CCU reports an invalidation, merge them together and just report a
                     // general "imports invalidated". This triggers a rebuild.
                     //

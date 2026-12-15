@@ -1584,11 +1584,10 @@ and [<Sealed>] TcImports
             CheckDisposed()
             RequireTcImportsLock(tcitok, ccuInfos)
 
-            [
-                for x in ccuInfos do
-                    if not x.TypeProviders.IsEmpty then
-                        x.FSharpViewOfMetadata
-            ])
+            ccuInfos
+            |> Seq.filter (fun x -> not x.TypeProviders.IsEmpty)
+            |> Seq.map _.FSharpViewOfMetadata
+            |> ImmutableArray.ofSeq)
 #endif
 
     member tcImports.GetCcusInDeclOrder() =
