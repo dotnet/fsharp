@@ -1,5 +1,4 @@
-/// Structural identities of the definitions and references in a PE image. Hot reload pairs the
-/// rows of two compiles by these identities, never by row number.
+/// Metadata identities for hot reload across recompiles.
 module internal FSharp.Compiler.HotReloadMetadataIdentity
 
 open System
@@ -107,10 +106,8 @@ let private typeOfDefinition reader handle rawTypeKind =
 let private typeOfReference reader handle rawTypeKind =
     nominalType rawTypeKind (typeRefOfPath ILScopeRef.Local (typeReferencePathAt 0 reader handle))
 
-/// Decodes definition signatures into ILType without assembly scopes, so that keys read from a PE
-/// image compare equal to keys built from the ILModuleDef that produced it. A method type parameter
-/// follows the declaring type's parameters, as in ILType.TypeVar; the context is the declaring
-/// type's generic arity.
+/// The provider omits assembly scopes to match keys from ILModuleDef.
+/// Method type parameter indices start after the declaring type's generic parameters.
 type private ScopelessTypeProvider() =
     interface ISignatureTypeProvider<ILType, int> with
         member _.GetPrimitiveType code = primitiveType code
@@ -230,8 +227,6 @@ let readDefinitionTokens (reader: MetadataReader) =
             |> uniqueTokens
     }
 
-/// The parts of a type definition that its existing methods and fields depend on. Two closures
-/// with the same name are the same class only when their shapes are equal.
 type TypeShape =
     {
         Attributes: TypeAttributes

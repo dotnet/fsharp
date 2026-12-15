@@ -76,12 +76,9 @@ type MemberReferenceIdentity =
         Signature: byte[]
     }
 
-/// The deltas applied on top of the original image. The names follow Roslyn's EmitBaseline:
-/// each count or length covers every applied delta, so the next delta's rows and heap offsets
-/// start where they end.
+/// Cumulative metadata offsets and reference tokens for applied deltas.
 type DeltaChain =
     {
-        /// The number of applied deltas.
         Ordinal: int
         /// The EncId of the last applied delta, or Guid.Empty for the original image.
         EncId: Guid
@@ -91,7 +88,6 @@ type DeltaChain =
         BlobStreamLengthAdded: int
         /// The size of the last delta's #GUID stream, which already holds the earlier deltas' GUIDs.
         GuidStreamLengthAdded: int
-        /// Reference rows that deltas appended, so later deltas reuse them.
         AssemblyReferences: Map<ILAssemblyRef, int>
         TypeReferences: Map<ILTypeRef, int>
         MemberReferences: Map<MemberReferenceIdentity, int>
@@ -124,10 +120,8 @@ type FSharpEmitBaseline =
         SynthesizedNameSnapshotSource: SynthesizedNameSnapshotSource
         EncMethodDebugInfos: Map<int, EncMethodDebugInformation>
         EncClosureNames: Map<int, Map<int list, string>>
-        /// The original image that Metadata, PortablePdb and TokenMaps were read from.
+        /// The baseline owns this copy of the assembly image.
         Image: byte[]
-        /// The definitions of the running module by structural key, including those that deltas
-        /// added. Deltas pair fresh definitions with these tokens.
         Definitions: HotReloadMetadataIdentity.DefinitionTokens
         Chain: DeltaChain
     }
