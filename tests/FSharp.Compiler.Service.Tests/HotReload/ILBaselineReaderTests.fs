@@ -231,7 +231,7 @@ module ILBaselineReaderTests =
         Assert.True(result.IsNone, "Should return None for PE file (not PDB)")
 
     [<Fact>]
-    let ``readPortablePdbMetadata parses generated PDB from delta artifacts`` () =
+    let ``readPortablePdbMetadata rejects a PE image`` () =
         let artifacts = MetadataDeltaTestHelpers.emitPropertyDeltaArtifacts None ()
 
         let result = readPortablePdbMetadata artifacts.BaselineBytes
