@@ -167,19 +167,6 @@ module SharedImportedCcuInvalidationTests =
 
     open System.Reflection
 
-    // FSharp.Core has no voption counterpart of Array.tryPick, and the one of FSharp.Editor is not visible to this project
-    module Array =
-        let inline tryPickV ([<InlineIfLambda>] chooser: 'T -> 'U voption) (array: 'T[]) =
-            let rec loop i =
-                if i >= array.Length then
-                    ValueNone
-                else
-                    match chooser array[i] with
-                    | ValueNone -> loop (i + 1)
-                    | res -> res
-
-            loop 0
-
     /// Event<'T>.Publish is an object expression closing over the event, which keeps its handlers in `multicast`
     let private handlerCount (invalidated: IEvent<string>) =
         let flags = BindingFlags.Instance ||| BindingFlags.Public ||| BindingFlags.NonPublic
