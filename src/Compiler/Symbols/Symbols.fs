@@ -253,12 +253,12 @@ module Impl =
                 | Some doc -> Some doc
                 | None ->
                     // 3. Try all loaded CCUs (other F# assemblies)
-                    match allCcus |> List.tryPick (fun ccu -> tryGetXmlDocFromCcu ccu cref) with
+                    match allCcus |> ImmutableArray.tryPick (fun ccu -> tryGetXmlDocFromCcu ccu cref) with
                     | Some doc -> Some doc
                     | None ->
                         // 4. Fall back to external XML documentation files (for IL types like System.Exception)
                         allCcus
-                        |> List.tryPick (fun ccu ->
+                        |> ImmutableArray.tryPick (fun ccu ->
                             match TryFindXmlDocByAssemblyNameAndSig cenv.infoReader ccu.AssemblyName cref with
                             | Some xmlDoc when not xmlDoc.IsEmpty -> Some(xmlDoc.GetXmlText())
                             | _ -> None)

@@ -164,9 +164,9 @@ type TcImports =
     //new: TcImports option -> TcImports
     member DllTable: NameMap<ImportedBinary>
 
-    member GetImportedAssemblies: unit -> ImportedAssembly list
+    member GetImportedAssemblies: unit -> ImmutableArray<ImportedAssembly>
 
-    member GetCcusInDeclOrder: unit -> CcuThunk list
+    member GetCcusInDeclOrder: unit -> ImmutableArray<CcuThunk>
 
 #if !NO_TYPEPROVIDERS
     /// The ccus imported by this layer, not by the framework imports below it (which may be shared between multiple builds),
