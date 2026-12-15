@@ -9,6 +9,7 @@ open Microsoft.VisualStudio.FSharp.Editor
 open FSharp.Compiler.Text
 open FSharp.Editor.Tests.Helpers
 open Microsoft.CodeAnalysis.ExternalAccess.FSharp.NavigateTo
+open Microsoft.VisualStudio.FSharp.Editor.CancellableTasks
 
 module NavigateToSearchServiceTests =
 
@@ -96,3 +97,34 @@ module HeyHo =
     [<Fact>]
     let ``a backticked identifier highlights the matched substring`` () =
         Assert.Equal<string>([ "few" ], matchedTextOf "few" "a few words")
+
+    /// The text of the declaration's name that the results window highlights for the pattern, at the offsets the matcher reports.
+    let highlightedTextIn (source: string) (name: string) (pattern: string) =
+        let document =
+            RoslynTestHelpers.GetLastDocument(RoslynTestHelpers.CreateSolution(source))
+
+        let cache: FSharpNavigableItemsCache = provider.GetExportedValue()
+
+        let item =
+            cache.GetNavigableItems document
+            |> CancellableTask.runSynchronouslyWithoutCancellation
+            |> Array.find (fun item -> item.Name = name)
+
+        match cache.CreateMatcherFor pattern item with
+        | ValueSome patternMatch ->
+            [
+                for span in patternMatch.MatchedSpans -> name.Substring(span.Start, span.Length)
+            ]
+        | ValueNone -> failwith $"%s{pattern} does not match %s{name}"
+
+    [<Theory>]
+    [<InlineData("Alpha.Beta", "Alpha,Beta")>]
+    [<InlineData("Beta", "Beta")>]
+    [<InlineData("A.B", "A,B")>]
+    let ``a top-level module with a dotted name highlights the parts of the name that matched`` (pattern: string, expected: string) =
+        Assert.Equal<string>(expected.Split ',', highlightedTextIn "module Alpha.Beta\nlet value = 1" "Alpha.Beta" pattern)
+
+    [<Fact>]
+    let ``a backticked identifier highlights no more than its name when the pattern spells it in more characters`` () =
+        // "o" with a combining diaeresis is canonically equivalent to "\u00f6", but one character longer.
+        Assert.Equal<string>([ "\u00f6!" ], highlightedTextIn "module M\nlet ``\u00f6!`` = 1" "\u00f6!" "o\u0308!")

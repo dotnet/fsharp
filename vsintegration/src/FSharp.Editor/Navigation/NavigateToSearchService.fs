@@ -69,11 +69,16 @@ type internal FSharpNavigableItemsCache
 
         // The results window highlights spans of the name, but the matcher reports them in the candidate it was
         // given, which carries the container before the name: keep the ones inside the name, at its own offsets.
-        let spansOfName (offset: int) (m: PatternMatch) =
+        // The matcher compares canonically equivalent text, so a span can run past a name that spells the same
+        // characters in fewer code units: it is cut to the name.
+        let spansOfName (name: string) (offset: int) (m: PatternMatch) =
             [|
                 for span in m.MatchedSpans do
-                    if span.Start >= offset then
-                        Microsoft.VisualStudio.Text.Span(span.Start - offset, span.Length)
+                    let start = span.Start - offset
+                    let length = min span.Length (name.Length - start)
+
+                    if start >= 0 && length > 0 then
+                        Microsoft.VisualStudio.Text.Span(start, length)
             |]
             |> ImmutableArray.CreateRange
             |> m.WithMatchedSpans
@@ -85,7 +90,7 @@ type internal FSharpNavigableItemsCache
 
             if item.NeedsBackticks then
                 let matchedSpan start =
-                    ImmutableArray.Create(Microsoft.VisualStudio.Text.Span(start, searchPattern.Length))
+                    ImmutableArray.Create(Microsoft.VisualStudio.Text.Span(start, min searchPattern.Length (name.Length - start)))
 
                 match name.IndexOf(searchPattern, StringComparison.CurrentCultureIgnoreCase) with
                 | i when i > 0 -> ValueSome(PatternMatch(PatternMatchKind.Substring, false, false, matchedSpan i))
@@ -96,10 +101,14 @@ type internal FSharpNavigableItemsCache
                 // full name with dots allows for path matching, e.g.
                 // "f.c.so.elseif" will match "Fantomas.Core.SyntaxOak.ElseIfNode"
                 let container = item.Container.FullName
+                // A top-level module has no container, and its dotted name is the whole candidate: a leading dot
+                // would shift the spans the matcher reports for it.
+                let offset = if container.Length = 0 then 0 else container.Length + 1
+                let candidate = if offset = 0 then name else $"{container}.{name}"
 
-                patternMatcher.TryMatch $"{container}.{name}"
+                patternMatcher.TryMatch candidate
                 |> ValueOption.ofNullable
-                |> ValueOption.map (spansOfName (container.Length + 1))
+                |> ValueOption.map (spansOfName name offset)
 
 [<Export(typeof<IFSharpNavigateToSearchService>); Shared>]
 type internal FSharpNavigateToSearchService [<ImportingConstructor>] (itemsCache: FSharpNavigableItemsCache) =
