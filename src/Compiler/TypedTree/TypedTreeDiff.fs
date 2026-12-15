@@ -16,7 +16,6 @@ open FSharp.Compiler.TypedTree
 open FSharp.Compiler.TypedTreeBasics
 open FSharp.Compiler.TypedTreeOps
 
-/// Separates value declarations from type and module declarations.
 [<RequireQualifiedAccess>]
 type SymbolKind =
     | Value
@@ -99,7 +98,6 @@ type SemanticEdit =
         ContainingEntity: string option
     }
 
-/// Associates a restart reason and message with an optional declaration.
 type RudeEdit =
     {
         Symbol: SymbolId option
@@ -233,15 +231,13 @@ let private compiledTyconName (tcref: TyconRef) =
     with RecoverableException _ ->
         tcref.CompiledName
 
-/// Renders types with their compiled identities so equal display names from different
-/// namespaces or enclosing types cannot collapse to the same hot reload signature.
-/// Preserves abbreviation names that type normalization expands.
+// Preserve abbreviation names that type normalization expands.
 let private tyToString (_: DisplayEnv) (ty: TType) =
     let rec render ty =
         let renderArgs tys =
             tys |> Seq.map render |> String.concat ","
 
-        // A nullable annotation changes emitted NullableAttribute data but not the compiled type.
+        // The compiled type omits the nullness that NullableAttribute records.
         let withNullness (nullness: Nullness) text =
             match nullness.Evaluate() with
             | NullnessInfo.WithNull -> text + "|null"
@@ -275,7 +271,7 @@ let private tyToString (_: DisplayEnv) (ty: TType) =
         | TType_var(typar, nullness) ->
             match typar.Solution with
             | Some solution -> render (addNullnessToTy nullness solution)
-            // Name, unlike DisplayName, omits the stamp of an unnamed inference variable.
+            // DisplayName includes the stamp of an unnamed inference variable.
             | None -> withNullness nullness $"typar:{typar.Name}"
         | TType_measure _ -> normalizeTypeString (ty.ToString())
 
@@ -344,8 +340,7 @@ type private ExpressionIdentityTraversal() =
     let mutable depth = 0
 
     member _.EnterNode() =
-        // Expressions and decision trees share one budget because their mutually
-        // recursive traversal must fail closed before either shape exhausts the stack.
+        // Expressions and decision trees can recurse into each other, so they share one depth limit.
         if depth >= 256 then
             raise (ExpressionIdentityTraversalFailed "Expression identity exceeded the supported nesting depth.")
 
@@ -360,8 +355,7 @@ type private ExpressionIdentityTraversal() =
     member _.ExitLink(expressionRef: Expr ref) =
         activeLinks.Remove expressionRef |> ignore
 
-    /// Names of compiler-generated locals can contain process-unique numbers,
-    /// so their order of first occurrence identifies them.
+    // Names of compiler-generated locals can contain numbers that differ across compilations.
     member _.LocalIdentity(local: Val) =
         if local.IsCompilerGenerated then
             let ordinal =
@@ -486,8 +480,7 @@ let private ilMethodReferenceIdentity (methodRef: ILMethodRef) =
             ilTypeIdentity methodRef.ReturnType
         ]
 
-/// Produces an exhaustive, payload-sensitive identity for every TOp case. Debug-point
-/// payloads are intentionally excluded because they do not alter emitted instructions.
+// Source locations can move between snapshots even when the expressions stay the same.
 let private opIdentity denv traversal (op: TOp) =
     let tyconName = compiledTyconName
 
@@ -578,9 +571,7 @@ let rec private exprIdentityCore (denv: DisplayEnv) (traversal: ExpressionIdenti
     finally
         traversal.ExitNode()
 
-/// Statements, bindings, list elements and computation expression continuations nest in the last child of their node.
-/// Tail calls walk that child, so the length of such a chain consumes neither the stack nor the nesting budget.
-/// Appends each node without its last child to the chain and returns the identity of the final expression.
+// The length of a last-child chain does not count toward the depth limit.
 and private exprChainIdentity denv traversal (chain: ResizeArray<string>) (expr: Expr) =
     let recurse = exprIdentityCore denv traversal
 
@@ -878,8 +869,7 @@ let private slotSignatureIdentity denv signature =
 let private attribIdentity denv attribute =
     attribIdentityCore denv (ExpressionIdentityTraversal()) attribute
 
-/// Captures the GenericParam name and custom attributes that IlxGen.GenGenericParam emits.
-/// typarConstraintsDigest owns the constraints. Erased measure parameters emit no row.
+// IlxGen.GenGenericParams skips erased parameters.
 let private typarMetadataIdentity denv (typars: Typar list) =
     typars
     |> Seq.filter (fun typar -> not typar.IsErased)
@@ -913,14 +903,12 @@ type private EntitySnapshot =
         CompiledFullName: string voption
     }
 
-/// Holds the ordered declarations captured from one implementation file.
 [<Struct>]
 type private FileSnapshot =
     {
         Bindings: Map<string, BindingSnapshot list>
         Entities: Map<string, EntitySnapshot>
         // Startup actions and one-time initializers execute in declaration order.
-        // Source locations can move across builds.
         ModuleActions: struct (string list * string) list
     }
 
@@ -945,9 +933,7 @@ let private bindingKey (snapshot: BindingSnapshot) =
 
     let compiledName = snapshot.Symbol.CompiledName |> Option.defaultValue ""
 
-    // Signature and generic arity participate in deterministic list pairing below. Keeping
-    // them out of the primary key means a changed signature is classified as rude instead
-    // of looking like an unrelated remove/add pair.
+    // A changed signature must stay in the same overload group to report a signature change.
     $"{snapshot.Symbol.QualifiedName}|entity={entityKey}|kind={memberKind}|compiled={compiledName}"
 
 let private entityKey (snapshot: EntitySnapshot) = snapshot.Symbol.QualifiedName
@@ -970,7 +956,6 @@ let private tryGetMethodGenericArity (var: Val) =
         else
             Some(max 0 (valReprInfo.NumTypars - numEnclosingTypars))
 
-/// Captures emitted argument names and attributes, including return-value attributes.
 let private parameterMetadataIdentity denv (var: Val) =
     let argumentIdentity (argument: ArgReprInfo) =
         identityNode
@@ -1040,7 +1025,6 @@ let private bindingMetadataIdentity denv (var: Val) =
             typarMetadataIdentity denv methodTypars
         ]
 
-/// Gets the emitted receiver name when an extension method lacks a signature argument name.
 let private tryExtensionReceiverName (var: Val) expr =
     match var.MemberInfo with
     | Some memberInfo when var.IsExtensionMember && memberInfo.MemberFlags.IsInstance ->
@@ -1178,7 +1162,6 @@ and private snapshotTycon denv path (tycon: Tycon) =
         sb.Append("|constraints:").Append(typarConstraintsDigest denv tycon.Typars)
         |> ignore
 
-        // A type with no members records its type parameter names nowhere else.
         // Abbreviations emit no type definition.
         if not tycon.IsTypeAbbrev then
             sb.Append("|type-parameters:").Append(typarMetadataIdentity denv tycon.Typars)
@@ -1187,7 +1170,7 @@ and private snapshotTycon denv path (tycon: Tycon) =
         sb.Append("|attributes:").Append(tycon.Attribs |> Seq.map (attribIdentity denv) |> identityNode "attributes")
         |> ignore
 
-        // Abstract slots have no body binding, so the entity owns their complete metadata identity.
+        // Abstract slots have no body binding.
         tycon.MembersOfFSharpTyconSorted
         |> Seq.filter _.IsDispatchSlot
         |> Seq.map (fun memberRef ->
@@ -1415,12 +1398,11 @@ let private compareMatchedBinding (baseline: BindingSnapshot) (updated: BindingS
                 Message = "An initializer that already ran cannot be reapplied."
             }
     else
-        // Exact identities detect body changes. Only accepted body edits need hashes.
+        // Use hashes only for diagnostics. Collisions can hide body changes.
         let baselineHash = stableHash baseline.BodyIdentity
         let updatedHash = stableHash updated.BodyIdentity
         Choice1Of2(ValueSome(semanticEdit baseline SemanticEditKind.MethodBody (Some baselineHash) (Some updatedHash)))
 
-/// Pairs one matched declaration with the remaining overload candidates.
 [<Struct>]
 type private ExactBindingMatch =
     {
@@ -1428,7 +1410,6 @@ type private ExactBindingMatch =
         Remaining: BindingSnapshot list
     }
 
-/// Retains exact overload pairs and candidates for deterministic fallback pairing.
 [<Struct>]
 type private BindingMatches =
     {
@@ -1437,7 +1418,6 @@ type private BindingMatches =
         UnmatchedUpdated: BindingSnapshot list
     }
 
-/// Buffers classifications until the file result materializes immutable lists.
 [<Struct>]
 type private BindingComparison =
     {
@@ -1468,7 +1448,7 @@ let private compareBindingLists (baseline: BindingSnapshot list) (updated: Bindi
             {
                 Symbol = Some added.Symbol
                 Kind = RudeEditKind.DeclarationAdded
-                Message = "Declaration addition is not classified by this foundational diff slice."
+                Message = "An added declaration requires a restart."
             }
 
     let rec tryTakeExact signature skipped candidates =
@@ -1482,8 +1462,7 @@ let private compareBindingLists (baseline: BindingSnapshot list) (updated: Bindi
                 }
         | candidate :: tail -> tryTakeExact signature (candidate :: skipped) tail
 
-    // Exact signatures are stable identities within an overload set. Pair them first so
-    // inserting or removing one overload cannot shift unrelated declarations by position.
+    // Match exact signatures first so a removed overload cannot shift unrelated pairs.
     let matches =
         ({
             Pairs = []
@@ -1558,7 +1537,7 @@ let private compareBindings (baseline: Map<string, BindingSnapshot list>) (updat
                     {
                         Symbol = Some added.Symbol
                         Kind = RudeEditKind.DeclarationAdded
-                        Message = "Declaration addition is not classified by this foundational diff slice."
+                        Message = "An added declaration requires a restart."
                     })
 
     {
@@ -1594,7 +1573,7 @@ let private compareEntities (baseline: Map<string, EntitySnapshot>) (updated: Ma
                 {
                     Symbol = Some updatedEntity.Symbol
                     Kind = RudeEditKind.DeclarationAdded
-                    Message = "Type addition is not classified by this foundational diff slice."
+                    Message = "An added type or module requires a restart."
                 }
 
     rude
