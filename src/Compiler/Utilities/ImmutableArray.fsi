@@ -56,8 +56,6 @@ module ImmutableArray =
 
     val choose: chooser: ('T -> 'U option) -> ImmutableArray<'T> -> ImmutableArray<'U>
 
-    val chooseV: chooser: ('T -> 'U voption) -> ImmutableArray<'T> -> ImmutableArray<'U>
-
     val isEmpty: ImmutableArray<'T> -> bool
 
     val fold: folder: ('State -> 'T -> 'State) -> 'State -> ImmutableArray<'T> -> 'State

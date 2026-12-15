@@ -81,20 +81,17 @@ type TypeForwarding(tcImports: TcImports) =
     // Make a dictionary of ccus passed to the compiler will be looked up by qualified assembly name
     let ccuThunksQualifiedName =
         tcImports.GetCcusInDeclOrder()
-        |> ImmutableArray.chooseV (fun ccuThunk ->
-            match ccuThunk.QualifiedName with
-            | Some v -> ValueSome(v, ccuThunk)
-            | None -> ValueNone)
+        |> Seq.choose (fun ccuThunk -> ccuThunk.QualifiedName |> Option.map (fun v -> v, ccuThunk))
         |> dict
 
     // If we can't type forward using exact assembly match, we need to rely on the loader (Policy, Configuration or the coreclr load heuristics), so use try simple name
     let ccuThunksSimpleName =
         tcImports.GetCcusInDeclOrder()
-        |> ImmutableArray.chooseV (fun ccuThunk ->
+        |> Seq.choose (fun ccuThunk ->
             if String.IsNullOrEmpty(ccuThunk.AssemblyName) then
-                ValueNone
+                None
             else
-                ValueSome(ccuThunk.AssemblyName, ccuThunk))
+                Some(ccuThunk.AssemblyName, ccuThunk))
         |> dict
 
     let followTypeForwardForILTypeRef (tref: ILTypeRef) =

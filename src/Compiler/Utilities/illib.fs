@@ -545,6 +545,16 @@ module List =
 
         loop 0 xs
 
+    let inline tryPickV ([<InlineIfLambda>] chooser: 'T -> 'U voption) (l: 'T list) =
+        let mutable res = ValueNone
+        let mutable rest = l
+
+        while res.IsNone && not rest.IsEmpty do
+            res <- chooser rest.Head
+            rest <- rest.Tail
+
+        res
+
     let inline lengthsEqAndForall2 ([<InlineIfLambda>] p) l1 l2 =
         List.length l1 = List.length l2 && ListInline.forall2 p l1 l2
 

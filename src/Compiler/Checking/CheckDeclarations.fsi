@@ -2,6 +2,7 @@
 
 module internal FSharp.Compiler.CheckDeclarations
 
+open System.Collections.Immutable
 open FSharp.Compiler.Diagnostics
 open Internal.Utilities.Library
 open FSharp.Compiler.CheckBasics
@@ -15,7 +16,7 @@ open FSharp.Compiler.TypedTree
 val AddLocalRootModuleOrNamespace: TcGlobals -> ImportMap -> range -> TcEnv -> ModuleOrNamespaceType -> TcEnv
 
 val CreateInitialTcEnv:
-    TcGlobals * ImportMap * range * assemblyName: string * (CcuThunk * string list * string list) list ->
+    TcGlobals * ImportMap * range * assemblyName: string * ImmutableArray<CcuThunk * string list * string list> ->
         OpenDeclaration list * TcEnv
 
 val AddCcuToTcEnv:
