@@ -7,6 +7,7 @@ module internal FSharp.Compiler.CompilerImports
 open System
 open System.Collections.Concurrent
 open System.Collections.Generic
+open System.Collections.Immutable
 open System.Diagnostics
 open System.IO
 open System.IO.Compression
@@ -1609,14 +1610,14 @@ and [<Sealed>] TcImports
         | Some res -> res
         | None -> error (Error(FSComp.SR.buildCouldNotResolveAssembly assemblyName, m))
 
-    member _.GetImportedAssemblies() =
+    member _.GetImportedAssemblies() : ImmutableArray<ImportedAssembly> =
         tciLock.AcquireLock(fun tcitok ->
             CheckDisposed()
             RequireTcImportsLock(tcitok, ccuInfos)
 
             match importsBase with
-            | Some importsBase -> List.append (importsBase.GetImportedAssemblies()) ccuInfos
-            | None -> ccuInfos)
+            | Some importsBase -> importsBase.GetImportedAssemblies().AddRange(ccuInfos)
+            | None -> ImmutableArray.ofSeq ccuInfos)
 
 #if !NO_TYPEPROVIDERS
     member _.GetTypeProviderCcusExcludingBase() =
@@ -1632,7 +1633,7 @@ and [<Sealed>] TcImports
 
     member tcImports.GetCcusInDeclOrder() =
         CheckDisposed()
-        List.map _.FSharpViewOfMetadata (tcImports.GetImportedAssemblies())
+        tcImports.GetImportedAssemblies() |> ImmutableArray.map _.FSharpViewOfMetadata
 
     // This is the main "assembly reference --> assembly" resolution routine.
     member tcImports.FindCcuInfo(ctok, m, assemblyName, lookupOnly) =

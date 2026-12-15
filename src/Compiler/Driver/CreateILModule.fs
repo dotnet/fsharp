@@ -208,7 +208,7 @@ module MainModuleBuilder =
         let numericsAssemblyRef =
             match
                 tcImports.GetImportedAssemblies()
-                |> List.tryFind<ImportedAssembly> (fun a -> a.FSharpViewOfMetadata.AssemblyName = refNumericsDllName)
+                |> ImmutableArray.tryFind (fun a -> a.FSharpViewOfMetadata.AssemblyName = refNumericsDllName)
             with
             | Some asm ->
                 match asm.ILScopeRef with
