@@ -253,15 +253,22 @@ module Impl =
                 | Some doc -> Some doc
                 | None ->
                     // 3. Try all loaded CCUs (other F# assemblies)
-                    match allCcus |> ImmutableArray.tryPick (fun ccu -> tryGetXmlDocFromCcu ccu cref) with
-                    | Some doc -> Some doc
-                    | None ->
+                    match
+                        allCcus
+                        |> ImmutableArray.tryPickV (fun ccu ->
+                            match tryGetXmlDocFromCcu ccu cref with
+                            | Some doc -> ValueSome doc
+                            | None -> ValueNone)
+                    with
+                    | ValueSome doc -> Some doc
+                    | ValueNone ->
                         // 4. Fall back to external XML documentation files (for IL types like System.Exception)
                         allCcus
-                        |> ImmutableArray.tryPick (fun ccu ->
+                        |> ImmutableArray.tryPickV (fun ccu ->
                             match TryFindXmlDocByAssemblyNameAndSig cenv.infoReader ccu.AssemblyName cref with
-                            | Some xmlDoc when not xmlDoc.IsEmpty -> Some(xmlDoc.GetXmlText())
-                            | _ -> None)
+                            | Some xmlDoc when not xmlDoc.IsEmpty -> ValueSome(xmlDoc.GetXmlText())
+                            | _ -> ValueNone)
+                        |> ValueOption.toOption
 
     /// Returns the XML text if it contains an <inheritdoc> element, or None.
     /// Avoids a second GetXmlText() allocation by returning the text for reuse.

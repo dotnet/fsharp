@@ -974,10 +974,9 @@ let GetInitialTcEnv (assemblyName: string, initm: range, tcConfig: TcConfig, tcI
     let initm = initm.StartRange
 
     let ccus =
-        [
-            for asm in tcImports.GetImportedAssemblies() ->
-                asm.FSharpViewOfMetadata, asm.AssemblyAutoOpenAttributes, asm.AssemblyInternalsVisibleToAttributes
-        ]
+        tcImports.GetImportedAssemblies()
+        |> Seq.map (fun asm -> asm.FSharpViewOfMetadata, asm.AssemblyAutoOpenAttributes, asm.AssemblyInternalsVisibleToAttributes)
+        |> Seq.toList
 
     let amap = tcImports.GetImportMap()
 
