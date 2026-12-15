@@ -92,42 +92,11 @@ module internal PervasiveAutoOpens =
     /// We set the limit to be 80k to account for larger pointer sizes for when F# is running 64-bit.
     let LOH_SIZE_THRESHOLD_BYTES = 80_000
 
-    type String with
-
-        member inline x.StartsWithOrdinal(value: string) =
-            x.StartsWith(value, StringComparison.Ordinal)
-
-        member inline x.EndsWithOrdinal(value: string) =
-            x.EndsWith(value, StringComparison.Ordinal)
-
-        member inline x.EndsWithOrdinalIgnoreCase(value: string) =
-            x.EndsWith(value, StringComparison.OrdinalIgnoreCase)
-
-        member inline x.IndexOfOrdinal(value: string) =
-            x.IndexOf(value, StringComparison.Ordinal)
-
-        member inline x.IndexOfOrdinal(value: string, startIndex) =
-            x.IndexOf(value, startIndex, StringComparison.Ordinal)
-
-        member inline x.IndexOfOrdinal(value: string, startIndex, count) =
-            x.IndexOf(value, startIndex, count, StringComparison.Ordinal)
-
     /// Get an initialization hole
     let getHole (r: _ ref) =
         match r.Value with
         | None -> failwith "getHole"
         | Some x -> x
-
-    let reportTime =
-        let mutable tPrev: (IDisposable | null) = null
-
-        fun descr ->
-            if isNotNull tPrev then
-                (!!tPrev).Dispose()
-                tPrev <- null
-
-            if descr <> "Finish" then
-                tPrev <- FSharp.Compiler.Diagnostics.Activity.Profiling.startAndMeasureEnvironmentStats descr
 
     let foldOn p f z x = f z (p x)
 
@@ -778,19 +747,25 @@ module List =
 
         go state list []
 
-    let stableTopologicalSort (mustPrecede: 'T -> 'T -> bool) (xs: 'T list) =
+    let stableTopologicalSortBy (priority: 'T -> int) (mustPrecede: 'T -> 'T -> bool) (xs: 'T list) =
         let rec emit remaining =
-            match remaining with
-            | [] -> []
+            let ready =
+                remaining
+                |> List.mapi (fun index x -> index, x)
+                |> List.filter (fun (_, x) -> remaining |> List.forall (fun y -> not (mustPrecede y x)))
+
+            match ready with
+            | [] -> remaining
             | _ ->
-                // A node is ready once nothing still remaining must precede it. List.partition is stable,
-                // so ready nodes keep their original order; a leftover cycle is emitted in original order.
-                match
+                let selectedIndex, selected =
+                    ready |> List.minBy (fun (index, x) -> priority x, index)
+
+                let rest =
                     remaining
-                    |> List.partition (fun x -> remaining |> List.forall (fun y -> not (mustPrecede y x)))
-                with
-                | [], cycle -> cycle
-                | ready, rest -> ready @ emit rest
+                    |> List.mapi (fun index x -> index, x)
+                    |> List.choose (fun (index, x) -> if index = selectedIndex then None else Some x)
+
+                selected :: emit rest
 
         emit xs
 

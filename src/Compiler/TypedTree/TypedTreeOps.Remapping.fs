@@ -1272,7 +1272,8 @@ module internal ExprFreeVars =
                 sln.Value
                 (accFreeVarsInTys opts tys (accFreeVarsInTys opts argTys (Option.foldBack (accFreeVarsInTy opts) retTy acc)))
 
-        | TOp.LValueOp(_, vref) -> accFreeValRef opts vref acc
+        | TOp.LValueOp(_, vref)
+        | TOp.DebugLocalScope(vref, _) -> accFreeValRef opts vref acc
 
         | TOp.ILCall(_, isProtected, _, _, valUseFlag, _, _, _, enclTypeInst, methInst, retTypes) ->
             accFreeVarsInTys
@@ -2061,6 +2062,7 @@ module internal ExprRemapping =
                 TOp.ILAsm(instrs, retTypes2)
         | TOp.TraitCall traitInfo -> TOp.TraitCall(remapTraitInfo tmenv traitInfo)
         | TOp.LValueOp(kind, lvr) -> TOp.LValueOp(kind, remapValRef tmenv lvr)
+        | TOp.DebugLocalScope(vref, name) -> TOp.DebugLocalScope(remapValRef tmenv vref, name)
         | TOp.ILCall(isVirtual,
                      isProtected,
                      isStruct,
@@ -2337,10 +2339,10 @@ module internal ExprRemapping =
 
             tcref.Deref
 
-        (tycons, tyconsR)
-        ||> List.iter2 (fun tcd tcdR ->
-            let lookupTycon tycon = lookupTycon tycon
+        let remapModulType (tcd: Tycon) (tcdR: Tycon) =
+            tcdR.entity_modul_type <- MaybeLazy.Strict(tcd.entity_modul_type.Value |> mapImmediateValsAndTycons lookupTycon lookupVal)
 
+        let remapClonedTycon (tcd: Tycon) (tcdR: Tycon) =
             let tpsR, tmenvinner2 =
                 tmenvCopyRemapAndBindTypars (remapAttribs ctxt tmenvinner) tmenvinner tcd.Typars
 
@@ -2349,7 +2351,7 @@ module internal ExprRemapping =
             tcdR.entity_tycon_repr <- tcd.entity_tycon_repr |> remapTyconRepr ctxt tmenvinner2
             let typeAbbrevR = tcd.TypeAbbrev |> Option.map (remapType tmenvinner2)
             tcdR.entity_tycon_tcaug <- tcd.entity_tycon_tcaug |> remapTyconAug tmenvinner2
-            tcdR.entity_modul_type <- MaybeLazy.Strict(tcd.entity_modul_type.Value |> mapImmediateValsAndTycons lookupTycon lookupVal)
+            remapModulType tcd tcdR
             let exnInfoR = tcd.ExceptionInfo |> remapTyconExnInfo ctxt tmenvinner2
 
             match tcdR.entity_opt_data with
@@ -2362,7 +2364,13 @@ module internal ExprRemapping =
                         }
             | _ ->
                 tcdR.SetTypeAbbrev typeAbbrevR
-                tcdR.SetExceptionInfo exnInfoR)
+                tcdR.SetExceptionInfo exnInfoR
+
+        match compgen with
+        // copyTycon returned each tycon itself. Other files' optimization may be reading it concurrently,
+        // so its typars and representation stay untouched; only its vals may have been copied.
+        | OnlyCloneExprVals -> List.iter2 remapModulType tycons tyconsR
+        | _ -> List.iter2 remapClonedTycon tycons tyconsR
 
         tyconsR, vsR, tmenvinner
 
@@ -2771,6 +2779,7 @@ module internal ExprAnalysis =
         | Expr.DebugPoint(_, e)
         | Expr.StaticOptimization(_, _, e, _)
         | Expr.LetRec(_, e, _, _) -> tyOfExpr g e
+        | Expr.Op(TOp.DebugLocalScope _, _, [ body ], _) -> tyOfExpr g body
         | Expr.Op(op, tinst, _, _) ->
             match op with
             | TOp.Coerce ->
@@ -2825,6 +2834,7 @@ module internal ExprAnalysis =
                 (match tinst with
                  | [ rtn_ty ] -> rtn_ty
                  | _ -> failwith "bad TOp.Reraise node")
+            | TOp.DebugLocalScope _ -> failwith "bad TOp.DebugLocalScope node"
             | TOp.Goto _
             | TOp.Label _
             | TOp.Return ->

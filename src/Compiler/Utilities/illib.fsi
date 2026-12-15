@@ -49,24 +49,8 @@ module internal PervasiveAutoOpens =
     /// We set the limit to be 80k to account for larger pointer sizes for when F# is running 64-bit.
     val LOH_SIZE_THRESHOLD_BYTES: int
 
-    val reportTime: (string -> unit)
-
     /// Get an initialization hole
     val getHole: r: 'a option ref -> 'a
-
-    type String with
-
-        member inline StartsWithOrdinal: value: string -> bool
-
-        member inline EndsWithOrdinal: value: string -> bool
-
-        member inline EndsWithOrdinalIgnoreCase: value: string -> bool
-
-        member inline IndexOfOrdinal: value: string -> int
-
-        member inline IndexOfOrdinal: value: string * startIndex: int -> int
-
-        member inline IndexOfOrdinal: value: string * startIndex: int * count: int -> int
 
     type Async with
 
@@ -262,9 +246,9 @@ module internal List =
             struct ('Result list * 'State)
 
     /// Stable topological sort by a 'mustPrecede' relation ('mustPrecede x y' means x must come before y).
-    /// Independent elements keep their original order; any leftover dependency cycle is emitted in original
-    /// order. O(n²) per emitted layer, so intended for small inputs.
-    val stableTopologicalSort: mustPrecede: ('T -> 'T -> bool) -> xs: 'T list -> 'T list
+    /// Selects the lowest-priority ready element after each emission, preserving original order among ties.
+    /// If none is ready, the remaining elements are emitted in original order.
+    val stableTopologicalSortBy: priority: ('T -> int) -> mustPrecede: ('T -> 'T -> bool) -> xs: 'T list -> 'T list
 
 module internal ResizeArray =
 
