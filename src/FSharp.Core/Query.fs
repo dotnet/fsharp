@@ -748,6 +748,41 @@ module Query =
         /// At the very outer of a query or nested query - can't eliminate redundant 'Select'
         | No = 1
 
+    /// Whether the type is an AnonymousObject that the translation builds, holding a sequence as one of its items: the
+    /// group of a `leftOuterJoin ... into`, which the query keeps in scope after it has taken the rows from it.
+    let CarriesSequence (ty: Type) =
+        ty.IsGenericType
+        && obj.ReferenceEquals(ty.Assembly, typeof<unit>.Assembly)
+        && ty.Name.StartsWith("AnonymousObject", StringComparison.Ordinal)
+        && ty.GetGenericArguments() |> Array.exists IsIEnumerableTy
+
+    /// Whether the expression, or the type of any expression in it, is such an AnonymousObject, or a sequence of them.
+    let rec ChainCarriesSequence (expr: Expr) =
+        let carries (ty: Type) =
+            CarriesSequence ty || (ty.IsGenericType && ty.GetGenericArguments() |> Array.exists CarriesSequence)
+
+        carries expr.Type
+        || (match expr with
+            | ExprShape.ShapeVar _ -> false
+            | ExprShape.ShapeLambda(_, body) -> ChainCarriesSequence body
+            | ExprShape.ShapeCombination(_, args) -> List.exists ChainCarriesSequence args)
+
+    /// The tuple or record that the selector builds, as a constructor call that names no member. EF Core 10 fails
+    /// with "Nullable object must have a value" on a query whose items carry such a group when its last Select names
+    /// the members it builds, as a C# anonymous type does, so that Select is built the way it was before the members
+    /// were named.
+    let WithoutMemberNames (body: Expr) =
+        match body with
+        | Patterns.NewTuple args
+        | Patterns.NewStructTuple args ->
+            match Microsoft.FSharp.Reflection.FSharpValue.PreComputeTupleConstructorInfo body.Type with
+            | ctor, None -> Expr.NewObject(ctor, args)
+            | _ -> body
+        | Patterns.NewRecord(recordTy, args) ->
+            let ctor = Microsoft.FSharp.Reflection.FSharpValue.PreComputeRecordConstructorInfo(recordTy, System.Reflection.BindingFlags.Public ||| System.Reflection.BindingFlags.NonPublic)
+            if ctor.IsPublic then Expr.NewObject(ctor, args) else body
+        | _ -> body
+
     let MakeSelect =
         let FQ = MakeGenericStaticMethod (methodhandleof (fun (x, y: Expression<Func<_, _>>) -> Queryable.Select(x, y)))
         let FE = MakeGenericStaticMethod (methodhandleof (fun (x, y: Func<_, _>) -> Enumerable.Select(x, y)))
@@ -759,6 +794,7 @@ module Query =
             | _ ->
             let srcItemTy = v.Type
             let targetTy = f.Type
+            let f = if isIQ && ChainCarriesSequence src then WithoutMemberNames f else f
             let selector = Expr.NewDelegate (MakeQueryFuncTy(srcItemTy, targetTy), [v], f)
 
             if isIQ then
