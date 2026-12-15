@@ -777,7 +777,14 @@ module NavigateTo =
 
     let rec private isUnitType synType =
         match synType with
-        | SynType.LongIdent(SynLongIdent([ id ], _, _)) -> id.idText = "unit"
+        | SynType.LongIdent(SynLongIdent(ids, _, _)) ->
+            // `unit` lives in `Microsoft.FSharp.Core`, which every file opens; a signature may spell the namespace out.
+            match ids |> List.map _.idText with
+            | [ "unit" ]
+            | [ "Core"; "unit" ]
+            | [ "FSharp"; "Core"; "unit" ]
+            | [ "Microsoft"; "FSharp"; "Core"; "unit" ] -> true
+            | _ -> false
         | SynType.Paren(innerType, _)
         | SynType.WithGlobalConstraints(innerType, _, _)
         // `val f: u: unit -> int` names the argument the compiler drops, so the name must not hide it.
