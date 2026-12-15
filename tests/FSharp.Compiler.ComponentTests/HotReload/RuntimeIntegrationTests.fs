@@ -5260,9 +5260,7 @@ type Type =
 
     [<Fact>]
     let ``ApplyUpdate succeeds for plain method gaining a while loop`` () =
-        // while/for/try lower to ordinary IL inside the method body; previously the
-        // blanket lowered-shape digest misclassified their introduction as a
-        // state-machine shape change (FSHRDL013).
+        // Plain loops lower inside the method body and leave the state-machine layout intact.
         let baseline =
             """
 namespace Sample

@@ -445,10 +445,7 @@ type TypeCheckingConfig =
         DumpGraph: bool
     }
 
-/// Artifacts captured from a single baseline emit pass.
-///
-/// These bytes/maps are reused to start or refresh a hot reload baseline without
-/// running a second IL writer pass that could diverge from what hit disk.
+/// The bytes and metadata tokens must come from the same emit.
 type CompilerEmitArtifacts =
     {
         /// Output identity that owns the captured baseline.
@@ -459,15 +456,10 @@ type CompilerEmitArtifacts =
         PortablePdbBytes: byte[] option
         IlxGenEnvSnapshot: FSharp.Compiler.IlxGen.IlxGenEnvSnapshot option
         OptimizedImpls: CheckedAssemblyAfterOptimization
-        /// Per-method closure-class name tables (occurrence-chain -> emitted closure type
-        /// name) keyed by IL method name, joined in the emit path from the IlxGen
-        /// stamp -> name recording and the typed-tree lambda occurrence extraction.
-        /// Empty for flag-off compiles.
+        /// Closure class names by IL method name and lambda occurrence chain.
         ClosureNameRows: Map<string, Map<int list, string>>
     }
 
-/// Adapter interface that lets the core emit pipeline remain unaware of hot reload
-/// implementation details while still offering extension points for capture/fallback flows.
 type ICompilerEmitHook =
     /// Collects module debug records from the active extension after code generation.
     abstract GetModuleCustomDebugInfo:
@@ -476,11 +468,7 @@ type ICompilerEmitHook =
     abstract ValidateConfiguration:
         emitCaptureArtifacts: bool * debugInfo: bool * embeddedPdb: bool * localOptimizationsEnabled: bool -> unit
 
-    /// Runs after type checking/optimization and immediately before IlxGen lowering. The
-    /// hook receives the typed implementation files being lowered so the hot reload
-    /// closure mapping can extract lambda occurrences from the SAME tree IlxGen lowers
-    /// (stamp-keyed) and install per-compile naming state on the compilation's
-    /// CompilerGlobalState (tcGlobals.CompilerGlobalState).
+    /// Closure stamps must come from the same optimized tree that IlxGen lowers.
     abstract PrepareForCodeGeneration:
         emitCaptureArtifacts: bool *
         outputPath: string *
@@ -491,8 +479,7 @@ type ICompilerEmitHook =
     abstract BeforeFileEmit:
         emitCaptureArtifacts: bool * compilerGlobalState: FSharp.Compiler.CompilerGlobalState.CompilerGlobalState -> unit
 
-    /// Attempts to perform the final emit phase and capture baseline artifacts in one pass.
-    /// Returns true when the hook handled emission; false means caller must use normal emit.
+    /// If the hook returns false, the caller must emit the output.
     abstract TryEmitWithArtifacts:
         emitCaptureArtifacts: bool *
         compilerGlobalState: FSharp.Compiler.CompilerGlobalState.CompilerGlobalState *

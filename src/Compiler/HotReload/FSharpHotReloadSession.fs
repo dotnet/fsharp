@@ -480,13 +480,6 @@ type internal FSharpHotReloadService
         // not surface as a symbol edit, but it still requires a rebuilt output assembly before
         // a delta can be emitted.
         (trackedInputsChanged: bool)
-        // Experimental (dotnet/fsharp#19941 dev-loop track): when
-        // FSHARP_HOTRELOAD_INPROCESS_COMPILE is truthy, this recompiles the output assembly
-        // in-process from the just-produced check results instead of requiring an external
-        // `dotnet build` before the delta can be emitted. Consumer-facing contract is
-        // unchanged (deltas are still diffed against the same on-disk obj DLL); the external
-        // build remains the default and is unaffected when the flag is unset. Parity caveats
-        // for the in-process emit path are tracked alongside #19941.
         (inProcessCompile: (FSharpCheckProjectResults * string * HotReloadEmitNaming -> Async<HotReloadInProcessCompileResult>) option)
         =
         let shouldTraceTiming = traceTiming.Value
@@ -562,11 +555,6 @@ type internal FSharpHotReloadService
                             return Result.Error FSharpHotReloadError.NoActiveSession
                         else
 
-                            // Experimental (dotnet/fsharp#19941 dev-loop track): recompile the output
-                            // assembly in-process for this session-tracked project. Runs after session
-                            // validation (untracked projects never reach here) and before the
-                            // File.Exists/stable-file/fingerprint pipeline, which must observe the
-                            // freshly written output. Flag off: no code path change beyond the env read.
                             let! inProcessCompileResult =
                                 if not (isEnvVarTruthy EnvironmentVariableNames.HotReloadInProcessCompile) then
                                     async.Return(Result.Ok None)
@@ -578,9 +566,6 @@ type internal FSharpHotReloadService
                                             let outputFingerprintBeforeCompile = tryGetOutputFingerprint outputPath
 
                                             try
-                                                // The compile returns the emitted module (refs normalized as
-                                                // written) so the delta path can consume it directly instead of
-                                                // re-parsing the file it just wrote.
                                                 let! freshModule =
                                                     timeAsync "inProcessCompile" (fun () ->
                                                         async {
@@ -702,8 +687,7 @@ type internal FSharpHotReloadService
                                     let ilModuleResult: Result<_, FSharpHotReloadError> =
                                         match inProcessCompileResult with
                                         | Some result ->
-                                            // In-process compile already holds the emitted module; skip the
-                                            // on-disk re-parse of the file this process just wrote.
+                                            // A concurrent build can replace the file. Use the image from this emit.
                                             Ok(result.IlModule, result.EmittedArtifacts.AssemblyBytes)
                                         | None ->
                                             try

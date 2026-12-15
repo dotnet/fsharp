@@ -16,7 +16,6 @@ open FSharp.Compiler.Text
 open FSharp.Compiler.Tokenization
 
 module internal HotReloadIncrementalEmit =
-    /// Runs the incremental path and falls back to the full threaded optimizer if it fails.
     val runWithFallback: incremental: (unit -> 'T) -> fallback: (unit -> 'T) -> 'T
 
 /// Used to parse and check F# source code.
@@ -532,10 +531,7 @@ type public FSharpChecker =
     member internal FrameworkImportsCache: FrameworkImportsCache
     member internal ReferenceResolver: LegacyReferenceResolver
 
-    /// Compile a DLL from cached typecheck results, with optimizer passes or a reusable optimizer prefix.
-    /// For dev-loop use only. Requires keepAssemblyContents=true.
-    /// Writes the assembly and portable PDB to outfile and returns the emitted module plus the
-    /// bytes and token mappings from the same write for direct in-memory consumption.
+    /// Requires keepAssemblyContents=true. Returns the DLL, PDB, and token mappings from the same emit.
     member internal CompileFromCheckedProject:
         results: FSharpCheckProjectResults * outfile: string * naming: FSharp.Compiler.HotReload.HotReloadEmitNaming ->
             Async<FSharp.Compiler.HotReload.HotReloadInProcessCompileResult>

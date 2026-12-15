@@ -224,7 +224,6 @@ module internal HotReloadIncrementalEmit =
                 // Preserve file order without an intermediate output array.
                 Array.foldBack (fun step outputs -> (step.Output, step.OptimizationInfo) :: outputs) updatedSteps [])
 
-    /// Runs the incremental path and falls back to the full threaded optimizer if it fails.
     let runWithFallback incremental fallback =
         try
             incremental ()
@@ -1177,10 +1176,6 @@ type FSharpChecker
 
     member internal _.FrameworkImportsCache = backgroundCompiler.FrameworkImportsCache
 
-    /// Compile a DLL from cached typecheck results, with optimizer passes or a reusable optimizer prefix.
-    /// For dev-loop use only. Requires keepAssemblyContents=true.
-    /// Writes the assembly and portable PDB to outfile and returns the emitted module
-    /// parsed back from the written bytes.
     member internal this.CompileFromCheckedProject(results: FSharpCheckProjectResults, outfile: string, naming: HotReloadEmitNaming) =
         async {
             let diagnostics = CapturingDiagnosticsLogger("HotReloadEmit")
@@ -1236,10 +1231,7 @@ type FSharpChecker
 
             ReportTime tcConfig "CompileFromCheckedProject: Setup"
 
-            // Clear mode preserves the original emit-from-cache behavior: lay out closures with
-            // normal @<line> names and let the delta emitter bridge them. Preserve mode is used
-            // only after the session has installed the same replay tables the fsc emit hook
-            // installs in PrepareForCodeGeneration; the caller owns clearing them in a finally.
+            // The caller owns the lifetime of any installed replay tables.
             tcGlobals.CompilerGlobalState
             |> Option.iter (fun cgs ->
                 match naming with
@@ -1267,15 +1259,7 @@ type FSharpChecker
                 | Some files -> files
                 | None -> raise (InvalidOperationException "CompileFromCheckedProject: keepAssemblyContents must be true")
 
-            // Note: We do NOT filter files with diagnostics here. FSharpCheckProjectResults.Diagnostics
-            // may include warnings promoted to errors (e.g. FS1182 from --warnaserror+:1182) that
-            // are suppressed by #nowarn in the source. These files compiled successfully in the
-            // normal fsc pipeline and must be included here for IlxGen to resolve all types.
-            // If there are genuine type-check errors, IlxGen will fail and we fall back to fsc.
-
-            // Deduplicate QualifiedNameOfFile values. TransparentCompiler processes files
-            // via dependency graph (potentially parallel), so the per-file DeduplicateParsedInputModuleName
-            // may not see all prior names. Re-deduplicate here to avoid startup code type collisions.
+            // Per-file name deduplication in TransparentCompiler can miss collisions between startup types.
             let typedImplFiles =
                 typedImplFiles
                 |> List.mapFold
@@ -1320,9 +1304,6 @@ type FSharpChecker
 
             ReportTime tcConfig "CompileFromCheckedProject: Optimizations"
 
-            // Dev-loop optimization: use minimal passes only (no extra loops, no detuple,
-            // no TLR, no cross-assembly opt). This DLL is for local testing, not shipping.
-            // Mandatory lowering follows the normal compiler order.
             let minimalSettings =
                 { tcConfig.optSettings with
                     jitOptUser = Some false
@@ -1407,9 +1388,7 @@ type FSharpChecker
             match naming with
             | HotReloadEmitNaming.ClearForLineBasedBaseline -> ()
             | HotReloadEmitNaming.PreserveInstalledState replay ->
-                // Mirrors HotReloadEmitHook.PrepareForCodeGeneration: compute the
-                // stamp-keyed closure-name replay over the optimized implementation that
-                // IlxGen is about to lower, then leave cleanup to the caller's finally.
+                // Closure stamps must come from the same optimized tree that IlxGen lowers.
                 let assignedNames, _ =
                     HotReloadBaseline.computeOccurrenceKeyedClosureNames
                         tcGlobals
@@ -1507,17 +1486,6 @@ type FSharpChecker
                     | None -> []
                 | _ -> []
 
-            // Emit the sibling portable PDB alongside the DLL (mirroring a normal
-            // --debug:portable fsc write). The hot reload emit path reads this PDB back as the
-            // fresh sequence-point source for line-shift detection and active-statement
-            // remapping; leaving the external build's stale PDB on disk would silently feed
-            // outdated lines into that analysis. Method CDI rows stay empty here; the only
-            // hot reload CDI written by this path is the F# allocation-ordered
-            // synthesized-name snapshot when preserving session naming state.
-            // Write once in memory: the bytes are persisted to disk below (the runtime and
-            // debugger read them there) AND parsed straight back for the caller, so the hot
-            // reload delta path consumes the exact read-back representation a disk parse
-            // would give, without the disk round trip.
             let writerOptions: ILBinaryWriter.options =
                 {
                     ilg = tcGlobals.ilg
@@ -1564,9 +1532,7 @@ type FSharpChecker
 
             ReportTime tcConfig "Exiting"
 
-            // Parse the just-written bytes back into the read-back representation the hot
-            // reload delta emitter and symbol matcher expect (a writer-side ILModuleDef is
-            // NOT equivalent: scope refs and body layout differ from a read module).
+            // The delta emitter expects reader-side scope references and method bodies.
             let readerOptions: ILReaderOptions =
                 {
                     pdbDirPath = None
@@ -1578,10 +1544,7 @@ type FSharpChecker
             use reader = OpenILModuleReaderFromBytes outfile assemblyBytes readerOptions
             let emittedModule = reader.ILModuleDef
 
-            // The writer's token-mapping closures are keyed by writer-side signatures and are
-            // not directly callable with the read-back IL objects used by the delta emitter. The
-            // read-back objects carry metadata row ids from the same bytes, so these mappings
-            // expose the actual emitted tokens without a second module write.
+            // Reader-side IL objects carry the metadata row IDs of this exact image.
             let tokenMappings = HotReloadBaseline.createReadModuleTokenMappings ()
 
             return

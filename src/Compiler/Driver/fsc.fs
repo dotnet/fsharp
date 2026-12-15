@@ -945,10 +945,7 @@ let main3
         refAssemblySignatureHash
     )
 
-/// Inputs the hot reload emit hook consumes at binary-emit time, threaded from
-/// codegen (main4) to emit (main6) only when baseline capture is active
-/// (--test:HotReloadDeltas). Ordinary compiles thread None so the optimized typed
-/// tree and the IlxGen environment are released after codegen, exactly as upstream.
+/// Baseline capture retains the optimized tree and the IlxGen environment until binary emission.
 [<NoEquality; NoComparison>]
 type HotReloadCaptureInputs =
     {
@@ -1076,9 +1073,6 @@ let main4
 
     AbortOnError(diagnosticsLogger, exiter)
 
-    // Hot reload baseline capture consumes the optimized typed tree and the final
-    // IlxGen environment at binary-emit time. Thread them onward only when capture
-    // is active so ordinary compiles drop both references here, exactly as upstream.
     let hotReloadCaptureInputs =
         if tcConfig.emitCaptureArtifacts then
             Some
@@ -1248,11 +1242,7 @@ let main6
             | MetadataAssemblyGeneration.ReferenceOnly -> ()
             | _ ->
                 try
-                    // Hot reload baseline (--test:HotReloadDeltas): compute the per-method
-                    // EnC lambda/closure CustomDebugInformation rows from the same optimized
-                    // typed tree the baseline capture snapshots, so a later generation can map
-                    // lambda occurrences back to this baseline. Flag-off builds threaded no
-                    // capture inputs, pass the empty map and emit byte-identical binaries.
+                    // The PDB and the captured baseline must use lambda occurrences from the same optimized tree.
                     let methodCustomDebugInfoRows =
                         match hotReloadCaptureInputs with
                         | Some captureInputs ->
@@ -1321,10 +1311,6 @@ let main6
                             methodCustomDebugInfoRows = methodCustomDebugInfoRows
                         }
 
-                    // Give the emit hook first chance to perform a single-pass emit+capture flow.
-                    // If it declines, preserve the upstream file-emission path unchanged. Without
-                    // capture inputs (flag-off compiles) the hook would decline anyway, so the
-                    // call is skipped outright.
                     let emittedByHook =
                         match hotReloadCaptureInputs with
                         | Some captureInputs ->

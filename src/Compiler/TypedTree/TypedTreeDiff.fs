@@ -2075,8 +2075,7 @@ let private extractLambdaOccurrences
         match expr with
         | Expr.Lambda _ -> visitLambda parentChain bindingPath expr
         | Expr.TyLambda _ ->
-            // Local type functions lower through a different IlxGen path (erased or TyFunc
-            // closures); keep members containing them on the legacy digest path for now.
+            // IlxGen can erase a local type function or emit it as a TyFunc closure.
             markUnsupported "a local type function"
         | Expr.Const _ -> ()
         | Expr.Val(vref, _, _) -> recordUse vref bindingPath

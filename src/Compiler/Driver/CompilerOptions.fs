@@ -1459,8 +1459,6 @@ let testFlag tcConfigB =
                         processingMode = OptimizationProcessingMode.Parallel
                     }
             | "HotReloadDeltas" ->
-                // Experimental Edit-and-Continue baseline capture. Incubated behind --test: like
-                // GraphBasedChecking et al., so it stays out of fsc help while the feature is experimental.
                 tcConfigB.emitCaptureArtifacts <- true
                 configureHotReloadEmitHook tcConfigB
             | "HotReloadHook" ->

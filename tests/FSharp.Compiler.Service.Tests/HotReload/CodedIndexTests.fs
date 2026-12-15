@@ -74,8 +74,6 @@ module CodedIndexTests =
 
         [<Fact>]
         let ``DeltaIndexSizing MemberRefParent table order matches ECMA-335`` () =
-            // Verify the table order in DeltaIndexSizing.fs is correct
-            // This protects against regressions like the original bug where TypeDef was missing
             let ecma335Order = [|
                 TableIndex.TypeDef      // tag 0
                 TableIndex.TypeRef      // tag 1

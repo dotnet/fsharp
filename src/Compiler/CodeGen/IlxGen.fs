@@ -6723,10 +6723,7 @@ and GenStructStateMachine cenv cgbuf eenvouter (res: LoweredStateMachine) sequel
     let ilCloTypeRef = cloinfo.cloSpec.TypeRef
     let ilCloTy = mkILNamedTy stateMachineBoxity ilCloTypeRef ilCloGenericActuals
 
-    // Hot reload: record the state machine's resume points against the
-    // emitted struct type name so the fsc emit path can persist them as the EnC State
-    // Machine State Map CDI rows. No state installed (flag-off and non-session
-    // compiles) -> strict no-op, byte-identical output, no weak-table probe.
+    // The PDB writer uses the emitted type name to associate resume points with a state machine.
     do
         match cenv.hotReloadNameState with
         | ValueSome hotReloadNameState ->
@@ -7872,13 +7869,7 @@ and GetIlxClosureFreeVars cenv m (thisVars: ValRef list) boxity eenv takenNames 
                     )
                 | _ -> compilerGlobalState.StableNameGenerator.GetUniqueCompilerGeneratedName(basenameSafeForUseAsTypename, nameRange, uniq)
 
-            // Hot reload closure mapping: in a session's delta compile the emit
-            // hook runs the occurrence-keyed allocator before lowering and installs a
-            // stamp -> assigned-name table; consult it FIRST so surviving closures reuse
-            // their baseline class names verbatim and added closures get generation-suffixed
-            // names. No state installed (flag-off, non-session compiles, or fail-closed
-            // members) -> existing sequence-replay behavior, byte-identical, and no
-            // side-channel traffic (the holder was resolved once per codegen run).
+            // Assignments keyed by expression stamp let surviving closures reuse their baseline names.
             // The closures of a member keep their replay names where the source declares a
             // type with one of the assigned names of the member.
             match cenv.hotReloadNameState with

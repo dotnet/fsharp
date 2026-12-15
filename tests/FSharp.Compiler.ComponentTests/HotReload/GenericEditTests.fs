@@ -622,7 +622,7 @@ module Lib =
         // The writer emits GenericParamConstraint rows (C# reference template
         // 'generic_constraint_add': a plain Default entry trailing the GenericParam
         // entry, EncMap add, Owner = the new GenericParam row, Constraint = the
-        // interface TypeRef). Previously this failed closed.
+        // interface TypeRef).
         let updated =
             """
 namespace Sample
