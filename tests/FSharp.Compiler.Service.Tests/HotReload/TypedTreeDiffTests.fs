@@ -134,6 +134,9 @@ module private Sources =
     let functionReturning value =
         $"{moduleHeader}let value () = {value}\n"
 
+    let inlineFunctionAndCaller increment argument =
+        $"{moduleHeader}let inline f x = x + %d{increment}\nlet g () = f %d{argument}\n"
+
     let genericParameterAttribute =
         moduleHeader
         + "[<System.AttributeUsage(System.AttributeTargets.GenericParameter)>]\n"
@@ -519,6 +522,36 @@ type TypedTreeDiffTests() =
         Assert.Empty(reverseResult.RudeEdits)
         Assert.Equal(edit.BaselineHash, reverseEdit.UpdatedHash)
         Assert.Equal(edit.UpdatedHash, reverseEdit.BaselineHash)
+
+    [<Fact>]
+    member _.``inline body change requires restart`` () =
+        use harness = new DiffTestHarness()
+        harness.Rewrite(Sources.inlineFunctionAndCaller 1 1)
+        let baseline = harness.Compile()
+        harness.Rewrite(Sources.inlineFunctionAndCaller 2 1)
+        let updated = harness.Compile()
+
+        let result = harness.Diff baseline updated
+
+        Assert.Empty(result.SemanticEdits)
+        let rudeEdit = Assert.Single(result.RudeEdits)
+        Assert.Equal(RudeEditKind.InlineChange, rudeEdit.Kind)
+        Assert.Equal(Some "f", rudeEdit.Symbol |> Option.map _.LogicalName)
+
+    [<Fact>]
+    member _.``unchanged inline function permits caller body update`` () =
+        use harness = new DiffTestHarness()
+        harness.Rewrite(Sources.inlineFunctionAndCaller 1 1)
+        let baseline = harness.Compile()
+        harness.Rewrite(Sources.inlineFunctionAndCaller 1 2)
+        let updated = harness.Compile()
+
+        let result = harness.Diff baseline updated
+
+        Assert.Empty(result.RudeEdits)
+        let edit = Assert.Single(result.SemanticEdits)
+        Assert.Equal(SemanticEditKind.MethodBody, edit.Kind)
+        Assert.Equal("g", edit.Symbol.LogicalName)
 
     [<Fact>]
     member _.``field-backed module value initializer update fails closed`` () =

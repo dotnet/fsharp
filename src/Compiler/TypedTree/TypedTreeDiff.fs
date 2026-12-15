@@ -1390,6 +1390,13 @@ let private compareMatchedBinding (baseline: BindingSnapshot) (updated: BindingS
             }
     elif baseline.BodyIdentity = updated.BodyIdentity then
         Choice1Of2 ValueNone
+    elif baseline.InlineInfo.ShouldInline then
+        Choice2Of2
+            {
+                Symbol = Some baseline.Symbol
+                Kind = RudeEditKind.InlineChange
+                Message = "An inline body changed. Callers can retain the previous body until restart."
+            }
     elif baseline.IsOneTimeInitializer then
         Choice2Of2
             {
