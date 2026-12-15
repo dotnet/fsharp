@@ -3,6 +3,7 @@ module internal Microsoft.VisualStudio.FSharp.Editor.WorkspaceExtensions
 
 open System
 open System.Collections.Generic
+open System.IO
 open System.Runtime.CompilerServices
 open System.Threading
 
