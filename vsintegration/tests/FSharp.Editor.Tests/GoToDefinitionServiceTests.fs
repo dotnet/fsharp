@@ -253,6 +253,44 @@ let f_IWSAM_flex_StaticProperty(x: #IStaticProperty<'T>) =
         | ValueSome(FSharpGoToDefinitionResult.NavigableItem item, _) -> Assert.Equal(StaleSnapshot.libraryPath, item.Document.FilePath)
         | result -> failwith $"expected a navigable item, got %A{result}"
 
+    /// The origin snapshot with another instance of the library, which the app does not reference, holding `filePath`
+    /// where the workspace's current solution has the library the app references.
+    let private appDocumentWithUnreferencedInstance (filePath: string) =
+        let otherInstanceId = ProjectId.CreateNewId()
+
+        let otherInstance =
+            RoslynTestHelpers.CreateProjectInfo
+                otherInstanceId
+                "Library.other.fsproj"
+                [
+                    RoslynTestHelpers.CreateDocumentInfo otherInstanceId filePath (System.IO.File.ReadAllText StaleSnapshot.libraryPath)
+                ]
+
+        StaleSnapshot.appDocument.Project.Solution.AddProject(otherInstance).GetDocument(StaleSnapshot.appDocument.Id)
+
+    [<Fact>]
+    let ``goto definition prefers the instance the origin project references over the one a stale snapshot holds`` () =
+        let document = appDocumentWithUnreferencedInstance StaleSnapshot.libraryPath
+        let range = Range.mkRange StaleSnapshot.libraryPath Position.pos0 Position.pos0
+
+        let referenced =
+            document.Project.Solution.Workspace.CurrentSolution.Projects
+            |> Seq.find (fun project -> project.Name = StaleSnapshot.library.Name)
+
+        match document.TryGetSolutionDocumentFromFSharpRange range with
+        | ValueSome target -> Assert.Equal(referenced.Id, target.Project.Id)
+        | ValueNone -> failwith "the workspace's current solution has the library document"
+
+    [<Fact>]
+    let ``goto definition keeps the document of a stale snapshot when the current solution has none`` () =
+        let path = StaleSnapshot.libraryPath.Replace("Library.fs", "Other.fs")
+        let document = appDocumentWithUnreferencedInstance path
+        let range = Range.mkRange path Position.pos0 Position.pos0
+
+        match document.TryGetSolutionDocumentFromFSharpRange range with
+        | ValueSome target -> Assert.Equal(path, target.FilePath)
+        | ValueNone -> failwith "the snapshot has the document"
+
     [<Fact>]
     let ``goto definition treats a symbol whose file is in no solution as external`` () =
         match StaleSnapshot.findDefinitionAt (StaleSnapshot.positionOf "List.map") with
