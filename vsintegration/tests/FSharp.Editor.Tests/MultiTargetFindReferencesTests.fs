@@ -112,7 +112,7 @@ let private extension =
           "ReadValueConsumer",
           { sourceFile "Use" [] with
               ExtraSource =
-                  [
+                  seq {
                       "open Api"
                       "open System.Runtime.CompilerServices"
                       ""
@@ -122,7 +122,7 @@ let private extension =
                       "    static member ReadValue(_: Widget) = 42"
                       ""
                       "let output = Widget().ReadValue()"
-                  ]
+                  }
                   |> String.concat "\n"
           }
       ) with
@@ -199,7 +199,7 @@ let private inferred =
         "MultiTargetInferredType",
         { sourceFile "Chooser" [] with
             ExtraSource =
-                [
+                seq {
                     "module A ="
                     "    type Record = { value: int }"
                     "module B ="
@@ -209,7 +209,7 @@ let private inferred =
                     "#else"
                     "let input: B.Record = { value = 1 }"
                     "#endif"
-                ]
+                }
                 |> String.concat "\n"
         },
         { sourceFile "Consumer" [ "Chooser" ] with
