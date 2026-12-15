@@ -2623,6 +2623,18 @@ type internal TransparentCompiler
                         [||]
 
                 let otherFlags = defaultArg otherFlags extraFlags
+
+                // The snapshot doesn't carry assumeDotNetFramework, and the script closure is recomputed from
+                // the snapshot flags during checking, so persist an explicit .NET Framework choice as a flag.
+                let otherFlags =
+                    if
+                        assumeDotNetFramework
+                        && not (otherFlags |> Array.exists (fun f -> f.StartsWithOrdinal "--targetprofile:"))
+                    then
+                        Array.append otherFlags [| "--targetprofile:mscorlib" |]
+                    else
+                        otherFlags
+
                 use diagnostics = new DiagnosticsScope(otherFlags |> Array.contains "--flaterrors")
 
                 let useSimpleResolution =

@@ -40,12 +40,14 @@ type internal FsiCommandFilter(serviceProvider: System.IServiceProvider) =
             if
                 pguidCmdGroup = VSConstants.VsStd11
                 && nCmdId = uint32 VSConstants.VSStd11CmdID.ExecuteSelectionInInteractive
+                && not Session.SessionsProperties.fsiUseInteractiveWindow
             then
                 Hooks.OnMLSend fsiPackage.Value FsiEditorSendAction.ExecuteSelection null null
                 VSConstants.S_OK
             elif
                 pguidCmdGroup = VSConstants.VsStd11
                 && nCmdId = uint32 VSConstants.VSStd11CmdID.ExecuteLineInInteractive
+                && not Session.SessionsProperties.fsiUseInteractiveWindow
             then
                 Hooks.OnMLSend fsiPackage.Value FsiEditorSendAction.ExecuteLine null null
                 VSConstants.S_OK
@@ -61,7 +63,10 @@ type internal FsiCommandFilter(serviceProvider: System.IServiceProvider) =
                 VSConstants.E_FAIL
 
         member x.QueryStatus(pguidCmdGroup, cCmds, prgCmds, pCmdText) =
-            if pguidCmdGroup = VSConstants.VsStd11 then
+            if
+                pguidCmdGroup = VSConstants.VsStd11
+                && not Session.SessionsProperties.fsiUseInteractiveWindow
+            then
                 for i = 0 to int cCmds - 1 do
                     if prgCmds.[i].cmdID = uint32 VSConstants.VSStd11CmdID.ExecuteSelectionInInteractive then
                         prgCmds.[i].cmdf <- uint32 (OLECMDF.OLECMDF_SUPPORTED ||| OLECMDF.OLECMDF_ENABLED)
