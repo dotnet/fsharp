@@ -6044,14 +6044,16 @@ let AddCcuToTcEnv (g, amap, scopem, env, assemblyName, ccu, autoOpens: string[],
     // See https://fslang.uservoice.com/forums/245727-f-language/suggestions/6107641-make-microsoft-prefix-optional-when-using-core-f
     // "Microsoft" is opened by default in FSharp.Core
     let autoOpens =
-        let autoOpens = autoOpens |> Array.map (fun p -> struct (p, false))
-        if ccuEq ccu g.fslibCcu then
-            // Auto open 'Microsoft' in FSharp.Core.dll. Even when using old versions of FSharp.Core.dll that do
-            // not have this attribute. The 'true' means 'treat all namespaces so revealed as "roots" accessible via
-            // global, e.g. global.FSharp.Collections'
-            Array.append [| struct ("Microsoft", true) |] autoOpens
-        else
-            autoOpens
+        [|
+            if ccuEq ccu g.fslibCcu then
+                // Auto open 'Microsoft' in FSharp.Core.dll. Even when using old versions of FSharp.Core.dll that do
+                // not have this attribute. The 'true' means 'treat all namespaces so revealed as "roots" accessible via
+                // global, e.g. global.FSharp.Collections'
+                yield struct ("Microsoft", true)
+
+            for p in autoOpens do
+                yield struct (p, false)
+        |]
 
     let openDecls = ResizeArray()
 
