@@ -547,6 +547,8 @@ module internal NameMap =
 
     val tryFind: v: string -> m: NameMap<'T> -> 'T option
 
+    val tryFindV: v: string -> m: NameMap<'T> -> 'T voption
+
     val add: v: string -> x: 'T -> m: NameMap<'T> -> Map<string, 'T>
 
     val isEmpty: m: NameMap<'T> -> bool

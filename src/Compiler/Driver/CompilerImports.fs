@@ -1551,18 +1551,18 @@ and [<Sealed>] TcImports
         CheckDisposed()
 
         let rec look (t: TcImports) =
-            match NameMap.tryFind assemblyName t.DllTable with
-            | Some res -> Some res
-            | None ->
+            match NameMap.tryFindV assemblyName t.DllTable with
+            | ValueSome _ as res -> res
+            | ValueNone ->
                 match t.Base with
                 | Some t2 -> look t2
-                | None -> None
+                | None -> ValueNone
 
         match look tcImports with
-        | Some res -> Some res
-        | None ->
+        | ValueSome res -> Some res
+        | ValueNone ->
             tcImports.ImplicitLoadIfAllowed(ctok, m, assemblyName, lookupOnly)
-            look tcImports
+            look tcImports |> ValueOption.toOption
 
     member tcImports.FindDllInfo(ctok, m, assemblyName) =
         match tcImports.TryFindDllInfo(ctok, m, assemblyName, lookupOnly = false) with
@@ -1599,21 +1599,21 @@ and [<Sealed>] TcImports
         CheckDisposed()
 
         let rec look (t: TcImports) =
-            match NameMap.tryFind assemblyName t.CcuTable with
-            | Some res -> Some res
-            | None ->
+            match NameMap.tryFindV assemblyName t.CcuTable with
+            | ValueSome _ as res -> res
+            | ValueNone ->
                 match t.Base with
                 | Some t2 -> look t2
-                | None -> None
+                | None -> ValueNone
 
         match look tcImports with
-        | Some res -> ResolvedImportedAssembly(res, m)
-        | None ->
+        | ValueSome res -> ResolvedImportedAssembly(res, m)
+        | ValueNone ->
             tcImports.ImplicitLoadIfAllowed(ctok, m, assemblyName, lookupOnly)
 
             match look tcImports with
-            | Some res -> ResolvedImportedAssembly(res, m)
-            | None -> UnresolvedImportedAssembly(assemblyName, m)
+            | ValueSome res -> ResolvedImportedAssembly(res, m)
+            | ValueNone -> UnresolvedImportedAssembly(assemblyName, m)
 
     member tcImports.FindCcu(ctok, m, assemblyName, lookupOnly) =
         CheckDisposed()
@@ -1633,16 +1633,16 @@ and [<Sealed>] TcImports
         CheckDisposed()
 
         let rec look (t: TcImports) =
-            match NameMap.tryFind assemblyName t.CcuTable with
-            | Some res -> Some res
-            | None ->
+            match NameMap.tryFindV assemblyName t.CcuTable with
+            | ValueSome _ as res -> res
+            | ValueNone ->
                 match t.Base with
                 | Some t2 -> look t2
-                | None -> None
+                | None -> ValueNone
 
         match look tcImports with
-        | Some res -> res.FSharpViewOfMetadata.Deref.XmlDocumentationInfo
-        | _ -> None
+        | ValueSome res -> res.FSharpViewOfMetadata.Deref.XmlDocumentationInfo
+        | ValueNone -> None
 
 #if !NO_TYPEPROVIDERS
     member tcImports.GetProvidedAssemblyInfo(ctok, m, assembly: Tainted<(ProvidedAssembly | null)>) =

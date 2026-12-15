@@ -1368,6 +1368,11 @@ module NameMap =
 
     let tryFind v (m: NameMap<'T>) = Map.tryFind v m
 
+    let tryFindV v (m: NameMap<'T>) =
+        match m.TryGetValue v with
+        | true, res -> ValueSome res
+        | _ -> ValueNone
+
     let add v x (m: NameMap<'T>) = Map.add v x m
 
     let isEmpty (m: NameMap<'T>) = (Map.isEmpty m)
