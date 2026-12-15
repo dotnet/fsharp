@@ -1,4 +1,4 @@
-﻿// Copyright (c) Microsoft. All rights reserved.
+// Copyright (c) Microsoft. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 namespace FSharp.VisualStudio.Extension;
@@ -15,7 +15,6 @@ using FSharp.Compiler.CodeAnalysis.Workspace;
 using FSharp.Compiler.LanguageServer;
 using FSharp.Compiler.LanguageServer.Common;
 
-using Microsoft.CommonLanguageServerProtocol.Framework;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.FSharp.Core;
 using Microsoft.VisualStudio.Extensibility;
@@ -27,12 +26,6 @@ using Microsoft.VisualStudio.ProjectSystem.Query;
 using Microsoft.VisualStudio.RpcContracts.LanguageServerProvider;
 using Nerdbank.Streams;
 
-/// <inheritdoc/>
-#pragma warning disable VSEXTPREVIEW_LSP // Type is for evaluation purposes only and is subject to change or removal in future updates.
-
-#pragma warning disable VSEXTPREVIEW_PROJECTQUERY_PROPERTIES_BUILDPROPERTIES // Type is for evaluation purposes only and is subject to change or removal in future updates. Suppress this diagnostic to proceed.
-
-
 internal static class Extensions
 {
     public static List<IQueryResultItem<T>> Please<T>(this IAsyncQueryable<T> x) => x.QueryAsync(CancellationToken.None).ToBlockingEnumerable().ToList();
@@ -43,60 +36,20 @@ internal class VsServerCapabilitiesOverride : IServerCapabilitiesOverride
 {
     public ServerCapabilities OverrideServerCapabilities(FSharpLanguageServerConfig config, ServerCapabilities value, ClientCapabilities clientCapabilities)
     {
+        // Only the semantic-tokens capability is advertised. Diagnostics and
+        // code actions are unconditionally suppressed so the in-proc (devenv)
+        // implementations remain authoritative until the LSP server's
+        // diagnostics + code actions are graduated in a follow-up rollout.
+        // Project contexts stay on because they're metadata for the client, not UX.
         var capabilities = new VSInternalServerCapabilities
         {
             TextDocumentSync = value.TextDocumentSync,
             ProjectContextProvider = true,
-            DiagnosticOptions = value.DiagnosticOptions,
-            SemanticTokensOptions = config.EnabledFeatures.SemanticHighlighting ? new()
-            {
-                Legend = new()
-                {
-                    TokenTypes = [.. SemanticTokenTypes.AllTypes], // XXX should be extended
-                    TokenModifiers = [.. SemanticTokenModifiers.AllModifiers]
-                },
-                Full = new SemanticTokensFullOptions()
-                {
-                    Delta = false
-                },
-                Range = false
-            } : null,
-            //,
-            //HoverProvider = new HoverOptions()
-            //{
-            //    WorkDoneProgress = true
-            //}
+            SemanticTokensOptions = value.SemanticTokensOptions,
+            CodeActionProvider = null,
+            DiagnosticOptions = null,
         };
         return capabilities;
-    }
-}
-
-internal class VsProjectContextHandler
-    : IRequestHandler<VSGetProjectContextsParams, VSProjectContextList, FSharpRequestContext>
-{
-    public bool MutatesSolutionState => false;
-
-    [LanguageServerEndpoint("textDocument/_vs_getProjectContexts", LanguageServerConstants.DefaultLanguageName)]
-    public Task<VSProjectContextList> HandleRequestAsync(VSGetProjectContextsParams request, FSharpRequestContext context, CancellationToken cancellationToken)
-    {
-        return Task.FromResult(new VSProjectContextList()
-        {
-            DefaultIndex = 0,
-            ProjectContexts = [
-                //new() {
-                //    Id = "potato",
-                //    Label = "Potato",
-                //    // PR for F# project kind: https://devdiv.visualstudio.com/DevDiv/_git/VSLanguageServerClient/pullrequest/529882
-                //    Kind = VSProjectKind.FSharp
-                //},
-                //new () {
-                //    Id = "potato2",
-                //    Label = "Potato2",
-                //    Kind = VSProjectKind.FSharp
-                //}
-
-            ]
-        });
     }
 }
 
@@ -205,7 +158,7 @@ internal class ProjectObserver(FSharpWorkspace workspace) : IObserver<IQueryResu
     }
 }
 
-
+#pragma warning disable VSEXTPREVIEW_LSP // Type is for evaluation purposes only and is subject to change or removal in future updates.
 [VisualStudioContribution]
 internal class FSharpLanguageServerProvider : LanguageServerProvider
 {
@@ -224,35 +177,98 @@ internal class FSharpLanguageServerProvider : LanguageServerProvider
         "%FSharpLspExtension.FSharpLanguageServerProvider.DisplayName%",
         [Microsoft.VisualStudio.Extensibility.DocumentFilter.FromDocumentType(FSharpDocumentType)]);
 
+    private VsTelemetryReporter? _telemetryReporter;
+    private volatile TelemetryConfiguration? _telemetryConfiguration;
+    private bool _semanticTokensEnabled;
+
+    /// <inheritdoc/>
+    protected override async Task InitializeAsync(CancellationToken cancellationToken)
+    {
+        await base.InitializeAsync(cancellationToken);
+
+        // Decide before Visual Studio's activation check: a provider that is still enabled
+        // when activated must return a connection, and a null one is reported as a failure.
+        this.Enabled = await this.ReadEffectiveProviderAsync(cancellationToken) == FSharpExtensionSettings.LSP;
+    }
+
+    private async Task<string> ReadEffectiveProviderAsync(CancellationToken cancellationToken)
+    {
+        var setting = FSharpExtensionSettings.SemanticClassificationProvider;
+        var defaultIfUnset = FSharpExtensionSettings.AllSettingsWithDefaults.Single(x => x.Setting == setting).DefaultIfUnset;
+        var settingValue = await this.Extensibility.Settings().ReadEffectiveValueAsync(setting, cancellationToken);
+        var value = settingValue.ValueOrDefault(FSharpExtensionSettings.UNSET);
+
+        return value == FSharpExtensionSettings.UNSET ? defaultIfUnset : value;
+    }
+
+    /// <summary>
+    /// Reads the F# Interactive settings scripts are checked with, and keeps the returned source current.
+    /// </summary>
+    private async Task<(FSharpScriptSettingsSource Source, IDisposable[] Subscriptions)> CreateScriptSettingsAsync(CancellationToken cancellationToken)
+    {
+        const bool PreviewDefault = false;
+        const bool UseNetCoreDefault = true;
+        var settings = this.Extensibility.Settings();
+
+        static bool ValueOrDefault(SettingValue<bool> value, bool defaultValue)
+        {
+            if (!value.Succeeded)
+            {
+                Trace.TraceWarning($"Unable to read {value.SettingIdentifier}: {value.Error}");
+                return defaultValue;
+            }
+
+            return value.Value;
+        }
+
+        var preview = ValueOrDefault(await settings.ReadEffectiveValueAsync(FSharpExtensionSettings.InteractivePreview, cancellationToken), PreviewDefault);
+        var useNetCore = ValueOrDefault(await settings.ReadEffectiveValueAsync(FSharpExtensionSettings.InteractiveUseNetCore, cancellationToken), UseNetCoreDefault);
+        var source = new FSharpScriptSettingsSource(new FSharpScriptSettings(previewEnabled: preview, assumeDotNetFramework: !useNetCore));
+
+        IDisposable[] subscriptions =
+        [
+            await settings.SubscribeAsync(
+                FSharpExtensionSettings.InteractivePreview,
+                cancellationToken,
+                value => source.Update(current => new FSharpScriptSettings(ValueOrDefault(value, PreviewDefault), current.AssumeDotNetFramework))),
+            await settings.SubscribeAsync(
+                FSharpExtensionSettings.InteractiveUseNetCore,
+                cancellationToken,
+                value => source.Update(current => new FSharpScriptSettings(current.PreviewEnabled, !ValueOrDefault(value, UseNetCoreDefault)))),
+        ];
+
+        return (source, subscriptions);
+    }
+
     /// <inheritdoc/>
     public override async Task<IDuplexPipe?> CreateServerConnectionAsync(CancellationToken cancellationToken)
     {
+        if (!this.Enabled)
+        {
+            return null;
+        }
+
+        _telemetryReporter = new VsTelemetryReporter(configurationChanged: value => _telemetryConfiguration = value);
+        if (_telemetryConfiguration is { } configuration)
+        {
+            _telemetryReporter.Configure(configuration);
+        }
         var activitySourceName = "fsc";
 
         FSharp.Compiler.LanguageServer.Activity.listenToSome();
 
-#pragma warning disable VSEXTPREVIEW_SETTINGS // Type is for evaluation purposes only and is subject to change or removal in future updates. Suppress this diagnostic to proceed.
-
-        // Write default settings unless they're overridden. Otherwise users can't even find which settings exist.
-
-        var settingsReadResult = await this.Extensibility.Settings().ReadEffectiveValuesAsync(FSharpExtensionSettings.AllStringSettings, cancellationToken);
-
-        var settingValues = FSharpExtensionSettings.AllStringSettings.Select(
-            setting => (setting, settingsReadResult.ValueOrDefault(setting, defaultValue: FSharpExtensionSettings.UNSET)));
-
-        foreach (var (setting, value) in settingValues.Where(x => x.Item2 == FSharpExtensionSettings.UNSET))
-        {
-            await this.Extensibility.Settings().WriteAsync(batch =>
-                batch.WriteSetting(setting, FSharpExtensionSettings.BOTH), "write default settings", cancellationToken);
-        }
-
-        var enabled = new[] { FSharpExtensionSettings.LSP, FSharpExtensionSettings.BOTH };
-
+        // Only semantic tokens are wired up. Diagnostics stay false here so the
+        // capabilities override (which also hardcodes them off) and the feature
+        // config agree. Synthetic projects for scripts and
+        // loose files only serve LSP highlighting; this server only starts when
+        // that provider is selected (see InitializeAsync).
         var serverConfig = new FSharpLanguageServerConfig(
             new FSharpLanguageServerFeatures(
-                diagnostics: enabled.Contains(settingsReadResult.ValueOrDefault(FSharpExtensionSettings.GetDiagnosticsFrom, defaultValue: FSharpExtensionSettings.BOTH)),
-                semanticHighlighting: enabled.Contains(settingsReadResult.ValueOrDefault(FSharpExtensionSettings.GetSemanticHighlightingFrom, defaultValue: FSharpExtensionSettings.BOTH))
+                diagnostics: false,
+                semanticTokens: true,
+                syntheticProjects: true
                 ));
+        _semanticTokensEnabled = serverConfig.EnabledFeatures.SemanticTokens;
 
         var disposeToEndSubscription =
             this.Extensibility.Settings().SubscribeAsync(
@@ -263,7 +279,6 @@ internal class FSharpLanguageServerProvider : LanguageServerProvider
                     Trace.TraceInformation($"Settings update", result);
                 });
 
-#pragma warning restore VSEXTPREVIEW_SETTINGS // Type is for evaluation purposes only and is subject to change or removal in future updates. Suppress this diagnostic to proceed.
 
 
         //const string vsMajorVersion = "17.0";
@@ -320,6 +335,7 @@ internal class FSharpLanguageServerProvider : LanguageServerProvider
         IQueryResults<IProjectSnapshot>? result = await ws.QueryProjectsAsync(p => projectQuery(p).With(p => new { p.ActiveConfigurations, p.Id, p.Guid }), cancellationToken);
 
         var workspace = new FSharpWorkspace();
+        var (scriptSettings, scriptSettingsSubscriptions) = await this.CreateScriptSettingsAsync(cancellationToken);
 
         foreach (var project in result)
         {
@@ -327,15 +343,25 @@ internal class FSharpLanguageServerProvider : LanguageServerProvider
 
             await projectQuery(project.AsQueryable()).SubscribeAsync(observer, CancellationToken.None);
 
-            // TODO: should we do this, or are we guaranteed it will get processed?
-            // observer.ProcessProject(project);
+            //observer.ProcessProject(project);
         }
 
         var ((inputStream, outputStream), _server) = FSharpLanguageServer.Create(workspace, serverConfig, (serviceCollection) =>
         {
             serviceCollection.AddSingleton<IServerCapabilitiesOverride, VsServerCapabilitiesOverride>();
-            serviceCollection.AddSingleton<IMethodHandler, VsProjectContextHandler>();
+            serviceCollection.AddSingleton(scriptSettings);
+            _telemetryReporter.Register(serviceCollection);
         });
+        var connectionTelemetry = _telemetryReporter;
+        _server.JsonRpc.Disconnected += (_, _) =>
+        {
+            connectionTelemetry.Disable();
+
+            foreach (var subscription in scriptSettingsSubscriptions)
+            {
+                subscription.Dispose();
+            }
+        };
 
         var solutions = await ws.QuerySolutionAsync(
     solution => solution.With(solution => solution.FileName),
@@ -363,6 +389,15 @@ internal class FSharpLanguageServerProvider : LanguageServerProvider
         {
             // Log telemetry for failure and disable the server from being activated again.
             this.Enabled = false;
+            _telemetryReporter?.ReportLifecycle(
+                "lsp/initializationfailed",
+                [Tuple.Create("has_failure_info", (object)(initializationFailureInfo is not null))]);
+        }
+        else
+        {
+            _telemetryReporter?.ReportLifecycle(
+                TelemetryEvents.LspServerInitialized,
+                [Tuple.Create("semantic_tokens_enabled", (object)_semanticTokensEnabled)]);
         }
 
         return base.OnServerInitializationResultAsync(serverInitializationResult, initializationFailureInfo, cancellationToken);

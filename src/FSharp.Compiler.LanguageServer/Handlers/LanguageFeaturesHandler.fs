@@ -1,13 +1,13 @@
-﻿namespace FSharp.Compiler.LanguageServer.Handlers
+namespace FSharp.Compiler.LanguageServer.Handlers
 
 open Microsoft.CommonLanguageServerProtocol.Framework
 open Microsoft.VisualStudio.LanguageServer.Protocol
 open Microsoft.VisualStudio.FSharp.Editor.CancellableTasks
 open FSharp.Compiler.LanguageServer.Common
 open FSharp.Compiler.LanguageServer
+open System
 open System.Threading.Tasks
 open System.Threading
-open Microsoft.VisualStudio.FSharp.Editor
 
 #nowarn "57"
 
@@ -25,30 +25,30 @@ type LanguageFeaturesHandler() =
             (request: DocumentDiagnosticParams, context: FSharpRequestContext, cancellationToken: CancellationToken)
             =
             cancellableTask {
+                let telemetry = context.LspServices.GetRequiredService<ILspTelemetry>()
+                let uri = request.TextDocument.Uri
+                let projectContext = tryGetProjectContext request.TextDocument
 
-                let! fsharpDiagnosticReport = context.Workspace.Query.GetDiagnosticsForFile request.TextDocument.Uri
+                use _scope =
+                    telemetry.ReportEventWithDuration(TelemetryEvents.GetDiagnostics, [| "uri_hash", hash uri :> obj |])
 
-                if request.PreviousResultId = fsharpDiagnosticReport.ResultId then
+                let! fsharpDiagnosticReport = context.Workspace.Query.GetDiagnosticsForFile(uri, ?context = projectContext)
+
+                if String.Equals(request.PreviousResultId, fsharpDiagnosticReport.ResultId, StringComparison.Ordinal) then
                     return
                         SumType<FullDocumentDiagnosticReport, UnchangedDocumentDiagnosticReport>(
                             UnchangedDocumentDiagnosticReport(ResultId = fsharpDiagnosticReport.ResultId)
                         )
                 else
+                    let snapshots = context.Workspace.Query.GetProjectSnapshotsForFile(uri)
+                    let projects = snapshotsToProjectInfos snapshots
+
                     return
                         SumType<FullDocumentDiagnosticReport, UnchangedDocumentDiagnosticReport>(
                             FullDocumentDiagnosticReport(
-                                Items = (fsharpDiagnosticReport.Diagnostics |> Array.map (_.ToLspDiagnostic())),
+                                Items = (fsharpDiagnosticReport.Diagnostics |> Array.map (_.ToVsDiagnostic(projects))),
                                 ResultId = fsharpDiagnosticReport.ResultId
                             )
                         )
-            }
-            |> CancellableTask.start cancellationToken
-
-    interface IRequestHandler<SemanticTokensParams, SemanticTokens, FSharpRequestContext> with
-        [<LanguageServerEndpoint(Methods.TextDocumentSemanticTokensFullName, LanguageServerConstants.DefaultLanguageName)>]
-        member _.HandleRequestAsync(request: SemanticTokensParams, context: FSharpRequestContext, cancellationToken: CancellationToken) =
-            cancellableTask {
-                let! tokens = context.GetSemanticTokensForFile(request.TextDocument.Uri)
-                return SemanticTokens(Data = tokens)
             }
             |> CancellableTask.start cancellationToken

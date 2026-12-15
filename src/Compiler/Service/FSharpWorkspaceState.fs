@@ -7,6 +7,7 @@ open System
 open System.IO
 open System.Runtime.CompilerServices
 open System.Collections.Concurrent
+open System.Collections.Generic
 
 open FSharp.Compiler.CodeAnalysis.ProjectSnapshot
 open FSharp.Compiler.Diagnostics
@@ -21,7 +22,7 @@ open Internal.Utilities.Library
 module internal WorkspaceGraphTypes =
 
     /// All project information except source files
-    type ProjectWithoutFiles = ProjectConfig * FSharpReferencedProjectSnapshot list
+    type ProjectWithoutFiles = ProjectConfig * FSharpReferencedProjectSnapshot[]
 
     [<RequireQualifiedAccess>]
     type internal WorkspaceNodeKey =
@@ -195,6 +196,22 @@ module internal WorkspaceDependencyGraphExtensions =
                 noLongerDependsOn = WorkspaceNodeKey.ProjectSnapshot noLongerDependsOn
             )
 
+        /// Removes the project nodes and any references on disk that no other project uses. Source files stay.
+        [<Extension>]
+        static member RemoveProject(this: IDependencyGraph<_, _>, project) =
+            let referencesOnDisk =
+                this.GetDependenciesOf(WorkspaceNodeKey.ProjectConfig project)
+                |> Seq.filter (WorkspaceNode.referenceOnDiskKey >> _.IsSome)
+                |> Seq.toList
+
+            this.RemoveNode(WorkspaceNodeKey.ProjectSnapshot project)
+            this.RemoveNode(WorkspaceNodeKey.ProjectWithoutFiles project)
+            this.RemoveNode(WorkspaceNodeKey.ProjectConfig project)
+
+            for reference in referencesOnDisk do
+                if Seq.isEmpty (this.GetDependentsOf reference) then
+                    this.RemoveNode reference
+
         [<Extension>]
         static member GetProjectSnapshot(this: IDependencyGraph<_, _>, project) =
             this.GetValue(WorkspaceNodeKey.ProjectSnapshot project).Unpack(WorkspaceNode.projectSnapshot)
@@ -344,12 +361,12 @@ type FSharpWorkspaceProjects internal (depGraph: IThreadSafeDependencyGraph<_, _
                                 |> Option.defaultWith (fun () -> failwith "project doesn't have output filename"),
                                 s
                             ))
-                        |> Seq.toList
+                        |> Seq.toArray
 
                     projectConfig, referencedProjects)
                 .AddSourceFiles(sourceFilePaths |> Seq.map (fun path -> path, createFileSnapshot path))
                 .AddProjectSnapshot(fun ((projectConfig, referencedProjects), sourceFiles) ->
-                    ProjectSnapshot(projectConfig, referencedProjects, sourceFiles |> Seq.toList)
+                    ProjectSnapshot(projectConfig, referencedProjects, sourceFiles |> Seq.toArray)
                     |> FSharpProjectSnapshot)
 
             // In case this is an update, we should check for any existing project references that are not contained in the incoming compiler args and remove them
@@ -417,6 +434,18 @@ type FSharpWorkspaceProjects internal (depGraph: IThreadSafeDependencyGraph<_, _
             ProjectConfig(projectFileName, Some outputFileName, referencesOnDisk, otherOptions)
 
         this.AddOrUpdate(projectConfig, sourceFiles)
+
+    /// Removes a project from the workspace. Its source files stay tracked, and projects that referenced it no longer do.
+    member this.Remove(projectIdentifier: FSharpProjectIdentifier) =
+        use _ =
+            Activity.start "Projects.Remove" [ Activity.Tags.project, !!projectIdentifier.ToString() ]
+
+        (outputPathMap :> ICollection<_>).Remove(KeyValuePair(projectIdentifier.OutputFileName, projectIdentifier))
+        |> ignore
+
+        depGraph.Transact(fun depGraph ->
+            depGraph.RemoveProject projectIdentifier
+            this.Debug_DumpGraphOnEveryChange |> Option.iter this.Debug_DumpMermaid)
 
     member this.Update(projectIdentifier, newSourceFiles) =
 
