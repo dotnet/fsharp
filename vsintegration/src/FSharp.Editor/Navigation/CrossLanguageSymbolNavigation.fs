@@ -164,14 +164,19 @@ module internal CrossLanguageSymbolNavigation =
 
         filteredEntities
 
-    /// The union case behind its compiled members: the `NewCase` factory, the `IsCase` tester and
-    /// the `Case` property of a nullary case.
-    let private unionCaseLocations (name: string) (entity: FSharpEntity) =
+    /// The union case behind its compiled members: the `NewCase` factory of a case with fields, the `IsCase`
+    /// tester, and the `Case` property of a case without fields. The member kind keeps a case named `NewCase`
+    /// apart from the factory of `Case`.
+    let private unionCaseLocations (name: string) (memberType: SymbolMemberType) (entity: FSharpEntity) =
         if entity.IsFSharpUnion then
             entity.UnionCases
             |> Seq.filter (fun unionCase ->
                 let compiled = unionCase.CompiledName
-                name = compiled || name = $"New{compiled}" || name = $"Is{compiled}")
+
+                match memberType with
+                | SymbolMemberType.Method -> unionCase.HasFields && name = $"New{compiled}"
+                | SymbolMemberType.Property -> name = $"Is{compiled}" || (not unionCase.HasFields && name = compiled)
+                | _ -> false)
             |> Seq.map _.DeclarationLocation
         else
             Seq.empty
@@ -194,7 +199,7 @@ module internal CrossLanguageSymbolNavigation =
                     |> Seq.filter (fun m -> m.XmlDocSig = documentationCommentId)
                     |> Seq.map _.DeclarationLocation
 
-                yield! unionCaseLocations symbolPath.MemberOrValName entity
+                yield! unionCaseLocations symbolPath.MemberOrValName memberType entity
             }
 
         if byShape && Seq.isEmpty exact then

@@ -31,6 +31,11 @@ type Shape =
     | Square of side: float
     | Dot
 
+type Choice =
+    | NewCase of string
+    | Case of int
+    | Other
+
 [<CompilationRepresentation(CompilationRepresentationFlags.ModuleSuffix)>]
 module Shape =
     let area shape =
@@ -79,6 +84,11 @@ let private items =
 [<InlineData("M:Widgets.Shape.NewCircle(System.Double)", "| Circle")>]
 [<InlineData("P:Widgets.Shape.IsSquare", "| Square")>]
 [<InlineData("P:Widgets.Shape.Dot", "| Dot")>]
+[<InlineData("M:Widgets.Choice.NewCase(System.Int32)", "| Case of int")>]
+[<InlineData("M:Widgets.Choice.NewNewCase(System.String)", "| NewCase of string")>]
+[<InlineData("P:Widgets.Choice.IsNewCase", "| NewCase of string")>]
+[<InlineData("P:Widgets.Choice.IsCase", "| Case of int")>]
+[<InlineData("P:Widgets.Choice.Other", "| Other")>]
 [<InlineData("F:Widgets.Answer", "let Answer")>]
 [<InlineData("T:Widgets.Box`1", "type Box")>]
 [<InlineData("P:Widgets.Box`1.Value", "type Box")>]
