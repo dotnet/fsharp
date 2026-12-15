@@ -323,11 +323,11 @@ let addInternalsAccessibility env (ccu: CcuThunk) =
         eInternalsVisibleCompPaths = compPath :: env.eInternalsVisibleCompPaths }
 
 /// Adjust the TcEnv to account for a new referenced assembly
-let AddNonLocalCcu g amap scopem env assemblyName (ccu: CcuThunk, internalsVisibleToAttributes) =
+let AddNonLocalCcu g amap scopem env assemblyName (ccu: CcuThunk, internalsVisibleToAttributes: string[]) =
 
     let internalsVisible =
         internalsVisibleToAttributes
-        |> List.exists (fun visibleTo ->
+        |> Array.exists (fun visibleTo ->
             try
                 System.Reflection.AssemblyName(visibleTo).Name = assemblyName
             with _ ->
@@ -6038,22 +6038,29 @@ let ApplyAssemblyLevelAutoOpenAttributeToTcEnv g amap (ccu: CcuThunk) scopem env
             [openDecl], envinner
 
 // Add the CCU and apply the "AutoOpen" attributes
-let AddCcuToTcEnv (g, amap, scopem, env, assemblyName, ccu, autoOpens, internalsVisibleToAttributes) =
-    let env = AddNonLocalCcu g amap scopem env assemblyName (ccu, internalsVisibleToAttributes)
+let AddCcuToTcEnv (g, amap, scopem, env, assemblyName, ccu, autoOpens: string[], internalsVisibleToAttributes: string[]) =
+    let mutable env = AddNonLocalCcu g amap scopem env assemblyName (ccu, internalsVisibleToAttributes)
 
     // See https://fslang.uservoice.com/forums/245727-f-language/suggestions/6107641-make-microsoft-prefix-optional-when-using-core-f
     // "Microsoft" is opened by default in FSharp.Core
     let autoOpens =
-        let autoOpens = autoOpens |> List.map (fun p -> (p, false))
+        let autoOpens = autoOpens |> Array.map (fun p -> struct (p, false))
         if ccuEq ccu g.fslibCcu then
             // Auto open 'Microsoft' in FSharp.Core.dll. Even when using old versions of FSharp.Core.dll that do
             // not have this attribute. The 'true' means 'treat all namespaces so revealed as "roots" accessible via
             // global, e.g. global.FSharp.Collections'
-            ("Microsoft", true) :: autoOpens
+            Array.append [| struct ("Microsoft", true) |] autoOpens
         else
             autoOpens
 
-    (env, autoOpens) ||> List.collectFold (ApplyAssemblyLevelAutoOpenAttributeToTcEnv g amap ccu scopem)
+    let openDecls = ResizeArray()
+
+    for struct (p, root) in autoOpens do
+        let decls, env2 = ApplyAssemblyLevelAutoOpenAttributeToTcEnv g amap ccu scopem env (p, root)
+        openDecls.AddRange decls
+        env <- env2
+
+    List.ofSeq openDecls, env
 
 let emptyTcEnv g =
     let cpath = compPathInternal // allow internal access initially
@@ -6078,11 +6085,11 @@ let emptyTcEnv g =
       eCachedImplicitYieldExpressions = HashMultiMap(HashIdentity.Structural, useConcurrentDictionary = true)
       eUseBoundValStamps = Set.empty }
 
-let CreateInitialTcEnv(g, amap, scopem, assemblyName, ccus: ImmutableArray<CcuThunk * string list * string list>) =
+let CreateInitialTcEnv(g, amap, scopem, assemblyName, ccus: ImmutableArray<struct (CcuThunk * string[] * string[])>) =
     let mutable env = emptyTcEnv g
     let openDecls = ResizeArray()
 
-    for ccu, autoOpens, internalsVisible in ccus do
+    for struct (ccu, autoOpens, internalsVisible) in ccus do
         try
             let decls, env2 = AddCcuToTcEnv(g, amap, scopem, env, assemblyName, ccu, autoOpens, internalsVisible)
             openDecls.AddRange decls
