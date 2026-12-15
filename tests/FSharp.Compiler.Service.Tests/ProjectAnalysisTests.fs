@@ -167,6 +167,19 @@ module SharedImportedCcuInvalidationTests =
 
     open System.Reflection
 
+    // FSharp.Core has no voption counterpart of Array.tryPick, and the one of FSharp.Editor is not visible to this project
+    module Array =
+        let inline tryPickV ([<InlineIfLambda>] chooser: 'T -> 'U voption) (array: 'T[]) =
+            let rec loop i =
+                if i >= array.Length then
+                    ValueNone
+                else
+                    match chooser array[i] with
+                    | ValueNone -> loop (i + 1)
+                    | res -> res
+
+            loop 0
+
     /// Event<'T>.Publish is an object expression closing over the event, which keeps its handlers in `multicast`
     let private handlerCount (invalidated: IEvent<string>) =
         let flags = BindingFlags.Instance ||| BindingFlags.Public ||| BindingFlags.NonPublic
@@ -174,14 +187,14 @@ module SharedImportedCcuInvalidationTests =
 
         let owner, multicast =
             published.GetType().GetFields flags
-            |> Array.tryPick (fun field ->
+            |> Array.tryPickV (fun field ->
                 match field.GetValue published with
-                | null -> None
+                | null -> ValueNone
                 | owner ->
                     match owner.GetType().GetField("multicast", flags) with
-                    | null -> None
-                    | multicast -> Some(owner, multicast))
-            |> Option.defaultWith (fun () -> failwith "The published event does not close over an event with a 'multicast' field")
+                    | null -> ValueNone
+                    | multicast -> ValueSome(owner, multicast))
+            |> ValueOption.defaultWith (fun () -> failwith "The published event does not close over an event with a 'multicast' field")
 
         match multicast.GetValue owner with
         | :? Delegate as handlers -> handlers.GetInvocationList().Length
@@ -191,31 +204,35 @@ module SharedImportedCcuInvalidationTests =
     [<InlineData(false)>]
     [<InlineData(true)>]
     let ``Issue 21122 - Builders add no InvalidateEvent handler to a ccu shared between projects`` (useTransparentCompiler: bool) =
-        let privateChecker = FSharpChecker.Create(useTransparentCompiler = useTransparentCompiler)
-        let csharpAssembly = PathRelativeToTestAssembly "CSharp_Analysis.dll"
+        task {
+            let privateChecker = FSharpChecker.Create(useTransparentCompiler = useTransparentCompiler)
+            let csharpAssembly = PathRelativeToTestAssembly "CSharp_Analysis.dll"
 
-        // A different project each time, so a different builder, importing the same package
-        let importedCcuOfNewProject () =
-            let source = "module M\n\nlet x = 1"
-            let options = createProjectOptions [ source ] [ "-r:" + csharpAssembly ]
+            // A different project each time, so a different builder, importing the same package
+            let importedCcuOfNewProject () =
+                task {
+                    let source = "module M\n\nlet x = 1"
+                    let options = createProjectOptions [ source ] [ "-r:" + csharpAssembly ]
 
-            let _, answer =
-                privateChecker.ParseAndCheckFileInProject(options.SourceFiles[0], 0, SourceText.ofString source, options)
-                |> Async.RunSynchronouslyImmediate
+                    let! _, answer = privateChecker.ParseAndCheckFileInProject(options.SourceFiles[0], 0, SourceText.ofString source, options)
 
-            match answer with
-            | FSharpCheckFileAnswer.Aborted -> failwith "should not be aborted"
-            | FSharpCheckFileAnswer.Succeeded results ->
-                results.TryGetCurrentTcImports().Value.GetCcusInDeclOrder()
-                |> List.find (fun ccu -> ccu.AssemblyName = "CSharp_Analysis")
+                    match answer with
+                    | FSharpCheckFileAnswer.Aborted -> return failwith "should not be aborted"
+                    | FSharpCheckFileAnswer.Succeeded results ->
+                        return
+                            results.TryGetCurrentTcImports().Value.GetCcusInDeclOrder()
+                            |> List.find (fun ccu -> ccu.AssemblyName = "CSharp_Analysis")
+                }
 
-        let ccu1 = importedCcuOfNewProject ()
-        let ccu2 = importedCcuOfNewProject ()
+            let! ccu1 = importedCcuOfNewProject ()
+            let! ccu2 = importedCcuOfNewProject ()
 
-        // Without this the test would pass for a ccu nothing shares
-        Assert.True(obj.ReferenceEquals(ccu1, ccu2), "the two projects should share the ccu of the package")
+            // Without this the test would pass for a ccu nothing shares
+            Assert.Same(ccu1, ccu2)
 
-        handlerCount ccu1.Deref.InvalidateEvent |> shouldEqual 0
+            handlerCount ccu1.Deref.InvalidateEvent |> shouldEqual 0
+        }
+
 [<Fact>]
 let ``Test Project1 should have protected FullName and TryFullName return same results`` () =
     let wholeProjectResults = checker.ParseAndCheckProject(Project1.options) |> Async.RunSynchronouslyImmediate

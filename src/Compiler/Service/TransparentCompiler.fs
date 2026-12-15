@@ -707,7 +707,7 @@ type internal TransparentCompiler
 #if !NO_TYPEPROVIDERS
                         // TODO: review and handle the event
                         tcImports.GetTypeProviderCcusExcludingBase()
-                        |> Seq.iter (fun ccu ->
+                        |> ImmutableArray.iter (fun ccu ->
                             // When a CCU reports an invalidation, merge them together and just report a
                             // general "imports invalidated". This triggers a rebuild.
                             //
