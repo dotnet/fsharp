@@ -619,8 +619,8 @@ type ImportedAssembly =
     {
         ILScopeRef: ILScopeRef
         FSharpViewOfMetadata: CcuThunk
-        AssemblyAutoOpenAttributes: string list
-        AssemblyInternalsVisibleToAttributes: string list
+        AssemblyAutoOpenAttributes: string[]
+        AssemblyInternalsVisibleToAttributes: string[]
 #if !NO_TYPEPROVIDERS
         IsProviderGenerated: bool
         mutable TypeProviders: Tainted<ITypeProvider> list
@@ -1135,12 +1135,16 @@ let GetCustomAttributesOfILModule (ilModule: ILModuleDef) =
     attrs.AsList()
 
 let GetAutoOpenAttributes ilModule =
-    ilModule |> GetCustomAttributesOfILModule |> List.choose TryFindAutoOpenAttr
+    ilModule
+    |> GetCustomAttributesOfILModule
+    |> List.choose TryFindAutoOpenAttr
+    |> List.toArray
 
 let GetInternalsVisibleToAttributes ilModule =
     ilModule
     |> GetCustomAttributesOfILModule
     |> List.choose TryFindInternalsVisibleToAttr
+    |> List.toArray
 
 type RawFSharpAssemblyDataBackedByFileOnDisk(ilModule: ILModuleDef, ilAssemblyRefs) =
     let externalSigAndOptData = [ "FSharp.Core" ]
@@ -1776,8 +1780,8 @@ and [<Sealed>] TcImports
                     {
                         FSharpViewOfMetadata = ccu
                         ILScopeRef = ilScopeRef
-                        AssemblyAutoOpenAttributes = []
-                        AssemblyInternalsVisibleToAttributes = []
+                        AssemblyAutoOpenAttributes = [||]
+                        AssemblyInternalsVisibleToAttributes = [||]
                         IsProviderGenerated = true
                         TypeProviders = []
                         FSharpOptimizationData = notlazy None

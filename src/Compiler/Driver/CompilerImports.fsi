@@ -125,8 +125,8 @@ type ImportedBinary =
 type ImportedAssembly =
     { ILScopeRef: ILScopeRef
       FSharpViewOfMetadata: CcuThunk
-      AssemblyAutoOpenAttributes: string list
-      AssemblyInternalsVisibleToAttributes: string list
+      AssemblyAutoOpenAttributes: string[]
+      AssemblyInternalsVisibleToAttributes: string[]
 #if !NO_TYPEPROVIDERS
       IsProviderGenerated: bool
       mutable TypeProviders: Tainted<ITypeProvider> list
