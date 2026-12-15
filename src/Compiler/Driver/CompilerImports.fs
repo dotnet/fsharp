@@ -1592,7 +1592,7 @@ and [<Sealed>] TcImports
 
     member tcImports.GetCcusInDeclOrder() =
         CheckDisposed()
-        List.map (fun x -> x.FSharpViewOfMetadata) (tcImports.GetImportedAssemblies())
+        List.map _.FSharpViewOfMetadata (tcImports.GetImportedAssemblies())
 
     // This is the main "assembly reference --> assembly" resolution routine.
     member tcImports.FindCcuInfo(ctok, m, assemblyName, lookupOnly) =
