@@ -55,6 +55,15 @@ module internal Adapters =
         |> MethodInfo.GetMethodFromHandle
         :?> MethodInfo
 
+    /// Stands in front of the groups of a query that uses a group as an object of its own, and never reaches a
+    /// provider: the translation builds each group once, in a 'Select' right after the 'GroupBy', as FSharp.Core 10.1 did
+    let GroupsBuiltOnce (source: 'T) : 'T = source
+
+    let GroupsBuiltOnceMeth =
+        methodhandleof GroupsBuiltOnce
+        |> MethodInfo.GetMethodFromHandle
+        :?> MethodInfo
+
     // The following patterns are used to recognize object construction
     // using the 'new O(Prop1 = <e>, Prop2 = <e>)' syntax
 

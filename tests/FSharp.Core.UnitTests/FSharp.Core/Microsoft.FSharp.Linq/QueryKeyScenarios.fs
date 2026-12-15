@@ -281,8 +281,8 @@ let private groupings () =
               |> Seq.map (fun (city, group) -> Grouping(city, group) :> IGrouping<_, _>))
       |> Scenario.violating [| Violation.RuntimeHelperCall "new Grouping`2" |]
 
-      // A group the query uses as a value is built at each mention, so over the in-memory source two mentions are two
-      // objects, where LINQ to Objects and FSharp.Core 10.1 have one object (PENDING_BREAKING_CHANGES.md)
+      // A query that uses a group as an object of its own gets one object per group, built in the Select right after the
+      // GroupBy, as in FSharp.Core 10.1
       Scenario.rows
           "groupValBy a tuple of values, the group compared with itself"
           (fun db ->
@@ -293,8 +293,8 @@ let private groupings () =
                   select (g.Key, obj.ReferenceEquals(g, g))
               })
           (customers >> Seq.map _.City >> Seq.distinct >> Seq.map (fun city -> city, true))
-      |> Scenario.violating (newGroups 4)
-      |> Scenario.givingInMemory (fun _ -> Seq.empty<string * bool>)
+      |> Scenario.violating newGroup
+      |> Scenario.flat [| "GroupBy"; "Select"; "Where"; "Select"; "Select" |]
 
       Scenario.rows
           "groups of groups, a group found among the groups it is in"
@@ -306,8 +306,7 @@ let private groupings () =
                   select (byLength.Key, byLength.Contains(byLength.First()), obj.ReferenceEquals(byLength.First(), byLength.First()))
               })
           (customers >> Seq.map _.City.Length >> Seq.distinct >> Seq.map (fun length -> length, true, true))
-      |> Scenario.violating (newGroups 4)
-      |> Scenario.givingInMemory (customers >> Seq.map _.City.Length >> Seq.distinct >> Seq.map (fun length -> length, false, false))
+      |> Scenario.violating newGroup
 
       Scenario.rows
           "groupValBy a tuple of values, the group as a sequence is still the group"
@@ -330,8 +329,7 @@ let private groupings () =
                   select (byGroup.Key.Key, byGroup.Contains(byGroup.Key))
               })
           (customers >> Seq.map _.City >> Seq.distinct >> Seq.map (fun city -> city, true))
-      |> Scenario.violating (newGroups 2)
-      |> Scenario.givingInMemory (customers >> Seq.map _.City >> Seq.distinct >> Seq.map (fun city -> city, false))
+      |> Scenario.violating newGroup
 
       // An element that a lambda over a group uses as a value of its own is one object in that lambda
       Scenario.rows
@@ -385,6 +383,7 @@ let private groupings () =
                   let elements = group |> Seq.map (fun c -> c.Name, c.Age) |> Seq.toArray
                   Grouping(city, elements) :> IGrouping<_, _>, elements.Length))
       |> Scenario.violating newGroup
+      |> Scenario.flat [| "GroupBy"; "Select"; "Select" |]
 
       Scenario.rows
           "groupValBy a tuple of values after a join, the group beside its count"
