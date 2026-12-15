@@ -139,10 +139,31 @@ type Document with
         |> ValueOption.defaultValue []
 
     /// The document for the range's file, preferring this document's project or one it depends on.
+    /// A snapshot that predates the project this one depends on can still hold the file in another instance
+    /// of a multi-targeted project: that is the answer only when the current solution has no better one.
     member document.TryGetSolutionDocumentFromFSharpRange(range: range) =
-        document.TryFindInSolutions(fun solution ->
-            solution.TryGetDocumentFromFSharpRange(range, document.Project.Id)
-            |> ValueOption.ofOption)
+        let projectId = document.Project.Id
+        let snapshot = document.Project.Solution
+
+        let find (solution: Solution) =
+            solution.TryGetDocumentFromFSharpRange(range, projectId) |> ValueOption.ofOption
+
+        let isOwnOrReferenced (found: Document) =
+            found.Project.Id = projectId
+            || found.Project.Solution.GetDependentProjectIds found.Project.Id
+               |> Seq.contains projectId
+
+        match find snapshot with
+        | ValueSome found when isOwnOrReferenced found -> ValueSome found
+        | fromSnapshot ->
+            let current = snapshot.Workspace.CurrentSolution
+
+            if obj.ReferenceEquals(current, snapshot) then
+                fromSnapshot
+            else
+                match find current with
+                | ValueSome found when fromSnapshot.IsNone || isOwnOrReferenced found -> ValueSome found
+                | _ -> fromSnapshot
 
     /// The document with the file path, preferring this document's project or one it depends on: the
     /// instances of a multi-targeted project hold the same file, and the file is read under the defines of
