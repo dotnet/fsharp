@@ -430,6 +430,15 @@ module Option =
         with _ ->
             None
 
+module Seq =
+    let chooseV (chooser: 'T -> 'U voption) (source: seq<'T>) =
+        seq {
+            for x in source do
+                match chooser x with
+                | ValueSome y -> yield y
+                | ValueNone -> ()
+        }
+
 module internal ValueTuple =
     let inline map1Of2 ([<InlineIfLambda>] f) struct (a1, a2) = struct (f a1, a2)
 

@@ -1137,14 +1137,14 @@ let GetCustomAttributesOfILModule (ilModule: ILModuleDef) =
 let GetAutoOpenAttributes ilModule =
     ilModule
     |> GetCustomAttributesOfILModule
-    |> List.choose TryFindAutoOpenAttr
-    |> List.toArray
+    |> Seq.chooseV TryFindAutoOpenAttr
+    |> Seq.toArray
 
 let GetInternalsVisibleToAttributes ilModule =
     ilModule
     |> GetCustomAttributesOfILModule
-    |> List.choose TryFindInternalsVisibleToAttr
-    |> List.toArray
+    |> Seq.chooseV TryFindInternalsVisibleToAttr
+    |> Seq.toArray
 
 type RawFSharpAssemblyDataBackedByFileOnDisk(ilModule: ILModuleDef, ilAssemblyRefs) =
     let externalSigAndOptData = [ "FSharp.Core" ]
