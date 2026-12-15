@@ -38,15 +38,14 @@ module private DotnetHost =
         let link = Path.Combine(directory.FullName, name)
         let target = Path.GetDirectoryName(resolveDotnetHost ())
 
-        if RuntimeInformation.IsOSPlatform OSPlatform.Windows then
-            let startInfo = Diagnostics.ProcessStartInfo("cmd.exe", UseShellExecute = false, CreateNoWindow = true)
-            for argument in [ "/c"; "mklink"; "/J"; link; target ] do
-                startInfo.ArgumentList.Add argument
-            use mklink = Diagnostics.Process.Start startInfo
-            mklink.WaitForExit()
-            Assert.Equal(0, mklink.ExitCode)
-        else
-            Directory.CreateSymbolicLink(link, target) |> ignore
+        // Shell out: net472 has neither Directory.CreateSymbolicLink nor ProcessStartInfo.ArgumentList.
+        let tool, arguments =
+            if RuntimeInformation.IsOSPlatform OSPlatform.Windows then "cmd.exe", $"/c mklink /J \"{link}\" \"{target}\""
+            else "ln", $"-s \"{target}\" \"{link}\""
+
+        use linker = Diagnostics.Process.Start(Diagnostics.ProcessStartInfo(tool, arguments, UseShellExecute = false, CreateNoWindow = true))
+        linker.WaitForExit()
+        Assert.Equal(0, linker.ExitCode)
 
         { new IDisposable with
             member _.Dispose() = Directory.Delete link }
