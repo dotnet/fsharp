@@ -196,18 +196,6 @@ module ImmutableArray =
         builder.Capacity <- builder.Count
         builder.MoveToImmutable()
 
-    let chooseV (chooser: 'T -> 'U voption) (arr: ImmutableArray<'T>) : ImmutableArray<'U> =
-        let builder = ImmutableArray.CreateBuilder(arr.Length)
-
-        for i = 0 to arr.Length - 1 do
-            let result = chooser arr[i]
-
-            if result.IsSome then
-                builder.Add(result.Value)
-
-        builder.Capacity <- builder.Count
-        builder.MoveToImmutable()
-
     let isEmpty (arr: ImmutableArray<_>) = arr.IsEmpty
 
     let fold folder state (arr: ImmutableArray<_>) =

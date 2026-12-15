@@ -8,7 +8,10 @@ open Xunit
 
 let expandWith (crefMap: (string * string) list) (implicitTarget: string option) (xml: string) : string =
     let map = Map.ofList crefMap
-    let resolve cref = Map.tryFind cref map
+    let resolve cref =
+        match map.TryGetValue cref with
+        | true, xml -> ValueSome xml
+        | _ -> ValueNone
     expandInheritDocFromXmlText resolve implicitTarget Set.empty xml
 
 let getTooltipXml (markedSource: string) =
