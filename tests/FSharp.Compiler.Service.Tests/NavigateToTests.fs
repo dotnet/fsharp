@@ -11,6 +11,7 @@ let value = 1
 let curried a b = a + b
 let tupledAndCurried (a, b) c = a + b + c
 let takesUnit () = 1
+let takesNamedUnit (u: unit) = 1
 let generic<'T> (x: 'T) = x
 
 type C<'T, 'U>() =
@@ -26,6 +27,8 @@ module M
 val curried: int -> int -> int
 val takesUnit: unit -> int
 val takesNamedUnit: u: unit -> int
+val takesQualifiedUnit: Microsoft.FSharp.Core.unit -> int
+val takesPartlyQualifiedUnit: FSharp.Core.unit -> int
 val generic<'T> : 'T * 'T -> 'T
 
 type C<'T> =
@@ -45,6 +48,8 @@ let private arityOf (parseTree: ParsedInput) name =
 [<InlineData("curried", 2, 0)>]
 [<InlineData("tupledAndCurried", 3, 0)>]
 [<InlineData("takesUnit", 0, 0)>]
+// Without a signature the compiled method keeps the argument the binding names, where a signature drops it.
+[<InlineData("takesNamedUnit", 1, 0)>]
 [<InlineData("generic", 1, 1)>]
 [<InlineData("C", 0, 2)>]
 [<InlineData("Method", 2, 0)>]
@@ -57,6 +62,8 @@ let ``A declaration in an implementation file counts the parameters it compiles 
 [<InlineData("curried", 2, 0)>]
 [<InlineData("takesUnit", 0, 0)>]
 [<InlineData("takesNamedUnit", 0, 0)>]
+[<InlineData("takesQualifiedUnit", 0, 0)>]
+[<InlineData("takesPartlyQualifiedUnit", 0, 0)>]
 [<InlineData("generic", 2, 1)>]
 [<InlineData("C", 0, 1)>]
 [<InlineData("Method", 2, 0)>]
