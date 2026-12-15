@@ -10,6 +10,7 @@ open FSharp.Compiler.CodeAnalysis.TransparentCompiler
 open Internal.Utilities.Library.Extras
 open FSharp.Compiler.GraphChecking.GraphProcessing
 open FSharp.Compiler.Diagnostics
+open FSharp.Compiler.Tokenization
 
 open Xunit
 
@@ -1032,7 +1033,56 @@ let ``LoadClosure for script is recomputed after changes`` () =
         checkFile "First" expectOk
     } |> ignore
 
-    check (fileName "First") [Weakened; Requested; Started; Finished; Weakened; Requested; Started; Finished]
+    check "FileFirst.fsx" [Weakened; Requested; Started; Finished; Weakened; Requested; Started; Finished]
+
+[<Fact>]
+let ``LoadClosure is not computed for a file that is not a script`` () =
+    let project = SyntheticProject.Create(
+        sourceFile "First" [])
+
+    let observe, getEvents = recordAllEvents getFileNameKey
+
+    ProjectWorkflowBuilder(project, useTransparentCompiler = true) {
+        withChecker (observe _.ScriptClosure)
+        updateFile "First" updatePublicSurface
+        checkFile "First" expectOk
+    } |> ignore
+
+    Assert.Empty(getEvents())
+
+[<FactForWINDOWS>]
+let ``Checking a .NET Framework script uses the LoadClosure of its snapshot`` () =
+    task {
+        let checker = FSharpChecker.Create(useTransparentCompiler = true)
+        let script = Path.Combine((TestFramework.createTemporaryDirectory ()).FullName, "script.fsx")
+        let! snapshot, _ = checker.GetProjectSnapshotFromScript(script, SourceTextNew.ofString "", assumeDotNetFramework = true)
+
+        let observe, getEvents = recordAllEvents getFileNameKey
+        observe _.ScriptClosure checker
+
+        let! _ = checker.ParseAndCheckFileInProject(script, snapshot)
+        let events = getEvents () |> List.map snd
+        Assert.Contains(Requested, events)
+        Assert.DoesNotContain(Started, events)
+    }
+
+[<Fact>]
+let ``Reference tooltip in a script of an ordinary project follows an edit`` () =
+    task {
+        let checker = FSharpChecker.Create(useTransparentCompiler = true)
+        let script = Path.Combine((TestFramework.createTemporaryDirectory ()).FullName, "script.fsx")
+        let! options, _ = checker.GetProjectOptionsFromScript(script, SourceText.ofString "")
+        let options = { options with UseScriptResolutionRules = false }
+
+        let! _ = checker.ParseAndCheckFileInProject(script, 1, SourceText.ofString "#r \"System\"", options)
+        let! _, answer = checker.ParseAndCheckFileInProject(script, 2, SourceText.ofString "\n#r \"System\"", options)
+
+        match answer with
+        | FSharpCheckFileAnswer.Aborted -> failwith "Should not have aborted"
+        | FSharpCheckFileAnswer.Succeeded results ->
+            let tooltip = results.GetToolTip(2, 8, "", [], FSharpTokenTag.String)
+            Assert.Contains("System.dll", tooltip.ToString())
+    }
 
 [<Fact>]
 let ``TryGetRecentCheckResultsForFile returns None before first call to ParseAndCheckFileInProject`` () =
