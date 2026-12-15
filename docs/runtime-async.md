@@ -128,14 +128,16 @@ The return intrinsics are ordinary values in the typed tree; no new expression
 node or `Val` flag is added. Type checking special-cases their applications in
 two places in `CheckExpressions.fs`:
 
-* `Propagate` skips function-type propagation for the intrinsic so the
-  argument is not checked against a function domain.
-* `TcApplicationThen` (`tryTcRuntimeAsyncApplication`) recognises the
+* `Propagate` gates the language feature for the intrinsic and then continues
+  as for an ordinary function. The expected type of the application reaches
+  the argument before the checker checks the argument. Thus type-directed
+  conversions, upcasts and lambda parameter types from the context apply, as
+  for an ordinary function argument.
+* `TcApplicationThen` (the `RuntimeAsyncApplication` pattern) recognises the
   intrinsic (possibly type-applied), gates the language feature and runtime
   capability, extracts the result carrier and argument type from the
   intrinsic's instantiated signature, and checks the argument with
-  `TcExprFlex2`. The result carrier then unifies with the declared return
-  type of the enclosing binding in the usual way.
+  `TcExprFlex2`.
 
 User code that defines its own same-named marker is unaffected: the intrinsic is
 only recognised when the `ValRef` resolves (via `valRefEq`) to the FSharp.Core
