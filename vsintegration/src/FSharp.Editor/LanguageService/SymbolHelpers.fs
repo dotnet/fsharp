@@ -71,6 +71,9 @@ module internal SymbolHelpers =
         }
 
     let getSymbolUsesInProjects (symbol: FSharpSymbol, projects: Project list, onFound: Document -> range -> CancellableTask<unit>) =
+        // A C# project that reads the same binary has no F# snapshot to search.
+        let projects = projects |> List.filter _.IsFSharp
+
         match projects with
         | [] -> CancellableTask.singleton ()
         | firstProject :: _ ->

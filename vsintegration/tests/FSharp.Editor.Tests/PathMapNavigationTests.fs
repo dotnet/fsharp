@@ -161,6 +161,65 @@ let ``a mapped name reaches the one file of the declaring assembly that ends wit
 
     Assert.Equal<string>(expected.Split([| ';' |], StringSplitOptions.RemoveEmptyEntries), reached)
 
+/// A binary named like the assembly the reader reads, as a build of it would be.
+let private externalBinary =
+    lazy
+        (let path =
+            Path.Combine(Path.GetTempPath(), $"mapped-{Guid.NewGuid():N}", "ExternalLibrary.dll")
+
+         Directory.CreateDirectory(Path.GetDirectoryName path) |> ignore
+         File.Copy(typeof<Uri>.Assembly.Location, path)
+         path)
+
+/// The files a mapped name reaches for a reader of `ExternalLibrary.dll` that has a file `D:\reader\Library.fs` of its
+/// own, among the projects written `Assembly=path|Assembly=path`.
+let private reachedByReader (projects: string) (name: string) =
+    let readerId = ProjectId.CreateNewId()
+
+    let reader =
+        ProjectInfo.Create(
+            readerId,
+            VersionStamp.Default,
+            "Reader",
+            "Reader",
+            LanguageNames.FSharp,
+            documents = [ RoslynTestHelpers.CreateDocumentInfo readerId @"D:\reader\Library.fs" "" ],
+            metadataReferences = [ MetadataReference.CreateFromFile externalBinary.Value :> MetadataReference ]
+        )
+
+    let others =
+        [
+            for project in projects.Split([| '|' |], StringSplitOptions.RemoveEmptyEntries) do
+                match project.Split '=' with
+                | [| assembly; path |] ->
+                    let id = ProjectId.CreateNewId()
+
+                    ProjectInfo.Create(
+                        id,
+                        VersionStamp.Default,
+                        assembly,
+                        assembly,
+                        LanguageNames.FSharp,
+                        documents = [ RoslynTestHelpers.CreateDocumentInfo id path "" ]
+                    )
+                | _ -> failwith $"not a project: {project}"
+        ]
+
+    let solution = RoslynTestHelpers.CreateSolution(reader :: others)
+
+    solution.GetDocumentIdsWithFSharpFileName(name, readBy = solution.GetProject readerId)
+    |> Seq.map (fun documentId -> solution.GetDocument(documentId).FilePath)
+
+[<Theory>]
+[<InlineData("", @".\Library.fs", "", Label = "the reader's own file is on disk under its own path, never named by a path map")>]
+[<InlineData(@"ExternalLibrary=D:\lib\Library.fs",
+             @".\Library.fs",
+             @"D:\lib\Library.fs",
+             Label = "the source of the binary the reader takes, though its own file ends the same")>]
+[<InlineData(@"Another=D:\lib\Library.fs", @".\Library.fs", "", Label = "a project of an assembly the reader does not take as a binary")>]
+let ``a mapped name a reader meets reaches the source of a binary it takes only`` (projects: string) (name: string) (expected: string) =
+    Assert.Equal<string>(expected.Split([| ';' |], StringSplitOptions.RemoveEmptyEntries), reachedByReader projects name)
+
 let private declarations = "type Kind =\n    | A\n    | B\n"
 
 /// Compiled from its own directory with the path map DeterministicSourcePaths gives: its files are named
@@ -219,20 +278,19 @@ let private buildMappedAssembly =
 
          Assert.True((exitCode = 0), $"fsc exited with {exitCode}:\n{output}\n{errors}"))
 
-let private solutionWith (projects: SyntheticProject list) =
-    lazy
-        (buildMappedAssembly.Force()
+let private createSolutionWith (projects: SyntheticProject list) =
+    buildMappedAssembly.Force()
 
-         let root =
-             { SyntheticProject.Create("Root", sourceFile "Root" []) with
-                 DependsOn = consumer :: projects
-             }
+    let root =
+        { SyntheticProject.Create("Root", sourceFile "Root" []) with
+            DependsOn = consumer :: projects
+        }
 
-         let struct (solution, _) = RoslynTestHelpers.CreateMultiProjectSolution root
-         solution)
+    let struct (solution, _) = RoslynTestHelpers.CreateMultiProjectSolution root
+    solution
 
-let private withSource = solutionWith [ mappedLibrary ]
-let private withoutSource = solutionWith [ unrelated ]
+let private withSource = lazy (createSolutionWith [ mappedLibrary ])
+let private withoutSource = lazy (createSolutionWith [ unrelated ])
 
 let private mappedSolution (sourceLoaded: bool) =
     (if sourceLoaded then withSource else withoutSource).Value
@@ -326,3 +384,23 @@ let ``a quick info link reaches the mapped source of an assembly the project rea
 
     Assert.True(isLink withSource.Value)
     Assert.False(isLink withoutSource.Value)
+
+[<Fact>]
+let ``find all references on a mapped symbol leaves out a C# project that reads the same assembly`` () =
+    // Its own solution: the workspace gets a project the other tests must not search.
+    let solution = createSolutionWith [ mappedLibrary ]
+
+    let cSharpReader =
+        ProjectInfo.Create(
+            ProjectId.CreateNewId(),
+            VersionStamp.Default,
+            "CSharpReader",
+            "CSharpReader",
+            LanguageNames.CSharp,
+            metadataReferences = [ MetadataReference.CreateFromFile mappedAssembly :> MetadataReference ]
+        )
+
+    let workspace = solution.Workspace :?> AdhocWorkspace
+    workspace.AddProject cSharpReader |> ignore
+
+    Assert.Equal(struct (1, 3), findReferences workspace.CurrentSolution)

@@ -95,13 +95,10 @@ type Project with
         this.GetProjectIdsOfAllProjectsThisProjectDependsOn()
         |> Seq.map this.Solution.GetProject
 
+/// The assemblies the reader takes as binaries, which are the only ones whose files a path map leaves relative: the
+/// sources of the reader and of the projects it references are on disk under their own paths.
 let private assembliesReadBy (reader: Project) =
     [
-        reader.AssemblyName
-
-        for referenced in reader.GetAllProjectsThisProjectDependsOn() do
-            referenced.AssemblyName
-
         for reference in reader.MetadataReferences do
             match reference with
             | :? PortableExecutableReference as file ->
@@ -179,7 +176,8 @@ type Solution with
     member self.GetAllProjectsThisProjectDependsOn(projectId: ProjectId) =
         self.GetProjectIdsOfAllProjectReferences projectId |> Seq.map self.GetProject
 
-    /// The documents of a range's file; for a mapped name, the one file ending with it in `declaringAssembly` or one `readBy` reads.
+    /// The documents of a range's file; for a mapped name, the one file ending with it in `declaringAssembly` or in an
+    /// assembly `readBy` takes as a binary.
     member self.GetDocumentIdsWithFSharpFileName(fileName: string, ?declaringAssembly: string, ?readBy: Project) =
         match fileName with
         | null -> []
