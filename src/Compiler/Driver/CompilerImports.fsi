@@ -171,8 +171,12 @@ type TcImports =
 
     member GetCcusInDeclOrder: unit -> CcuThunk list
 
-    /// This excludes any framework imports (which may be shared between multiple builds)
-    member GetCcusExcludingBase: unit -> CcuThunk list
+#if !NO_TYPEPROVIDERS
+    /// The ccus imported by this layer, not by the framework imports below it (which may be shared between multiple builds),
+    /// that host type providers. Only a type provider raises the invalidation event of a ccu, and a ccu shared between
+    /// projects hosts none.
+    member GetTypeProviderCcusExcludingBase: unit -> CcuThunk list
+#endif
 
     member FindDllInfo: CompilationThreadToken * range * string -> ImportedBinary
 
