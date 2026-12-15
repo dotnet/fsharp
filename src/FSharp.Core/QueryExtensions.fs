@@ -354,10 +354,13 @@ module internal Adapters =
     module private Array =
 
         /// The index of the first item that the predicate holds for, if there is one
-        let tryFindIndexV (predicate: 'T -> bool) (array: 'T[]) =
-            match System.Array.FindIndex(array, Predicate predicate) with
-            | -1 -> ValueNone
-            | index -> ValueSome index
+        let inline tryFindIndexV ([<InlineIfLambda>] predicate: 'T -> bool) (array: 'T[]) =
+            let mutable index = 0
+
+            while index < array.Length && not (predicate array.[index]) do
+                index <- index + 1
+
+            if index < array.Length then ValueSome index else ValueNone
 
     /// The part of the rebuilt element that a chain of member reads takes from the variable: the element itself, an
     /// item of a tuple or a field of a record in it, or an item or a field of one of those
