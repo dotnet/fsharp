@@ -439,9 +439,7 @@ type TcConfigBuilder =
 
         mutable parallelIlxGen: bool
 
-        /// Set by --test:HotReloadClassStateMachines. The state machines of task and backgroundTask
-        /// compile to classes, which an update can give new fields. Other resumable code keeps struct
-        /// state machines. The baseline and every update set it.
+        /// Keep --test:HotReloadClassStateMachines consistent across the baseline and all updates.
         mutable emitHotReloadClassStateMachines: bool
 
         mutable emitMetadataAssembly: MetadataAssemblyGeneration

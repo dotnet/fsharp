@@ -928,7 +928,6 @@ type internal TcGlobals =
 
     member realsig: bool
 
-    /// Set by --test:HotReloadClassStateMachines: the state machines of task and backgroundTask compile to classes.
     member emitHotReloadClassStateMachines: bool
 
     member ref_tuple1_tcr: TypedTree.EntityRef

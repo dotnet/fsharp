@@ -540,7 +540,6 @@ type TypeReprEnv
 
     static let empty = TypeReprEnv(count = 0, reprs = Map.empty, templateReplacement = None)
 
-    /// Get the template replacement information used when using struct types for state machines based on a "template" struct
     member _.TemplateReplacement = templateReplacement
 
     member _.WithTemplateReplacement(tcref, ilCloTyRef, cloFreeTyvars, templateTypeInst, boxity) =
@@ -659,8 +658,6 @@ let isStateMachineTemplate g (templateTcref, templateTypeInst: TyparInstantiatio
     tyconRefEq g tcref templateTcref
     && typesAEquivAux EraseMeasures g TypeEquivEnv.EmptyIgnoreNulls (List.map snd templateTypeInst) tinst
 
-/// The SetStateMachine of the FSharp.Core task builders, sm.Data.MethodBuilder.SetStateMachine(state), which
-/// forwards to the AsyncTaskMethodBuilder in FSharp.Core's TaskStateMachineData of the machine.
 let isTaskBuilderSetStateMachine g (thisVar: Val, stateVar: Val, body: Expr) =
     match stripDebugPoints body with
     | Expr.Op(TOp.ILCall(ilMethRef = ilMethRef),
@@ -4413,9 +4410,7 @@ and GenSetUnionCaseField cenv cgbuf eenv (e, ucref, tyargs, n, e2, m) sequel =
     CG.EmitInstr cgbuf (pop 2) Push0 (mkStData (cuspec, idx, n))
     GenUnitThenSequel cenv eenv m eenv.cloc cgbuf sequel
 
-// The 'this' of a class state machine stays the byref<ResumableStateMachine<_>> of the
-// template, so it is a byref to the slot that holds the object reference. Load the reference
-// before an access to a field of the template. Nothing happens for a struct machine or another field.
+// The template's byref receiver points to the object reference in a class state machine.
 and GenStateMachineByrefThisDeref cenv cgbuf eenv (e, f: RecdFieldRef, tyargs, m) =
     match eenv.tyenv.TemplateReplacement with
     | Some(tcref, _, _, templateTypeInst, ILBoxity.AsObject) when
@@ -6660,6 +6655,40 @@ and GenObjectExprMethod cenv eenvinner (cgbuf: CodeGenBuffer) useMethodImpl tmet
         let mdef = mdef.With(customAttrs = mkILCustomAttrs ilAttribs)
         [ (useMethodImpl, methodImplGenerator, methTyparsOfOverridingMethod), mdef ]
 
+and GenClassStateMachineMethodBody cenv mgbuf eenv ilMachineTy (thisVals: ValRef list) (methodName, argCount, body: Expr, sequel) =
+    let g = cenv.g
+    let m = body.Range
+
+    let genBody cgbuf eenv =
+        LocalScope "smref" cgbuf (fun scopeMarks ->
+            let allocLocal name ty =
+                let idx, _, _ =
+                    AllocLocal cenv cgbuf eenv true (freshIlxName g name m, ty, false) scopeMarks
+
+                idx
+
+            let smIdx = allocLocal "sm" ilMachineTy
+            let smRefIdx = allocLocal "smref" (ILType.Byref ilMachineTy)
+
+            // Mono rejects the address of 'this' in a class.
+            CG.EmitInstr cgbuf (pop 0) (Push [ ilMachineTy ]) mkLdarg0
+            CG.EmitInstr cgbuf (pop 1) (Push []) (I_stloc(uint16 smIdx))
+            CG.EmitInstr cgbuf (pop 0) (Push [ ILType.Byref ilMachineTy ]) (I_ldloca(uint16 smIdx))
+            CG.EmitInstr cgbuf (pop 1) (Push []) (I_stloc(uint16 smRefIdx))
+
+            let eenv =
+                eenv
+                |> AddStorageForLocalVals g (thisVals |> List.map (fun v -> (v.Deref, Local(smRefIdx, false, None))))
+
+            GenExpr cenv cgbuf eenv body sequel)
+
+    let eenv = { eenv with exitSequel = sequel }
+
+    let _, code =
+        CodeGenMethod cenv mgbuf false ([], methodName, eenv, argCount, None, genBody, m)
+
+    code
+
 and GenStructStateMachine cenv cgbuf eenvouter (res: LoweredStateMachine) sequel =
 
     let (LoweredStateMachine(templateStructTy,
@@ -6675,9 +6704,6 @@ and GenStructStateMachine cenv cgbuf eenvouter (res: LoweredStateMachine) sequel
     let g = cenv.g
     let amap = cenv.amap
 
-    // A class state machine can take new fields in an update; a struct cannot. Only a machine whose
-    // SetStateMachine is the forward of the FSharp.Core task builders becomes a class, because a class drops
-    // that forward (see below). Other resumable code keeps a struct machine, so its SetStateMachine runs as before.
     let emitStateMachineAsClass =
         g.emitHotReloadClassStateMachines
         && isTaskBuilderSetStateMachine g (setStateMachineThisVar, setStateMachineStateVar, setStateMachineBody)
@@ -6785,9 +6811,7 @@ and GenStructStateMachine cenv cgbuf eenvouter (res: LoweredStateMachine) sequel
         (thisVar, mkRecdFieldGetViaExprAddr (exprForVal m thisVar, finfo.RecdFieldRef, finfo.TypeInst, m)),
         (thisVar, setDataValueVar, mkRecdFieldSetViaExprAddr (exprForVal m thisVar, finfo.RecdFieldRef, finfo.TypeInst, setDataValueExpr, m))
 
-    // A class machine is its own heap copy, so it drops the forward to its builder: C# also gives a class
-    // machine an empty SetStateMachine. The .NET Framework builder stores the machine and then calls
-    // SetStateMachine, which throws if it reaches the builder again.
+    // The .NET Framework builder throws if SetStateMachine reenters it.
     let setStateMachineBody =
         if emitStateMachineAsClass then
             mkUnit g setStateMachineBody.Range
@@ -6859,45 +6883,13 @@ and GenStructStateMachine cenv cgbuf eenvouter (res: LoweredStateMachine) sequel
                         }
 
                     if emitStateMachineAsClass then
-                        // Copy the object reference 'this' (arg 0) to a local and store the address of the
-                        // copy in a byref local, so the byref 'this' of the template loads as byref<class>.
-                        // Mono rejects the address of 'this' in a class.
-                        // GenStateMachineByrefThisDeref dereferences it for field access.
-                        let _, code =
-                            CodeGenMethod
-                                cenv
-                                cgbuf.mgbuf
-                                false
-                                ([],
-                                 imethName,
-                                 { eenvinner with exitSequel = sequel },
-                                 1 + argVals.Length,
-                                 None,
-                                 (fun cgbuf eenv ->
-                                     LocalScope "smref" cgbuf (fun scopeMarks ->
-                                         let allocLocal name ty =
-                                             let idx, _, _ =
-                                                 AllocLocal cenv cgbuf eenv true (freshIlxName g name m, ty, false) scopeMarks
-
-                                             idx
-
-                                         let smIdx = allocLocal "sm" ilCloTy
-                                         let smRefIdx = allocLocal "smref" (ILType.Byref ilCloTy)
-                                         CG.EmitInstr cgbuf (pop 0) (Push [ ilCloTy ]) mkLdarg0
-                                         CG.EmitInstr cgbuf (pop 1) (Push []) (I_stloc(uint16 smIdx))
-                                         CG.EmitInstr cgbuf (pop 0) (Push [ ILType.Byref ilCloTy ]) (I_ldloca(uint16 smIdx))
-                                         CG.EmitInstr cgbuf (pop 1) (Push []) (I_stloc(uint16 smRefIdx))
-
-                                         let eenv =
-                                             eenv
-                                             |> AddStorageForLocalVals
-                                                 g
-                                                 (thisVals |> List.map (fun v -> (v.Deref, Local(smRefIdx, false, None))))
-
-                                         GenExpr cenv cgbuf eenv bodyR sequel)),
-                                 bodyR.Range)
-
-                        code
+                        GenClassStateMachineMethodBody
+                            cenv
+                            cgbuf.mgbuf
+                            eenvinner
+                            ilCloTy
+                            thisVals
+                            (imethName, 1 + argVals.Length, bodyR, sequel)
                     else
                         CodeGenMethodForExpr cenv cgbuf.mgbuf false ([], imethName, eenvinner, 1 + argVals.Length, None, bodyR, sequel)
 
@@ -7004,7 +6996,6 @@ and GenStructStateMachine cenv cgbuf eenvouter (res: LoweredStateMachine) sequel
         |> mkILCustomAttrs
         |> storeILCustomAttrs
 
-    // A class state machine needs a parameterless constructor for newobj.
     let ctorDefs =
         if emitStateMachineAsClass then
             [ mkILNonGenericEmptyCtor (g.ilg.typ_Object, None, None) ]
@@ -7057,8 +7048,6 @@ and GenStructStateMachine cenv cgbuf eenvouter (res: LoweredStateMachine) sequel
             eenvouter
             |> AddStorageForLocalVals g [ (afterCodeThisVar, Local(locIdx2, realloc, None)) ]
 
-        // A struct machine is zero-initialized in place; a class machine is allocated. Either way the
-        // address-of-machine local below holds a byref to the machine for the AfterCode body.
         if emitStateMachineAsClass then
             CG.EmitInstr cgbuf (pop 0) (Push [ ilCloTy ]) (I_newobj(mkILCtorMethSpecForTy (ilCloTy, []), None))
             CG.EmitInstr cgbuf (pop 1) (Push []) (I_stloc(uint16 locIdx))
@@ -7069,7 +7058,6 @@ and GenStructStateMachine cenv cgbuf eenvouter (res: LoweredStateMachine) sequel
         CG.EmitInstr cgbuf (pop 0) (Push [ ilMachineAddrTy ]) (I_ldloca(uint16 locIdx))
         CG.EmitInstr cgbuf (pop 1) (Push []) (I_stloc(uint16 locIdx2))
 
-        // The receiver of a field store: the object reference of a class, the byref of a struct.
         let emitMachineFieldStoreReceiver () =
             if emitStateMachineAsClass then
                 CG.EmitInstr cgbuf (pop 0) (Push [ ilCloTy ]) (I_ldloc(uint16 locIdx))
@@ -7088,7 +7076,7 @@ and GenStructStateMachine cenv cgbuf eenvouter (res: LoweredStateMachine) sequel
         // Initialize the regular closure variables (skip witness entries in ilCloAllFreeVars)
         for fv, ilv in Seq.zip cloFreeVars (cloinfo.ilCloAllFreeVars |> Seq.skip nWitnesses) do
             if stateVarsSet.Contains fv then
-                // zero-initialize the state var of a reused struct local; a new class is zeroed
+                // A reused struct local can hold state from a previous invocation.
                 if realloc && not emitStateMachineAsClass then
                     emitMachineFieldStoreReceiver ()
                     GenDefaultValue cenv cgbuf eenvouter (fv.Type, m)
