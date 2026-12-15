@@ -3340,13 +3340,7 @@ module internal ParseAndCheckFile =
 
         | None ->
             // For non-scripts, check for disallow #r and #load.
-            ApplyMetaCommandsFromInputToTcConfig(
-                tcConfig,
-                parsedMainInput,
-                !!Path.GetDirectoryName(mainInputFileName),
-                tcImports.DependencyProvider
-            )
-            |> ignore
+            CheckMetaCommandsFromInput(tcConfig, parsedMainInput, !!Path.GetDirectoryName(mainInputFileName), tcImports.DependencyProvider)
 
     // Type check a single file against an initial context, gleaning both errors and intellisense information.
     let CheckOneFile
