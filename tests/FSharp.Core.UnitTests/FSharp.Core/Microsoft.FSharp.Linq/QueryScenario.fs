@@ -15,7 +15,7 @@ type Outcome =
     | Rows of IQueryable
     | Value of obj
 
-/// One query, what it must return, and what is known to be wrong with its expression tree and its rows today.
+/// One query, what it must return, and what is known to be wrong with its expression tree today.
 [<NoEquality; NoComparison>]
 type Scenario =
     { Name: string
@@ -23,8 +23,7 @@ type Scenario =
       Expected: Data -> obj[]
       Ordered: bool
       Spine: string[] voption
-      Violations: Violation[]
-      InMemory: (Data -> obj[]) voption }
+      Violations: Violation[] }
 
     override this.ToString() = this.Name
 
@@ -119,8 +118,7 @@ module Scenario =
           Expected = fun data -> [| for row in expected data -> box row |]
           Ordered = false
           Spine = ValueNone
-          Violations = [||]
-          InMemory = ValueNone }
+          Violations = [||] }
 
     let value name (run: Db -> 'T) (expected: Data -> 'T) =
         { Name = name
@@ -128,8 +126,7 @@ module Scenario =
           Expected = fun data -> [| box (expected data) |]
           Ordered = true
           Spine = ValueNone
-          Violations = [||]
-          InMemory = ValueNone }
+          Violations = [||] }
 
     let ordered scenario = { scenario with Ordered = true }
 
@@ -142,12 +139,6 @@ module Scenario =
     let violating violations scenario =
         { scenario with
             Violations = violations }
-
-    /// The rows that the in-memory source gives today where they are not the expected ones, which LINQ to Objects gives
-    /// and a provider should give; the scenario fails once that stops being true.
-    let givingInMemory (rows: Data -> seq<'T>) scenario =
-        { scenario with
-            InMemory = ValueSome(fun data -> [| for row in rows data -> box row |]) }
 
     [<NoEquality; NoComparison>]
     type private Observed =
@@ -228,12 +219,7 @@ module Scenario =
                $"violations: expected %A{expectedViolations}, got %A{violations}"
 
            if not threw then
-               let expectedRows =
-                   match scenario.InMemory with
-                   | ValueSome inMemory -> inMemory
-                   | ValueNone -> scenario.Expected
-
-               let expected = inOrder scenario.Ordered (expectedRows data)
+               let expected = inOrder scenario.Ordered (scenario.Expected data)
                let actual = inOrder scenario.Ordered observed.Rows
 
                if expected <> actual then
