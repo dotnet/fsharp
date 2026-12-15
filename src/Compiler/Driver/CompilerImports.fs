@@ -1578,11 +1578,18 @@ and [<Sealed>] TcImports
             | Some importsBase -> List.append (importsBase.GetImportedAssemblies()) ccuInfos
             | None -> ccuInfos)
 
-    member _.GetCcusExcludingBase() =
+#if !NO_TYPEPROVIDERS
+    member _.GetTypeProviderCcusExcludingBase() =
         tciLock.AcquireLock(fun tcitok ->
             CheckDisposed()
             RequireTcImportsLock(tcitok, ccuInfos)
-            ccuInfos |> List.map (fun x -> x.FSharpViewOfMetadata))
+
+            [
+                for x in ccuInfos do
+                    if not x.TypeProviders.IsEmpty then
+                        x.FSharpViewOfMetadata
+            ])
+#endif
 
     member tcImports.GetCcusInDeclOrder() =
         CheckDisposed()
