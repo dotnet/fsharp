@@ -8,7 +8,7 @@ module internal FSharp.Compiler.XmlDocInheritance
 /// Takes a set of visited signatures to prevent cycles.
 /// Takes a pre-computed xmlText string, avoiding an extra GetXmlText() call.
 val expandInheritDocFromXmlText:
-    resolveCref: (string -> string option) ->
+    resolveCref: (string -> string voption) ->
     implicitTargetCrefOpt: string option ->
     visited: Set<string> ->
     xmlText: string ->

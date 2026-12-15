@@ -4,6 +4,7 @@ module internal FSharp.Compiler.CheckDeclarations
 
 open System
 open System.Collections.Generic
+open System.Collections.Immutable
 open System.Threading
 
 open FSharp.Compiler.Diagnostics
@@ -6078,13 +6079,19 @@ let emptyTcEnv g =
       eCachedImplicitYieldExpressions = HashMultiMap(HashIdentity.Structural, useConcurrentDictionary = true)
       eUseBoundValStamps = Set.empty }
 
-let CreateInitialTcEnv(g, amap, scopem, assemblyName, ccus) =
-    (emptyTcEnv g, ccus) ||> List.collectFold (fun env (ccu, autoOpens, internalsVisible) ->
+let CreateInitialTcEnv(g, amap, scopem, assemblyName, ccus: ImmutableArray<CcuThunk * string list * string list>) =
+    let mutable env = emptyTcEnv g
+    let openDecls = ResizeArray()
+
+    for ccu, autoOpens, internalsVisible in ccus do
         try
-            AddCcuToTcEnv(g, amap, scopem, env, assemblyName, ccu, autoOpens, internalsVisible)
+            let decls, env2 = AddCcuToTcEnv(g, amap, scopem, env, assemblyName, ccu, autoOpens, internalsVisible)
+            openDecls.AddRange decls
+            env <- env2
         with RecoverableException exn ->
             errorRecovery exn scopem
-            [], env)
+
+    List.ofSeq openDecls, env
 
 type ConditionalDefines =
     string list
