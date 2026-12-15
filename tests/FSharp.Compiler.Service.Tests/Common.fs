@@ -25,19 +25,6 @@ type Async with
         // Synchronously block waiting for the result (i.e. even if continuations run on another thread, caller thread will be blocked)
         tcs.Task.GetAwaiter().GetResult() // GetResult() unpacks the AggregateException that .Result would present
 
-// FSharp.Core has no voption counterpart of Array.tryPick, and the one of FSharp.Editor is not visible to this project
-module Array =
-    let inline tryPickV ([<InlineIfLambda>] chooser: 'T -> 'U voption) (array: 'T[]) =
-        let rec loop i =
-            if i >= array.Length then
-                ValueNone
-            else
-                match chooser array[i] with
-                | ValueNone -> loop (i + 1)
-                | res -> res
-
-        loop 0
-
 // Create one global interactive checker instance
 let checker = FSharpChecker.Create(useTransparentCompiler = FSharp.Test.CompilerAssertHelpers.UseTransparentCompiler)
 

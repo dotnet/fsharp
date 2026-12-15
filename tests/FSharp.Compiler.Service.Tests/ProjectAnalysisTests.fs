@@ -167,6 +167,8 @@ module SharedImportedCcuInvalidationTests =
 
     open System.Reflection
 
+    open Internal.Utilities.Library
+
     /// Event<'T>.Publish is an object expression closing over the event, which keeps its handlers in `multicast`
     let private handlerCount (invalidated: IEvent<string>) =
         let flags = BindingFlags.Instance ||| BindingFlags.Public ||| BindingFlags.NonPublic
