@@ -1467,6 +1467,7 @@ type IncrementalBuilder(initialState: IncrementalBuilderInitialState, state: Inc
         (
             legacyReferenceResolver,
             defaultFSharpBinariesDir,
+            fsharpBinariesDirOverride,
             frameworkTcImportsCache: FrameworkImportsCache,
             loadClosureOpt: LoadClosure option,
             sourceFiles: string list,
@@ -1530,6 +1531,7 @@ type IncrementalBuilder(initialState: IncrementalBuilderInitialState, state: Inc
                          defaultCopyFSharpCore=CopyFSharpCoreFlag.No,
                          tryGetMetadataSnapshot=tryGetMetadataSnapshot,
                          sdkDirOverride=sdkDirOverride,
+                         fsharpBinariesDirOverride=fsharpBinariesDirOverride,
                          rangeForErrors=range0)
 
                 tcConfigB.primaryAssembly <-
@@ -1674,7 +1676,7 @@ type IncrementalBuilder(initialState: IncrementalBuilderInitialState, state: Inc
             // For projects create a fresh one for the project.
             let dependencyProvider =
                 match dependencyProvider with
-                | None -> new DependencyProvider()
+                | None -> new DependencyProvider(fsharpBinariesDirOverride)
                 | Some dependencyProvider -> dependencyProvider
 
             let defaultTimeStamp = DateTime.UtcNow

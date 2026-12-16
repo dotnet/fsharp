@@ -443,6 +443,7 @@ type internal TransparentCompiler
         captureIdentifiersWhenParsing,
         getSource: (string -> Async<ISourceText option>) option,
         useChangeNotifications,
+        fsharpBinariesDirOverride: string option,
         ?cacheSizes
     ) as self =
 
@@ -469,7 +470,7 @@ type internal TransparentCompiler
     // Sharing one for all scripts is necessary for good performance from GetProjectOptionsFromScript,
     // which requires a dependency provider to process through the project options prior to working out
     // if the cached incremental builder can be used for the project.
-    let dependencyProviderForScripts = new DependencyProvider()
+    let dependencyProviderForScripts = new DependencyProvider(fsharpBinariesDirOverride)
 
     // Legacy events, they're used in tests... eventually they should go away
     let beforeFileChecked = Event<string * FSharpProjectOptions>()
@@ -493,7 +494,8 @@ type internal TransparentCompiler
             shareImportedAssemblies,
             captureIdentifiersWhenParsing,
             getSource,
-            useChangeNotifications
+            useChangeNotifications,
+            fsharpBinariesDirOverride
         )
         :> IBackgroundCompiler
 
@@ -523,6 +525,7 @@ type internal TransparentCompiler
             LoadClosure.ComputeClosureOfScriptText(
                 legacyReferenceResolver,
                 defaultFSharpBinariesDir,
+                fsharpBinariesDirOverride,
                 fileName,
                 source,
                 None,
@@ -894,6 +897,7 @@ type internal TransparentCompiler
                     defaultCopyFSharpCore = CopyFSharpCoreFlag.No,
                     tryGetMetadataSnapshot = tryGetMetadataSnapshot,
                     sdkDirOverride = sdkDirOverride,
+                    fsharpBinariesDirOverride = fsharpBinariesDirOverride,
                     rangeForErrors = range0
                 )
 
@@ -1046,7 +1050,7 @@ type internal TransparentCompiler
                     if projectSnapshot.UseScriptResolutionRules then
                         dependencyProviderForScripts
                     else
-                        new DependencyProvider()
+                        new DependencyProvider(fsharpBinariesDirOverride)
 
                 let! tcImports, initialTcInfo =
                     CombineImportedAssembliesTask(
