@@ -166,6 +166,8 @@ module internal List =
 
     val existsi: f: (int -> 'a -> bool) -> xs: 'a list -> bool
 
+    val inline tryPickV: [<InlineIfLambda>] chooser: ('T -> 'U voption) -> l: 'T list -> 'U voption
+
     val inline lengthsEqAndForall2: [<InlineIfLambda>] p: ('a -> 'b -> bool) -> l1: 'a list -> l2: 'b list -> bool
 
     val findi: n: int -> f: ('a -> bool) -> l: 'a list -> ('a * int) option

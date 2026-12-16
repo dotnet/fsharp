@@ -7900,9 +7900,9 @@ and TcConstantInterpolatedString (cenv: cenv, overallTy: OverallTy, env: TcEnv, 
                 | ValueNone -> Choice2Of2(mkCallStringOperator g synFill.Range (tyOfExpr g hole) hole), (tpenv, argTys.Tail))
 
     let expr =
-        match partTexts |> List.tryPick (function Choice2Of2 nonConstant -> Some nonConstant | Choice1Of2 _ -> None) with
-        | Some nonConstant -> nonConstant
-        | None -> mkString g m (partTexts |> List.map (function Choice1Of2 text -> text | Choice2Of2 _ -> "") |> String.concat "")
+        match partTexts |> List.tryPickV (function Choice2Of2 nonConstant -> ValueSome nonConstant | Choice1Of2 _ -> ValueNone) with
+        | ValueSome nonConstant -> nonConstant
+        | ValueNone -> mkString g m (partTexts |> List.map (function Choice1Of2 text -> text | Choice2Of2 _ -> "") |> String.concat "")
 
     TcPropagatingExprLeafThenConvert cenv overallTy g.string_ty env m (fun () -> expr, tpenv)
 
