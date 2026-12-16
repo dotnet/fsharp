@@ -244,7 +244,7 @@ module Array =
 
         if i < arr.Length then ValueSome i else ValueNone
 
-    let inline tryPickV ([<InlineIfLambda>] chooser: 'T -> 'U voption) (arr: 'T[]) =
+    let tryPickV (chooser: 'T -> 'U voption) (arr: 'T[]) =
         let mutable res = ValueNone
         let mutable i = 0
 
