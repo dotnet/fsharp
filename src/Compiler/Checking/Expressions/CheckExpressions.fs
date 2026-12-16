@@ -4256,7 +4256,7 @@ let tryEvalConstant (g: TcGlobals) (expr: Expr) =
 
 let tryConstantHoleText (g: TcGlobals) (formatting: SynInterpolationFormatting) (hole: Expr) =
     match formatting, tryEvalConstant g hole with
-    | SynInterpolationFormatting.DotNet(None, None), ValueSome(Expr.Const(Const.String text, _, _)) -> ValueSome text
+    | SynInterpolationFormatting.DotNet(None, None), ValueSome(Expr.Const(Const.String text, _, _)) when isStringTy g (tyOfExpr g hole) -> ValueSome text
     | _ -> ValueNone
 
 //-------------------------------------------------------------------------
@@ -7876,19 +7876,19 @@ and TcInterpolatedStringViaConcat (cenv: cenv, overallTy: OverallTy, env: TcEnv,
 
     TcPropagatingExprLeafThenConvert cenv overallTy g.string_ty env m (fun () -> resultExpr, tpenv)
 
-and TcConstantInterpolatedString (cenv: cenv, overallTy: OverallTy, env: TcEnv, m: range, tpenv: UnscopedTyparEnv, parts: SynInterpolatedStringPart list) =
+and TcConstantInterpolatedString (cenv: cenv, overallTy: OverallTy, env: TcEnv, m: range, tpenv: UnscopedTyparEnv, parts: SynInterpolatedStringPart list, argTys: TType list) =
     let g = cenv.g
 
-    let partTexts, tpenv =
-        (tpenv, parts) ||> List.mapFold (fun tpenv part ->
+    let partTexts, (tpenv, _) =
+        ((tpenv, argTys), parts) ||> List.mapFold (fun (tpenv, argTys) part ->
             match part with
-            | SynInterpolatedStringPart.String(text, _) -> Choice1Of2(text.Replace("%%", "%")), tpenv
+            | SynInterpolatedStringPart.String(text, _) -> Choice1Of2(text.Replace("%%", "%")), (tpenv, argTys)
             | SynInterpolatedStringPart.FillExpr(synFill, formatting) ->
-                let hole, tpenv = TcExprFlex2 cenv (NewInferenceType g) env false tpenv synFill
+                let hole, tpenv = TcExprFlex2 cenv argTys.Head env false tpenv synFill
 
                 match tryConstantHoleText g formatting hole with
-                | ValueSome text -> Choice1Of2 text, tpenv
-                | ValueNone -> Choice2Of2(mkCallStringOperator g synFill.Range (tyOfExpr g hole) hole), tpenv)
+                | ValueSome text -> Choice1Of2 text, (tpenv, argTys.Tail)
+                | ValueNone -> Choice2Of2(mkCallStringOperator g synFill.Range (tyOfExpr g hole) hole), (tpenv, argTys.Tail))
 
     let expr =
         match partTexts |> List.tryPick (function Choice2Of2 nonConstant -> Some nonConstant | Choice1Of2 _ -> None) with
@@ -8044,7 +8044,7 @@ and TcInterpolatedStringExpr cenv (overallTy: OverallTy) env m tpenv (parts: Syn
                 let str = mkString g m printfFormatString
                 mkCallNewFormat g m printerTy printerArgTy printerResidueTy printerResultTy printerTupleTy str, tpenv
         elif isString && env.eInConstantContext && g.langVersion.SupportsFeature LanguageFeature.ConstantInterpolatedStrings then
-            TcConstantInterpolatedString (cenv, overallTy, env, m, tpenv, parts)
+            TcConstantInterpolatedString (cenv, overallTy, env, m, tpenv, parts, argTys)
         elif isString then
             // String-typed interpolation: concatenate rendered parts,
             // type-checking each hole in place (no separate batch, no flat fill-expression list).

@@ -106,6 +106,7 @@ type FromLiteral = Provided.Text<Items>"""
     [<InlineData("%s{Root}", 267)>]
     [<InlineData("{NoValue}", 267)>]
     [<InlineData("{dir}", 267)>]
+    [<InlineData("{(Root :> obj)}", 267)>]
     [<InlineData("{dir + dir}{missing}", 39)>]
     let ``A hole must be a non-null constant string without alignment or format specifier`` (hole: string, errorCode: int) =
         preview $"""
@@ -187,12 +188,16 @@ let Root = "api/v2"
 
 [<Literal>]
 let Unevaluated = false && ($"%d{Root}" = "")
+
+[<System.Obsolete(if true then Root else $"%d{Root}")>]
+let unevaluatedInAttribute () = ()
 """
         |> withLangVersion langVersion
         |> typecheck
         |> shouldFail
         |> withDiagnostics
-            [ Error 1, Line 8, Col 34, Line 8, Col 38, "The type 'string' is not compatible with any of the types byte,int16,int32,int64,sbyte,uint16,uint32,uint64,nativeint,unativeint, arising from the use of a printf-style format string" ]
+            [ Error 1, Line 8, Col 34, Line 8, Col 38, "The type 'string' is not compatible with any of the types byte,int16,int32,int64,sbyte,uint16,uint32,uint64,nativeint,unativeint, arising from the use of a printf-style format string"
+              Error 1, Line 10, Col 47, Line 10, Col 51, "The type 'string' is not compatible with any of the types byte,int16,int32,int64,sbyte,uint16,uint32,uint64,nativeint,unativeint, arising from the use of a printf-style format string" ]
 
     [<Fact>]
     let ``Before the preview language version a constant interpolated string is still rejected`` () =
