@@ -82,6 +82,16 @@
         <target state="translated">Debugowanie</target>
         <note />
       </trans-unit>
+      <trans-unit id="FSharpInteractiveUseInteractiveWindow">
+        <source>Use the Interactive Window</source>
+        <target state="new">Use the Interactive Window</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="FSharpInteractiveUseInteractiveWindowDescr">
+        <source>Open F# Interactive in the Visual Studio Interactive Window, which runs dotnet fsi from the .NET SDK that the solution's global.json selects. When off, F# Interactive opens in its classic window.</source>
+        <target state="new">Open F# Interactive in the Visual Studio Interactive Window, which runs dotnet fsi from the .NET SDK that the solution's global.json selects. When off, F# Interactive opens in its classic window.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="FSharpInteractiveUseNetCore">
         <source>Use .NET Core Scripting</source>
         <target state="translated">Użyj wykonywania skryptów .NET Core</target>
