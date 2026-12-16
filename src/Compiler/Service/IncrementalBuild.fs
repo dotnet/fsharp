@@ -567,12 +567,11 @@ type FrameworkImportsCache(size) =
         let node = this.GetNode(tcConfig, frameworkDLLs, nonFrameworkResolutions)
         let! tcGlobals, frameworkTcImports = node.GetOrComputeValue()
 
-        // If the tcGlobals was loaded from a different project, langVersion, realsig and pathMap may be
-        // different for each cached project.  So here we create a new tcGlobals, with the existing framework
-        // values and the updated realsig, langversion and pathMap
+        // Projects with different compiler options share the framework import cache.
         let tcGlobals =
             if tcGlobals.langVersion <> tcConfig.langVersion
                 || tcGlobals.realsig <> tcConfig.realsig
+                || tcGlobals.emitHotReloadClassStateMachines <> tcConfig.emitHotReloadClassStateMachines
                 || tcGlobals.pathMap <> tcConfig.pathMap then
                     TcGlobals(
                         tcGlobals.compilingFSharpCore,
@@ -588,6 +587,7 @@ type FrameworkImportsCache(size) =
                         tcConfig.pathMap,
                         tcConfig.langVersion,
                         tcConfig.realsig,
+                        tcConfig.emitHotReloadClassStateMachines,
                         tcConfig.compilationMode
                     )
 

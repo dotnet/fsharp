@@ -984,13 +984,13 @@ type internal TransparentCompiler
                 // Prepare the frameworkTcImportsCache
                 let! tcGlobals, frameworkTcImports = ComputeFrameworkImports tcConfig frameworkDLLs nonFrameworkResolutions
 
-                // If the tcGlobals was loaded from a different project, langVersion, realsig and pathMap may be
-                // different for each cached project.  So here we create a new tcGlobals, with the existing
-                // framework values and the updated realsig, langversion and pathMap
+                // Projects with different compiler options share the framework import cache.
                 let tcGlobals =
                     if
                         tcGlobals.langVersion <> tcConfig.langVersion
                         || tcGlobals.realsig <> tcConfig.realsig
+                        || tcGlobals.emitHotReloadClassStateMachines
+                           <> tcConfig.emitHotReloadClassStateMachines
                         || tcGlobals.pathMap <> tcConfig.pathMap
                     then
                         TcGlobals(
@@ -1007,6 +1007,7 @@ type internal TransparentCompiler
                             tcConfig.pathMap,
                             tcConfig.langVersion,
                             tcConfig.realsig,
+                            tcConfig.emitHotReloadClassStateMachines,
                             tcConfig.compilationMode
                         )
                     else
