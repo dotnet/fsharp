@@ -430,6 +430,6 @@ let private consumers () =
           "count after a tuple select"
           (fun db -> query { for c in db.Customers do select (c.City, c.Age) into t; count })
           (fun data -> data.Customers.Length)
-      |> Scenario.flat [| "Select"; "Select"; "Count" |] |]
+      |> Scenario.flat [| "Select"; "Count" |] |]
 
 let cases () = [| yield! loops (); yield! subqueries (); yield! leftJoins (); yield! consumers () |]
