@@ -3681,7 +3681,7 @@ type FSharpCheckFileResults
             }
 
     member _.GetUsesOfSymbolInFile
-        (symbol: FSharpSymbol, [<Struct>] ?relatedSymbolKinds: RelatedSymbolUseKind, ?cancellationToken: CancellationToken)
+        (symbol: FSharpSymbol, [<Struct>] ?relatedSymbolKinds: RelatedSymbolUseKind, [<Struct>] ?cancellationToken: CancellationToken)
         : FSharpSymbolUse[] =
         match details with
         | None -> [||]
@@ -3690,7 +3690,7 @@ type FSharpCheckFileResults
                 for symbolUse in
                     scope.ScopeSymbolUses.GetUsesOfSymbol(symbol.Item, ?relatedSymbolKinds = relatedSymbolKinds)
                     |> Seq.distinctBy (fun symbolUse -> symbolUse.ItemOccurrence, symbolUse.Range) do
-                    cancellationToken |> Option.iter (fun ct -> ct.ThrowIfCancellationRequested())
+                    cancellationToken |> ValueOption.iter _.ThrowIfCancellationRequested()
 
                     if symbolUse.ItemOccurrence <> ItemOccurrence.RelatedText then
                         let inst = symbolUse.ItemWithInst.TyparInstantiation
@@ -3704,7 +3704,7 @@ type FSharpCheckFileResults
         this.GetUsesOfSymbolInFile(
             symbol,
             ?relatedSymbolKinds = Option.toValueOption relatedSymbolKinds,
-            ?cancellationToken = cancellationToken
+            ?cancellationToken = Option.toValueOption cancellationToken
         )
 
     member _.GetVisibleNamespacesAndModulesAtPoint(pos: pos) =

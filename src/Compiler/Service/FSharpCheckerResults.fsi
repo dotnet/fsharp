@@ -454,12 +454,12 @@ type public FSharpCheckFileResults =
     member GetUsesOfSymbolInFile:
         symbol: FSharpSymbol *
         [<Struct>] ?relatedSymbolKinds: RelatedSymbolUseKind *
-        ?cancellationToken: CancellationToken ->
+        [<Struct>] ?cancellationToken: CancellationToken ->
             FSharpSymbolUse[]
 
     // A different F# name for the same reason as GetSemanticClassificationWithOptionKinds.
     /// Get the textual usages that resolved to the given symbol throughout the file
-    [<Obsolete("This overload is kept for binary compatibility. Use the overload that takes relatedSymbolKinds as a struct option: relatedSymbolKinds = kinds, or ?relatedSymbolKinds = a voption.")>]
+    [<Obsolete("This overload is kept for binary compatibility. Use the overload that takes struct options: relatedSymbolKinds = kinds, or ?relatedSymbolKinds = a voption; the same for cancellationToken.")>]
     [<CompiledName("GetUsesOfSymbolInFile")>]
     member GetUsesOfSymbolInFileWithOptionKinds:
         symbol: FSharpSymbol * relatedSymbolKinds: RelatedSymbolUseKind option * ?cancellationToken: CancellationToken ->
