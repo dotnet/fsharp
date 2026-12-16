@@ -34,19 +34,24 @@ type internal InlineRenameLocationSet
     inherit FSharpInlineRenameLocationSet()
 
     static let docTagName (replacementText: string) =
-        let name =
-            if
-                replacementText.StartsWith("'", StringComparison.Ordinal)
-                || replacementText.StartsWith("^", StringComparison.Ordinal)
-            then
-                replacementText.Substring(1)
-            elif Tokenizer.isDoubleBacktickIdent replacementText then
-                replacementText.Substring(2, replacementText.Length - 4)
-            else
-                replacementText
+        if
+            replacementText.StartsWith("'", StringComparison.Ordinal)
+            || replacementText.StartsWith("^", StringComparison.Ordinal)
+        then
+            replacementText.Substring(1)
+        elif Tokenizer.isDoubleBacktickIdent replacementText then
+            replacementText.Substring(2, replacementText.Length - 4)
+        else
+            replacementText
 
-        // The name is written into an attribute: ``a&b`` has to become a&amp;b. A "'" stays, as in x'.
-        name.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;")
+    // An XML attribute value cannot hold "&", "<" or the quote around it.
+    static let escapeAttributeValue (quote: char) (value: string) =
+        if value.AsSpan().IndexOfAny('&', '<', quote) < 0 then
+            value
+        else
+            let quoteEntity = if quote = '\'' then "&apos;" else "&quot;"
+
+            value.Replace("&", "&amp;").Replace("<", "&lt;").Replace(string quote, quoteEntity)
 
     static let rec applyChanges
         (replacementText: string)
@@ -68,7 +73,8 @@ type internal InlineRenameLocationSet
                         |> List.map (fun l ->
                             let text =
                                 if Tokenizer.isXmlDocLine oldSource l.TextSpan then
-                                    docName
+                                    // The span is the whole attribute value, so its quote is right before it.
+                                    escapeAttributeValue oldSource[l.TextSpan.Start - 1] docName
                                 else
                                     replacementText
 
