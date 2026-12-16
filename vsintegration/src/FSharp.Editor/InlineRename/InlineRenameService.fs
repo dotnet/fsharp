@@ -7,6 +7,7 @@ open System.Collections.Generic
 open System.Collections.Immutable
 open System.Composition
 open System.Linq
+open System.Text
 open System.Threading
 open System.Threading.Tasks
 
@@ -51,7 +52,7 @@ type internal InlineRenameLocationSet
         else
             let quoteEntity = if quote = '\'' then "&apos;" else "&quot;"
 
-            value.Replace("&", "&amp;").Replace("<", "&lt;").Replace(string quote, quoteEntity)
+            StringBuilder(value).Replace("&", "&amp;").Replace("<", "&lt;").Replace(string quote, quoteEntity).ToString()
 
     static let rec applyChanges
         (replacementText: string)
