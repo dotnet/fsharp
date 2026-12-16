@@ -132,6 +132,8 @@ type FromLiteral = Provided.Text<Items>"""
     [<InlineData("{System.DayOfWeek.Monday}", 267)>]
     [<InlineData("{dir}", 267)>]
     [<InlineData("{(Root :> obj)}", 267)>]
+    [<InlineData("{(Version :> obj)}", 267)>]
+    [<InlineData("{enum<System.DayOfWeek> 1}", 267)>]
     [<InlineData("{dir + dir}{missing}", 39)>]
     let ``A hole must be a non-null constant whose text does not depend on the runtime`` (hole: string, errorCode: int) =
         preview $"""

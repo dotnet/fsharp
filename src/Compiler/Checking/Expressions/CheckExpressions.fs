@@ -4307,7 +4307,10 @@ let usesExponentiation (g: TcGlobals) (expr: Expr) =
 
 let tryConstantHoleText (g: TcGlobals) (formatting: SynInterpolationFormatting) (hole: Expr) =
     match formatting, tryEvalConstant g hole with
-    | SynInterpolationFormatting.DotNet(None, None), ValueSome(Expr.Const(ConstText text, _, ty)) when not (isEnumTy g ty || usesExponentiation g hole) ->
+    // The evaluator drops upcasts and enum<_>, so the constant can have another type than the hole
+    | SynInterpolationFormatting.DotNet(None, None), ValueSome(Expr.Const(ConstText text, _, ty)) when
+        typeEquivAux EraseMeasures g ty (tyOfExpr g hole) && not (isEnumTy g ty || usesExponentiation g hole)
+        ->
         ValueSome text
     | SynInterpolationFormatting.Printf(spec, _), ValueSome(Expr.Const(ConstText text, _, _)) when isBareSpecifierFor g spec (tyOfExpr g hole) -> ValueSome text
     | _ -> ValueNone
