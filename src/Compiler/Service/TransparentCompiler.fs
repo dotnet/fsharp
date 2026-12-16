@@ -1501,8 +1501,7 @@ type internal TransparentCompiler
 
                 //beforeFileChecked.Trigger fileName
 
-                ApplyMetaCommandsFromInputToTcConfig(tcConfig, input, Path.GetDirectoryName fileName |> (!!), tcImports.DependencyProvider)
-                |> ignore
+                CheckMetaCommandsFromInput(tcConfig, input, Path.GetDirectoryName fileName |> (!!), tcImports.DependencyProvider)
 
                 let sink = TcResultsSinkImpl(tcGlobals, file.SourceText)
 
