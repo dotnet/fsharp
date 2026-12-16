@@ -109,24 +109,23 @@ module internal SymbolHelpers =
         =
         cancellableTask {
             let declaringFiles =
-                [ symbol.DeclarationLocation; symbol.SignatureLocation ]
-                |> List.choose id
-                |> List.map _.FileName
-                |> List.distinct
+                [| symbol.DeclarationLocation; symbol.SignatureLocation |]
+                |> Seq.choose (Option.map _.FileName)
+                |> Seq.distinct
 
             for file in declaringFiles do
                 match currentDocument.Project.Solution.TryGetDocumentFromPath file with
                 | ValueSome doc ->
                     let! _, checkFileResults = doc.GetFSharpParseAndCheckResultsAsync("findXmlDocUsesInDeclaringFiles")
-                    let codeUses = checkFileResults.GetUsesOfSymbolInFile(symbol)
+                    let codeRanges = checkFileResults.GetUsesOfSymbolInFile(symbol) |> Seq.map _.Range
 
-                    for docUse in checkFileResults.GetUsesOfSymbolInFile(symbol, relatedSymbolKinds = RelatedSymbolUseKind.XmlDocParameter) do
-                        let isCodeUse =
-                            codeUses
-                            |> Array.exists (fun codeUse -> Range.equals codeUse.Range docUse.Range)
+                    let docRanges =
+                        checkFileResults.GetUsesOfSymbolInFile(symbol, relatedSymbolKinds = RelatedSymbolUseKind.XmlDocParameter)
+                        |> Seq.map _.Range
+                        |> Seq.except codeRanges
 
-                        if not isCodeUse then
-                            do! onFound doc docUse.Range
+                    for docRange in docRanges do
+                        do! onFound doc docRange
                 | ValueNone -> ()
         }
 

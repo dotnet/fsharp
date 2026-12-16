@@ -4,32 +4,32 @@ module FSharp.Editor.Tests.InlineRenameXmlDocTests
 
 open System
 open System.Threading
+open System.Threading.Tasks
 open Xunit
 open Microsoft.VisualStudio.FSharp.Editor
 open FSharp.Editor.Tests.Helpers
 
 let private renamedSource (fileContents: string) (caretAt: string) (newName: string) =
-    let document =
-        RoslynTestHelpers.CreateSolution(fileContents)
-        |> RoslynTestHelpers.GetSingleDocument
+    task {
+        let document =
+            RoslynTestHelpers.CreateSolution(fileContents)
+            |> RoslynTestHelpers.GetSingleDocument
 
-    let position = fileContents.IndexOf(caretAt, StringComparison.Ordinal)
-    Assert.True(position >= 0, $"'{caretAt}' is not in the test source")
+        let position = fileContents.IndexOf(caretAt, StringComparison.Ordinal)
+        Assert.True(position >= 0, $"'{caretAt}' is not in the test source")
 
-    let info =
-        InlineRenameService().GetRenameInfoAsync(document, position, CancellationToken.None).Result
+        let! info = InlineRenameService().GetRenameInfoAsync(document, position, CancellationToken.None)
 
-    Assert.NotNull info
+        Assert.NotNull info
 
-    let locationSet =
-        info.FindRenameLocationsAsync(false, false, CancellationToken.None).Result
+        let! locationSet = info.FindRenameLocationsAsync(false, false, CancellationToken.None)
+        let! replacements = locationSet.GetReplacementsAsync(newName, CancellationToken.None)
 
-    let replacements =
-        locationSet.GetReplacementsAsync(newName, CancellationToken.None).Result
+        Assert.True replacements.ReplacementTextValid
 
-    Assert.True replacements.ReplacementTextValid
-
-    replacements.NewSolution.GetDocument(document.Id).GetTextAsync(CancellationToken.None).Result.ToString()
+        let! renamed = replacements.NewSolution.GetDocument(document.Id).GetTextAsync(CancellationToken.None)
+        return renamed.ToString()
+    }
 
 [<Theory>]
 [<InlineData("""
@@ -153,5 +153,30 @@ let addOne ``a.b`` = ``a.b`` + 1
 let addOne count = count + 1
 """,
              Label = "a name with a dot in the tag is replaced as a whole")>]
-let ``Renaming a symbol renames the names its doc tags hold`` (source: string, caretAt: string, newName: string, expected: string) =
-    Assert.Equal(expected, renamedSource source caretAt newName)
+[<InlineData("""
+/// <param name='x'>The addend.</param>
+let addOne x = x + 1
+""",
+             "x = x + 1",
+             "x'",
+             """
+/// <param name='x&apos;'>The addend.</param>
+let addOne x' = x' + 1
+""",
+             Label = "a prime is escaped in a single-quoted tag")>]
+[<InlineData("""
+/// <param name="x">The addend.</param>
+let addOne x = x + 1
+""",
+             "x = x + 1",
+             "x'",
+             """
+/// <param name="x'">The addend.</param>
+let addOne x' = x' + 1
+""",
+             Label = "a prime stays as it is in a double-quoted tag")>]
+let ``Renaming a symbol renames the names its doc tags hold`` (source: string, caretAt: string, newName: string, expected: string) : Task =
+    task {
+        let! renamed = renamedSource source caretAt newName
+        Assert.Equal(expected, renamed)
+    }
