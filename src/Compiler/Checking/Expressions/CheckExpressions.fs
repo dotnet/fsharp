@@ -7884,7 +7884,16 @@ and TcConstantInterpolatedString (cenv: cenv, overallTy: OverallTy, env: TcEnv, 
             match part with
             | SynInterpolatedStringPart.String(text, _) -> Choice1Of2(text.Replace("%%", "%")), (tpenv, argTys)
             | SynInterpolatedStringPart.FillExpr(synFill, formatting) ->
-                let hole, tpenv = TcExprFlex2 cenv argTys.Head env false tpenv synFill
+                // As outside a constant context, a bare specifier takes no type-directed conversion
+                let expected =
+                    match formatting with
+                    | SynInterpolationFormatting.Printf(("%s" | "%c" | "%d" | "%i" | "%M"), _) -> MustEqual argTys.Head
+                    | _ -> MustConvertTo(false, argTys.Head)
+
+                let hole, tpenv = TcExpr cenv expected env tpenv synFill
+
+                if formatting.IsDotNet && g.langVersion.SupportsFeature LanguageFeature.WarnWhenFunctionValueUsedAsInterpolatedStringArg then
+                    warnForFunctionValuesInFillExprs g [ tyOfExpr g hole ] [ synFill ]
 
                 match tryConstantHoleText g formatting hole with
                 | ValueSome text -> Choice1Of2 text, (tpenv, argTys.Tail)

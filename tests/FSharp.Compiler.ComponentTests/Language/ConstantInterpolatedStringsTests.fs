@@ -179,7 +179,7 @@ let Picked = if true then Root else $"{1}"
     [<Theory>]
     [<InlineData("preview")>]
     [<InlineData("11.2")>]
-    let ``A hole that is not evaluated still has the type its format specifier needs`` (langVersion: string) =
+    let ``A hole that is not evaluated is checked as outside a constant context`` (langVersion: string) =
         FSharp """
 module Program
 
@@ -191,13 +191,24 @@ let Unevaluated = false && ($"%d{Root}" = "")
 
 [<System.Obsolete(if true then Root else $"%d{Root}")>]
 let unevaluatedInAttribute () = ()
+
+type Wrapper() =
+    static member op_Implicit(_: Wrapper) : string = ""
+
+[<System.Obsolete(if true then Root else $"%s{Wrapper()}")>]
+let convertedInAttribute () = ()
+
+[<System.Obsolete(if true then Root else $"{id}")>]
+let functionValueInAttribute () = ()
 """
         |> withLangVersion langVersion
         |> typecheck
         |> shouldFail
         |> withDiagnostics
             [ Error 1, Line 8, Col 34, Line 8, Col 38, "The type 'string' is not compatible with any of the types byte,int16,int32,int64,sbyte,uint16,uint32,uint64,nativeint,unativeint, arising from the use of a printf-style format string"
-              Error 1, Line 10, Col 47, Line 10, Col 51, "The type 'string' is not compatible with any of the types byte,int16,int32,int64,sbyte,uint16,uint32,uint64,nativeint,unativeint, arising from the use of a printf-style format string" ]
+              Error 1, Line 10, Col 47, Line 10, Col 51, "The type 'string' is not compatible with any of the types byte,int16,int32,int64,sbyte,uint16,uint32,uint64,nativeint,unativeint, arising from the use of a printf-style format string"
+              Error 1, Line 16, Col 47, Line 16, Col 56, "This expression was expected to have type\n    'string'    \nbut here has type\n    'Wrapper'    "
+              Warning 3884, Line 19, Col 45, Line 19, Col 47, "This expression is a function value. When used in an interpolated string it will be formatted using its 'ToString' method, which is likely not the intended behavior. Consider applying the function to its arguments." ]
 
     [<Fact>]
     let ``Before the preview language version a constant interpolated string is still rejected`` () =
