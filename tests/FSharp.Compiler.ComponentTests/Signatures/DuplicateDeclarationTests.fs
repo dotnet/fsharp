@@ -6,85 +6,44 @@ open FSharp.Test.Compiler
 let private sigAndImpl signature implementation =
     Fsi signature |> withAdditionalSourceFile (FsSource implementation) |> asLibrary
 
-let private duplicateMethod =
-    """
-module Library
-
-[<Sealed>]
-type MyType =
-    new: unit -> MyType
-    member IsFunction: unit -> bool
-    member IsFunction: unit -> bool
-""",
-    """
-module Library
-
-[<Sealed>]
-type MyType() =
-    member _.IsFunction() = true
-"""
-
-let private duplicateProperty =
-    """
-module Library
-
-[<Sealed>]
-type MyType =
-    new: unit -> MyType
-    member IsFunction: bool
-    member IsFunction: bool
-""",
-    """
-module Library
-
-[<Sealed>]
-type MyType() =
-    member _.IsFunction = true
-"""
-
-let private duplicateValue =
-    """
+let private duplicateDeclarations =
+    sigAndImpl
+        """
 module Library
 
 val f: int -> int
 val f: int -> int
-""",
-    """
+
+type MyType =
+    new: unit -> MyType
+    member Method: unit -> bool
+    member Method: unit -> bool
+    member Property: bool
+    member Property: bool
+"""
+        """
 module Library
 
 let f (x: int) = x
+
+type MyType() =
+    member _.Method() = true
+    member _.Property = true
 """
 
 [<Fact>]
-let ``Issue 13981 - duplicate method in a signature file is an error`` () =
-    duplicateMethod
-    ||> sigAndImpl
+let ``Issue 13981 - duplicate value, method and property in a signature file are errors`` () =
+    duplicateDeclarations
     |> withLangVersionPreview
     |> compile
     |> shouldFail
-    |> withDiagnostics
-        [ (Error 438, Line 8, Col 12, Line 8, Col 22, "Duplicate method. The method 'IsFunction' has the same name and signature as another method in type 'MyType'.")
-          (Error 438, Line 7, Col 12, Line 7, Col 22, "Duplicate method. The method 'IsFunction' has the same name and signature as another method in type 'MyType'.") ]
-
-[<Fact>]
-let ``Issue 13981 - duplicate property in a signature file is an error`` () =
-    duplicateProperty
-    ||> sigAndImpl
-    |> withLangVersionPreview
-    |> compile
-    |> shouldFail
-    |> withDiagnostics
-        [ (Error 438, Line 8, Col 12, Line 8, Col 22, "Duplicate method. The method 'get_IsFunction' has the same name and signature as another method in type 'MyType'.")
-          (Error 438, Line 7, Col 12, Line 7, Col 22, "Duplicate method. The method 'get_IsFunction' has the same name and signature as another method in type 'MyType'.") ]
-
-[<Fact>]
-let ``Issue 13981 - duplicate value in a signature file is an error`` () =
-    duplicateValue
-    ||> sigAndImpl
-    |> withLangVersionPreview
-    |> compile
-    |> shouldFail
-    |> withSingleDiagnostic (Error 37, Line 5, Col 5, Line 5, Col 6, "Duplicate definition of value 'f'")
+    |> withDiagnostics [
+        (Error 37, Line 5, Col 5, Line 5, Col 6, "Duplicate definition of value 'f'")
+        (Error 438, Line 10, Col 12, Line 10, Col 18, "Duplicate method. The method 'Method' has the same name and signature as another method in type 'MyType'.")
+        (Error 438, Line 9, Col 12, Line 9, Col 18, "Duplicate method. The method 'Method' has the same name and signature as another method in type 'MyType'.")
+        (Error 438, Line 12, Col 12, Line 12, Col 20, "Duplicate method. The method 'get_Property' has the same name and signature as another method in type 'MyType'.")
+        (Error 438, Line 11, Col 12, Line 11, Col 20, "Duplicate method. The method 'get_Property' has the same name and signature as another method in type 'MyType'.")
+    ]
 
 [<Fact>]
 let ``Issue 13981 - duplicate abstract, static, constructor, accessor, augmentation and override signatures are errors`` () =
@@ -129,7 +88,20 @@ type T() =
     |> withLangVersionPreview
     |> compile
     |> shouldFail
-    |> withErrorCodes (List.replicate 12 438)
+    |> withDiagnostics [
+        (Error 438, Line 6, Col 14, Line 6, Col 15, "Duplicate method. The method 'M' has the same name and signature as another method in type 'I'.")
+        (Error 438, Line 5, Col 14, Line 5, Col 15, "Duplicate method. The method 'M' has the same name and signature as another method in type 'I'.")
+        (Error 438, Line 10, Col 5, Line 10, Col 8, "Duplicate method. The method '.ctor' has the same name and signature as another method in type 'T'.")
+        (Error 438, Line 9, Col 5, Line 9, Col 8, "Duplicate method. The method '.ctor' has the same name and signature as another method in type 'T'.")
+        (Error 438, Line 20, Col 12, Line 20, Col 13, "Duplicate method. The method 'A' has the same name and signature as another method in type 'T'.")
+        (Error 438, Line 15, Col 12, Line 15, Col 13, "Duplicate method. The method 'A' has the same name and signature as another method in type 'T'.")
+        (Error 438, Line 12, Col 19, Line 12, Col 20, "Duplicate method. The method 'S' has the same name and signature as another method in type 'T'.")
+        (Error 438, Line 11, Col 19, Line 11, Col 20, "Duplicate method. The method 'S' has the same name and signature as another method in type 'T'.")
+        (Error 438, Line 17, Col 14, Line 17, Col 22, "Duplicate method. The method 'ToString' has the same name and signature as another method in type 'T'.")
+        (Error 438, Line 16, Col 14, Line 16, Col 22, "Duplicate method. The method 'ToString' has the same name and signature as another method in type 'T'.")
+        (Error 438, Line 14, Col 12, Line 14, Col 13, "Duplicate method. The method 'get_P' has the same name and signature as another method in type 'T'.")
+        (Error 438, Line 13, Col 12, Line 13, Col 13, "Duplicate method. The method 'get_P' has the same name and signature as another method in type 'T'.")
+    ]
 
 [<Fact>]
 let ``Issue 13981 - duplicate extension member in a signature file is an error`` () =
@@ -150,9 +122,10 @@ type System.String with
     |> withLangVersionPreview
     |> compile
     |> shouldFail
-    |> withDiagnostics
-        [ (Error 37, Line 5, Col 12, Line 5, Col 15, "Two members called 'Foo' have the same signature")
-          (Error 37, Line 6, Col 12, Line 6, Col 15, "Two members called 'Foo' have the same signature") ]
+    |> withDiagnostics [
+        (Error 37, Line 5, Col 12, Line 5, Col 15, "Two members called 'Foo' have the same signature")
+        (Error 37, Line 6, Col 12, Line 6, Col 15, "Two members called 'Foo' have the same signature")
+    ]
 
 [<Fact>]
 let ``Issue 13981 - overloads, split accessors and abstract default pairs are not duplicates`` () =
@@ -211,12 +184,10 @@ let g (x: int) = x
 
 [<Fact>]
 let ``Issue 13981 - duplicates in a signature file are accepted before the preview language version`` () =
-    for signature, implementation in [ duplicateMethod; duplicateProperty; duplicateValue ] do
-        sigAndImpl signature implementation
-        |> withLangVersion "11.2"
-        |> compile
-        |> shouldSucceed
-        |> ignore
+    duplicateDeclarations
+    |> withLangVersion "11.2"
+    |> compile
+    |> shouldSucceed
 
 [<Fact>]
 let ``Issue 13981 - implied union case testers in a signature file are not duplicates`` () =
@@ -284,9 +255,10 @@ type U =
     |> withLangVersionPreview
     |> compile
     |> shouldFail
-    |> withDiagnostics
-        [ (Error 438, Line 7, Col 12, Line 7, Col 15, "Duplicate method. The method 'get_IsA' has the same name and signature as another method in type 'U'.")
-          (Error 438, Line 5, Col 7, Line 5, Col 8, "Duplicate method. The method 'get_IsA' has the same name and signature as another method in type 'U'.") ]
+    |> withDiagnostics [
+        (Error 438, Line 7, Col 12, Line 7, Col 15, "Duplicate method. The method 'get_IsA' has the same name and signature as another method in type 'U'.")
+        (Error 438, Line 5, Col 7, Line 5, Col 8, "Duplicate method. The method 'get_IsA' has the same name and signature as another method in type 'U'.")
+    ]
 
 [<Theory>]
 [<InlineData true>]
