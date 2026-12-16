@@ -57,12 +57,11 @@ module internal Adapters =
 
     /// Stands in front of the groups of a query that uses a group as an object of its own, and never reaches a
     /// provider: the translation builds each group once, in a 'Select' right after the 'GroupBy', as FSharp.Core 10.1 did
-    let GroupsBuiltOnce (source: 'T) : 'T = source
+    let GroupsBuiltOnce (source: 'T) : 'T =
+        source
 
     let GroupsBuiltOnceMeth =
-        methodhandleof GroupsBuiltOnce
-        |> MethodInfo.GetMethodFromHandle
-        :?> MethodInfo
+        methodhandleof GroupsBuiltOnce |> MethodInfo.GetMethodFromHandle :?> MethodInfo
 
     // The following patterns are used to recognize object construction
     // using the 'new O(Prop1 = <e>, Prop2 = <e>)' syntax
@@ -369,7 +368,10 @@ module internal Adapters =
             while index < array.Length && not (predicate array.[index]) do
                 index <- index + 1
 
-            if index < array.Length then ValueSome index else ValueNone
+            if index < array.Length then
+                ValueSome index
+            else
+                ValueNone
 
     /// The part of the rebuilt element that a chain of member reads takes from the variable: the element itself, an
     /// item of a tuple or a field of a record in it, or an item or a field of one of those
