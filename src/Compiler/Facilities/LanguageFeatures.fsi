@@ -56,6 +56,7 @@ type LanguageFeature =
     | ErrorOnBitwiseOpsOnNonIntegralEnums
     | OptimizeClosureIfNotInlined
     | ReraiseInComputationExpressions
+    | ErrorOnDuplicateSignatureMembers
 
 /// LanguageVersion management
 type LanguageVersion =

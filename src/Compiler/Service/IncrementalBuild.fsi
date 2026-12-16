@@ -142,8 +142,6 @@ type internal PartialCheckResults =
     /// Will return 'None' for enableBackgroundItemKeyStoreAndSemanticClassification=false.
     member GetOrComputeSemanticClassificationIfEnabled: unit -> Async<SemanticClassificationKeyStore option>
 
-    member TimeStamp: DateTime
-
 [<Sealed>]
 type internal RawFSharpAssemblyDataBackedByLanguageService =
     new:

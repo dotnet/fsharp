@@ -7,3 +7,5 @@ Features assigned to F# 11.2 are listed in [11.2](https://fsharp.github.io/fshar
 ### Fixed
 
 ### Changed
+
+* Signature files that declare the same value or member more than once are now an error. ([Issue #13981](https://github.com/dotnet/fsharp/issues/13981), [PR #21109](https://github.com/dotnet/fsharp/pull/21109))
