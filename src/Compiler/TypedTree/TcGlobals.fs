@@ -311,6 +311,16 @@ type TcGlobals(
 
   // [realsig+] Written from the typechecker (TcNormalizedBinding) and read from TLR (FlatEnvPacks).
   // Keyed by closure Val.Stamp (int64) because `Val` is NoEquality. Only present when realsig is on.
+  //
+  // CONCURRENCY: one TcGlobals is shared by every file of a compilation, and files are type-checked
+  // and optimized in parallel by default (TypeCheckingMode.Graph + OptimizationProcessingMode.Parallel).
+  // Every update is a read-modify-write of this mutable binding: without synchronization, two concurrent
+  // updates read the same Map snapshot and the second write clobbers the first (lost entries). Lost
+  // entries make the TLR reqdTypars filter strip the wrong typars from re-hosted closures, producing
+  // nondeterministic invalid IL (StackUnexpected errors) on each build. All accesses below are guarded
+  // by realsigClosureParentsLock, which is only ever held around fast Map operations (never across
+  // other locks or callbacks).
+  let realsigClosureParentsLock = obj ()
   let mutable realsigClosureParents : Map<int64, RealsigClosureParentInfo> = Map.empty
 
   // RFC FS-1043: compilation-scoped record of how the type-checker resolved built-in-operator SRTP
@@ -1214,27 +1224,26 @@ type TcGlobals(
   member _.realsig = realsig
 
   member _.AddRealsigClosureParent(closureVal: Val, ownerTypars: Typars, ownerTycon: TyconRef option) =
-      realsigClosureParents <- Map.add closureVal.Stamp { closureVal = closureVal; ownerTypars = ownerTypars; ownerTycon = ownerTycon } realsigClosureParents
+      lock realsigClosureParentsLock (fun () ->
+          realsigClosureParents <- Map.add closureVal.Stamp { closureVal = closureVal; ownerTypars = ownerTypars; ownerTycon = ownerTycon } realsigClosureParents)
 
   member _.RealsigClosureParentTryGet(closureVal: Val) =
-      Map.tryFind closureVal.Stamp realsigClosureParents
+      lock realsigClosureParentsLock (fun () -> Map.tryFind closureVal.Stamp realsigClosureParents)
 
   /// Remove the old closureVal entry and re-add it under newVal.
   /// If oldVal has no entry, this is a no-op.
   member _.RealsigClosureParentRekey(oldVal: Val, newVal: Val) =
-      match Map.tryFind oldVal.Stamp realsigClosureParents with
-      | None ->
-          ()  // nothing to rekey
-      | Some info ->
-          // 1. Remove old key
-          realsigClosureParents <-
-              Map.remove oldVal.Stamp realsigClosureParents
+      lock realsigClosureParentsLock (fun () ->
+          match Map.tryFind oldVal.Stamp realsigClosureParents with
+          | None ->
+              ()  // nothing to rekey
+          | Some info ->
+              let updated = { info with closureVal = newVal }
 
-          // 2. Add new key with updated closureVal
-          let updated = { info with closureVal = newVal }
-
-          realsigClosureParents <-
-              Map.add newVal.Stamp updated realsigClosureParents
+              realsigClosureParents <-
+                  realsigClosureParents
+                  |> Map.remove oldVal.Stamp
+                  |> Map.add newVal.Stamp updated)
 
   /// [realsig+] Return the list of (typar Name, typar Range) pairs that must be removed from the TLR
   /// reqdTypars of a re-hosted closure. These are the owner typars of every registered
@@ -1248,16 +1257,17 @@ type TcGlobals(
   /// Returns the original typars (not clones) — the consumer must match by Name+Range, since TLR
   /// works on cloned typars that share the original's Name/Range but not its Stamp.
   member _.RealsigOwnerTypars() : Typar list =
-      realsigClosureParents
-      |> Map.values
-      |> Seq.collect (fun (info: RealsigClosureParentInfo) -> info.ownerTypars)
-      |> List.ofSeq
+      lock realsigClosureParentsLock (fun () ->
+          realsigClosureParents
+          |> Map.values
+          |> Seq.collect (fun (info: RealsigClosureParentInfo) -> info.ownerTypars)
+          |> List.ofSeq)
 
   /// [realsig+] Clear the re-hosting registry. Called at each FSI compilation boundary to
   /// prevent entries from one submission leaking into the next (which would cause the TLR
   /// reqdTypars filter to wrongly strip typars based on stale (Name, Range) collisions).
   member _.RealsigReset() =
-      realsigClosureParents <- Map.empty
+      lock realsigClosureParentsLock (fun () -> realsigClosureParents <- Map.empty)
 
   member _.unionCaseRefEq x y = primUnionCaseRefEq compilingFSharpCore fslibCcu x y
 
