@@ -31,6 +31,7 @@
     <Compile Include="GeneratedCodeSymbolsTests.fs" />
     <Compile Include="HotReload\GeneratedNamesTests.fs" />
     <Compile Include="HotReload\NameMapTests.fs" />
+    <Compile Include="HotReload\BuildOutputTests.fs" />
     <Compile Include="BreakpointLocationTests.fs" />
     <Compile Include="AssemblyReaderShim.fs" />
     <Compile Include="ModuleReaderCancellationTests.fs" />
