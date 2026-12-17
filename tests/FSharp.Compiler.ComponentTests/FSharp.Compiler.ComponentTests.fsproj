@@ -263,6 +263,7 @@
     <Compile Include="EmittedIL\RealInternalSignature\RealInternalSignature.fs" />
     <Compile Include="EmittedIL\RealInternalSignature\RealInternalSignatureFsiRegistryLeak.fs" />
     <Compile Include="EmittedIL\RealInternalSignature\Regression_Realsig_Deterministic2.fs" />
+    <Compile Include="EmittedIL\RealInternalSignature\Regression_Realsig_fcs_recheck.fs" />
     <Compile Include="EmittedIL\SkipLocalsInit.fs" />
     <Compile Include="EmittedIL\StringFormatAndInterpolation.fs" />
     <Compile Include="EmittedIL\ReflectionFreeToString.fs" />

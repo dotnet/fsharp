@@ -953,6 +953,11 @@ type internal TcGlobals =
     /// prevent entries from one submission leaking into the next.
     member RealsigReset: unit -> unit
 
+    /// [realsig+] Remove the re-hosting registry entries whose closure was defined in `fileName`.
+    /// Called at each FCS file-check boundary so that re-checking a file does not accumulate entries
+    /// from previous checks of that file (each entry retains a typed tree).
+    member RealsigRemoveFile: string -> unit
+
     member ref_tuple1_tcr: TypedTree.EntityRef
 
     member ref_tuple2_tcr: TypedTree.EntityRef

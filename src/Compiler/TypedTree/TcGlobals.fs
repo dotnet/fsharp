@@ -1269,6 +1269,21 @@ type TcGlobals(
   member _.RealsigReset() =
       lock realsigClosureParentsLock (fun () -> realsigClosureParents <- Map.empty)
 
+  /// [realsig+] Remove the re-hosting registry entries whose closure was defined in `fileName`.
+  /// Call at the start of each file check, not at completion: the data's scope outlives the check
+  /// (entries are consumed again at IL emit), so a purge at check end would delete entries a later
+  /// emit needs. This drops the previous check's stale entries for this file (each retains a typed
+  /// tree). Scoped to one file, unlike RealsigReset, so concurrent checks of other files are unaffected.
+  ///
+  /// Limitation: the registry is shared per TcGlobals instance; two projects with the same
+  /// FrameworkImportsCache key (e.g. same assembly name) presenting the same file-name string
+  /// purge each other's entries — emitting a stale result then misses the stamp lookup (falls back to `tps`).
+  member _.RealsigRemoveFile(fileName: string) =
+      if realsig then
+          lock realsigClosureParentsLock (fun () ->
+              realsigClosureParents <-
+                  Map.filter (fun _ info -> info.closureVal.Range.FileName <> fileName) realsigClosureParents)
+
   member _.unionCaseRefEq x y = primUnionCaseRefEq compilingFSharpCore fslibCcu x y
 
   member _.valRefEq x y = primValRefEq compilingFSharpCore fslibCcu x y
