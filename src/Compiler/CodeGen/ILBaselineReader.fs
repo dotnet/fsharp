@@ -290,7 +290,7 @@ let metadataSnapshotFromBytes (bytes: byte[]) : MetadataSnapshot option =
                     }
     with
     | :? IndexOutOfRangeException
-    | :? ArgumentOutOfRangeException -> None
+    | :? ArgumentException -> None
 
 let private readGuidFromBytes (bytes: byte[]) (guidIndex: int) =
     if guidIndex <= 0 then
@@ -832,7 +832,7 @@ type BaselineMetadataReader private (ctx: MetadataContext, rowSizes: int[], tabl
                 Some(BaselineMetadataReader(ctx, rowSizes, tableOffsets))
         with
         | :? IndexOutOfRangeException
-        | :? ArgumentOutOfRangeException -> None
+        | :? ArgumentException -> None
 
     member _.RowCounts = ctx.RowCounts
 
@@ -960,7 +960,7 @@ let readModuleMvidFromBytes (bytes: byte[]) : Guid option =
         | Some reader -> reader.GetModule() |> Option.bind (fun m -> readGuidFromBytes bytes m.MvidIndex)
     with
     | :? IndexOutOfRangeException
-    | :? ArgumentOutOfRangeException -> None
+    | :? ArgumentException -> None
 
 let private parsePdbStream (bytes: byte[]) (pdbStream: StreamHeader) =
     if pdbStream.Size < 24 then
@@ -1021,5 +1021,4 @@ let readPortablePdbMetadata (pdbBytes: byte[]) =
                     (pdbStream |> Option.filter (fun stream -> isComplete && stream.Size >= 24))
         with
         | :? IndexOutOfRangeException
-        // Also ArgumentOutOfRangeException, and the error for a stream name without an end.
         | :? ArgumentException -> None
