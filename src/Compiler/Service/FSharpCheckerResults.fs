@@ -3919,6 +3919,9 @@ type FSharpCheckProjectResults
 
     let getTcConfig () =
         match tcConfigOption with
+        | None when details.IsSome ->
+            invalidOp
+                "The optimized assembly contents are not available for results that FSharpChecker.CompileWithTypeCheckResults passes to its callback. The compile optimizes the same typed tree itself."
         | None ->
             invalidOp (
                 "The project has no results due to critical errors in the project options. Check the HasCriticalErrors before accessing the detailed results. Errors: "
@@ -3972,6 +3975,8 @@ type FSharpCheckProjectResults
             invalidOp
                 "The 'keepAssemblyContents' flag must be set to true on the FSharpChecker in order to access the checked contents of assemblies"
 
+        let tcConfig = getTcConfig ()
+
         let tcGlobals, tcImports, thisCcu, ccuSig, _, _, _, _, _, tcAssemblyExpr, _, _ =
             getDetails ()
 
@@ -3983,7 +3988,6 @@ type FSharpCheckProjectResults
         let outfile = "" // only used if tcConfig.writeTermsToFiles is true
         let importMap = tcImports.GetImportMap()
         let optEnv0 = GetInitialOptimizationEnv(tcImports, tcGlobals)
-        let tcConfig = getTcConfig ()
         let isIncrementalFragment = false
         // traitCtxtNone: checker results API — post-typecheck, SRTP constraints already resolved (audited for RFC FS-1043)
         let tcVal = LightweightTcValForUsingInBuildMethodCall tcGlobals traitCtxtNone

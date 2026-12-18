@@ -1347,7 +1347,11 @@ let DiagnosticsLoggerForInput (tcConfig: TcConfig, oldLogger) =
     GetDiagnosticsLoggerFilteringByScopedNowarn(tcConfig.diagnosticsOptions, oldLogger)
 
 /// Typecheck a single file (or interactive entry into F# Interactive)
-let CheckOneInputEntry (ctok, checkForErrors, tcConfig: TcConfig, tcImports, tcGlobals, prefixPathOpt) tcState input =
+let CheckOneInputEntry
+    (ctok, checkForErrors, tcConfig: TcConfig, tcImports, tcGlobals, prefixPathOpt, newFileSink: TcGlobals -> TcResultsSink)
+    tcState
+    input
+    =
     cancellable {
         // Equip loggers to locally filter w.r.t. scope pragmas in each input
         use _ =
@@ -1357,7 +1361,7 @@ let CheckOneInputEntry (ctok, checkForErrors, tcConfig: TcConfig, tcImports, tcG
 
         RequireCompilationThread ctok
 
-        return! CheckOneInput(checkForErrors, tcConfig, tcImports, tcGlobals, prefixPathOpt, TcResultsSink.NoSink, tcState, input)
+        return! CheckOneInput(checkForErrors, tcConfig, tcImports, tcGlobals, prefixPathOpt, newFileSink tcGlobals, tcState, input)
     }
     |> Cancellable.runWithoutCancellation
 
@@ -1389,9 +1393,9 @@ let CheckClosedInputSetFinish (declaredImpls: CheckedImplFile list, tcState) =
 
     tcState, declaredImpls, ccuContents
 
-let CheckMultipleInputsSequential (ctok, checkForErrors, tcConfig, tcImports, tcGlobals, prefixPathOpt, tcState, inputs) =
+let CheckMultipleInputsSequential (ctok, checkForErrors, tcConfig, tcImports, tcGlobals, prefixPathOpt, newFileSink, tcState, inputs) =
     (tcState, inputs)
-    ||> List.mapFold (CheckOneInputEntry(ctok, checkForErrors, tcConfig, tcImports, tcGlobals, prefixPathOpt))
+    ||> List.mapFold (CheckOneInputEntry(ctok, checkForErrors, tcConfig, tcImports, tcGlobals, prefixPathOpt, newFileSink))
 
 open FSharp.Compiler.GraphChecking
 
@@ -1739,13 +1743,14 @@ let TransformDependencyGraph (graph: Graph<FileIndex>, filePairs: FilePairMap) =
 /// Constructs a file dependency graph and type-checks the files in parallel where possible.
 let CheckMultipleInputsUsingGraphMode
     (
-        (ctok, checkForErrors, tcConfig: TcConfig, tcImports: TcImports, tcGlobals, prefixPathOpt, tcState, eagerFormat, inputs):
+        (ctok, checkForErrors, tcConfig: TcConfig, tcImports: TcImports, tcGlobals, prefixPathOpt, newFileSink, tcState, eagerFormat, inputs):
             'a *
             (unit -> bool) *
             TcConfig *
             TcImports *
             TcGlobals *
             LongIdent option *
+            (TcGlobals -> TcResultsSink) *
             TcState *
             (PhasedDiagnostic -> PhasedDiagnostic) *
             ParsedInput list
@@ -1826,7 +1831,7 @@ let CheckMultipleInputsUsingGraphMode
                 let checkForErrors2 () =
                     priorErrors || logger.CheckForRealErrorsIgnoringWarnings
 
-                let tcSink = TcResultsSink.NoSink
+                let tcSink = newFileSink tcGlobals
 
                 return!
                     CheckOneInputWithCallback
@@ -1877,7 +1882,9 @@ let CheckMultipleInputsUsingGraphMode
 
         partialResults, tcState)
 
-let CheckClosedInputSet (ctok, checkForErrors, tcConfig: TcConfig, tcImports, tcGlobals, prefixPathOpt, tcState, eagerFormat, inputs) =
+let CheckClosedInputSet
+    (ctok, checkForErrors, tcConfig: TcConfig, tcImports, tcGlobals, prefixPathOpt, newFileSink, tcState, eagerFormat, inputs)
+    =
     // tcEnvAtEndOfLastFile is the environment required by fsi.exe when incrementally adding definitions
     let results, tcState =
         match tcConfig.typeCheckingConfig.Mode with
@@ -1889,11 +1896,13 @@ let CheckClosedInputSet (ctok, checkForErrors, tcConfig: TcConfig, tcImports, tc
                 tcImports,
                 tcGlobals,
                 prefixPathOpt,
+                newFileSink,
                 tcState,
                 eagerFormat,
                 inputs
             )
-        | _ -> CheckMultipleInputsSequential(ctok, checkForErrors, tcConfig, tcImports, tcGlobals, prefixPathOpt, tcState, inputs)
+        | _ ->
+            CheckMultipleInputsSequential(ctok, checkForErrors, tcConfig, tcImports, tcGlobals, prefixPathOpt, newFileSink, tcState, inputs)
 
     let (tcEnvAtEndOfLastFile, topAttrs, implFiles, _), tcState =
         CheckMultipleInputsFinish(results, tcState)
