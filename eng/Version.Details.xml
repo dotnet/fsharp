@@ -2,21 +2,21 @@
 <Dependencies>
   <Source Uri="https://github.com/dotnet/dotnet" Mapping="fsharp" Sha="792e16ea572fb19f93724575fcb1ccc9cd0f6a84" BarId="345605" />
   <ProductDependencies>
-    <Dependency Name="Microsoft.Build" Version="18.13.0-1.26523.4">
+    <Dependency Name="Microsoft.Build" Version="18.15.0-1.26613.1">
       <Uri>https://github.com/dotnet/msbuild</Uri>
-      <Sha>ad616f42ced6d62a1926a19641bd0c4353d185c3</Sha>
+      <Sha>1688ed9c8be1c92e66455108e3fdab7997459b3d</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.Build.Framework" Version="18.13.0-1.26523.4">
+    <Dependency Name="Microsoft.Build.Framework" Version="18.15.0-1.26613.1">
       <Uri>https://github.com/dotnet/msbuild</Uri>
-      <Sha>ad616f42ced6d62a1926a19641bd0c4353d185c3</Sha>
+      <Sha>1688ed9c8be1c92e66455108e3fdab7997459b3d</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.Build.Tasks.Core" Version="18.13.0-1.26523.4">
+    <Dependency Name="Microsoft.Build.Tasks.Core" Version="18.15.0-1.26613.1">
       <Uri>https://github.com/dotnet/msbuild</Uri>
-      <Sha>ad616f42ced6d62a1926a19641bd0c4353d185c3</Sha>
+      <Sha>1688ed9c8be1c92e66455108e3fdab7997459b3d</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.Build.Utilities.Core" Version="18.13.0-1.26523.4">
+    <Dependency Name="Microsoft.Build.Utilities.Core" Version="18.15.0-1.26613.1">
       <Uri>https://github.com/dotnet/msbuild</Uri>
-      <Sha>ad616f42ced6d62a1926a19641bd0c4353d185c3</Sha>
+      <Sha>1688ed9c8be1c92e66455108e3fdab7997459b3d</Sha>
     </Dependency>
     <Dependency Name="Microsoft.CommonLanguageServerProtocol.Framework" Version="5.15.0-1.26604.7">
       <Uri>https://github.com/dotnet/roslyn</Uri>
