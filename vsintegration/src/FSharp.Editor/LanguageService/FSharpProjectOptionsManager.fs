@@ -408,7 +408,11 @@ type private FSharpProjectOptionsReactor(checker: FSharpChecker, fileChangeWatch
     let createPEReference (epoch: int) (referencedProject: Project) (version: VersionStamp) (comp: Compilation) =
         let entry = PEReferenceCacheEntry(version, comp)
         let fsRefProj = buildPEReference epoch referencedProject entry
-        peReferences.[referencedProject.Id] <- (entry, fsRefProj)
+
+        // A request that outlives the solution must not keep its compilation alive.
+        publication.TryPublish(epoch, fun () -> peReferences.[referencedProject.Id] <- (entry, fsRefProj))
+        |> ignore
+
         fsRefProj
 
     let rec tryComputeOptionsBySingleScriptOrFileUnder (epoch: int) (document: Document) userOpName =
