@@ -2521,7 +2521,7 @@ type internal FsiDynamicCompiler
                     | ILScopeRef.Assembly aref ->
                         let ccuinfo =
                             tcImports.GetImportedAssemblies()
-                            |> List.find (fun x -> x.FSharpViewOfMetadata.AssemblyName = aref.Name)
+                            |> Seq.find (fun x -> x.FSharpViewOfMetadata.AssemblyName = aref.Name)
 
                         ccuinfo :: ccuinfos
                     | _ -> ccuinfos
@@ -2541,7 +2541,8 @@ type internal FsiDynamicCompiler
                 |> List.filter (fun asm1 ->
                     not (
                         prevCcuinfos
-                        |> List.exists (fun asm2 -> asm2.FSharpViewOfMetadata.AssemblyName = asm1.FSharpViewOfMetadata.AssemblyName)
+                        |> ImmutableArray.exists (fun asm2 ->
+                            asm2.FSharpViewOfMetadata.AssemblyName = asm1.FSharpViewOfMetadata.AssemblyName)
                     ))
             // After we have successfully imported the type, then we can add newly resolved ccus to the env.
             addCcusToIncrementalEnv state ccuinfos, ty

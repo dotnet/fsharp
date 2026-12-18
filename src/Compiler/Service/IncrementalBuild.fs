@@ -653,22 +653,22 @@ type RawFSharpAssemblyDataBackedByLanguageService (tcConfig, tcGlobals, generate
         GetResourceNameAndSignatureDataFuncs sigDataResources
 
     let autoOpenAttrs, ivtAttrs =
-        let mutable autoOpen = []
-        let mutable ivt = []
+        let autoOpen = ResizeArray()
+        let ivt = ResizeArray()
 
         for attr in topAttrs.assemblyAttrs do
             let flag = classifyAssemblyAttrib tcGlobals attr
 
             if hasFlag flag WellKnownAssemblyAttributes.AutoOpenAttribute then
                 match attr with
-                | Attrib(_, _, [ AttribStringArg s ], _, _, _, _) -> autoOpen <- s :: autoOpen
+                | Attrib(_, _, [ AttribStringArg s ], _, _, _, _) -> autoOpen.Add s
                 | _ -> ()
             elif hasFlag flag WellKnownAssemblyAttributes.InternalsVisibleToAttribute then
                 match attr with
-                | Attrib(_, _, [ AttribStringArg s ], _, _, _, _) -> ivt <- s :: ivt
+                | Attrib(_, _, [ AttribStringArg s ], _, _, _, _) -> ivt.Add s
                 | _ -> ()
 
-        List.rev autoOpen, List.rev ivt
+        autoOpen.ToArray(), ivt.ToArray()
 
     interface IRawFSharpAssemblyData with
         member _.GetAutoOpenAttributes() = autoOpenAttrs
@@ -722,9 +722,12 @@ module IncrementalBuilderHelpers =
             try
                 let! tcImports = TcImports.BuildNonFrameworkTcImports(tcConfigP, frameworkTcImports, nonFrameworkResolutions, unresolvedReferences, dependencyProvider)
 #if !NO_TYPEPROVIDERS
-                tcImports.GetCcusExcludingBase() |> Seq.iter (fun ccu ->
+                tcImports.GetTypeProviderCcusExcludingBase() |> ImmutableArray.iter (fun ccu ->
                     // When a CCU reports an invalidation, merge them together and just report a
                     // general "imports invalidated". This triggers a rebuild.
+                    //
+                    // Only a ccu that hosts type providers can report an invalidation. Subscribing to the others would leave
+                    // one more handler that nothing removes on every ccu shared between projects, for every builder created.
                     //
                     // We are explicit about what the handler closure captures to help reason about the
                     // lifetime of captured objects, especially in case the type provider instance gets leaked

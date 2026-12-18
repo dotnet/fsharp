@@ -4079,7 +4079,8 @@ type FSharpCheckProjectResults
 
         let assemblies =
             tcImports.GetImportedAssemblies()
-            |> List.map (fun x -> FSharpAssembly(tcGlobals, tcImports, x.FSharpViewOfMetadata))
+            |> Seq.map (fun x -> FSharpAssembly(tcGlobals, tcImports, x.FSharpViewOfMetadata))
+            |> Seq.toList
 
         FSharpProjectContext(thisCcu, assemblies, ad, projectOptions)
 

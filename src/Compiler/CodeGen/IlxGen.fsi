@@ -99,7 +99,7 @@ type public IlxAssemblyGenerator =
     new: Import.ImportMap * TcGlobals * ConstraintSolver.TcValF * CcuThunk -> IlxAssemblyGenerator
 
     /// Register a set of referenced assemblies with the ILX code generator
-    member AddExternalCcus: CcuThunk list -> unit
+    member AddExternalCcus: seq<CcuThunk> -> unit
 
     /// Register a fragment of the current assembly with the ILX code generator. If 'isIncrementalFragment' is true then the input
     /// is assumed to be a fragment 'typed' into FSI.EXE, otherwise the input is assumed to be the result of a '#load'

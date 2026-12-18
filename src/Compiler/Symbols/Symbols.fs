@@ -90,12 +90,12 @@ module Impl =
     let makeXmlDoc (doc: XmlDoc) =
         FSharpXmlDoc.FromXmlText doc
 
-    /// Returns the XmlText of a doc if non-empty, or None.
+    /// Returns the XmlText of a doc if non-empty, or ValueNone.
     let private tryGetXmlDocText (doc: XmlDoc) =
-        if doc.IsEmpty then None else Some(doc.GetXmlText())
+        if doc.IsEmpty then ValueNone else ValueSome(doc.GetXmlText())
 
     /// For nested type crefs (with +), returns an alternative F#-style path
-    let private parseNestedTypeAlternativePath (cref: string) : string list option =
+    let private parseNestedTypeAlternativePath (cref: string) : string list voption =
         if cref.Length > 2 && cref.[1] = ':' && cref.[0] = 'T' && cref.Contains("+") then
             let typePath = cref.Substring(2)
             let lastPlus = typePath.LastIndexOf('+')
@@ -105,137 +105,138 @@ module Impl =
                 let lastDotBeforePlus = beforePlus.LastIndexOf('.')
                 if lastDotBeforePlus > 0 then
                     let modulePath = beforePlus.Substring(0, lastDotBeforePlus)
-                    Some((modulePath.Split('.') |> Array.toList) @ [ nestedTypeName ])
+                    ValueSome((modulePath.Split('.') |> Array.toList) @ [ nestedTypeName ])
                 else
-                    Some([ nestedTypeName ])
-            else None
-        else None
+                    ValueSome([ nestedTypeName ])
+            else ValueNone
+        else ValueNone
 
     /// Parses a cref string using the shared XmlDocSigParser, returning
-    /// (typePath, memberName option) for entity/member lookup.
+    /// (typePath, memberName voption) for entity/member lookup.
     /// Falls back to manual parsing for T: crefs with '+' (nested types) that the regex can't handle.
     let private parseCref (cref: string) =
         match XmlDocSigParser.parseDocCommentId cref with
-        | ParsedDocCommentId.Type path -> Some(path, None)
-        | ParsedDocCommentId.Member(typePath, memberName, _, _) -> Some(typePath, Some memberName)
-        | ParsedDocCommentId.Field(typePath, fieldName) -> Some(typePath, Some fieldName)
+        | ParsedDocCommentId.Type path -> ValueSome(path, ValueNone)
+        | ParsedDocCommentId.Member(typePath, memberName, _, _) -> ValueSome(typePath, ValueSome memberName)
+        | ParsedDocCommentId.Field(typePath, fieldName) -> ValueSome(typePath, ValueSome fieldName)
         | ParsedDocCommentId.None ->
             // The regex doesn't handle '+' in nested type crefs like T:Test.Outer+Inner.
             // Replace '+' with '.' to produce a navigable path ["Test"; "Outer"; "Inner"].
             if cref.Length > 2 && cref.[0] = 'T' && cref.[1] = ':' && cref.Contains("+") then
                 let typePath = cref.Substring(2).Replace('+', '.')
-                Some(typePath.Split('.') |> Array.toList, None)
+                ValueSome(typePath.Split('.') |> Array.toList, ValueNone)
             else
-                None
+                ValueNone
 
     /// Tries to find a member's or field's XmlDoc on an entity by name
-    let private tryFindMemberXmlDoc (entity: Entity) (memberName: string) : string option =
+    let private tryFindMemberXmlDoc (entity: Entity) (memberName: string) : string voption =
         let matchingMemberDocs =
-            entity.MembersOfFSharpTyconSorted
-            |> List.choose (fun vref ->
-                if vref.DisplayName = memberName || vref.LogicalName = memberName then
-                    tryGetXmlDocText vref.XmlDoc
-                else
-                    None)
+            [
+                for vref in entity.MembersOfFSharpTyconSorted do
+                    if vref.DisplayName = memberName || vref.LogicalName = memberName then
+                        match tryGetXmlDocText vref.XmlDoc with
+                        | ValueSome doc -> yield doc
+                        | ValueNone -> ()
+            ]
 
         match matchingMemberDocs with
-        | [ single ] -> Some single
+        | [ single ] -> ValueSome single
         // Two or more documented overloads share this name. A member cref without a parameter
         // signature cannot pick between them, so surfacing one arbitrarily would be wrong as often
-        // as right; return None instead of guessing.
-        | _ :: _ :: _ -> None
+        // as right; return ValueNone instead of guessing.
+        | _ :: _ :: _ -> ValueNone
         | [] ->
             entity.AllFieldsArray
-            |> Array.tryPick (fun field ->
+            |> Array.tryPickV (fun field ->
                 if field.DisplayName = memberName || field.LogicalName = memberName then
                     tryGetXmlDocText field.XmlDoc
                 else
-                    None)
+                    ValueNone)
 
     /// Tries to find an entity in a module/namespace by path
-    let rec private tryFindEntityByPath (mtyp: ModuleOrNamespaceType) (path: string list) : Entity option =
+    let rec private tryFindEntityByPath (mtyp: ModuleOrNamespaceType) (path: string list) : Entity voption =
         match path with
-        | [] -> None
-        | [ name ] -> mtyp.AllEntitiesByCompiledAndLogicalMangledNames.TryFind name
+        | [] -> ValueNone
+        | [ name ] -> NameMap.tryFindV name mtyp.AllEntitiesByCompiledAndLogicalMangledNames
         | name :: rest ->
-            match mtyp.AllEntitiesByCompiledAndLogicalMangledNames.TryFind name with
-            | Some entity -> tryFindEntityByPath entity.ModuleOrNamespaceType rest
-            | None -> None
+            match NameMap.tryFindV name mtyp.AllEntitiesByCompiledAndLogicalMangledNames with
+            | ValueSome entity -> tryFindEntityByPath entity.ModuleOrNamespaceType rest
+            | ValueNone -> ValueNone
 
     /// Tries to find an entity in the CCU by type path
-    let private tryFindEntityInCcu (ccu: CcuThunk) (path: string list) : Entity option =
+    let private tryFindEntityInCcu (ccu: CcuThunk) (path: string list) : Entity voption =
         let rootMtyp = ccu.Contents.ModuleOrNamespaceType
         match tryFindEntityByPath rootMtyp path with
-        | Some entity -> Some entity
-        | None ->
+        | ValueSome entity -> ValueSome entity
+        | ValueNone ->
             match path with
             | ccuName :: rest when not rest.IsEmpty && (ccuName = ccu.AssemblyName || ccuName = ccu.Contents.LogicalName) ->
                 tryFindEntityByPath rootMtyp rest
             | _ ->
                 rootMtyp.ModuleAndNamespaceDefinitions
-                |> List.tryPick (fun m ->
+                |> List.tryPickV (fun m ->
                     match path with
                     | moduleName :: rest when m.LogicalName = moduleName || m.CompiledName = moduleName ->
                         match rest with
-                        | [] -> Some m
+                        | [] -> ValueSome m
                         | _ -> tryFindEntityByPath m.ModuleOrNamespaceType rest
-                    | _ -> None)
-                |> Option.orElseWith (fun () ->
+                    | _ -> ValueNone)
+                |> ValueOption.orElseWith (fun () ->
                     let rec searchNested (mtyp: ModuleOrNamespaceType) =
                         match tryFindEntityByPath mtyp path with
-                        | Some e -> Some e
-                        | None ->
+                        | ValueSome e -> ValueSome e
+                        | ValueNone ->
                             mtyp.ModuleAndNamespaceDefinitions
-                            |> List.tryPick (fun m -> searchNested m.ModuleOrNamespaceType)
+                            |> List.tryPickV (fun m -> searchNested m.ModuleOrNamespaceType)
                     searchNested rootMtyp)
 
     /// Dispatches a parsed cref to entity or member doc lookup, with nested-type fallback for T: crefs.
     let private tryGetDocByCref
-        (findEntity: string list -> Entity option)
+        (findEntity: string list -> Entity voption)
         (cref: string)
-        : string option =
+        : string voption =
         match parseCref cref with
-        | Some(path, None) ->
+        | ValueSome(path, ValueNone) ->
             findEntity path
-            |> Option.bind (fun entity -> tryGetXmlDocText entity.XmlDoc)
-            |> Option.orElseWith (fun () ->
+            |> ValueOption.bind (fun entity -> tryGetXmlDocText entity.XmlDoc)
+            |> ValueOption.orElseWith (fun () ->
                 parseNestedTypeAlternativePath cref
-                |> Option.bind (fun altPath ->
+                |> ValueOption.bind (fun altPath ->
                     findEntity altPath
-                    |> Option.bind (fun entity -> tryGetXmlDocText entity.XmlDoc)))
-        | Some(typePath, Some memberName) ->
+                    |> ValueOption.bind (fun entity -> tryGetXmlDocText entity.XmlDoc)))
+        | ValueSome(typePath, ValueSome memberName) ->
             findEntity typePath
-            |> Option.bind (fun entity -> tryFindMemberXmlDoc entity memberName)
-        | None -> None
+            |> ValueOption.bind (fun entity -> tryFindMemberXmlDoc entity memberName)
+        | ValueNone -> ValueNone
 
     /// Attempts to retrieve XML documentation from a CCU by cref
-    let private tryGetXmlDocFromCcu (ccu: CcuThunk) (cref: string) : string option =
+    let private tryGetXmlDocFromCcu (ccu: CcuThunk) (cref: string) : string voption =
         tryGetDocByCref (tryFindEntityInCcu ccu) cref
 
     /// Attempts to retrieve XML documentation from a ModuleOrNamespaceType by cref.
     /// Used for same-compilation resolution where thisCcuTy provides the current compilation's typed content.
-    let private tryGetXmlDocFromModuleType (ccuName: string) (mtyp: ModuleOrNamespaceType) (cref: string) : string option =
+    let private tryGetXmlDocFromModuleType (ccuName: string) (mtyp: ModuleOrNamespaceType) (cref: string) : string voption =
         let findEntityWithFallbacks (path: string list) =
             tryFindEntityByPath mtyp path
-            |> Option.orElseWith (fun () ->
+            |> ValueOption.orElseWith (fun () ->
                 match path with
                 | firstPart :: rest when firstPart = ccuName && not rest.IsEmpty ->
                     tryFindEntityByPath mtyp rest
                 | moduleName :: rest ->
                     mtyp.ModuleAndNamespaceDefinitions
-                    |> List.tryPick (fun m ->
+                    |> List.tryPickV (fun m ->
                         if m.LogicalName = moduleName || m.CompiledName = moduleName then
                             match rest with
-                            | [] -> Some m
+                            | [] -> ValueSome m
                             | _ -> tryFindEntityByPath m.ModuleOrNamespaceType rest
-                        else None)
-                | _ -> None)
+                        else ValueNone)
+                | _ -> ValueNone)
 
         tryGetDocByCref findEntityWithFallbacks cref
 
     /// Builds a cref resolver function from the SymbolEnv.
     /// The resolver searches same-compilation CCU, all loaded CCUs, and external XML documentation files.
-    let private buildCrefResolver (cenv: SymbolEnv) : string -> string option =
+    let private buildCrefResolver (cenv: SymbolEnv) : string -> string voption =
         let allCcus = cenv.tcImports.GetCcusInDeclOrder()
 
         fun cref ->
@@ -243,25 +244,25 @@ module Impl =
             let fromModuleType =
                 match cenv.thisCcuTy with
                 | Some mtyp -> tryGetXmlDocFromModuleType cenv.thisCcu.AssemblyName mtyp cref
-                | None -> None
+                | None -> ValueNone
 
             match fromModuleType with
-            | Some doc -> Some doc
-            | None ->
+            | ValueSome doc -> ValueSome doc
+            | ValueNone ->
                 // 2. Try same-compilation CCU
                 match tryGetXmlDocFromCcu cenv.thisCcu cref with
-                | Some doc -> Some doc
-                | None ->
+                | ValueSome doc -> ValueSome doc
+                | ValueNone ->
                     // 3. Try all loaded CCUs (other F# assemblies)
-                    match allCcus |> List.tryPick (fun ccu -> tryGetXmlDocFromCcu ccu cref) with
-                    | Some doc -> Some doc
-                    | None ->
+                    match allCcus |> ImmutableArray.tryPickV (fun ccu -> tryGetXmlDocFromCcu ccu cref) with
+                    | ValueSome doc -> ValueSome doc
+                    | ValueNone ->
                         // 4. Fall back to external XML documentation files (for IL types like System.Exception)
                         allCcus
-                        |> List.tryPick (fun ccu ->
+                        |> ImmutableArray.tryPickV (fun ccu ->
                             match TryFindXmlDocByAssemblyNameAndSig cenv.infoReader ccu.AssemblyName cref with
-                            | Some xmlDoc when not xmlDoc.IsEmpty -> Some(xmlDoc.GetXmlText())
-                            | _ -> None)
+                            | Some xmlDoc when not xmlDoc.IsEmpty -> ValueSome(xmlDoc.GetXmlText())
+                            | _ -> ValueNone)
 
     /// Returns the XML text if it contains an <inheritdoc> element, or None.
     /// Avoids a second GetXmlText() allocation by returning the text for reuse.
