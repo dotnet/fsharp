@@ -125,7 +125,32 @@ let private sequences () =
                   for o in data.Orders do
                       if o.Lines.Count = 0 then yield o.Id, true else for _ in o.Lines -> o.Id, false
               })
-      |> Scenario.violating [| Violation.RuntimeHelperCall "Operators.IsNull" |] |]
+
+      Scenario.rows
+          "leftOuterJoin after two fors and a join, tested with isNull"
+          (fun db ->
+              query {
+                  for c in db.Customers do
+                  for o in c.Orders do
+                  join d in db.Customers on (c.City = d.City)
+                  leftOuterJoin p in db.Products on (d.Id = p.Id) into products
+                  for p in products do
+                  select (c.Name, o.Id, d.Name, (if isNull p then "" else p.Name))
+              })
+          (fun data ->
+              seq {
+                  for c in data.Customers do
+                      for o in c.Orders do
+                          for d in data.Customers do
+                              if c.City = d.City then
+                                  match data.Products |> Array.tryFind (fun p -> p.Id = d.Id) with
+                                  | Some p -> yield c.Name, o.Id, d.Name, p.Name
+                                  | None -> yield c.Name, o.Id, d.Name, ""
+              })
+      |> Scenario.violating
+          [| Violation.NestedInCollectionSelector "GroupJoin"
+             Violation.NestedInCollectionSelector "Join"
+             Violation.NestedInCollectionSelector "SelectMany" |] |]
 
 let private values () =
     [|
