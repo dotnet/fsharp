@@ -112,6 +112,30 @@ let private sequences () =
               })
 
       Scenario.rows
+          "leftOuterJoin after two fors, reading a member of the joined row"
+          (fun db ->
+              query {
+                  for c in db.Customers do
+                  where (c.Id < 4)
+                  for o in c.Orders do
+                  leftOuterJoin p in db.Products on (c.Id = p.Id) into products
+                  for p in products do
+                  select (c.Name, o.Id, p.Name)
+              })
+          (fun data ->
+              seq {
+                  for c in data.Customers do
+                      if c.Id < 4 then
+                          for o in c.Orders do
+                              for p in data.Products do
+                                  if p.Id = c.Id then
+                                      yield c.Name, o.Id, p.Name
+              })
+      |> Scenario.violating
+          [| Violation.NestedInCollectionSelector "GroupJoin"
+             Violation.NestedInCollectionSelector "SelectMany" |]
+
+      Scenario.rows
           "leftOuterJoin tested with isNull"
           (fun db ->
               query {
