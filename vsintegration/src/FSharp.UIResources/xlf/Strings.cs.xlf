@@ -14,7 +14,7 @@
       </trans-unit>
       <trans-unit id="Analyze_full_solution_on_background">
         <source>Keep analyzing the entire solution for diagnostics as a low priority background task</source>
-        <target state="needs-review-translation">Nadále analyzovat celé řešení pro diagnostiku jako úlohu na pozadí s nízkou prioritou</target>
+        <target state="new">Keep analyzing the entire solution for diagnostics as a low priority background task</target>
         <note />
       </trans-unit>
       <trans-unit id="Background_analysis">
@@ -34,7 +34,7 @@
       </trans-unit>
       <trans-unit id="Enable_Live_Buffers">
         <source>Use live (unsaved) buffers for analysis</source>
-        <target state="needs-review-translation">Pro analýzu používat živé (neuložené) vyrovnávací paměti</target>
+        <target state="new">Use live (unsaved) buffers for analysis</target>
         <note />
       </trans-unit>
       <trans-unit id="Enable_partial_type_checking">
@@ -109,7 +109,7 @@
       </trans-unit>
       <trans-unit id="Parallelization">
         <source>Parallelization</source>
-        <target state="needs-review-translation">Paralelizace</target>
+        <target state="new">Parallelization</target>
         <note />
       </trans-unit>
       <trans-unit id="Preferred_description_width_in_characters">
@@ -254,7 +254,7 @@
       </trans-unit>
       <trans-unit id="Use_Transparent_Compiler">
         <source>Use Transparent Compiler</source>
-        <target state="needs-review-translation">Použít transparentní kompilátor</target>
+        <target state="new">Use Transparent Compiler</target>
         <note />
       </trans-unit>
     </body>

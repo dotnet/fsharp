@@ -14,7 +14,7 @@
       </trans-unit>
       <trans-unit id="Analyze_full_solution_on_background">
         <source>Keep analyzing the entire solution for diagnostics as a low priority background task</source>
-        <target state="needs-review-translation">Analizuj całe rozwiązanie pod kątem diagnostyki jako zadanie w tle o niskim priorytecie</target>
+        <target state="new">Keep analyzing the entire solution for diagnostics as a low priority background task</target>
         <note />
       </trans-unit>
       <trans-unit id="Background_analysis">
@@ -34,7 +34,7 @@
       </trans-unit>
       <trans-unit id="Enable_Live_Buffers">
         <source>Use live (unsaved) buffers for analysis</source>
-        <target state="needs-review-translation">Użyj bieżących (niezapisanych) buforów do analizy</target>
+        <target state="new">Use live (unsaved) buffers for analysis</target>
         <note />
       </trans-unit>
       <trans-unit id="Enable_partial_type_checking">
@@ -109,7 +109,7 @@
       </trans-unit>
       <trans-unit id="Parallelization">
         <source>Parallelization</source>
-        <target state="needs-review-translation">Równoległość</target>
+        <target state="new">Parallelization</target>
         <note />
       </trans-unit>
       <trans-unit id="Preferred_description_width_in_characters">
@@ -254,7 +254,7 @@
       </trans-unit>
       <trans-unit id="Use_Transparent_Compiler">
         <source>Use Transparent Compiler</source>
-        <target state="needs-review-translation">Użyj kompilatora przezroczystego</target>
+        <target state="new">Use Transparent Compiler</target>
         <note />
       </trans-unit>
     </body>
