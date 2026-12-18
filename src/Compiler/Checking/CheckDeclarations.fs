@@ -6080,6 +6080,7 @@ let emptyTcEnv g =
       eIsControlFlow = false
       eInNameOf = false
       ePreserveMatchShape = false
+      eInConstantContext = false
       eInObjectExpr = false
       eCaughtExceptionVal = ValueNone
       eCachedImplicitYieldExpressions = HashMultiMap(HashIdentity.Structural, useConcurrentDictionary = true)
