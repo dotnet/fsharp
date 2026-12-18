@@ -1578,15 +1578,21 @@ and [<Sealed>] TcImports
             | Some importsBase -> List.append (importsBase.GetImportedAssemblies()) ccuInfos
             | None -> ccuInfos)
 
-    member _.GetCcusExcludingBase() =
+#if !NO_TYPEPROVIDERS
+    member _.GetTypeProviderCcusExcludingBase() =
         tciLock.AcquireLock(fun tcitok ->
             CheckDisposed()
             RequireTcImportsLock(tcitok, ccuInfos)
-            ccuInfos |> List.map (fun x -> x.FSharpViewOfMetadata))
+
+            ccuInfos
+            |> Seq.filter (fun x -> not x.TypeProviders.IsEmpty)
+            |> Seq.map _.FSharpViewOfMetadata
+            |> ImmutableArray.ofSeq)
+#endif
 
     member tcImports.GetCcusInDeclOrder() =
         CheckDisposed()
-        List.map (fun x -> x.FSharpViewOfMetadata) (tcImports.GetImportedAssemblies())
+        List.map _.FSharpViewOfMetadata (tcImports.GetImportedAssemblies())
 
     // This is the main "assembly reference --> assembly" resolution routine.
     member tcImports.FindCcuInfo(ctok, m, assemblyName, lookupOnly) =

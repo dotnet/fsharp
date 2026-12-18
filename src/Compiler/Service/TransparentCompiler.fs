@@ -682,10 +682,13 @@ type internal TransparentCompiler
                             )
 #if !NO_TYPEPROVIDERS
                         // TODO: review and handle the event
-                        tcImports.GetCcusExcludingBase()
-                        |> Seq.iter (fun ccu ->
+                        tcImports.GetTypeProviderCcusExcludingBase()
+                        |> ImmutableArray.iter (fun ccu ->
                             // When a CCU reports an invalidation, merge them together and just report a
                             // general "imports invalidated". This triggers a rebuild.
+                            //
+                            // Only a ccu that hosts type providers can report an invalidation. Subscribing to the others would leave
+                            // one more handler that nothing removes on every ccu shared between projects, for every builder created.
                             //
                             // We are explicit about what the handler closure captures to help reason about the
                             // lifetime of captured objects, especially in case the type provider instance gets leaked
