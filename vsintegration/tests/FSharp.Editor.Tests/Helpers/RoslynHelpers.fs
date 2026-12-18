@@ -173,6 +173,10 @@ type TestHostWorkspaceServices(hostServices: HostServices, workspace: Workspace)
     let langServices =
         new TestHostLanguageServices(this, LanguageNames.FSharp, exportProvider)
 
+    // A project reports the language of its services, so a C# project needs services that say so.
+    let cSharpServices =
+        new TestHostLanguageServices(this, LanguageNames.CSharp, exportProvider)
+
     override _.Workspace = workspace
 
     override this.GetService<'T when 'T :> IWorkspaceService>() : 'T =
@@ -191,6 +195,8 @@ type TestHostWorkspaceServices(hostServices: HostServices, workspace: Workspace)
     override _.GetLanguageServices(languageName) =
         match languageName with
         | LanguageNames.FSharp -> langServices :> HostLanguageServices
+        // A C# project only has to exist for the tests that leave it out of a search.
+        | LanguageNames.CSharp -> cSharpServices :> HostLanguageServices
         | _ -> raise (NotSupportedException(sprintf "Language '%s' not supported in FSharp VS tests." languageName))
 
     override _.HostServices = hostServices
