@@ -43,7 +43,29 @@ let private referenceLibrary (fixture: Fixture) =
 
     Assert.True(workspace.TryApplyChanges solution)
 
-let private createFixture (analyzerReferences: AnalyzerReference list) =
+/// Gives the source only once the test releases it, so that the request which asks for it stays in flight.
+type private HeldTextLoader(source: string) =
+    inherit TextLoader()
+
+    let text = TextAndVersion.Create(SourceText.From source, VersionStamp.Create())
+
+    let requested =
+        TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
+
+    let released =
+        TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
+
+    member _.Requested = requested.Task :> Task
+    member _.Release() = released.TrySetResult true |> ignore
+
+    override _.LoadTextAndVersionAsync(_: LoadTextOptions, _: CancellationToken) : Task<TextAndVersion> =
+        task {
+            requested.TrySetResult true |> ignore
+            let! _ = released.Task
+            return text
+        }
+
+let private createFixtureLoading (loader: TextLoader) (analyzerReferences: AnalyzerReference list) =
     let solution = RoslynTestHelpers.CreateSolution("module Test")
     let workspace = solution.Workspace :?> AdhocWorkspace
     let libraryId = ProjectId.CreateNewId()
@@ -60,7 +82,7 @@ let private createFixture (analyzerReferences: AnalyzerReference list) =
             compilationOptions = CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary),
             documents =
                 [
-                    RoslynTestHelpers.CreateDocumentInfo libraryId "C:\\Library\\Library.cs" Original
+                    (RoslynTestHelpers.CreateDocumentInfo libraryId "C:\\Library\\Library.cs" Original).WithTextLoader loader
                 ],
             analyzerReferences = analyzerReferences
         )
@@ -76,6 +98,17 @@ let private createFixture (analyzerReferences: AnalyzerReference list) =
 
     referenceLibrary fixture
     fixture
+
+let private createFixture analyzerReferences =
+    let source = TextAndVersion.Create(SourceText.From Original, VersionStamp.Create())
+    createFixtureLoading (TextLoader.From source) analyzerReferences
+
+/// Fails, instead of hanging the run, when the signal does not arrive.
+let private arrives (signal: Task) (message: string) =
+    task {
+        let! first = Task.WhenAny(signal, Task.Delay(TimeSpan.FromSeconds 60.))
+        Assert.True(obj.ReferenceEquals(first, signal), message)
+    }
 
 let private manager (fixture: Fixture) =
     fixture.Workspace.Services.GetService<IFSharpWorkspaceService>().FSharpProjectOptionsManager
@@ -123,8 +156,7 @@ let private removeLibrary (fixture: Fixture) =
         Assert.True(workspace.TryApplyChanges(workspace.CurrentSolution.RemoveProjectReference(fixture.FSharpProjectId, libraryReference)))
         Assert.True(workspace.TryApplyChanges(workspace.CurrentSolution.RemoveProject fixture.Library.Id))
 
-        let! first = Task.WhenAny(removed.Task :> Task, Task.Delay(TimeSpan.FromSeconds 60.))
-        Assert.True(obj.ReferenceEquals(first, removed.Task), "Roslyn did not raise the removal of the project in time.")
+        do! arrives removed.Task "Roslyn did not raise the removal of the project in time."
     }
 
 let private editLibrary (fixture: Fixture) (source: string) =
@@ -213,4 +245,35 @@ let ``clearing all caches drops the PE reference`` () =
 
         let! recomputed = referenceOf fixture
         Assert.NotSame(reference, recomputed)
+    }
+
+[<Fact>]
+let ``a request that outlives the solution leaves no PE reference behind`` () =
+    task {
+        let loader = HeldTextLoader Original
+        let fixture = createFixtureLoading loader []
+        let project = fixture.Workspace.CurrentSolution.GetProject fixture.FSharpProjectId
+
+        let request =
+            (manager fixture).TryGetOptionsByProject(project, CancellationToken.None)
+            |> Async.StartImmediateAsTask
+
+        do! arrives loader.Requested "The request did not ask for the source of the C# project."
+        (manager fixture).ClearAllCaches()
+        loader.Release()
+        let! options = request
+        Assert.True options.IsNone
+
+        // A reference made from now on has a later stamp than one left behind.
+        let closed = DateTime.UtcNow
+        do! Task.Delay 100
+
+        RoslynTestHelpers.SetProjectOptions
+            fixture.FSharpProjectId
+            fixture.Workspace.CurrentSolution
+            RoslynTestHelpers.DefaultProjectOptions
+
+        match! referenceOf fixture with
+        | FSharpReferencedProject.PEReference(getStamp, _) -> Assert.True(getStamp () > closed, "The stale PE reference was kept.")
+        | reference -> failwith $"Not a PE reference: %A{reference}"
     }
