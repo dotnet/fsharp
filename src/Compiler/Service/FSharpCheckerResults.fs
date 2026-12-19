@@ -3375,6 +3375,12 @@ module internal ParseAndCheckFile =
                         Activity.Tags.length, sourceText.Length.ToString()
                     |]
 
+            // [realsig+] Drop the re-hosting registry entries from previous checks of this file:
+            // each entry retains a typed tree, and FCS re-checks the same file many times per
+            // session. Scoped to this file (not a blanket reset) so concurrent checks of other
+            // files - which may share this TcGlobals instance - are unaffected.
+            tcGlobals.RealsigRemoveFile(mainInputFileName)
+
             let parsedMainInput = parseResults.ParseTree
 
             // Initialize the error handler

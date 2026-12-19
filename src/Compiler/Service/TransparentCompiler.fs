@@ -1482,6 +1482,11 @@ type internal TransparentCompiler
 
                 let mainInputFileName = file.FileName
 
+                // [realsig+] Drop the re-hosting registry entries from previous checks of this file
+                // (see ParseAndCheckFile.CheckOneFile). Scoped per file so concurrent checks of
+                // other files are unaffected.
+                tcGlobals.RealsigRemoveFile(mainInputFileName)
+
                 // Initialize the error handler
                 let errHandler =
                     ParseAndCheckFile.DiagnosticsHandler(
