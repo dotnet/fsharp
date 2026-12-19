@@ -90,8 +90,10 @@
     <Compile Include="RoslynSourceTextTests.fs" />
     <Compile Include="FileChangeWatcherTests.fs" />
     <Compile Include="FSharpProjectOptionsManagerWatchTests.fs" />
+    <Compile Include="DocumentCacheTests.fs" />
     <Compile Include="SemanticClassificationServiceTests.fs" />
     <Compile Include="TelemetryTests.fs" />
+    <Compile Include="BlockStructureServiceTests.fs" />
     <Compile Include="SyntacticColorizationServiceTests.fs" />
     <Compile Include="DocumentHighlightsServiceTests.fs" />
     <Compile Include="InlineRenameServiceTests.fs" />
