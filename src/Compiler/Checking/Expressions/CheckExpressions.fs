@@ -4238,6 +4238,18 @@ let EliminateNullnessFromInputType (g: TcGlobals) (inputTy: TType) (pat: Pattern
     | None -> eliminateNull inputTy pat
     | _ -> inputTy
 
+let tryEvalConstant (g: TcGlobals) (expr: Expr) =
+    try
+        suppressErrorReporting (fun () -> ValueSome(EvalLiteralExprOrAttribArg g expr))
+    with
+    | ReportedError _
+    | :? DivideByZeroException -> ValueNone
+
+let tryConstantHoleText (g: TcGlobals) (formatting: SynInterpolationFormatting) (hole: Expr) =
+    match formatting, tryEvalConstant g hole with
+    | SynInterpolationFormatting.DotNet(None, None), ValueSome(Expr.Const(Const.String text, _, _)) when isStringTy g (tyOfExpr g hole) -> ValueSome text
+    | _ -> ValueNone
+
 //-------------------------------------------------------------------------
 // Checking types and type constraints
 //-------------------------------------------------------------------------
@@ -5084,7 +5096,7 @@ and TcStaticConstantParameter (cenv: cenv) (env: TcEnv) tpenv kind (StripParenTy
     | SynType.StaticConstantExpr(e, _ ) ->
 
         // If an error occurs, don't try to recover, since the constant expression will be nothing like what we need
-        let te, tpenv' = TcExprNoRecover cenv (MustEqual kind) env tpenv e
+        let te, tpenv' = TcExprNoRecover cenv (MustEqual kind) { env with eInConstantContext = true } tpenv e
 
         // Evaluate the constant expression using static attribute argument rules
         let te = EvalLiteralExprOrAttribArg g te
@@ -7855,6 +7867,36 @@ and TcInterpolatedStringViaConcat (cenv: cenv, overallTy: OverallTy, env: TcEnv,
 
     TcPropagatingExprLeafThenConvert cenv overallTy g.string_ty env m (fun () -> resultExpr, tpenv)
 
+and TcConstantInterpolatedString (cenv: cenv, overallTy: OverallTy, env: TcEnv, m: range, tpenv: UnscopedTyparEnv, parts: SynInterpolatedStringPart list, argTys: TType list) =
+    let g = cenv.g
+
+    let partTexts, (tpenv, _) =
+        ((tpenv, argTys), parts) ||> List.mapFold (fun (tpenv, argTys) part ->
+            match part with
+            | SynInterpolatedStringPart.String(text, _) -> Choice1Of2(text.Replace("%%", "%")), (tpenv, argTys)
+            | SynInterpolatedStringPart.FillExpr(synFill, formatting) ->
+                // As outside a constant context, a bare specifier takes no type-directed conversion
+                let expected =
+                    match formatting with
+                    | SynInterpolationFormatting.Printf(("%s" | "%c" | "%d" | "%i" | "%M"), _) -> MustEqual argTys.Head
+                    | _ -> MustConvertTo(false, argTys.Head)
+
+                let hole, tpenv = TcExpr cenv expected env tpenv synFill
+
+                if formatting.IsDotNet && g.langVersion.SupportsFeature LanguageFeature.WarnWhenFunctionValueUsedAsInterpolatedStringArg then
+                    warnForFunctionValuesInFillExprs g [ tyOfExpr g hole ] [ synFill ]
+
+                match tryConstantHoleText g formatting hole with
+                | ValueSome text -> Choice1Of2 text, (tpenv, argTys.Tail)
+                | ValueNone -> Choice2Of2(mkCallStringOperator g synFill.Range (tyOfExpr g hole) hole), (tpenv, argTys.Tail))
+
+    let expr =
+        match partTexts |> List.tryPickV (function Choice2Of2 nonConstant -> ValueSome nonConstant | Choice1Of2 _ -> ValueNone) with
+        | ValueSome nonConstant -> nonConstant
+        | ValueNone -> mkString g m (partTexts |> List.map (function Choice1Of2 text -> text | Choice2Of2 _ -> "") |> String.concat "")
+
+    TcPropagatingExprLeafThenConvert cenv overallTy g.string_ty env m (fun () -> expr, tpenv)
+
 /// Check an interpolated string expression
 and [<TailCall>] warnForFunctionValuesInFillExprs (g: TcGlobals) argTys synFillExprs =
     match argTys, synFillExprs with
@@ -8001,6 +8043,8 @@ and TcInterpolatedStringExpr cenv (overallTy: OverallTy) env m tpenv (parts: Syn
             else
                 let str = mkString g m printfFormatString
                 mkCallNewFormat g m printerTy printerArgTy printerResidueTy printerResultTy printerTupleTy str, tpenv
+        elif isString && env.eInConstantContext && g.langVersion.SupportsFeature LanguageFeature.ConstantInterpolatedStrings then
+            TcConstantInterpolatedString (cenv, overallTy, env, m, tpenv, parts, argTys)
         elif isString then
             // String-typed interpolation: concatenate rendered parts,
             // type-checking each hole in place (no separate batch, no flat fill-expression list).
@@ -11853,7 +11897,7 @@ and TcLiteral (cenv: cenv) overallTy env tpenv (attrs, synLiteralValExpr) =
         hasFlag valFlags WellKnownValAttributes.LiteralAttribute
 
     if hasLiteralAttr then
-        let literalValExpr, _ = TcExpr cenv (MustEqual overallTy) env tpenv synLiteralValExpr
+        let literalValExpr, _ = TcExpr cenv (MustEqual overallTy) { env with eInConstantContext = true } tpenv synLiteralValExpr
         match EvalLiteralExprOrAttribArg g literalValExpr with
         | Expr.Const (c, _, ty) ->
             if c = Const.Zero && isStructTy g ty then
@@ -12059,7 +12103,7 @@ and TcAttributeEx canFail (cenv: cenv) (env: TcEnv) attrTgt attrEx (synAttr: Syn
                 let meths = minfos |> List.map (fun minfo -> minfo, None)
                 let afterResolution = ForNewConstructors cenv.tcSink env tyId.idRange methodName minfos
                 let (expr, attributeAssignedNamedItems, _), _ =
-                  TcMethodApplication true cenv env tpenv None [] mAttr mAttr methodName None ad PossiblyMutates false meths afterResolution NormalValUse [arg] (MustEqual ty) None []
+                  TcMethodApplication true cenv { env with eInConstantContext = true } tpenv None [] mAttr mAttr methodName None ad PossiblyMutates false meths afterResolution NormalValUse [arg] (MustEqual ty) None []
 
                 UnifyTypes cenv env mAttr ty (tyOfExpr g expr)
 
