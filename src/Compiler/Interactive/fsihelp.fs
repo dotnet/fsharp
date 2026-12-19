@@ -95,20 +95,24 @@ module Parser =
         with _ ->
             None
 
-    let getTexts (node: XmlNode) =
+    let rec getTexts (node: XmlNode) : string =
         seq {
             for child in node.ChildNodes do
-                if child.Name = "#text" then
-                    yield child.Value
-
-                if child.Name = "c" then
-                    yield child.InnerText
-
-                if child.Name = "see" then
-                    let cref = child.Attributes.GetNamedItem("cref")
-
-                    if not (isNull cref) then
-                        yield cref.Value |> trimDotNet
+                match child with
+                | :? XmlComment -> ()
+                | :? XmlCharacterData as text -> yield text.Data
+                // A `see` without a text of its own reads as the name or the keyword that its attribute gives.
+                | _ when child.Name = "see" && child.InnerText = "" ->
+                    match child.Attributes.GetNamedItem("cref"), child.Attributes.GetNamedItem("langword") with
+                    | null, null -> ()
+                    | null, langword -> yield langword.Value
+                    | cref, _ -> yield cref.Value |> trimDotNet
+                | _ when child.Name = "paramref" || child.Name = "typeparamref" ->
+                    match child.Attributes.GetNamedItem("name") with
+                    | null -> ()
+                    | name -> yield name.Value
+                | _ when child.Name = "p" || child.Name = "para" -> yield $"\n%s{getTexts child}\n"
+                | _ -> yield getTexts child
         }
         |> String.concat ""
 
@@ -150,7 +154,7 @@ module Parser =
                 let parameters =
                     n.SelectNodes("param")
                     |> Seq.cast<XmlNode>
-                    |> Seq.map (fun n -> n.Attributes.GetNamedItem("name").Value.Trim(), n.InnerText.Trim())
+                    |> Seq.map (fun n -> n.Attributes.GetNamedItem("name").Value.Trim(), getTexts(n).Trim())
                     |> List.ofSeq
 
                 let returns =
@@ -165,13 +169,15 @@ module Parser =
                         let exType = n.Attributes.GetNamedItem("cref").Value
                         let idx = exType.IndexOf(':')
                         let exType = if idx >= 0 then exType.Substring(idx + 1) else exType
-                        exType.Trim(), n.InnerText.Trim())
+                        exType.Trim(), getTexts(n).Trim())
                     |> List.ofSeq
 
                 let examples =
                     n.SelectNodes("example")
                     |> Seq.cast<XmlNode>
                     |> Seq.map (fun n ->
+                        // The document stays cached for the next `#help`, so the code comes out of a copy.
+                        let n = n.CloneNode(true)
                         let codeNode = n.SelectSingleNode("code")
 
                         let code =
@@ -181,7 +187,7 @@ module Parser =
                                 n.RemoveChild(codeNode) |> ignore
                                 cleanupXmlContent codeNode.InnerText
 
-                        code, cleanupXmlContent n.InnerText)
+                        code, cleanupXmlContent (getTexts n))
                     |> List.ofSeq
 
                 match summary with
