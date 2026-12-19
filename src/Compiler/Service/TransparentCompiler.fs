@@ -848,6 +848,8 @@ type internal TransparentCompiler
             let useSimpleResolution =
                 (getSwitchValue useSimpleResolutionSwitch) |> Option.isSome
 
+            let assumeDotNetFramework = getSwitchValue "--targetprofile:" = Some "mscorlib"
+
             let! (loadClosureOpt: LoadClosure option) =
                 let lastScriptFile =
                     match Array.tryLast projectSnapshot.SourceFiles with
@@ -868,7 +870,7 @@ type internal TransparentCompiler
                                 None
                                 None
                                 None
-                                None
+                                (Some assumeDotNetFramework)
                                 projectSnapshot.Identifier
                                 projectSnapshot.OtherOptions
                                 projectSnapshot.Stamp
@@ -1839,18 +1841,26 @@ type internal TransparentCompiler
                     let tcDiagnostics = [| yield! extraDiagnostics; yield! tcDiagnostics |]
 
                     let! loadClosure =
-                        ComputeScriptClosure
-                            fileName
-                            file.Source
-                            tcConfig.fsharpBinariesDir
-                            tcConfig.useSimpleResolution
-                            (Some tcConfig.useFsiAuxLib)
-                            (Some tcConfig.useSdkRefs)
-                            tcConfig.sdkDirOverride
-                            (Some tcConfig.assumeDotNetFramework)
-                            projectSnapshot.Identifier
-                            projectSnapshot.OtherOptions
-                            projectSnapshot.Stamp
+                        async {
+                            if IsScript fileName then
+                                let! closure =
+                                    ComputeScriptClosure
+                                        fileName
+                                        file.Source
+                                        tcConfig.fsharpBinariesDir
+                                        tcConfig.useSimpleResolution
+                                        (Some tcConfig.useFsiAuxLib)
+                                        (Some tcConfig.useSdkRefs)
+                                        tcConfig.sdkDirOverride
+                                        (Some tcConfig.assumeDotNetFramework)
+                                        projectSnapshot.Identifier
+                                        projectSnapshot.OtherOptions
+                                        projectSnapshot.Stamp
+
+                                return Some closure
+                            else
+                                return None
+                        }
 
                     let typedResults =
                         FSharpCheckFileResults.Make(
@@ -1874,7 +1884,7 @@ type internal TransparentCompiler
                             tcResolutions,
                             tcSymbolUses,
                             tcEnv.NameEnv,
-                            Some loadClosure,
+                            loadClosure,
                             checkedImplFileOpt,
                             tcOpenDeclarations
                         )

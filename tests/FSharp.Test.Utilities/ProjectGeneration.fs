@@ -212,10 +212,13 @@ type SyntheticSourceFile =
         EntryPoint: bool
         /// Indicates whether this is an existing F# file on disk.
         IsPhysicalFile: bool
+        IsScript: bool
     }
 
     member this.FileName =
-        if this.IsPhysicalFile then $"%s{this.Id}.fs" else $"File%s{this.Id}.fs"
+        let name = if this.IsPhysicalFile then this.Id else $"File%s{this.Id}"
+        let extension = if this.IsScript then "fsx" else "fs"
+        $"{name}.{extension}"
 
     member this.SignatureFileName = $"{this.FileName}i"
     member this.TypeName = $"T{this.Id}V_{this.PublicVersion}"
@@ -238,7 +241,8 @@ let sourceFile fileId deps =
       Source = ""
       ExtraSource = ""
       EntryPoint = false
-      IsPhysicalFile = false }
+      IsPhysicalFile = false
+      IsScript = false }
 
 
 let OptionsCache = ConcurrentDictionary<_, Lazy<FSharpProjectOptions>>()
@@ -281,7 +285,7 @@ type SyntheticProject =
         { SyntheticProject.Create(name) with SourceFiles = sourceFiles |> List.ofArray }
 
     static member CreateForScript(scriptFile: SyntheticSourceFile) =
-        { SyntheticProject.Create() with SourceFiles = [scriptFile]; UseScriptResolutionRules = true }
+        { SyntheticProject.Create() with SourceFiles = [{ scriptFile with IsScript = true }]; UseScriptResolutionRules = true }
 
     member this.Find fileId =
         this.SourceFiles
@@ -552,6 +556,7 @@ let mkSyntheticProjectForResponseFile (responseFile: FileInfo) : SyntheticProjec
                   ExtraSource = ""
                   EntryPoint = false
                   IsPhysicalFile = true
+                  IsScript = FSharp.Compiler.CompilerEnvironment.IsScriptFile implPath
             }
         )
 
