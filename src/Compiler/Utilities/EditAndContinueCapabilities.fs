@@ -46,7 +46,7 @@ type internal EditAndContinueCapabilities private (capabilities: ImmutableHashSe
         EditAndContinueCapabilities(ImmutableHashSet.Create EditAndContinueCapability.Baseline)
 
     static let allCases =
-        [
+        [|
             EditAndContinueCapability.Baseline
             EditAndContinueCapability.AddMethodToExistingType
             EditAndContinueCapability.AddStaticFieldToExistingType
@@ -59,7 +59,7 @@ type internal EditAndContinueCapabilities private (capabilities: ImmutableHashSe
             EditAndContinueCapability.GenericAddFieldToExistingType
             EditAndContinueCapability.AddExplicitInterfaceImplementation
             EditAndContinueCapability.AddFieldRva
-        ]
+        |]
 
     static let all = EditAndContinueCapabilities(ImmutableHashSet.CreateRange allCases)
 
