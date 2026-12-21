@@ -113,6 +113,8 @@ type RuntimeAsyncAnalyzer(g: TcGlobals, getLambdaBody: ValRef -> Expr option) =
             suspensionCache[expr] <- result
             result
 
+    // The walk is necessary because no Val flag records recursion after type inference.
+    // Membership in a recursive group is too broad: all members of a type are in one group.
     member _.IsRecursive(enclosingFunction: Val option, vref: ValRef) =
         let visited = HashSet<Stamp>()
 
