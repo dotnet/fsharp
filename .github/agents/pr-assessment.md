@@ -18,11 +18,11 @@ First match wins. Report it with one sentence of reason. Any [High-risk](#high-r
 ```text
 if   all of the change matches Other owner            -> Belongs in another repository
 elif Language change and no approved suggestion       -> Needs a language suggestion
-elif Language change and no RFC or RFC amendment      -> Needs an RFC   (draft is enough until merge)
+elif Language change and no RFC or RFC amendment      -> Needs an RFC or RFC amendment   (draft is enough until merge)
 elif large feature, new compiler mode or protocol, or large FCS API addition,
      and no design issue or maintainer request        -> Needs a design issue
 elif Compatibility row needs a maintainer decision,
-     and none (maintainer comment or label) in a linked issue -> Needs a maintainer decision
+     and no maintainer comment approving it (labels do not count) -> Needs a maintainer decision
 elif Language change, new warning, or new error on code that compiles today,
      without LanguageFeature check or opt-in          -> Needs a language version check
 elif Consistency fails                                -> Needs a consistent change
@@ -58,7 +58,7 @@ Any match → report it, whatever the intent:
 | Change | Goes to |
 |---|---|
 | `eng/common/` edited by hand | [dotnet/arcade](https://github.com/dotnet/arcade) |
-| MSBuild resolution, third-party library bug | that component |
+| MSBuild resolution, third-party library bug (not F# Visual Studio integration) | that component |
 | optional style check, not from an approved RFC | an F# analyzer, not a compiler warning |
 
 ## Language change
@@ -66,15 +66,15 @@ Any match → report it, whatever the intent:
 Adds or changes ([process](https://github.com/fsharp/fslang-design#the-process)):
 
 - syntax, lexing, parsing, indentation
-- type inference, overload resolution, constraints
-- by-design behavior of the language or FSharp.Core
+- type inference, name or overload resolution, constraints
+- by-design behavior of the language or FSharp.Core; lifting a language restriction
 - special handling of C# or .NET constructs
 - the specification (for example allowed attribute targets)
 - public FSharp.Core functions or types (not compiler-only types)
 
-Not a language change: bug fix that restores specified, documented, or earlier behavior; error recovery; ranges; nullness annotation fixes.
+Not a language change: bug fix that restores specified, documented, or earlier behavior; error recovery; ranges; nullness annotation fixes; compiler option that does not change the language.
 
-Suggestion: approved in principle in [fslang-suggestions](https://github.com/fsharp/fslang-suggestions). RFC: [fslang-design](https://github.com/fsharp/fslang-design). Not a language change: compiler option that does not change the language.
+Suggestion: approved in principle in [fslang-suggestions](https://github.com/fsharp/fslang-suggestions), covering each added function or behavior. An RFC number in the title is not approval. FSharp.Core function that an analogous module already has: no suggestion; RFC amendment. RFC: [fslang-design](https://github.com/fsharp/fslang-design).
 
 ## Bug bar
 
@@ -99,11 +99,11 @@ Every intended change. Not breaking: bug fixes that restore specified, documente
 |---|---|
 | new default warning on code that compiles today | LanguageFeature check or opt-in warning |
 | new error on code that compiles today; warning made an error; changed diagnostic number or severity | maintainer decision, then LanguageFeature check (users already opt in with `<WarningsAsErrors>`) |
-| different inference, overload pick, `%A`/`ToString`/FSI output, thrown exception, option default | maintainer decision |
+| different inference, overload pick, `%A`/`ToString` value output, exception thrown by FSharp.Core or compiled code, compiler option default | maintainer decision |
 | metadata shape of compiled user code (names, signatures, attributes visible to reflection or other .NET languages) | maintainer decision |
 | FSharp.Core public API removed or changed (`*SurfaceArea*.bsl` beyond additions) | maintainer decision |
-| pickled metadata format; FSharp.Core use by older compilers | maintainer decision; older compilers keep working |
-| fix of crash, hang, race, platform- or culture-specific result | not breaking |
+| pickled metadata format; FSharp.Core use by older compilers | older compilers keep working (test or stated reason); else maintainer decision |
+| fix of crash, hang, race, platform- or culture-specific result; tooltip or signature text | not breaking |
 
 ## Consistency
 
@@ -124,7 +124,7 @@ Unless the RFC says otherwise:
 | FSharp.Core performance | Release BenchmarkDotNet before and after; no case slower | committed one-time benchmarks |
 | optimizer performance | IL baselines before and after, showing removed work | special case for one code shape without benchmarks |
 | other performance | measurements, or the removed work | |
-| build, test, CI, docs (not typo fixes) | problem solved | |
+| build, test, CI, docs (not typo fixes or toolset version updates) | problem solved | |
 | refactoring | reason (prepares a change, removes duplication, maintainer asked); why removed code is safe | unrelated whitespace; large style change without discussion |
 
 ## PR checks
@@ -132,7 +132,7 @@ Unless the RFC says otherwise:
 | Check | Pass | Fail |
 |---|---|---|
 | Target branch | `main`; release branch only for a minimal fix of a serious crash, regression, or broken shipped feature | result |
-| Scope | one purpose; tests and same-area refactoring that serve it | result |
+| Scope | one purpose; tests and same-area refactoring that serve it | unrelated product code → result; small unrelated docs edit → note |
 | Size | matches value (product code reviewers read, not baselines) | result |
 | Tests | change to how the compiler treats user code, or what FSharp.Core returns, has a test or baseline showing it. Exempt: races, editor UI, performance-only | none → result; does not show the change → note |
 | Release notes | entry per changed shipped component ([release-notes](../skills/release-notes/SKILL.md)); breaking changes under Breaking Changes | note |
@@ -145,4 +145,4 @@ Unless the RFC says otherwise:
 
 ## Notes
 
-Do not change the result: draft RFC; changed public FCS signature (prefer an overload); missing release notes; tests that do not show the change; unverifiable facts; `Agent info` present without `User goal` or `Guide version` (= [contribution guide](../skills/contribution-bar/SKILL.md) not used).
+Do not change the result: draft RFC; changed public FCS signature or thrown exception (prefer an overload); missing release notes; tests that do not show the change; unverifiable facts; `Agent info` present without `User goal` or `Guide version` (= [contribution guide](../skills/contribution-bar/SKILL.md) not used).

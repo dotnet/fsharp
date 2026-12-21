@@ -5,7 +5,7 @@ description: Use before an AI agent files an issue or opens a pull request in do
 
 # dotnet/fsharp: guide for AI agents
 
-For agents that file issues or open PRs for a person. People contributing directly: [CONTRIBUTING.md](https://github.com/dotnet/fsharp/blob/main/CONTRIBUTING.md). Everyone is welcome; the [Code of Conduct](https://dotnetfoundation.org/code-of-conduct) applies.
+For AI agents that file issues or open PRs for a person. Direct contributors: [CONTRIBUTING.md](https://github.com/dotnet/fsharp/blob/main/CONTRIBUTING.md). Everyone is welcome; the [Code of Conduct](https://dotnetfoundation.org/code-of-conduct) applies.
 
 F# serves tens of thousands of developers. Maintainers need to know **why** a change exists: who has the problem, and what helps them.
 
@@ -19,11 +19,11 @@ F# serves tens of thousands of developers. Maintainers need to know **why** a ch
 
 | Change | First step |
 |---|---|
-| syntax, lexing, parsing, indentation; type inference, overload resolution, constraints; by-design behavior; special handling of C# or .NET constructs; the specification; public FSharp.Core function or type | approved suggestion in [fslang-suggestions](https://github.com/fsharp/fslang-suggestions); [RFC](https://github.com/fsharp/fslang-design) before merge |
+| syntax, lexing, parsing, indentation; type inference, name or overload resolution, constraints; change to by-design behavior or lifting a language restriction; special handling of C# or .NET constructs; the specification; public FSharp.Core function or type | approved suggestion in [fslang-suggestions](https://github.com/fsharp/fslang-suggestions); [RFC](https://github.com/fsharp/fslang-design) before merge |
 | large feature, new compiler mode, large compiler service API | design issue here |
 | `eng/common/` | [dotnet/arcade](https://github.com/dotnet/arcade) |
 | optional style check, not from an approved RFC | an F# analyzer, not a compiler warning |
-| bug, other change | issue or PR here |
+| bug (crash, regression, wrong runtime behavior, differs from spec or docs), other change | issue or PR here |
 | not sure if bug or by design | issue here |
 
 No approved suggestion → tell your user before writing code:
