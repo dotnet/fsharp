@@ -23,6 +23,7 @@ F# serves tens of thousands of developers. Maintainers need to know **why** a ch
 | new or changed public FSharp.Core function or type | same |
 | large feature, new compiler mode, large compiler service API | design issue here |
 | `eng/common/` | [dotnet/arcade](https://github.com/dotnet/arcade) |
+| optional style check | an F# analyzer, not a compiler warning |
 | bug, other change | issue or PR here |
 
 No approved suggestion → tell your user before writing code:
@@ -31,11 +32,9 @@ No approved suggestion → tell your user before writing code:
 
 ## Compatibility
 
-Existing user code and tools keep working.
-
-- New error, or new default warning, on code that compiles today → language version check, or opt-in warning.
-- Changed behavior (inference, output, codegen, defaults) or changed public FSharp.Core or compiler service signature → maintainer agreement in an issue first.
-- Same rule for analogous constructs; works in `fsc`, F# Interactive, and every editor.
+- New default warning on code that compiles today → language version check, or opt-in warning.
+- New error on code that compiles today, changed behavior (inference, output, codegen, defaults), or changed public FSharp.Core or compiler service signature → maintainer decision in an issue first.
+- Same rule for analogous constructs (records, unions, classes; `List`, `Array`, `Seq`); works in `fsc`, F# Interactive, and every editor.
 - Fix the general case, not one code shape.
 - Target `main`. One purpose per PR. Add a test that shows the change.
 
@@ -82,8 +81,10 @@ No root-cause analysis or proposed fix; those go in the PR. A performance profil
 | editor or tool | tool, and what the user sees |
 | new compiler service API | the tool or feature that uses it |
 | FSharp.Core performance | Release BenchmarkDotNet before and after |
+| optimizer performance | IL baselines before and after |
 | other performance | measurements, or the removed work |
-| new error or warning on existing code | how older language versions keep the old behavior |
+| refactoring | reason; why removed code is safe |
+| new warning on existing code | language version check or opt-in |
 
 Do not include: changed files, functions, lines, or tests; "this PR does not…" lists; plan or notes files in the repository.
 
