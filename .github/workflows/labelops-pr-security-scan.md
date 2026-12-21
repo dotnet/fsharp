@@ -1,5 +1,5 @@
 ---
-description: Tooling-risk labels for new heads of PRs created since 2026-12-21; stale queued heads skip. Weekly schedule only prunes memory.
+description: Tooling-risk labels for new heads of PRs created since 2026-12-21; stale queued heads skip. Weekly schedule only prunes memory in dotnet/fsharp.
 imports:
   - shared/model-defaults.md
 on:
@@ -17,7 +17,7 @@ on:
         script: |-
           const fs = require('node:fs'), baselinePath = `${process.env.RUNNER_TEMP}/scanner-categories.json`;
           fs.writeFileSync(baselinePath, '[]');
-          if (context.eventName === 'schedule') { core.setOutput('proceed', 'true'); return; }
+          if (context.eventName === 'schedule') { core.setOutput('proceed', String(process.env.GITHUB_REPOSITORY === 'dotnet/fsharp')); return; }
           const p = context.payload.pull_request, { owner, repo } = context.repo;
           if (p.created_at < '2026-12-21T00:00:00Z') { core.setOutput('proceed', 'false'); return; }
           const { data: live } = await github.rest.pulls.get({ owner, repo, pull_number: p.number });
