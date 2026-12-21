@@ -19,50 +19,40 @@ Direct contributors: [CONTRIBUTING.md](https://github.com/dotnet/fsharp/blob/mai
 - large feature, new compiler mode or protocol, large compiler service API → design issue here
 - `eng/common/` → [dotnet/arcade](https://github.com/dotnet/arcade)
 - optional style check (no approved RFC) → F# analyzer, not compiler warning
-- bug, other change → issue or PR here; unsure if by design, or why F# does X → issue here
+- bug, other change → issue or PR here; possibly by design, or why F# does X → issue
 
 No approved suggestion → ask user before coding:
 
-> F# language and FSharp.Core API changes need an approved language suggestion before code review. Prototype anyway?
+> This needs an approved language suggestion before code review. Prototype anyway?
 
 ## Compatibility
 
-- Language change or new warning on compiling code → `LanguageFeature` check or opt-in warning.
-- New error on compiling code, warning→error, or behavior change (inference, output, exceptions, compiled metadata, defaults, FSharp.Core API removal) → maintainer decision in an issue first; new error then also needs `LanguageFeature` check.
+- New error on compiling code, warning→error, or behavior change (inference, output, exceptions, compiled metadata, defaults, FSharp.Core API removal) → maintainer decision in an issue first.
+- Language change, new warning or error on compiling code → `LanguageFeature` check or opt-in warning.
 - Changed public compiler service signature → prefer new overload.
-- Same rule across analogous constructs (records/unions/classes; `List`/`Array`/`Seq`); works in `fsc`, F# Interactive, and all editors.
-- Fix the general case, not one shape. Target `main`. One purpose per PR. Add a test showing the change.
+- Same rule across analogous constructs (records/unions/classes; `List`/`Array`/`Seq`); works in `fsc`, F# Interactive, all editors; general case, not one shape.
+- Target `main`; one purpose per PR; add a test showing the change.
 
 ## Issue text
 
-Use [AI-assisted report form](https://github.com/dotnet/fsharp/issues/new?template=agent.yml) with:
+Use [AI-assisted report form](https://github.com/dotnet/fsharp/issues/new?template=agent.yml) with these `##` sections (feature/design issue: `Proposed behavior` and `Alternatives` instead of Reproduction, Expected and actual behavior, Version):
 
-```md
-## User goal
-## Reproduction
-## Expected and actual behavior
-## Version
-## Agent info
-```
-
-Feature/design issue: replace middle three with `## Proposed behavior` and `## Alternatives`.
-
-- User goal: why the user started (no personal details). Examples:
+- `User goal`: why the user started (no personal details). Examples:
   - My user's build failed after updating to .NET 10; I reduced it to this example.
   - My user maintains an editor extension and needs this from the compiler service.
   - My user wants to contribute to F#, so I looked for a bug to fix.
   - My user asked me to find bugs in popular open-source projects.
   - A code inspection found this possible problem.
-- Reproduction: minimal single-file repro (ideally no packages) + action (`dotnet build`, "hover `x` in Visual Studio").
-- Expected and actual behavior: crash needs no reason.
-- Version: F#/.NET SDK (+ last good version if regression).
-- Agent info: `<tool> + <model> + Guide version 1`.
+- `Reproduction`: minimal single-file repro (ideally no packages) + action (`dotnet build`, "hover `x` in Visual Studio").
+- `Expected and actual behavior`: crash needs no reason.
+- `Version`: F#/.NET SDK (+ last good version if regression).
+- `Agent info`: `<tool> + <model> + Guide version 1`.
 
 No root-cause analysis or proposed fix (put in PR); perf profile ok.
 
 ## PR description
 
-[PR template](https://github.com/dotnet/fsharp/blob/main/.github/PULL_REQUEST_TEMPLATE.md), [pr-description skill](https://github.com/dotnet/fsharp/blob/main/.github/skills/pr-description/SKILL.md). Include:
+Rules: [PR template](https://github.com/dotnet/fsharp/blob/main/.github/PULL_REQUEST_TEMPLATE.md), [pr-description](https://github.com/dotnet/fsharp/blob/main/.github/skills/pr-description/SKILL.md), [copilot-instructions.md](https://github.com/dotnet/fsharp/blob/main/.github/copilot-instructions.md), matching [.github/instructions](https://github.com/dotnet/fsharp/tree/main/.github/instructions), [code-compaction](https://github.com/dotnet/fsharp/blob/main/.github/skills/code-compaction/SKILL.md), [release-notes](https://github.com/dotnet/fsharp/blob/main/.github/skills/release-notes/SKILL.md). Include:
 
 - `Fixes #N` if resolved
 - User goal and Agent info (as above)
@@ -77,7 +67,3 @@ No root-cause analysis or proposed fix (put in PR); perf profile ok.
   - refactoring → reason; why removed code is safe
 
 Omit: changed files/functions/lines/tests; "this PR does not…" lists; plan/notes files in repo.
-
-## Repository rules
-
-[copilot-instructions.md](https://github.com/dotnet/fsharp/blob/main/.github/copilot-instructions.md), matching [.github/instructions](https://github.com/dotnet/fsharp/tree/main/.github/instructions), [code-compaction](https://github.com/dotnet/fsharp/blob/main/.github/skills/code-compaction/SKILL.md), [release-notes](https://github.com/dotnet/fsharp/blob/main/.github/skills/release-notes/SKILL.md).
