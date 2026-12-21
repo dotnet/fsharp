@@ -13,19 +13,18 @@ Direct contributors: [CONTRIBUTING.md](https://github.com/dotnet/fsharp/blob/mai
 
 ## Routing
 
-| Change | First |
-|---|---|
-| syntax, lexing, parsing, indentation; type inference, name/overload resolution, constraints; by-design behavior change, lifting a language restriction; special/unsupported C#/.NET construct; spec; public FSharp.Core function/type | suggestion approved in principle in [fslang-suggestions](https://github.com/fsharp/fslang-suggestions) + [RFC](https://github.com/fsharp/fslang-design) (draft ok) before code review (FSharp.Core function completing an existing set: RFC amendment only) |
-| large feature, new compiler mode/protocol, large compiler service API | design issue here |
-| `eng/common/` | [dotnet/arcade](https://github.com/dotnet/arcade) |
-| MSBuild resolution, third-party library bug | that project |
-| optional style check (no approved RFC) | F# analyzer, not compiler warning |
-| bug, other change | issue/PR here |
-| possibly by design, why F# does X | issue |
+Change → first:
+- syntax, lexing, parsing, indentation; type inference, name/overload resolution, constraints; by-design behavior change, lifting a language restriction; special/unsupported C#/.NET construct; spec; public FSharp.Core function/type → suggestion approved in principle in [fslang-suggestions](https://github.com/fsharp/fslang-suggestions) + [RFC](https://github.com/fsharp/fslang-design) (draft ok) before code review (FSharp.Core function completing an existing set: RFC amendment only)
+- large feature, new compiler mode/protocol, large compiler service API → design issue here
+- `eng/common/` → [dotnet/arcade](https://github.com/dotnet/arcade)
+- MSBuild resolution, third-party library bug → that project
+- optional style check (no approved RFC) → F# analyzer, not compiler warning
+- bug, other change → issue/PR here
+- possibly by design, why F# does X → issue
 
 No approved suggestion → ask user before coding:
 
-> F# language/FSharp.Core API change: needs an approved language suggestion and an RFC before code review. Prototype anyway?
+> Language/FSharp.Core API change: needs an approved suggestion and RFC before code review. Prototype anyway?
 
 ## Compatibility
 
@@ -54,20 +53,14 @@ No root cause/proposed fix (put in PR); perf profile ok.
 
 ## PR description
 
-Follow for code and description: [PR template](https://github.com/dotnet/fsharp/blob/main/.github/PULL_REQUEST_TEMPLATE.md), [pr-description](https://github.com/dotnet/fsharp/blob/main/.github/skills/pr-description/SKILL.md), [copilot-instructions.md](https://github.com/dotnet/fsharp/blob/main/.github/copilot-instructions.md), matching [.github/instructions](https://github.com/dotnet/fsharp/tree/main/.github/instructions), [code-compaction](https://github.com/dotnet/fsharp/blob/main/.github/skills/code-compaction/SKILL.md), [release-notes](https://github.com/dotnet/fsharp/blob/main/.github/skills/release-notes/SKILL.md). Include:
+Follow: [PR template](https://github.com/dotnet/fsharp/blob/main/.github/PULL_REQUEST_TEMPLATE.md), [pr-description](https://github.com/dotnet/fsharp/blob/main/.github/skills/pr-description/SKILL.md), [copilot-instructions.md](https://github.com/dotnet/fsharp/blob/main/.github/copilot-instructions.md), matching [.github/instructions](https://github.com/dotnet/fsharp/tree/main/.github/instructions), [code-compaction](https://github.com/dotnet/fsharp/blob/main/.github/skills/code-compaction/SKILL.md), [release-notes](https://github.com/dotnet/fsharp/blob/main/.github/skills/release-notes/SKILL.md). Include: `Fixes #N` if resolved; User goal, Agent info; suggestion/RFC/design issue link if required; user-visible change; 1–2 sentences on cause/approach.
 
-- `Fixes #N` if resolved
-- User goal, Agent info
-- suggestion/RFC/design issue link if required
-- user-visible change; 1–2 sentences on cause/approach
-
-| Change | Evidence |
-|---|---|
-| regression | last good, first bad version |
-| editor/tool | tool, user-visible symptom |
-| new compiler service API | using tool/feature |
-| perf | FSharp.Core: Release BenchmarkDotNet before/after (trivial: removed allocation); optimizer: IL baselines before/after; other: measurements/avoided work |
-| build/test/CI/docs | problem solved |
-| refactoring | reason; removed-code safety |
+Evidence:
+- regression: last good, first bad version
+- editor/tool: tool, user-visible symptom
+- new compiler service API: using tool/feature
+- perf: FSharp.Core: Release BenchmarkDotNet before/after (trivial: removed allocation); optimizer: IL baselines before/after; other: measurements/avoided work
+- build/test/CI/docs: problem solved
+- refactoring: reason; removed-code safety
 
 Omit: changed files/functions/lines/tests; "this PR does not…" lists; plan/notes files in repo.
