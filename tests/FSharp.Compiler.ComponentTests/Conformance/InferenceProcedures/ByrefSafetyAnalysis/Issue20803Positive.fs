@@ -28,6 +28,8 @@ let invokeStruct (f: struct (int * int) -> int) x y = f (struct (x, y))
 let later x (s: Span<int>) y = x + s.Length + y
 let returning (s: Span<int>, x: int) = s.Slice(x)
 let synchronous (span: Span<int>) = span[0] + span[1] + span[2]
+let addMany (s: Span<int>) a b c = s.Length + a + b + c
+let arr () = [| 1; 2 |]
 
 let run () =
     let s = Provider.make ()
@@ -41,6 +43,15 @@ let run () =
         || headEvaluations <> 1
     then
         failwith "sequential application head"
+    if
+        (5 |> add (Span<int>(arr ()))) <> 7
+        || (add (Span<int>(arr ())) <| 7) <> 9
+        || ((2, 3) ||> addMany (Span<int>(arr ())) 1) <> 8
+        || (addMany (Span<int>(arr ())) 1 <|| (2, 3)) <> 8
+        || ((1, 2, 3) |||> addMany (Span<int>(arr ()))) <> 8
+        || (addMany (Span<int>(arr ())) <||| (1, 2, 3)) <> 8
+    then
+        failwith "pipe application"
     let tagged = genericSpan<kg> ()
     if measuredSpan (genericSpan<kg> ()) 1 <> 3 || measuredSpan tagged 1 <> 3 then
         failwith "measured span application"

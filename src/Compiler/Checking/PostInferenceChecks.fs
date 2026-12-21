@@ -719,6 +719,19 @@ let rec mkArgsForAppliedExpr isBaseCall argsl x =
     | Expr.Sequential (_, f, NormalSeq, _) -> mkArgsForAppliedExpr isBaseCall argsl f
     | _  -> []
 
+/// Inline pipes are checked as applications of their function operand, as inlining makes them.
+[<return: Struct>]
+let (|InlinePipeApplication|_|) g expr =
+    match expr with
+    | OpPipeRight g (_, x, f, m) -> ValueSome(f, [ x ], m)
+    | OpPipeRight2 g (_, x1, x2, f, m) -> ValueSome(f, [ x1; x2 ], m)
+    | OpPipeRight3 g (_, x1, x2, x3, f, m) -> ValueSome(f, [ x1; x2; x3 ], m)
+    | Expr.App (Expr.Val (vref, _, _), _, _, [ f; x ], m) when valRefEq g vref g.pipeleft_vref -> ValueSome(f, [ x ], m)
+    | Expr.App (Expr.Val (vref, _, _), _, _, [ f; Expr.Op (TOp.Tuple _, _, xs, _) ], m) when
+        valRefEq g vref g.pipeleft2_vref || valRefEq g vref g.pipeleft3_vref ->
+        ValueSome(f, xs, m)
+    | _ -> ValueNone
+
 /// Check if a type argument is an interface with unimplemented static abstract members
 /// when used with a type parameter that has interface constraints.
 /// See: https://github.com/dotnet/fsharp/issues/19184
@@ -1485,6 +1498,10 @@ and CheckExpr (cenv: cenv) (env: env) origExpr (ctxt: PermitByRefExpr) : Limit =
     // Allow '%expr' in quotations
     | Expr.App (Expr.Val (vref, _, _), _, tinst, [arg], m) when g.isSpliceOperator vref && env.quote ->
         CheckSpliceApplication cenv env (tinst, arg, m)
+
+    | InlinePipeApplication g (f, args, m) & Expr.App (_, _, tyargs, _, _) when not (List.exists (isByrefLikeTy g m) tyargs) ->
+        CheckTypeInstNoByrefs cenv env m tyargs
+        CheckExpr cenv env (mkApps g ((f, tyOfExpr g f), [], args, m)) ctxt
 
     // Check an application
     | Expr.App (f, _fty, tyargs, argsl, m) ->

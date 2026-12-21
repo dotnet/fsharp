@@ -845,6 +845,12 @@ type internal TcGlobals =
 
     member pint_tcr: TypedTree.EntityRef
 
+    member pipeleft2_vref: TypedTree.ValRef
+
+    member pipeleft3_vref: TypedTree.ValRef
+
+    member pipeleft_vref: TypedTree.ValRef
+
     member piperight2_vref: TypedTree.ValRef
 
     member piperight3_vref: TypedTree.ValRef

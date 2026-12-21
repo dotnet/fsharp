@@ -780,6 +780,9 @@ type TcGlobals(
   let v_piperight_info             = makeIntrinsicValRef(fslib_MFOperators_nleref,                             "op_PipeRight"                         , None                 , None          , [vara; varb],([[varaTy];[varaTy --> varbTy]], varbTy))
   let v_piperight2_info             = makeIntrinsicValRef(fslib_MFOperators_nleref,                            "op_PipeRight2"                        , None                 , None          , [vara; varb; varc],([[varaTy; varbTy];[varaTy --> (varbTy --> varcTy)]], varcTy))
   let v_piperight3_info             = makeIntrinsicValRef(fslib_MFOperators_nleref,                            "op_PipeRight3"                        , None                 , None          , [vara; varb; varc; vard],([[varaTy; varbTy; varcTy];[varaTy --> (varbTy --> (varcTy --> vardTy))]], vardTy))
+  let v_pipeleft_info              = makeIntrinsicValRef(fslib_MFOperators_nleref,                             "op_PipeLeft"                          , None                 , None          , [vara; varb],([[varaTy --> varbTy];[varaTy]], varbTy))
+  let v_pipeleft2_info             = makeIntrinsicValRef(fslib_MFOperators_nleref,                             "op_PipeLeft2"                         , None                 , None          , [vara; varb; varc],([[varaTy --> (varbTy --> varcTy)];[varaTy; varbTy]], varcTy))
+  let v_pipeleft3_info             = makeIntrinsicValRef(fslib_MFOperators_nleref,                             "op_PipeLeft3"                         , None                 , None          , [vara; varb; varc; vard],([[varaTy --> (varbTy --> (varcTy --> vardTy))];[varaTy; varbTy; varcTy]], vardTy))
   let v_bitwise_or_info            = makeIntrinsicValRef(fslib_MFOperators_nleref,                             "op_BitwiseOr"                         , None                 , None          , [vara],     mk_binop_ty varaTy)
   let v_bitwise_and_info           = makeIntrinsicValRef(fslib_MFOperators_nleref,                             "op_BitwiseAnd"                        , None                 , None          , [vara],     mk_binop_ty varaTy)
   let v_bitwise_xor_info           = makeIntrinsicValRef(fslib_MFOperators_nleref,                             "op_ExclusiveOr"                       , None                 , None          , [vara],     mk_binop_ty varaTy)
@@ -1592,6 +1595,9 @@ type TcGlobals(
   member val piperight_vref            = ValRefForIntrinsic v_piperight_info
   member val piperight2_vref            = ValRefForIntrinsic v_piperight2_info
   member val piperight3_vref            = ValRefForIntrinsic v_piperight3_info
+  member val pipeleft_vref             = ValRefForIntrinsic v_pipeleft_info
+  member val pipeleft2_vref            = ValRefForIntrinsic v_pipeleft2_info
+  member val pipeleft3_vref            = ValRefForIntrinsic v_pipeleft3_info
   member val bitwise_or_vref            = ValRefForIntrinsic v_bitwise_or_info
   member val bitwise_and_vref           = ValRefForIntrinsic v_bitwise_and_info
   member val bitwise_xor_vref           = ValRefForIntrinsic v_bitwise_xor_info
