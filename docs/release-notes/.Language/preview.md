@@ -8,6 +8,6 @@ Features assigned to F# 11.2 are listed in [11.2](https://fsharp.github.io/fshar
 
 ### Fixed
 
-* A struct member can no longer return a byref into its own receiver by passing `&this` to a byref-returning call, such as `&(W.Id(&this)).X` (FS3228) or `let r = &W.Id(&this) in &r.X` (FS3209). Such a byref could point into the caller's dead stack frame. A byref returned from a call that only takes a non-byref-like field value, such as `&Elem(w.Arr)`, is no longer rejected (`ByrefScopeOfStructThis` preview feature). ([Issue #21106](https://github.com/dotnet/fsharp/issues/21106))
+* A struct member can no longer return a byref into its own receiver by passing `&this` to a byref-returning call, such as `&(W.Id(&this)).X` (FS3228) or `let r = &W.Id(&this) in &r.X` (FS3209). Such a byref could point into the caller's dead stack frame. A byref returned from a call that only takes a non-byref-like field value, such as `&Elem(w.Arr)`, is no longer rejected (`ByrefScopeOfStructThis` preview feature). ([Issue #21106](https://github.com/dotnet/fsharp/issues/21106), [PR #21150](https://github.com/dotnet/fsharp/pull/21150))
 
 ### Changed
