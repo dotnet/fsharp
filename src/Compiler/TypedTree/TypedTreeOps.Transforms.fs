@@ -127,6 +127,14 @@ module internal XmlDocSignatures =
             + String.concat "," (List.map (typeEnc g (gtpsType, gtpsMethod)) argTys)
             + ")"
 
+    let IsConversionOpName name =
+        name = "op_Explicit" || name = "op_Implicit" || name = "op_CheckedExplicit"
+
+    let XmlDocRetTyEnc g (gtpsType, gtpsMethod) retTy =
+        match retTy with
+        | Some ty -> "~" + typeEnc g (gtpsType, gtpsMethod) ty
+        | None -> ""
+
     let buildAccessPath (cp: CompilationPath option) =
         match cp with
         | Some cp ->
@@ -208,9 +216,20 @@ module internal XmlDocSignatures =
                | _ -> [])
 
         let args = XmlDocArgsEnc g (parentTypars, methTypars) argTys
+
+        let retTyEnc =
+            if
+                not full
+                && (IsConversionOpName v.LogicalName
+                    || HasFSharpAttribute g g.attrib_AllowOverloadOnReturnTypeAttribute v.Attribs)
+            then
+                XmlDocRetTyEnc g (parentTypars, methTypars) retTy
+            else
+                ""
+
         let arity = List.length methTypars
         let genArity = if arity = 0 then "" else sprintf "``%d" arity
-        prefix + prependPath path name + genArity + args
+        prefix + prependPath path name + genArity + args + retTyEnc
 
     let BuildXmlDocSig prefix path = prefix + List.fold prependPath "" path
 

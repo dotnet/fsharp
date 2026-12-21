@@ -232,6 +232,31 @@ module Mod2 =
          mod1val1.XmlDocSig |> shouldEqual "P:Mod1.val1"
          mod2func2.XmlDocSig |> shouldEqual "M:Mod1.Mod2.func2"
 
+    // https://github.com/dotnet/fsharp/issues/21082
+    [<Fact>]
+    let ``XmlDocSig of conversion operators includes the return type`` () =
+        let source = """
+module M
+type Money() =
+    static member op_Explicit(m: Money) : int = 0
+    static member op_Explicit(m: Money) : float = 0.0
+"""
+        let fileName, options = mkTestFileAndOptions [| |]
+        let _, checkResults = parseAndCheckFile fileName source options
+
+        let money = checkResults.PartialAssemblySignature.FindEntityByPath ["M"; "Money"] |> Option.get
+        let decimal =
+            checkResults.ProjectContext.GetReferencedAssemblies()
+            |> List.pick (fun asm -> asm.Contents.FindEntityByPath ["System"; "Decimal"])
+        let opExplicitSigs (e: FSharpEntity) =
+            e.MembersFunctionsAndValues
+            |> Seq.filter (fun m -> m.CompiledName = "op_Explicit")
+            |> Seq.map _.XmlDocSig
+            |> Set.ofSeq
+
+        opExplicitSigs money |> shouldEqual (set [ "M:M.Money.op_Explicit(M.Money)~System.Int32"; "M:M.Money.op_Explicit(M.Money)~System.Double" ])
+        opExplicitSigs decimal |> Set.contains "M:System.Decimal.op_Explicit(System.Decimal)~System.Int32" |> shouldEqual true
+
 module Attributes =
     [<Fact>]
     let ``Emit conditional attributes`` () =

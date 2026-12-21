@@ -21,7 +21,7 @@ type internal ParsedDocCommentId =
 module internal XmlDocSigParser =
     // Hoisted to module level to avoid re-creating compiled Regex on every call
     let private docCommentIdRx =
-        Regex(@"^(?<kind>\w):(?<entity>[\w\d#`.]+)(?<args>\(.+\))?(?:~([\w\d.]+))?$", RegexOptions.Compiled)
+        Regex(@"^(?<kind>\w):(?<entity>[\w\d#`.]+)(?<args>\(.+\))?(?:~([\w\d.`{},\[\]:@*]+))?$", RegexOptions.Compiled)
 
     let private fnGenericArgsRx =
         Regex(@"^(?<entity>.+)``(?<typars>\d+)$", RegexOptions.Compiled)

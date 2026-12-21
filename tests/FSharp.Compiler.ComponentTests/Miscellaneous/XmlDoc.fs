@@ -3,6 +3,7 @@
 module Miscellaneous.XmlDoc
 
 open System.IO
+open System.Text.RegularExpressions
 open Xunit
 open FSharp.Compiler.Xml
 open FSharp.Compiler.Symbols
@@ -83,7 +84,10 @@ module XmlDocSigParserTests =
            [| "M:System.Linq.Enumerable.Select``1"; [ "System"; "Linq"; "Enumerable" ]; "Select"; 1; "Method" |]
            [| "P:System.String.Length"; [ "System"; "String" ]; "Length"; 0; "Property" |]
            [| "E:System.Windows.Forms.Control.Click"; [ "System"; "Windows"; "Forms"; "Control" ]; "Click"; 0; "Event" |]
-           [| "M:System.String.#ctor"; [ "System"; "String" ]; ".ctor"; 0; "Method" |] |]
+           [| "M:System.String.#ctor"; [ "System"; "String" ]; ".ctor"; 0; "Method" |]
+           [| "M:Docs.Money.op_Explicit(Docs.Money)~System.Int32"; [ "Docs"; "Money" ]; "op_Explicit"; 0; "Method" |]
+           [| "M:Docs.Money.op_Explicit(Docs.Money)~System.Collections.Generic.List{System.Int32}"; [ "Docs"; "Money" ]; "op_Explicit"; 0; "Method" |]
+           [| "M:Docs.Money.op_Explicit(Docs.Money)~System.Int32[]"; [ "Docs"; "Money" ]; "op_Explicit"; 0; "Method" |] |]
 
     [<Theory>]
     [<MemberData(nameof memberReferenceData)>]
@@ -167,3 +171,77 @@ type MyType() =
 
     let generated = File.ReadAllText xmlPath
     Assert.Contains("""<member name="M:FSharpProject.MyType.StaticOutParam(System.String,System.String@)">""", generated)
+
+
+let returnTypeOverloadDocIdsData: obj array array =
+    [| [| """
+type Money() =
+    /// To int.
+    static member op_Explicit(m: Money) : int = 0
+    /// To double.
+    static member op_Explicit(m: Money) : float = 0.0"""
+          [ "M:Docs.Money.op_Explicit(Docs.Money)~System.Int32"; "M:Docs.Money.op_Explicit(Docs.Money)~System.Double" ] |]
+       [| """
+type Money() =
+    /// To int.
+    static member op_Implicit(m: Money) : int = 0
+    /// To double.
+    static member op_Implicit(m: Money) : float = 0.0"""
+          [ "M:Docs.Money.op_Implicit(Docs.Money)~System.Int32"; "M:Docs.Money.op_Implicit(Docs.Money)~System.Double" ] |]
+       [| """
+type Parser =
+    /// Parses an int.
+    [<AllowOverloadOnReturnType>]
+    static member Parse(text: string) : int = int text
+    /// Parses a float.
+    [<AllowOverloadOnReturnType>]
+    static member Parse(text: string) : float = float text"""
+          [ "M:Docs.Parser.Parse(System.String)~System.Int32"; "M:Docs.Parser.Parse(System.String)~System.Double" ] |]
+       [| """
+type Money() =
+    /// To list.
+    static member op_Explicit(m: Money) : int list = []
+    /// To array.
+    static member op_Explicit(m: Money) : int[] = [||]"""
+          [ "M:Docs.Money.op_Explicit(Docs.Money)~Microsoft.FSharp.Collections.FSharpList{System.Int32}"
+            "M:Docs.Money.op_Explicit(Docs.Money)~System.Int32[]" ] |]
+       [| """
+type Money() =
+    /// To int.
+    static member op_Explicit(m: Money) : int = 0"""
+          [ "M:Docs.Money.op_Explicit(Docs.Money)~System.Int32" ] |]
+       [| """
+type Money() = class end
+module Ext =
+    type Money with
+        /// To int.
+        static member op_Explicit(m: Money) : int = 0"""
+          [ "M:Docs.Ext.Money.op_Explicit.Static(Docs.Money)~System.Int32" ] |]
+       [| """
+type C =
+    /// Int overload.
+    static member M(x: int) : int = x
+    /// String overload.
+    static member M(x: string) : int = 0"""
+          [ "M:Docs.C.M(System.Int32)"; "M:Docs.C.M(System.String)" ] |] |]
+
+// https://github.com/dotnet/fsharp/issues/21082
+[<Theory>]
+[<MemberData(nameof returnTypeOverloadDocIdsData)>]
+let ``Issue 21082 - return-type overloads get distinct XML doc IDs`` (decls: string, expectedIds: string list) =
+    let outDir = createTemporaryDirectory ()
+    let xmlPath = Path.Combine(outDir.FullName, "test.xml")
+
+    FSharp("namespace Docs\n" + decls)
+    |> asLibrary
+    |> withOutputDirectory (Some outDir)
+    |> withOptions [ $"--doc:{xmlPath}" ]
+    |> compile
+    |> shouldSucceed
+    |> ignore
+
+    let generated = File.ReadAllText xmlPath
+
+    for id in expectedIds do
+        let count = Regex.Matches(generated, Regex.Escape $"""<member name="{id}">""").Count
+        Assert.True((count = 1), $"Expected '{id}' once, found {count} in:\n{generated}")
