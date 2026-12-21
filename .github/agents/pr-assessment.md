@@ -84,7 +84,7 @@ Suggestion: approved in principle in [fslang-suggestions](https://github.com/fsh
 
 ## Compatibility
 
-Not breaking: bug fixes restoring spec/docs/earlier behavior; unreleased/preview features; perf-only change (same results); fixed crash/hang/race/platform-or-culture result; tooltip/signature text.
+Not breaking, and wins over the rows below: bug fixes restoring spec/docs (incl. .NET, ECMA-335) or earlier behavior; a warning the user already opted into (attribute, `--warnon`); unreleased/preview features; perf-only change (same results); fixed crash/hang/race/platform-or-culture result; tooltip/signature text.
 
 | Change | Needs |
 |---|---|
@@ -108,7 +108,7 @@ Unless RFC says otherwise:
 |---|---|---|
 | editor/tool | user-visible symptom, where | |
 | FCS API | use case if non-obvious (editor data exempt) | test/internal-only API; duplicates existing API/analyzer |
-| FSharp.Core perf | Release BenchmarkDotNet before/after; no regression | committed one-time benchmarks |
+| FSharp.Core perf | Release BenchmarkDotNet before/after; no regression (trivial: removed allocation is enough) | committed one-time benchmarks |
 | optimizer perf | IL baselines before/after showing removed work | one-shape special case without benchmarks |
 | other perf (incl. editor) | measurements or avoided work | symptom only |
 | build/test/CI/docs (excl. typos, toolset bumps) | problem solved | |
