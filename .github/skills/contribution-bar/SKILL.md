@@ -15,16 +15,17 @@ Direct contributors: [CONTRIBUTING.md](https://github.com/dotnet/fsharp/blob/mai
 
 | Change | First |
 |---|---|
-| syntax, lexing, parsing, indentation; type inference, name/overload resolution, constraints; by-design behavior change, lifting a language restriction; special/unsupported C#/.NET construct; spec; public FSharp.Core function/type | suggestion approved in principle in [fslang-suggestions](https://github.com/fsharp/fslang-suggestions) before code review (FSharp.Core function completing an existing set: RFC amendment only); [RFC](https://github.com/fsharp/fslang-design) before merge |
+| syntax, lexing, parsing, indentation; type inference, name/overload resolution, constraints; by-design behavior change, lifting a language restriction; special/unsupported C#/.NET construct; spec; public FSharp.Core function/type | suggestion approved in principle in [fslang-suggestions](https://github.com/fsharp/fslang-suggestions) + [RFC](https://github.com/fsharp/fslang-design) (draft ok) before code review (FSharp.Core function completing an existing set: RFC amendment only) |
 | large feature, new compiler mode/protocol, large compiler service API | design issue here |
 | `eng/common/` | [dotnet/arcade](https://github.com/dotnet/arcade) |
+| MSBuild resolution, third-party library bug | that project |
 | optional style check (no approved RFC) | F# analyzer, not compiler warning |
 | bug, other change | issue/PR here |
 | possibly by design, why F# does X | issue |
 
 No approved suggestion → ask user before coding:
 
-> F# language/FSharp.Core API change: needs an approved language suggestion before code review. Prototype anyway?
+> F# language/FSharp.Core API change: needs an approved language suggestion and an RFC before code review. Prototype anyway?
 
 ## Compatibility
 
@@ -53,7 +54,7 @@ No root cause/proposed fix (put in PR); perf profile ok.
 
 ## PR description
 
-Rules: [PR template](https://github.com/dotnet/fsharp/blob/main/.github/PULL_REQUEST_TEMPLATE.md), [pr-description](https://github.com/dotnet/fsharp/blob/main/.github/skills/pr-description/SKILL.md), [copilot-instructions.md](https://github.com/dotnet/fsharp/blob/main/.github/copilot-instructions.md), matching [.github/instructions](https://github.com/dotnet/fsharp/tree/main/.github/instructions), [code-compaction](https://github.com/dotnet/fsharp/blob/main/.github/skills/code-compaction/SKILL.md), [release-notes](https://github.com/dotnet/fsharp/blob/main/.github/skills/release-notes/SKILL.md). Include:
+Follow for code and description: [PR template](https://github.com/dotnet/fsharp/blob/main/.github/PULL_REQUEST_TEMPLATE.md), [pr-description](https://github.com/dotnet/fsharp/blob/main/.github/skills/pr-description/SKILL.md), [copilot-instructions.md](https://github.com/dotnet/fsharp/blob/main/.github/copilot-instructions.md), matching [.github/instructions](https://github.com/dotnet/fsharp/tree/main/.github/instructions), [code-compaction](https://github.com/dotnet/fsharp/blob/main/.github/skills/code-compaction/SKILL.md), [release-notes](https://github.com/dotnet/fsharp/blob/main/.github/skills/release-notes/SKILL.md). Include:
 
 - `Fixes #N` if resolved
 - User goal, Agent info
