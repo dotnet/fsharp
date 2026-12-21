@@ -1262,6 +1262,45 @@ type RawFSharpAssemblyData(ilModule: ILModuleDef, ilAssemblyRefs) =
             let attrs = GetCustomAttributesOfILModule ilModule
             List.exists (IsMatchingSignatureDataVersionAttr(parseILVersion FSharpBinaryMetadataFormatRevision)) attrs
 
+let private tcGlobalsOptionsOf (tcConfig: TcConfig) : TcGlobalsOptions =
+    {
+        TcGlobalsOptions.isInteractive = tcConfig.isInteractive
+        checkNullness = tcConfig.checkNullness
+        useReflectionFreeCodeGen = tcConfig.useReflectionFreeCodeGen
+        emitDebugInfoInQuotations = tcConfig.emitDebugInfoInQuotations
+        noDebugAttributes = tcConfig.noDebugAttributes
+        pathMap = tcConfig.pathMap
+        langVersion = tcConfig.langVersion
+        realsig = tcConfig.realsig
+        compilationMode = tcConfig.compilationMode
+    }
+
+/// A TcGlobals builds large caches, so projects with the same options on the same framework imports share one.
+let private tcGlobalsByOptions =
+    WeakMap.getOrCreate (fun (_: TcGlobals) -> ConcurrentDictionary<TcGlobalsOptions, TcGlobals>())
+
+let TcGlobalsForTcConfig (tcConfig: TcConfig) (g: TcGlobals) =
+    let options = tcGlobalsOptionsOf tcConfig
+
+    if g.options = options then
+        g
+    else
+        (tcGlobalsByOptions g)
+            .GetOrAdd(
+                options,
+                fun options ->
+                    // Keeps directoryToResolveRelativePaths of the project that built the framework imports;
+                    // only code generation reads it.
+                    TcGlobals(
+                        g.compilingFSharpCore,
+                        g.ilg,
+                        g.fslibCcu,
+                        g.directoryToResolveRelativePaths,
+                        g.tryFindSysTypeCcuHelper,
+                        options
+                    )
+            )
+
 //----------------------------------------------------------------------------
 // TcImports
 //--------------------------------------------------------------------------
@@ -3019,16 +3058,8 @@ and [<Sealed>] TcImports
                     ilGlobals,
                     fslibCcu,
                     tcConfig.implicitIncludeDir,
-                    tcConfig.isInteractive,
-                    tcConfig.checkNullness,
-                    tcConfig.useReflectionFreeCodeGen,
                     tryFindSysTypeCcu,
-                    tcConfig.emitDebugInfoInQuotations,
-                    tcConfig.noDebugAttributes,
-                    tcConfig.pathMap,
-                    tcConfig.langVersion,
-                    tcConfig.realsig,
-                    tcConfig.compilationMode
+                    tcGlobalsOptionsOf tcConfig
                 )
 
 #if DEBUG
