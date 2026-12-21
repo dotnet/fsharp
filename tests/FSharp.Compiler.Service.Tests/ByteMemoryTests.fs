@@ -33,13 +33,18 @@ module ByteMemoryTests =
 
         let source = Array.concat payloads
 
-        let memory =
+        let memory, clearSource =
             if sourceIsMapped then
                 match MemoryMappedFile.TryFromMemory(ReadOnlyMemory<byte> source) with
-                | ValueSome mmf -> ByteMemory.FromMemoryMappedFile mmf
+                | ValueSome mmf ->
+                    let clear () =
+                        use accessor = mmf.CreateViewAccessor()
+                        accessor.WriteArray(0L, Array.zeroCreate<byte> source.Length, 0, source.Length)
+
+                    ByteMemory.FromMemoryMappedFile mmf, clear
                 | ValueNone -> failwith "The source could not be mapped."
             else
-                ByteMemory.FromArray source
+                ByteMemory.FromArray source, (fun () -> Array.Clear(source, 0, source.Length))
 
         let offsets = Array.scan (fun offset (payload: byte[]) -> offset + payload.Length) 0 payloads
 
@@ -50,7 +55,7 @@ module ByteMemoryTests =
         let storages = ByteStorage.FromByteMemoriesAndCopy(chunks, useBackingMemoryMappedFile)
 
         // Whatever is left in the source after the copy must not show in the copies.
-        Array.Clear(source, 0, source.Length)
+        clearSource ()
 
         Assert.shouldBe payloads.Length storages.Length
 

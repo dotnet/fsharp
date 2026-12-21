@@ -110,3 +110,31 @@ let ``Manifest resources of an assembly are slices of one memory mapped file`` (
                 use expected = new MemoryStream()
                 stream.CopyTo expected
                 Assert.Equal<byte>(expected.ToArray(), resource.GetBytes().ToArray()))
+
+[<Fact>]
+let ``Manifest resources read before and after a collection share one view`` () =
+    withCopyInPackagesDirectory typeof<option<int>>.Assembly.Location (fun path ->
+        let reader = OpenILModuleReader path readerOptions
+
+        let resources =
+            reader.ILModuleDef.Resources.AsList() |> List.filter _.Location.IsLocal |> List.toArray
+
+        // The first slice stays in use, as a lazily unpickled signature keeps one, while the collector runs.
+        let first = resources[0].GetBytes()
+        GC.Collect()
+        GC.WaitForPendingFinalizers()
+        GC.Collect()
+        let second = resources[1].GetBytes()
+
+        Assert.True(first.Length > 0 && second.Length > 0, "An empty slice points into no view.")
+
+        let views = HashSet<MemoryMappedViewAccessor>(HashIdentity.Reference)
+
+        walkReachable [| box first; box second |] (fun _ value ->
+            match value with
+            | :? MemoryMappedViewAccessor as view ->
+                views.Add view |> ignore
+                false
+            | _ -> true)
+
+        Assert.Equal(1, views.Count))

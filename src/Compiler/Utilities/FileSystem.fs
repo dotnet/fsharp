@@ -278,13 +278,14 @@ type RawByteMemory(addr: nativeptr<byte>, length: int, holder: obj) =
         else
             String.Empty
 
-    override _.Slice(pos, count) =
+    override this.Slice(pos, count) =
         checkCount count
 
         if count > 0 then
             check pos
             check (pos + count - 1)
-            RawByteMemory(NativePtr.add addr pos, count, holder) :> ByteMemory
+            // `this`, not `holder`: a weak cache then finds this memory again while a slice is in use.
+            RawByteMemory(NativePtr.add addr pos, count, this) :> ByteMemory
         else
             ByteArrayMemory(Array.empty, 0, 0) :> ByteMemory
 
