@@ -153,9 +153,9 @@ Inline values whose bodies contain a marker or an `AsyncHelpers`
 suspension are recursively specialized at their call sites, including when
 optimization is disabled. The analysis follows inline and local values with a
 cycle guard, and `InlineIfLambda` arguments are forced through when the caller
-is already in a runtime-async context. Recursive functions are never forced
-inline. If such a function suspends outside a marker, code generation reports
-FS3918.
+is already in a runtime-async context. A recursive function that is not marked
+`inline` is never forced inline. If such a function suspends outside a marker,
+code generation reports FS3918.
 
 Method splitting never moves an expression containing a suspension into a
 separate method, since that method would not be runtime-async. A method whose
