@@ -13,24 +13,24 @@ description: "Assess a dotnet/fsharp issue or PR before code review: routing, bu
 
 ## Result
 
-First match wins. Report it with one sentence of reason.
+First match wins. Report it with one sentence of reason. Any [High-risk](#high-risk) row also → report `Maintainer review: <row>, <quoted lines>`.
 
 ```text
-if   any High-risk row                                -> Needs maintainer review   (name the row, quote the lines)
-elif all of the change matches Other owner            -> Belongs in another repository
+if   all of the change matches Other owner            -> Belongs in another repository
 elif Language change and no approved suggestion       -> Needs a language suggestion
 elif Language change and no RFC or RFC amendment      -> Needs an RFC   (draft is enough until merge)
 elif large feature, new compiler mode or protocol, or large FCS API addition,
      and no design issue or maintainer request        -> Needs a design issue
 elif Compatibility row needs a maintainer decision,
-     and none in a linked issue                       -> Needs a maintainer decision
+     and none (maintainer comment or label) in a linked issue -> Needs a maintainer decision
 elif Language change, new warning, or new error on code that compiles today,
      without LanguageFeature check or opt-in          -> Needs a language version check
 elif Consistency fails                                -> Needs a consistent change
-elif Size fails
-     or (no user scenario or cost > value) and not (Always fix or typo/docs fix)
-                                                      -> Benefit does not justify the change
 elif Scope fails or part matches Other owner          -> Needs to be split
+elif Size fails
+     or cost > value
+     or (bug fix, not Always fix, and no user scenario)
+                                                      -> Benefit does not justify the change
 elif Evidence missing                                 -> Needs more evidence
 elif Tests fails                                      -> Needs tests
 elif Target branch fails                              -> Needs a different target branch
@@ -43,7 +43,7 @@ else                                                  -> Ready for code review �
 
 ## High-risk
 
-Any match → maintainer review, whatever the intent:
+Any match → report it, whatever the intent:
 
 - `.github/`, `eng/`, `buildtools/`, `setup/`, `.devcontainer/`, `.vscode/`, `azure-pipelines*.yml`
 - `*.sh`, `*.cmd`, `*.ps1`, `*.proj`, `*.props`, `*.targets`, `NuGet.config`, `global.json`, `.config/dotnet-tools.json`, `AGENTS.md`, `CLAUDE.md`
@@ -59,7 +59,7 @@ Any match → maintainer review, whatever the intent:
 |---|---|
 | `eng/common/` edited by hand | [dotnet/arcade](https://github.com/dotnet/arcade) |
 | MSBuild resolution, third-party library bug | that component |
-| optional style check | an F# analyzer, not a compiler warning |
+| optional style check, not from an approved RFC | an F# analyzer, not a compiler warning |
 
 ## Language change
 
@@ -71,6 +71,8 @@ Adds or changes ([process](https://github.com/fsharp/fslang-design#the-process))
 - special handling of C# or .NET constructs
 - the specification (for example allowed attribute targets)
 - public FSharp.Core functions or types (not compiler-only types)
+
+Not a language change: bug fix that restores specified, documented, or earlier behavior; error recovery; ranges; nullness annotation fixes.
 
 Suggestion: approved in principle in [fslang-suggestions](https://github.com/fsharp/fslang-suggestions). RFC: [fslang-design](https://github.com/fsharp/fslang-design). Not a language change: compiler option that does not change the language.
 
@@ -91,16 +93,15 @@ Other bugs: who hits it, how often, workaround, fix size and risk. Error recover
 
 ## Compatibility
 
-Every change, not only bug fixes.
+Every intended change. Not breaking: bug fixes that restore specified, documented, or earlier behavior; changes to unreleased or preview features.
 
 | Change | Needs |
 |---|---|
 | new default warning on code that compiles today | LanguageFeature check or opt-in warning |
 | new error on code that compiles today; warning made an error; changed diagnostic number or severity | maintainer decision, then LanguageFeature check (users already opt in with `<WarningsAsErrors>`) |
 | different inference, overload pick, `%A`/`ToString`/FSI output, thrown exception, option default | maintainer decision |
-| public metadata shape (names, signatures, attributes visible to reflection or other .NET languages) | maintainer decision |
-| FSharp.Core or FCS public signature removed or changed (`*SurfaceArea*.bsl` beyond additions) | maintainer decision; FCS: prefer an overload |
-| different FCS result for the same input (symbols, diagnostics, ranges) that editors rely on | maintainer decision |
+| metadata shape of compiled user code (names, signatures, attributes visible to reflection or other .NET languages) | maintainer decision |
+| FSharp.Core public API removed or changed (`*SurfaceArea*.bsl` beyond additions) | maintainer decision |
 | pickled metadata format; FSharp.Core use by older compilers | maintainer decision; older compilers keep working |
 | fix of crash, hang, race, platform- or culture-specific result | not breaking |
 
@@ -133,15 +134,15 @@ Unless the RFC says otherwise:
 | Target branch | `main`; release branch only for a minimal fix of a serious crash, regression, or broken shipped feature | result |
 | Scope | one purpose; tests and same-area refactoring that serve it | result |
 | Size | matches value (product code reviewers read, not baselines) | result |
-| Tests | change to compiler, FSharp.Core, or FCS behavior has a test showing it. Exempt: races, UI timing, performance-only | none → result; does not show the change → note |
+| Tests | change to how the compiler treats user code, or what FSharp.Core returns, has a test or baseline showing it. Exempt: races, editor UI, performance-only | none → result; does not show the change → note |
 | Release notes | entry per changed shipped component ([release-notes](../skills/release-notes/SKILL.md)); breaking changes under Breaking Changes | note |
 | Repository rules | [copilot-instructions.md](../copilot-instructions.md), matching [instructions](../instructions/), [code-compaction](../skills/code-compaction/SKILL.md) | note |
 
 ## Description result
 
-- Needs a clearer description: title and body do not state the problem, or walk through files, functions, lines instead of user-visible behavior.
+- Needs a clearer description: title, body, and linked issue do not state the problem; or the body only walks through files, functions, lines instead of user-visible behavior.
 - Clear: otherwise. Short is fine. Typo or docs fix: Clear.
 
 ## Notes
 
-Do not change the result: draft RFC; missing release notes; tests that do not show the change; unverifiable facts; `Agent info` present without `User goal` or `Guide version` (= [contribution guide](../skills/contribution-bar/SKILL.md) not used).
+Do not change the result: draft RFC; changed public FCS signature (prefer an overload); missing release notes; tests that do not show the change; unverifiable facts; `Agent info` present without `User goal` or `Guide version` (= [contribution guide](../skills/contribution-bar/SKILL.md) not used).
