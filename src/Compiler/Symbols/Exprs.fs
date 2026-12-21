@@ -150,7 +150,15 @@ and [<Sealed>] FSharpExpr (cenv, f: (unit -> FSharpExpr) option, e: E, m: range,
     member x.Range = m
     member x.Type = FSharpType(cenv, ty)
     member x.cenv = cenv
-    member x.E = match box e with null -> e <- f.Value().E; e | _ -> e
+    member x.E =
+        match box e with
+        | null ->
+            lock f (fun () ->
+                match box e with
+                | null -> e <- f.Value().E
+                | _ -> ()
+                e)
+        | _ -> e
     override x.ToString() = sprintf "%+A" x.E
 
     member x.ImmediateSubExpressions =

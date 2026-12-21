@@ -3444,6 +3444,70 @@ let ``The second read of Declarations keeps a list that is still alive`` () =
     Assert.True(obj.ReferenceEquals(declarations, file1.Declarations), "A third read returned a different instance.")
     GC.KeepAlive file1
 
+[<Fact>]
+let ``Concurrent first reads of deferred expressions agree on one conversion`` () =
+    let functions = [ for i in 1 .. 200 -> sprintf "let f%d (a: int) (b: int) = a + b + %d" i i ]
+    let tupledLambdas = [ for i in 1 .. 100 -> sprintf "let h%d () = last" i ]
+    let last = "let last (name: string, values: string) = id (name, values)"
+    let source = String.Join("\n", "module M" :: "" :: last :: (functions @ tupledLambdas))
+
+    let options = createProjectOptions [source] []
+    let exprChecker = FSharpChecker.Create(keepAssemblyContents=true, useTransparentCompiler=CompilerAssertHelpers.UseTransparentCompiler)
+    let wholeProjectResults = exprChecker.ParseAndCheckProject(options) |> Async.RunSynchronouslyImmediate
+
+    wholeProjectResults.Diagnostics.Length |> shouldEqual 0
+    let file1 = wholeProjectResults.AssemblyContents.ImplementationFiles[0]
+
+    let rec collectBodies declaration =
+        [ match declaration with
+          | FSharpImplementationFileDeclaration.Entity (_, nested) -> yield! List.collect collectBodies nested
+          | FSharpImplementationFileDeclaration.MemberOrFunctionOrValue (_, _, body) -> body
+          | _ -> () ]
+
+    let bodies = file1.Declarations |> List.collect collectBodies |> Array.ofList
+    Assert.Equal(301, bodies.Length)
+
+    let tupledBinderIsUsed (body: FSharpExpr) =
+        match body with
+        | Lambda (binder, Let ((_, TupleGet (_, _, Value used), _), _)) -> Some (used.Equals binder)
+        | Lambda _ -> Some false
+        | _ -> None
+
+    let threadCount = 8
+    let timeout = TimeSpan.FromSeconds 60.0
+    use barrier = new System.Threading.Barrier(threadCount)
+    let firstSubExpressions = Array.init threadCount (fun _ -> Array.zeroCreate<obj> bodies.Length)
+    let failures = System.Collections.Concurrent.ConcurrentQueue<string>()
+
+    let readAll threadIndex () =
+        try
+            for i in 0 .. bodies.Length - 1 do
+                if not (barrier.SignalAndWait timeout) then
+                    failwith "The readers did not meet at the barrier in time."
+                if tupledBinderIsUsed bodies[i] = Some false then
+                    failures.Enqueue(sprintf "Reader %d read a tupled lambda whose body does not use its binder (body %d)." threadIndex i)
+                firstSubExpressions[threadIndex][i] <- box (List.head bodies[i].ImmediateSubExpressions)
+        with ex ->
+            failures.Enqueue(sprintf "Reader %d failed: %s" threadIndex (ex.ToString()))
+            try barrier.RemoveParticipant() with _ -> ()
+
+    let threads = [ for t in 0 .. threadCount - 1 -> System.Threading.Thread(readAll t, IsBackground = true) ]
+    let deadline = DateTime.UtcNow + timeout
+    threads |> List.iter (fun thread -> thread.Start())
+    let stuck =
+        threads
+        |> List.indexed
+        |> List.filter (fun (_, thread) -> not (thread.Join(max TimeSpan.Zero (deadline - DateTime.UtcNow))))
+        |> List.map fst
+    Assert.True(stuck.IsEmpty, sprintf "Readers %A did not finish in time." stuck)
+    Assert.True(failures.IsEmpty, String.Join("\n", failures))
+    Assert.Equal(100, bodies |> Array.filter (fun body -> (tupledBinderIsUsed body).IsSome) |> Array.length)
+
+    let disagreements =
+        [ for i in 0 .. bodies.Length - 1 do
+            for t in 1 .. threadCount - 1 do
+                if not (obj.ReferenceEquals(firstSubExpressions[0][i], firstSubExpressions[t][i])) then (i, t) ]
+    Assert.True(disagreements.IsEmpty, sprintf "%d reads saw a different conversion of the same expression." disagreements.Length)
 //---------------------------------------------------------------------------------------------------------
 // This project is for witness arguments, testing for https://github.com/dotnet/fsharp/issues/10364
 
