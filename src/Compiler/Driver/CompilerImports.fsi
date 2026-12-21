@@ -154,6 +154,10 @@ type RawFSharpAssemblyData =
 
     interface IRawFSharpAssemblyData
 
+/// The TcGlobals for tcConfig's options over the framework imports of g, which may have
+/// been built for another project.
+val TcGlobalsForTcConfig: tcConfig: TcConfig -> g: TcGlobals -> TcGlobals
+
 /// Represents a table of imported assemblies with their resolutions.
 /// Is a disposable object, but it is recommended not to explicitly call Dispose unless you absolutely know nothing will be using its contents after the disposal.
 /// Otherwise, simply allow the GC to collect this and it will properly call Dispose from the finalizer.

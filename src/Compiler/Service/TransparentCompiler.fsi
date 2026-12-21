@@ -97,7 +97,7 @@ type internal Extensions =
 
     [<System.Runtime.CompilerServices.Extension>]
     static member Key:
-        fileSnapshots: #IFileSnapshot list * ?extraKeyFlag: DependencyGraphType ->
+        fileSnapshots: #IFileSnapshot array * ?extraKeyFlag: DependencyGraphType ->
             ICacheKey<DependencyGraphType option * byte array, string>
 
 [<Experimental("This FCS type is experimental and will likely change or be removed in the future.")>]
@@ -181,6 +181,8 @@ type internal CompilerCaches =
 
     member TcLastFile: AsyncMemoizeDisabled<obj, obj, obj>
 
+    member ClearInvalidatedByTypeProvider: projects: Set<FSharpProjectIdentifier> -> unit
+
 type internal TransparentCompiler =
     interface IBackgroundCompiler
 
@@ -199,6 +201,7 @@ type internal TransparentCompiler =
         captureIdentifiersWhenParsing: bool *
         getSource: (string -> Async<ISourceText option>) option *
         useChangeNotifications: bool *
+        fsharpBinariesDirOverride: string option *
         ?cacheSizes: CacheSizes ->
             TransparentCompiler
 

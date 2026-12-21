@@ -17,6 +17,7 @@
     <Compile Include="Helpers\RoslynHelpers.fs" />
     <Compile Include="Helpers\ProjectOptionsBuilder.fs" />
     <Compile Include="Helpers\AssemblyResolver.fs" />
+    <Compile Include="UnifiedSettingsTests.fs" />
     <Compile Include="AssemblyContentProviderTests.fs" />
     <Compile Include="BraceMatchingServiceTests.fs" />
     <Compile Include="BreakpointResolutionServiceTests.fs" />
@@ -28,6 +29,7 @@
     <Compile Include="IndentationServiceTests.fs" />
     <Compile Include="CompletionProviderTests.fs" />
     <Compile Include="FindReferencesTests.fs" />
+    <Compile Include="MultiTargetFindReferencesTests.fs" />
     <Compile Include="InlineRenameTests.fs" />
     <Compile Include="GoToDefinitionServiceTests.fs" />
     <Compile Include="PathMapNavigationTests.fs" />
@@ -36,6 +38,7 @@
     <Compile Include="TaskListServiceTests.fs" />
     <Compile Include="NavigateToSearchServiceTests.fs" />
     <Compile Include="CopilotContextProviderTests.fs" />
+    <Compile Include="CrossLanguageSymbolNavigationTests.fs" />
     <Compile Include="CodeFixes\CodeFixTestFramework.fs" />
     <Compile Include="ActivePatternEditorTests.fs" />
     <Compile Include="CodeFixes\AddInstanceMemberParameterTests.fs" />
@@ -87,13 +90,22 @@
     <Compile Include="Hints\OverallHintExperienceTests.fs" />
     <Compile Include="EditorFormattingServiceTests.fs" />
     <Compile Include="RoslynSourceTextTests.fs" />
+    <Compile Include="FileChangeWatcherTests.fs" />
+    <Compile Include="FSharpProjectOptionsManagerWatchTests.fs" />
     <Compile Include="SemanticClassificationServiceTests.fs" />
+    <Compile Include="TelemetryTests.fs" />
     <Compile Include="SyntacticColorizationServiceTests.fs" />
     <Compile Include="DocumentHighlightsServiceTests.fs" />
+    <Compile Include="InlineRenameServiceTests.fs" />
+    <Compile Include="ProjectOptionsReactorTests.fs" />
   </ItemGroup>
 
   <ItemGroup>
     <Reference Include="System.Runtime.Caching" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\..\src\FSharp.Editor\Options\fsharpSettings.registration.json" Link="fsharpSettings.registration.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
