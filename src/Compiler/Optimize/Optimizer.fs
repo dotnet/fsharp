@@ -4221,10 +4221,7 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
                         else
                             specLambdaTy, specLambdaR, None, [], []
 
-                    // The debug copy becomes a method of the type being generated, named from its range.
-                    // Name counters are kept per (name, file), so when the call site m comes from an inline
-                    // caller in another file (e.g. A.f and B.g both calling 'twice' on line 4), copies made
-                    // in this file could get the same name. Count them in this file, keeping m's lines.
+                    // Name counters are per file, so count a copy made for another file's inline caller in this file.
                     let debugValRange =
                         if m.FileIndex = cenv.implFileIndex then m
                         else mkFileIndexRange cenv.implFileIndex m.Start m.End
