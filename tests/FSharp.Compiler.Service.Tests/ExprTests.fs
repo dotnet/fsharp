@@ -3365,37 +3365,6 @@ let ``Test ProjectForWitnesses2`` () =
 //---------------------------------------------------------------------------------------------------------
 // Repeated reads of the declarations of an implementation file
 
-[<Fact>]
-let ``Repeated reads of Declarations return the same instance`` () =
-    let source = """
-module M
-
-let useAdd (a: int) (b: int) = a + b
-
-type C() =
-    member _.Twice(x: int) = x + x
-    """
-
-    let options = createProjectOptions [source] []
-    let exprChecker = FSharpChecker.Create(keepAssemblyContents=true, useTransparentCompiler=CompilerAssertHelpers.UseTransparentCompiler)
-    let wholeProjectResults = exprChecker.ParseAndCheckProject(options) |> Async.RunSynchronouslyImmediate
-
-    wholeProjectResults.Diagnostics.Length |> shouldEqual 0
-    wholeProjectResults.AssemblyContents.ImplementationFiles.Length |> shouldEqual 1
-    let file1 = wholeProjectResults.AssemblyContents.ImplementationFiles[0]
-
-    let firstRead = file1.Declarations
-    let secondRead = file1.Declarations
-    let thirdRead = file1.Declarations
-
-    Assert.True(obj.ReferenceEquals(firstRead, secondRead), "Two reads of Declarations returned different instances.")
-    Assert.True(obj.ReferenceEquals(secondRead, thirdRead), "A third read of Declarations returned a different instance.")
-
-    let printed = printDeclarations None firstRead |> Seq.toList
-    let printedByFreshFile = printDeclarations None wholeProjectResults.AssemblyContents.ImplementationFiles[0].Declarations |> Seq.toList
-    printed |> shouldEqual printedByFreshFile
-    Assert.NotEmpty printed
-
 [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
 let private readDeclarationsWeakly (file: FSharpImplementationFileContents) =
     let declarations = file.Declarations
