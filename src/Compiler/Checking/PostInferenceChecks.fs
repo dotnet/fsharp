@@ -1084,6 +1084,9 @@ and CheckCallLimitArgs cenv env m returnTy limitArgs (ctxt: PermitByRefExpr) =
          HasLimitFlag LimitFlags.ByRefOfStackReferringSpanLike limitArgs)
 
     if cenv.reportErrors then
+        if ctxt.Disallow && isReturnByref then
+            errorR(Error(FSComp.SR.chkNoByrefAddressOfValueFromExpression(), m))
+
         if ctxt.PermitOnlyReturnable && ((isReturnLimitedByRef && IsLimitEscapingScope env ctxt limitArgs) || isReturnLimitedSpanLike) then
             if isReturnLimitedSpanLike then
                 errorR(Error(FSComp.SR.chkNoSpanLikeValueFromExpression(), m))
@@ -1447,6 +1450,8 @@ and CheckStructStateMachineExpr cenv env info =
 and CheckObjectExpr cenv env (ty, basev, superInitCall, overrides, iimpls, m) =
     let g = cenv.g
     CheckExprNoByrefs cenv env superInitCall
+    if cenv.reportErrors then
+        CheckObjExprByrefBaseCallArgs g superInitCall
     CheckMethods cenv env basev (ty, overrides)
     CheckInterfaceImpls cenv env basev iimpls
     CheckTypeNoByrefs cenv env m ty
@@ -1460,6 +1465,28 @@ and CheckObjectExpr cenv env (ty, basev, superInitCall, overrides, iimpls, m) =
 
     CheckMultipleInterfaceInstantiations cenv ty interfaces true m
     NoLimit
+
+/// Byref-like base-constructor arguments are evaluated inside the object expression's constructor,
+/// so they cannot use byref-like locals or parameters of the enclosing function.
+and CheckObjExprByrefBaseCallArgs g superInitCall =
+    let byrefLocals =
+        (freeInExpr CollectLocals superInitCall).FreeLocals
+        |> Zset.filter (fun v -> isByrefLikeTy g v.Range v.Type && not v.IsMemberThisVal)
+
+    let rec args expr =
+        match stripDebugPoints expr with
+        | Expr.Let (TBind (_, rhs, _), body, _, _) -> rhs :: args body
+        | Expr.App (_, _, _, argsl, _)
+        | Expr.Op (TOp.ILCall _, _, argsl, _) ->
+            argsl |> List.collect (function Expr.Op (TOp.Tuple _, _, elems, _) -> elems | arg -> [ arg ])
+        | _ -> []
+
+    if not (Zset.isEmpty byrefLocals) then
+        for arg in args superInitCall do
+            if isByrefLikeTy g arg.Range (tyOfExpr g arg) then
+                for v in Zset.elements (freeInExpr CollectLocals arg).FreeLocals do
+                    if Zset.contains v byrefLocals then
+                        errorR(Error(FSComp.SR.chkNoByrefAtThisPoint(richTextOfValName g v), arg.Range))
 
 and CheckFSharpBaseCall cenv env expr (v, f, _fty, tyargs, baseVal, rest, m) =
     let g = cenv.g

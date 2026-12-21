@@ -50,6 +50,145 @@ run()
         |> shouldSucceed
         |> ignore
 
+    let private issue21081Prelude =
+        """
+module Test
+
+type KeepInt(n: int) =
+    abstract M: unit -> int
+    default _.M() = n
+
+type KeepInt2(a: int, b: int) =
+    inherit KeepInt(a * 10 + b)
+
+type Keep<'T>(v: 'T) =
+    member _.V = v
+
+let arr = [| 9103 |]
+let mutable trace = ""
+let log s = trace <- trace + s
+"""
+
+    let issue21081RuntimeCases: obj[] seq =
+        [
+            """let f (x: byref<int>) = ({ new KeepInt(x) with member _.ToString() = "" }).M()
+printfn "r=%d" (f &arr.[0])""",
+            "r=9103"
+
+            """let f (x: inref<int>) = ({ new KeepInt(x) with member _.ToString() = "" }).M()
+printfn "r=%d" (f &arr.[0])""",
+            "r=9103"
+
+            """let f () =
+    let r = &arr.[0]
+    ({ new KeepInt(r + 0) with member _.ToString() = "" }).M()
+printfn "r=%d" (f ())""",
+            "r=9103"
+
+            """let f (x: byref<int>) = ({ new KeepInt((x <- 5; 1)) with member _.ToString() = "" }).M()
+let mutable p = 0
+let m = f &p
+printfn "r=%d p=%d" m p""",
+            "r=1 p=5"
+
+            """let f (x: byref<int>) = ({ new KeepInt2((log "a"; x), (log "b"; x + 1)) with member _.ToString() = "" }).M()
+let m = f &arr.[0]
+printfn "r=%d trace=%s" m trace""",
+            "r=100134 trace=ab"
+
+            """let f (x: byref<int>) = ({ new KeepInt2(b = (log "b"; x), a = (log "a"; x + 1)) with member _.ToString() = "" }).M()
+let m = f &arr.[0]
+printfn "r=%d trace=%s" m trace""",
+            "r=100143 trace=ab"
+
+            """type KeepOpt(a: int, ?b: int) =
+    inherit KeepInt(a + defaultArg b 0)
+let f (x: byref<int>) = ({ new KeepOpt(x) with member _.ToString() = "" }).M()
+printfn "r=%d" (f &arr.[0])""",
+            "r=9103"
+
+            """let f (x: byref<int>) = ({ new System.Collections.Generic.List<int>(x) with member _.ToString() = "" }).Capacity
+printfn "r=%d" (f &arr.[0])""",
+            "r=9103"
+#if NETCOREAPP
+            """type KeepS =
+    val N: int
+    new(a: int, s: System.Span<int>, b: int) = { N = a + s.Length + b }
+let f (x: byref<int>) = ({ new KeepS((log "a"; x), System.Span<int>((log "s"; arr)), (log "b"; x)) with member _.ToString() = "" }).N
+let m = f &arr.[0]
+printfn "r=%d trace=%s" m trace""",
+            "r=18207 trace=asb"
+            """let f (s: System.Span<int>) = ({ new KeepInt(s.Length + s.[0]) with member _.ToString() = "" }).M()
+printfn "r=%d" (f (System.Span<int>(arr)))""",
+            "r=9104"
+#endif
+
+            """let f (x: byref<int>) =
+    let o =
+        { new Keep<int>(x) with
+            member _.ToString() = ""
+          interface System.IDisposable with
+            member _.Dispose() = () }
+    o.V
+printfn "r=%d" (f &arr.[0])""",
+            "r=9103"
+
+            """type Class(test: obj) =
+    member _.T = test
+[<Struct>]
+type S(test: obj) =
+    member _.Test() = { new Class(test) with member _.ToString() = "" }
+printfn "r=%O" (S("hello").Test().T)""",
+            "r=hello"
+        ]
+        |> Seq.collect (fun (body, expected) ->
+            [
+                for optimize in [ false; true ] do
+                    for realsig in [ false; true ] do
+                        [| box body; box expected; box optimize; box realsig |]
+            ])
+
+    // https://github.com/dotnet/fsharp/issues/21081
+    [<Theory; MemberData(nameof issue21081RuntimeCases)>]
+    let ``Issue_21081_ObjectExprBaseCallUsesByref`` (body: string) (expected: string) (optimize: bool) (realsig: bool) =
+        FSharp(issue21081Prelude + body)
+        |> withOptimization optimize
+        |> withRealInternalSignature realsig
+        |> ignoreWarnings
+        |> compileExeAndRun
+        |> shouldSucceed
+        |> withStdOutContains expected
+        |> ignore
+
+    [<Fact>]
+    let ``Issue_21081_ObjectExprWithoutByrefKeepsBaseCallInClosureCtor`` () =
+        FSharp(issue21081Prelude + """let f (n: int) = { new KeepInt(n + 1) with member _.ToString() = "" }""")
+        |> asLibrary
+        |> compile
+        |> shouldSucceed
+        |> verifyIL
+            [
+                """
+    .field public int32 n
+    .method public specialname rtspecialname instance void  .ctor(int32 n) cil managed
+    {
+      
+      .maxstack  8
+      IL_0000:  ldarg.0
+      IL_0001:  ldarg.1
+      IL_0002:  stfld      int32 Test/f@17::n
+      IL_0007:  ldarg.0
+      IL_0008:  ldarg.0
+      IL_0009:  ldfld      int32 Test/f@17::n
+      IL_000e:  ldc.i4.1
+      IL_000f:  add
+      IL_0010:  callvirt   instance void Test/KeepInt::.ctor(int32)
+      IL_0015:  ldarg.0
+      IL_0016:  pop
+      IL_0017:  ret
+    }"""
+            ]
+
     // https://github.com/dotnet/fsharp/issues/19068 — sequence expression path
     [<Fact>]
     let ``Issue_19068_StructSeqExprByrefCapture`` () =

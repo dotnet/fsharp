@@ -797,6 +797,41 @@ type outref<'T> with
             (Error 3238, Line 8, Col 6, Line 8, Col 12, "Byref types are not allowed to have optional type extensions.")
         ]
 
+    // https://github.com/dotnet/fsharp/issues/21081
+    let private issue21081Prelude = """
+module Test
+let getRef (arr: nativeint[]) : byref<nativeint> = &arr.[0]
+let writeByref (p: byref<nativeint>) (v: nativeint) : nativeint = (let old = p in p <- v; old)
+let applyW (g: nativeint -> nativeint) (v: nativeint) = g v
+type KeepR =
+    val V: int
+    new (r: byref<int>) = { V = r }
+"""
+
+    [<Theory>]
+    [<InlineData("let passWrite (arr: nativeint[]) (v: nativeint) = applyW (writeByref &(getRef arr)) v", 3228)>]
+    [<InlineData("let mk (x: byref<int>) = { new KeepR(&x) with member _.ToString() = \"\" }", 418)>]
+    [<InlineData("let f (arr: nativeint[]) = (getRef arr; 42)", 0)>]
+    [<InlineData("let f (arr: nativeint[]) = getRef arr |> ignore", 0)>]
+    [<InlineData("let f (arr: nativeint[]) = let v = getRef arr in v", 0)>]
+    [<InlineData("let f (arr: nativeint[]) = writeByref &(getRef arr) 1n", 0)>]
+    [<InlineData("let mk (arr: int[]) = { new KeepR(&arr.[0]) with member _.ToString() = \"\" }", 0)>]
+#if NETCOREAPP
+    [<InlineData("type KeepS =\n    val L: int\n    new (s: System.Span<int>) = { L = s.Length }\nlet mk (s: System.Span<int>) = { new KeepS(s) with member _.ToString() = \"\" }", 418)>]
+    [<InlineData("type KeepS =\n    val L: int\n    new (s: System.Span<int>) = { L = s.Length }\nlet mk (arr: int[]) = { new KeepS(System.Span<int>(arr)) with member _.ToString() = \"\" }", 0)>]
+#endif
+    let ``Issue_21081_ByrefEscapingIntoClosure`` (body: string) (expectedError: int) =
+        let result =
+            FSharp(issue21081Prelude + body)
+            |> asLibrary
+            |> ignoreWarnings
+            |> compile
+
+        if expectedError = 0 then
+            result |> shouldSucceed |> ignore
+        else
+            result |> shouldFail |> withErrorCode expectedError |> ignore
+
 
     // SOURCE=E_ByrefAsArrayElement.fs SCFLAGS="--test:ErrorRanges"                       # E_ByrefAsArrayElement.fs
     [<Theory; FileInlineData("E_ByrefAsArrayElement.fs")>]
