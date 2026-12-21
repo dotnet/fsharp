@@ -21,6 +21,7 @@ open FSharp.Compiler.Diagnostics
 open FSharp.Compiler.Driver
 open FSharp.Compiler.DiagnosticsLogger
 open FSharp.Compiler.IlxGen
+open FSharp.Compiler.IO
 open FSharp.Compiler.OptimizeInputs
 open FSharp.Compiler.Symbols
 open FSharp.Compiler.Tokenization
@@ -111,6 +112,7 @@ type FSharpChecker
         getSource,
         useChangeNotifications,
         useTransparentCompiler,
+        fsharpBinariesDirOverride,
         ?transparentCompilerCacheSizes
     ) =
 
@@ -131,6 +133,7 @@ type FSharpChecker
                 captureIdentifiersWhenParsing,
                 getSource,
                 useChangeNotifications,
+                fsharpBinariesDirOverride,
                 ?cacheSizes = transparentCompilerCacheSizes
             )
             :> IBackgroundCompiler
@@ -149,7 +152,8 @@ type FSharpChecker
                 shareImportedAssemblies,
                 captureIdentifiersWhenParsing,
                 getSource,
-                useChangeNotifications
+                useChangeNotifications,
+                fsharpBinariesDirOverride
             )
             :> IBackgroundCompiler
 
@@ -197,7 +201,8 @@ type FSharpChecker
             ?captureIdentifiersWhenParsing: bool,
             ?documentSource: DocumentSource,
             ?useTransparentCompiler: bool,
-            ?transparentCompilerCacheSizes: CacheSizes
+            ?transparentCompilerCacheSizes: CacheSizes,
+            ?fsharpBinariesDirOverride: string
         ) =
 
         use _ = Activity.startNoTags "FSharpChecker.Create"
@@ -232,6 +237,8 @@ type FSharpChecker
 
         let parallelReferenceResolution = inferParallelReferenceResolution parallelReferenceResolution
 
+        let fsharpBinariesDirOverride = fsharpBinariesDirOverride |> Option.map FileSystem.GetFullPathShim
+
         FSharpChecker(
             legacyReferenceResolver,
             projectCacheSizeReal,
@@ -250,6 +257,7 @@ type FSharpChecker
              | _ -> None),
             useChangeNotifications,
             useTransparentCompiler,
+            fsharpBinariesDirOverride,
             ?transparentCompilerCacheSizes = transparentCompilerCacheSizes
         )
 
@@ -614,6 +622,7 @@ type FSharpChecker
                 defaultCopyFSharpCore = CopyFSharpCoreFlag.No,
                 tryGetMetadataSnapshot = tryGetMetadataSnapshot,
                 sdkDirOverride = None,
+                fsharpBinariesDirOverride = None,
                 rangeForErrors = range0
             )
 
@@ -930,7 +939,8 @@ type CompilerEnvironment() =
                 rangeForErrors = range0,
                 useSdkRefs = true,
                 isInteractive = false,
-                sdkDirOverride = None
+                sdkDirOverride = None,
+                fsharpBinariesDirOverride = None
             )
 
         let references, _ = fxResolver.GetDefaultReferences(useFsiAuxLib = false)

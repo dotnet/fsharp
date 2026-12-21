@@ -128,6 +128,8 @@
     <Compile Include="Utilities\Activity.fs" />
 	<Compile Include="Utilities\Caches.fsi" />
     <Compile Include="Utilities\Caches.fs" />
+    <Compile Include="Utilities\Strings.fsi" />
+    <Compile Include="Utilities\Strings.fs" />
     <Compile Include="Utilities\illib.fsi" />
     <Compile Include="Utilities\illib.fs" />
     <Compile Include="Utilities\ResizeArray.fsi" />
@@ -378,6 +380,7 @@
     <Compile Include="TypedTree\TypedTreeOps.ExprOps.fs" />
     <Compile Include="TypedTree\TypedTreeOps.Transforms.fsi" />
     <Compile Include="TypedTree\TypedTreeOps.Transforms.fs" />
+    <Compile Include="TypedTree\TypedTreeDiff.fs" />
     <Compile Include="TypedTree\RuntimeAsync.fsi" />
     <Compile Include="TypedTree\RuntimeAsync.fs" />
     <Compile Include="TypedTree\TypedTreePickle.fsi" />
@@ -524,6 +527,8 @@
     <Compile Include="Driver\GraphChecking\Graph.fs" />
     <Compile Include="Driver\GraphChecking\TrieMapping.fsi" />
     <Compile Include="Driver\GraphChecking\TrieMapping.fs" />
+    <Compile Include="Driver\GraphChecking\ExposedNames.fsi" />
+    <Compile Include="Driver\GraphChecking\ExposedNames.fs" />
     <Compile Include="Driver\GraphChecking\FileContentMapping.fsi" />
     <Compile Include="Driver\GraphChecking\FileContentMapping.fs" />
     <Compile Include="Driver\GraphChecking\DependencyResolution.fsi" />
@@ -581,8 +586,6 @@
     <Compile Include="Service\ServiceCompilerDiagnostics.fsi" />
     <Compile Include="Service\ServiceCompilerDiagnostics.fs" />
     <Compile Include="Service\ServiceConstants.fs" />
-    <Compile Include="Service\ServiceDeclarationLists.fsi" />
-    <Compile Include="Service\ServiceDeclarationLists.fs" />
     <Compile Include="Service\ServiceLexing.fsi" />
     <Compile Include="Service\ServiceLexing.fs" />
     <Compile Include="Service\ServiceParseTreeWalk.fsi" />
@@ -599,6 +602,8 @@
     <Compile Include="Service\FSharpParseFileResults.fs" />
     <Compile Include="Service\ServiceParsedInputOps.fsi" />
     <Compile Include="Service\ServiceParsedInputOps.fs" />
+    <Compile Include="Service\ServiceDeclarationLists.fsi" />
+    <Compile Include="Service\ServiceDeclarationLists.fs" />
     <Compile Include="Service\ServiceAssemblyContent.fsi" />
     <Compile Include="Service\ServiceAssemblyContent.fs" />
     <Compile Include="Service\ServiceXmlDocParser.fsi" />

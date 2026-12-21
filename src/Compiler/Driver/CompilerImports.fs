@@ -1262,6 +1262,46 @@ type RawFSharpAssemblyData(ilModule: ILModuleDef, ilAssemblyRefs) =
             let attrs = GetCustomAttributesOfILModule ilModule
             List.exists (IsMatchingSignatureDataVersionAttr(parseILVersion FSharpBinaryMetadataFormatRevision)) attrs
 
+let private tcGlobalsOptionsOf (tcConfig: TcConfig) : TcGlobalsOptions =
+    {
+        TcGlobalsOptions.isInteractive = tcConfig.isInteractive
+        checkNullness = tcConfig.checkNullness
+        useReflectionFreeCodeGen = tcConfig.useReflectionFreeCodeGen
+        emitDebugInfoInQuotations = tcConfig.emitDebugInfoInQuotations
+        noDebugAttributes = tcConfig.noDebugAttributes
+        pathMap = tcConfig.pathMap
+        langVersion = tcConfig.langVersion
+        realsig = tcConfig.realsig
+        emitHotReloadClassStateMachines = tcConfig.emitHotReloadClassStateMachines
+        compilationMode = tcConfig.compilationMode
+    }
+
+/// A TcGlobals builds large caches, so projects with the same options on the same framework imports share one.
+let private tcGlobalsByOptions =
+    WeakMap.getOrCreate (fun (_: TcGlobals) -> ConcurrentDictionary<TcGlobalsOptions, TcGlobals>())
+
+let TcGlobalsForTcConfig (tcConfig: TcConfig) (g: TcGlobals) =
+    let options = tcGlobalsOptionsOf tcConfig
+
+    if g.options = options then
+        g
+    else
+        (tcGlobalsByOptions g)
+            .GetOrAdd(
+                options,
+                fun options ->
+                    // Keeps directoryToResolveRelativePaths of the project that built the framework imports;
+                    // only code generation reads it.
+                    TcGlobals(
+                        g.compilingFSharpCore,
+                        g.ilg,
+                        g.fslibCcu,
+                        g.directoryToResolveRelativePaths,
+                        g.tryFindSysTypeCcuHelper,
+                        options
+                    )
+            )
+
 //----------------------------------------------------------------------------
 // TcImports
 //--------------------------------------------------------------------------
@@ -1586,15 +1626,21 @@ and [<Sealed>] TcImports
             | Some importsBase -> List.append (importsBase.GetImportedAssemblies()) ccuInfos
             | None -> ccuInfos)
 
-    member _.GetCcusExcludingBase() =
+#if !NO_TYPEPROVIDERS
+    member _.GetTypeProviderCcusExcludingBase() =
         tciLock.AcquireLock(fun tcitok ->
             CheckDisposed()
             RequireTcImportsLock(tcitok, ccuInfos)
-            ccuInfos |> List.map (fun x -> x.FSharpViewOfMetadata))
+
+            ccuInfos
+            |> Seq.filter (fun x -> not x.TypeProviders.IsEmpty)
+            |> Seq.map _.FSharpViewOfMetadata
+            |> ImmutableArray.ofSeq)
+#endif
 
     member tcImports.GetCcusInDeclOrder() =
         CheckDisposed()
-        List.map (fun x -> x.FSharpViewOfMetadata) (tcImports.GetImportedAssemblies())
+        List.map _.FSharpViewOfMetadata (tcImports.GetImportedAssemblies())
 
     // This is the main "assembly reference --> assembly" resolution routine.
     member tcImports.FindCcuInfo(ctok, m, assemblyName, lookupOnly) =
@@ -3027,16 +3073,8 @@ and [<Sealed>] TcImports
                     ilGlobals,
                     fslibCcu,
                     tcConfig.implicitIncludeDir,
-                    tcConfig.isInteractive,
-                    tcConfig.checkNullness,
-                    tcConfig.useReflectionFreeCodeGen,
                     tryFindSysTypeCcu,
-                    tcConfig.emitDebugInfoInQuotations,
-                    tcConfig.noDebugAttributes,
-                    tcConfig.pathMap,
-                    tcConfig.langVersion,
-                    tcConfig.realsig,
-                    tcConfig.compilationMode
+                    tcGlobalsOptionsOf tcConfig
                 )
 
 #if DEBUG

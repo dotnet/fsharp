@@ -251,7 +251,8 @@ type internal BackgroundCompiler
         shareImportedAssemblies,
         captureIdentifiersWhenParsing,
         getSource: (string -> Async<ISourceText option>) option,
-        useChangeNotifications
+        useChangeNotifications,
+        fsharpBinariesDirOverride: string option
     ) as self =
 
     let beforeFileChecked = Event<string * FSharpProjectOptions>()
@@ -283,7 +284,7 @@ type internal BackgroundCompiler
     // Sharing one for all scripts is necessary for good performance from GetProjectOptionsFromScript,
     // which requires a dependency provider to process through the project options prior to working out
     // if the cached incremental builder can be used for the project.
-    let dependencyProviderForScripts = new DependencyProvider()
+    let dependencyProviderForScripts = new DependencyProvider(fsharpBinariesDirOverride)
 
     let getProjectReferences (options: FSharpProjectOptions) userOpName =
         [
@@ -376,6 +377,7 @@ type internal BackgroundCompiler
                 IncrementalBuilder.TryCreateIncrementalBuilderForProjectOptions(
                     legacyReferenceResolver,
                     FSharpCheckerResultsSettings.defaultFSharpBinariesDir,
+                    fsharpBinariesDirOverride,
                     frameworkTcImportsCache,
                     loadClosure,
                     Array.toList options.SourceFiles,
@@ -1168,7 +1170,7 @@ type internal BackgroundCompiler
 
     member _.TryGetRecentCheckResultsForFile(fileName: string, projectSnapshot: FSharpProjectSnapshot, userOpName: string) =
         projectSnapshot.ProjectSnapshot.SourceFiles
-        |> List.tryFind (fun f -> f.FileName = fileName)
+        |> Array.tryFind (fun f -> f.FileName = fileName)
         |> Option.bind (fun (f: FSharpFileSnapshot) ->
             let options = projectSnapshot.ToOptions()
             let sourceText = f.GetSource() |> Async.AwaitTask |> Async.RunSynchronously
@@ -1343,6 +1345,7 @@ type internal BackgroundCompiler
                 LoadClosure.ComputeClosureOfScriptText(
                     legacyReferenceResolver,
                     FSharpCheckerResultsSettings.defaultFSharpBinariesDir,
+                    fsharpBinariesDirOverride,
                     fileName,
                     sourceText,
                     caret,
