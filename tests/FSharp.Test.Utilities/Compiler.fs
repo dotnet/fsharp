@@ -2556,7 +2556,9 @@ $ code --diff {outFile} {expectedFile}
     /// e.g. a temp directory under "C:\Users\First Last", or the .NET Framework
     /// reference assemblies under "C:\Program Files (x86)".
     let private quoteArg (arg: string) =
-        if arg |> Seq.exists Char.IsWhiteSpace && not (arg.StartsWith("\"", StringComparison.Ordinal)) then
+        if arg.StartsWith("-r:\"") || arg.StartsWith("--reference:\"") || arg.StartsWith("--refout:\"") || arg.StartsWith("-o:\"") then
+            arg
+        elif arg |> Seq.exists Char.IsWhiteSpace && not (arg.StartsWith("\"", StringComparison.Ordinal)) then
             "\"" + arg + "\""
         else
             arg
