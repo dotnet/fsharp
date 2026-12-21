@@ -821,6 +821,49 @@ let ``Synthetic module CustomDebugInformation row round-trips synthesized snapsh
         | None -> failwith "expected endpoints bucket"
     | None -> failwith "expected recorded synthesized-name snapshot"
 
+[<Theory>]
+[<InlineData(2)>]
+[<InlineData(3)>]
+let ``Definition token map omits duplicate method signatures`` duplicateCount =
+    let metadata = MetadataBuilder()
+    metadata.AddModule(0, metadata.GetOrAddString "Sample", metadata.GetOrAddGuid(Guid.NewGuid()), GuidHandle(), GuidHandle())
+    |> ignore
+
+    metadata.AddTypeDefinition(
+        TypeAttributes.Public,
+        metadata.GetOrAddString "Sample",
+        metadata.GetOrAddString "Host",
+        EntityHandle(),
+        MetadataTokens.FieldDefinitionHandle 1,
+        MetadataTokens.MethodDefinitionHandle 1
+    )
+    |> ignore
+
+    let addMethod (signature: byte[]) =
+        metadata.AddMethodDefinition(
+            MethodAttributes.Public ||| MethodAttributes.Static,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString "Method",
+            metadata.GetOrAddBlob signature,
+            0,
+            MetadataTokens.ParameterHandle 1
+        )
+
+    for _ in 1..duplicateCount do
+        addMethod [| 0uy; 1uy; 1uy; 8uy |] |> ignore
+
+    let unique = addMethod [| 0uy; 1uy; 1uy; 14uy |]
+    let blob = BlobBuilder()
+    MetadataRootBuilder(metadata).Serialize(blob, 0, 0)
+    use provider = MetadataReaderProvider.FromMetadataImage(blob.ToImmutableArray())
+    let reader = provider.GetMetadataReader()
+    let tokens = FSharp.Compiler.HotReloadMetadataIdentity.readDefinitionTokens reader
+    let key = FSharp.Compiler.HotReloadMetadataIdentity.methodDefinitionKey reader unique
+
+    let entry = Assert.Single tokens.Methods
+    Assert.Equal(key, entry.Key)
+    Assert.Equal(MetadataTokens.GetToken(MethodDefinitionHandle.op_Implicit unique: EntityHandle), entry.Value)
+
 [<Fact>]
 let ``Baseline reader populates token maps and uses reconstructed synthesized snapshot when no record exists`` () =
     let modul =

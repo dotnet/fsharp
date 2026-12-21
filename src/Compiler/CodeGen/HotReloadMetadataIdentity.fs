@@ -2,6 +2,7 @@
 module internal FSharp.Compiler.HotReloadMetadataIdentity
 
 open System
+open System.Collections.Generic
 open System.Collections.Immutable
 open System.Reflection
 open System.Reflection.Metadata
@@ -22,21 +23,19 @@ let private qualifiedName (reader: MetadataReader) (ns: StringHandle) (name: Str
     | "" -> name
     | ns -> ns + "." + name
 
-let rec private typeDefinitionPathAt depth (reader: MetadataReader) (handle: TypeDefinitionHandle) =
+let rec private typeDefinitionPathAt depth (reader: MetadataReader) (handle: TypeDefinitionHandle) path =
     if depth > MaxNestingDepth then
         failMalformed "TypeDef nesting is too deep."
 
     let typeDef = reader.GetTypeDefinition handle
 
     match typeDef.GetDeclaringType() with
-    | declaring when declaring.IsNil -> [ qualifiedName reader typeDef.Namespace typeDef.Name ]
-    | declaring ->
-        typeDefinitionPathAt (depth + 1) reader declaring
-        @ [ reader.GetString typeDef.Name ]
+    | declaring when declaring.IsNil -> qualifiedName reader typeDef.Namespace typeDef.Name :: path
+    | declaring -> typeDefinitionPathAt (depth + 1) reader declaring (reader.GetString typeDef.Name :: path)
 
 /// The enclosing type names, outermost first, then the type's own name. The outermost name
 /// carries the namespace.
-let typeDefinitionPath reader handle = typeDefinitionPathAt 0 reader handle
+let typeDefinitionPath reader handle = typeDefinitionPathAt 0 reader handle []
 
 let private typeRefOfPath scope (path: string list) =
     let enclosing, name = List.splitAt (path.Length - 1) path
@@ -46,7 +45,7 @@ let private typeRefOfPath scope (path: string list) =
 let typeDefinitionName reader handle =
     String.concat "." (typeDefinitionPath reader handle)
 
-let rec private typeReferencePathAt depth (reader: MetadataReader) (handle: TypeReferenceHandle) =
+let rec private typeReferencePathAt depth (reader: MetadataReader) (handle: TypeReferenceHandle) path =
     if depth > MaxNestingDepth then
         failMalformed "TypeRef nesting is too deep."
 
@@ -55,9 +54,8 @@ let rec private typeReferencePathAt depth (reader: MetadataReader) (handle: Type
 
     match typeRef.ResolutionScope.Kind with
     | HandleKind.TypeReference ->
-        typeReferencePathAt (depth + 1) reader (TypeReferenceHandle.op_Explicit typeRef.ResolutionScope)
-        @ [ name ]
-    | _ -> [ name ]
+        typeReferencePathAt (depth + 1) reader (TypeReferenceHandle.op_Explicit typeRef.ResolutionScope) (name :: path)
+    | _ -> name :: path
 
 let private nominalType (rawTypeKind: byte) typeRef =
     let typeSpec = ILTypeSpec.Create(typeRef, [])
@@ -74,7 +72,7 @@ let private primitiveType (code: PrimitiveTypeCode) =
                  byte SignatureTypeKind.ValueType
              else
                  byte SignatureTypeKind.Class)
-            (ILTypeRef.Create(ILScopeRef.Local, [], "System." + string code))
+            (ILTypeRef.Create(ILScopeRef.Local, [], $"System.{code}"))
 
     match code with
     | PrimitiveTypeCode.Void -> ILType.Void
@@ -104,7 +102,7 @@ let private typeOfDefinition reader handle rawTypeKind =
     nominalType rawTypeKind (typeRefOfPath ILScopeRef.Local (typeDefinitionPath reader handle))
 
 let private typeOfReference reader handle rawTypeKind =
-    nominalType rawTypeKind (typeRefOfPath ILScopeRef.Local (typeReferencePathAt 0 reader handle))
+    nominalType rawTypeKind (typeRefOfPath ILScopeRef.Local (typeReferencePathAt 0 reader handle []))
 
 /// The provider omits assembly scopes to match keys from ILModuleDef.
 /// Method type parameter indices start after the declaring type's generic parameters.
@@ -201,12 +199,21 @@ type DefinitionTokens =
     }
 
 let private uniqueTokens (entries: seq<'Key * int>) =
-    entries
-    |> Seq.groupBy fst
-    |> Seq.choose (fun (key, rows) ->
-        match List.ofSeq rows with
-        | [ (_, token) ] -> Some(key, token)
-        | _ -> None)
+    let tokens = Dictionary<'Key, int voption>(HashIdentity.Structural)
+
+    for key, token in entries do
+        tokens[key] <-
+            if tokens.ContainsKey key then
+                ValueNone
+            else
+                ValueSome token
+
+    seq {
+        for KeyValue(key, token) in tokens do
+            match token with
+            | ValueSome token -> yield key, token
+            | ValueNone -> ()
+    }
     |> Map.ofSeq
 
 let readDefinitionTokens (reader: MetadataReader) =
@@ -321,4 +328,4 @@ let typeReferenceIdentity (reader: MetadataReader) (handle: TypeReferenceHandle)
             ILScopeRef.Module(ILModuleRef.Create(reader.GetString moduleRef.Name, true, None))
         | _ -> ILScopeRef.Local
 
-    typeRefOfPath (outermostScope 0 handle) (typeReferencePathAt 0 reader handle)
+    typeRefOfPath (outermostScope 0 handle) (typeReferencePathAt 0 reader handle [])
