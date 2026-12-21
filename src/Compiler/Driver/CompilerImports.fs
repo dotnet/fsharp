@@ -638,7 +638,14 @@ type CcuLoadFailureAction =
 type TcImportsLockToken() =
     interface LockToken
 
-type TcImportsLock = Lock<TcImportsLockToken>
+[<Sealed>]
+type TcImportsLock() =
+    let lockObj = obj ()
+
+    member _.AcquireLock f =
+        lock lockObj (fun () -> f (AssumeLockWithoutEvidence<TcImportsLockToken>()))
+
+    member _.IsHeldByCurrentThread = Threading.Monitor.IsEntered lockObj
 
 let RequireTcImportsLock (_tcitok: TcImportsLockToken, _thingProtected: 'T) = ()
 
@@ -1457,6 +1464,8 @@ and [<Sealed>] TcImports
         new TcImportsSafeDisposal(tciLock, disposeActions, disposeTypeProviderActions)
     //---- End protected by tciLock -------
 
+    let implicitLoadGates = ConcurrentDictionary<string, obj>(StringComparer.Ordinal)
+
     let mutable disposed = false // this doesn't need locking, it's only for debugging
     let mutable tcGlobals = None // this doesn't need locking, it's set during construction of the TcImports
 
@@ -1557,6 +1566,16 @@ and [<Sealed>] TcImports
             tcImportsWeak.SetDllInfos dllInfos
 #endif
             dllTable <- NameMap.add (getNameOfScopeRef dllInfo.ILScopeRef) dllInfo dllTable)
+
+    /// Registers dllInfo unless an assembly with this short name is registered already; false if it was.
+    member tcImports.TryRegisterDll(ilShortAssemName, dllInfo) =
+        tciLock.AcquireLock(fun _ ->
+            let isNew = not (tcImports.IsAlreadyRegistered ilShortAssemName)
+
+            if isNew then
+                tcImports.RegisterDll dllInfo
+
+            isNew)
 
     member _.GetDllInfos() : ImportedBinary list =
         tciLock.AcquireLock(fun tcitok ->
@@ -2717,28 +2736,26 @@ and [<Sealed>] TcImports
                     | _ -> None
                 | _ -> None
 
-            if tcImports.IsAlreadyRegistered ilShortAssemName then
+            let dllinfo =
+                {
+                    RawMetadata = assemblyData
+                    FileName = fileName
+#if !NO_TYPEPROVIDERS
+                    ProviderGeneratedAssembly = None
+                    IsProviderGenerated = false
+                    ProviderGeneratedStaticLinkMap = None
+#endif
+                    ILScopeRef = ilScopeRef
+                    ILAssemblyRefs = assemblyData.ILAssemblyRefs
+                }
+
+            if not (tcImports.TryRegisterDll(ilShortAssemName, dllinfo)) then
 
                 let phase2 () =
                     [ tcImports.FindCcuInfo(ctok, m, ilShortAssemName, lookupOnly = true) ]
 
                 async { return phase2 () }
             else
-                let dllinfo =
-                    {
-                        RawMetadata = assemblyData
-                        FileName = fileName
-#if !NO_TYPEPROVIDERS
-                        ProviderGeneratedAssembly = None
-                        IsProviderGenerated = false
-                        ProviderGeneratedStaticLinkMap = None
-#endif
-                        ILScopeRef = ilScopeRef
-                        ILAssemblyRefs = assemblyData.ILAssemblyRefs
-                    }
-
-                tcImports.RegisterDll dllinfo
-
                 let phase2 =
                     if assemblyData.HasAnyFSharpSignatureDataAttribute then
                         if not assemblyData.HasMatchingFSharpSignatureDataAttribute then
@@ -2847,14 +2864,21 @@ and [<Sealed>] TcImports
                     // Throw away warnings and errors - this is speculative loading
                     false
 
-            let dllPath =
-                tcImports.TryFindExistingFullyQualifiedPathBySimpleAssemblyName assemblyName
-                |> Option.defaultValue (assemblyName + ".dll")
+            let load () =
+                let dllPath =
+                    tcImports.TryFindExistingFullyQualifiedPathBySimpleAssemblyName assemblyName
+                    |> Option.defaultValue (assemblyName + ".dll")
 
-            if tryFile dllPath then
-                ()
+                if not (tryFile dllPath) then
+                    tryFile (assemblyName + ".exe") |> ignore
+
+            // A thread holding tciLock (fixupOrphanCcus) must not wait for a gate whose owner waits for tciLock
+            if tciLock.IsHeldByCurrentThread then
+                load ()
             else
-                tryFile (assemblyName + ".exe") |> ignore
+                lock (implicitLoadGates.GetOrAdd(assemblyName, fun _ -> obj ())) (fun () ->
+                    if not (tcImports.IsAlreadyRegistered assemblyName) then
+                        load ())
 
 #if !NO_TYPEPROVIDERS
     member tcImports.TryFindProviderGeneratedAssemblyByName(ctok, assemblyName: string) : Assembly option =

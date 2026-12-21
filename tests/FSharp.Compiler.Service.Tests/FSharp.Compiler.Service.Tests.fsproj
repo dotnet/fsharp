@@ -81,6 +81,7 @@
     <Compile Include="ByteMemoryTests.fs" />
     <Compile Include="BlockTests.fs" />
     <Compile Include="BuildGraphTests.fs" />
+    <Compile Include="TcImportsConcurrencyTests.fs" />
     <Compile Include="FsiTests.fs" />
     <Compile Include="FsiHelpTests.fs" />
     <Compile Include="AssemblySigningAttributes.fs" />
