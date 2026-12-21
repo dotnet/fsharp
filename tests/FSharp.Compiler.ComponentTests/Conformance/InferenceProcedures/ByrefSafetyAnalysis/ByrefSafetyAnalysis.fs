@@ -170,18 +170,21 @@ let bad = add ({argument})
       InlineData("(1, 2) ||> addMany (Span<int>.Empty)");
       InlineData("addMany (Span<int>.Empty) <|| (1, 2)");
       InlineData("(1, 2, 3) |||> addMany (Span<int>.Empty)");
-      InlineData("addMany (Span<int>.Empty) <||| (1, 2, 3)")>]
-    let ``Issue 20803 - pipes into partial applications`` (pipe: string) =
+      InlineData("addMany (Span<int>.Empty) <||| (1, 2, 3)");
+      InlineData("pair ||> addMany (Span<int>.Empty) 1 2");
+      InlineData("addMany (Span<int>.Empty) 1 <||| triple")>]
+    let ``Issue 20803 - pipes that capture span arguments`` (pipe: string) =
         let startCol = 11 + pipe.IndexOf("Span", System.StringComparison.Ordinal)
 
         FSharp
             $"""module Consumer
 open System
 let addMany (s: Span<int>) a b c d = s.Length + a + b + c + d
+let pair, triple = (1, 2), (1, 2, 3)
 let bad = {pipe}
 """
         |> asLibrary
-        |> verifyRejectedApplication false [ captureDiagnostic 4 startCol (startCol + 15) ]
+        |> verifyRejectedApplication false [ captureDiagnostic 5 startCol (startCol + 15) ]
 
     [<TheoryForNETCOREAPP; InlineData(false); InlineData(true)>]
     let ``Issue 20803 - later curried groups`` optimize =
