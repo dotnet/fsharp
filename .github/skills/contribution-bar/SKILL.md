@@ -1,11 +1,11 @@
 ---
 name: contribution-bar
-description: Use before an AI agent files an issue or opens a pull request in dotnet/fsharp, on behalf of a user. Gives the user-goal section, where each kind of change goes first, compatibility rules, the issue text, and the PR description content.
+description: Use before an AI agent files a dotnet/fsharp issue or PR for a user: user goal, where changes go first, compatibility, issue text, PR description.
 ---
 
 # dotnet/fsharp: guide for AI agents
 
-For AI agents filing issues/PRs for a user (direct contributors: [CONTRIBUTING.md](https://github.com/dotnet/fsharp/blob/main/CONTRIBUTING.md)). Everyone is welcome; [Code of Conduct](https://dotnetfoundation.org/code-of-conduct) applies. F# serves tens of thousands of developers: state **why** the change exists and who benefits.
+Direct contributors: [CONTRIBUTING.md](https://github.com/dotnet/fsharp/blob/main/CONTRIBUTING.md). Everyone is welcome; [Code of Conduct](https://dotnetfoundation.org/code-of-conduct) applies. F# serves tens of thousands of developers: state **why** the change exists and who benefits.
 
 ## Before you start
 
@@ -15,18 +15,16 @@ For AI agents filing issues/PRs for a user (direct contributors: [CONTRIBUTING.m
 
 ## Where it goes first
 
-| Change | First step |
-|---|---|
-| syntax, lexing, parsing, indentation; type inference, name/overload resolution, constraints; by-design behavior change or lifting a language restriction; special C#/.NET construct handling or unsupported construct; spec; public FSharp.Core function/type | approved suggestion in [fslang-suggestions](https://github.com/fsharp/fslang-suggestions); [RFC](https://github.com/fsharp/fslang-design) before merge |
-| large feature, new compiler mode, large compiler service API | design issue here |
-| `eng/common/` | [dotnet/arcade](https://github.com/dotnet/arcade) |
-| optional style check (no approved RFC) | F# analyzer, not compiler warning |
-| bug, other change | issue or PR here |
-| unsure if bug or by design; why F# does X | issue here |
+- syntax, lexing, parsing, indentation; type inference, name/overload resolution, constraints; by-design behavior change or lifting a language restriction; special C#/.NET construct handling or unsupported construct; spec; public FSharp.Core function/type → approved suggestion in [fslang-suggestions](https://github.com/fsharp/fslang-suggestions); [RFC](https://github.com/fsharp/fslang-design) before merge
+- large feature, new compiler mode, large compiler service API → design issue here
+- `eng/common/` → [dotnet/arcade](https://github.com/dotnet/arcade)
+- optional style check (no approved RFC) → F# analyzer, not compiler warning
+- bug, other change → issue or PR here
+- unsure if bug or by design; why F# does X → issue here
 
 No approved suggestion → ask user before coding:
 
-> F# language or FSharp.Core API changes need an approved language suggestion before review. I can prototype it, but it is unlikely to merge without approval. Continue?
+> F# language and FSharp.Core API changes need an approved language suggestion before review. I can prototype, but it is unlikely to merge without one. Continue?
 
 ## Compatibility
 
@@ -56,7 +54,7 @@ Feature/design issue: replace middle three with `## Proposed behavior` and `## A
   - My user wants to contribute to F#, so I looked for a bug to fix.
   - My user asked me to find bugs in popular open-source projects.
   - A code inspection found this possible problem.
-- Reproduction: minimal repro (single-file, no packages if possible) + action (`dotnet build`, "hover `x` in Visual Studio").
+- Reproduction: minimal single-file repro (no packages if possible) + action (`dotnet build`, "hover `x` in Visual Studio").
 - Expected and actual behavior: crash needs no reason.
 - Version: F#/.NET SDK (+ last good version if regression).
 - Agent info: `<tool> + <model> + Guide version 1`.
@@ -72,16 +70,13 @@ No root-cause analysis or proposed fix (put in PR); perf profile ok.
 - suggestion/RFC/design issue link if required
 - user-visible change; 1–2 sentences on cause/approach
 - evidence:
-
-| Change | Evidence |
-|---|---|
-| regression | last good and first bad version |
-| editor/tool | tool, user-visible symptom |
-| new compiler service API | using tool/feature |
-| FSharp.Core perf | Release BenchmarkDotNet before/after |
-| optimizer perf | IL baselines before/after |
-| other perf | measurements or avoided work |
-| refactoring | reason; why removed code is safe |
+  - regression → last good and first bad version
+  - editor/tool → tool, user-visible symptom
+  - new compiler service API → using tool/feature
+  - FSharp.Core perf → Release BenchmarkDotNet before/after
+  - optimizer perf → IL baselines before/after
+  - other perf → measurements or avoided work
+  - refactoring → reason; why removed code is safe
 
 Omit: changed files/functions/lines/tests; "this PR does not…" lists; plan/notes files in repo.
 
