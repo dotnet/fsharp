@@ -133,6 +133,10 @@ module Limit =
         | ByRefOfStackReferringSpanLike = 0b00101
         | SpanLike                      = 0b01000
         | StackReferringSpanLike        = 0b10000
+        // Added to SpanLike or ByRefOfSpanLike when the Span-like value may refer to the address of a local.
+        // Only seeded under LanguageFeature.WarnOnSpanOverLocalEscape and only ever reported as a warning.
+        | LocalReferringSpanLike        = 0b0100000
+        | ByRefOfLocalReferringSpanLike = 0b1000000
 
     [<Struct>]
     type Limit =
@@ -186,6 +190,17 @@ module Limit =
     let CombineLimits limits =
         (NoLimit, limits)
         ||> List.fold CombineTwoLimits
+
+    /// A Span-like call result may capture the address of a local, or a Span-like value that refers to one.
+    /// The address of a Span-like value itself is never captured: no field can hold a byref to a Span-like type.
+    let ArgMayCaptureLocal limit =
+        HasLimitFlag LimitFlags.LocalReferringSpanLike limit ||
+        HasLimitFlag LimitFlags.ByRefOfLocalReferringSpanLike limit ||
+        (HasLimitFlag LimitFlags.ByRef limit && not (HasLimitFlag LimitFlags.ByRefOfSpanLike limit) && limit.IsLocal)
+
+    /// The address of a receiver is never captured, only the Span-like value it points to.
+    let ReceiverMayCaptureLocal limit =
+        HasLimitFlag LimitFlags.ByRefOfLocalReferringSpanLike limit
 
 type cenv =
     { boundVals: Dictionary<Stamp, int> // really a hash set
@@ -256,7 +271,7 @@ let GetLimitVal cenv env m (v: Val) =
         if isMutable || isLimited then
             { limit with flags = LimitFlags.StackReferringSpanLike }
         else
-            { limit with flags = LimitFlags.SpanLike }
+            { limit with flags = LimitFlags.SpanLike ||| (limit.flags &&& LimitFlags.LocalReferringSpanLike) }
 
     elif isByrefTy cenv.g v.Type then
         let isByRefOfSpanLike = isSpanLikeTy cenv.g m (destByrefTy cenv.g v.Type)
@@ -265,7 +280,7 @@ let GetLimitVal cenv env m (v: Val) =
             if HasLimitFlag LimitFlags.ByRefOfStackReferringSpanLike limit then
                 { limit with flags = LimitFlags.ByRefOfStackReferringSpanLike }
             else
-                { limit with flags = LimitFlags.ByRefOfSpanLike }
+                { limit with flags = LimitFlags.ByRefOfSpanLike ||| (limit.flags &&& LimitFlags.ByRefOfLocalReferringSpanLike) }
         else
             { limit with flags = LimitFlags.ByRef }
 
@@ -284,6 +299,8 @@ let GetLimitValByRef cenv env m v =
     let flags =
         if HasLimitFlag LimitFlags.StackReferringSpanLike limit then
             LimitFlags.ByRefOfStackReferringSpanLike
+        elif HasLimitFlag LimitFlags.LocalReferringSpanLike limit then
+            LimitFlags.ByRefOfSpanLike ||| LimitFlags.ByRefOfLocalReferringSpanLike
         elif HasLimitFlag LimitFlags.SpanLike limit then
             LimitFlags.ByRefOfSpanLike
         else
@@ -294,6 +311,20 @@ let GetLimitValByRef cenv env m v =
 let LimitVal cenv (v: Val) limit =
     if not v.IgnoresByrefScope then
         cenv.limitVals[v.Stamp] <- limit
+
+/// Check that a value that may refer to stack memory is not written to a target that may outlive it.
+let CheckWriteToSpan targetLimit stackReferringTarget localReferringTarget argLimit (targetName: RichText) m =
+    if not (HasLimitFlag stackReferringTarget targetLimit) then
+        if HasLimitFlag LimitFlags.StackReferringSpanLike argLimit then
+            errorR(Error(FSComp.SR.chkNoWriteToLimitedSpan targetName, m))
+        elif HasLimitFlag LimitFlags.LocalReferringSpanLike argLimit && not (HasLimitFlag localReferringTarget targetLimit) then
+            warning(Error(FSComp.SR.chkSpanOverLocalMayEscape(), m))
+
+/// Whether a Span-like call result may refer to the address of a local through one of its arguments.
+let MayCaptureLocal cenv m returnTy argMayCaptureLocal argLimits =
+    cenv.g.langVersion.SupportsFeature LanguageFeature.WarnOnSpanOverLocalEscape &&
+    isSpanLikeTy cenv.g m returnTy &&
+    argLimits |> List.indexed |> List.exists (fun (i, limit) -> argMayCaptureLocal i limit)
 
 let BindVal cenv env (v: Val) =
     let alreadyDone = cenv.boundVals.ContainsKey v.Stamp
@@ -1013,6 +1044,9 @@ and CheckValUse (cenv: cenv) (env: env) (vref: ValRef, vFlags, m) (ctxt: PermitB
             | false, true -> errorR(Error(FSComp.SR.chkNoByrefAddressOfValueFromExpression(), m))
             | false, false -> errorR(Error(FSComp.SR.chkNoByrefAddressOfLocal(richTextOfValName g vref.Deref), m))
 
+        elif ctxt.PermitOnlyReturnable && HasLimitFlag LimitFlags.LocalReferringSpanLike limit then
+            warning(Error(FSComp.SR.chkSpanOverLocalMayEscape(), m))
+
         let isReturnOfStructThis =
             ctxt.PermitOnlyReturnable &&
             isByrefTy g vref.Type &&
@@ -1067,7 +1101,7 @@ and CheckForOverAppliedExceptionRaisingPrimitive (cenv: cenv) expr =
             | _ -> ()
         | _ -> ()
 
-and CheckCallLimitArgs cenv env m returnTy limitArgs (ctxt: PermitByRefExpr) =
+and CheckCallLimitArgs cenv env m returnTy limitArgs mayCaptureLocal (ctxt: PermitByRefExpr) =
     let isReturnByref = isByrefTy cenv.g returnTy
     let isReturnSpanLike = isSpanLikeTy cenv.g m returnTy
 
@@ -1089,6 +1123,9 @@ and CheckCallLimitArgs cenv env m returnTy limitArgs (ctxt: PermitByRefExpr) =
                 errorR(Error(FSComp.SR.chkNoSpanLikeValueFromExpression(), m))
             else
                 errorR(Error(FSComp.SR.chkNoByrefAddressOfValueFromExpression(), m))
+
+        elif ctxt.PermitOnlyReturnable && mayCaptureLocal then
+            warning(Error(FSComp.SR.chkSpanOverLocalMayEscape(), m))
 
         // You cannot call a function that takes a byref of a span-like (not stack referring) and
         //     either a stack referring span-like or a local-byref of a stack referring span-like.
@@ -1122,18 +1159,18 @@ and CheckCallLimitArgs cenv env m returnTy limitArgs (ctxt: PermitByRefExpr) =
             { limitArgs with flags = LimitFlags.ByRef }
 
     elif isReturnSpanLike then
-        { scope = 1; flags = LimitFlags.SpanLike }
+        { scope = 1; flags = if mayCaptureLocal then LimitFlags.SpanLike ||| LimitFlags.LocalReferringSpanLike else LimitFlags.SpanLike }
 
     else
         { scope = 1; flags = LimitFlags.None }
 
 /// Check call arguments, including the return argument.
-and CheckCall cenv env m returnTy args ctxts ctxt =
-    let limitArgs = CheckExprs cenv env args ctxts
-    CheckCallLimitArgs cenv env m returnTy limitArgs ctxt
+and CheckCall cenv env m returnTy args ctxts argMayCaptureLocal ctxt =
+    let argLimits = CheckExprList cenv env args ctxts
+    CheckCallLimitArgs cenv env m returnTy (CombineLimits argLimits) (MayCaptureLocal cenv m returnTy argMayCaptureLocal argLimits) ctxt
 
 /// Check call arguments, including the return argument. The receiver argument is handled differently.
-and CheckCallWithReceiver cenv env m returnTy args ctxts ctxt =
+and CheckCallWithReceiver cenv env m returnTy args ctxts argMayCaptureLocal ctxt =
     match args with
     | [] -> failwith "CheckCallWithReceiver: Argument list is empty."
     | receiverArg :: args ->
@@ -1144,15 +1181,16 @@ and CheckCallWithReceiver cenv env m returnTy args ctxts ctxt =
             | ctxt :: ctxts -> ctxt, ctxts
 
         let receiverLimit = CheckExpr cenv env receiverArg receiverContext
+        let argLimits = CheckExprList cenv env args ctxts
         let limitArgs =
-            let limitArgs = CheckExprs cenv env args ctxts
+            let limitArgs = CombineLimits argLimits
             // We do not include the receiver's limit in the limit args unless the receiver is a stack referring span-like.
             if HasLimitFlag LimitFlags.ByRefOfStackReferringSpanLike receiverLimit then
                 // Scope is 1 to ensure any by-refs returned can only be prevented for out of scope of the function/method, not visibility.
                 CombineTwoLimits limitArgs { receiverLimit with scope = 1 }
             else
                 limitArgs
-        CheckCallLimitArgs cenv env m returnTy limitArgs ctxt
+        CheckCallLimitArgs cenv env m returnTy limitArgs (MayCaptureLocal cenv m returnTy argMayCaptureLocal (receiverLimit :: argLimits)) ctxt
 
 and CheckExprLinear (cenv: cenv) (env: env) expr (ctxt: PermitByRefExpr) (contf : Limit -> Limit) : Limit =
     match expr with
@@ -1545,10 +1583,13 @@ and CheckApplication cenv env expr (f, tyargs, argsl, m) ctxt =
         | _ -> false
 
     let ctxts = mkArgsForAppliedExpr false argsl f
+    let argMayCaptureLocal i limit =
+        if hasReceiver && i = 0 then ReceiverMayCaptureLocal limit else ArgMayCaptureLocal limit
+
     if hasReceiver then
-        CheckCallWithReceiver cenv env m returnTy argsl ctxts ctxt
+        CheckCallWithReceiver cenv env m returnTy argsl ctxts argMayCaptureLocal ctxt
     else
-        CheckCall cenv env m returnTy argsl ctxts ctxt
+        CheckCall cenv env m returnTy argsl ctxts argMayCaptureLocal ctxt
 
 and CheckLambda cenv env expr (argvs, m, bodyTy) =
     let valReprInfo = ValReprInfo ([], [argvs |> List.map (fun _ -> ValReprInfo.unnamedTopArg1)], ValReprInfo.unnamedRetVal)
@@ -1650,7 +1691,7 @@ and CheckExprOp cenv env (op, tyargs, args, m) ctxt expr =
         let limit2 = CheckExpr cenv env e3 ctxt // result of a try/catch can be a byref if in a position where the overall expression is can be a byref
         CombineTwoLimits limit1 limit2
 
-    | TOp.ILCall (_, _, _, _, _, _, _, ilMethRef, enclTypeInst, methInst, retTypes), _, _ ->
+    | TOp.ILCall (_, _, _, isCtor, valUseFlag, _, _, ilMethRef, enclTypeInst, methInst, retTypes), _, _ ->
 
         CheckTypeInstNoByrefs cenv env m tyargs
 
@@ -1686,17 +1727,34 @@ and CheckExprOp cenv env (op, tyargs, args, m) ctxt expr =
 
         let argContexts = List.init args.Length (fun _ -> PermitByRefExpr.Yes)
 
+        let thisArgCount = if hasReceiver && not (isCtor && valUseFlag.IsNormalValUse) then 1 else 0
+
+        let isNonCapturingParam i =
+            match (ImportILTypeRef cenv.amap m ilMethRef.DeclaringTypeRef).TypeReprInfo with
+            | TILObjectRepr(TILObjectReprData(scoref, _, tdef)) ->
+                let methDef = resolveILMethodRefWithRescope (rescopeILType scoref) tdef ilMethRef
+                match List.tryItem i methDef.Parameters with
+                | Some p ->
+                    p.IsOut ||
+                    p.CustomAttrs.AsArray() |> Array.exists (isILAttribByName ([], "System.Runtime.CompilerServices.ScopedRefAttribute"))
+                | None -> false
+            | _ -> false
+
+        let argMayCaptureLocal i limit =
+            if i < thisArgCount then ReceiverMayCaptureLocal limit
+            else ArgMayCaptureLocal limit && not (isNonCapturingParam (i - thisArgCount))
+
         match retTypes with
         | [ty] when ctxt.PermitOnlyReturnable && isByrefLikeTy g m ty ->
             if hasReceiver then
-                CheckCallWithReceiver cenv env m returnTy args argContexts ctxt
+                CheckCallWithReceiver cenv env m returnTy args argContexts argMayCaptureLocal ctxt
             else
-                CheckCall cenv env m returnTy args argContexts ctxt
+                CheckCall cenv env m returnTy args argContexts argMayCaptureLocal ctxt
         | _ ->
             if hasReceiver then
-                CheckCallWithReceiver cenv env m returnTy args argContexts PermitByRefExpr.Yes
+                CheckCallWithReceiver cenv env m returnTy args argContexts argMayCaptureLocal PermitByRefExpr.Yes
             else
-                CheckCall cenv env m returnTy args argContexts PermitByRefExpr.Yes
+                CheckCall cenv env m returnTy args argContexts argMayCaptureLocal PermitByRefExpr.Yes
 
     | TOp.Tuple tupInfo, _, _ when not (evalTupInfoIsStruct tupInfo) ->
         match ctxt with
@@ -1736,10 +1794,8 @@ and CheckExprOp cenv env (op, tyargs, args, m) ctxt expr =
 
     | TOp.LValueOp (LByrefSet, vref), _, [arg] ->
         let limit = GetLimitVal cenv env m vref.Deref
-        let isVrefLimited = not (HasLimitFlag LimitFlags.ByRefOfStackReferringSpanLike limit)
-        let isArgLimited = HasLimitFlag LimitFlags.StackReferringSpanLike (CheckExprPermitByRefLike cenv env arg)
-        if isVrefLimited && isArgLimited then
-            errorR(Error(FSComp.SR.chkNoWriteToLimitedSpan(richTextOfValName g vref.Deref), m))
+        let argLimit = CheckExprPermitByRefLike cenv env arg
+        CheckWriteToSpan limit LimitFlags.ByRefOfStackReferringSpanLike LimitFlags.ByRefOfLocalReferringSpanLike argLimit (richTextOfValName g vref.Deref) m
         NoLimit
 
     | TOp.LValueOp (LByrefGet, vref), _, [] ->
@@ -1753,16 +1809,20 @@ and CheckExprOp cenv env (op, tyargs, args, m) ctxt expr =
                     errorR(Error(FSComp.SR.chkNoSpanLikeVariable(richTextOfValName g vref.Deref), m))
 
             { scope = 1; flags = LimitFlags.StackReferringSpanLike }
+        elif HasLimitFlag LimitFlags.ByRefOfLocalReferringSpanLike limit then
+            if cenv.reportErrors && ctxt.PermitOnlyReturnable then
+                warning(Error(FSComp.SR.chkSpanOverLocalMayEscape(), m))
+
+            { scope = 1; flags = LimitFlags.SpanLike ||| LimitFlags.LocalReferringSpanLike }
         elif HasLimitFlag LimitFlags.ByRefOfSpanLike limit then
             { scope = 1; flags = LimitFlags.SpanLike }
         else
             { scope = 1; flags = LimitFlags.None }
 
     | TOp.LValueOp (LSet, vref), _, [arg] ->
-        let isVrefLimited = not (HasLimitFlag LimitFlags.StackReferringSpanLike (GetLimitVal cenv env m vref.Deref))
-        let isArgLimited = HasLimitFlag LimitFlags.StackReferringSpanLike (CheckExprPermitByRefLike cenv env arg)
-        if isVrefLimited && isArgLimited then
-            errorR(Error(FSComp.SR.chkNoWriteToLimitedSpan(richTextOfValName g vref.Deref), m))
+        let limit = GetLimitVal cenv env m vref.Deref
+        let argLimit = CheckExprPermitByRefLike cenv env arg
+        CheckWriteToSpan limit LimitFlags.StackReferringSpanLike LimitFlags.LocalReferringSpanLike argLimit (richTextOfValName g vref.Deref) m
         NoLimit
 
     | TOp.AnonRecdGet _, _, [arg1]
@@ -1783,10 +1843,7 @@ and CheckExprOp cenv env (op, tyargs, args, m) ctxt expr =
         let limit1 = CheckExprPermitByRefLike cenv env arg1
         let limit2 = CheckExprPermitByRefLike cenv env arg2
 
-        let isLhsLimited = not (HasLimitFlag LimitFlags.ByRefOfStackReferringSpanLike limit1)
-        let isRhsLimited = HasLimitFlag LimitFlags.StackReferringSpanLike limit2
-        if isLhsLimited && isRhsLimited then
-            errorR(Error(FSComp.SR.chkNoWriteToLimitedSpan(RichText.mkRecordField rf.FieldName), m))
+        CheckWriteToSpan limit1 LimitFlags.ByRefOfStackReferringSpanLike LimitFlags.ByRefOfLocalReferringSpanLike limit2 (RichText.mkRecordField rf.FieldName) m
         NoLimit
 
     | TOp.Coerce, [tgtTy;srcTy], [x] ->
@@ -2014,12 +2071,14 @@ and CheckLambdas isTop (memberVal: Val option) cenv env inlined valReprInfo alwa
             CheckNoReraise cenv None expr
         limit
 
-and CheckExprs cenv env exprs ctxts : Limit =
+and CheckExprList cenv env exprs ctxts : Limit list =
     let ctxts = Array.ofList ctxts
     let argArity i = if i < ctxts.Length then ctxts[i] else PermitByRefExpr.No
     exprs
     |> List.mapi (fun i exp -> CheckExpr cenv env exp (argArity i))
-    |> CombineLimits
+
+and CheckExprs cenv env exprs ctxts : Limit =
+    CheckExprList cenv env exprs ctxts |> CombineLimits
 
 and CheckExprsNoByRefLike cenv env exprs : Limit =
     for expr in exprs do

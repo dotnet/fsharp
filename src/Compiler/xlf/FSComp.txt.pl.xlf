@@ -137,6 +137,11 @@
         <target state="translated">Składowa lub funkcja „{0}” ma atrybut „TailCallAttribute”, ale nie jest używana w sposób cykliczny końca.</target>
         <note />
       </trans-unit>
+      <trans-unit id="chkSpanOverLocalMayEscape">
+        <source>This Span or IsByRefLike value may refer to the address of a local value and is used where it can escape the scope of that value. The memory it refers to is not valid after the function returns. Use the value only within this function, or create it over heap memory such as an array.</source>
+        <target state="new">This Span or IsByRefLike value may refer to the address of a local value and is used where it can escape the scope of that value. The memory it refers to is not valid after the function returns. Use the value only within this function, or create it over heap memory such as an array.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="chkStaticAbstractInterfaceMembers">
         <source>A static abstract non-virtual interface member should only be called via type parameter (for example: 'T.{0}).</source>
         <target state="translated">Statyczna abstrakcyjna składowa interfejsu niewirtualnego powinna być wywoływana tylko za pomocą parametru typu (na przykład: „T”).{0}</target>
@@ -530,6 +535,11 @@
       <trans-unit id="featureUseTypeSubsumptionCache">
         <source>Use type conversion cache during compilation</source>
         <target state="new">Use type conversion cache during compilation</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="featureWarnOnSpanOverLocalEscape">
+        <source>warning when a Span or IsByRefLike value created from the address of a local value escapes its scope</source>
+        <target state="new">warning when a Span or IsByRefLike value created from the address of a local value escapes its scope</target>
         <note />
       </trans-unit>
       <trans-unit id="featureWarningIndexedPropertiesGetSetSameType">

@@ -987,6 +987,7 @@ type outref<'T> with
         |> getCompilation
         |> asExe
         |> withOptions ["--warnaserror+"; "--nowarn:988"]
+        |> withLangVersionPreview
         |> compileExeAndRun
         |> shouldSucceed
         
@@ -996,8 +997,123 @@ type outref<'T> with
         |> getCompilation
         |> asExe
         |> withOptions ["--warnaserror+"; "--nowarn:988"]
+        |> withLangVersionPreview
         |> compileExeAndRun
         |> shouldSucceed
+
+    let spanOverLocalEscapeCases: obj[] seq =
+        let case langVersion (source: string) (ranges: (int * int * int * int) list) = [| box langVersion; box source; box ranges |]
+        [
+            case "preview" """
+module M
+open System
+let direct () : Span<int> =
+    let mutable x = 1
+    Span<int>(&x)
+"""             [ 6, 5, 6, 18 ]
+            case "preview" """
+module M
+open System
+let view (r: byref<int>) : Span<int> = Span<int>(&r)
+let viaCall () : Span<int> =
+    let mutable x = 1
+    view &x
+let viaParam (r: byref<int>) : Span<int> = view &r
+"""             [ 7, 5, 7, 12 ]
+            case "preview" """
+module M
+open System
+let store (dst: byref<Span<int>>) =
+    let mutable x = 1
+    dst <- Span<int>(&x)
+"""             [ 6, 5, 6, 25 ]
+            case "preview" """
+module M
+open System
+let readOnly () : ReadOnlySpan<int> =
+    let mutable x = 1
+    ReadOnlySpan<int>(&x)
+let bound () : Span<int> =
+    let mutable x = 1
+    let s = Span<int>(&x)
+    s
+let sliced () : Span<int> =
+    let mutable x = 1
+    let s = Span<int>(&x)
+    s.Slice(0)
+"""             [ 6, 5, 6, 26; 10, 5, 10, 6; 14, 5, 14, 15 ]
+            case "preview" """
+module M
+open System
+open System.Runtime.CompilerServices
+[<Struct; IsByRefLike>]
+type Holder =
+    val mutable S: Span<int>
+let fill (h: byref<Holder>) =
+    let mutable x = 1
+    h.S <- Span<int>(&x)
+let reassign () =
+    let mutable s = Span<int>()
+    let mutable x = 1
+    s <- Span<int>(&x)
+    s.Length
+let deref () : Span<int> =
+    let mutable x = 1
+    let mutable s = Span<int>(&x)
+    let r = &s
+    r
+"""             [ 10, 5, 10, 25; 14, 5, 14, 23; 20, 5, 20, 6 ]
+            case "preview" """
+module M
+open System
+let consume (s: Span<int>) = s.Length
+let local () =
+    let mutable x = 1
+    let s = Span<int>(&x)
+    s[0] <- 2
+    consume (Span<int>(&x)) + s[0]
+let heap (arr: int[]) : Span<int> = Span<int>(arr)
+let heapRef (arr: int[]) : Span<int> = Span<int>(&arr[0])
+let first (s: byref<Span<int>>) : Span<int> = s
+let heapLocal (arr: int[]) : Span<int> =
+    let mutable s = Span<int>(arr)
+    first &s
+"""             []
+            case "preview" """
+module M
+open System
+open System.Runtime.InteropServices
+let take (input: ReadOnlySpan<int>) : ReadOnlySpan<int> =
+    let mutable n = 0
+    Lib.Take(input, &n)
+let created () : Span<int> =
+    let mutable x = 1
+    MemoryMarshal.CreateSpan(&x, 1)
+"""             []
+            case "11.0" """
+module M
+open System
+let direct () : Span<int> =
+    let mutable x = 1
+    Span<int>(&x)
+"""             []
+        ]
+
+    [<Theory; MemberData(nameof spanOverLocalEscapeCases)>]
+    let ``SpanOverLocalEscape`` (langVersion: string) (source: string) (ranges: (int * int * int * int) list) =
+        let csLib =
+            CSharp "public static class Lib { public static System.ReadOnlySpan<int> Take(System.ReadOnlySpan<int> input, out int n) { n = input.Length; return input; } }"
+            |> withName "SpanOverLocalEscapeLib"
+
+        FSharp source
+        |> asLibrary
+        |> withLangVersion langVersion
+        |> withReferences [ csLib ]
+        |> compile
+        |> withDiagnostics [
+            for l1, c1, l2, c2 in ranges ->
+                (Warning 3926, Line l1, Col c1, Line l2, Col c2, "This Span or IsByRefLike value may refer to the address of a local value and is used where it can escape the scope of that value. The memory it refers to is not valid after the function returns. Use the value only within this function, or create it over heap memory such as an array.")
+        ]
 #endif
 
 #if NETCOREAPP
