@@ -134,10 +134,10 @@ module internal FSharpEnvironment =
                     [|
                         "netcoreapp3.1"
                         "netcoreapp3.0"
-                        "netstandard2.1"
                         "netcoreapp2.2"
                         "netcoreapp2.1"
                         "netcoreapp2.0"
+                        "netstandard2.1"
                         "netstandard2.0"
                     |]
             |]
@@ -147,11 +147,12 @@ module internal FSharpEnvironment =
 
     let toolPaths = [| "tools"; "typeproviders" |]
 
+    // Ordered like NuGet's nearest-framework selection: the best framework for the host wins, whichever tool folder holds it.
     let toolingCompatiblePaths () =
         [
-            for toolPath in toolPaths do
-                for protocol in toolingCompatibleTypeProviderProtocolMonikers () do
-                    for netRuntime in toolingCompatibleVersions do
+            for protocol in toolingCompatibleTypeProviderProtocolMonikers () do
+                for netRuntime in toolingCompatibleVersions do
+                    for toolPath in toolPaths do
                         yield Path.Combine(toolPath, protocol, netRuntime)
         ]
 
@@ -173,40 +174,53 @@ module internal FSharpEnvironment =
             | Some path -> yield! searchToolPath path
         }
 
+    // Published packages keep the design-time assembly at most at their root, two levels above lib/<tfm>/.
+    let maxDesignTimeAssemblySearchLevelsAboveRuntimeAssembly = 2
+
+    let rec selfAndAncestorDirsUpToPackages levelsAbove (dir: string) =
+        seq {
+            yield dir
+
+            match Path.GetDirectoryName dir with
+            | null -> ()
+            | parentDir when parentDir = "" || parentDir = dir || Path.GetFileName dir = "packages" -> ()
+            | _ when levelsAbove = 0 -> ()
+            | parentDir -> yield! selfAndAncestorDirsUpToPackages (levelsAbove - 1) parentDir
+        }
+
+    let getTypeProviderAssemblyCandidates
+        (runTimeAssemblyFileName: string, designTimeAssemblyFileName: string, compilerToolPaths: string list)
+        =
+        let runTimeAssemblyDirs =
+            match Path.GetDirectoryName runTimeAssemblyFileName with
+            | null -> []
+            | dir when dir = "" -> []
+            | dir -> List.ofSeq (selfAndAncestorDirsUpToPackages maxDesignTimeAssemblySearchLevelsAboveRuntimeAssembly dir)
+
+        seq {
+            for toolPath in compilerToolPaths do
+                yield! searchToolPath toolPath
+
+            for dir in runTimeAssemblyDirs do
+                for toolPath in toolingCompatiblePaths () do
+                    yield Path.Combine(dir, toolPath)
+
+            yield! runTimeAssemblyDirs
+        }
+        |> Seq.map (fun dir -> Path.Combine(dir, designTimeAssemblyFileName))
+        |> Seq.filter File.Exists
+
     let getTypeProviderAssembly
         (runTimeAssemblyFileName: string, designTimeAssemblyName: string, compilerToolPaths: string list, raiseError)
         =
-        // Find and load the designer assembly for the type provider component.
-        // We look in the directories stepping up from the location of the runtime assembly.
         let loadFromLocation designTimeAssemblyPath =
             try
                 Some(Assembly.UnsafeLoadFrom designTimeAssemblyPath)
             with e ->
                 raiseError (Some designTimeAssemblyPath) e
 
-        let rec searchParentDirChain path assemblyName =
-            seq {
-                match path with
-                | None -> ()
-                | Some(p: string) ->
-                    match Path.GetDirectoryName(p) with
-                    | s when String.IsNullOrEmpty(s) || Path.GetFileName(p) = "packages" || s = p -> ()
-                    | parentDir -> yield! searchParentDirChain (Option.ofObj parentDir) assemblyName
-
-                for p in searchToolPaths path compilerToolPaths do
-                    let fileName = Path.Combine(p, assemblyName)
-
-                    if File.Exists fileName then
-                        yield fileName
-            }
-
         let loadFromParentDirRelativeToRuntimeAssemblyLocation designTimeAssemblyName =
-            let runTimeAssemblyPath = Path.GetDirectoryName runTimeAssemblyFileName
-
-            let paths =
-                searchParentDirChain (Option.ofObj runTimeAssemblyPath) designTimeAssemblyName
-
-            paths
+            getTypeProviderAssemblyCandidates (runTimeAssemblyFileName, designTimeAssemblyName, compilerToolPaths)
             |> Seq.tryHead
             |> function
                 | Some res -> loadFromLocation res
@@ -348,14 +362,14 @@ module internal FSharpEnvironment =
             | _ ->
                 // Probe for netsdk install, dotnet. and dotnet.exe is a constant offset from the location of System.Int32
                 let candidate =
-                    let assemblyLocation =
-                        Path.GetDirectoryName(typeof<Int32>.GetTypeInfo().Assembly.Location)
+                    // The location is empty when System.Int32 is bundled in a self-contained single-file application
+                    match Path.GetDirectoryName(typeof<Int32>.GetTypeInfo().Assembly.Location) with
+                    | Null -> None
+                    | NonNull assemblyDir -> Some(Path.GetFullPath(Path.Combine(assemblyDir, "..", "..", "..", dotnet)))
 
-                    Path.GetFullPath(Path.Combine(!!assemblyLocation, "..", "..", "..", dotnet))
-
-                if fileExists candidate then
-                    Some candidate
-                else
+                match candidate with
+                | Some candidate when fileExists candidate -> Some candidate
+                | _ ->
                     match probePathForDotnetHost () with
                     | Some f -> Some(Path.Combine(f, dotnet))
                     | None -> getDotnetGlobalHostPath ()
