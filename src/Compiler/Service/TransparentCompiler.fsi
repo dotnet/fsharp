@@ -181,6 +181,8 @@ type internal CompilerCaches =
 
     member TcLastFile: AsyncMemoizeDisabled<obj, obj, obj>
 
+    member ClearInvalidatedByTypeProvider: projects: Set<FSharpProjectIdentifier> -> unit
+
 type internal TransparentCompiler =
     interface IBackgroundCompiler
 
@@ -199,6 +201,7 @@ type internal TransparentCompiler =
         captureIdentifiersWhenParsing: bool *
         getSource: (string -> Async<ISourceText option>) option *
         useChangeNotifications: bool *
+        fsharpBinariesDirOverride: string option *
         ?cacheSizes: CacheSizes ->
             TransparentCompiler
 

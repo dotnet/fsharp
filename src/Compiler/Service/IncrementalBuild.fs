@@ -343,12 +343,12 @@ type BoundModel private (
                         if not r.IsSynthetic && preventDuplicates.Add struct(r.Start, r.End) then
                             builder.Write(cnr.Range, cnr.Item))
 
-                    sResolutions.CapturedRelatedSymbolUses
-                    |> Seq.iter (fun (m, item, _kind) ->
+                    sResolutions.CapturedRelatedSymbolUsesInCode
+                    |> Seq.iter (fun struct (m, item, _kind) ->
                         if not m.IsSynthetic then
                             builder.Write(m, item))
 
-                    let semanticClassification = sResolutions.GetSemanticClassification(tcGlobals, tcImports.GetImportMap(), sink.GetFormatSpecifierLocations(), None, RelatedSymbolUseKind.All)
+                    let semanticClassification = sResolutions.GetSemanticClassification(tcGlobals, tcImports.GetImportMap(), sink.GetFormatSpecifierLocations(), None, RelatedSymbolUseKind.AllInCode)
 
                     let sckBuilder = SemanticClassificationKeyStoreBuilder()
                     sckBuilder.WriteAll semanticClassification
@@ -567,32 +567,7 @@ type FrameworkImportsCache(size) =
         let node = this.GetNode(tcConfig, frameworkDLLs, nonFrameworkResolutions)
         let! tcGlobals, frameworkTcImports = node.GetOrComputeValue()
 
-        // If the tcGlobals was loaded from a different project, langVersion, realsig and pathMap may be
-        // different for each cached project.  So here we create a new tcGlobals, with the existing framework
-        // values and the updated realsig, langversion and pathMap
-        let tcGlobals =
-            if tcGlobals.langVersion <> tcConfig.langVersion
-                || tcGlobals.realsig <> tcConfig.realsig
-                || tcGlobals.pathMap <> tcConfig.pathMap then
-                    TcGlobals(
-                        tcGlobals.compilingFSharpCore,
-                        tcGlobals.ilg,
-                        tcGlobals.fslibCcu,
-                        tcGlobals.directoryToResolveRelativePaths,
-                        tcGlobals.isInteractive,
-                        tcGlobals.checkNullness,
-                        tcGlobals.useReflectionFreeCodeGen,
-                        tcGlobals.tryFindSysTypeCcuHelper,
-                        tcGlobals.emitDebugInfoInQuotations,
-                        tcGlobals.noDebugAttributes,
-                        tcConfig.pathMap,
-                        tcConfig.langVersion,
-                        tcConfig.realsig,
-                        tcConfig.compilationMode
-                    )
-
-            else
-                tcGlobals
+        let tcGlobals = TcGlobalsForTcConfig tcConfig tcGlobals
 
         return tcGlobals, frameworkTcImports, nonFrameworkResolutions, unresolved
       }
@@ -1467,6 +1442,7 @@ type IncrementalBuilder(initialState: IncrementalBuilderInitialState, state: Inc
         (
             legacyReferenceResolver,
             defaultFSharpBinariesDir,
+            fsharpBinariesDirOverride,
             frameworkTcImportsCache: FrameworkImportsCache,
             loadClosureOpt: LoadClosure option,
             sourceFiles: string list,
@@ -1530,6 +1506,7 @@ type IncrementalBuilder(initialState: IncrementalBuilderInitialState, state: Inc
                          defaultCopyFSharpCore=CopyFSharpCoreFlag.No,
                          tryGetMetadataSnapshot=tryGetMetadataSnapshot,
                          sdkDirOverride=sdkDirOverride,
+                         fsharpBinariesDirOverride=fsharpBinariesDirOverride,
                          rangeForErrors=range0)
 
                 tcConfigB.primaryAssembly <-
@@ -1674,7 +1651,7 @@ type IncrementalBuilder(initialState: IncrementalBuilderInitialState, state: Inc
             // For projects create a fresh one for the project.
             let dependencyProvider =
                 match dependencyProvider with
-                | None -> new DependencyProvider()
+                | None -> new DependencyProvider(fsharpBinariesDirOverride)
                 | Some dependencyProvider -> dependencyProvider
 
             let defaultTimeStamp = DateTime.UtcNow
