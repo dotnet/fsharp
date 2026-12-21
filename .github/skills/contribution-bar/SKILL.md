@@ -80,7 +80,7 @@ No root-cause analysis or proposed fix (put in PR); perf profile ok.
 | new compiler service API | using tool/feature |
 | FSharp.Core perf | Release BenchmarkDotNet before/after |
 | optimizer perf | IL baselines before/after |
-| other perf | measurements or removed work |
+| other perf | measurements or avoided work |
 | refactoring | reason; why removed code is safe |
 
 Omit: changed files/functions/lines/tests; "this PR does not…" lists; plan/notes files in repo.
