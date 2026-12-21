@@ -236,6 +236,14 @@ module Array =
 
         res
 
+    let inline tryFindIndexV ([<InlineIfLambda>] predicate: 'T -> bool) (arr: 'T[]) =
+        let mutable i = 0
+
+        while i < arr.Length && not (predicate arr[i]) do
+            i <- i + 1
+
+        if i < arr.Length then ValueSome i else ValueNone
+
     let lengthsEqAndForall2 p l1 l2 =
         Array.length l1 = Array.length l2 && Array.forall2 p l1 l2
 
@@ -526,6 +534,16 @@ module List =
             | h :: t -> f i h || loop (i + 1) t
 
         loop 0 xs
+
+    let inline tryPickV ([<InlineIfLambda>] chooser: 'T -> 'U voption) (l: 'T list) =
+        let mutable res = ValueNone
+        let mutable rest = l
+
+        while res.IsNone && not rest.IsEmpty do
+            res <- chooser rest.Head
+            rest <- rest.Tail
+
+        res
 
     let inline lengthsEqAndForall2 ([<InlineIfLambda>] p) l1 l2 =
         List.length l1 = List.length l2 && ListInline.forall2 p l1 l2
