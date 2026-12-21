@@ -153,8 +153,8 @@ type ByteArrayMemory(bytes: byte[], offset, length) =
         else
             new MemoryStream([||], 0, 0, false) :> Stream
 
-    member _.AsReadOnlySpan() =
-        ReadOnlySpan<byte>(bytes, offset, length)
+    member _.CopyTo(destination: Span<byte>) =
+        ReadOnlySpan<byte>(bytes, offset, length).CopyTo(destination)
 
 [<Experimental("This FCS API/Type is experimental and subject to change.")>]
 [<Sealed>]
@@ -320,8 +320,8 @@ type RawByteMemory(addr: nativeptr<byte>, length: int, holder: obj) =
         else
             new MemoryStream([||], 0, 0, false) :> Stream
 
-    member _.AsReadOnlySpan() =
-        ReadOnlySpan<byte>(NativePtr.toVoidPtr addr, length)
+    member _.CopyTo(destination: Span<byte>) =
+        ReadOnlySpan<byte>(NativePtr.toVoidPtr addr, length).CopyTo(destination)
 
 [<Struct; NoEquality; NoComparison>]
 type ReadOnlyByteMemory(bytes: ByteMemory) =
@@ -348,8 +348,8 @@ type ReadOnlyByteMemory(bytes: ByteMemory) =
 
     member _.CopyTo(destination: Span<byte>) =
         match bytes with
-        | :? RawByteMemory as raw -> raw.AsReadOnlySpan().CopyTo(destination)
-        | :? ByteArrayMemory as array -> array.AsReadOnlySpan().CopyTo(destination)
+        | :? RawByteMemory as raw -> raw.CopyTo(destination)
+        | :? ByteArrayMemory as array -> array.CopyTo(destination)
         | _ -> ReadOnlySpan<byte>(bytes.ToArray()).CopyTo(destination)
 
     member _.Copy(srcOffset, dest, destOffset, count) =
