@@ -412,20 +412,41 @@ type internal CompilerCaches(cacheSizes: CacheSizes) =
 
     member val ScriptClosure = AsyncMemoize(cs.ScriptClosureKeepStrongly, cs.ScriptClosureKeepWeakly, name = "ScriptClosure")
 
-    member this.Clear(projects: Set<FSharpProjectIdentifier>) =
+    member private this.ClearParsingResults(projects: Set<FSharpProjectIdentifier>) =
         let shouldClear project = projects |> Set.contains project
 
+        this.ParsingTcConfig.Clear(shouldClear)
         this.ParseFile.Clear(fst >> shouldClear)
-        this.ParseAndCheckFileInProject.Clear(snd >> shouldClear)
-        this.ParseAndCheckProject.Clear(shouldClear)
+
+    member private this.ClearBootstrapInfo(projects: Set<FSharpProjectIdentifier>) =
+        let shouldClear project = projects |> Set.contains project
+
         this.BootstrapInfoStatic.Clear(shouldClear)
         this.BootstrapInfo.Clear(shouldClear)
-        this.ParsingTcConfig.Clear(shouldClear)
+
+    member private this.ClearTypeCheckResults(projects: Set<FSharpProjectIdentifier>) =
+        let shouldClear project = projects |> Set.contains project
+
         this.TcIntermediate.Clear(snd >> shouldClear)
+        this.ParseAndCheckFileInProject.Clear(snd >> shouldClear)
+        this.ParseAndCheckProject.Clear(shouldClear)
         this.AssemblyData.Clear(shouldClear)
         this.SemanticClassification.Clear(snd >> shouldClear)
         this.ItemKeyStore.Clear(snd >> shouldClear)
+
+    member this.Clear(projects: Set<FSharpProjectIdentifier>) =
+        let shouldClear project = projects |> Set.contains project
+
+        this.ClearParsingResults(projects)
         this.ScriptClosure.Clear(snd >> shouldClear)
+        this.ClearBootstrapInfo(projects)
+        this.ClearTypeCheckResults(projects)
+
+    member this.ClearInvalidatedByTypeProvider(projects: Set<FSharpProjectIdentifier>) =
+        // TODO: Ideally the bootstrap info would stay. It goes because its TcImports owns the type provider instances
+        // and interns the entities of the types they provided, so a kept TcImports would keep answering with those.
+        this.ClearBootstrapInfo(projects)
+        this.ClearTypeCheckResults(projects)
 
 type internal TransparentCompiler
     (
@@ -443,6 +464,7 @@ type internal TransparentCompiler
         captureIdentifiersWhenParsing,
         getSource: (string -> Async<ISourceText option>) option,
         useChangeNotifications,
+        fsharpBinariesDirOverride: string option,
         ?cacheSizes
     ) as self =
 
@@ -469,7 +491,7 @@ type internal TransparentCompiler
     // Sharing one for all scripts is necessary for good performance from GetProjectOptionsFromScript,
     // which requires a dependency provider to process through the project options prior to working out
     // if the cached incremental builder can be used for the project.
-    let dependencyProviderForScripts = new DependencyProvider()
+    let dependencyProviderForScripts = new DependencyProvider(fsharpBinariesDirOverride)
 
     // Legacy events, they're used in tests... eventually they should go away
     let beforeFileChecked = Event<string * FSharpProjectOptions>()
@@ -493,7 +515,8 @@ type internal TransparentCompiler
             shareImportedAssemblies,
             captureIdentifiersWhenParsing,
             getSource,
-            useChangeNotifications
+            useChangeNotifications,
+            fsharpBinariesDirOverride
         )
         :> IBackgroundCompiler
 
@@ -523,6 +546,7 @@ type internal TransparentCompiler
             LoadClosure.ComputeClosureOfScriptText(
                 legacyReferenceResolver,
                 defaultFSharpBinariesDir,
+                fsharpBinariesDirOverride,
                 fileName,
                 source,
                 None,
@@ -894,6 +918,7 @@ type internal TransparentCompiler
                     defaultCopyFSharpCore = CopyFSharpCoreFlag.No,
                     tryGetMetadataSnapshot = tryGetMetadataSnapshot,
                     sdkDirOverride = sdkDirOverride,
+                    fsharpBinariesDirOverride = fsharpBinariesDirOverride,
                     rangeForErrors = range0
                 )
 
@@ -984,33 +1009,7 @@ type internal TransparentCompiler
                 // Prepare the frameworkTcImportsCache
                 let! tcGlobals, frameworkTcImports = ComputeFrameworkImports tcConfig frameworkDLLs nonFrameworkResolutions
 
-                // If the tcGlobals was loaded from a different project, langVersion, realsig and pathMap may be
-                // different for each cached project.  So here we create a new tcGlobals, with the existing
-                // framework values and the updated realsig, langversion and pathMap
-                let tcGlobals =
-                    if
-                        tcGlobals.langVersion <> tcConfig.langVersion
-                        || tcGlobals.realsig <> tcConfig.realsig
-                        || tcGlobals.pathMap <> tcConfig.pathMap
-                    then
-                        TcGlobals(
-                            tcGlobals.compilingFSharpCore,
-                            tcGlobals.ilg,
-                            tcGlobals.fslibCcu,
-                            tcGlobals.directoryToResolveRelativePaths,
-                            tcGlobals.isInteractive,
-                            tcGlobals.checkNullness,
-                            tcGlobals.useReflectionFreeCodeGen,
-                            tcGlobals.tryFindSysTypeCcuHelper,
-                            tcGlobals.emitDebugInfoInQuotations,
-                            tcGlobals.noDebugAttributes,
-                            tcConfig.pathMap,
-                            tcConfig.langVersion,
-                            tcConfig.realsig,
-                            tcConfig.compilationMode
-                        )
-                    else
-                        tcGlobals
+                let tcGlobals = TcGlobalsForTcConfig tcConfig tcGlobals
 
                 // Note we are not calling diagnosticsLogger.GetDiagnostics() anywhere for this task.
                 // This is ok because not much can actually go wrong here.
@@ -1046,7 +1045,7 @@ type internal TransparentCompiler
                     if projectSnapshot.UseScriptResolutionRules then
                         dependencyProviderForScripts
                     else
-                        new DependencyProvider()
+                        new DependencyProvider(fsharpBinariesDirOverride)
 
                 let! tcImports, initialTcInfo =
                     CombineImportedAssembliesTask(
@@ -1068,7 +1067,8 @@ type internal TransparentCompiler
                 // TODO: In the future it might make sense to expose the event on the ProjectSnapshot and let the consumer deal with this.
                 // We could include a timestamp as part of the ProjectSnapshot key that represents the last time since the TypeProvider assembly was invalidated.
                 // When the event trigger, the consumer could then create a new snapshot based on the updated time.
-                importsInvalidatedByTypeProvider.Publish.Add(fun () -> caches.Clear(Set.singleton projectSnapshot.Identifier))
+                importsInvalidatedByTypeProvider.Publish.Add(fun () ->
+                    caches.ClearInvalidatedByTypeProvider(Set.singleton projectSnapshot.Identifier))
 
                 return bootstrapId, tcImports, tcGlobals, initialTcInfo, importsInvalidatedByTypeProvider
             }
@@ -2254,7 +2254,7 @@ type internal TransparentCompiler
                                 bootstrapInfo.TcImports.GetImportMap(),
                                 sink.GetFormatSpecifierLocations(),
                                 None,
-                                RelatedSymbolUseKind.All
+                                RelatedSymbolUseKind.AllInCode
                             )
 
                         let sckBuilder = SemanticClassificationKeyStoreBuilder()
@@ -2298,8 +2298,8 @@ type internal TransparentCompiler
                             if not r.IsSynthetic && preventDuplicates.Add struct (r.Start, r.End) then
                                 builder.Write(cnr.Range, cnr.Item))
 
-                        sResolutions.CapturedRelatedSymbolUses
-                        |> Seq.iter (fun (m, item, _kind) ->
+                        sResolutions.CapturedRelatedSymbolUsesInCode
+                        |> Seq.iter (fun struct (m, item, _kind) ->
                             if not m.IsSynthetic then
                                 builder.Write(m, item))
 
