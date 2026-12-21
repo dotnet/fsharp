@@ -1507,6 +1507,9 @@ $ code --diff {outFile} {expectedFile}
     | VerifyImportScopes of ImportScope list list
     | VerifySequencePoints of (Line * Col * Line * Col) list
     | VerifyMethodSequencePoints of methodName: string * expectedPoints: (Line * Col * Line * Col) list
+    /// All sequence points of a method in IL order, with the file name of each point's document.
+    /// A hidden point has the span (0xfeefee, 0) - (0xfeefee, 0).
+    | VerifyMethodSequencePointDocuments of methodName: string * expectedPoints: (string * Line * Col * Line * Col) list
     | VerifyMethodSequencePointsInRange of methodName: string * startLine: Line * endLine: Line
     | VerifyDocuments of string list
     | VerifySequencePointsInSameMethod of lines: Line list
@@ -1577,7 +1580,7 @@ $ code --diff {outFile} {expectedFile}
                 let debugInfo = pdbReader.GetMethodDebugInformation debugInfoHandle
                 yield typeName, methodName, methodHandle, debugInfo ]
 
-    let private getMethodSequencePoints (assemblyPath: string) (pdbReader: MetadataReader) (methodName: string) =
+    let private namedMethodDebugInfos (assemblyPath: string) (pdbReader: MetadataReader) (methodName: string) =
         use peStream = File.OpenRead(assemblyPath)
         use peReader = new PEReader(peStream)
         let methods =
@@ -1586,6 +1589,11 @@ $ code --diff {outFile} {expectedFile}
 
         if methods.IsEmpty then
             failwith (sprintf "Method '%s' not found in assembly '%s'" methodName assemblyPath)
+
+        methods
+
+    let private getMethodSequencePoints (assemblyPath: string) (pdbReader: MetadataReader) (methodName: string) =
+        let methods = namedMethodDebugInfos assemblyPath pdbReader methodName
 
         [ for _, _, _, debugInfo in methods do
             yield!
@@ -1599,6 +1607,18 @@ $ code --diff {outFile} {expectedFile}
         let actualPoints = getMethodSequencePoints assemblyPath reader methodName
         if actualPoints <> expectedSequencePoints then
             failwith (sprintf "Expected method '%s' sequence points are different from PDB.\nExpected: %A\nActual: %A" methodName expectedSequencePoints actualPoints)
+
+    let private verifyMethodSequencePointDocuments (assemblyPath: string) (pdbReader: MetadataReader) (methodName: string) (expectedPoints: (string * Line * Col * Line * Col) list) =
+        let methods = namedMethodDebugInfos assemblyPath pdbReader methodName
+
+        let actualPoints =
+            [ for _, _, _, debugInfo in methods do
+                for sp in debugInfo.GetSequencePoints() do
+                    let document = Path.GetFileName(pdbReader.GetString (pdbReader.GetDocument sp.Document).Name)
+                    yield (document, Line sp.StartLine, Col sp.StartColumn, Line sp.EndLine, Col sp.EndColumn) ]
+
+        if actualPoints <> expectedPoints then
+            failwith (sprintf "Expected method '%s' sequence point documents are different from PDB.\nExpected: %A\nActual: %A" methodName expectedPoints actualPoints)
 
     let private verifyMethodSequencePointsInRange (assemblyPath: string) (reader: MetadataReader) (methodName: string) (Line startLine) (Line endLine) =
         let actualPoints = getMethodSequencePoints assemblyPath reader methodName
@@ -1840,6 +1860,8 @@ $ code --diff {outFile} {expectedFile}
             | VerifySequencePoints sp -> verifySequencePoints reader sp
             | VerifyMethodSequencePoints(methodName, sp) ->
                 verifyMethodSequencePoints (optOutputPath |> Option.defaultValue "") reader methodName sp
+            | VerifyMethodSequencePointDocuments(methodName, points) ->
+                verifyMethodSequencePointDocuments (optOutputPath |> Option.defaultValue "") reader methodName points
             | VerifyMethodSequencePointsInRange(methodName, startLine, endLine) ->
                 verifyMethodSequencePointsInRange (optOutputPath |> Option.defaultValue "") reader methodName startLine endLine
             | VerifyDocuments docs -> verifyDocuments reader (docs |> List.map(fun doc -> Path.Combine(outputPath, doc)))

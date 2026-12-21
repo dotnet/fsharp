@@ -500,6 +500,7 @@ let main1
             defaultCopyFSharpCore = defaultCopyFSharpCore,
             tryGetMetadataSnapshot = tryGetMetadataSnapshot,
             sdkDirOverride = None,
+            fsharpBinariesDirOverride = None,
             rangeForErrors = range0,
             compilationMode = CompilationMode.OneOff
         )

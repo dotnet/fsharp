@@ -4737,6 +4737,7 @@ type FsiEvaluationSession
             defaultCopyFSharpCore = CopyFSharpCoreFlag.No,
             tryGetMetadataSnapshot = tryGetMetadataSnapshot,
             sdkDirOverride = None,
+            fsharpBinariesDirOverride = None,
             rangeForErrors = range0
         )
 
