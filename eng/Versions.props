@@ -58,7 +58,7 @@
   <PropertyGroup>
     <!-- These have to be in sync with latest release branch -->
     <VSMajorVersion>18</VSMajorVersion>
-    <VSMinorVersion>8</VSMinorVersion>
+    <VSMinorVersion>15</VSMinorVersion>
     <VSGeneralVersion>$(VSMajorVersion).0</VSGeneralVersion>
     <VSAssemblyVersionPrefix>$(VSMajorVersion).$(VSMinorVersion).0</VSAssemblyVersionPrefix>
     <VSAssemblyVersion>$(VSAssemblyVersionPrefix).0</VSAssemblyVersion>
@@ -93,16 +93,16 @@
     <SystemReflectionEmitVersion>4.7.0</SystemReflectionEmitVersion>
 
     <!-- Shared version groups referenced by multiple PackageVersion entries in eng/Packages.props. -->
-    <!-- Shared pin for the editor packages in eng/Packages.props; must match 18.9.179 (resolved transitively
-         via Microsoft.CodeAnalysis.EditorFeatures / .LanguageServices.ExternalAccess 5.11.0). Full NU1109
-         rationale lives there, next to the 18.9.x pins. -->
-    <VisualStudioEditorPackagesVersion>18.12.46</VisualStudioEditorPackagesVersion>
-    <MicrosoftVisualStudioExtensibilityTestingVersion>0.1.800-beta</MicrosoftVisualStudioExtensibilityTestingVersion>
+    <!-- Shared pin for the editor packages in eng/Packages.props; must match the version resolved transitively
+         via Microsoft.CodeAnalysis.EditorFeatures / .LanguageServices.ExternalAccess. Full NU1109 rationale
+         lives there, next to the Visual Studio SDK pins. -->
+    <VisualStudioEditorPackagesVersion>18.13.5</VisualStudioEditorPackagesVersion>
+    <MicrosoftVisualStudioExtensibilityTestingVersion>5.6.0-2.26151.2</MicrosoftVisualStudioExtensibilityTestingVersion>
 
     <!-- Apex VS integration-test packages, consumed by-name via $(...) in
          vsintegration/tests/FSharp.Editor.Apex.IntegrationTests, so they stay properties here. -->
     <MicrosoftTestApexVisualStudioVersion>18.7.0-preview-1-11715-043</MicrosoftTestApexVisualStudioVersion>
-    <MSTestVersion>3.6.4</MSTestVersion>
+    <MSTestVersion>3.8.3</MSTestVersion>
 
     <!-- Read by name by the Arcade SDK (tools/VisualStudio.targets injects it into VSIX projects), so it must
          stay a property rather than being inlined into eng/Packages.props. -->

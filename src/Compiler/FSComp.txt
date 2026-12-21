@@ -1805,3 +1805,4 @@ featureTypeArgumentDependencyOrdering,"ordering explicit type arguments by their
 3925,optInlineMemberCannotUseBase,"An inline member cannot use 'base' or protected members unless those uses can be eliminated before the member itself is inlined."
 featureReraiseInComputationExpressions,"calls to 'reraise' in a computation expression handler"
 featureCaptureStructFieldReadsInQuotations,"reading fields of a captured struct local in a quotation"
+featureConstantInterpolatedStrings,"interpolated strings in constant expressions"

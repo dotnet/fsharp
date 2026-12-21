@@ -2333,7 +2333,7 @@ type AnonTypeGenerationTable() =
 
             let ilCtorDef =
                 (mkILSimpleStorageCtorWithParamNames (ilBaseTySpec, ilTy, [], flds, ILMemberAccess.Public, None, None))
-                    .With(customAttrs = mkILCustomAttrs [ GetDynamicDependencyAttribute g 0x660 ilTy ])
+                    .With(customAttrs = mkILCustomAttrs (GetDynamicDependencyAttributes g 0x660 ilTy))
 
             // Create a tycon that looks exactly like a record definition, to help drive the generation of equality/comparison code
             let m = range0
@@ -5830,15 +5830,19 @@ and GenAsmCode cenv cgbuf eenv (il, tyargs, args, returnTys, m) sequel =
             let after1 = CG.GenerateDelayMark cgbuf "fake_join"
             let after2 = CG.GenerateDelayMark cgbuf "fake_join"
             let after3 = CG.GenerateDelayMark cgbuf "fake_join"
+            let stackBefore = cgbuf.GetCurrentStack()
             CG.EmitInstrs cgbuf (pop 0) Push0 [ mkLdcInt32 0; I_brcmp(BI_brfalse, after2.CodeLabel) ]
 
             CG.SetMarkToHere cgbuf after1
             CG.EmitInstrs cgbuf (pop 0) (Push [ ilRetTy ]) [ AI_ldnull; I_unbox_any ilRetTy; I_br after3.CodeLabel ]
 
+            // The fake value is only on the stack on the never-taken path, so a spill in arg1 must not see it.
             CG.SetMarkToHere cgbuf after2
+            CG.SetStack cgbuf stackBefore
             GenExpr cenv cgbuf eenv arg1 Continue
             CG.EmitInstr cgbuf (pop 1) Push0 I_throw
             CG.SetMarkToHere cgbuf after3
+            CG.SetStack cgbuf (ilRetTy :: stackBefore)
             GenSequel cenv eenv.cloc cgbuf sequel
     | _ ->
         // float or float32 or float<_> or float32<_>
@@ -8616,6 +8620,8 @@ and GenDecisionTreeTarget cenv cgbuf stackAtTargets targetInfo sequel =
     let targetMarkBeforeBinds, targetMarkAfterBinds, eenvAtTarget, successExpr, vs, es, stateVarFlagsOpt, startMark, endMark =
         targetInfo
 
+    // Restore the incoming stack before bindings can emit debug points and spill it.
+    CG.SetStack cgbuf stackAtTargets
     CG.SetMarkToHere cgbuf targetMarkBeforeBinds
 
     cgbuf.EmitStartOfHiddenCode()
@@ -8624,7 +8630,6 @@ and GenDecisionTreeTarget cenv cgbuf stackAtTargets targetInfo sequel =
     let binds = mkInvisibleBinds vs es
     GenBindings cenv cgbuf eenvAtTarget binds stateVarFlagsOpt
     CG.SetMarkToHere cgbuf targetMarkAfterBinds
-    CG.SetStack cgbuf stackAtTargets
     (eenvAtTarget, successExpr, EndLocalScope(sequel, endMark))
 
 and GenDecisionTreeSwitch
@@ -12656,7 +12661,7 @@ and GenTypeDef cenv mgbuf lazyInitInfo eenv m (tycon: Tycon) : ILTypeRef option 
                                 None,
                                 eenv.imports
                             ))
-                                .With(customAttrs = mkILCustomAttrs [ GetDynamicDependencyAttribute g 0x660 ilThisTy ])
+                                .With(customAttrs = mkILCustomAttrs (GetDynamicDependencyAttributes g 0x660 ilThisTy))
 
                         yield ilMethodDef
                         // FSharp 1.0 bug 1988: Explicitly setting the ComVisible(true) attribute on an F# type causes an F# record to be emitted in a way that enables mutation for COM interop scenarios
