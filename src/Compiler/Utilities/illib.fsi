@@ -49,24 +49,8 @@ module internal PervasiveAutoOpens =
     /// We set the limit to be 80k to account for larger pointer sizes for when F# is running 64-bit.
     val LOH_SIZE_THRESHOLD_BYTES: int
 
-    val reportTime: (string -> unit)
-
     /// Get an initialization hole
     val getHole: r: 'a option ref -> 'a
-
-    type String with
-
-        member inline StartsWithOrdinal: value: string -> bool
-
-        member inline EndsWithOrdinal: value: string -> bool
-
-        member inline EndsWithOrdinalIgnoreCase: value: string -> bool
-
-        member inline IndexOfOrdinal: value: string -> int
-
-        member inline IndexOfOrdinal: value: string * startIndex: int -> int
-
-        member inline IndexOfOrdinal: value: string * startIndex: int * count: int -> int
 
     type Async with
 
@@ -109,6 +93,8 @@ module internal Array =
     val mapq: f: ('a -> 'a) -> inp: 'a[] -> 'a[] when 'a: not struct
 
     val inline tryPick: [<InlineIfLambda>] chooser: ('T -> 'U option) -> arr: 'T[] -> 'U option
+
+    val inline tryFindIndexV: [<InlineIfLambda>] predicate: ('T -> bool) -> arr: 'T[] -> int voption
 
     val lengthsEqAndForall2: p: ('a -> 'b -> bool) -> l1: 'a[] -> l2: 'b[] -> bool
 
@@ -181,6 +167,8 @@ module internal List =
     val splitAfter: n: int -> l: 'a list -> 'a list * 'a list
 
     val existsi: f: (int -> 'a -> bool) -> xs: 'a list -> bool
+
+    val inline tryPickV: [<InlineIfLambda>] chooser: ('T -> 'U voption) -> l: 'T list -> 'U voption
 
     val inline lengthsEqAndForall2: [<InlineIfLambda>] p: ('a -> 'b -> bool) -> l1: 'a list -> l2: 'b list -> bool
 

@@ -10,8 +10,13 @@ open System.Resources
 open System.Threading
 open System.Threading.Tasks
 
+open Microsoft.Internal.VisualStudio.Services.UnifiedSettings
+open Microsoft.VisualStudio
 open Microsoft.VisualStudio.FSharp.Editor
 open Microsoft.VisualStudio.FSharp.Interactive
+open Microsoft.VisualStudio.OLE.Interop
+open Microsoft.VisualStudio.Settings
+open Microsoft.VisualStudio.Threading
 open Microsoft.VisualStudio.Utilities.UnifiedSettings
 
 open Newtonsoft.Json
@@ -256,10 +261,65 @@ module UnifiedSettingsTests =
         interface IDisposable with
             member _.Dispose() = (migration :> IDisposable).Dispose()
 
+    let private unexpected () = invalidOp "Unexpected call."
+
+    #nowarn "57"
+
+    let private legacySettings (values: Dictionary<string, obj>) (roamingSyncComplete: Event<EventHandler, EventArgs>) =
+        { new ISettingsManager5 with
+            [<CLIEvent>]
+            member _.RoamingSyncComplete = roamingSyncComplete.Publish
+
+            member _.TryGetValue<'T>(name: string, value: byref<'T>) =
+                match values.TryGetValue name with
+                | true, stored ->
+                    value <- unbox<'T> stored
+                    GetValueResult.Success
+                | _ -> GetValueResult.Missing
+
+            member _.NamesStartingWith prefix =
+                values.Keys
+                |> Seq.filter (fun name -> name.StartsWith(prefix, StringComparison.Ordinal))
+                |> Seq.toArray
+
+            member _.SetValueAsync(name: string, value: obj, _: bool) =
+                values[name] <- value
+                Task.CompletedTask
+
+            member _.SetValueAsync(_: string, _: obj, _: bool, _: Nullable<bool>) : Task = unexpected ()
+
+            member _.TryGetValue<'T>(_: string, _: byref<'T>, _: byref<Nullable<bool>>) : GetValueResult = unexpected ()
+            member _.TryGetValue<'T>(_: ReadOnlySpan<char>, _: byref<'T>, _: byref<Nullable<bool>>) : GetValueResult = unexpected ()
+
+            member _.GetValueOrDefault<'T>(_: string, _: 'T) : 'T = unexpected ()
+            member _.GetOrCreateList(_, _) = unexpected ()
+            member _.GetSubset _ = unexpected ()
+            member _.SetSharedStore _ = unexpected ()
+            member _.SetOnlineStore _ = unexpected ()
+            member _.StoreUpdateLogger = unexpected ()
+            member _.GetRevision _ = unexpected ()
+            member _.ChangeSuppressor = unexpected ()
+            member _.DownloadOnlineSettings() = unexpected ()
+        }
+
+    #warnon "57"
+
+    let private refreshingMetadata (refresh: Task) =
+        { new IUnifiedSettingsMetadata with
+            member _.WaitForRefreshAsync _ = refresh
+            member _.GetMonikersMatchingPattern _ = Seq.empty
+            member _.GetMonikersMatchingPatterns(_: string[]) = unexpected ()
+            member _.GetSettingMonikerFromString _ = unexpected ()
+            member _.GetValueMonikerFromString _ = unexpected ()
+            member _.GetAdditionalSearchKeywords _ = unexpected ()
+            member _.GetEnumSettingChoicesAsync(_, _) = unexpected ()
+            member _.GetProvenance _ = unexpected ()
+        }
+
     [<Fact>]
-    let ``All 43 native settings roam individually and only Compiler is external`` () =
+    let ``All 44 native settings roam individually and only Compiler is external`` () =
         let settings = registrations ()
-        Assert.Equal(44, settings.Count)
+        Assert.Equal(45, settings.Count)
 
         let native =
             settings.Properties()
@@ -268,7 +328,7 @@ module UnifiedSettingsTests =
                 setting["type"].Value<string>() <> "external")
             |> Seq.toArray
 
-        Assert.Equal(43, native.Length)
+        Assert.Equal(44, native.Length)
 
         for property in native do
             let setting = property.Value
@@ -341,7 +401,7 @@ module UnifiedSettingsTests =
         let groups =
             [|
                 "debugging", "Debugging", [| "debugMode" |]
-                "fsiPreview", "FSI Preview", [| "preview" |]
+                "fsiPreview", "FSI Preview", [| "preview"; "useInteractiveWindow" |]
                 "misc", "Misc", [| "commandLineArgs"; "shadowCopy"; "useNetCore"; "preferAnyCpuVersion" |]
             |]
 
@@ -619,7 +679,7 @@ module UnifiedSettingsTests =
         Assert.Equal(Some 140, options.QuickInfo.DescriptionWidth)
 
     [<Fact>]
-    let ``Interactive configuration reads all six native settings`` () =
+    let ``Interactive configuration reads all seven native settings`` () =
         let host = NativeHost()
         let defaults = UnifiedSettings.readInteractive host.Reader
         Assert.True(defaults.PreferAnyCpuVersion)
@@ -628,12 +688,14 @@ module UnifiedSettingsTests =
         Assert.True(defaults.ShadowCopy)
         Assert.False(defaults.DebugMode)
         Assert.False(defaults.Preview)
+        Assert.False(defaults.UseInteractiveWindow)
         host.Set("languages.fsharp.interactive.preferAnyCpuVersion", false)
         host.Set("languages.fsharp.interactive.useNetCore", false)
         host.Set("languages.fsharp.interactive.commandLineArgs", "--warn:5")
         host.Set("languages.fsharp.interactive.shadowCopy", false)
         host.Set("languages.fsharp.interactive.debugMode", true)
         host.Set("languages.fsharp.interactive.preview", true)
+        host.Set("languages.fsharp.interactive.useInteractiveWindow", true)
         let changed = UnifiedSettings.readInteractive host.Reader
         Assert.False(changed.PreferAnyCpuVersion)
         Assert.False(changed.UseNetCore)
@@ -641,6 +703,7 @@ module UnifiedSettingsTests =
         Assert.False(changed.ShadowCopy)
         Assert.True(changed.DebugMode)
         Assert.True(changed.Preview)
+        Assert.True(changed.UseInteractiveWindow)
 
     [<Theory>]
     [<InlineData(false, false)>]
@@ -797,16 +860,46 @@ module UnifiedSettingsTests =
             host.Set("languages.fsharp.interactive.shadowCopy", false)
             host.Set("languages.fsharp.interactive.debugMode", true)
             host.Set("languages.fsharp.interactive.preview", true)
+            host.Set("languages.fsharp.interactive.useInteractiveWindow", true)
             Assert.False(Session.SessionsProperties.useAnyCpuVersion)
             Assert.False(Session.SessionsProperties.fsiUseNetCore)
             Assert.Equal("--warn:5", Session.SessionsProperties.fsiArgs)
             Assert.False(Session.SessionsProperties.fsiShadowCopy)
             Assert.True(Session.SessionsProperties.fsiDebugMode)
             Assert.True(Session.SessionsProperties.fsiPreview)
+            Assert.True(Session.SessionsProperties.fsiUseInteractiveWindow)
             subscription.Dispose()
             Assert.Equal(0, host.SubscriptionCount)
             host.Reset "languages.fsharp.interactive.preview"
             Assert.True(Session.SessionsProperties.fsiPreview)
+        finally
+            Session.SessionsProperties.Update original
+
+    [<Theory>]
+    [<InlineData(false, true)>]
+    [<InlineData(true, false)>]
+    let ``The classic window claims Alt+Enter only while the Interactive Window setting is off``
+        (useInteractiveWindow: bool, claimed: bool)
+        =
+        let original = Session.SessionsProperties.Current
+
+        try
+            Session.SessionsProperties.Update
+                { original with
+                    UseInteractiveWindow = useInteractiveWindow
+                }
+
+            let mutable group = VSConstants.VsStd11
+
+            let commands =
+                [|
+                    OLECMD(cmdID = uint32 VSConstants.VSStd11CmdID.ExecuteSelectionInInteractive)
+                |]
+
+            (FsiCommandFilter null :> IOleCommandTarget).QueryStatus(&group, 1u, commands, IntPtr.Zero)
+            |> ignore
+
+            Assert.Equal(claimed, commands[0].cmdf <> 0u)
         finally
             Session.SessionsProperties.Update original
 
@@ -1046,6 +1139,37 @@ module UnifiedSettingsTests =
             let! _ = Assert.ThrowsAnyAsync<OperationCanceledException>(fun () -> fixture.Run(cancellation.Token))
             Assert.Empty fixture.Native.Values
             Assert.Empty fixture.Checkpoints
+        }
+
+    [<Fact(Timeout = 60000)>]
+    let ``Starting the migration does not wait for the settings refresh`` () =
+        task {
+            let refresh =
+                TaskCompletionSource<unit>(TaskCreationOptions.RunContinuationsAsynchronously)
+
+            let roamingSyncComplete = Event<EventHandler, EventArgs>()
+            let legacy = Dictionary<string, obj>(StringComparer.Ordinal)
+            legacy[UnifiedSettingsMigration.editorKey "FormattingOptions"] <- "{\"FormatOnPaste\":true}"
+            let native = NativeHost()
+            use context = new JoinableTaskContext()
+            let pending = context.CreateCollection()
+
+            use _ =
+                UnifiedSettingsMigration.start
+                    (context.CreateFactory pending)
+                    native.Manager
+                    (legacySettings legacy roamingSyncComplete)
+                    (refreshingMetadata refresh.Task)
+                    CancellationToken.None
+
+            Assert.Empty native.Values
+            refresh.SetResult()
+            do! pending.JoinTillEmptyAsync()
+            Assert.Equal(box true, native.Values["languages.fsharp.formatting.formatOnPaste"])
+            Assert.DoesNotContain(UnifiedSettingsMigration.CompletionKey, legacy)
+            roamingSyncComplete.Trigger(null, EventArgs.Empty)
+            do! pending.JoinTillEmptyAsync()
+            Assert.Equal(box true, legacy[UnifiedSettingsMigration.CompletionKey])
         }
 
     [<Fact>]
