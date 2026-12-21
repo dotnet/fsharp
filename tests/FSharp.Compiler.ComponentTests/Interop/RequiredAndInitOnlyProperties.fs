@@ -476,7 +476,7 @@ let main _ =
     0
 """
 
-    [<Theory>]
+    [<TheoryForNETCOREAPP>]
     [<InlineData("if not ((sprintf \"%A\" <@ fun (s: WithSet) -> WithInit(K = s.K) @>).Contains \"PropertySet\") then failwith \"no PropertySet\"")>]
     [<InlineData("if Q.Run((fun (s: WithSet) -> WithInit(K = s.K)), WithSet(K = 7)).K <> 7 then failwith \"expression\"")>]
     [<InlineData("let f = LeafExpressionConverter.EvaluateQuotation <@ fun (s: WithSet) -> WithInit(K = s.K) @> :?> (WithSet -> WithInit) in if (f (WithSet(K = 5))).K <> 5 then failwith \"eval\"")>]
@@ -491,7 +491,7 @@ let main _ =
         |> compileAndRun
         |> shouldSucceed
 
-    [<Theory>]
+    [<TheoryForNETCOREAPP>]
     [<InlineData("<@ let x = 1 in Q.ByIn(&x) @> |> ignore", 462)>]
     [<InlineData("<@ fun (w: WithInit) -> w.K <- 1 @> |> ignore", 810)>]
     let ``Quotations still reject byrefs under modifiers and init-only sets after construction`` (body: string, errorCode: int) =
