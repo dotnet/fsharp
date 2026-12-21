@@ -3,11 +3,28 @@
 namespace FSharp.Compiler.CodeAnalysis
 
 open System
+open System.IO.MemoryMappedFiles
+open System.Reflection.Metadata
 open FSharp.Compiler.NameResolution
 open FSharp.Compiler.Text
 open FSharp.Compiler.TcGlobals
 
-/// Stores a list of item key strings and their ranges in a memory mapped file.
+/// The bytes of a key store. A memory mapped section costs a kernel handle and at least a page,
+/// so stores smaller than 64 KB are byte arrays.
+[<RequireQualifiedAccess; NoEquality; NoComparison>]
+type internal KeyStoreBytes =
+    | InArray of bytes: byte[]
+    | InSection of section: MemoryMappedFile * length: int
+
+    interface IDisposable
+
+    /// Takes what has been written to the builder and clears it. ValueNone when nothing was written.
+    static member TryBuildAndReset: builder: BlobBuilder -> KeyStoreBytes voption
+
+    /// Calls f with the address and the length of the bytes. The address is valid until f returns.
+    member Read: f: (nativeint -> int -> 'T) -> 'T
+
+/// Stores a list of item key strings and their ranges.
 [<Sealed>]
 type internal ItemKeyStore =
     interface IDisposable

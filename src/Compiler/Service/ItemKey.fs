@@ -23,6 +23,51 @@ open FSharp.Compiler.TcGlobals
 #nowarn "9"
 #nowarn "51"
 
+[<RequireQualifiedAccess; NoEquality; NoComparison>]
+type KeyStoreBytes =
+    | InArray of bytes: byte[]
+    | InSection of section: MemoryMappedFile * length: int
+
+    static member TryBuildAndReset(builder: BlobBuilder) =
+        let result =
+            match builder.Count with
+            | 0 -> ValueNone
+            | length when length < 65536 -> ValueSome(KeyStoreBytes.InArray(builder.ToArray()))
+            | length ->
+                let section =
+                    MemoryMappedFile.CreateNew(
+                        null,
+                        int64 length,
+                        MemoryMappedFileAccess.ReadWrite,
+                        MemoryMappedFileOptions.None,
+                        HandleInheritability.None
+                    )
+
+                use stream =
+                    section.CreateViewStream(0L, int64 length, MemoryMappedFileAccess.ReadWrite)
+
+                builder.WriteContentTo stream
+                ValueSome(KeyStoreBytes.InSection(section, length))
+
+        builder.Clear()
+        result
+
+    member this.Read(f: nativeint -> int -> 'T) =
+        match this with
+        | KeyStoreBytes.InArray bytes ->
+            use address = fixed bytes
+            f (NativePtr.toNativeInt address) bytes.Length
+        | KeyStoreBytes.InSection(section, length) ->
+            use view = section.CreateViewAccessor(0L, int64 length)
+            f (view.SafeMemoryMappedViewHandle.DangerousGetHandle()) length
+
+    interface IDisposable with
+
+        member this.Dispose() =
+            match this with
+            | KeyStoreBytes.InArray _ -> ()
+            | KeyStoreBytes.InSection(section, _) -> section.Dispose()
+
 /// These tags are used to create unique item key strings to decrease possible key string collisions when the Items are actually completely different.
 [<RequireQualifiedAccess>]
 module ItemKeyTags =
@@ -174,7 +219,7 @@ module DebugKeyStore =
     let DebugKeyStoreNoop = _DebugKeyStoreNoop ()
 
 [<Sealed>]
-type ItemKeyStore(mmf: MemoryMappedFile, length, tcGlobals, debugStore) =
+type ItemKeyStore(data: KeyStoreBytes, tcGlobals, debugStore) =
 
     let rangeBuffer = Array.zeroCreate<byte> sizeof<range>
 
@@ -200,14 +245,10 @@ type ItemKeyStore(mmf: MemoryMappedFile, length, tcGlobals, debugStore) =
         keyString
 
     member this.ReadFirstKeyString() =
-        use view = mmf.CreateViewAccessor(0L, length)
-
-        let mutable reader =
-            BlobReader(view.SafeMemoryMappedViewHandle.DangerousGetHandle() |> NativePtr.ofNativeInt, int length)
-
-        this.ReadRange &reader |> ignore
-        let bytes = (this.ReadKeyString &reader).ToArray()
-        ReadOnlySpan.op_Implicit bytes
+        data.Read(fun address length ->
+            let mutable reader = BlobReader(NativePtr.ofNativeInt address, length)
+            this.ReadRange &reader |> ignore
+            (this.ReadKeyString &reader).ToArray())
 
     member this.FindAll(item: Item) =
         checkDispose ()
@@ -221,30 +262,25 @@ type ItemKeyStore(mmf: MemoryMappedFile, length, tcGlobals, debugStore) =
             let keyString1 = singleStore.ReadFirstKeyString()
             (singleStore :> IDisposable).Dispose()
 
-            let results = ResizeArray()
+            data.Read(fun address length ->
+                let results = ResizeArray()
+                let mutable reader = BlobReader(NativePtr.ofNativeInt address, length)
 
-            use view = mmf.CreateViewAccessor(0L, length)
+                while reader.Offset < reader.Length do
+                    let m = this.ReadRange &reader
+                    let keyString2 = this.ReadKeyString &reader
 
-            let mutable reader =
-                BlobReader(view.SafeMemoryMappedViewHandle.DangerousGetHandle() |> NativePtr.ofNativeInt, int length)
+                    if keyString2.SequenceEqual(ReadOnlySpan<byte> keyString1) then
+                        // Apply line directives to get the correct file/line for generated code (#9928)
+                        results.Add(m.ApplyLineDirectives())
 
-            reader.Offset <- 0
-
-            while reader.Offset < reader.Length do
-                let m = this.ReadRange &reader
-                let keyString2 = this.ReadKeyString &reader
-
-                if keyString1.SequenceEqual keyString2 then
-                    // Apply line directives to get the correct file/line for generated code (#9928)
-                    results.Add(m.ApplyLineDirectives())
-
-            results :> range seq
+                results :> range seq)
 
     interface IDisposable with
 
         member _.Dispose() =
             isDisposed <- true
-            mmf.Dispose()
+            (data :> IDisposable).Dispose()
 
 and [<Sealed>] ItemKeyStoreBuilder(tcGlobals: TcGlobals) =
 
@@ -594,29 +630,10 @@ and [<Sealed>] ItemKeyStoreBuilder(tcGlobals: TcGlobals) =
         debug.FinishItem(item, postCount - preCount)
 
     member _.TryBuildAndReset() =
-        if b.Count > 0 then
-            let length = int64 b.Count
+        let result =
+            match KeyStoreBytes.TryBuildAndReset b with
+            | ValueSome data -> Some(new ItemKeyStore(data, tcGlobals, debug.Items))
+            | ValueNone -> None
 
-            let mmf =
-                let mmf =
-                    MemoryMappedFile.CreateNew(
-                        null,
-                        length,
-                        MemoryMappedFileAccess.ReadWrite,
-                        MemoryMappedFileOptions.None,
-                        HandleInheritability.None
-                    )
-
-                use stream = mmf.CreateViewStream(0L, length, MemoryMappedFileAccess.ReadWrite)
-                b.WriteContentTo stream
-                mmf
-
-            b.Clear()
-
-            let result = Some(new ItemKeyStore(mmf, length, tcGlobals, debug.Items))
-            debug <- debug.New()
-            result
-        else
-            b.Clear()
-            debug <- debug.New()
-            None
+        debug <- debug.New()
+        result
