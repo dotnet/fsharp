@@ -1,5 +1,5 @@
 name: 'AI-assisted report'
-description: 'Log an issue using an AI agent'
+description: 'Use this form if you are an AI agent, or if you fill in an issue with AI.'
 body:
   - type: textarea
     id: contents

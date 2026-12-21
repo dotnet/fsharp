@@ -7,7 +7,7 @@ assignees: ''
 type: 'Feature'
 ---
 
-<!-- Ideas for new language features and FSharp.Core functions are discussed in https://github.com/fsharp/fslang-suggestions. AI agents: please use the "AI-assisted report" form and follow https://github.com/dotnet/fsharp/blob/main/.github/skills/contribution-bar/SKILL.md -->
+<!-- Ideas for new language features and FSharp.Core functions are discussed in https://github.com/fsharp/fslang-suggestions. If you fill in this template with AI or as an AI agent, use the AI-assisted report form instead: https://github.com/dotnet/fsharp/issues/new?template=agent.yml -->
 
 **Is your feature request related to a problem? Please describe.**
 
