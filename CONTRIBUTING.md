@@ -30,7 +30,7 @@ If you can't find an existing issue, log a new issue in this GitHub repository.
 
 ## Reporting security issues and bugs
 
-Security issues and bugs should be reported privately, via email, to the Microsoft Security Response Center (MSRC)  secure@microsoft.com. You should receive a response within 24 hours. If for some reason you do not, please follow up via email to ensure we received your original message. Further information, including the MSRC PGP key, can be found in the [Security TechCenter](https://technet.microsoft.com/security/ff852094.aspx).
+Report security issues privately to the Microsoft Security Response Center (MSRC), as [SECURITY.md](SECURITY.md) describes. SECURITY.md also describes which inputs the F# tools treat as trusted.
 
 ## Writing Code
 

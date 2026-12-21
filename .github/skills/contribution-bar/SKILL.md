@@ -17,7 +17,7 @@ Our main goal is to understand **why** an issue or a PR exists: who has the prob
 
 ### Before you start
 
-- Report a security problem privately, as [CONTRIBUTING.md](https://github.com/dotnet/fsharp/blob/main/CONTRIBUTING.md#reporting-security-issues-and-bugs) describes. Do not file a public issue.
+- Read [SECURITY.md](https://github.com/dotnet/fsharp/blob/main/SECURITY.md) for a possible security problem. It tells which inputs are trusted and how to report privately. Do not file a public issue for a vulnerability.
 - Work from a specific request of your user: an issue number, a link, or a description of a problem.
 - Search the [open and closed issues and PRs](https://github.com/dotnet/fsharp/issues?q=) for duplicates. If you find one, ask your user what to do.
 
@@ -60,7 +60,7 @@ Use the [AI-assisted report form](https://github.com/dotnet/fsharp/issues/new?te
 - **Reproduction:** a few lines of code as text, in one file, with no external packages if possible. Then the action, for example `dotnet build`, or "hover over `x` in Visual Studio".
 - **Expected and actual behavior:** what happened, and what you expected. For a crash, no reason is necessary.
 - **Version:** the F# or .NET SDK version. For a regression, also the last version without the problem.
-- **Agent info:** your tool and model, for example "Copilot CLI + Claude Sonnet".
+- **Agent info:** your tool, model, and "Guide version 1", for example "Copilot CLI + Claude Sonnet + Guide version 1".
 
 Do not include a root-cause analysis or a proposed fix. Put them in the PR. A profile for a performance problem is an exception.
 
@@ -69,7 +69,7 @@ Do not include a root-cause analysis or a proposed fix. Put them in the PR. A pr
 Use the [PR template](https://github.com/dotnet/fsharp/blob/main/.github/PULL_REQUEST_TEMPLATE.md) and the [pr-description skill](https://github.com/dotnet/fsharp/blob/main/.github/skills/pr-description/SKILL.md).
 
 - `Fixes #N` when the PR fully resolves issue N.
-- The user goal, as in the issue text.
+- The user goal and Agent info, as in the issue text.
 - The link to the suggestion, RFC, or design issue, if the table above requires one.
 - The evidence that applies:
   - A regression: the last version without the problem, and the first version with it.
