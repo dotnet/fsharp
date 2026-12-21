@@ -446,3 +446,58 @@ type RAIOFS() =
         |> compile
         |> shouldFail
         |> withSingleDiagnostic (Warning 202, Line 6, Col 7, Line 6, Col 21, "This attribute is currently unsupported by the F# compiler. Applying it will not achieve its intended effect.")
+
+    let csharpInitQuotationLib =
+        CSharp """
+    using System;
+    using System.Linq.Expressions;
+    namespace InitQ
+    {
+        public sealed class WithInit { public int K { get; init; } }
+        public sealed class WithSet { public int K { get; set; } }
+        public sealed class WithReq { public required int K { get; init; } }
+        public sealed class G<T> { public T V { get; init; } }
+        public static class Q
+        {
+            public static R Run<T, R>(Expression<Func<T, R>> e, T arg) => e.Compile()(arg);
+            public static int ByIn(in int x) => x;
+        }
+    }""" |> withCSharpLanguageVersion CSharpLanguageVersion.Preview |> withName "csLib"
+
+    let initQuotationSource (body: string) =
+        $"""
+open System.Linq
+open FSharp.Linq.RuntimeHelpers
+open InitQ
+
+[<EntryPoint>]
+let main _ =
+    {body}
+    0
+"""
+
+    [<Theory>]
+    [<InlineData("if not ((sprintf \"%A\" <@ fun (s: WithSet) -> WithInit(K = s.K) @>).Contains \"PropertySet\") then failwith \"no PropertySet\"")>]
+    [<InlineData("if Q.Run((fun (s: WithSet) -> WithInit(K = s.K)), WithSet(K = 7)).K <> 7 then failwith \"expression\"")>]
+    [<InlineData("let f = LeafExpressionConverter.EvaluateQuotation <@ fun (s: WithSet) -> WithInit(K = s.K) @> :?> (WithSet -> WithInit) in if (f (WithSet(K = 5))).K <> 5 then failwith \"eval\"")>]
+    [<InlineData("if (LeafExpressionConverter.EvaluateQuotation <@ WithReq(K = 1) @> :?> WithReq).K <> 1 then failwith \"required\"")>]
+    [<InlineData("if (LeafExpressionConverter.EvaluateQuotation <@ G<int>(V = 3) @> :?> G<int>).V <> 3 then failwith \"generic\"")>]
+    [<InlineData("if (query { for x in [1; 2].AsQueryable() do select (WithInit(K = x)) } |> Seq.map _.K |> Seq.toList) <> [1; 2] then failwith \"query\"")>]
+    [<InlineData("let f = LeafExpressionConverter.EvaluateQuotation <@ fun (s: WithSet) -> WithSet(K = s.K) @> :?> (WithSet -> WithSet) in if (f (WithSet(K = 4))).K <> 4 then failwith \"set\"")>]
+    let ``Issue 21127 - init-only setters can be quoted`` (body: string) =
+        FSharp (initQuotationSource body)
+        |> asExe
+        |> withReferences [csharpInitQuotationLib]
+        |> compileAndRun
+        |> shouldSucceed
+
+    [<Theory>]
+    [<InlineData("<@ let x = 1 in Q.ByIn(&x) @> |> ignore", 462)>]
+    [<InlineData("<@ fun (w: WithInit) -> w.K <- 1 @> |> ignore", 810)>]
+    let ``Quotations still reject byrefs under modifiers and init-only sets after construction`` (body: string, errorCode: int) =
+        FSharp (initQuotationSource body)
+        |> asExe
+        |> withReferences [csharpInitQuotationLib]
+        |> compile
+        |> shouldFail
+        |> withErrorCode errorCode
