@@ -77,7 +77,7 @@ module internal Utils =
             warning (
                 Failure(
                     sprintf
-                        "Note: an unexpected exception in fsi.exe readline console support. Consider starting fsi.exe with the --no-readline option and report the stack trace below to the .NET or Mono implementors\n%s\n%s\n"
+                        "Note: an unexpected exception in fsi.exe readline console support. Consider starting fsi.exe with the --no-readline option and report the stack trace below to the .NET implementors\n%s\n%s\n"
                         e.Message
                         e.StackTrace
                 )

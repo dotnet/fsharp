@@ -596,7 +596,7 @@ module MainModuleBuilder =
             if not (String.IsNullOrEmpty(tcConfig.win32manifest)) then
                 tcConfig.win32manifest
 
-            // don't embed a manifest if target is not an exe, if manifest is specifically excluded, if another native resource is being included, or if running on mono
+            // don't embed a manifest if target is not an exe, if manifest is specifically excluded, or if another native resource is being included
             elif
                 not tcConfig.target.IsExe
                 || not tcConfig.includewin32manifest

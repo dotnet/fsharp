@@ -510,8 +510,7 @@ type TcConfigBuilder =
         mutable printAllSignatureFiles: bool
         mutable xmlDocOutputFile: string option
         mutable stats: bool
-        mutable generateFilterBlocks:
-            bool (* Previously marked with: `don't generate filter blocks due to bugs on Mono`. However, the related bug has been fixed: https://github.com/dotnet/linker/issues/2181 *)
+        mutable generateFilterBlocks: bool
 
         mutable signer: string option
         mutable container: string option
@@ -761,7 +760,7 @@ type TcConfigBuilder =
             printAllSignatureFiles = false
             xmlDocOutputFile = None
             stats = false
-            generateFilterBlocks = false (* This was set as false due to an older bug in Mono https://github.com/dotnet/linker/issues/2181. This has been fixed in the meantime. *)
+            generateFilterBlocks = false
 
             signer = None
             container = None
@@ -1240,15 +1239,10 @@ type TcConfig private (data: TcConfigBuilder, validate: bool) =
                 | None ->
                     match data.resolutionEnvironment with
                     | LegacyResolutionEnvironment.CompilationAndEvaluation ->
-                        // Default compilation-and-execution-time references on .NET Framework and Mono, e.g. for F# Interactive
+                        // Default compilation-and-execution-time references on .NET Framework, e.g. for F# Interactive
                         // In the current way of doing things, F# Interactive refers to implementation assemblies.
                         let runtimeRoot = RuntimeEnvironment.GetRuntimeDirectory().TrimEnd('/', '\\')
                         yield runtimeRoot
-
-                        let runtimeRootFacades = Path.Combine(runtimeRoot, "Facades")
-
-                        if FileSystem.DirectoryExistsShim runtimeRootFacades then
-                            yield runtimeRootFacades // System.Runtime.dll is in /usr/lib/mono/4.5/Facades
 
                         let runtimeRootWPF = Path.Combine(runtimeRoot, "WPF")
 

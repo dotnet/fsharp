@@ -442,7 +442,6 @@ module DiagnosticsLoggerExtensions =
 
                 preserveStackTrace.Invoke(exn, null) |> ignore
         with _ ->
-            // This is probably only the mono case.
             Debug.Assert(false, "Could not preserve stack trace for watson exception.")
             ()
 
