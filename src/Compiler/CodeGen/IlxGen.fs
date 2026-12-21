@@ -2708,6 +2708,7 @@ type CodeGenBuffer(m: range, mgbuf: AssemblyBuilder, methodName, alreadyUsedArgs
     let locals = ResizeArray<(string * (Mark * Mark)) list * ILType * bool * bool>(10)
     let codebuf = ResizeArray<ILInstr>(200)
     let exnSpecs = ResizeArray<ILExceptionSpec>(10)
+    let freeSpillLocals = Dictionary<ILType, Stack<int>>(HashIdentity.Structural)
 
     // Keep track of the current stack so we can spill stuff when we hit a "try" when some stuff
     // is on the stack.
@@ -2811,6 +2812,29 @@ type CodeGenBuffer(m: range, mgbuf: AssemblyBuilder, methodName, alreadyUsedArgs
         let idx, ty = local
         cgbuf.EmitInstr(pop 0, Push [ ty ], mkLdloc (uint16 idx))
 
+    /// Spill the whole stack to locals that are only live until 'ReloadPooledLocals' and so can be
+    /// shared by later spills. They are never reallocated for user values.
+    member private cgbuf.SpillStackToPooledLocals() =
+        [
+            for ty in stack ->
+                let idx =
+                    match freeSpillLocals.TryGetValue ty with
+                    | true, free when free.Count > 0 -> free.Pop()
+                    | _ -> cgbuf.AllocLocal([], ty, false, false)
+
+                cgbuf.EmitInstr(pop 1, Push0, mkStloc (uint16 idx))
+                idx, ty
+        ]
+
+    /// Reload locals spilled by 'SpillStackToPooledLocals' and return their slots to the pool.
+    member private cgbuf.ReloadPooledLocals(spilled: (int * ILType) list) =
+        for idx, ty as local in List.rev spilled do
+            cgbuf.ReloadFromLocal local
+
+            match freeSpillLocals.TryGetValue ty with
+            | true, free -> free.Push idx
+            | _ -> freeSpillLocals[ty] <- Stack [ idx ]
+
     /// Run 'genCode' at an empty evaluation stack, restoring anything pending underneath afterwards.
     /// 'localloc' is rejected by the JIT unless the stack holds nothing but its size argument.
     member cgbuf.EmitLocallocCode(genCode: unit -> unit) =
@@ -2820,13 +2844,12 @@ type CodeGenBuffer(m: range, mgbuf: AssemblyBuilder, methodName, alreadyUsedArgs
             let pendingLocals = [ for ty in stack -> cgbuf.SpillToLocal(ty, false) ]
             cgbuf.AssertEmptyStack()
             genCode ()
-            let resultLocals = [ for ty in stack -> cgbuf.SpillToLocal(ty, true) ]
+            let resultLocals = cgbuf.SpillStackToPooledLocals()
 
             for local in List.rev pendingLocals do
                 cgbuf.ReloadFromLocal local
 
-            for local in List.rev resultLocals do
-                cgbuf.ReloadFromLocal local
+            cgbuf.ReloadPooledLocals resultLocals
         | _ -> genCode ()
 
     member private _.EnsureNopBetweenDebugPoints() =
@@ -2852,7 +2875,7 @@ type CodeGenBuffer(m: range, mgbuf: AssemblyBuilder, methodName, alreadyUsedArgs
                 if uninitializedThisOnStackCount > 0 then
                     []
                 else
-                    [ for ty in stack -> cgbuf.SpillToLocal(ty, true) ]
+                    cgbuf.SpillStackToPooledLocals()
 
             let attr = GenILSourceMarker g m
             let i = I_seqpoint attr
@@ -2874,8 +2897,7 @@ type CodeGenBuffer(m: range, mgbuf: AssemblyBuilder, methodName, alreadyUsedArgs
 
             anyDocument <- Some attr.Document
 
-            for local in List.rev spilled do
-                cgbuf.ReloadFromLocal local
+            cgbuf.ReloadPooledLocals spilled
 
     // Emit FeeFee breakpoints for hidden code, see https://blogs.msdn.microsoft.com/jmstall/2005/06/19/line-hidden-and-0xfeefee-sequence-points/
     member cgbuf.EmitStartOfHiddenCode() =

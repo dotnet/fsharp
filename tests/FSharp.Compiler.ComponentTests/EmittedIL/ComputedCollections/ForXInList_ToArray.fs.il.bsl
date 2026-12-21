@@ -607,8 +607,7 @@
              int32 V_3,
              int32 V_4,
              valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ArrayCollector`1<int32>& V_5,
-             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ArrayCollector`1<int32>& V_6,
-             class [runtime]System.IDisposable V_7)
+             class [runtime]System.IDisposable V_6)
     IL_0000:  nop
     IL_0001:  ldarg.0
     IL_0002:  callvirt   instance class [runtime]System.Collections.Generic.IEnumerator`1<!0> class [runtime]System.Collections.Generic.IEnumerable`1<int32>::GetEnumerator()
@@ -637,8 +636,8 @@
       IL_0027:  call       instance void valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ArrayCollector`1<int32>::Add(!0)
       IL_002c:  nop
       IL_002d:  ldloca.s   V_0
-      IL_002f:  stloc.s    V_6
-      IL_0031:  ldloc.s    V_6
+      IL_002f:  stloc.s    V_5
+      IL_0031:  ldloc.s    V_5
       IL_0033:  ldloc.2
       IL_0034:  ldloc.3
       IL_0035:  add
@@ -657,11 +656,11 @@
     {
       IL_0049:  ldloc.1
       IL_004a:  isinst     [runtime]System.IDisposable
-      IL_004f:  stloc.s    V_7
-      IL_0051:  ldloc.s    V_7
+      IL_004f:  stloc.s    V_6
+      IL_0051:  ldloc.s    V_6
       IL_0053:  brfalse.s  IL_005d
 
-      IL_0055:  ldloc.s    V_7
+      IL_0055:  ldloc.s    V_6
       IL_0057:  callvirt   instance void [runtime]System.IDisposable::Dispose()
       IL_005c:  endfinally
       IL_005d:  endfinally
@@ -787,15 +786,14 @@
              class [runtime]System.Collections.Generic.IEnumerator`1<int32> V_1,
              int32 V_2,
              valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ArrayCollector`1<int32>& V_3,
-             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ArrayCollector`1<int32>& V_4,
-             class [runtime]System.IDisposable V_5)
+             class [runtime]System.IDisposable V_4)
     IL_0000:  nop
     IL_0001:  ldarg.1
     IL_0002:  callvirt   instance class [runtime]System.Collections.Generic.IEnumerator`1<!0> class [runtime]System.Collections.Generic.IEnumerable`1<int32>::GetEnumerator()
     IL_0007:  stloc.1
     .try
     {
-      IL_0008:  br.s       IL_0028
+      IL_0008:  br.s       IL_0026
 
       IL_000a:  ldloc.1
       IL_000b:  callvirt   instance !0 class [runtime]System.Collections.Generic.IEnumerator`1<int32>::get_Current()
@@ -807,34 +805,34 @@
       IL_0016:  ldnull
       IL_0017:  callvirt   instance !1 class [FSharp.Core]Microsoft.FSharp.Core.FSharpFunc`2<class [FSharp.Core]Microsoft.FSharp.Core.Unit,class [FSharp.Core]Microsoft.FSharp.Core.Unit>::Invoke(!0)
       IL_001c:  pop
-      IL_001d:  stloc.s    V_4
-      IL_001f:  ldloc.s    V_4
-      IL_0021:  ldloc.2
-      IL_0022:  call       instance void valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ArrayCollector`1<int32>::Add(!0)
-      IL_0027:  nop
-      IL_0028:  ldloc.1
-      IL_0029:  callvirt   instance bool [runtime]System.Collections.IEnumerator::MoveNext()
-      IL_002e:  brtrue.s   IL_000a
+      IL_001d:  stloc.3
+      IL_001e:  ldloc.3
+      IL_001f:  ldloc.2
+      IL_0020:  call       instance void valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ArrayCollector`1<int32>::Add(!0)
+      IL_0025:  nop
+      IL_0026:  ldloc.1
+      IL_0027:  callvirt   instance bool [runtime]System.Collections.IEnumerator::MoveNext()
+      IL_002c:  brtrue.s   IL_000a
 
-      IL_0030:  leave.s    IL_0047
+      IL_002e:  leave.s    IL_0045
 
     }  
     finally
     {
-      IL_0032:  ldloc.1
-      IL_0033:  isinst     [runtime]System.IDisposable
-      IL_0038:  stloc.s    V_5
-      IL_003a:  ldloc.s    V_5
-      IL_003c:  brfalse.s  IL_0046
+      IL_0030:  ldloc.1
+      IL_0031:  isinst     [runtime]System.IDisposable
+      IL_0036:  stloc.s    V_4
+      IL_0038:  ldloc.s    V_4
+      IL_003a:  brfalse.s  IL_0044
 
-      IL_003e:  ldloc.s    V_5
-      IL_0040:  callvirt   instance void [runtime]System.IDisposable::Dispose()
-      IL_0045:  endfinally
-      IL_0046:  endfinally
+      IL_003c:  ldloc.s    V_4
+      IL_003e:  callvirt   instance void [runtime]System.IDisposable::Dispose()
+      IL_0043:  endfinally
+      IL_0044:  endfinally
     }  
-    IL_0047:  ldloca.s   V_0
-    IL_0049:  call       instance !0[] valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ArrayCollector`1<int32>::Close()
-    IL_004e:  ret
+    IL_0045:  ldloca.s   V_0
+    IL_0047:  call       instance !0[] valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ArrayCollector`1<int32>::Close()
+    IL_004c:  ret
   } 
 
   .method public static int32[]  f4(class [FSharp.Core]Microsoft.FSharp.Core.FSharpFunc`2<class [FSharp.Core]Microsoft.FSharp.Core.Unit,class [FSharp.Core]Microsoft.FSharp.Core.Unit> f,
@@ -849,16 +847,14 @@
              class [runtime]System.Collections.Generic.IEnumerator`1<int32> V_1,
              int32 V_2,
              valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ArrayCollector`1<int32>& V_3,
-             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ArrayCollector`1<int32>& V_4,
-             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ArrayCollector`1<int32>& V_5,
-             class [runtime]System.IDisposable V_6)
+             class [runtime]System.IDisposable V_4)
     IL_0000:  nop
     IL_0001:  ldarg.2
     IL_0002:  callvirt   instance class [runtime]System.Collections.Generic.IEnumerator`1<!0> class [runtime]System.Collections.Generic.IEnumerable`1<int32>::GetEnumerator()
     IL_0007:  stloc.1
     .try
     {
-      IL_0008:  br.s       IL_0034
+      IL_0008:  br.s       IL_0030
 
       IL_000a:  ldloc.1
       IL_000b:  callvirt   instance !0 class [runtime]System.Collections.Generic.IEnumerator`1<int32>::get_Current()
@@ -870,40 +866,40 @@
       IL_0016:  ldnull
       IL_0017:  callvirt   instance !1 class [FSharp.Core]Microsoft.FSharp.Core.FSharpFunc`2<class [FSharp.Core]Microsoft.FSharp.Core.Unit,class [FSharp.Core]Microsoft.FSharp.Core.Unit>::Invoke(!0)
       IL_001c:  pop
-      IL_001d:  stloc.s    V_4
-      IL_001f:  ldloc.s    V_4
-      IL_0021:  ldarg.1
-      IL_0022:  ldnull
-      IL_0023:  callvirt   instance !1 class [FSharp.Core]Microsoft.FSharp.Core.FSharpFunc`2<class [FSharp.Core]Microsoft.FSharp.Core.Unit,class [FSharp.Core]Microsoft.FSharp.Core.Unit>::Invoke(!0)
-      IL_0028:  pop
-      IL_0029:  stloc.s    V_5
-      IL_002b:  ldloc.s    V_5
-      IL_002d:  ldloc.2
-      IL_002e:  call       instance void valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ArrayCollector`1<int32>::Add(!0)
-      IL_0033:  nop
-      IL_0034:  ldloc.1
-      IL_0035:  callvirt   instance bool [runtime]System.Collections.IEnumerator::MoveNext()
-      IL_003a:  brtrue.s   IL_000a
+      IL_001d:  stloc.3
+      IL_001e:  ldloc.3
+      IL_001f:  ldarg.1
+      IL_0020:  ldnull
+      IL_0021:  callvirt   instance !1 class [FSharp.Core]Microsoft.FSharp.Core.FSharpFunc`2<class [FSharp.Core]Microsoft.FSharp.Core.Unit,class [FSharp.Core]Microsoft.FSharp.Core.Unit>::Invoke(!0)
+      IL_0026:  pop
+      IL_0027:  stloc.3
+      IL_0028:  ldloc.3
+      IL_0029:  ldloc.2
+      IL_002a:  call       instance void valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ArrayCollector`1<int32>::Add(!0)
+      IL_002f:  nop
+      IL_0030:  ldloc.1
+      IL_0031:  callvirt   instance bool [runtime]System.Collections.IEnumerator::MoveNext()
+      IL_0036:  brtrue.s   IL_000a
 
-      IL_003c:  leave.s    IL_0053
+      IL_0038:  leave.s    IL_004f
 
     }  
     finally
     {
-      IL_003e:  ldloc.1
-      IL_003f:  isinst     [runtime]System.IDisposable
-      IL_0044:  stloc.s    V_6
-      IL_0046:  ldloc.s    V_6
-      IL_0048:  brfalse.s  IL_0052
+      IL_003a:  ldloc.1
+      IL_003b:  isinst     [runtime]System.IDisposable
+      IL_0040:  stloc.s    V_4
+      IL_0042:  ldloc.s    V_4
+      IL_0044:  brfalse.s  IL_004e
 
-      IL_004a:  ldloc.s    V_6
-      IL_004c:  callvirt   instance void [runtime]System.IDisposable::Dispose()
-      IL_0051:  endfinally
-      IL_0052:  endfinally
+      IL_0046:  ldloc.s    V_4
+      IL_0048:  callvirt   instance void [runtime]System.IDisposable::Dispose()
+      IL_004d:  endfinally
+      IL_004e:  endfinally
     }  
-    IL_0053:  ldloca.s   V_0
-    IL_0055:  call       instance !0[] valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ArrayCollector`1<int32>::Close()
-    IL_005a:  ret
+    IL_004f:  ldloca.s   V_0
+    IL_0051:  call       instance !0[] valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ArrayCollector`1<int32>::Close()
+    IL_0056:  ret
   } 
 
   .method public static int32[]  f5(class [FSharp.Core]Microsoft.FSharp.Collections.FSharpList`1<int32> list) cil managed

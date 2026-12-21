@@ -221,88 +221,75 @@
       
       .maxstack  5
       .locals init (valuetype assembly/Flags& V_0,
-               valuetype assembly/Flags& V_1,
-               valuetype assembly/Flags& V_2,
-               int64 V_3,
-               valuetype assembly/Flags& V_4,
-               int64 V_5,
-               valuetype assembly/Flags& V_6,
-               int64 V_7,
-               valuetype assembly/Flags& V_8,
-               int64 V_9,
-               valuetype assembly/Flags& V_10,
-               int64 V_11,
-               valuetype assembly/Flags& V_12,
-               int64 V_13,
-               valuetype assembly/Flags& V_14)
+               int64 V_1)
       IL_0000:  ldarg.0
       IL_0001:  stloc.0
       IL_0002:  ldloc.0
       IL_0003:  ldarg.1
       IL_0004:  brfalse.s  IL_000d
 
-      IL_0006:  stloc.1
-      IL_0007:  ldloc.1
+      IL_0006:  stloc.0
+      IL_0007:  ldloc.0
       IL_0008:  ldc.i4.1
       IL_0009:  conv.i8
       IL_000a:  nop
       IL_000b:  br.s       IL_0012
 
-      IL_000d:  stloc.2
-      IL_000e:  ldloc.2
+      IL_000d:  stloc.0
+      IL_000e:  ldloc.0
       IL_000f:  ldc.i4.0
       IL_0010:  conv.i8
       IL_0011:  nop
-      IL_0012:  stloc.3
-      IL_0013:  stloc.s    V_4
-      IL_0015:  ldloc.s    V_4
-      IL_0017:  ldloc.3
-      IL_0018:  ldarg.2
-      IL_0019:  brfalse.s  IL_0028
+      IL_0012:  stloc.1
+      IL_0013:  stloc.0
+      IL_0014:  ldloc.0
+      IL_0015:  ldloc.1
+      IL_0016:  ldarg.2
+      IL_0017:  brfalse.s  IL_0022
 
-      IL_001b:  stloc.s    V_5
-      IL_001d:  stloc.s    V_6
-      IL_001f:  ldloc.s    V_6
-      IL_0021:  ldloc.s    V_5
-      IL_0023:  ldc.i4.2
-      IL_0024:  conv.i8
-      IL_0025:  nop
-      IL_0026:  br.s       IL_0033
+      IL_0019:  stloc.1
+      IL_001a:  stloc.0
+      IL_001b:  ldloc.0
+      IL_001c:  ldloc.1
+      IL_001d:  ldc.i4.2
+      IL_001e:  conv.i8
+      IL_001f:  nop
+      IL_0020:  br.s       IL_0029
 
-      IL_0028:  stloc.s    V_7
-      IL_002a:  stloc.s    V_8
-      IL_002c:  ldloc.s    V_8
-      IL_002e:  ldloc.s    V_7
-      IL_0030:  ldc.i4.0
-      IL_0031:  conv.i8
-      IL_0032:  nop
-      IL_0033:  or
-      IL_0034:  stloc.s    V_9
-      IL_0036:  stloc.s    V_10
-      IL_0038:  ldloc.s    V_10
-      IL_003a:  ldloc.s    V_9
-      IL_003c:  ldarg.3
-      IL_003d:  brfalse.s  IL_004c
+      IL_0022:  stloc.1
+      IL_0023:  stloc.0
+      IL_0024:  ldloc.0
+      IL_0025:  ldloc.1
+      IL_0026:  ldc.i4.0
+      IL_0027:  conv.i8
+      IL_0028:  nop
+      IL_0029:  or
+      IL_002a:  stloc.1
+      IL_002b:  stloc.0
+      IL_002c:  ldloc.0
+      IL_002d:  ldloc.1
+      IL_002e:  ldarg.3
+      IL_002f:  brfalse.s  IL_003a
 
-      IL_003f:  stloc.s    V_11
-      IL_0041:  stloc.s    V_12
-      IL_0043:  ldloc.s    V_12
-      IL_0045:  ldloc.s    V_11
-      IL_0047:  ldc.i4.4
-      IL_0048:  conv.i8
-      IL_0049:  nop
-      IL_004a:  br.s       IL_0057
+      IL_0031:  stloc.1
+      IL_0032:  stloc.0
+      IL_0033:  ldloc.0
+      IL_0034:  ldloc.1
+      IL_0035:  ldc.i4.4
+      IL_0036:  conv.i8
+      IL_0037:  nop
+      IL_0038:  br.s       IL_0041
 
-      IL_004c:  stloc.s    V_13
-      IL_004e:  stloc.s    V_14
-      IL_0050:  ldloc.s    V_14
-      IL_0052:  ldloc.s    V_13
-      IL_0054:  ldc.i4.0
-      IL_0055:  conv.i8
-      IL_0056:  nop
-      IL_0057:  or
-      IL_0058:  call       instance void assembly/Flags::.ctor(int64)
-      IL_005d:  ret
+      IL_003a:  stloc.1
+      IL_003b:  stloc.0
+      IL_003c:  ldloc.0
+      IL_003d:  ldloc.1
+      IL_003e:  ldc.i4.0
+      IL_003f:  conv.i8
+      IL_0040:  nop
+      IL_0041:  or
+      IL_0042:  call       instance void assembly/Flags::.ctor(int64)
+      IL_0047:  ret
     } 
 
     .method public hidebysig specialname instance int64  get_Bits() cil managed
