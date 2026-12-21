@@ -244,6 +244,16 @@ module Array =
 
         if i < arr.Length then ValueSome i else ValueNone
 
+    let tryPickV (chooser: 'T -> 'U voption) (arr: 'T[]) =
+        let mutable res = ValueNone
+        let mutable i = 0
+
+        while res.IsNone && i < arr.Length do
+            res <- chooser arr[i]
+            i <- i + 1
+
+        res
+
     let lengthsEqAndForall2 p l1 l2 =
         Array.length l1 = Array.length l2 && Array.forall2 p l1 l2
 
