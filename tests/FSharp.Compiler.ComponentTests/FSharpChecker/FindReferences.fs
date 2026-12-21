@@ -96,10 +96,13 @@ let testFindAllRefsMin source symbolName minCount =
 let ``All uses are found when the key store of a file is an array or a section`` (count: int) : Task =
     task {
         let source =
-            [ "module Test"
-              "let value = 1"
-              for i in 1..count do
-                  $"let x{i} = value" ]
+            seq {
+                "module Test"
+                "let value = 1"
+
+                for i in 1..count do
+                    $"let x{i} = value"
+            }
             |> String.concat "\n"
 
         let! references = findRefsInFile "test.fs" source "value"

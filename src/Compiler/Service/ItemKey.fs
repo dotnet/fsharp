@@ -61,12 +61,14 @@ type KeyStoreBytes =
             use view = section.CreateViewAccessor(0L, int64 length)
             f (view.SafeMemoryMappedViewHandle.DangerousGetHandle()) length
 
+    member this.Dispose() =
+        match this with
+        | KeyStoreBytes.InArray _ -> ()
+        | KeyStoreBytes.InSection(section, _) -> section.Dispose()
+
     interface IDisposable with
 
-        member this.Dispose() =
-            match this with
-            | KeyStoreBytes.InArray _ -> ()
-            | KeyStoreBytes.InSection(section, _) -> section.Dispose()
+        member this.Dispose() = this.Dispose()
 
 /// These tags are used to create unique item key strings to decrease possible key string collisions when the Items are actually completely different.
 [<RequireQualifiedAccess>]
@@ -280,7 +282,7 @@ type ItemKeyStore(data: KeyStoreBytes, tcGlobals, debugStore) =
 
         member _.Dispose() =
             isDisposed <- true
-            (data :> IDisposable).Dispose()
+            data.Dispose()
 
 and [<Sealed>] ItemKeyStoreBuilder(tcGlobals: TcGlobals) =
 

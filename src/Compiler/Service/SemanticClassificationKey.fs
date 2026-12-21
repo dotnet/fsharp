@@ -39,7 +39,7 @@ type internal SemanticClassificationKeyStore(data: KeyStoreBytes) =
 
         member _.Dispose() =
             isDisposed <- true
-            (data :> IDisposable).Dispose()
+            data.Dispose()
 
 [<Sealed>]
 type SemanticClassificationKeyStoreBuilder() =

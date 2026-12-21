@@ -24,6 +24,9 @@ type internal KeyStoreBytes =
     /// Calls f with the address and the length of the bytes. The address is valid until f returns.
     member Read: f: (nativeint -> int -> 'T) -> 'T
 
+    /// Closes the section, if the bytes are in one.
+    member Dispose: unit -> unit
+
 /// Stores a list of item key strings and their ranges.
 [<Sealed>]
 type internal ItemKeyStore =
