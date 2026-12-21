@@ -1447,6 +1447,17 @@ and [<Sealed>] TcImports
     let mutable dllInfos: ImportedBinary list = []
     let mutable dllTable: NameMap<ImportedBinary> = NameMap.empty
     let mutable ccuInfos: ImportedAssembly list = []
+
+    // The assemblies of the base layers followed by ccuInfos, built on demand. RegisterCcu drops the array,
+    // and a different array from the base means the base has registered an assembly since.
+    let mutable importedAssemblies: ImmutableArray<ImportedAssembly> =
+        Unchecked.defaultof<_>
+
+    let mutable importedAssembliesBase: ImmutableArray<ImportedAssembly> =
+        Unchecked.defaultof<_>
+
+    let mutable importedCcus: ImmutableArray<CcuThunk> = Unchecked.defaultof<_>
+
     let mutable ccuTable: NameMap<ImportedAssembly> = NameMap.empty
     let mutable ccuThunks = ResizeArray<CcuThunk * (unit -> unit)>()
     let disposeActions = ResizeArray()
@@ -1550,6 +1561,7 @@ and [<Sealed>] TcImports
             RequireTcImportsLock(tcitok, ccuInfos)
             RequireTcImportsLock(tcitok, ccuTable)
             ccuInfos <- ccuInfos ++ ccuInfo
+            importedAssemblies <- Unchecked.defaultof<_>
             // Assembly Ref Resolution: remove this use of ccu.AssemblyName
             ccuTable <- NameMap.add ccuInfo.FSharpViewOfMetadata.AssemblyName ccuInfo ccuTable)
 
@@ -1619,9 +1631,20 @@ and [<Sealed>] TcImports
             CheckDisposed()
             RequireTcImportsLock(tcitok, ccuInfos)
 
-            match importsBase with
-            | Some importsBase -> importsBase.GetImportedAssemblies().AddRange(ccuInfos)
-            | None -> ImmutableArray.ofSeq ccuInfos)
+            let baseAssemblies =
+                match importsBase with
+                | Some importsBase -> importsBase.GetImportedAssemblies()
+                | None -> ImmutableArray.Empty
+
+            if
+                importedAssemblies.IsDefault
+                || not (importedAssembliesBase.Equals baseAssemblies)
+            then
+                importedAssemblies <- baseAssemblies.AddRange(ccuInfos)
+                importedAssembliesBase <- baseAssemblies
+                importedCcus <- importedAssemblies |> ImmutableArray.map _.FSharpViewOfMetadata
+
+            importedAssemblies)
 
 #if !NO_TYPEPROVIDERS
     member _.GetTypeProviderCcusExcludingBase() =
@@ -1636,8 +1659,9 @@ and [<Sealed>] TcImports
 #endif
 
     member tcImports.GetCcusInDeclOrder() =
-        CheckDisposed()
-        tcImports.GetImportedAssemblies() |> ImmutableArray.map _.FSharpViewOfMetadata
+        tciLock.AcquireLock(fun _ ->
+            tcImports.GetImportedAssemblies() |> ignore
+            importedCcus)
 
     // This is the main "assembly reference --> assembly" resolution routine.
     member tcImports.FindCcuInfo(ctok, m, assemblyName, lookupOnly) =
