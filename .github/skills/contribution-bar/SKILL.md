@@ -15,20 +15,20 @@ Direct contributors: [CONTRIBUTING.md](https://github.com/dotnet/fsharp/blob/mai
 
 ## Where it goes first
 
-- syntax, lexing, parsing, indentation; type inference, name/overload resolution, constraints; by-design behavior change or lifting a language restriction; special or unsupported C#/.NET construct; spec; public FSharp.Core function/type → approved suggestion in [fslang-suggestions](https://github.com/fsharp/fslang-suggestions); [RFC](https://github.com/fsharp/fslang-design) before merge
-- large feature, new compiler mode, large compiler service API → design issue here
+- syntax, lexing, parsing, indentation; type inference, name/overload resolution, constraints; by-design behavior change or lifting a language restriction; special or unsupported C#/.NET construct; spec; public FSharp.Core function/type → suggestion approved in principle in [fslang-suggestions](https://github.com/fsharp/fslang-suggestions) before code review (FSharp.Core function completing an existing set: RFC amendment only); [RFC](https://github.com/fsharp/fslang-design) before merge
+- large feature, new compiler mode or protocol, large compiler service API → design issue here
 - `eng/common/` → [dotnet/arcade](https://github.com/dotnet/arcade)
 - optional style check (no approved RFC) → F# analyzer, not compiler warning
 - bug, other change → issue or PR here; unsure if by design, or why F# does X → issue here
 
 No approved suggestion → ask user before coding:
 
-> F# language and FSharp.Core API changes need an approved language suggestion to merge. Prototype anyway?
+> F# language and FSharp.Core API changes need an approved language suggestion before code review. Prototype anyway?
 
 ## Compatibility
 
 - Language change or new warning on compiling code → `LanguageFeature` check or opt-in warning.
-- New error on compiling code, warning→error, or behavior change (inference, output, codegen, defaults) → maintainer decision in an issue first.
+- New error on compiling code, warning→error, or behavior change (inference, output, exceptions, compiled metadata, defaults, FSharp.Core API removal) → maintainer decision in an issue first; new error then also needs `LanguageFeature` check.
 - Changed public compiler service signature → prefer new overload.
 - Same rule across analogous constructs (records/unions/classes; `List`/`Array`/`Seq`); works in `fsc`, F# Interactive, and all editors.
 - Fix the general case, not one shape. Target `main`. One purpose per PR. Add a test showing the change.
@@ -72,7 +72,8 @@ No root-cause analysis or proposed fix (put in PR); perf profile ok.
   - regression → last good, first bad version
   - editor/tool → tool, user-visible symptom
   - new compiler service API → using tool/feature
-  - perf → before/after: Release BenchmarkDotNet (FSharp.Core), IL baselines (optimizer), else measurements or avoided work
+  - perf → FSharp.Core: Release BenchmarkDotNet before/after (trivial: removed allocation); optimizer: IL baselines before/after; other: measurements or avoided work
+  - build/test/CI/docs → problem solved
   - refactoring → reason; why removed code is safe
 
 Omit: changed files/functions/lines/tests; "this PR does not…" lists; plan/notes files in repo.
