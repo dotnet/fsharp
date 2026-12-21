@@ -223,6 +223,23 @@ module SharedImportedCcuInvalidationTests =
         }
 
 [<Fact>]
+let ``TcImports lists its imported ccus once`` () =
+    let options = createProjectOptions [ "module M" ] [ "-r:" + PathRelativeToTestAssembly "CSharp_Analysis.dll" ]
+    let _, answer = checker.ParseAndCheckFileInProject(options.SourceFiles[0], 0, SourceText.ofString "module M", options) |> Async.RunSynchronouslyImmediate
+
+    match answer with
+    | FSharpCheckFileAnswer.Aborted -> failwith "should not be aborted"
+    | FSharpCheckFileAnswer.Succeeded results ->
+        let tcImports = results.TryGetCurrentTcImports().Value
+        let ccus = tcImports.GetCcusInDeclOrder()
+        let names = ccus |> Seq.map _.AssemblyName |> Seq.toArray
+
+        // ImmutableArray equality is identity of the underlying array
+        Assert.True(ccus.Equals(tcImports.GetCcusInDeclOrder()))
+        Assert.Contains("FSharp.Core", names)
+        Assert.Contains("CSharp_Analysis", names)
+
+[<Fact>]
 let ``Test Project1 should have protected FullName and TryFullName return same results`` () =
     let wholeProjectResults = checker.ParseAndCheckProject(Project1.options) |> Async.RunSynchronouslyImmediate
     let rec getFullNameComparisons (entity: FSharpEntity) =
