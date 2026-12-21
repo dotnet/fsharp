@@ -143,7 +143,7 @@ Sequence expressions, resumable state machines, list and array comprehensions, a
 
 The optimizer also changes some ordinary behavior for runtime-async code:
 
-* Values containing runtime-async code are inlined even with `--optimize-`, and the result is reoptimized with inlining forced.
+* Values containing runtime-async code are inlined even with `--optimize-`, and the result is reoptimized with inlining forced. Recursive functions are the exception, because inlining cannot remove every call to them.
 * A large expression that contains a suspension is never split into a separate method, because that method would not be runtime-async.
 * A method whose body is a return marker is never exported as an inline definition.
 * A debug pipe chain in a runtime-async context is reoptimized once its synthetic input bindings are in scope.

@@ -4006,7 +4006,7 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
     let mustInlineRuntimeAsync =
         match runtimeAsyncAnalyzer, stripExpr valExpr with
         | Some analyzer, Expr.Val(vref, _, _) ->
-            ShouldForceRuntimeAsyncApplication analyzer env.runtimeAsyncContext vref inlineBody args
+            ShouldForceRuntimeAsyncApplication analyzer env.runtimeAsyncContext (Option.map fst env.functionVal) vref inlineBody args
         | _ -> false
 
     match cenv.settings.alwaysInline, stripExpr valExpr with

@@ -326,6 +326,96 @@ let run (data: byte[]) (gate: Task<unit>) =
         ]
         |> compileExeAndRun
         |> shouldSucceed
+
+    let private recursiveRuntimeAsyncLibrary definition = $"""
+module RecursiveRuntimeAsync
+
+open System.Threading.Tasks
+open System.Runtime.CompilerServices
+open Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers
+
+type RuntimeTaskBuilder() =
+    member inline _.Delay([<InlineIfLambda>] generator: unit -> 'T) = generator
+    member inline _.Run([<InlineIfLambda>] code: unit -> 'T) : Task<'T> = __runtimeAsyncReturn (code ())
+    member inline _.ReturnFrom(task: Task<'T>) = AsyncHelpers.Await task
+
+let runtimeTask = RuntimeTaskBuilder()
+
+let faults (task: Task) = task.ContinueWith(fun (completed: Task) -> completed.IsFaulted).Result
+
+{definition}
+"""
+
+    let private recursiveRuntimeAsyncMain check = $"""
+[<EntryPoint>]
+let main _ = if {check} then 0 else 1
+"""
+
+    // The optimizer keeps inline information only for small bodies, so most of these bodies must stay small.
+    // The recursion of 'f (1 / n)' ends with a DivideByZeroException.
+    [<Theory>]
+    [<InlineData("let rec f (n: int) : Task<int> = __runtimeAsyncReturn (if n = 0 then 0 else AsyncHelpers.Await(f (n - 1)) + 1)", "(f 100).Result = 100")>]
+    [<InlineData("type C() =\n    member this.F(n: int) : Task<int> = __runtimeAsyncReturn (if n = 0 then 0 else AsyncHelpers.Await(this.F(n - 1)) + 1)", "(C().F 100).Result = 100")>]
+    [<InlineData("let rec f (n: int) : Task<int> = __runtimeAsyncReturn (if n = 0 then 0 else AsyncHelpers.Await(g (n - 1)) + 1)\nand g (n: int) : Task<int> = __runtimeAsyncReturn (if n = 0 then 0 else AsyncHelpers.Await(f (n - 1)) + 1)", "(f 101).Result = 101")>]
+    [<InlineData("let rec f (x: 'T) (n: int) : Task<int> = __runtimeAsyncReturn (if n = 0 then 0 else AsyncHelpers.Await(f x (n - 1)) + 1)", "(f \"a\" 100).Result = 100")>]
+    [<InlineData("let rec f<'T> (x: 'T) (n: int) : Task<int> = __runtimeAsyncReturn (if n = 0 then 0 else AsyncHelpers.Await(f<'T * 'T> (x, x) (n - 1)) + 1)", "(f 1 5).Result = 5")>]
+    [<InlineData("let rec f (n: int) : ValueTask<int> = __runtimeAsyncReturnValueTask (if n = 0 then 0 else AsyncHelpers.Await(f (n - 1)) + 1)", "(f 100).Result = 100")>]
+    [<InlineData("let rec f (n: int) : Task = __runtimeAsyncReturnUnit (AsyncHelpers.Await(f (1 / n)))", "faults (f 2)")>]
+    [<InlineData("let rec f (n: int) : ValueTask = __runtimeAsyncReturnValueTaskUnit (AsyncHelpers.Await(f (1 / n)))", "faults ((f 2).AsTask())")>]
+    [<InlineData("let rec f (n: int) : Task<int> = runtimeTask { return! f (1 / n) }", "faults (f 2)")>]
+    [<InlineData("let rec f (n: int) : Task<int> = if n = 0 then Task.FromResult 0 else __runtimeAsyncReturn (AsyncHelpers.Await(f (n - 1)) + 1)", "(f 100).Result = 100")>]
+    [<InlineData("let rec f (n: int) : Task<int> = __runtimeAsyncReturn (try AsyncHelpers.Await(f (1 / n)) with _ -> 7)", "(f 2).Result = 7")>]
+    [<InlineData("let rec f (n: int) : Task<int> = __runtimeAsyncReturn (try 1 / n with _ -> AsyncHelpers.Await(f 1))", "(f 0).Result = 1")>]
+    [<InlineData("let rec f (n: int) : Task = __runtimeAsyncReturnUnit (try () finally AsyncHelpers.Await(f (1 / n)))", "faults (f 2)")>]
+    let ``runtime async recursive functions compile and run`` (definition: string, check: string) =
+        for optimize in [ false; true ] do
+            FSharp(recursiveRuntimeAsyncLibrary definition + recursiveRuntimeAsyncMain check)
+            |> withLangVersionPreview
+            |> withFSharpCoreShippedNet
+            |> withOptimization optimize
+            |> compileExeAndRun
+            |> shouldSucceed
+            |> ignore
+
+    [<Fact>]
+    let ``runtime async recursive functions are called across assemblies`` () =
+        let configure = withLangVersionPreview >> withFSharpCoreShippedNet >> withOptimize
+
+        let library =
+            "let rec f (n: int) : Task<int> = __runtimeAsyncReturn (if n = 0 then 0 else AsyncHelpers.Await(f (n - 1)) + 1)"
+            |> recursiveRuntimeAsyncLibrary
+            |> FSharp
+            |> withName "RecursiveRuntimeAsync"
+            |> configure
+
+        FSharp("module Program\nopen RecursiveRuntimeAsync\n" + recursiveRuntimeAsyncMain "(f 100).Result = 100")
+        |> configure
+        |> withReferences [ library ]
+        |> compileExeAndRun
+        |> shouldSucceed
+
+    [<Theory>]
+    [<InlineData(false)>]
+    [<InlineData(true)>]
+    let ``runtime async rejects suspension in a recursive local function`` (optimize: bool) =
+        FSharp """
+module RecursiveLocalSuspension
+
+open System.Threading.Tasks
+open System.Runtime.CompilerServices
+open Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers
+
+let outer (n: int) : Task<int> =
+    __runtimeAsyncReturn (
+        let rec sum (n: int) : int = if n = 0 then 0 else AsyncHelpers.Await(Task.FromResult 1) + sum (n - 1)
+        sum n)
+"""
+        |> withLangVersionPreview
+        |> withFSharpCoreShippedNet
+        |> withOptimization optimize
+        |> compile
+        |> shouldFail
+        |> withErrorCodes [ 3918 ]
 #endif
 
     let private runtimeAsyncNestedInlineSource = """

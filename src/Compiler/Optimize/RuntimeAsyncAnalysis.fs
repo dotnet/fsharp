@@ -113,6 +113,26 @@ type RuntimeAsyncAnalyzer(g: TcGlobals, getLambdaBody: ValRef -> Expr option) =
             suspensionCache[expr] <- result
             result
 
+    member _.IsRecursive(enclosingFunction: Val option, vref: ValRef) =
+        let visited = HashSet<Stamp>()
+
+        let isInCycle (callee: ValRef) =
+            callee.Stamp = vref.Stamp
+            || (vref.IsCompiledAsTopLevel
+                && enclosingFunction |> Option.exists (fun v -> v.Stamp = callee.Stamp))
+
+        let rec bodyReachesCycle current =
+            match getLambdaBody current with
+            | Some body -> stackGuard.Guard(fun () -> ExistsExpr reachesCycle body)
+            | None -> false
+
+        and reachesCycle expr =
+            match expr with
+            | Expr.Val(callee, _, _) -> isInCycle callee || (visited.Add callee.Stamp && bodyReachesCycle callee)
+            | _ -> false
+
+        bodyReachesCycle vref
+
 let ShouldForceRuntimeAsyncInline (analyzer: RuntimeAsyncAnalyzer) runtimeAsyncContext (vref: ValRef) inlineBody =
     let containsRuntimeAsyncCode =
         match inlineBody with
@@ -128,8 +148,18 @@ let ShouldForceRuntimeAsyncInline (analyzer: RuntimeAsyncAnalyzer) runtimeAsyncC
     else
         analyzer.ContainsRuntimeAsyncCode(exprForValRef vref.Range vref)
 
-let ShouldForceRuntimeAsyncApplication (analyzer: RuntimeAsyncAnalyzer) runtimeAsyncContext (vref: ValRef) inlineBody args =
-    ShouldForceRuntimeAsyncInline analyzer runtimeAsyncContext vref inlineBody
+let ShouldForceRuntimeAsyncApplication
+    (analyzer: RuntimeAsyncAnalyzer)
+    runtimeAsyncContext
+    enclosingFunction
+    (vref: ValRef)
+    inlineBody
+    args
+    =
+    (ShouldForceRuntimeAsyncInline analyzer runtimeAsyncContext vref inlineBody
+     && (vref.ShouldInline
+         || vref.InlineIfLambda
+         || not (analyzer.IsRecursive(enclosingFunction, vref))))
     || ((vref.ShouldInline || vref.InlineIfLambda)
         && List.exists analyzer.ContainsRuntimeAsyncCode args)
     || (runtimeAsyncContext

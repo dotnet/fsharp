@@ -16,12 +16,18 @@ type RuntimeAsyncAnalyzer =
     /// A suspension in the expression itself, or in the construction of a sequence recipe it contains.
     member ContainsSuspension: expr: Expr -> bool
 
+    /// The value can reach itself through known lambda bodies. The body of the enclosing function is not known
+    /// while it is being optimized, so a top-level value that reaches that function is also recursive.
+    /// A local value is not, because its suspensions are legal only when it is inlined.
+    member IsRecursive: enclosingFunction: Val option * vref: ValRef -> bool
+
 val ShouldForceRuntimeAsyncInline:
     analyzer: RuntimeAsyncAnalyzer -> runtimeAsyncContext: bool -> vref: ValRef -> inlineBody: Expr option -> bool
 
 val ShouldForceRuntimeAsyncApplication:
     analyzer: RuntimeAsyncAnalyzer ->
     runtimeAsyncContext: bool ->
+    enclosingFunction: Val option ->
     vref: ValRef ->
     inlineBody: Expr option ->
     args: Expr list ->
