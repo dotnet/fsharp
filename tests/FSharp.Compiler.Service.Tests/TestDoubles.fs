@@ -20,4 +20,5 @@ let internal getArbitraryTcConfigBuilder() =
         CopyFSharpCoreFlag.No,
         (fun _ -> None),
         None,
+        None,
         range0)

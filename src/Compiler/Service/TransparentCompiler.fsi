@@ -201,6 +201,7 @@ type internal TransparentCompiler =
         captureIdentifiersWhenParsing: bool *
         getSource: (string -> Async<ISourceText option>) option *
         useChangeNotifications: bool *
+        fsharpBinariesDirOverride: string option *
         ?cacheSizes: CacheSizes ->
             TransparentCompiler
 

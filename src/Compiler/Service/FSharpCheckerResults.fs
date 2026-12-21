@@ -4162,6 +4162,7 @@ type FsiInteractiveChecker
                 LoadClosure.ComputeClosureOfScriptText(
                     legacyReferenceResolver,
                     defaultFSharpBinariesDir,
+                    None,
                     fileName,
                     sourceText,
                     None,
