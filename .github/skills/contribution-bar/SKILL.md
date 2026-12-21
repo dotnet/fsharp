@@ -5,7 +5,7 @@ description: Use before an AI agent files a dotnet/fsharp issue or PR for a user
 
 # dotnet/fsharp: guide for AI agents
 
-Direct contributors: [CONTRIBUTING.md](https://github.com/dotnet/fsharp/blob/main/CONTRIBUTING.md). Everyone is welcome; [Code of Conduct](https://dotnetfoundation.org/code-of-conduct) applies. F# serves tens of thousands of developers: state **why** and who benefits.
+Human contributors: [CONTRIBUTING.md](https://github.com/dotnet/fsharp/blob/main/CONTRIBUTING.md). Everyone is welcome; [Code of Conduct](https://dotnetfoundation.org/code-of-conduct) applies. F# serves tens of thousands of developers: state **why** and who benefits.
 
 - Possible vulnerability → [SECURITY.md](https://github.com/dotnet/fsharp/blob/main/SECURITY.md); no public issue.
 - Work from a specific user request.
@@ -13,14 +13,14 @@ Direct contributors: [CONTRIBUTING.md](https://github.com/dotnet/fsharp/blob/mai
 
 ## Routing
 
-Change → first:
+Change → where to go first:
 - syntax, lexing, parsing, indentation; type inference, name/overload resolution, constraints; by-design behavior change, lifting a language restriction; special/unsupported C#/.NET construct; spec; public FSharp.Core function/type → suggestion approved in principle in [fslang-suggestions](https://github.com/fsharp/fslang-suggestions) + [RFC](https://github.com/fsharp/fslang-design) (draft ok) before code review (FSharp.Core function completing existing set: RFC amendment only)
 - large feature, new compiler mode/protocol, large compiler service API → design issue here
 - `eng/common/` → [dotnet/arcade](https://github.com/dotnet/arcade)
 - MSBuild resolution, third-party library bug → that project
 - optional style check (no approved RFC) → F# analyzer, not compiler warning
 - bug, other change → issue/PR here
-- possibly by design, why F# does X → issue
+- possibly by design, why F# does X → issue here
 
 No approved suggestion → ask user before coding:
 
@@ -28,7 +28,7 @@ No approved suggestion → ask user before coding:
 
 ## Compatibility
 
-- New error on compiling code, warning→error, behavior change (inference, output, exceptions, compiled metadata, defaults, FSharp.Core API removal) → maintainer decision in issue first.
+- New error on compiling code, diagnostic number/severity change (e.g. warning→error), behavior change (inference, output, exceptions, compiled metadata, defaults, FSharp.Core API removal) → maintainer decision in issue first.
 - Language change, new warning/error on compiling code → `LanguageFeature` check/opt-in warning.
 - Changed public compiler service signature → prefer new overload.
 - Same rule across analogous constructs (records/unions/classes; `List`/`Array`/`Seq`); works in `fsc`, F# Interactive, all editors; general case, not one shape.
@@ -45,7 +45,7 @@ Use [AI-assisted report form](https://github.com/dotnet/fsharp/issues/new?templa
   - My user asked me to find bugs in popular open-source projects.
   - A code inspection found this possible problem.
 - `Reproduction`: minimal single-file repro (ideally no packages) + action (`dotnet build`, "hover `x` in Visual Studio").
-- `Expected and actual behavior`: crash needs no reason.
+- `Expected and actual behavior`: for a crash, no justification needed.
 - `Version`: F#/.NET SDK (+ last good if regression).
 - `Agent info`: `<tool> + <model> + Guide version 1`.
 
