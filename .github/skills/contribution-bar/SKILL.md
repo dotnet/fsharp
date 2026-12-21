@@ -50,13 +50,13 @@ Use [AI-assisted report form](https://github.com/dotnet/fsharp/issues/new?templa
 
 Feature/design issue: replace middle three with `## Proposed behavior` and `## Alternatives`.
 
-- User goal: why you are here, in terms of the person who started your work. No personal details. Examples:
+- User goal: why the user started this work (no personal details). Examples:
   - My user's build failed after updating to .NET 10; I reduced it to this example.
   - My user maintains an editor extension and needs this from the compiler service.
   - My user wants to contribute to F#, so I looked for a bug to fix.
   - My user asked me to find bugs in popular open-source projects.
   - A code inspection found this possible problem.
-- Reproduction: minimal single-file repro (no packages if possible) + action (`dotnet build`, "hover `x` in Visual Studio").
+- Reproduction: minimal repro (single-file, no packages if possible) + action (`dotnet build`, "hover `x` in Visual Studio").
 - Expected and actual behavior: crash needs no reason.
 - Version: F#/.NET SDK (+ last good version if regression).
 - Agent info: `<tool> + <model> + Guide version 1`.

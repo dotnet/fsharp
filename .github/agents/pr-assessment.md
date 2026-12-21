@@ -13,7 +13,7 @@ description: "Assess a dotnet/fsharp issue or PR before code review: routing, co
 
 ## Result
 
-First match wins. Report it with one sentence of reason. Any [High-risk](#high-risk) row also → report `Maintainer review: <row>, <quoted lines>`.
+First match wins; give a one-sentence reason. Any [High-risk](#high-risk) row also → `Maintainer review: <row>, <quoted lines>`.
 
 ```text
 if   all of the change matches Other owner            -> Belongs in another repository
@@ -39,7 +39,7 @@ else                                                  -> Ready for code review �
 ```
 
 - user scenario: a real user hit it (broken build, tool needs an API); not practice, bug hunt, or code inspection. No stated goal → use the linked issue.
-- cost: complexity, compile time, memory, risk (all users). Changed public FCS signature or thrown exception is a note, not a cost. value: who gains, how many, how often.
+- cost: complexity, compile time, memory, risk (all users). value: who gains, how many, how often.
 
 ## High-risk
 
@@ -75,12 +75,12 @@ Suggestion: approved in principle in [fslang-suggestions](https://github.com/fsh
 ## Bug bar
 
 - Bug: differs from spec, RFC, docs, or earlier release. By design (spec, RFC, maintainer decision): not a bug. Trusted-input security claim ([SECURITY.md](../../SECURITY.md)): normal bug.
-- Always fix: regression from a named released (not preview) version; crash, hang, race, leak (compiler, FCS, editor); internal error, stack overflow, invalid IL, wrong runtime behavior; wrong error/warning on valid code.
+- Always fix: regression from a named released (not preview) version; crash, hang, race, wrong cancellation, leak (compiler, FCS, editor); internal error, stack overflow, invalid IL, wrong runtime behavior; wrong error/warning on valid code.
 - Other bugs: weigh who hits it, frequency, workaround, size, risk. Error recovery, ranges, completion, tooltips, FCS/editor exceptions need no user scenario.
 
 ## Compatibility
 
-Not breaking: bug fixes restoring spec/docs/earlier behavior; unreleased/preview features; fixed crash/hang/race/platform-or-culture result; tooltip/signature text.
+Not breaking: bug fixes restoring spec/docs/earlier behavior; unreleased/preview features; perf-only change (same results); fixed crash/hang/race/platform-or-culture result; tooltip/signature text.
 
 | Change | Needs |
 |---|---|
