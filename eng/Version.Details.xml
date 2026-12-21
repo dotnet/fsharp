@@ -1,22 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Dependencies>
-  <Source Uri="https://github.com/dotnet/dotnet" Mapping="fsharp" Sha="ad6c34f9d44221a679a8b2452db6f27c27384695" BarId="339241" />
+  <Source Uri="https://github.com/dotnet/dotnet" Mapping="fsharp" Sha="0306f968a89b65e12593712eb984c952934cc869" BarId="343549" />
   <ProductDependencies>
-    <Dependency Name="Microsoft.Build" Version="18.12.0-1.26468.2">
+    <Dependency Name="Microsoft.Build" Version="18.12.4-1.26604.7">
       <Uri>https://github.com/dotnet/msbuild</Uri>
-      <Sha>2fd52dc6a09e5c2173980d89a3584ebae5f23b0e</Sha>
+      <Sha>8be2f5cdd5cbc3230c858cbdb633770215572121</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.Build.Framework" Version="18.12.0-1.26468.2">
+    <Dependency Name="Microsoft.Build.Framework" Version="18.12.4-1.26604.7">
       <Uri>https://github.com/dotnet/msbuild</Uri>
-      <Sha>2fd52dc6a09e5c2173980d89a3584ebae5f23b0e</Sha>
+      <Sha>8be2f5cdd5cbc3230c858cbdb633770215572121</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.Build.Tasks.Core" Version="18.12.0-1.26468.2">
+    <Dependency Name="Microsoft.Build.Tasks.Core" Version="18.12.4-1.26604.7">
       <Uri>https://github.com/dotnet/msbuild</Uri>
-      <Sha>2fd52dc6a09e5c2173980d89a3584ebae5f23b0e</Sha>
+      <Sha>8be2f5cdd5cbc3230c858cbdb633770215572121</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.Build.Utilities.Core" Version="18.12.0-1.26468.2">
+    <Dependency Name="Microsoft.Build.Utilities.Core" Version="18.12.4-1.26604.7">
       <Uri>https://github.com/dotnet/msbuild</Uri>
-      <Sha>2fd52dc6a09e5c2173980d89a3584ebae5f23b0e</Sha>
+      <Sha>8be2f5cdd5cbc3230c858cbdb633770215572121</Sha>
     </Dependency>
     <Dependency Name="Microsoft.CodeAnalysis" Version="5.12.0-1.26428.6">
       <Uri>https://github.com/dotnet/roslyn</Uri>
@@ -100,6 +100,10 @@
     <Dependency Name="optimization.linux-arm64.MIBC.Runtime" Version="1.0.0-prerelease.26603.1">
       <Uri>https://dev.azure.com/dnceng/internal/_git/dotnet-optimization</Uri>
       <Sha>71d5795cc0ccc530ea71bd12e880020fcd773c25</Sha>
+    </Dependency>
+    <Dependency Name="Microsoft.DotNet.Helix.Sdk" Version="12.0.0-beta.26469.3">
+      <Uri>https://github.com/dotnet/arcade</Uri>
+      <Sha>63c79a28ca6e086d59c5553e7ed69cacb1d52fbd</Sha>
     </Dependency>
   </ToolsetDependencies>
 </Dependencies>
