@@ -14,7 +14,7 @@ Human contributors: [start here instead](https://github.com/dotnet/fsharp/blob/m
 ## Routing
 
 Change → where to go first:
-- syntax, lexing, parsing, indentation; type inference, name/overload resolution, constraints; by-design behavior change, lifting a language restriction; special/unsupported C#/.NET construct; spec; public FSharp.Core function/type → [get a suggestion approved in principle](https://github.com/fsharp/fslang-suggestions) + [write an RFC](https://github.com/fsharp/fslang-design) (draft ok) before code review (FSharp.Core function completing existing set: RFC amendment only)
+- language/FSharp.Core API changes (excluding bug fixes and error recovery): syntax, lexing, parsing, indentation; type inference, name/overload resolution, constraints; by-design behavior change, lifting a language restriction; special/unsupported C#/.NET construct; spec; public FSharp.Core function/type → [get a suggestion approved in principle](https://github.com/fsharp/fslang-suggestions) + [write an RFC](https://github.com/fsharp/fslang-design) (draft ok) before code review (FSharp.Core function completing existing set: RFC amendment only)
 - large feature, new compiler mode/protocol, large compiler service API → design issue here
 - `eng/common/` → [fix it upstream in dotnet/arcade](https://github.com/dotnet/arcade)
 - MSBuild resolution, third-party library bug → that project
