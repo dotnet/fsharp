@@ -1918,6 +1918,31 @@ module internal ExprTransforms =
             ValueSome(resType, arg1, arg2, arg3, fExpr, m)
         | _ -> ValueNone
 
+    [<return: Struct>]
+    let (|OpPipeLeft|_|) g expr =
+        match expr with
+        | Expr.App(Expr.Val(vref, _, _), _, [ _; resType ], [ fExpr; xExpr ], m) when valRefEq g vref g.pipeleft_vref ->
+            ValueSome(resType, xExpr, fExpr, m)
+        | _ -> ValueNone
+
+    [<return: Struct>]
+    let (|OpPipeLeft2|_|) g expr =
+        match expr with
+        | Expr.App(Expr.Val(vref, _, _), _, [ _; _; resType ], [ fExpr; Expr.Op(TOp.Tuple _, _, [ arg1; arg2 ], _) ], m) when
+            valRefEq g vref g.pipeleft2_vref
+            ->
+            ValueSome(resType, arg1, arg2, fExpr, m)
+        | _ -> ValueNone
+
+    [<return: Struct>]
+    let (|OpPipeLeft3|_|) g expr =
+        match expr with
+        | Expr.App(Expr.Val(vref, _, _), _, [ _; _; _; resType ], [ fExpr; Expr.Op(TOp.Tuple _, _, [ arg1; arg2; arg3 ], _) ], m) when
+            valRefEq g vref g.pipeleft3_vref
+            ->
+            ValueSome(resType, arg1, arg2, arg3, fExpr, m)
+        | _ -> ValueNone
+
     let rec MakeFSharpDelegateInvokeAndTryBetaReduce g (delInvokeRef, delExpr, delInvokeTy, tyargs, delInvokeArg, m) =
         match delExpr with
         | Expr.Let(bind, body, mLet, _) ->

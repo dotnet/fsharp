@@ -571,6 +571,15 @@ module internal ExprTransforms =
     [<return: Struct>]
     val (|OpPipeRight3|_|): TcGlobals -> Expr -> (TType * Expr * Expr * Expr * Expr * range) voption
 
+    [<return: Struct>]
+    val (|OpPipeLeft|_|): TcGlobals -> Expr -> (TType * Expr * Expr * range) voption
+
+    [<return: Struct>]
+    val (|OpPipeLeft2|_|): TcGlobals -> Expr -> (TType * Expr * Expr * Expr * range) voption
+
+    [<return: Struct>]
+    val (|OpPipeLeft3|_|): TcGlobals -> Expr -> (TType * Expr * Expr * Expr * Expr * range) voption
+
     /// Mutate a value to indicate it should be considered a local rather than a module-bound definition
     // REVIEW: this mutation should not be needed
     val ClearValReprInfo: Val -> Val

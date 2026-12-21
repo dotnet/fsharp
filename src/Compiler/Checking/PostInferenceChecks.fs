@@ -723,13 +723,12 @@ let rec mkArgsForAppliedExpr isBaseCall argsl x =
 [<return: Struct>]
 let (|InlinePipeApplication|_|) g expr =
     match expr with
-    | OpPipeRight g (_, x, f, m) -> ValueSome(f, [ x ], m)
-    | OpPipeRight2 g (_, x1, x2, f, m) -> ValueSome(f, [ x1; x2 ], m)
-    | OpPipeRight3 g (_, x1, x2, x3, f, m) -> ValueSome(f, [ x1; x2; x3 ], m)
-    | Expr.App (Expr.Val (vref, _, _), _, _, [ f; x ], m) when valRefEq g vref g.pipeleft_vref -> ValueSome(f, [ x ], m)
-    | Expr.App (Expr.Val (vref, _, _), _, _, [ f; Expr.Op (TOp.Tuple _, _, xs, _) ], m) when
-        valRefEq g vref g.pipeleft2_vref || valRefEq g vref g.pipeleft3_vref ->
-        ValueSome(f, xs, m)
+    | OpPipeRight g (_, x, f, m)
+    | OpPipeLeft g (_, x, f, m) -> ValueSome(f, [ x ], m)
+    | OpPipeRight2 g (_, x1, x2, f, m)
+    | OpPipeLeft2 g (_, x1, x2, f, m) -> ValueSome(f, [ x1; x2 ], m)
+    | OpPipeRight3 g (_, x1, x2, x3, f, m)
+    | OpPipeLeft3 g (_, x1, x2, x3, f, m) -> ValueSome(f, [ x1; x2; x3 ], m)
     | _ -> ValueNone
 
 /// Check if a type argument is an interface with unimplemented static abstract members
