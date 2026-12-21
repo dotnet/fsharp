@@ -102,11 +102,11 @@ Unless RFC says otherwise:
 
 | Change | Evidence | Not enough |
 |---|---|---|
-| editor/tool (incl. perf) | user-visible symptom, where | |
+| editor/tool | user-visible symptom, where | |
 | FCS API | use case if non-obvious (editor data exempt) | test/internal-only API; duplicates existing API/analyzer |
 | FSharp.Core perf | Release BenchmarkDotNet before/after; no regression | committed one-time benchmarks |
 | optimizer perf | IL baselines before/after showing removed work | one-shape special case without benchmarks |
-| other perf | measurements or removed work | |
+| other perf (incl. editor) | measurements or removed work | symptom only |
 | build/test/CI/docs (excl. typos, toolset bumps) | problem solved | |
 | refactoring | reason (enables change, dedup, maintainer request); safety of removed code | undiscussed large product style change |
 
@@ -114,7 +114,7 @@ Unless RFC says otherwise:
 
 | Check | Pass | Fail |
 |---|---|---|
-| Target branch | `main`; release branch only for minimal fix of serious crash, regression, or broken shipped feature | result |
+| Target branch | `main`; release branch only for build/CI fix, or minimal fix of serious crash, regression, or broken shipped feature | result |
 | Scope | one purpose (+ serving tests/same-area refactoring) | unrelated product code → result; small unrelated docs → note |
 | Size | matches value (product code, not baselines) | result |
 | Tests | compiler user-code behavior or FSharp.Core output change has a showing test/baseline (exempt: races, editor UI, perf-only) | none → result; doesn't show change → note |
