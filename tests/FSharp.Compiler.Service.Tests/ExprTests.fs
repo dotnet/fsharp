@@ -3383,19 +3383,20 @@ let private readDeclarationsTwiceWeakly (file: FSharpImplementationFileContents)
     Assert.True(obj.ReferenceEquals(first, second), "Two reads of Declarations returned different instances.")
     WeakReference<_>(second)
 
-let private checkUseAddProject () =
-    let source = """
-module M
-
-let useAdd (a: int) (b: int) = a + b
-    """
-
+let private checkProject (source: string) =
     let options = createProjectOptions [source] []
     let exprChecker = FSharpChecker.Create(keepAssemblyContents=true, useTransparentCompiler=CompilerAssertHelpers.UseTransparentCompiler)
     let wholeProjectResults = exprChecker.ParseAndCheckProject(options) |> Async.RunSynchronouslyImmediate
 
     wholeProjectResults.Diagnostics.Length |> shouldEqual 0
     wholeProjectResults
+
+let private checkUseAddProject () =
+    checkProject """
+module M
+
+let useAdd (a: int) (b: int) = a + b
+    """
 
 [<Fact>]
 let ``A single read of Declarations does not keep the declarations alive`` () =
@@ -3451,11 +3452,7 @@ let ``Concurrent first reads of deferred expressions agree on one conversion`` (
     let last = "let last (name: string, values: string) = id (name, values)"
     let source = String.Join("\n", "module M" :: "" :: last :: (functions @ tupledLambdas))
 
-    let options = createProjectOptions [source] []
-    let exprChecker = FSharpChecker.Create(keepAssemblyContents=true, useTransparentCompiler=CompilerAssertHelpers.UseTransparentCompiler)
-    let wholeProjectResults = exprChecker.ParseAndCheckProject(options) |> Async.RunSynchronouslyImmediate
-
-    wholeProjectResults.Diagnostics.Length |> shouldEqual 0
+    let wholeProjectResults = checkProject source
     let file1 = wholeProjectResults.AssemblyContents.ImplementationFiles[0]
 
     let rec collectBodies declaration =
