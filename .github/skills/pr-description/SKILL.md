@@ -5,7 +5,7 @@ description: Use when drafting, proposing, creating, or editing prose for a dotn
 
 # Authoring GitHub Prose for dotnet/fsharp
 
-For a new issue or PR, first apply the [contribution-bar skill](../contribution-bar/SKILL.md): user goal, routing, and evidence.
+For a new issue or PR, first [route the change and state the user goal and evidence](../contribution-bar/SKILL.md).
 
 Reviewers can already see the Files tab, the commit log, and the issue thread. Say what behavior changed and why, in as few words as possible.
 

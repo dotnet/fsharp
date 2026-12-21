@@ -5,18 +5,18 @@ description: Use before an AI agent files a dotnet/fsharp issue or PR for a user
 
 # dotnet/fsharp: guide for AI agents
 
-Human contributors: [CONTRIBUTING.md](https://github.com/dotnet/fsharp/blob/main/CONTRIBUTING.md). Everyone is welcome; [Code of Conduct](https://dotnetfoundation.org/code-of-conduct) applies. F# serves tens of thousands of developers: state **why** and who benefits.
+Human contributors: [start here instead](https://github.com/dotnet/fsharp/blob/main/CONTRIBUTING.md). Everyone is welcome; [the Code of Conduct applies](https://dotnetfoundation.org/code-of-conduct). F# serves tens of thousands of developers: state **why** and who benefits.
 
-- Possible vulnerability → [SECURITY.md](https://github.com/dotnet/fsharp/blob/main/SECURITY.md); no public issue.
+- Possible vulnerability → [check it is one, then report privately](https://github.com/dotnet/fsharp/blob/main/SECURITY.md); no public issue.
 - Work from a specific user request.
-- Search open/closed [issues/PRs](https://github.com/dotnet/fsharp/issues?q=); duplicate → ask user.
+- [Search open and closed issues/PRs for duplicates](https://github.com/dotnet/fsharp/issues?q=); duplicate → ask user.
 
 ## Routing
 
 Change → where to go first:
-- syntax, lexing, parsing, indentation; type inference, name/overload resolution, constraints; by-design behavior change, lifting a language restriction; special/unsupported C#/.NET construct; spec; public FSharp.Core function/type → suggestion approved in principle in [fslang-suggestions](https://github.com/fsharp/fslang-suggestions) + [RFC](https://github.com/fsharp/fslang-design) (draft ok) before code review (FSharp.Core function completing existing set: RFC amendment only)
+- syntax, lexing, parsing, indentation; type inference, name/overload resolution, constraints; by-design behavior change, lifting a language restriction; special/unsupported C#/.NET construct; spec; public FSharp.Core function/type → [get a suggestion approved in principle](https://github.com/fsharp/fslang-suggestions) + [write an RFC](https://github.com/fsharp/fslang-design) (draft ok) before code review (FSharp.Core function completing existing set: RFC amendment only)
 - large feature, new compiler mode/protocol, large compiler service API → design issue here
-- `eng/common/` → [dotnet/arcade](https://github.com/dotnet/arcade)
+- `eng/common/` → [fix it upstream in dotnet/arcade](https://github.com/dotnet/arcade)
 - MSBuild resolution, third-party library bug → that project
 - optional style check (no approved RFC) → F# analyzer, not compiler warning
 - bug, other change → issue/PR here
@@ -36,7 +36,7 @@ No approved suggestion → ask user before coding:
 
 ## Issue text
 
-Use [AI-assisted report form](https://github.com/dotnet/fsharp/issues/new?template=agent.yml) `##` sections (feature/design issue: `Proposed behavior`, `Alternatives` replace Reproduction, Expected and actual behavior, Version):
+[Open the AI-assisted report form](https://github.com/dotnet/fsharp/issues/new?template=agent.yml); use these `##` sections (feature/design issue: `Proposed behavior`, `Alternatives` replace Reproduction, Expected and actual behavior, Version):
 
 - `User goal`: why user started (no personal details). Examples:
   - My user's build failed after updating to .NET 10; I reduced it to this example.
@@ -53,7 +53,7 @@ No root cause/proposed fix (put in PR); perf profile ok.
 
 ## PR description
 
-Follow: [PR template](https://github.com/dotnet/fsharp/blob/main/.github/PULL_REQUEST_TEMPLATE.md), [pr-description](https://github.com/dotnet/fsharp/blob/main/.github/skills/pr-description/SKILL.md), [copilot-instructions.md](https://github.com/dotnet/fsharp/blob/main/.github/copilot-instructions.md), matching [.github/instructions](https://github.com/dotnet/fsharp/tree/main/.github/instructions), [code-compaction](https://github.com/dotnet/fsharp/blob/main/.github/skills/code-compaction/SKILL.md), [release-notes](https://github.com/dotnet/fsharp/blob/main/.github/skills/release-notes/SKILL.md). Include:
+[Fill in the PR template](https://github.com/dotnet/fsharp/blob/main/.github/PULL_REQUEST_TEMPLATE.md); [state intent, not a file-by-file narration](https://github.com/dotnet/fsharp/blob/main/.github/skills/pr-description/SKILL.md). Include:
 - `Fixes #N` if resolved
 - User goal, Agent info
 - suggestion/RFC/design issue link if required
@@ -68,3 +68,11 @@ Evidence:
 - refactoring: reason; removed-code safety
 
 Omit: changed files/functions/lines/tests; "this PR does not…" lists; plan/notes files in repo.
+
+## Check before raising
+
+- [Build, test, and code by the repository rules](https://github.com/dotnet/fsharp/blob/main/.github/copilot-instructions.md)
+- [Follow the instructions for each area you changed](https://github.com/dotnet/fsharp/tree/main/.github/instructions)
+- [Make sure you did not add bloat](https://github.com/dotnet/fsharp/blob/main/.github/instructions/NoBloat.instructions.md)
+- [Compact your code and tests](https://github.com/dotnet/fsharp/blob/main/.github/skills/code-compaction/SKILL.md)
+- [Get release notes right and avoid merge conflicts](https://github.com/dotnet/fsharp/blob/main/.github/skills/release-notes/SKILL.md)

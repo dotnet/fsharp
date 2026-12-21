@@ -30,7 +30,7 @@ If you can't find an existing issue, log a new issue in this GitHub repository.
 
 ## Reporting security issues and bugs
 
-Report security issues privately to the Microsoft Security Response Center (MSRC), as [SECURITY.md](SECURITY.md) describes. SECURITY.md also describes which inputs the F# tools treat as trusted.
+[Report security issues privately to the Microsoft Security Response Center (MSRC)](SECURITY.md). SECURITY.md also describes which inputs the F# tools treat as trusted.
 
 ## Writing Code
 
