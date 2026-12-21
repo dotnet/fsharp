@@ -19,6 +19,9 @@
 
 open System
 open System.IO
+open System.Net.Http
+open System.Text.Json
+open System.Threading.Tasks
 
 let args = Environment.GetCommandLineArgs() |> List.ofArray
 
@@ -86,6 +89,68 @@ let rel =
         Path.GetRelativePath(repoRoot, file)
     else
         file
+
+// A token from the environment, else from a signed-in GitHub CLI.
+let githubToken () =
+    let fromGh () =
+        try
+            let psi = Diagnostics.ProcessStartInfo("gh", "auth token", RedirectStandardOutput = true, RedirectStandardError = true)
+            use p = Diagnostics.Process.Start psi
+            let out = p.StandardOutput.ReadToEnd().Trim()
+            p.WaitForExit()
+            if p.ExitCode = 0 && out <> "" then Some out else None
+        with _ -> None
+
+    [ "GITHUB_TOKEN"; "GH_TOKEN" ]
+    |> List.tryPick (Environment.GetEnvironmentVariable >> Option.ofObj)
+    |> Option.orElseWith fromGh
+
+// Verbatim lines that open PRs change next to (or remove) in this file; a bullet beside one would conflict.
+let busyLines (path: string) : Set<string> =
+    match githubToken () with
+    | None ->
+        eprintfn "note: no GITHUB_TOKEN set and no signed-in gh, so open PRs were not checked; picking a random line. To check them: run gh auth login, or export GITHUB_TOKEN with a token from https://github.com/settings/tokens (no scopes needed)."
+        Set.empty
+    | Some token ->
+        use http = new HttpClient(Timeout = TimeSpan.FromSeconds 30.0)
+        http.DefaultRequestHeaders.UserAgent.ParseAdd "dotnet-fsharp-release-notes-helper"
+        http.DefaultRequestHeaders.Authorization <- Headers.AuthenticationHeaderValue("Bearer", token)
+        let get (url: string) =
+            task {
+                use! resp = http.GetAsync((Environment.GetEnvironmentVariable "GITHUB_API_URL" |> Option.ofObj |> Option.defaultValue "https://api.github.com") + "/repos/dotnet/fsharp/" + url)
+                match int resp.StatusCode with
+                | 401 -> failwith "the GitHub token was rejected (401); refresh GITHUB_TOKEN or run gh auth login"
+                | _ -> resp.EnsureSuccessStatusCode() |> ignore
+                let! body = resp.Content.ReadAsStringAsync()
+                return JsonDocument.Parse(body).RootElement
+            }
+
+        let changedNextTo (patch: string) =
+            let ls = patch.Split '\n'
+            let isChange j = j >= 0 && j < ls.Length && (ls[j].StartsWith "+" || ls[j].StartsWith "-")
+            [ for i in 0 .. ls.Length - 1 do
+                  if ls[i].StartsWith "-" || (ls[i].StartsWith " " && (isChange (i - 1) || isChange (i + 1))) then
+                      yield ls[i].Substring(1).Trim() ]
+
+        try
+            let rec openPrs page =
+                let prs = [ for pr in (get (sprintf "pulls?state=open&per_page=100&page=%d" page)).Result.EnumerateArray() -> pr.GetProperty("number").GetInt32() ]
+                if prs.Length < 100 then prs else prs @ openPrs (page + 1)
+
+            let busy =
+                openPrs 1
+                |> List.chunkBySize 20 // 20 requests at a time keeps clear of GitHub's secondary rate limits
+                |> List.collect (fun prs -> List.ofArray (Task.WhenAll([ for n in prs -> get (sprintf "pulls/%d/files?per_page=100" n) ]).Result))
+                |> List.collect (fun files -> [ for f in files.EnumerateArray() do if f.GetProperty("filename").GetString() = path then yield! changedNextTo (f.GetProperty("patch").GetString()) ])
+                |> List.filter (String.IsNullOrEmpty >> not) // blank lines separate every section
+                |> Set.ofList
+
+            eprintfn "note: %d lines in %s are next to open PRs' changes; avoiding them." busy.Count path
+            busy
+        with ex ->
+            eprintfn "note: open-PR check failed: %s. Picking a random line." (ex.GetBaseException().Message.TrimEnd('.'))
+            Set.empty
+
 let isHeader (l: string) = l.TrimStart().StartsWith("### ")
 
 let headerMatches (l: string) =
@@ -122,7 +187,14 @@ match lines |> Array.tryFindIndex headerMatches with
               yield b, "below" ]
         |> List.distinctBy (fun (idx, side) -> if side = "above" then idx else idx + 1)
 
-    let anchorIdx, side = candidates.[Random().Next(candidates.Length)]
+    // Prefer spots whose neighbours are not busy; if there are none, any candidate will do.
+    let gap (idx, side) = if side = "above" then idx else idx + 1
+    let busy = busyLines (rel.Replace('\\', '/'))
+    let isBusy i = lines |> Array.tryItem i |> Option.exists (fun l -> busy.Contains(l.Trim()))
+    let clear = candidates |> List.filter (fun c -> not (isBusy (gap c - 1) || isBusy (gap c)))
+    let pool = if clear.IsEmpty then candidates else clear
+
+    let anchorIdx, side = pool.[Random().Next(pool.Length)]
     printfn "Insert your new bullet %s this line in %s:" (side.ToUpperInvariant()) rel
     printn ""
     printfn "  line %d: %s" (anchorIdx + 1) lines.[anchorIdx]
