@@ -93,6 +93,7 @@ let CompilePatternForMatch
             cenv.amap
             (LightweightTcValForUsingInBuildMethodCall g env.TraitContext)
             cenv.infoReader
+            cenv.activePatternResultCount
             mExpr
             mMatch
             warnOnUnused

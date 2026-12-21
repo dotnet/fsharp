@@ -66,6 +66,8 @@ val internal CompilePattern:
     Import.ImportMap ->
     (ValRef -> ValUseFlag -> TTypes -> range -> Expr * TType) ->
     InfoReader ->
+    // counter numbering the 'activePatternResult' locals of the file being checked
+    int ref ->
     // range of the expression we are matching on
     range ->
     // range to report "incomplete match" on
