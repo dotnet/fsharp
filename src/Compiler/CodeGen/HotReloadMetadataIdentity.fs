@@ -33,8 +33,7 @@ let rec private typeDefinitionPathAt depth (reader: MetadataReader) (handle: Typ
     | declaring when declaring.IsNil -> qualifiedName reader typeDef.Namespace typeDef.Name :: path
     | declaring -> typeDefinitionPathAt (depth + 1) reader declaring (reader.GetString typeDef.Name :: path)
 
-/// The enclosing type names, outermost first, then the type's own name. The outermost name
-/// carries the namespace.
+/// Names run from the namespace-qualified outer type to the innermost type.
 let typeDefinitionPath reader handle = typeDefinitionPathAt 0 reader handle []
 
 let private typeRefOfPath scope (path: string list) =
@@ -189,8 +188,7 @@ let fieldDefinitionKey (reader: MetadataReader) (handle: FieldDefinitionHandle) 
         FieldType = fieldDef.DecodeSignature(scopelessTypes, typeArity reader declaringType)
     }
 
-/// The tokens of the definitions a module holds, by structural key. A key that names more than one
-/// definition is left out, so it never matches.
+/// Ambiguous keys cannot identify a definition across builds.
 type DefinitionTokens =
     {
         Types: Map<string, int>
@@ -312,7 +310,6 @@ let assemblyReferenceIdentity (reader: MetadataReader) (handle: AssemblyReferenc
          | culture -> Some culture)
     )
 
-/// A TypeRef row's identity: its resolution scope, enclosing types and name.
 let typeReferenceIdentity (reader: MetadataReader) (handle: TypeReferenceHandle) =
     let rec outermostScope depth (handle: TypeReferenceHandle) =
         if depth > MaxNestingDepth then

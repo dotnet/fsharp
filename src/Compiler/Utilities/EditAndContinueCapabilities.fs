@@ -12,9 +12,7 @@ type internal EditAndContinueCapability =
     | AddStaticFieldToExistingType
     | AddInstanceFieldToExistingType
     | NewTypeDefinition
-    // Applies to rows in the CustomAttribute table.
     | ChangeCustomAttributes
-    // Covers Param table changes such as parameter renames.
     | UpdateParameters
     // The method or its declaring type can be generic.
     | GenericAddMethodToExistingType
@@ -95,7 +93,6 @@ type internal EditAndContinueCapabilities private (capabilities: ImmutableHashSe
 
     static member AllNames: string list = allNames
 
-    // Names are case-sensitive. The parser ignores unknown names for compatibility with newer runtimes.
     static member Parse(capabilityNames: string seq) =
         let parsed =
             (ImmutableHashSet<EditAndContinueCapability>.Empty, capabilityNames)

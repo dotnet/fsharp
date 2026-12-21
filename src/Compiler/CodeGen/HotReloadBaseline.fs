@@ -68,7 +68,6 @@ type BaselineTokenMaps =
         EventTokens: Map<EventDefinitionKey, int>
     }
 
-/// A MemberRef row's identity in the running module's token space.
 type MemberReferenceIdentity =
     {
         Parent: int
@@ -112,7 +111,6 @@ let emptyDeltaChain =
 type FSharpEmitBaseline =
     {
         ModuleId: Guid
-        /// The metadata of the original image, before any delta.
         Metadata: ILBaselineReader.MetadataSnapshot
         PortablePdb: PortablePdbSnapshot option
         TokenMaps: BaselineTokenMaps
