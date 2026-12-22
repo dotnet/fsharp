@@ -246,6 +246,5 @@ type internal SnippetFunctionGenerateMatchCases(getSession, subjectBuffer: IText
 
     override this.TryGetValue() =
         match tryGetDocument subjectBuffer, matchedField |> ValueOption.bind (tryGetFieldSpan this.Session) with
-        | ValueSome document, ValueSome span ->
-            runSynchronously document.Project.FSharpTimeUntilStaleCompletion (tryGetMatchRules document span)
+        | ValueSome document, ValueSome span -> runSynchronously parseTimeout (tryGetMatchRules document span)
         | _ -> ValueNone
