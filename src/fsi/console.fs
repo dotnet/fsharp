@@ -244,7 +244,13 @@ type internal ReadLineConsole() =
     let mutable complete: (string option * string -> seq<string>) =
         fun (_s1, _s2) -> Seq.empty
 
+    [<VolatileField>]
+    let mutable interrupt: (unit -> unit) option = None
+
     member _.SetCompletionFunction f = complete <- f
+
+    /// Called when Ctrl+C discards the input at the prompt; ReadLine then returns null.
+    member _.SetCtrlCHandler f = interrupt <- Some f
 
     /// Inset all inputs by this amount
     member _.Prompt = "> "
@@ -544,6 +550,18 @@ type internal ReadLineConsole() =
             current <- 0
             anchor.PlaceAt(x.Inset, 0)
 
+        let setTreatControlCAsInput value =
+            try
+                Console.TreatControlCAsInput <- value
+            with _ ->
+                ()
+
+        let treatControlCAsInput =
+            try
+                Console.TreatControlCAsInput
+            with _ ->
+                false
+
         let rec read () =
             let key = Console.ReadKey true
 
@@ -613,8 +631,22 @@ type internal ReadLineConsole() =
                 | ConsoleModifiers.Control, ConsoleKey.N ->
                     setInput (history.Next())
                     change ()
+                | ConsoleModifiers.Control, ConsoleKey.C ->
+                    anchor.PlaceAt(x.Inset, rendered)
+
+                    match interrupt with
+                    | Some interrupt ->
+                        interrupt ()
+                        null
+                    | None ->
+                        Console.Write("\n" + x.Prompt)
+                        anchor <- Anchor.Current x.Inset
+                        rendered <- 0
+                        setInput String.Empty
+                        change ()
                 | ConsoleModifiers.Control, ConsoleKey.D ->
                     if (input.Length = 0) then
+                        setTreatControlCAsInput treatControlCAsInput
                         exit 0 //quit
                     else
                         delete ()
@@ -643,4 +675,9 @@ type internal ReadLineConsole() =
             changed <- true
             read ()
 
-        read ()
+        setTreatControlCAsInput true
+
+        try
+            read ()
+        finally
+            setTreatControlCAsInput treatControlCAsInput

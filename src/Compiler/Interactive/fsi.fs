@@ -3634,6 +3634,7 @@ type FsiStdinLexerProvider
         fsiConsoleInput: FsiConsoleInput,
         fsiConsoleOutput: FsiConsoleOutput,
         fsiOptions: FsiCommandLineOptions,
+        fsiInterruptController: FsiInterruptController,
         lexResourceManager: LexResourceManager
     ) =
 
@@ -3709,9 +3710,19 @@ type FsiStdinLexerProvider
             match fsiConsoleInput.TryGetConsole() with
             | Some console when fsiOptions.EnableConsoleKeyProcessing && not fsiOptions.UseServerPrompt ->
                 LexbufFromLineReader fsiStdinSyphon (fun () ->
-                    match fsiConsoleInput.TryGetFirstLine() with
-                    | Some firstLine -> firstLine
-                    | None -> console ())
+                    let line: string | null =
+                        match fsiConsoleInput.TryGetFirstLine() with
+                        | Some firstLine -> firstLine
+                        | None ->
+                            // Only a Ctrl+C pressed while this line is read may abandon the interaction, not one that interrupted evaluation.
+                            fsiInterruptController.FsiInterruptStdinState <- StdinNormal
+                            console ()
+
+                    match line with
+                    // Ctrl+C at the prompt: abandon the partial interaction before the parser sees an end of input.
+                    | Null when fsiInterruptController.FsiInterruptStdinState = StdinEOFPermittedBecauseCtrlCRecentlyPressed ->
+                        raise StopProcessing
+                    | _ -> line)
             | _ -> LexbufFromLineReader fsiStdinSyphon (fun () -> fsiConsoleInput.In.ReadLine() |> removeZeroCharsFromString)
 
         fsiStdinSyphon.Reset()
@@ -3824,7 +3835,11 @@ type FsiInteractionProcessor
             FinishPreprocessing tokenizer.LexBuffer diagnosticOptions true []
 
             Some input
-        with e ->
+        with
+        | WrappedError(StopProcessing, _) when fsiInterruptController.FsiInterruptStdinState = StdinEOFPermittedBecauseCtrlCRecentlyPressed ->
+            tokenizer.LexBuffer.IsPastEndOfStream <- true
+            None
+        | e ->
             // On error, consume tokens until to ;; or EOF.
             // Caveat: Unless the error parse ended on ;; - so check the lastToken returned by the lexer function.
             // Caveat: What if this was a look-ahead? That's fine! Since we need to skip to the ;; anyway.
@@ -4906,7 +4921,15 @@ type FsiEvaluationSession
     let initialInteractiveState = fsiDynamicCompiler.GetInitialInteractiveState()
 
     let fsiStdinLexerProvider =
-        FsiStdinLexerProvider(tcConfigB, fsiStdinSyphon, fsiConsoleInput, fsiConsoleOutput, fsiOptions, lexResourceManager)
+        FsiStdinLexerProvider(
+            tcConfigB,
+            fsiStdinSyphon,
+            fsiConsoleInput,
+            fsiConsoleOutput,
+            fsiOptions,
+            fsiInterruptController,
+            lexResourceManager
+        )
 
     let fsiInteractionProcessor =
         FsiInteractionProcessor(
