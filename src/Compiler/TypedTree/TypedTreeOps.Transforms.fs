@@ -895,8 +895,8 @@ module internal Rewriting =
                 rewriteLinearExpr env innerExpr (contf << (fun innerExprR -> Expr.DebugPoint(dpm, innerExprR)))
 
             | _ ->
-                // no longer linear, no tailcall
-                contf (RewriteExpr env expr)
+                // no longer linear, no tailcall; PreIntercept was tried above and PostTransform is already in contf
+                contf (rewriteExprStructure env expr)
 
     and rewriteExprs env exprs = List.mapq (RewriteExpr env) exprs
 
@@ -1242,6 +1242,16 @@ module internal TupleCompilation =
                 ValueNone
         | _ -> ValueNone
 
+    [<return: Struct>]
+    let rec (|GetCurrentCall|_|) expr =
+        match stripDebugPoints expr with
+        | Expr.Op(TOp.Coerce, _, [ GetCurrentCall vref ], _) -> ValueSome vref
+        | Expr.Op(TOp.ILCall(_, _, _, _, _, _, _, ilMethodRef, _, _, _), _, [ Expr.Val(vref, _, _) ], _) when
+            ilMethodRef.Name = "get_Current"
+            ->
+            ValueSome vref
+        | _ -> ValueNone
+
     // This code matches exactly the output of TcForEachExpr
     [<return: Struct>]
     let (|CompiledForEachExpr|_|) g expr =
@@ -1252,9 +1262,15 @@ module internal TupleCompilation =
               Let(enumeratorVar,
                   GetEnumeratorCall enumerableVar2,
                   _enumeratorBind,
-                  TryFinally(WhileLoopForCompiledForEachExpr(spInWhile, _, (Let(elemVar, _, spElem, bodyExpr) as elemLet), _), _))) when
+                  TryFinally(WhileLoopForCompiledForEachExpr(spInWhile,
+                                                             _,
+                                                             (Let(elemVar, GetCurrentCall enumeratorVar2, spElem, bodyExpr) as elemLet),
+                                                             _),
+                             _))) when
             // Apply correctness conditions to ensure this really is a compiled for-each expression.
             valRefEq g (mkLocalValRef enumerableVar) enumerableVar2
+            // The optimizer can remove the element binding. Then the first binding of the loop body is in its place.
+            && valRefEq g (mkLocalValRef enumeratorVar) enumeratorVar2
             && enumerableVar.IsCompilerGenerated
             && enumeratorVar.IsCompilerGenerated
             && (let fvs = (freeInExpr CollectLocals bodyExpr)
