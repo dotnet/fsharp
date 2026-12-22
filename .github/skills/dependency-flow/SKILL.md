@@ -86,6 +86,7 @@ m() { curl -s -H "Authorization: Bearer $TOK" "https://maestro.dot.net/api/$1api
 m "subscriptions?targetRepository=https://github.com/dotnet/fsharp&"
 m "default-channels?repository=https://github.com/dotnet/roslyn&"
 m "builds/<barId>?"
+m "builds?repository=https://github.com/dotnet/roslyn&perPage=100&page=1&"   # branch= is ignored: filter on .gitHubBranch
 m "channels/<channelId>/builds/<barId>?" -X DELETE   # remove a misfiled build; POST adds it back
 ```
 
