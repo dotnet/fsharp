@@ -180,8 +180,8 @@ let computed value =
             let first = compileOnce ()
             let second = compileOnce ()
 
-            Assert.Equal<byte seq>(optimizationData first, optimizationData second)
-            Assert.Equal<byte seq>(first, second))
+            Assert.True((optimizationData first = optimizationData second), "Optimization data differs between compiles.")
+            Assert.True((first = second), "Assembly bytes differ between compiles."))
 
     [<Fact>]
     let ``Issue 21137 - active pattern results stay distinct and visible in quotations`` () =
