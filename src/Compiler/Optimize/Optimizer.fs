@@ -504,8 +504,9 @@ type IncrementalOptimizationEnv =
       /// Indicates that the expression being optimized is the body of a runtime-async marker.
       runtimeAsyncContext: bool
 
-      /// The expression being optimized is part of a call that was searched for runtime-async code and has none.
-      /// Without this, each inlined call in a chain of nested calls would search its arguments again.
+      /// The expression being optimized is part of a call whose function and arguments have no runtime-async code.
+      /// The arguments of nested calls are parts of that code, so they are not searched again. The bodies of the
+      /// functions that nested calls inline are new code, so they are always searched.
       noRuntimeAsyncCode: bool
 
     }
