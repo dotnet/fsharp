@@ -715,3 +715,87 @@ check "localAcrossAwait" [ 1; 2 ] (localAcrossAwait ()).Result
         |> withOptions [ "--warnaserror+:3511" ]
         |> compileExeAndRun
         |> shouldSucceed
+
+    [<Theory>]
+    [<InlineData(false, false)>]
+    [<InlineData(true, false)>]
+    [<InlineData(true, true)>]
+    let ``A task suspends and resumes in a class state machine under the hot reload option`` (classMachines: bool, optimize: bool) =
+        FSharp $"""
+module Program
+
+open System.Reflection
+open System.Runtime.CompilerServices
+open System.Threading.Tasks
+
+let gate = TaskCompletionSource<int>()
+
+let run start =
+    task {{
+        let mutable total = start
+        for i in 1 .. 3 do
+            total <- total + i
+        let! extra = gate.Task
+        try
+            do! Task.Yield()
+            total <- total + extra
+        finally
+            total <- total + 100
+        return total
+    }}
+
+[<EntryPoint>]
+let main _ =
+    let pending = run 1
+    if pending.IsCompleted then failwith "The task must wait at its let!."
+    gate.SetResult 10
+    if pending.Result <> 117 then failwithf "Unexpected result %%d" pending.Result
+
+    let machine =
+        Assembly.GetExecutingAssembly().GetTypes()
+        |> Array.filter typeof<IAsyncStateMachine>.IsAssignableFrom
+        |> Array.exactlyOne
+
+    if machine.IsClass <> %b{classMachines} then failwithf "%%s: IsClass = %%b" machine.Name machine.IsClass
+    0
+"""
+        |> withDebug
+        |> withOptimization optimize
+        |> withOptions [ if classMachines then "--test:HotReloadClassStateMachines" ]
+        |> compileExeAndRun
+        |> shouldSucceed
+
+    [<Theory>]
+    [<InlineData(false, false)>]
+    [<InlineData(true, false)>]
+    [<InlineData(true, true)>]
+    let ``A custom SetStateMachine runs under the hot reload class state machine option`` (classMachines: bool, optimize: bool) =
+        FSharp """
+module Program
+
+#nowarn "57"
+
+open FSharp.Core.CompilerServices
+open FSharp.Core.CompilerServices.StateMachineHelpers
+open System.Runtime.CompilerServices
+
+let mutable calls = 0
+
+let inline notify (machine: byref<'T> when 'T :> IAsyncStateMachine) = machine.SetStateMachine(null)
+
+let run () =
+    __stateMachine<int, unit>
+        (MoveNextMethodImpl<_>(fun machine -> if __useResumableCode then machine.Data <- 1))
+        (SetStateMachineMethodImpl<_>(fun _ _ -> calls <- calls + 1))
+        (AfterCode<_, _>(fun machine -> notify &machine))
+
+[<EntryPoint>]
+let main _ =
+    run ()
+    if calls <> 1 then failwithf "SetStateMachine ran %d times" calls
+    0
+"""
+        |> withOptimization optimize
+        |> withOptions [ "--warnaserror+:3511"; if classMachines then "--test:HotReloadClassStateMachines" ]
+        |> compileExeAndRun
+        |> shouldSucceed
