@@ -452,6 +452,9 @@ type cenv =
       forcedInlineVals: Dictionary<Stamp, bool>
 
       signatureHidingInfo: SignatureHidingInfo
+
+      /// Index of the file being optimized
+      implFileIndex: FileIndex
     }
 
     override x.ToString() = "<cenv>"
@@ -4218,8 +4221,13 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
                         else
                             specLambdaTy, specLambdaR, None, [], []
 
+                    // Name counters are per file, so count a copy made for another file's inline caller in this file.
+                    let debugValRange =
+                        if m.FileIndex = cenv.implFileIndex then m
+                        else mkFileIndexRange cenv.implFileIndex m.Start m.End
+
                     let debugVal =
-                        Construct.NewVal(debugValName, m, None, debugValTy, Immutable, true, valReprInfo, taccessPublic, ValNotInRecScope, None,
+                        Construct.NewVal(debugValName, debugValRange, None, debugValTy, Immutable, true, valReprInfo, taccessPublic, ValNotInRecScope, None,
                             NormalVal, [], ValInline.InlinedDefinition, XmlDoc.Empty, true, false, false, false, false, false, None,
                             ParentNone)
 
@@ -5316,6 +5324,7 @@ let OptimizeImplFile (settings, ccu, tcGlobals: TcGlobals, tcVal, importMap, opt
           specializedInlineVals = HashMultiMap(HashIdentity.Structural, true)
           forcedInlineVals = Dictionary<Stamp, bool>()
           signatureHidingInfo = SignatureHidingInfo.Empty
+          implFileIndex = mimpls.QualifiedNameOfFile.Range.FileIndex
         }
 
     let env, implFileR, minfo, hidden = OptimizeImplFileInternal cenv optEnv isIncrementalFragment hidden mimpls
