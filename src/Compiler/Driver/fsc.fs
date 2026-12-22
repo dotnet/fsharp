@@ -708,7 +708,11 @@ let main1
     ReportTime tcConfig "Typechecked"
 
     match typeCheckObserver with
-    | Some observer -> observer.OnTypeChecked(tcConfig, tcGlobals, tcImports, tcState, topAttrs, typedAssembly, assemblyName)
+    | Some observer ->
+        try
+            observer.OnTypeChecked(tcConfig, tcGlobals, tcImports, tcState, topAttrs, typedAssembly, assemblyName)
+        finally
+            XmlDocWriter.ClearXmlDocSigs tcState.Ccu
     | None -> ()
 
     Args(
@@ -1254,8 +1258,8 @@ let main6
 
     ReportTime tcConfig "Exiting"
 
-/// The compilation entry point with an observer of the type check
-let CompileFromCommandLineArgumentsObserved
+/// The main (non-incremental) compilation entry point used by fsc.exe
+let CompileFromCommandLineArguments
     (
         ctok,
         argv,
@@ -1289,31 +1293,3 @@ let CompileFromCommandLineArgumentsObserved
     |> main4 (tcImportsCapture, dynamicAssemblyCreator)
     |> main5
     |> main6 dynamicAssemblyCreator
-
-/// The main (non-incremental) compilation entry point used by fsc.exe
-let CompileFromCommandLineArguments
-    (
-        ctok,
-        argv,
-        legacyReferenceResolver,
-        bannerAlreadyPrinted,
-        reduceMemoryUsage,
-        defaultCopyFSharpCore,
-        exiter: Exiter,
-        loggerProvider,
-        tcImportsCapture,
-        dynamicAssemblyCreator
-    ) =
-    CompileFromCommandLineArgumentsObserved(
-        ctok,
-        argv,
-        legacyReferenceResolver,
-        bannerAlreadyPrinted,
-        reduceMemoryUsage,
-        defaultCopyFSharpCore,
-        exiter,
-        loggerProvider,
-        tcImportsCapture,
-        dynamicAssemblyCreator,
-        None
-    )

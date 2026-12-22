@@ -71,7 +71,7 @@ module CompileHelpers =
 
         let result =
             tryCompile diagnosticsLogger (fun exiter ->
-                CompileFromCommandLineArgumentsObserved(
+                CompileFromCommandLineArguments(
                     ctok,
                     argv,
                     legacyReferenceResolver,
@@ -345,10 +345,10 @@ type FSharpChecker
     member _.CompileWithTypeCheckResults(argv: string[], onTypeChecked: FSharpCheckProjectResults -> unit, ?userOpName: string) =
         let _userOpName = defaultArg userOpName "Unknown"
 
-        use _ =
-            Activity.start "FSharpChecker.CompileWithTypeCheckResults" [| Activity.Tags.userOpName, _userOpName |]
-
         async {
+            use _ =
+                Activity.start "FSharpChecker.CompileWithTypeCheckResults" [| Activity.Tags.userOpName, _userOpName |]
+
             let ctok = CompilationThreadToken()
 
             let sinks = System.Collections.Generic.List<TcResultsSinkImpl>()
@@ -362,7 +362,10 @@ type FSharpChecker
                 (_tcConfig: TcConfig, tcGlobals, tcImports, tcState: ParseAndCheckInputs.TcState, topAttrs, implFiles, assemblyName: string)
                 =
                 let symbolUses =
-                    lock sinks (fun () -> sinks |> Seq.map (fun sink -> sink.GetSymbolUses()) |> Seq.toArray)
+                    lock sinks (fun () ->
+                        let uses = sinks |> Seq.map (fun sink -> sink.GetSymbolUses()) |> Seq.toArray
+                        sinks.Clear()
+                        uses)
 
                 let details =
                     (tcGlobals,

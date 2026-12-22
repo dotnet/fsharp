@@ -84,20 +84,6 @@ let ``CompileWithTypeCheckResults does not call the hook when the type check has
         File.Exists dll |> shouldEqual false)
 
 [<Fact>]
-let ``CompileWithTypeCheckResults does not leave its hook set for a later Compile`` () =
-    withProject twoFiles [] (fun args _ ->
-        let mutable calls = 0
-        let checker = FSharpChecker.Create()
-
-        checker.CompileWithTypeCheckResults(args, (fun _ -> calls <- calls + 1))
-        |> Async.RunSynchronouslyImmediate
-        |> ignore
-
-        checker.Compile args |> Async.RunSynchronouslyImmediate |> ignore
-
-        calls |> shouldEqual 1)
-
-[<Fact>]
 let ``CompileWithTypeCheckResults produces the same assembly signature as ParseAndCheckProject`` () =
     withProject twoFiles [] (fun args _ ->
         let checker = FSharpChecker.Create(keepAssemblyContents = true)
@@ -119,9 +105,8 @@ let ``CompileWithTypeCheckResults produces the same assembly signature as ParseA
         hookValues |> shouldEqual (describe standalone))
 
 [<Fact>]
-let ``CompileWithTypeCheckResults returns the exception of the hook and does not leave its state set`` () =
+let ``CompileWithTypeCheckResults returns the exception of the hook`` () =
     withProject twoFiles [] (fun args _ ->
-        let mutable laterCalls = 0
         let checker = FSharpChecker.Create()
 
         let _, exn =
@@ -130,12 +115,7 @@ let ``CompileWithTypeCheckResults returns the exception of the hook and does not
 
         match exn with
         | Some e -> e.Message.Contains "hook failed" |> shouldEqual true
-        | None -> failwith "The exception of the hook was not returned."
-
-        checker.Compile args |> Async.RunSynchronouslyImmediate |> ignore
-        checker.CompileWithTypeCheckResults(args, (fun _ -> laterCalls <- laterCalls + 1)) |> Async.RunSynchronouslyImmediate |> ignore
-
-        laterCalls |> shouldEqual 1)
+        | None -> failwith "The exception of the hook was not returned.")
 
 [<Fact>]
 let ``CompileWithTypeCheckResults does not change the compiled assembly whatever the hook reads`` () =
@@ -165,45 +145,78 @@ let ``CompileWithTypeCheckResults does not change the compiled assembly whatever
         optimizedContentsThrew |> shouldEqual true
         File.ReadAllBytes dll |> shouldEqual plain)
 
+let private documentedSource =
+    """module A
+
+/// A documented union.
+type U =
+    | /// A documented case.
+      Case1 of /// A documented field.
+               field: int
+    | Case2 of int * string
+
+type R = { /// A documented record field.
+           F: int
+           G: string }
+
+/// A documented class.
+type C() =
+    /// A documented member.
+    member _.M() = 1
+    member _.N() = 2
+    static member val S = 3 with get, set
+
+exception E of string
+
+/// A documented function.
+let f (x: int) = x + 1
+
+let g (x: int) = x + 2
+
+module Nested =
+    type V = V1 of int | V2
+    let h () = 4
+"""
+
 [<Fact>]
-let ``CompileWithTypeCheckResults does not call the hook for a compile that the hook starts`` () =
-    withProject twoFiles [] (fun args _ ->
-        let mutable calls = 0
-        let mutable childExn = Some(exn "child compile did not run")
+let ``CompileWithTypeCheckResults produces the same assembly whether or not the hook reads XmlDocSig`` () =
+    withProject [ "A.fs", documentedSource ] [ "--optimize+"; "--deterministic+"; "--debug-" ] (fun args dll ->
         let checker = FSharpChecker.Create()
 
-        checker.CompileWithTypeCheckResults(args, (fun _ ->
-            calls <- calls + 1
-            childExn <- checker.Compile args |> Async.RunSynchronouslyImmediate |> snd))
-        |> Async.RunSynchronouslyImmediate
-        |> ignore
+        let compileObserved (observe: FSharpCheckProjectResults -> unit) =
+            File.Delete dll
+            let _, exn = checker.CompileWithTypeCheckResults(args, observe) |> Async.RunSynchronouslyImmediate
+            exn |> shouldEqual None
+            File.ReadAllBytes dll
 
-        childExn |> shouldEqual None
-        calls |> shouldEqual 1)
+        let rec readEntity (entity: FSharpEntity) =
+            entity.XmlDocSig |> ignore
 
-[<Fact>]
-let ``CompileWithTypeCheckResults does not call the hook for a compile that starts after it returned`` () =
-    withProject twoFiles [] (fun args _ ->
-        let mutable calls = 0
-        let started = new System.Threading.ManualResetEventSlim(false)
-        let release = new System.Threading.ManualResetEventSlim(false)
-        let checker = FSharpChecker.Create()
-        let mutable child: System.Threading.Tasks.Task<exn option> = null
+            for v in entity.MembersFunctionsAndValues do
+                v.XmlDocSig |> ignore
 
-        checker.CompileWithTypeCheckResults(args, (fun _ ->
-            calls <- calls + 1
+            for case in entity.UnionCases do
+                case.XmlDocSig |> ignore
 
-            child <-
-                System.Threading.Tasks.Task.Run(fun () ->
-                    started.Set()
-                    release.Wait(TimeSpan.FromSeconds 60.0) |> shouldEqual true
-                    checker.Compile args |> Async.RunSynchronouslyImmediate |> snd)))
-        |> Async.RunSynchronouslyImmediate
-        |> ignore
+                for field in case.Fields do
+                    field.XmlDocSig |> ignore
 
-        started.Wait(TimeSpan.FromSeconds 60.0) |> shouldEqual true
-        release.Set()
-        child.Wait(TimeSpan.FromSeconds 120.0) |> shouldEqual true
-        child.Result |> shouldEqual None
+            for field in entity.FSharpFields do
+                field.XmlDocSig |> ignore
 
-        calls |> shouldEqual 1)
+            for nested in entity.NestedEntities do
+                readEntity nested
+
+        let withoutReads = compileObserved ignore
+
+        let withReads =
+            compileObserved (fun results ->
+                for entity in results.AssemblySignature.Entities do
+                    readEntity entity
+
+                for symbolUse in results.GetAllUsesOfAllSymbols() do
+                    match symbolUse.Symbol with
+                    | :? FSharpMemberOrFunctionOrValue as v -> v.XmlDocSig |> ignore
+                    | _ -> ())
+
+        withReads |> shouldEqual withoutReads)

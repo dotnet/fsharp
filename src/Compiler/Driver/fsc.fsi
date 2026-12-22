@@ -55,21 +55,6 @@ type TypeCheckObserver =
           string
               -> unit }
 
-/// Like CompileFromCommandLineArguments, with an observer of the type check
-val CompileFromCommandLineArgumentsObserved:
-    ctok: CompilationThreadToken *
-    argv: string[] *
-    legacyReferenceResolver: LegacyReferenceResolver *
-    bannerAlreadyPrinted: bool *
-    reduceMemoryUsage: ReduceMemoryFlag *
-    defaultCopyFSharpCore: CopyFSharpCoreFlag *
-    exiter: Exiter *
-    loggerProvider: IDiagnosticsLoggerProvider *
-    tcImportsCapture: (TcImports -> unit) option *
-    dynamicAssemblyCreator: (TcConfig * TcGlobals * string * ILModuleDef -> unit) option *
-    typeCheckObserver: TypeCheckObserver option ->
-        unit
-
 /// The main (non-incremental) compilation entry point used by fsc.exe
 val CompileFromCommandLineArguments:
     ctok: CompilationThreadToken *
@@ -81,7 +66,8 @@ val CompileFromCommandLineArguments:
     exiter: Exiter *
     loggerProvider: IDiagnosticsLoggerProvider *
     tcImportsCapture: (TcImports -> unit) option *
-    dynamicAssemblyCreator: (TcConfig * TcGlobals * string * ILModuleDef -> unit) option ->
+    dynamicAssemblyCreator: (TcConfig * TcGlobals * string * ILModuleDef -> unit) option *
+    typeCheckObserver: TypeCheckObserver option ->
         unit
 
 /// Read the parallelReferenceResolution flag from environment variables
