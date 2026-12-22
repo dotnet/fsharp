@@ -255,58 +255,58 @@ let outer (n: int) : Task<int> =
 // at the `use` resource allocation because the checker anchors on the first line, and a bare `.try`
 // also matches the builder's own TryWith/TryFinally members.
 let private ceAwaitInsideTry = """
-      IL_0022:  newobj     instance void M/'outer@13-1'::.ctor()
-      IL_0027:  stloc.3
-      IL_0028:  ldc.i4.0
-      IL_0029:  stloc.1
+      IL_0052:  newobj     instance void M/'outer@13-1'::.ctor()
+      IL_0057:  stloc.s    V_4
+      IL_0059:  ldc.i4.0
+      IL_005a:  stloc.3
       .try
       {
         .try
         {
-          IL_002a:  ldc.i4.1
-          IL_002b:  call       class [runtime]System.Threading.Tasks.Task [runtime]System.Threading.Tasks.Task::Delay(int32)
-          IL_0030:  call       void [runtime]System.Runtime.CompilerServices.AsyncHelpers::Await(class [runtime]System.Threading.Tasks.Task)
-          IL_0035:  ldloc.0
-          IL_0036:  ldc.i4.1
-          IL_0037:  add
-          IL_0038:  stloc.0
-          IL_0039:  leave.s    IL_0041
+          IL_005b:  ldc.i4.1
+          IL_005c:  call       class [runtime]System.Threading.Tasks.Task [runtime]System.Threading.Tasks.Task::Delay(int32)
+          IL_0061:  call       void [runtime]System.Runtime.CompilerServices.AsyncHelpers::Await(class [runtime]System.Threading.Tasks.Task)
+          IL_0066:  ldloc.0
+          IL_0067:  ldc.i4.1
+          IL_0068:  add
+          IL_0069:  stloc.0
+          IL_006a:  leave.s    IL_0072
 
-        }  
+        }
         finally
         {
-          IL_003b:  ldloc.0
-          IL_003c:  ldc.i4.s   100
-          IL_003e:  add
-          IL_003f:  stloc.0
-          IL_0040:  endfinally
-        }  
+          IL_006c:  ldloc.0
+          IL_006d:  ldc.i4.s   100
+          IL_006f:  add
+          IL_0070:  stloc.0
+          IL_0071:  endfinally
+        }
 """
 
 // (2) `use` disposal emitted AFTER the protected region: the compiler rewrite hoists the awaited
 // DisposeAsync out of the finally — isinst IAsyncDisposable -> DisposeAsync() -> Await(ValueTask).
 let private ceDisposalHoist = """
-      IL_0063:  isinst     [runtime]System.IAsyncDisposable
-      IL_0068:  stloc.s    V_7
-      IL_006a:  ldloc.s    V_7
-      IL_006c:  brfalse.s  IL_0080
+      IL_0095:  isinst     [runtime]System.IAsyncDisposable
+      IL_009a:  stloc.s    V_8
+      IL_009c:  ldloc.s    V_8
+      IL_009e:  brfalse.s  IL_00b2
 
-      IL_006e:  ldloc.s    V_7
-      IL_0070:  stloc.s    V_8
-      IL_0072:  ldloc.s    V_8
-      IL_0074:  callvirt   instance valuetype [runtime]System.Threading.Tasks.ValueTask [runtime]System.IAsyncDisposable::DisposeAsync()
-      IL_0079:  call       void [runtime]System.Runtime.CompilerServices.AsyncHelpers::Await(valuetype [runtime]System.Threading.Tasks.ValueTask)
+      IL_00a0:  ldloc.s    V_8
+      IL_00a2:  stloc.s    V_9
+      IL_00a4:  ldloc.s    V_9
+      IL_00a6:  callvirt   instance valuetype [runtime]System.Threading.Tasks.ValueTask [runtime]System.IAsyncDisposable::DisposeAsync()
+      IL_00ab:  call       void [runtime]System.Runtime.CompilerServices.AsyncHelpers::Await(valuetype [runtime]System.Threading.Tasks.ValueTask)
 """
 
 // (3) After disposal, an exception the protected region recorded (a local that stays null on success, so
 // nothing is allocated) is rethrown with ExceptionDispatchInfo, keeping the stack trace of its original throw.
 let private ceDisposalRethrow = """
-      IL_009a:  ldloc.s    V_4
-      IL_009c:  brfalse.s  IL_00ac
+      IL_00cc:  ldloc.s    V_5
+      IL_00ce:  brfalse.s  IL_00de
 
-      IL_009e:  ldloc.s    V_4
-      IL_00a0:  call       class [runtime]System.Runtime.ExceptionServices.ExceptionDispatchInfo [runtime]System.Runtime.ExceptionServices.ExceptionDispatchInfo::Capture(class [runtime]System.Exception)
-      IL_00a5:  callvirt   instance void [runtime]System.Runtime.ExceptionServices.ExceptionDispatchInfo::Throw()
+      IL_00d0:  ldloc.s    V_5
+      IL_00d2:  call       class [runtime]System.Runtime.ExceptionServices.ExceptionDispatchInfo [runtime]System.Runtime.ExceptionServices.ExceptionDispatchInfo::Capture(class [runtime]System.Exception)
+      IL_00d7:  callvirt   instance void [runtime]System.Runtime.ExceptionServices.ExceptionDispatchInfo::Throw()
 """
 
 // MethodImplOptions.Async (0x2000) is a *method header* flag, not an IL instruction — neither the
