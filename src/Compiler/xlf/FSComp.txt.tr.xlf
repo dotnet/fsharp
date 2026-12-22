@@ -777,6 +777,11 @@
         <target state="new">There is another {0} for this warning already in line {1}.</target>
         <note />
       </trans-unit>
+      <trans-unit id="lexfltExpressionInTypeDefinition">
+        <source>Unexpected expression in type definition. Expressions must be at module level or inside a member or binding.</source>
+        <target state="new">Unexpected expression in type definition. Expressions must be at module level or inside a member or binding.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="lexfltInvalidNestedConstruct">
         <source>'{0}' must be defined at module level, not inside a type.</source>
         <target state="new">'{0}' must be defined at module level, not inside a type.</target>
