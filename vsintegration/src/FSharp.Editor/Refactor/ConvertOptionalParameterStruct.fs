@@ -665,7 +665,12 @@ type internal FSharpConvertOptionalParameterStructRefactoring [<ImportingConstru
                 let definitionChanges =
                     OptionalParameterConversion.definitionChanges sourceText parameter renames
 
-                CodeAction.Create(title, changedSolution document sourceText checkResults memberUse parameter definitionChanges, title))
+                // A state machine is reused by every call of one cancellable task, so preview and apply each get their own.
+                CodeAction.Create(
+                    title,
+                    (fun ct -> changedSolution document sourceText checkResults memberUse parameter definitionChanges ct),
+                    title
+                ))
         | _ -> ValueNone
 
     override _.ComputeRefactoringsAsync context =
