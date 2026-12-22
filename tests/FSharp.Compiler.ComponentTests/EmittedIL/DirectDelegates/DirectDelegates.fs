@@ -152,6 +152,31 @@ let ``DelegateCustomType_fs preview`` compilation =
     compilation |> getCompilation |> verifyPreviewCompilation
 
 [<Fact>]
+let ``Issue 21032 - a delegate callback can capture a local function`` () =
+    FSharp """
+module DelegateLocalCapture
+
+open System
+
+let call (f: unit -> unit) = f ()
+
+let mk () =
+    Action(fun () ->
+        let conv (a, b, c, d) = a + b + c + d
+        call (fun () -> printfn "%d" (conv (1, 2, 3, 4))))
+
+[<EntryPoint>]
+let main _ =
+    (mk ()).Invoke()
+    0
+        """
+    |> withLangVersion11
+    |> withOptions [ "--optimize+" ]
+    |> compileExeAndRun
+    |> shouldSucceed
+    |> withStdOutContains "10"
+
+[<Fact>]
 let ``Direct delegates target the real method and dispatch correctly (preview)`` () =
     FSharp """
 module DirectDelegateExecution
@@ -680,28 +705,6 @@ let main _ =
     |> withLangVersionPreview
     |> withOptions [ "--optimize+" ]
     |> compileExeAndRun
-    |> shouldSucceed
-
-// The receiver of a partial application closes over a local function bound inside the delegate body. That
-// binding does not exist at the construction site, so a direct delegate fails with FS0971.
-[<Fact>]
-let ``Issue 21032 - receiver capturing a local of the delegate body compiles (preview)`` () =
-    FSharp """
-module ReceiverCapturesBodyLocal
-
-open System
-
-let call (f: unit -> unit) : unit = f ()
-
-let mk () =
-    Action(fun () ->
-        let conv (a, b, c, d) = a + b + c + d
-        call (fun () -> printfn "%d" (conv (1, 2, 3, 4))))
-        """
-    |> asLibrary
-    |> withLangVersionPreview
-    |> withOptions [ "--optimize+" ]
-    |> compile
     |> shouldSucceed
 
 [<Fact>]
