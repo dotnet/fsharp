@@ -22,21 +22,6 @@ type internal EditAndContinueCapability =
     | AddExplicitInterfaceImplementation
     | AddFieldRva
 
-    member this.Name =
-        match this with
-        | EditAndContinueCapability.Baseline -> "Baseline"
-        | EditAndContinueCapability.AddMethodToExistingType -> "AddMethodToExistingType"
-        | EditAndContinueCapability.AddStaticFieldToExistingType -> "AddStaticFieldToExistingType"
-        | EditAndContinueCapability.AddInstanceFieldToExistingType -> "AddInstanceFieldToExistingType"
-        | EditAndContinueCapability.NewTypeDefinition -> "NewTypeDefinition"
-        | EditAndContinueCapability.ChangeCustomAttributes -> "ChangeCustomAttributes"
-        | EditAndContinueCapability.UpdateParameters -> "UpdateParameters"
-        | EditAndContinueCapability.GenericAddMethodToExistingType -> "GenericAddMethodToExistingType"
-        | EditAndContinueCapability.GenericUpdateMethod -> "GenericUpdateMethod"
-        | EditAndContinueCapability.GenericAddFieldToExistingType -> "GenericAddFieldToExistingType"
-        | EditAndContinueCapability.AddExplicitInterfaceImplementation -> "AddExplicitInterfaceImplementation"
-        | EditAndContinueCapability.AddFieldRva -> "AddFieldRva"
-
 [<Sealed>]
 type internal EditAndContinueCapabilities private (capabilities: ImmutableHashSet<EditAndContinueCapability>) =
 
@@ -62,18 +47,14 @@ type internal EditAndContinueCapabilities private (capabilities: ImmutableHashSe
     static let all = EditAndContinueCapabilities(ImmutableHashSet.CreateRange allCases)
 
     static let capabilitiesByName =
-        allCases |> Seq.map (fun capability -> capability.Name, capability) |> Map.ofSeq
-
-    static let allNames = all.CapabilityNames |> Seq.toList
+        allCases
+        |> Seq.map (fun capability -> string capability, capability)
+        |> Map.ofSeq
 
     member _.Supports(capability: EditAndContinueCapability) = capabilities.Contains capability
 
-    member _.IsBaselineOnly =
-        capabilities.Count = 1
-        && capabilities.Contains EditAndContinueCapability.Baseline
-
     member _.CapabilityNames =
-        capabilities |> Seq.sort |> Seq.map _.Name |> ImmutableArray.CreateRange
+        capabilities |> Seq.sort |> Seq.map string |> ImmutableArray.CreateRange
 
     override this.ToString() = String.concat " " this.CapabilityNames
 
@@ -90,8 +71,6 @@ type internal EditAndContinueCapabilities private (capabilities: ImmutableHashSe
     static member BaselineOnly = baselineOnly
 
     static member All = all
-
-    static member AllNames: string list = allNames
 
     static member Parse(capabilityNames: string seq) =
         let parsed =
