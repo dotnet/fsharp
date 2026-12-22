@@ -204,27 +204,14 @@ let pair = struct (1, 2)
     )
 
 [<Fact>]
-let ``Use that cannot be followed is left for the compiler to report`` () =
+let ``No action when a use cannot be followed`` () =
     let code =
-        inModuleM
-            """
+        """
 let pair = (1, 2)
 let first = fst pair
 """
 
-    use context = TestContext.CreateWithCode code
-    let document = refactorAt (new FSharpConvertTupleRefactoring()) context code "1, 2"
-
-    Assert.Equal(
-        inModuleM
-            """
-let pair = struct (1, 2)
-let first = fst pair
-""",
-        textOf document
-    )
-
-    Assert.Equal(5, (errorsOf document |> Array.exactlyOne).StartLine)
+    Assert.Empty(actionsAt code "1, 2")
 
 [<Theory>]
 [<InlineData("int * int")>]

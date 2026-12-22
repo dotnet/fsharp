@@ -9,6 +9,7 @@ open Microsoft.CodeAnalysis
 open Microsoft.CodeAnalysis.Text
 
 open FSharp.Compiler.CodeAnalysis
+open FSharp.Compiler.Diagnostics
 open FSharp.Compiler.Symbols
 open FSharp.Compiler.Syntax
 open FSharp.Compiler.Text
@@ -349,6 +350,11 @@ let private tryPartiallyAppliedFunction (source: Source) (body: SynExpr) =
         | _ -> false
 
     tryForwardedFunction body |> ValueOption.filter isPartiallyApplied
+
+let private errorCount (checkResults: FSharpCheckFileResults) =
+    checkResults.Diagnostics
+    |> Seq.filter (fun d -> d.Severity = FSharpDiagnosticSeverity.Error)
+    |> Seq.length
 
 type private Engine(solution: Solution, toStruct: bool, userOpName: string) =
     let sources = Dictionary<DocumentId, Source>()
@@ -820,7 +826,24 @@ type private Engine(solution: Solution, toStruct: bool, userOpName: string) =
                     result <- ValueSome(current.WithDocumentText(documentId, sources[documentId].Text.WithChanges ordered))
                 | _ -> result <- ValueNone
 
-            return if failed then ValueNone else result
+            match result with
+            | ValueSome converted when not failed ->
+                let! compiles = this.StillCompiles converted
+                return if compiles then result else ValueNone
+            | _ -> return ValueNone
+        }
+
+    // A use the propagation cannot follow shows up as an error in a file it visited.
+    member _.StillCompiles(converted: Solution) =
+        cancellableTask {
+            let mutable compiles = true
+
+            for KeyValue(documentId, source) in sources do
+                if compiles then
+                    let! _, checkResults = converted.GetDocument(documentId).GetFSharpParseAndCheckResultsAsync userOpName
+                    compiles <- errorCount checkResults <= errorCount source.Check
+
+            return compiles
         }
 
 let tryConvert (document: Document) (caretNode: CaretNode) (userOpName: string) =
