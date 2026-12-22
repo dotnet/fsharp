@@ -2040,6 +2040,12 @@ and CheckExprsPermitByRefLike cenv env exprs : Limit =
 /// except when read straight from a struct's `this`, whose contents come from the caller.
 and CheckFieldGetArgs cenv env m fieldValue args : Limit =
     let g = cenv.g
+    let rec isAddressIntoStructThis expr =
+        match stripDebugPoints expr with
+        | Expr.Val (vref, _, _) -> vref.IsMemberThisVal && isByrefTy g vref.Type
+        | Expr.Op (TOp.ValFieldGetAddr _, _, [ obj ], _)
+        | Expr.Op (TOp.ILAsm ([ I_ldflda _ ], _), _, [ obj ], _) -> isAddressIntoStructThis obj
+        | _ -> false
     let limit = CheckExprsPermitByRefLike cenv env args
     if not (g.langVersion.SupportsFeature LanguageFeature.ByrefScopeOfStructThis) then
         limit
@@ -2047,7 +2053,7 @@ and CheckFieldGetArgs cenv env m fieldValue args : Limit =
         NoLimit
     else
         match args with
-        | [ Expr.Val (vref, _, _) ] when vref.IsMemberThisVal && isByrefTy g vref.Type -> { limit with scope = 0 }
+        | [ obj ] when isAddressIntoStructThis obj -> { limit with scope = 0 }
         | _ -> limit
 
 and CheckExprPermitByRefLike cenv env expr : Limit =

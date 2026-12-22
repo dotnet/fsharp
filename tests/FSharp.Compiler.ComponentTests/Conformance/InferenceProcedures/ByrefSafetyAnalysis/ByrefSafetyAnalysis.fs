@@ -1024,6 +1024,30 @@ type Outer =
     val In: Inner
     static member Head(i: Inner) : byref<int> = &i.P.[0]
     member this.First : byref<int> = &Outer.Head(this.In)""", 0)>]
+    [<InlineData("preview", """
+let head (s: System.Span<int>) : byref<int> = &s.[0]
+[<Struct; IsByRefLike>]
+type Inner =
+    val P: System.Span<int>
+    new(p) = { P = p }
+[<Struct; IsByRefLike>]
+type Outer =
+    val In: Inner
+    new(i) = { In = i }
+    member this.First : byref<int> = &head this.In.P
+let f () : byref<int> =
+    let mutable x = 1
+    let o = Outer(Inner(System.Span<int>(&x)))
+    &head o.In.P""", 3228)>]
+    [<InlineData("preview", """
+let head (s: System.Span<int>) : byref<int> = &s.[0]
+[<Struct; IsByRefLike>]
+type Inner =
+    val P: System.Span<int>
+[<Struct; IsByRefLike>]
+type Outer =
+    val In: Inner
+    member this.First : byref<int> = &head this.In.P""", 0)>]
 #endif
     [<InlineData("preview", """
 [<Struct>]
