@@ -25,6 +25,7 @@
 
   <ItemGroup>
     <Compile Include="..\Program.fs" />
+    <ProjectReference Include="..\QuotationLibrary\QuotationLibrary.fsproj" />
     <EmbeddedResource Include="CustomSubstitutions.xml" LogicalName="ILLink.Substitutions.xml" />
     <EmbeddedResource Include="..\Program.fs" LogicalName="custom.marker" />
   </ItemGroup>

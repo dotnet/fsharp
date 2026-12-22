@@ -5249,6 +5249,14 @@ type TyparReprInfo = TyparReprInfo of Ident * TyparKind
 
 type Typars = Typar list
 
+/// A member that a quotation refers to by name, kept alive at the quotation site so trimming does not remove it
+[<NoEquality; NoComparison; RequireQualifiedAccess>]
+type QuotedMember =
+    | Val of vref: ValRef * tyargs: TypeInst * hasWitnesses: bool
+    | ILMethod of ilMethRef: ILMethodRef * isStruct: bool * enclTypeInst: TypeInst * methInst: TypeInst
+    | ILField of fspec: ILFieldSpec * enclTypeInst: TypeInst
+    | RecdField of rfref: RecdFieldRef * tyargs: TypeInst
+
 type Exprs = Expr list
 
 type Vals = Val list
@@ -5371,7 +5379,9 @@ type Expr =
     // MUTABILITY: this use of mutability is awkward and perhaps should be removed
     | Quote of
         quotedExpr: Expr *
-        quotationInfo: ((ILTypeRef list * TTypes * Exprs * ExprData) * (ILTypeRef list * TTypes * Exprs * ExprData)) option ref *
+        quotationInfo:
+            (((ILTypeRef list * QuotedMember list) * TTypes * Exprs * ExprData) *
+            ((ILTypeRef list * QuotedMember list) * TTypes * Exprs * ExprData)) option ref *
         isFromQueryExpression: bool *
         range: range *
         quotedType: TType

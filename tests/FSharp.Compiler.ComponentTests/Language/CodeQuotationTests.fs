@@ -480,3 +480,92 @@ match captured with
         |> asExe
         |> compileAndRun
         |> shouldSucceed
+
+    let private quotationTrimRootsSource =
+        """
+module Test
+module Functions =
+    let f (x: int) = x + 1
+    let value = System.DateTime.Now.Ticks
+    type Target() =
+        let mutable p = 0
+        [<DefaultValue>] val mutable Field: int
+        static member F(x: int) = x + 1
+        static member G<'T>(x: 'T) = x
+        member _.M(x: int) = x + 1
+        abstract V: int -> int
+        default _.V x = x
+        member _.P with get () = p and set v = p <- v
+        member _.Item with get (i: int) = i
+    [<Struct>]
+    type S(x: int) =
+        member _.X = x
+    type Gen<'T>() =
+        member _.Id(x: 'T) = x
+    let inline add (a: ^T) (b: ^T) : ^T = a + b
+    let inline inlined (x: 'T) = <@ Gen<'T>().Id x @>
+open Functions
+let spliced<'T> () = <@ Target.G Unchecked.defaultof<'T> @>
+let viaInline () = inlined "s"
+"""
+
+    [<Theory>]
+    [<InlineData("f 42", "method int32 Test/Functions::f(int32)")>]
+    [<InlineData("Target.F 42", "method int32 Test/Functions/Target::F(int32)")>]
+    [<InlineData("Target().M 1", "method instance int32 Test/Functions/Target::M(int32)")>]
+    [<InlineData("Target().M 1", "method instance void Test/Functions/Target::.ctor()")>]
+    [<InlineData("Target().V 1", "method instance int32 Test/Functions/Target::V(int32)")>]
+    [<InlineData("S(1)", "method instance void Test/Functions/S::.ctor(int32)")>]
+    [<InlineData("Target().P", "method instance int32 Test/Functions/Target::get_P()")>]
+    [<InlineData("Target().P <- 1", "method instance void Test/Functions/Target::set_P(int32)")>]
+    [<InlineData("Target().[1]", "method instance int32 Test/Functions/Target::get_Item(int32)")>]
+    [<InlineData("Target().Field", "field int32 Test/Functions/Target::Field")>]
+    [<InlineData("value", "method int64 Test/Functions::get_value()")>]
+    [<InlineData("Target.G 1", "method !!0 Test/Functions/Target::G<[1]>(!!0)")>]
+    [<InlineData("spliced<string> ()", "method !!T Test/Functions/Target::G<[1]>(!!T)")>]
+    [<InlineData("viaInline ()", "method instance !0 class Test/Functions/Gen`1<string>::Id(!0)")>]
+    [<InlineData("Gen<int>().Id 1", "method instance !0 class Test/Functions/Gen`1<int32>::Id(!0)")>]
+    [<InlineData("add 20 22", "method !!0 Test/Functions::'add'<[1]>(!!0,")>]
+    [<InlineData("add 20 22", "method !!0 Test/Functions::add$W<[1]>(")>]
+    [<InlineData("List.map id [ 1 ]", "method class [FSharp.Core]Microsoft.FSharp.Collections.FSharpList`1<!!1> [FSharp.Core]Microsoft.FSharp.Collections.ListModule::Map<[2]>(")>]
+    [<InlineData("System.Math.Max(1, 2)", "method int32 [runtime]System.Math::Max(int32,")>]
+    [<InlineData("System.String.Empty", "field string [runtime]System.String::Empty")>]
+    let ``QuotationTrimRoots - quoted members are rooted at the quotation site`` (quoted: string, expectedToken: string) =
+        FSharp $"{quotationTrimRootsSource}\nlet q () = <@@ {quoted} @@>"
+        |> asLibrary
+        |> compile
+        |> shouldSucceed
+        |> verifyILPresent [ $"ldtoken    {expectedToken}" ]
+
+    [<Theory>]
+    [<InlineData("1")>]
+    [<InlineData("fun (x: int) -> x")>]
+    let ``QuotationTrimRoots - quotations without members root nothing`` (quoted: string) =
+        FSharp $"module Test\nlet q () = <@@ {quoted} @@>"
+        |> asLibrary
+        |> compile
+        |> shouldSucceed
+        |> verifyILNotPresent [ "ldtoken    method" ]
+
+    [<Theory>]
+    [<InlineData(true, true)>]
+    [<InlineData(true, false)>]
+    [<InlineData(false, true)>]
+    [<InlineData(false, false)>]
+    let ``QuotationTrimRoots - private quoted members stay accessible from closures`` (realsig: bool, optimize: bool) =
+        FSharp """
+module Test
+module M =
+    let private pf x = x + 1
+    type C() =
+        let mutable secret = 1
+        member private _.P() = secret
+        member this.Quotations = [ (fun () -> <@@ pf 1 @@>); (fun () -> <@@ this.P() @@>); (fun () -> <@@ secret <- 2 @@>) ]
+for q in M.C().Quotations do
+    q () |> ignore
+"""
+        |> asExe
+        |> withRealInternalSignature realsig
+        |> withOptimization optimize
+        |> compileAndRun
+        |> shouldSucceed

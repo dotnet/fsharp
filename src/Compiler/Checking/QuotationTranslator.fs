@@ -55,6 +55,9 @@ type QuotationGenerationScope =
 
       referencedTypeDefsTable: Dictionary<ILTypeRef, int>
 
+      /// Accumulate the members the deserializer binds by name, so code generation can keep them alive under trimming
+      quotedMembers: ResizeArray<QuotedMember>
+
       /// Accumulate the type splices (i.e. captured type parameters) into here
       typeSplices: ResizeArray<Typar * range>
 
@@ -75,6 +78,7 @@ type QuotationGenerationScope =
           tcVal = tcVal
           referencedTypeDefs = ResizeArray<_>()
           referencedTypeDefsTable = Dictionary<_, _>()
+          quotedMembers = ResizeArray<_>()
           typeSplices = ResizeArray<_>()
           exprSplices = ResizeArray<_>()
           isReflectedDefinition = isReflectedDefinition
@@ -82,7 +86,7 @@ type QuotationGenerationScope =
           emitDebugInfoInQuotations = g.emitDebugInfoInQuotations }
 
     member cenv.Close() =
-        cenv.referencedTypeDefs |> ResizeArray.toList,
+        (ResizeArray.toList cenv.referencedTypeDefs, ResizeArray.toList cenv.quotedMembers),
         cenv.typeSplices |> ResizeArray.map (fun (ty, m) -> mkTyparTy ty, m) |> ResizeArray.toList,
         cenv.exprSplices |> ResizeArray.toList
 
@@ -391,7 +395,7 @@ and private ConvExprCore cenv (env : QuotationTranslationEnv) (expr: Expr) : Exp
 
                 let subCall =
                     if isMember then
-
+                        cenv.quotedMembers.Add(QuotedMember.Val(vref, tyargs, not witnessArgs.IsEmpty))
                         let parentTyconR = ConvTyconRef cenv vref.DeclaringEntity m
                         let isNewObj = isNewObj || valUseFlags || isSelfInit
                         // The signature types are w.r.t. to the formal context
@@ -567,6 +571,7 @@ and private ConvExprCore cenv (env : QuotationTranslationEnv) (expr: Expr) : Exp
             ConvLdfld  cenv env m fspec enclTypeArgs args
 
         | TOp.ILAsm ([ I_stfld (_, _, fspec) | I_stsfld (_, fspec) ], _), enclTypeArgs, args ->
+            cenv.quotedMembers.Add(QuotedMember.ILField(fspec, enclTypeArgs))
             let tyargsR = ConvTypes cenv env m enclTypeArgs
             let parentTyconR = ConvILTypeRefUnadjusted cenv m fspec.DeclaringTypeRef
             let argsR = ConvLValueArgs cenv env args
@@ -617,6 +622,7 @@ and private ConvExprCore cenv (env : QuotationTranslationEnv) (expr: Expr) : Exp
                 let tcref = rfref.TyconRef
                 let parentTyconR = ConvTyconRef cenv tcref m
                 if useGenuineField tcref.Deref fspec then
+                    cenv.quotedMembers.Add(QuotedMember.RecdField(rfref, tyargs))
                     mkFieldSet(parentTyconR, fldOrPropName, tyargsR, argsR)
                 else
                     let envinner = BindFormalTypars env tcref.Typars
@@ -653,6 +659,7 @@ and private ConvExprCore cenv (env : QuotationTranslationEnv) (expr: Expr) : Exp
             // Sets of module values become property sets
             match vref.TryDeclaringEntity with
             | Parent tcref when IsCompiledAsStaticProperty g vref.Deref ->
+                cenv.quotedMembers.Add(QuotedMember.Val(vref, [], false))
                 let parentTyconR = ConvTyconRef cenv tcref m
                 let propName = vref.CompiledName g.CompilerGlobalState
                 let propTy = ConvType cenv env m vref.Type
@@ -680,7 +687,8 @@ and private ConvExprCore cenv (env : QuotationTranslationEnv) (expr: Expr) : Exp
             | FSharpForLoopUp -> QP.mkIntegerForLoop(ConvExpr cenv env lim0, ConvExpr cenv env lim1, ConvExpr cenv env body)
             | _ -> wfail(Error(FSComp.SR.crefQuotationsCantContainDescendingForLoops(), m))
 
-        | TOp.ILCall (_, _, _, isCtor, valUseFlag, isProperty, _, ilMethRef, enclTypeInst, methInst, _), [], callArgs ->
+        | TOp.ILCall (_, _, isStruct, isCtor, valUseFlag, isProperty, _, ilMethRef, enclTypeInst, methInst, _), [], callArgs ->
+             cenv.quotedMembers.Add(QuotedMember.ILMethod(ilMethRef, isStruct, enclTypeInst, methInst))
              let parentTyconR = ConvILTypeRefUnadjusted cenv m ilMethRef.DeclaringTypeRef
              let isNewObj = isCtor || (match valUseFlag with CtorValUsedAsSuperInit | CtorValUsedAsSelfInit -> true | _ -> false)
              let methArgTypesR = List.map (ConvILType cenv env m) ilMethRef.ArgTypes
@@ -770,6 +778,7 @@ and private ConvExprCore cenv (env : QuotationTranslationEnv) (expr: Expr) : Exp
         wfail(InternalError(sprintf "unhandled construct in AST: %A" expr, expr.Range))
 
 and ConvLdfld cenv env m (fspec: ILFieldSpec) enclTypeArgs args =
+    cenv.quotedMembers.Add(QuotedMember.ILField(fspec, enclTypeArgs))
     let tyargsR = ConvTypes cenv env m enclTypeArgs
     let parentTyconR = ConvILTypeRefUnadjusted cenv m fspec.DeclaringTypeRef
     let argsR = ConvLValueArgs cenv env args
@@ -794,6 +803,7 @@ and private ConvClassOrRecdFieldGetCore cenv env m rfref tyargs args =
         let fspec = rfref.RecdField
         let tcref = rfref.TyconRef
         if useGenuineField tcref.Deref fspec then
+            cenv.quotedMembers.Add(QuotedMember.RecdField(rfref, tyargs))
             mkFieldGet(parentTyconR, fldOrPropName, tyargsR, argsR)
         else
             let envinner = BindFormalTypars env tcref.Typars
@@ -920,6 +930,7 @@ and ConvModuleValueAppCore cenv env m (vref: ValRef) tyargs witnessArgsR (currie
     match vref.TryDeclaringEntity with
     | ParentNone -> failwith "ConvModuleValueAppCore"
     | Parent(tcref) ->
+        cenv.quotedMembers.Add(QuotedMember.Val(vref, tyargs, not witnessArgsR.IsEmpty))
         let isProperty = IsCompiledAsStaticProperty cenv.g vref.Deref
         let tcrefR = ConvTyconRef cenv tcref m
         let tyargsR = ConvTypes cenv env m tyargs

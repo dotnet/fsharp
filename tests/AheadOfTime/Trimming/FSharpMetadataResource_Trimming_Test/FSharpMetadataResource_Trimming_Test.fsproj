@@ -26,6 +26,7 @@
 
   <ItemGroup>
     <Compile Include="..\Program.fs" />
+    <ProjectReference Include="..\QuotationLibrary\QuotationLibrary.fsproj" />
   </ItemGroup>
 
   <Import Project="$(MSBuildThisFileDirectory)../../../../eng/Versions.props" />

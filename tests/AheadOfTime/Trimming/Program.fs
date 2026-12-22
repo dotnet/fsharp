@@ -9365,6 +9365,76 @@ module NonStructuralComparisonOverTimeSpanDirect =
     do check "test9407" (NonStructuralComparison.hash 11L) (Operators.hash 11L)
     do check "test9408" (NonStructuralComparison.hash 11UL) (Operators.hash 11UL)
 
+module QuotationTargets =
+    let f (x: int) = x + 1
+    let value = System.Environment.ProcessorCount
+    let mutable counter = 0
+
+    type Target() =
+        let mutable p = 0
+        [<DefaultValue>] val mutable Field: int
+        static member F(x: int) = x + 1
+        static member G(x: int) = x
+        [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
+        static member G(x: string) = x
+        static member H<'T>(x: 'T) = x
+        member _.M(x: int) = x + 1
+        abstract V: int -> int
+        default _.V x = x
+        member _.P with get () = p and set v = p <- v
+        member _.Item with get (i: int) = i
+
+    [<Struct>]
+    type S(x: int) =
+        member _.X = x
+
+    type Gen<'T>() =
+        member _.Id(x: 'T) = x
+
+    let inline add (a: ^T) (b: ^T) : ^T = a + b
+
+module QuotationTrimRoots =
+    open Microsoft.FSharp.Quotations
+    open Microsoft.FSharp.Quotations.Patterns
+    open QuotationTargets
+
+    let spliced<'T> (x: 'T) = <@@ Target.H x @@>
+
+    let tests () =
+        // Only G(string) is called directly, so the quotation must still bind G(int) after trimming.
+        check "quotation_overload_direct" (Target.G "s") "s"
+
+        let quotations : (string * (unit -> Expr)) list =
+            [ "overload", (fun () ->
+                match <@@ Target.G 1 @@> with
+                | Call(_, mi, _) as e when mi.GetParameters().[0].ParameterType = typeof<int> -> e
+                | e -> failwith $"bound the wrong overload: %A{e}")
+              "module function", (fun () -> <@@ f 42 @@>)
+              "static member", (fun () -> <@@ Target.F 42 @@>)
+              "instance member and constructor", (fun () -> <@@ Target().M 1 @@>)
+              "virtual member", (fun () -> <@@ Target().V 1 @@>)
+              "struct constructor", (fun () -> <@@ S(1) @@>)
+              "property getter", (fun () -> <@@ Target().P @@>)
+              "property setter", (fun () -> <@@ Target().P <- 1 @@>)
+              "indexer", (fun () -> <@@ Target().[1] @@>)
+              "field", (fun () -> <@@ Target().Field @@>)
+              "module value", (fun () -> <@@ value @@>)
+              "mutable module value", (fun () -> <@@ counter <- 1 @@>)
+              "generic method", (fun () -> <@@ Target.H 1 @@>)
+              "generic type", (fun () -> <@@ Gen<int>().Id 1 @@>)
+              "type splice", (fun () -> spliced 1)
+              "inline SRTP", (fun () -> <@@ add 20 22 @@>)
+              "FSharp.Core inline SRTP", (fun () -> <@@ List.sum [ 1; 2 ] @@>)
+              "FSharp.Core", (fun () -> <@@ List.map id [ 1 ] @@>)
+              "BCL", (fun () -> <@@ System.Math.Max(1, 2) @@>)
+              "other assembly", (fun () -> <@@ QuotationLibrary.Library.twice 21 @@>) ]
+
+        for name, quotation in quotations do
+            try
+                quotation () |> ignore
+            with e ->
+                report_failure $"quotation {name}: {e.Message}"
+
 let testLazySimple () =
     let f23 () = let z = lazy (12345) in z.Force()
     check "lazy_simple" 12345 (f23())
@@ -9401,6 +9471,7 @@ let main _ =
     ClassWithEvents.testWithEventClass ()
     testLazySimple ()
     testSeqWithTryFinally ()
+    QuotationTrimRoots.tests ()
 
     match !failures with
     | [] ->

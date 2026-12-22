@@ -33,7 +33,9 @@ type QuotationGenerationScope =
     static member Create:
         TcGlobals * ImportMap * CcuThunk * ConstraintSolver.TcValF * IsReflectedDefinition -> QuotationGenerationScope
 
-    member Close: unit -> ILTypeRef list * (TType * range) list * (Expr * range) list
+    /// Returns the referenced type definitions and the members that the deserializer binds by name,
+    /// and the type and expression splices
+    member Close: unit -> (ILTypeRef list * QuotedMember list) * (TType * range) list * (Expr * range) list
     static member ComputeQuotationFormat: TcGlobals -> QuotationSerializationFormat
 
 val ConvExprPublic: QuotationGenerationScope -> suppressWitnesses: bool -> Expr -> QuotationPickler.ExprData

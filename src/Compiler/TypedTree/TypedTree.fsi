@@ -3683,6 +3683,14 @@ type TyparReprInfo = TyparReprInfo of Ident * TyparKind
 
 type Typars = Typar list
 
+/// A member that a quotation refers to by name, kept alive at the quotation site so trimming does not remove it
+[<NoEquality; NoComparison; RequireQualifiedAccess>]
+type QuotedMember =
+    | Val of vref: ValRef * tyargs: TypeInst * hasWitnesses: bool
+    | ILMethod of ilMethRef: ILMethodRef * isStruct: bool * enclTypeInst: TypeInst * methInst: TypeInst
+    | ILField of fspec: ILFieldSpec * enclTypeInst: TypeInst
+    | RecdField of rfref: RecdFieldRef * tyargs: TypeInst
+
 type Exprs = Expr list
 
 type Vals = Val list
@@ -3771,8 +3779,8 @@ type Expr =
     | Quote of
         quotedExpr: Expr *
         quotationInfo:
-            ((ILTypeRef list * TTypes * Exprs * QuotationPickler.ExprData) *
-            (ILTypeRef list * TTypes * Exprs * QuotationPickler.ExprData)) option ref *
+            (((ILTypeRef list * QuotedMember list) * TTypes * Exprs * QuotationPickler.ExprData) *
+            ((ILTypeRef list * QuotedMember list) * TTypes * Exprs * QuotationPickler.ExprData)) option ref *
         isFromQueryExpression: bool *
         range: Text.range *
         quotedType: TType
