@@ -384,4 +384,7 @@
   <data name="UnifiedSettingsOperationFailed" xml:space="preserve">
     <value>Unable to read or update the F# setting. See the Activity Log for details.</value>
   </data>
+  <data name="ConversionNotApplied" xml:space="preserve">
+    <value>The conversion was not applied, because some uses of the value cannot be converted.</value>
+  </data>
 </root>
