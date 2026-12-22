@@ -805,9 +805,11 @@ type private Engine(solution: Solution, toStruct: bool, userOpName: string) =
     member _.StillCompiles(converted: Solution) =
         cancellableTask {
             let changed =
-                [ for KeyValue(documentId, documentChanges) in changes do
-                      if documentChanges.Count > 0 then
-                          documentId ]
+                [
+                    for KeyValue(documentId, documentChanges) in changes do
+                        if documentChanges.Count > 0 then
+                            documentId
+                ]
 
             match changed with
             | [ documentId ] ->
@@ -848,7 +850,6 @@ type private Engine(solution: Solution, toStruct: bool, userOpName: string) =
                 return if compiles then result else ValueNone
             | _ -> return ValueNone
         }
-
 
 let tryConvert (document: Document) (caretNode: CaretNode) (userOpName: string) =
     Engine(document.Project.Solution, not (isStructNode caretNode), userOpName).Run(document, caretNode)
