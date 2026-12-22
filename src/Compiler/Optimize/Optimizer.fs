@@ -1522,6 +1522,28 @@ let usesMethodLocalConstructsOrProtectedField cenv (fvs: FreeVars) expr =
     fvs.UsesMethodLocalConstructs
     || (fvs.ContainsILFieldAccess && AccessibilityLogic.exprReferencesProtectedILField cenv.amap expr)
 
+/// True if the expression takes the address of a module-level mutable from another assembly,
+/// whose backing field is internal to that assembly.
+let takesAddressOfExternalStaticField g expr =
+    let mutable found = false
+
+    let folder =
+        { ExprFolder0 with
+            exprIntercept =
+                fun _recurseF noInterceptF z e ->
+                    if found then
+                        z
+                    else
+                        match e with
+                        | Expr.Op(TOp.LValueOp(LAddrOf _, vref), _, _, _) when
+                            not vref.IsLocalRef && IsCompiledAsStaticPropertyWithField g vref.Deref ->
+                            found <- true
+                            z
+                        | _ -> noInterceptF z e }
+
+    FoldExpr folder () expr
+    found
+
 /// Hide information because of a "let ... in ..." or "let rec ... in ... "
 let AbstractExprInfoByVars (cenv: cenv) (boundVars: Val list, boundTyVars) ivalue =
     // Module and member bindings can be skipped when checking abstraction, since abstraction of these values has already been done when
@@ -2732,6 +2754,18 @@ let shouldForceInlineInDebug cenv env (vref: ValRef) : bool =
 
     HasForcedInlineBody cenv env vref
 
+let valHasTraitConstraints g (vref: ValRef) =
+    let tps, _ = tryDestForallTy g vref.Type
+    not (List.isEmpty (GetTraitConstraintInfosOfTypars g tps))
+
+/// An inline function from another assembly whose body takes the address of a module-level mutable there
+/// is called rather than inlined, unless it can only be inlined.
+let shouldCallExternalInlineInstead cenv env (vref: ValRef) body =
+    not vref.IsLocalRef
+    && not (valHasTraitConstraints cenv.g vref)
+    && not (shouldForceInlineInDebug cenv env vref)
+    && takesAddressOfExternalStaticField cenv.g body
+
 /// `let p = f a b`, p an [<InlineIfLambda>] parameter binding whose right-hand side is an under-applied
 /// call to a known-arity value.
 [<return: Struct>]
@@ -3652,7 +3686,17 @@ and OptimizeVal cenv env expr (v: ValRef, m) =
 
     let valInfoForVal = GetInfoForVal cenv env m v
 
-    match TryOptimizeVal cenv env (Some v, v.ShouldInline, v.InlineIfLambda, valInfoForVal.ValExprInfo, m) with
+    let callInstead =
+        v.ShouldInline
+        && match stripValue valInfoForVal.ValExprInfo with
+           | CurriedLambdaValue (_, _, _, body, _) -> shouldCallExternalInlineInstead cenv env v body
+           | _ -> false
+
+    let inlined =
+        if callInstead then None
+        else TryOptimizeVal cenv env (Some v, v.ShouldInline, v.InlineIfLambda, valInfoForVal.ValExprInfo, m)
+
+    match inlined with
     | Some e ->
        // don't reoptimize inlined lambdas until they get applied to something
        match e with
@@ -3671,7 +3715,7 @@ and OptimizeVal cenv env expr (v: ValRef, m) =
     | None ->
        // As in GetInfoForLocalValue: a failed inline is only an error when optimizing for this
        // site, not when the body is merely being prepared for export.
-       if cenv.optimizing && cenv.settings.alwaysInline then
+       if cenv.optimizing && cenv.settings.alwaysInline && not callInstead then
            if v.ShouldInline then
                 match valInfoForVal.ValExprInfo with
                 | UnknownValue -> error(Error(FSComp.SR.optFailedToInlineValue(richTextOfValName g v.Deref), m))
@@ -4015,9 +4059,7 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
              || (not alwaysInline
                  && vref.ShouldInline
                  && not (shouldForceInlineInDebug cenv env vref)) ->
-        let hasNoTraits =
-            let tps, _ = tryDestForallTy g vref.Type
-            GetTraitConstraintInfosOfTypars g tps |> List.isEmpty
+        let hasNoTraits = not (valHasTraitConstraints g vref)
 
         // Direct-calling an SRTP callee is only safe when every tyarg is a bare typar: then the
         // callee's SRTP constraints land on the caller's own typars and IlxGen rewrites the
@@ -4243,7 +4285,8 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
           if size <= cenv.settings.lambdaInlineThreshold + args.Length then true
           // Not inlining lambda near, size too big:
           else false
-            )) ->
+            ) &&
+        not (takesAddressOfExternalStaticField g f2)) ->
 
         let isBaseCall = not (List.isEmpty args) &&
                               match args[0] with

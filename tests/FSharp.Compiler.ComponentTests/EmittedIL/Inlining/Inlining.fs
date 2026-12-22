@@ -289,6 +289,106 @@ type Two() =
         |> shouldFail
         |> withErrorCodes [ 3925; 3925 ]
 
+    let private issue20912Library =
+        """
+module State
+
+open System.Threading
+
+let mutable value = "ok"
+let mutable counter = 0
+
+let inline read () = Volatile.Read(&value)
+let inline write (v: string) = Volatile.Write(&value, v)
+let inline bump () = Interlocked.Increment(&counter)
+let readNI () = Volatile.Read(&value)
+let inline readPlain () = value
+
+let inline readAs< ^T when ^T: (static member Id: string -> string)> () =
+    (^T: (static member Id: string -> string) Volatile.Read(&value))
+
+module Inner =
+    let mutable value = "inner"
+    let inline read () = Volatile.Read(&value)
+"""
+
+    let private issue20912App call =
+        $"""
+module App
+
+[<EntryPoint>]
+let main _ =
+    printfn "%%s" ({call})
+    0
+"""
+
+    [<Theory>]
+    [<InlineData("State.read ()", "ok", "--optimize+", false, "call       string [Lib]State::read()", "ldsflda")>]
+    [<InlineData("(State.write \"ok2\"; State.value)", "ok2", "--optimize+", false, "", "ldsflda")>]
+    [<InlineData("string (State.bump ())", "1", "--optimize+", false, "", "ldsflda")>]
+    [<InlineData("State.readNI ()", "ok", "--optimize+", false, "", "ldsflda")>]
+    [<InlineData("State.Inner.read ()", "inner", "--optimize+", false, "", "ldsflda")>]
+    [<InlineData("State.read ()", "ok", "--optimize+", true, "", "State::read()")>]
+    [<InlineData("State.readPlain ()", "ok", "--optimize+", false, "call       string [Lib]State::get_value()", "State::readPlain")>]
+    [<InlineData("State.read ()", "ok", "--optimize-", false, "", "")>]
+    let ``Issue 20912 - address of module mutable in cross-assembly inline``
+        (call: string, expected: string, exeOptimization: string, sameAssembly: bool, ilPresent: string, ilAbsent: string)
+        =
+        for realSig in [ false; true ] do
+            let app = issue20912App call
+
+            let exe =
+                if sameAssembly then
+                    FSharp issue20912Library
+                    |> withAdditionalSourceFile (SourceCodeFileKind.Create("App.fs", app))
+                else
+                    let library =
+                        FSharp issue20912Library
+                        |> withName "Lib"
+                        |> withOptions [ "--optimize+" ]
+                        |> withRealInternalSignature realSig
+                        |> asLibrary
+
+                    FSharp app |> withReferences [ library ]
+
+            let result =
+                exe
+                |> withOptions [ exeOptimization ]
+                |> withRealInternalSignature realSig
+                |> compileExeAndRun
+                |> shouldSucceed
+                |> withDiagnostics []
+                |> withStdOutContains expected
+
+            if ilPresent <> "" then
+                result |> verifyILPresent [ ilPresent ]
+
+            if ilAbsent <> "" then
+                result |> verifyILNotPresent [ ilAbsent ]
+
+    [<Fact>]
+    let ``Issue 20912 - SRTP inline taking address of module mutable compiles without diagnostics`` () =
+        let library = FSharp issue20912Library |> withName "Lib" |> withOptimize |> asLibrary
+
+        FSharp
+            """
+module App
+
+type T =
+    static member Id(s: string) = s
+
+[<EntryPoint>]
+let main _ =
+    printfn "%s" (State.readAs<T> ())
+    0
+"""
+        |> withReferences [ library ]
+        |> withOptimize
+        |> asExe
+        |> compile
+        |> shouldSucceed
+        |> withDiagnostics []
+
     // Test empty string pattern optimization in inlining
     [<Theory; FileInlineData("EmptyStringPattern.fs")>]
     let ``EmptyStringPattern_fs`` compilation =
