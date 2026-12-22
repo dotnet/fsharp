@@ -2,21 +2,25 @@
 <Dependencies>
   <Source Uri="https://github.com/dotnet/dotnet" Mapping="fsharp" Sha="792e16ea572fb19f93724575fcb1ccc9cd0f6a84" BarId="345605" />
   <ProductDependencies>
-    <Dependency Name="Microsoft.Build" Version="18.15.0-1.26617.1">
+    <!-- Pinned at 18.13.0-1.26523.4: MSBuild 18.15 moved TaskLoggingHelper from Microsoft.Build.Utilities.Core
+         to Microsoft.Build.Framework, so FSharp.Build compiled against it fails with MissingMethodException
+         Task.get_Log() when run by the SDK's older MSBuild during bootstrap. Unpin once global.json's SDK
+         carries MSBuild >= 18.15. -->
+    <Dependency Name="Microsoft.Build" Version="18.13.0-1.26523.4" Pinned="true">
       <Uri>https://github.com/dotnet/msbuild</Uri>
-      <Sha>8b7439e7423993b37d4c4c7c89d96f42d7d044ee</Sha>
+      <Sha>ad616f42ced6d62a1926a19641bd0c4353d185c3</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.Build.Framework" Version="18.15.0-1.26617.1">
+    <Dependency Name="Microsoft.Build.Framework" Version="18.13.0-1.26523.4" Pinned="true">
       <Uri>https://github.com/dotnet/msbuild</Uri>
-      <Sha>8b7439e7423993b37d4c4c7c89d96f42d7d044ee</Sha>
+      <Sha>ad616f42ced6d62a1926a19641bd0c4353d185c3</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.Build.Tasks.Core" Version="18.15.0-1.26617.1">
+    <Dependency Name="Microsoft.Build.Tasks.Core" Version="18.13.0-1.26523.4" Pinned="true">
       <Uri>https://github.com/dotnet/msbuild</Uri>
-      <Sha>8b7439e7423993b37d4c4c7c89d96f42d7d044ee</Sha>
+      <Sha>ad616f42ced6d62a1926a19641bd0c4353d185c3</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.Build.Utilities.Core" Version="18.15.0-1.26617.1">
+    <Dependency Name="Microsoft.Build.Utilities.Core" Version="18.13.0-1.26523.4" Pinned="true">
       <Uri>https://github.com/dotnet/msbuild</Uri>
-      <Sha>8b7439e7423993b37d4c4c7c89d96f42d7d044ee</Sha>
+      <Sha>ad616f42ced6d62a1926a19641bd0c4353d185c3</Sha>
     </Dependency>
     <Dependency Name="Microsoft.CommonLanguageServerProtocol.Framework" Version="5.15.0-1.26604.7">
       <Uri>https://github.com/dotnet/roslyn</Uri>

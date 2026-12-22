@@ -15,11 +15,11 @@ This file should be imported by eng/Versions.props
     <SystemReflectionMetadataPackageVersion>10.0.16</SystemReflectionMetadataPackageVersion>
     <SystemSecurityCryptographyXmlPackageVersion>10.0.16</SystemSecurityCryptographyXmlPackageVersion>
     <SystemTextJsonPackageVersion>10.0.16</SystemTextJsonPackageVersion>
-    <!-- dotnet-msbuild dependencies -->
-    <MicrosoftBuildPackageVersion>18.15.0-1.26617.1</MicrosoftBuildPackageVersion>
-    <MicrosoftBuildFrameworkPackageVersion>18.15.0-1.26617.1</MicrosoftBuildFrameworkPackageVersion>
-    <MicrosoftBuildTasksCorePackageVersion>18.15.0-1.26617.1</MicrosoftBuildTasksCorePackageVersion>
-    <MicrosoftBuildUtilitiesCorePackageVersion>18.15.0-1.26617.1</MicrosoftBuildUtilitiesCorePackageVersion>
+    <!-- dotnet-msbuild dependencies. Pinned at 18.13.0-1.26523.4 (see eng/Version.Details.xml). -->
+    <MicrosoftBuildPackageVersion>18.13.0-1.26523.4</MicrosoftBuildPackageVersion>
+    <MicrosoftBuildFrameworkPackageVersion>18.13.0-1.26523.4</MicrosoftBuildFrameworkPackageVersion>
+    <MicrosoftBuildTasksCorePackageVersion>18.13.0-1.26523.4</MicrosoftBuildTasksCorePackageVersion>
+    <MicrosoftBuildUtilitiesCorePackageVersion>18.13.0-1.26523.4</MicrosoftBuildUtilitiesCorePackageVersion>
     <!-- dotnet-optimization dependencies -->
     <optimizationlinuxarm64MIBCRuntimePackageVersion>1.0.0-prerelease.26603.1</optimizationlinuxarm64MIBCRuntimePackageVersion>
     <optimizationlinuxx64MIBCRuntimePackageVersion>1.0.0-prerelease.26603.1</optimizationlinuxx64MIBCRuntimePackageVersion>
@@ -49,7 +49,7 @@ This file should be imported by eng/Versions.props
     <SystemReflectionMetadataVersion>$(SystemReflectionMetadataPackageVersion)</SystemReflectionMetadataVersion>
     <SystemSecurityCryptographyXmlVersion>$(SystemSecurityCryptographyXmlPackageVersion)</SystemSecurityCryptographyXmlVersion>
     <SystemTextJsonVersion>$(SystemTextJsonPackageVersion)</SystemTextJsonVersion>
-    <!-- dotnet-msbuild dependencies -->
+    <!-- dotnet-msbuild dependencies. Pinned at 18.13.0-1.26523.4 (see eng/Version.Details.xml). -->
     <MicrosoftBuildVersion>$(MicrosoftBuildPackageVersion)</MicrosoftBuildVersion>
     <MicrosoftBuildFrameworkVersion>$(MicrosoftBuildFrameworkPackageVersion)</MicrosoftBuildFrameworkVersion>
     <MicrosoftBuildTasksCoreVersion>$(MicrosoftBuildTasksCorePackageVersion)</MicrosoftBuildTasksCoreVersion>
