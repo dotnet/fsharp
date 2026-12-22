@@ -244,28 +244,34 @@ type internal AddOpenCodeFixProvider [<ImportingConstructor>] (assemblyContentPr
             StringComparer.Ordinal
         )
 
-    let rec isUnmanaged (visiting: string list) (definition: FSharpEntity) =
-        match definition.TryFullName with
-        | None -> false
-        | Some name when unmanagedPrimitives.Contains name -> true
-        | Some name when List.contains name visiting -> false
-        | Some name ->
-            let isUnmanagedField (field: FSharpField) =
-                field.IsStatic
-                || (let fieldType = field.FieldType.StripAbbreviations()
+    // The depth bounds a struct whose fields mention ever larger instantiations of itself.
+    let rec isUnmanaged (depth: int) (ty: FSharpType) =
+        let ty = ty.StripAbbreviations()
 
-                    fieldType.HasTypeDefinition
-                    && isUnmanaged (name :: visiting) fieldType.TypeDefinition)
+        ty.HasTypeDefinition
+        && depth < 16
+        && let definition = ty.TypeDefinition in
 
-            definition.IsEnum
-            || (definition.IsValueType
-                && definition.GenericParameters.Count = 0
-                && Seq.forall isUnmanagedField definition.FSharpFields)
+           match definition.TryFullName with
+           | None -> false
+           | Some name when unmanagedPrimitives.Contains name -> true
+           | Some _ ->
+               let instantiation =
+                   Seq.zip definition.GenericParameters ty.GenericArguments |> Seq.toList
 
-    let definitionMeetsKindConstraint (definition: FSharpEntity) (typeConstraint: FSharpGenericParameterConstraint) =
+               let isUnmanagedField (field: FSharpField) =
+                   field.IsStatic
+                   || isUnmanaged (depth + 1) (field.FieldType.Instantiate instantiation)
+
+               definition.IsEnum
+               || (definition.IsValueType && Seq.forall isUnmanagedField definition.FSharpFields)
+
+    let meetsKindConstraint (receiver: FSharpType) (typeConstraint: FSharpGenericParameterConstraint) =
+        let definition = receiver.TypeDefinition
+
         (not typeConstraint.IsNonNullableValueTypeConstraint || definition.IsValueType)
         && (not typeConstraint.IsReferenceTypeConstraint || not definition.IsValueType)
-        && (not typeConstraint.IsUnmanagedConstraint || isUnmanaged [] definition)
+        && (not typeConstraint.IsUnmanagedConstraint || isUnmanaged 0 receiver)
         && (not typeConstraint.IsEnumConstraint || definition.IsEnum)
         && (not typeConstraint.IsDelegateConstraint || definition.IsDelegate)
         && (not typeConstraint.IsRequiresDefaultConstructorConstraint
@@ -275,7 +281,7 @@ type internal AddOpenCodeFixProvider [<ImportingConstructor>] (assemblyContentPr
     let receiverMeetsKindConstraint (receiverTypes: ReceiverTypes) (typeConstraint: FSharpGenericParameterConstraint) =
         receiverTypes.Count = 0
         || (let struct (_, receiver) = receiverTypes[0]
-            definitionMeetsKindConstraint receiver.ErasedType.TypeDefinition typeConstraint)
+            meetsKindConstraint receiver.ErasedType typeConstraint)
 
     let receiverMeetsConstraint (receiverTypes: ReceiverTypes) (typeConstraint: FSharpGenericParameterConstraint) =
         receiverMeetsKindConstraint receiverTypes typeConstraint

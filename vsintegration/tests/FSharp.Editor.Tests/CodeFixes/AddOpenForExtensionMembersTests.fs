@@ -85,6 +85,25 @@ module Use =
     let constrained (x: Record) = x.Constrained()
 """
 
+let private unmanagedOnCellOf valueType =
+    $"""namespace Lib
+
+open System.Runtime.CompilerServices
+
+[<Extension>]
+type ConstrainedExtensions =
+    [<Extension>]
+    static member Constrained<'T when 'T : unmanaged>(value: 'T) = value
+
+namespace App
+
+[<Struct>]
+type Cell<'T> = {{ Value: 'T }}
+
+module Use =
+    let constrained (x: Cell<{valueType}>) = x.Constrained()
+"""
+
 let extensionOpens =
     scenarios
         [
@@ -125,6 +144,12 @@ let extensionOpens =
             ("a C# extension on a delegate type parameter does not extend a string", constrainedOn "delegate<unit, unit>" "string", [||])
 
             ("a C# extension on an unmanaged type parameter extends a number", constrainedOn "unmanaged" "int", [| "open Lib" |])
+
+            ("a C# extension on an unmanaged type parameter extends a generic struct of numbers",
+             unmanagedOnCellOf "int",
+             [| "open Lib" |])
+
+            ("a C# extension on an unmanaged type parameter does not extend a generic struct of strings", unmanagedOnCellOf "string", [||])
 
             ("a C# extension on an unmanaged type parameter extends a struct of numbers", unmanagedOnStructOf "int", [| "open Lib" |])
 
