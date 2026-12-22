@@ -28,9 +28,21 @@ module internal FSharpEnvironment =
     //     - default F# binaries directory in (project system) Project.fs
     val BinFolderOfDefaultFSharpCompiler: probePoint: string option -> string option
 
+    // As BinFolderOfDefaultFSharpCompiler, but FSHARP_COMPILER_BIN is read via the given accessor so
+    // multi-threadable tasks resolve against their own TaskEnvironment.
+    val BinFolderOfDefaultFSharpCompilerUsingEnvironment:
+        getEnvironmentVariable: (string -> string | null) -> probePoint: string option -> string option
+
     val toolingCompatiblePaths: unit -> string list
 
     val searchToolPaths: path: string option -> compilerToolPaths: seq<string> -> seq<string>
+
+    /// Existing design-time assembly paths in load-precedence order: compiler tool paths, then the nearest
+    /// tool folder holding the best host-compatible framework, then plain copies nearest first. Only the runtime
+    /// assembly's directory and up to two of its ancestors are searched.
+    val getTypeProviderAssemblyCandidates:
+        runTimeAssemblyFileName: string * designTimeAssemblyFileName: string * compilerToolPaths: string list ->
+            seq<string>
 
     val getTypeProviderAssembly:
         runTimeAssemblyFileName: string *

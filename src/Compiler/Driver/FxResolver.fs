@@ -37,7 +37,8 @@ type internal FxResolver
         useSdkRefs: bool,
         isInteractive: bool,
         rangeForErrors: range,
-        sdkDirOverride: string option
+        sdkDirOverride: string option,
+        fsharpBinariesDirOverride: string option
     ) =
 
     let fxlock = FxResolverLock()
@@ -96,12 +97,7 @@ type internal FxResolver
                     raise (TimeoutException(sprintf "Timeout executing command '%s' '%s'" psi.FileName psi.Arguments))
                 else
                     p.WaitForExit()
-#if DEBUG
-            if workingDir.IsSome then
-                FileSystem.OpenFileForWriteShim(Path.Combine(workingDir.Value, "StandardOutput.txt")).WriteAllLines(outputList)
 
-                FileSystem.OpenFileForWriteShim(Path.Combine(workingDir.Value, "StandardError.txt")).WriteAllLines(errorsList)
-#endif
             p.ExitCode, outputList.ToArray(), errorsList.ToArray()
         else
             -1, Array.empty, Array.empty
@@ -261,7 +257,12 @@ type internal FxResolver
             // Use the FSharp.Core/FSharp.Compiler.Interactive.Settings
             // that is executing with the compiler as a backup reference
             let getDefaultImplementationReference libName =
-                Path.Combine(getFSharpCompilerLocation (), libName + ".dll")
+                let fsharpBinariesDir =
+                    match fsharpBinariesDirOverride with
+                    | Some dir -> dir
+                    | None -> getFSharpCompilerLocation ()
+
+                Path.Combine(fsharpBinariesDir, libName + ".dll")
 
             match sdkDirOverride with
             | None -> getDefaultImplementationReference libName

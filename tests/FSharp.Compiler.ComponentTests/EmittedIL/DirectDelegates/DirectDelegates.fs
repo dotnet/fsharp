@@ -17,6 +17,7 @@ let private coreOptions compilation =
 let verifyCompilation compilation =
     compilation
     |> coreOptions
+    |> withLangVersion10 // default baseline captures the pre-11 closure IL; DirectDelegateConstruction (11.0) is covered by the preview twin
     |> compile
     |> shouldSucceed
     |> verifyPEFileWithSystemDlls
@@ -151,6 +152,31 @@ let ``DelegateCustomType_fs preview`` compilation =
     compilation |> getCompilation |> verifyPreviewCompilation
 
 [<Fact>]
+let ``Issue 21032 - a delegate callback can capture a local function`` () =
+    FSharp """
+module DelegateLocalCapture
+
+open System
+
+let call (f: unit -> unit) = f ()
+
+let mk () =
+    Action(fun () ->
+        let conv (a, b, c, d) = a + b + c + d
+        call (fun () -> printfn "%d" (conv (1, 2, 3, 4))))
+
+[<EntryPoint>]
+let main _ =
+    (mk ()).Invoke()
+    0
+        """
+    |> withLangVersion11
+    |> withOptions [ "--optimize+" ]
+    |> compileExeAndRun
+    |> shouldSucceed
+    |> withStdOutContains "10"
+
+[<Fact>]
 let ``Direct delegates target the real method and dispatch correctly (preview)`` () =
     FSharp """
 module DirectDelegateExecution
@@ -212,6 +238,7 @@ let main _ =
     if d.Method.Name <> "Invoke" then failwithf "expected closure Method.Name 'Invoke' but got '%s'" d.Method.Name
     0
         """
+    |> withLangVersion10 // "without the feature": DirectDelegateConstruction is off pre-11, so the delegate goes through a closure
     |> compileExeAndRun
     |> shouldSucceed
 

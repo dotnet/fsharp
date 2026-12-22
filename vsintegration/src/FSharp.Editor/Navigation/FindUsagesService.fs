@@ -11,6 +11,7 @@ open Microsoft.CodeAnalysis.ExternalAccess.FSharp
 open Microsoft.CodeAnalysis.ExternalAccess.FSharp.FindUsages
 open Microsoft.CodeAnalysis.ExternalAccess.FSharp.Editor.FindUsages
 
+open FSharp.Compiler.CodeAnalysis
 open FSharp.Compiler.EditorServices
 open FSharp.Compiler.Text
 open CancellableTasks
@@ -44,9 +45,9 @@ module FSharpFindUsagesService =
                             externalDefinitionItem
                         else
                             definitionItems
-                            |> Array.tryFind (snd >> (=) doc.Project.FilePath)
-                            |> Option.map (fun (definitionItem, _) -> definitionItem)
-                            |> Option.defaultValue externalDefinitionItem
+                            |> Array.tryFindV (snd >> (=) doc.Project.FilePath)
+                            |> ValueOption.map (fun (definitionItem, _) -> definitionItem)
+                            |> ValueOption.defaultValue externalDefinitionItem
 
                     let referenceItem =
                         FSharpSourceReferenceItem(definitionItem, FSharpDocumentSpan(doc, fixedSpan))
@@ -159,7 +160,7 @@ module FSharpFindUsagesService =
                             symbol.Ident.idText
                             context.OnReferenceFoundAsync
 
-                    do! SymbolHelpers.findSymbolUses symbolUse document checkFileResults onFound
+                    do! SymbolHelpers.findSymbolUses symbolUse document checkFileResults RelatedSymbolUseKind.AllInCode onFound
         }
 
 open FSharpFindUsagesService

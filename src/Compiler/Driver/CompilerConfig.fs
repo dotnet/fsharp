@@ -445,6 +445,13 @@ type TypeCheckingConfig =
         DumpGraph: bool
     }
 
+[<RequireQualifiedAccess>]
+type ImportReuseKey =
+    {
+        LangVersion: decimal
+        CheckNullness: bool
+    }
+
 [<NoEquality; NoComparison>]
 type TcConfigBuilder =
     {
@@ -560,6 +567,7 @@ type TcConfigBuilder =
         mutable deterministic: bool
         mutable parallelParsing: bool
         mutable parallelIlxGen: bool
+        mutable emitHotReloadClassStateMachines: bool
         mutable emitMetadataAssembly: MetadataAssemblyGeneration
         mutable preferredUiLang: string option
         mutable lcid: int option
@@ -623,6 +631,9 @@ type TcConfigBuilder =
         /// Override the SDK directory used by FxResolver, used for FCS only
         sdkDirOverride: string option
 
+        /// Override the directory of FSharp.Core.dll, FSharp.Compiler.Interactive.Settings.dll and the dependency managers, used for FCS only
+        fsharpBinariesDirOverride: string option
+
         /// A function to call to try to get an object that acts as a snapshot of the metadata section of a .NET binary,
         /// and from which we can read the metadata. Only used when metadataOnly=true.
         mutable tryGetMetadataSnapshot: ILReaderTryGetMetadataSnapshot
@@ -644,6 +655,8 @@ type TcConfigBuilder =
         mutable exiter: Exiter
 
         mutable parallelReferenceResolution: ParallelReferenceResolution
+
+        mutable shareImportedAssemblies: bool
 
         mutable captureIdentifiersWhenParsing: bool
 
@@ -690,6 +703,7 @@ type TcConfigBuilder =
             defaultCopyFSharpCore,
             tryGetMetadataSnapshot,
             sdkDirOverride,
+            fsharpBinariesDirOverride,
             rangeForErrors
         ) =
 
@@ -801,6 +815,7 @@ type TcConfigBuilder =
             deterministic = false
             parallelParsing = true
             parallelIlxGen = true
+            emitHotReloadClassStateMachines = false
             emitMetadataAssembly = MetadataAssemblyGeneration.None
             preferredUiLang = None
             lcid = None
@@ -841,9 +856,11 @@ type TcConfigBuilder =
             useFsiAuxLib = isInteractive
             rangeForErrors = rangeForErrors
             sdkDirOverride = sdkDirOverride
+            fsharpBinariesDirOverride = fsharpBinariesDirOverride
             xmlDocInfoLoader = None
             exiter = QuitProcessExiter
             parallelReferenceResolution = ParallelReferenceResolution.On
+            shareImportedAssemblies = true
             captureIdentifiersWhenParsing = false
             typeCheckingConfig =
                 {
@@ -870,7 +887,8 @@ type TcConfigBuilder =
                     rangeForErrors = tcConfigB.rangeForErrors,
                     useSdkRefs = tcConfigB.useSdkRefs,
                     isInteractive = tcConfigB.isInteractive,
-                    sdkDirOverride = tcConfigB.sdkDirOverride
+                    sdkDirOverride = tcConfigB.sdkDirOverride,
+                    fsharpBinariesDirOverride = tcConfigB.fsharpBinariesDirOverride
                 )
 
             tcConfigB.fxResolver <- Some fxResolver
@@ -1069,11 +1087,7 @@ type TcConfigBuilder =
         // #r "Assembly"
         | NonNull path, Null -> tcConfigB.AddReferencedAssemblyByPath(m, path)
 
-        | _, NonNull dependencyManager ->
-            if tcConfigB.langVersion.SupportsFeature(LanguageFeature.PackageManagement) then
-                tcConfigB.AddDependencyManagerText(dependencyManager, directive, m, path)
-            else
-                errorR (Error(FSComp.SR.packageManagementRequiresVFive (), m))
+        | _, NonNull dependencyManager -> tcConfigB.AddDependencyManagerText(dependencyManager, directive, m, path)
 
         | Null, Null when directive = Directive.Include -> errorR (Error(FSComp.SR.poundiNotSupportedByRegisteredDependencyManagers (), m))
 
@@ -1088,10 +1102,22 @@ type TcConfigBuilder =
         tcConfigB.pathMap <- tcConfigB.pathMap |> PathMap.addMapping oldPrefix newPrefix
 
     static member SplitCommandLineResourceInfo(ri: string) =
-        let p = ri.IndexOf ','
+        let quoteEnd =
+            if ri.StartsWithOrdinal("\"") then
+                ri.IndexOf('"', 1)
+            else
+                -1
+
+        let p = ri.IndexOf(',', quoteEnd + 1)
+        let file = if p <> -1 then ri.Substring(0, p) else ri
+
+        let file =
+            if quoteEnd > 0 && quoteEnd = file.Length - 1 then
+                file.Substring(1, file.Length - 2)
+            else
+                file
 
         if p <> -1 then
-            let file = String.sub ri 0 p
             let rest = String.sub ri (p + 1) (String.length ri - p - 1)
             let p = rest.IndexOf ','
 
@@ -1108,7 +1134,7 @@ type TcConfigBuilder =
             else
                 file, rest, ILResourceAccess.Public
         else
-            ri, FileSystemUtils.fileNameOfPath ri, ILResourceAccess.Public
+            file, FileSystemUtils.fileNameOfPath file, ILResourceAccess.Public
 
 //----------------------------------------------------------------------------
 // TcConfig
@@ -1165,7 +1191,13 @@ type TcConfig private (data: TcConfigBuilder, validate: bool) =
 
         match fileNameOpt with
         | Some _ -> dllReference
-        | None -> AssemblyReference(range0, getDefaultFSharpCoreLocation (), None)
+        | None ->
+            let defaultFSharpCoreLocation =
+                match data.fsharpBinariesDirOverride with
+                | Some dir -> Path.Combine(dir, getFSharpCoreLibraryName + ".dll")
+                | None -> getDefaultFSharpCoreLocation ()
+
+            AssemblyReference(range0, defaultFSharpCoreLocation, None)
 
     // clrRoot: the location of the primary assembly (mscorlib.dll or netstandard.dll or System.Runtime.dll)
     //
@@ -1364,6 +1396,7 @@ type TcConfig private (data: TcConfigBuilder, validate: bool) =
     member _.deterministic = data.deterministic
     member _.parallelParsing = data.parallelParsing
     member _.parallelIlxGen = data.parallelIlxGen
+    member _.emitHotReloadClassStateMachines = data.emitHotReloadClassStateMachines
     member _.emitMetadataAssembly = data.emitMetadataAssembly
     member _.pathMap = data.pathMap
     member _.langVersion = data.langVersion
@@ -1397,8 +1430,16 @@ type TcConfig private (data: TcConfigBuilder, validate: bool) =
     member _.xmlDocInfoLoader = data.xmlDocInfoLoader
     member _.exiter = data.exiter
     member _.parallelReferenceResolution = data.parallelReferenceResolution
+    member _.shareImportedAssemblies = data.shareImportedAssemblies
     member _.captureIdentifiersWhenParsing = data.captureIdentifiersWhenParsing
     member _.typeCheckingConfig = data.typeCheckingConfig
+
+    member _.importReuseKey =
+        {
+            ImportReuseKey.LangVersion = data.langVersion.SpecifiedVersion
+            ImportReuseKey.CheckNullness = data.checkNullness
+        }
+
     member _.dumpSignatureData = data.dumpSignatureData
     member _.realsig = data.realsig
     member _.compilationMode = data.compilationMode

@@ -125,30 +125,41 @@ type internal DependencyGraphType =
     | File
     /// A dependency graph for a project - it will contain all files in the project
     | Project
+    /// A dependency graph for a project without the implementation files that have a signature file
+    | ProjectSignatures
 
 [<Extension>]
 type internal Extensions =
     [<Extension>]
-    static member Key<'T when 'T :> IFileSnapshot>(fileSnapshots: 'T list, ?extraKeyFlag) =
+    static member DependencyGraphKey<'T when 'T :> IFileSnapshot>
+        (projectSnapshot: ProjectSnapshotBase<'T>, graphType: DependencyGraphType)
+        =
+        let fileSnapshots = projectSnapshot.SourceFiles
+
+        let lastFileName =
+            fileSnapshots
+            |> Array.tryLast
+            |> Option.map _.FileName
+            |> Option.defaultValue ""
 
         { new ICacheKey<_, _> with
             member _.GetLabel() =
                 let lastFile =
                     fileSnapshots
-                    |> List.tryLast
+                    |> Array.tryLast
                     |> Option.map (fun f -> f.FileName |> shortPath)
                     |> Option.defaultValue "[no file]"
 
                 $"%d{fileSnapshots.Length} files ending with {lastFile}"
 
             member _.GetKey() =
-                Md5Hasher.empty
-                |> Md5Hasher.addStrings (fileSnapshots |> Seq.map (fun f -> f.FileName))
-                |> pair extraKeyFlag
+                // A project has a File graph for every checked file, built from the files up to it: the last file tells them apart
+                projectSnapshot.Identifier, graphType, lastFileName
 
             member _.GetVersion() =
                 Md5Hasher.empty
-                |> Md5Hasher.addBytes' (fileSnapshots |> Seq.map (fun f -> f.Version))
+                |> Md5Hasher.addString projectSnapshot.ParsingVersion
+                |> Md5Hasher.addSeq fileSnapshots addFileNameAndVersion
                 |> Md5Hasher.toString
         }
 
@@ -217,6 +228,7 @@ module private TypeCheckingGraphProcessing =
         (graph: Graph<NodeToTypeCheck>)
         (work: NodeToTypeCheck -> TcInfo -> Async<Finisher<NodeToTypeCheck, TcInfo, PartialResult>>)
         (emptyState: TcInfo)
+        (includeArtificialImplFiles: bool)
         : Async<(int * PartialResult) list * TcInfo> =
         async {
 
@@ -253,6 +265,20 @@ module private TypeCheckingGraphProcessing =
                 ||> Array.fold (fun (fileResults, state) (item, (_, Finisher(finisher = finisher))) ->
                     let fileResult, state = finisher state
                     (item, fileResult) :: fileResults, state)
+
+            // When the implementation files that have a signature file were not type checked, their ArtificialImplFile
+            // nodes stand in for them: they add the signature to the implementation environment.
+            // They come after the physical files, so the signatures they need are in the state.
+            let state =
+                if includeArtificialImplFiles then
+                    results
+                    |> Array.choose (fun (item, (_, finisher)) ->
+                        match item with
+                        | NodeToTypeCheck.ArtificialImplFile _ -> Some finisher
+                        | NodeToTypeCheck.PhysicalFile _ -> None)
+                    |> Array.fold (fun state (Finisher(finisher = finisher)) -> finisher state |> snd) state
+                else
+                    state
 
             return finalFileResults, state
         }
@@ -376,6 +402,8 @@ type internal CompilerCaches(cacheSizes: CacheSizes) =
 
     member val BootstrapInfo = AsyncMemoize(cs.BootstrapInfoKeepStrongly, cs.BootstrapInfoKeepWeakly, name = "BootstrapInfo")
 
+    member val ParsingTcConfig = AsyncMemoize(cs.BootstrapInfoKeepStrongly, cs.BootstrapInfoKeepWeakly, name = "ParsingTcConfig")
+
     member val TcLastFile = AsyncMemoizeDisabled(cs.TcLastFileKeepStrongly, cs.TcLastFileKeepWeakly, name = "TcLastFile")
 
     member val TcIntermediate = AsyncMemoize(cs.TcIntermediateKeepStrongly, cs.TcIntermediateKeepWeakly, name = "TcIntermediate")
@@ -393,19 +421,41 @@ type internal CompilerCaches(cacheSizes: CacheSizes) =
 
     member val ScriptClosure = AsyncMemoize(cs.ScriptClosureKeepStrongly, cs.ScriptClosureKeepWeakly, name = "ScriptClosure")
 
-    member this.Clear(projects: Set<FSharpProjectIdentifier>) =
+    member private this.ClearParsingResults(projects: Set<FSharpProjectIdentifier>) =
         let shouldClear project = projects |> Set.contains project
 
+        this.ParsingTcConfig.Clear(shouldClear)
         this.ParseFile.Clear(fst >> shouldClear)
-        this.ParseAndCheckFileInProject.Clear(snd >> shouldClear)
-        this.ParseAndCheckProject.Clear(shouldClear)
+
+    member private this.ClearBootstrapInfo(projects: Set<FSharpProjectIdentifier>) =
+        let shouldClear project = projects |> Set.contains project
+
         this.BootstrapInfoStatic.Clear(shouldClear)
         this.BootstrapInfo.Clear(shouldClear)
+
+    member private this.ClearTypeCheckResults(projects: Set<FSharpProjectIdentifier>) =
+        let shouldClear project = projects |> Set.contains project
+
         this.TcIntermediate.Clear(snd >> shouldClear)
+        this.ParseAndCheckFileInProject.Clear(snd >> shouldClear)
+        this.ParseAndCheckProject.Clear(shouldClear)
         this.AssemblyData.Clear(shouldClear)
         this.SemanticClassification.Clear(snd >> shouldClear)
         this.ItemKeyStore.Clear(snd >> shouldClear)
+
+    member this.Clear(projects: Set<FSharpProjectIdentifier>) =
+        let shouldClear project = projects |> Set.contains project
+
+        this.ClearParsingResults(projects)
         this.ScriptClosure.Clear(snd >> shouldClear)
+        this.ClearBootstrapInfo(projects)
+        this.ClearTypeCheckResults(projects)
+
+    member this.ClearInvalidatedByTypeProvider(projects: Set<FSharpProjectIdentifier>) =
+        // TODO: Ideally the bootstrap info would stay. It goes because its TcImports owns the type provider instances
+        // and interns the entities of the types they provided, so a kept TcImports would keep answering with those.
+        this.ClearBootstrapInfo(projects)
+        this.ClearTypeCheckResults(projects)
 
 type internal TransparentCompiler
     (
@@ -419,9 +469,11 @@ type internal TransparentCompiler
         enableBackgroundItemKeyStoreAndSemanticClassification,
         enablePartialTypeChecking,
         parallelReferenceResolution,
+        shareImportedAssemblies,
         captureIdentifiersWhenParsing,
         getSource: (string -> Async<ISourceText option>) option,
         useChangeNotifications,
+        fsharpBinariesDirOverride: string option,
         ?cacheSizes
     ) as self =
 
@@ -448,7 +500,7 @@ type internal TransparentCompiler
     // Sharing one for all scripts is necessary for good performance from GetProjectOptionsFromScript,
     // which requires a dependency provider to process through the project options prior to working out
     // if the cached incremental builder can be used for the project.
-    let dependencyProviderForScripts = new DependencyProvider()
+    let dependencyProviderForScripts = new DependencyProvider(fsharpBinariesDirOverride)
 
     // Legacy events, they're used in tests... eventually they should go away
     let beforeFileChecked = Event<string * FSharpProjectOptions>()
@@ -469,9 +521,11 @@ type internal TransparentCompiler
             enableBackgroundItemKeyStoreAndSemanticClassification,
             enablePartialTypeChecking,
             parallelReferenceResolution,
+            shareImportedAssemblies,
             captureIdentifiersWhenParsing,
             getSource,
-            useChangeNotifications
+            useChangeNotifications,
+            fsharpBinariesDirOverride
         )
         :> IBackgroundCompiler
 
@@ -501,6 +555,7 @@ type internal TransparentCompiler
             LoadClosure.ComputeClosureOfScriptText(
                 legacyReferenceResolver,
                 defaultFSharpBinariesDir,
+                fsharpBinariesDirOverride,
                 fileName,
                 source,
                 None,
@@ -612,8 +667,7 @@ type internal TransparentCompiler
                 tcConfig.primaryAssembly.Name,
                 tcConfig.GetTargetFrameworkDirectories(),
                 tcConfig.fsharpBinariesDir,
-                tcConfig.langVersion.SpecifiedVersion,
-                tcConfig.checkNullness
+                tcConfig.importReuseKey
             )
 
         caches.FrameworkImports.Get(
@@ -661,10 +715,13 @@ type internal TransparentCompiler
                             )
 #if !NO_TYPEPROVIDERS
                         // TODO: review and handle the event
-                        tcImports.GetCcusExcludingBase()
-                        |> Seq.iter (fun ccu ->
+                        tcImports.GetTypeProviderCcusExcludingBase()
+                        |> ImmutableArray.iter (fun ccu ->
                             // When a CCU reports an invalidation, merge them together and just report a
                             // general "imports invalidated". This triggers a rebuild.
+                            //
+                            // Only a ccu that hosts type providers can report an invalidation. Subscribing to the others would leave
+                            // one more handler that nothing removes on every ccu shared between projects, for every builder created.
                             //
                             // We are explicit about what the handler closure captures to help reason about the
                             // lifetime of captured objects, especially in case the type provider instance gets leaked
@@ -820,16 +877,16 @@ type internal TransparentCompiler
                 getProjectReferences projectSnapshot "ComputeTcConfigBuilder"
 
             let getSwitchValue (switchString: string) =
-                match commandLineArgs |> List.tryFindIndex (fun s -> s.StartsWithOrdinal switchString) with
-                | Some idx -> Some(commandLineArgs[idx].Substring(switchString.Length))
-                | _ -> None
+                commandLineArgs
+                |> List.tryFind (fun s -> s.StartsWithOrdinal switchString)
+                |> Option.map _.Substring(switchString.Length)
 
             let useSimpleResolution =
                 (getSwitchValue useSimpleResolutionSwitch) |> Option.isSome
 
             let! (loadClosureOpt: LoadClosure option) =
                 let lastScriptFile =
-                    match List.tryLast projectSnapshot.SourceFiles with
+                    match Array.tryLast projectSnapshot.SourceFiles with
                     | None -> None
                     | Some file -> if IsScript file.FileName then Some file else None
 
@@ -873,6 +930,7 @@ type internal TransparentCompiler
                     defaultCopyFSharpCore = CopyFSharpCoreFlag.No,
                     tryGetMetadataSnapshot = tryGetMetadataSnapshot,
                     sdkDirOverride = sdkDirOverride,
+                    fsharpBinariesDirOverride = fsharpBinariesDirOverride,
                     rangeForErrors = range0
                 )
 
@@ -931,6 +989,7 @@ type internal TransparentCompiler
                 |> Some
 
             tcConfigB.parallelReferenceResolution <- parallelReferenceResolution
+            tcConfigB.shareImportedAssemblies <- shareImportedAssemblies
             tcConfigB.captureIdentifiersWhenParsing <- captureIdentifiersWhenParsing
 
             return tcConfigB, sourceFilesNew, loadClosureOpt
@@ -962,32 +1021,7 @@ type internal TransparentCompiler
                 // Prepare the frameworkTcImportsCache
                 let! tcGlobals, frameworkTcImports = ComputeFrameworkImports tcConfig frameworkDLLs nonFrameworkResolutions
 
-                // If the tcGlobals was loaded from a different project, langVersion and realsig may be different
-                // for each cached project.  So here we create a new tcGlobals, with the existing framework values
-                // and updated realsig and langversion
-                let tcGlobals =
-                    if
-                        tcGlobals.langVersion <> tcConfig.langVersion
-                        || tcGlobals.realsig <> tcConfig.realsig
-                    then
-                        TcGlobals(
-                            tcGlobals.compilingFSharpCore,
-                            tcGlobals.ilg,
-                            tcGlobals.fslibCcu,
-                            tcGlobals.directoryToResolveRelativePaths,
-                            tcGlobals.isInteractive,
-                            tcGlobals.checkNullness,
-                            tcGlobals.useReflectionFreeCodeGen,
-                            tcGlobals.tryFindSysTypeCcuHelper,
-                            tcGlobals.emitDebugInfoInQuotations,
-                            tcGlobals.noDebugAttributes,
-                            tcGlobals.pathMap,
-                            tcConfig.langVersion,
-                            tcConfig.realsig,
-                            tcConfig.compilationMode
-                        )
-                    else
-                        tcGlobals
+                let tcGlobals = TcGlobalsForTcConfig tcConfig tcGlobals
 
                 // Note we are not calling diagnosticsLogger.GetDiagnostics() anywhere for this task.
                 // This is ok because not much can actually go wrong here.
@@ -1023,7 +1057,7 @@ type internal TransparentCompiler
                     if projectSnapshot.UseScriptResolutionRules then
                         dependencyProviderForScripts
                     else
-                        new DependencyProvider()
+                        new DependencyProvider(fsharpBinariesDirOverride)
 
                 let! tcImports, initialTcInfo =
                     CombineImportedAssembliesTask(
@@ -1045,7 +1079,8 @@ type internal TransparentCompiler
                 // TODO: In the future it might make sense to expose the event on the ProjectSnapshot and let the consumer deal with this.
                 // We could include a timestamp as part of the ProjectSnapshot key that represents the last time since the TypeProvider assembly was invalidated.
                 // When the event trigger, the consumer could then create a new snapshot based on the updated time.
-                importsInvalidatedByTypeProvider.Publish.Add(fun () -> caches.Clear(Set.singleton projectSnapshot.Identifier))
+                importsInvalidatedByTypeProvider.Publish.Add(fun () ->
+                    caches.ClearInvalidatedByTypeProvider(Set.singleton projectSnapshot.Identifier))
 
                 return bootstrapId, tcImports, tcGlobals, initialTcInfo, importsInvalidatedByTypeProvider
             }
@@ -1171,6 +1206,41 @@ type internal TransparentCompiler
             }
         )
 
+    /// The TcConfig of a project, without importing its references. That is all that parsing a file needs,
+    /// while the bootstrap info also imports the referenced assemblies and type checks the referenced projects.
+    let ComputeParsingTcConfig (projectSnapshot: ProjectSnapshot) =
+        caches.ParsingTcConfig.Get(
+            projectSnapshot.NoFileVersionsKey,
+            async {
+                use _ =
+                    Activity.start
+                        "ComputeParsingTcConfig"
+                        [|
+                            Activity.Tags.project, projectSnapshot.ProjectFileName |> Path.GetFileName |> (!!)
+                        |]
+
+                let delayedLogger = CapturingDiagnosticsLogger("ParsingTcConfig")
+                use _ = new CompilationGlobalsScope(delayedLogger, BuildPhase.Parameter)
+
+                let! tcConfigOpt =
+                    async {
+                        try
+                            let! tcConfigB, _, _ = ComputeTcConfigBuilder projectSnapshot
+                            return Some(TcConfig.Create(tcConfigB, validate = false))
+                        with exn ->
+                            errorRecoveryNoRange exn
+                            return None
+                    }
+
+                let diagnostics =
+                    delayedLogger.Diagnostics
+                    |> List.map (fun diagnostic -> FSharpDiagnostic.CreateFromException(diagnostic, suggestNamesForErrors, false, None))
+                    |> Array.ofList
+
+                return tcConfigOpt, diagnostics
+            }
+        )
+
     // TODO: Not sure if we should cache this. For VS probably not. Maybe it can be configurable by FCS user.
     let LoadSource (file: FSharpFileSnapshot) isExe isLastCompiland =
         async {
@@ -1195,7 +1265,7 @@ type internal TransparentCompiler
                 |> Seq.map (fun f -> LoadSource f isExe (f.FileName = bootstrapInfo.LastFileName))
                 |> MultipleDiagnosticsLoggers.Parallel
 
-            return ProjectSnapshotWithSources(projectSnapshot.ProjectConfig, projectSnapshot.ReferencedProjects, sources |> Array.toList)
+            return ProjectSnapshotWithSources(projectSnapshot.ProjectConfig, projectSnapshot.ReferencedProjects, sources)
 
         }
 
@@ -1226,8 +1296,14 @@ type internal TransparentCompiler
                             Activity.Tags.version, file.StringVersion
                         |]
 
-                let diagnosticsLogger =
-                    CompilationDiagnosticLogger("Parse", tcConfig.diagnosticsOptions)
+                // The parse result is cached without regard to the TcConfig, so the warn scopes of the file go into options
+                // of its own, to be merged into the options of each TcConfig the file is checked with.
+                let diagnosticOptions =
+                    { tcConfig.diagnosticsOptions with
+                        WarnScopeData = None
+                    }
+
+                let diagnosticsLogger = CompilationDiagnosticLogger("Parse", diagnosticOptions)
                 // Return the disposable object that cleans up
                 use _holder = new CompilationGlobalsScope(diagnosticsLogger, BuildPhase.Parse)
 
@@ -1236,14 +1312,16 @@ type internal TransparentCompiler
                 let sourceText = file.Source
 
                 let input =
-                    ParseOneInputSourceText(tcConfig, lexResourceManager, fileName, flags, diagnosticsLogger, sourceText)
+                    ParseOneInputSourceText(tcConfig, diagnosticOptions, lexResourceManager, fileName, flags, diagnosticsLogger, sourceText)
 
                 // TODO: Hashing of syntax tree
                 let inputHash = file.Version
 
                 fileParsed.Trigger(fileName, Unchecked.defaultof<_>)
 
-                return FSharpParsedFile(fileName, inputHash, sourceText, input, diagnosticsLogger.GetDiagnostics())
+                let warnScopes = WarnScopes.TryGetFileWarnScopes diagnosticOptions fileName
+
+                return FSharpParsedFile(fileName, inputHash, sourceText, input, diagnosticsLogger.GetDiagnostics(), warnScopes)
             }
         )
 
@@ -1308,7 +1386,7 @@ type internal TransparentCompiler
             return nodeGraph, graph
         }
 
-    let removeImplFilesThatHaveSignaturesExceptLastOne (projectSnapshot: ProjectSnapshotBase<_>) (graph: Graph<FileIndex>) =
+    let removeImplFilesThatHaveSignatures keepLastFile (projectSnapshot: ProjectSnapshotBase<_>) (graph: Graph<FileIndex>) =
 
         let removeIndexes =
             projectSnapshot.SourceFileNames
@@ -1326,8 +1404,12 @@ type internal TransparentCompiler
                 | [ idx1, _; idx2, _ ] -> max idx1 idx2 |> Some
                 | _ -> None)
             |> Set
-            // Don't remove the last file
-            |> Set.remove (projectSnapshot.SourceFiles.Length - 1)
+
+        let removeIndexes =
+            if keepLastFile then
+                removeIndexes |> Set.remove (projectSnapshot.SourceFiles.Length - 1)
+            else
+                removeIndexes
 
         graph
         |> Seq.filter (fun x -> not (removeIndexes.Contains x.Key))
@@ -1335,7 +1417,7 @@ type internal TransparentCompiler
         |> Graph.make
 
     let ComputeDependencyGraphForFile (tcConfig: TcConfig) (priorSnapshot: ProjectSnapshotBase<FSharpParsedFile>) =
-        let key = priorSnapshot.SourceFiles.Key(DependencyGraphType.File)
+        let key = priorSnapshot.DependencyGraphKey(DependencyGraphType.File)
         //let lastFileIndex = (parsedInputs |> Array.length) - 1
         //caches.DependencyGraph.Get(key, computeDependencyGraph parsedInputs (Graph.subGraphFor lastFileIndex))
         caches.DependencyGraph.Get(
@@ -1343,12 +1425,24 @@ type internal TransparentCompiler
             computeDependencyGraph
                 tcConfig
                 (priorSnapshot.SourceFiles |> Seq.map (fun f -> f.ParsedInput))
-                (removeImplFilesThatHaveSignaturesExceptLastOne priorSnapshot)
+                (removeImplFilesThatHaveSignatures true priorSnapshot)
+        )
+
+    let ComputeDependencyGraphForProjectSignatures (tcConfig: TcConfig) (projectSnapshot: ProjectSnapshotBase<FSharpParsedFile>) =
+
+        let key = projectSnapshot.DependencyGraphKey(DependencyGraphType.ProjectSignatures)
+
+        caches.DependencyGraph.Get(
+            key,
+            computeDependencyGraph
+                tcConfig
+                (projectSnapshot.SourceFiles |> Seq.map (fun f -> f.ParsedInput))
+                (removeImplFilesThatHaveSignatures false projectSnapshot)
         )
 
     let ComputeDependencyGraphForProject (tcConfig: TcConfig) (projectSnapshot: ProjectSnapshotBase<FSharpParsedFile>) =
 
-        let key = projectSnapshot.SourceFiles.Key(DependencyGraphType.Project)
+        let key = projectSnapshot.DependencyGraphKey(DependencyGraphType.Project)
 
         caches.DependencyGraph.Get(
             key,
@@ -1369,6 +1463,10 @@ type internal TransparentCompiler
         let key = projectSnapshot.FileKey(index).WithExtraVersion(bootstrapInfo.Id)
 
         let _label, _k, _version = key.GetLabel(), key.GetKey(), key.GetVersion()
+
+        // Outside the cache: the diagnostics of a file whose check is cached are created again with these options.
+        projectSnapshot.SourceFiles[index].WarnScopes
+        |> Option.iter (WarnScopes.MergeFileWarnScopes bootstrapInfo.TcConfig.diagnosticsOptions)
 
         caches.TcIntermediate.Get(
             key,
@@ -1481,7 +1579,7 @@ type internal TransparentCompiler
 
                             let partialResult, tcState = finisher tcInfo.tcState
 
-                            let tcEnv, topAttribs, _checkImplFileOpt, ccuSigForFile = partialResult
+                            let tcEnv, topAttribs, _, ccuSigForFile, _ = partialResult
 
                             let tcEnvAtEndOfFile =
                                 if keepAllBackgroundResolutions then
@@ -1527,7 +1625,7 @@ type internal TransparentCompiler
                                      parsedInput)
                                     tcInfo.tcState
 
-                            let tcEnv, topAttribs, _checkImplFileOpt, ccuSigForFile = partialResult
+                            let tcEnv, topAttribs, _, ccuSigForFile, _ = partialResult
 
                             let tcEnvAtEndOfFile =
                                 if keepAllBackgroundResolutions then
@@ -1555,17 +1653,80 @@ type internal TransparentCompiler
                 |> Seq.map (ComputeParseFile projectSnapshot tcConfig)
                 |> MultipleDiagnosticsLoggers.Parallel
 
-            return ProjectSnapshotBase<_>(projectSnapshot.ProjectConfig, projectSnapshot.ReferencedProjects, parsedInputs |> Array.toList)
+            return ProjectSnapshotBase<_>(projectSnapshot.ProjectConfig, projectSnapshot.ReferencedProjects, parsedInputs)
+        }
+
+    /// Parse the files of a project, except the implementation files that have a signature file before them.
+    /// These get an empty placeholder: a project that is type checked from its signatures does not need them.
+    let parseSourceFilesExceptImplFilesWithSignatures (projectSnapshot: ProjectSnapshotWithSources) tcConfig =
+        async {
+            let sourceFiles = projectSnapshot.SourceFiles
+
+            let signatureIndexes =
+                sourceFiles
+                |> Seq.mapi (fun idx file -> idx, file)
+                |> Seq.filter (fun (_, file) -> file.IsSignatureFile)
+                |> Seq.map (fun (idx, file) -> file.FileName, idx)
+                |> Map.ofSeq
+
+            let hasSignatureBefore idx (file: FSharpFileSnapshotWithSource) =
+                not file.IsSignatureFile
+                && signatureIndexes
+                   |> Map.tryFind (file.FileName + "i")
+                   |> Option.exists (fun sigIdx -> sigIdx < idx)
+
+            let! parsedFiles =
+                sourceFiles
+                |> Seq.mapi (fun idx file ->
+                    if hasSignatureBefore idx file then
+                        async.Return None
+                    else
+                        async {
+                            let! parsedFile = ComputeParseFile projectSnapshot tcConfig file
+                            return Some parsedFile
+                        })
+                |> MultipleDiagnosticsLoggers.Parallel
+
+            let signatureNames =
+                parsedFiles
+                |> Seq.choose id
+                |> Seq.filter (fun parsedFile -> parsedFile.IsSignatureFile)
+                |> Seq.map (fun parsedFile -> parsedFile.FileName, parsedFile.ParsedInput.QualifiedName)
+                |> Map.ofSeq
+
+            let parsedFiles =
+                (sourceFiles, parsedFiles)
+                ||> Array.map2 (fun file parsedFile ->
+                    match parsedFile with
+                    | Some parsedFile -> parsedFile
+                    | None ->
+                        let placeholder =
+                            ParsedInput.ImplFile(
+                                ParsedImplFileInput(
+                                    file.FileName,
+                                    false,
+                                    signatureNames[file.FileName + "i"],
+                                    [],
+                                    [],
+                                    (file.IsLastCompiland, file.IsExe),
+                                    SyntaxTrivia.ParsedInputTrivia.Empty,
+                                    Set.empty
+                                )
+                            )
+
+                        FSharpParsedFile(file.FileName, file.Version, file.Source, placeholder, [||], None))
+
+            return ProjectSnapshotBase<_>(projectSnapshot.ProjectConfig, projectSnapshot.ReferencedProjects, parsedFiles)
         }
 
     // Type check file and all its dependencies
     let ComputeTcLastFile (bootstrapInfo: BootstrapInfo) (projectSnapshot: ProjectSnapshotWithSources) =
-        let fileName = projectSnapshot.SourceFiles |> List.last |> (fun f -> f.FileName)
+        let fileName = projectSnapshot.SourceFiles |> Array.last |> (fun f -> f.FileName)
 
         caches.TcLastFile.Get(
             projectSnapshot.FileKey fileName,
             async {
-                let file = projectSnapshot.SourceFiles |> List.last
+                let file = projectSnapshot.SourceFiles |> Array.last
 
                 use _ =
                     Activity.start "ComputeTcLastFile" [| Activity.Tags.fileName, file.FileName |> Path.GetFileName |> (!!) |]
@@ -1579,6 +1740,7 @@ type internal TransparentCompiler
                         graph
                         (processGraphNode projectSnapshot bootstrapInfo dependencyFiles false)
                         bootstrapInfo.InitialTcInfo
+                        false
 
                 let lastResult = results |> List.head |> snd
 
@@ -1589,6 +1751,9 @@ type internal TransparentCompiler
     let getParseResult (projectSnapshot: ProjectSnapshot) creationDiags file (tcConfig: TcConfig) =
         async {
             let! parsedFile = ComputeParseFile projectSnapshot tcConfig file
+
+            parsedFile.WarnScopes
+            |> Option.iter (WarnScopes.MergeFileWarnScopes tcConfig.diagnosticsOptions)
 
             let parseDiagnostics =
                 DiagnosticHelpers.CreateDiagnostics(
@@ -1633,13 +1798,13 @@ type internal TransparentCompiler
 
                     let priorSnapshot = projectSnapshot.UpTo fileName
                     let! snapshotWithSources = LoadSources bootstrapInfo priorSnapshot
-                    let file = snapshotWithSources.SourceFiles |> List.last
+                    let file = snapshotWithSources.SourceFiles |> Array.last
 
                     let! parseResults = getParseResult projectSnapshot Seq.empty file bootstrapInfo.TcConfig
 
                     let! result, tcInfo = ComputeTcLastFile bootstrapInfo snapshotWithSources
 
-                    let tcEnv, _topAttribs, checkedImplFileOpt, ccuSigForFile = result
+                    let tcEnv, _topAttribs, checkedImplFileOpt, ccuSigForFile, ownSigForFile = result
 
                     let tcState = tcInfo.tcState
 
@@ -1714,6 +1879,7 @@ type internal TransparentCompiler
                             tcDiagnostics,
                             keepAssemblyContents,
                             ccuSigForFile,
+                            ownSigForFile,
                             tcState.Ccu,
                             bootstrapInfo.TcImports,
                             tcEnv.AccessRights,
@@ -1754,10 +1920,41 @@ type internal TransparentCompiler
                         graph
                         (processGraphNode projectSnapshot bootstrapInfo dependencyFiles true)
                         bootstrapInfo.InitialTcInfo
+                        false
 
                 return results, tcInfo, parseDiagnostics
             }
         )
+
+    /// Type check a project from its signatures: the implementation files that have a signature file are not parsed
+    /// or type checked. This is enough to produce the assembly data for a project that another project references.
+    let ComputeTypeCheckProjectSignatures (bootstrapInfo: BootstrapInfo) (projectSnapshot: ProjectSnapshotWithSources) =
+        async {
+            use _ =
+                Activity.start
+                    "ComputeTypeCheckProjectSignatures"
+                    [|
+                        Activity.Tags.project, projectSnapshot.ProjectFileName |> Path.GetFileName |> (!!)
+                    |]
+
+            let! projectSnapshot = parseSourceFilesExceptImplFilesWithSignatures projectSnapshot bootstrapInfo.TcConfig
+
+            let parseDiagnostics =
+                projectSnapshot.SourceFiles
+                |> Seq.collect (fun f -> f.ParseDiagnostics)
+                |> Seq.toArray
+
+            let! graph, dependencyFiles = ComputeDependencyGraphForProjectSignatures bootstrapInfo.TcConfig projectSnapshot
+
+            let! results, tcInfo =
+                processTypeCheckingGraph
+                    graph
+                    (processGraphNode projectSnapshot bootstrapInfo dependencyFiles false)
+                    bootstrapInfo.InitialTcInfo
+                    true
+
+            return results, tcInfo, parseDiagnostics
+        }
 
     let TryGetRecentCheckResultsForFile
         (fileName: string, projectSnapshot: FSharpProjectSnapshot, userOpName: string)
@@ -1779,9 +1976,10 @@ type internal TransparentCompiler
         | Some(parseFileResults, FSharpCheckFileAnswer.Succeeded checkFileResults) -> Some(parseFileResults, checkFileResults)
         | _ -> None
 
-    let ComputeProjectExtras (bootstrapInfo: BootstrapInfo) (projectSnapshot: ProjectSnapshotWithSources) =
-        caches.ProjectExtras.Get(
-            projectSnapshot.SignatureKey,
+    /// When signaturesOnly is set, the implementation files that have a signature file are not type checked.
+    /// The result is then only good for producing the assembly data.
+    let ComputeProjectExtras (bootstrapInfo: BootstrapInfo) (projectSnapshot: ProjectSnapshotWithSources) (signaturesOnly: bool) =
+        let computation =
             async {
                 use _ =
                     Activity.start
@@ -1790,11 +1988,20 @@ type internal TransparentCompiler
                             Activity.Tags.project, projectSnapshot.ProjectFileName |> Path.GetFileName |> (!!)
                         |]
 
-                let! results, finalInfo, parseDiagnostics = ComputeParseAndCheckAllFilesInProject bootstrapInfo projectSnapshot
+                let! results, finalInfo, parseDiagnostics =
+                    if signaturesOnly then
+                        ComputeTypeCheckProjectSignatures bootstrapInfo projectSnapshot
+                    else
+                        ComputeParseAndCheckAllFilesInProject bootstrapInfo projectSnapshot
 
                 let assemblyName = bootstrapInfo.AssemblyName
                 let tcConfig = bootstrapInfo.TcConfig
                 let tcGlobals = bootstrapInfo.TcGlobals
+
+                let diagnosticsLogger =
+                    CompilationDiagnosticLogger("ComputeProjectExtras", tcConfig.diagnosticsOptions)
+
+                use _ = new CompilationGlobalsScope(diagnosticsLogger, BuildPhase.TypeCheck)
 
                 let results = results |> Seq.sortBy fst |> Seq.map snd |> Seq.toList
 
@@ -1877,9 +2084,19 @@ type internal TransparentCompiler
                         errorRecoveryNoRange exn
                         ProjectAssemblyDataResult.Unavailable true
 
+                let finalInfo =
+                    { finalInfo with
+                        tcDiagnosticsRev = diagnosticsLogger.GetDiagnostics() :: finalInfo.tcDiagnosticsRev
+                    }
+
                 return finalInfo, ilAssemRef, assemblyDataResult, checkedImplFiles, parseDiagnostics
             }
-        )
+
+        if signaturesOnly then
+            // The assembly data cache holds this result.
+            computation
+        else
+            caches.ProjectExtras.Get(projectSnapshot.SignatureKey, computation)
 
     let ComputeAssemblyData (projectSnapshot: ProjectSnapshot) fileName =
         caches.AssemblyData.Get(
@@ -1926,7 +2143,9 @@ type internal TransparentCompiler
 
                             let! snapshotWithSources = LoadSources bootstrapInfo projectSnapshot
 
-                            let! _, _, assemblyDataResult, _, _ = ComputeProjectExtras bootstrapInfo snapshotWithSources
+                            let! _, _, assemblyDataResult, _, _ =
+                                ComputeProjectExtras bootstrapInfo snapshotWithSources enablePartialTypeChecking
+
                             Trace.TraceInformation($"Using in-memory project reference: {name}")
 
                             return assemblyDataResult
@@ -1949,7 +2168,7 @@ type internal TransparentCompiler
                     let! snapshotWithSources = LoadSources bootstrapInfo projectSnapshot
 
                     let! tcInfo, ilAssemRef, assemblyDataResult, checkedImplFiles, parseDiagnostics =
-                        ComputeProjectExtras bootstrapInfo snapshotWithSources
+                        ComputeProjectExtras bootstrapInfo snapshotWithSources false
 
                     let diagnosticsOptions = bootstrapInfo.TcConfig.diagnosticsOptions
                     let fileName = DummyFileNameForRangesWithoutASpecificLocation
@@ -2047,7 +2266,7 @@ type internal TransparentCompiler
                                 bootstrapInfo.TcImports.GetImportMap(),
                                 sink.GetFormatSpecifierLocations(),
                                 None,
-                                RelatedSymbolUseKind.All
+                                RelatedSymbolUseKind.AllInCode
                             )
 
                         let sckBuilder = SemanticClassificationKeyStoreBuilder()
@@ -2091,8 +2310,8 @@ type internal TransparentCompiler
                             if not r.IsSynthetic && preventDuplicates.Add struct (r.Start, r.End) then
                                 builder.Write(cnr.Range, cnr.Item))
 
-                        sResolutions.CapturedRelatedSymbolUses
-                        |> Seq.iter (fun (m, item, _kind) ->
+                        sResolutions.CapturedRelatedSymbolUsesInCode
+                        |> Seq.iter (fun struct (m, item, _kind) ->
                             if not m.IsSynthetic then
                                 builder.Write(m, item))
 
@@ -2108,16 +2327,14 @@ type internal TransparentCompiler
             // TODO: might need to deal with exceptions here:
             use _ = new CompilationGlobalsScope(DiscardErrorsLogger, BuildPhase.Parse)
 
-            match! ComputeBootstrapInfo projectSnapshot with
+            match! ComputeParsingTcConfig projectSnapshot with
             | None, creationDiags -> return emptyParseResult fileName creationDiags
-            | Some bootstrapInfo, _ ->
-                let tcConfig = bootstrapInfo.TcConfig
-
+            | Some tcConfig, _ ->
                 let fileSnapshot =
-                    projectSnapshot.SourceFiles |> List.find (fun f -> f.FileName = fileName)
+                    projectSnapshot.SourceFiles |> Array.find (fun f -> f.FileName = fileName)
 
                 let isExe = tcConfig.target.IsExe
-                let isLastCompiland = fileName = List.last projectSnapshot.SourceFileNames
+                let isLastCompiland = fileName = (Array.last projectSnapshot.SourceFiles).FileName
                 let! file = LoadSource fileSnapshot isExe isLastCompiland
                 let! parseResult = getParseResult projectSnapshot Seq.empty file tcConfig
                 return parseResult
@@ -2293,6 +2510,9 @@ type internal TransparentCompiler
         member _.FrameworkImportsCache: FrameworkImportsCache =
             backgroundCompiler.FrameworkImportsCache
 
+        member _.SetReferenceStampProvider(getReferenceStamp: string -> DateTime) : unit =
+            backgroundCompiler.SetReferenceStampProvider getReferenceStamp
+
         member this.GetAssemblyData(options: FSharpProjectOptions, fileName, userOpName: string) : Async<ProjectAssemblyDataResult> =
             async {
                 let! snapshot = FSharpProjectSnapshot.FromOptions(options, documentSource)
@@ -2361,7 +2581,7 @@ type internal TransparentCompiler
                         fileName,
                         SourceTextNew.ofISourceText sourceText,
                         caret,
-                        DocumentSource.FileSystem,
+                        documentSource,
                         previewEnabled,
                         loadedTimeStamp,
                         otherFlags,
@@ -2415,6 +2635,18 @@ type internal TransparentCompiler
                         [||]
 
                 let otherFlags = defaultArg otherFlags extraFlags
+
+                // The snapshot doesn't carry assumeDotNetFramework, and the script closure is recomputed from
+                // the snapshot flags during checking, so persist an explicit .NET Framework choice as a flag.
+                let otherFlags =
+                    if
+                        assumeDotNetFramework
+                        && not (otherFlags |> Array.exists (fun f -> f.StartsWithOrdinal "--targetprofile:"))
+                    then
+                        Array.append otherFlags [| "--targetprofile:mscorlib" |]
+                    else
+                        otherFlags
+
                 use diagnostics = new DiagnosticsScope(otherFlags |> Array.contains "--flaterrors")
 
                 let useSimpleResolution =
@@ -2461,13 +2693,14 @@ type internal TransparentCompiler
                 // Populate the cache.
                 let! _ = caches.ScriptClosure.Get(loadClosureKey, async { return loadClosure })
 
-                let sourceFiles =
+                let! sourceFiles =
                     loadClosure.SourceFiles
                     |> List.map (fun (sf, _) ->
                         if sf = fileName then
-                            currentSourceFile
+                            async.Return currentSourceFile
                         else
                             FSharpFileSnapshot.CreateFromDocumentSource(sf, documentSource))
+                    |> MultipleDiagnosticsLoggers.Parallel
 
                 let references =
                     loadClosure.References
@@ -2487,7 +2720,7 @@ type internal TransparentCompiler
                         sourceFiles,
                         references,
                         otherFlags,
-                        List.empty,
+                        [||],
                         false,
                         true,
                         loadedTimeStamp,

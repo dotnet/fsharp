@@ -195,6 +195,37 @@ type DuCaseName<'T> =
         |> typecheck
         |> shouldSucceed
 
+    // https://github.com/dotnet/fsharp/issues/5973
+    [<Fact>]
+    let ``Issue 5973 - unresolved SRTP chain reports a type constraint error`` () =
+        FSharp
+            """
+type Bar =
+    static member inline bar (f: ^c -> ^b, (a, b) : ^c) : ^b = f (a, b)
+    static member inline bar (f: ^c -> ^b, (a, b, c) : ^c) : ^b = f (a, b, c)
+
+let inline bar_ (f: ^a -> ^b) (x: ^c) : ^d when (^bar or ^d) : (static member bar : (^a -> ^b) * ^c -> ^d) =
+    ((^bar or ^d) : (static member bar : (^a -> ^b) * ^c -> ^d) (f, x))
+
+type Foo =
+    static member inline foo (f: ^a -> ^b, (a, b)) : ^c = bar_ f (a, b)
+    static member inline foo (f: ^a -> ^b, (a, b, c)) : ^c = bar_ f (a, b, c)
+
+let inline foo< ^foo, ^a, ^b, ^c, ^d when (^foo or ^a) : (static member foo : (^a -> ^b) * ^c -> ^d)> (f: ^a -> ^b) (x: ^c) : ^d =
+    ((^foo or ^a) : (static member foo : (^a -> ^b) * ^c -> ^d) (f, x))
+
+let inline callFoo (f: ^a -> ^b) (x: ^c) : ^d when (Foo or ^d) : (static member foo: (^a -> ^b) * ^c -> ^d) =
+    foo f x
+
+let test = fun (a: int, b: int) -> (a, b)
+
+let appliedFoo: int * int -> int * int =
+    callFoo test
+            """
+        |> typecheck
+        |> shouldFail
+        |> withErrorCode 71
+
     // https://github.com/dotnet/fsharp/issues/9382
     [<Fact>]
     let ``Issue 9382 - SRTP stress test with matrix inverse should compile`` () =
@@ -237,6 +268,26 @@ let inline inverse m =
       m33 = m.m11 * m.m22 - m.m21 * m.m12 }
     / (determinant m)
             """
+        |> typecheck
+        |> shouldSucceed
+
+    [<Fact>]
+    let ``Extension binary operator does not report duplicate candidates`` () =
+        // Regression test: binary operators with same support type (e.g., list<_>) should not report duplicates
+        FSharp """
+open FSharp.Core.CompilerServices
+
+type List<'t> with
+    static member (<*>) (f: list<'T -> 'U>, x: list<'T>) : list<'U> =
+        let mutable coll = ListCollector<'U> ()
+        f |> List.iter (fun f ->
+            x |> List.iter (fun x ->
+                coll.Add (f x)))
+        coll.Close ()
+
+let result = [(+)] <*> [1;10] <*> [2;3]
+"""
+        |> withLangVersionPreview
         |> typecheck
         |> shouldSucceed
 
@@ -296,3 +347,354 @@ let main _ =
         |> asExe
         |> compileExeAndRun
         |> shouldSucceed
+
+    // Resolving the trait after inlining picks a method whose type parameter the trait does not determine.
+    // Without --optimize the call to M survives into IL, where the undefaulted parameter caused FS0073.
+    [<Theory>]
+    [<InlineData(true)>]
+    [<InlineData(false)>]
+    let ``Trait solved by a static method with an undetermined type parameter`` (optimize: bool) =
+        FSharp
+            """
+type C =
+    static member M<'X>(x: int) : int = x + 1
+
+let inline call (w: ^T) = (^T : (static member M : int -> int) 1)
+
+[<EntryPoint>]
+let main _ =
+    if call Unchecked.defaultof<C> <> 2 then failwith "call failed"
+    0
+            """
+        |> withOptimization optimize
+        |> asExe
+        |> compileExeAndRun
+        |> shouldSucceed
+
+    [<Theory>]
+    [<InlineData(true)>]
+    [<InlineData(false)>]
+    let ``Trait solved by an instance method with an undetermined type parameter`` (optimize: bool) =
+        FSharp
+            """
+type C() =
+    member _.M<'X>(x: int) : int = x + 1
+
+let inline call (w: ^T) = (^T : (member M : int -> int) (w, 1))
+let inline wrap (w: ^T) = call w
+
+[<EntryPoint>]
+let main _ =
+    if wrap (C()) <> 2 then failwith "wrap failed"
+    0
+            """
+        |> withOptimization optimize
+        |> asExe
+        |> compileExeAndRun
+        |> shouldSucceed
+
+    // Inlining the method does not determine 'X either: only its body mentions it.
+    [<Theory>]
+    [<InlineData(true)>]
+    [<InlineData(false)>]
+    let ``Trait solved by an inline method with an undetermined type parameter`` (optimize: bool) =
+        FSharp
+            """
+type C =
+    static member inline M<'X>(x: int) : int =
+        box Unchecked.defaultof<'X> |> ignore
+        x + 1
+
+let inline call (w: ^T) = (^T : (static member M : int -> int) 1)
+
+[<EntryPoint>]
+let main _ =
+    if call Unchecked.defaultof<C> <> 2 then failwith "call failed"
+    0
+            """
+        |> withOptimization optimize
+        |> asExe
+        |> compileExeAndRun
+        |> shouldSucceed
+
+    // The undetermined type parameter carries a member constraint obj cannot satisfy. Called directly, M is
+    // rejected when 'X is defaulted; reached through a trait it compiled into a NotSupportedException throw.
+    [<Theory>]
+    [<InlineData(true)>]
+    [<InlineData(false)>]
+    let ``Trait solved by a method whose undetermined type parameter has an unsatisfiable member constraint`` (optimize: bool) =
+        FSharp
+            """
+type C =
+    static member inline M< ^X when ^X : (static member Foo : unit -> int)> (x: int) : int =
+        x + (^X : (static member Foo : unit -> int) ())
+
+let inline call (w: ^T) = (^T : (static member M : int -> int) 1)
+
+[<EntryPoint>]
+let main _ =
+    printfn "%d" (call Unchecked.defaultof<C>)
+    0
+            """
+        |> withOptimization optimize
+        |> asExe
+        |> compile
+        |> shouldFail
+        |> withErrorCode 71
+
+    // Generic callers reuse the solution for every instantiation, so 'X is defaulted there too, as for a direct call.
+    [<Theory>]
+    [<InlineData(true)>]
+    [<InlineData(false)>]
+    let ``Trait solved in generic code by a method with an undetermined type parameter`` (optimize: bool) =
+        FSharp
+            """
+type C =
+    static member inline M<'T, 'X>(x: 'T) =
+        x, typeof<'X>
+
+let inline call (w: ^W) (x: 'T) =
+    (^W : (static member M : 'T -> 'T * System.Type) x)
+
+let generic (x: 'T) = call Unchecked.defaultof<C> x
+let inline genericInline (x: 'T) = call Unchecked.defaultof<C> x
+
+[<EntryPoint>]
+let main _ =
+    if snd (generic 1) <> typeof<obj> || snd (generic "a") <> typeof<obj> then failwith "generic failed"
+    if snd (genericInline 1) <> typeof<obj> || snd (genericInline "a") <> typeof<obj> then failwith "genericInline failed"
+    0
+            """
+        |> withOptimization optimize
+        |> asExe
+        |> compileExeAndRun
+        |> shouldSucceed
+
+    // Generic code cannot satisfy a member constraint on 'X that involves 'T; called directly, M is rejected the same way.
+    [<Theory>]
+    [<InlineData(true)>]
+    [<InlineData(false)>]
+    let ``Trait solved in generic code by a method whose undetermined type parameter has an unsatisfiable member constraint`` (optimize: bool) =
+        FSharp
+            """
+type C =
+    static member inline M<'T, ^X when ^X : (static member Foo : 'T -> int)>(x: 'T) =
+        (^X : (static member Foo : 'T -> int) x)
+
+let inline call (w: ^W) (x: 'T) =
+    (^W : (static member M : 'T -> int) x)
+
+let generic (x: 'T) = call Unchecked.defaultof<C> x
+
+[<EntryPoint>]
+let main _ =
+    printfn "%d" (generic 1)
+    0
+            """
+        |> withOptimization optimize
+        |> asExe
+        |> compile
+        |> shouldFail
+        |> withErrorCode 71
+
+    // https://github.com/dotnet/fsharp/issues/8690
+    [<Theory>]
+    [<InlineData(true)>]
+    [<InlineData(false)>]
+    let ``Issue 8690 - unsatisfiable trait reached through overload resolution is a compile error`` (optimize: bool) =
+        FSharp
+            """
+type T = T with
+    static member inline Mtd (f, x: 'FT) = ((^FT or ^FU) : (static member Mtd : _*_ -> _) f, x)
+    static member inline Mtd (_, _:'t when 't: struct) = ()
+
+let inline invoke x : 'FV =
+    let inline call (mthd : ^M, i1: ^I1, _output: ^R) = ((^M or ^R) : (static member Mtd : _*_ -> _) (), i1)
+    call (T, x, Unchecked.defaultof<'FV>)
+
+[<EntryPoint>]
+let main _ =
+    invoke [|1|]
+    0
+            """
+        |> withOptimization optimize
+        |> asExe
+        |> compile
+        |> shouldFail
+        |> withErrorCode 71
+
+    // https://github.com/dotnet/fsharp/issues/7384
+    // 'mt is determined only by the member constraints the dead branch contributes, which the optimizer drops.
+    [<Theory>]
+    [<InlineData(true)>]
+    [<InlineData(false)>]
+    let ``Issue 7384 - type inference does not depend on the runtime path`` (optimize: bool) =
+        FSharp
+            """
+let compiles = false
+
+type A<'t> = A of 't
+type B<'t> = B of 't
+
+type Bind = Bind with
+    static member (>>=) (A t, f: 'T -> A<'U> ) = f t
+    static member (>>=) (B t, f: 'T -> B<'U> ) = f t
+    static member inline Invoke (source: 'MT) (binder: 'T -> 'MU) : 'MU =
+        let inline call (_mthd: 'M, input: 'I, _output: 'R, f) = ((^M or ^I or ^R) : (static member (>>=) : _*_ -> _) input, f)
+        call (Bind, source, Unchecked.defaultof<'MU>, binder)
+
+type Result = Result with
+    static member Return (_: A<'a>) = A
+    static member Return (_: B<'a>) = B
+    static member inline Invoke (x: 'T) : 'MT =
+        let inline call (_mthd: ^M, output: ^R) = ((^M or ^R) : (static member Return : _ -> _) output)
+        call (Result, Unchecked.defaultof<'MT>) x
+
+type T<'m>    () = class end
+type U<'m,'t> () = class end
+
+let inline createT (_: 'mit) =
+    let _  = if compiles then Bind.Invoke (Result.Invoke Unchecked.defaultof<'t> : 'mt) ((fun _ -> Result.Invoke (U<'mt,'t>()))) else Unchecked.defaultof<'mit>
+    T() : T<'mt>
+
+type T<'m> with static member inline Return (_) = fun (_:'t) -> U() |> Result.Invoke |> createT
+
+let (u: T<A<unit>>) = Result.Invoke ()
+
+[<EntryPoint>]
+let main _ = 0
+            """
+        |> withOptimization optimize
+        |> asExe
+        |> compileExeAndRun
+        |> shouldSucceed
+
+    // Regression for PR #19602 (RFC FS-1043): a non-inline binding with an unsatisfiable operator/SRTP
+    // trait must fail at compile time (FS0041), not compile into a NotSupportedException stub that throws
+    // at runtime (which also leaked at feature-off langversions). The deleted neg116 shape '(1.0 - t) * p'
+    // stages the outer trait into a free return typar on a non-inline value.
+    let private nonInlineUnsatisfiableOperatorSrtp = """
+module Neg116
+
+type Complex = unit
+
+type Polynomial () =
+    static member (*) (s: decimal, p: Polynomial) : Polynomial = failwith ""
+    static member (*) (s: Complex, p: Polynomial) : Polynomial = failwith ""
+
+module Foo =
+    let test t (p: Polynomial) = (1.0 - t) * p
+"""
+
+    [<Theory>]
+    [<InlineData("9.0")>]
+    [<InlineData("preview")>]
+    let ``Non-inline binding with unsatisfiable operator SRTP is rejected at compile time`` (langVersion: string) =
+        FSharp nonInlineUnsatisfiableOperatorSrtp
+        |> asLibrary
+        |> withLangVersion langVersion
+        |> compile
+        |> shouldFail
+        |> withErrorCode 41
+        |> withDiagnosticMessageMatches "No overloads match"
+        |> withDiagnosticMessageMatches "op_Multiply"
+        |> ignore
+
+    // Regression for PR #19602 (RFC FS-1043): a return-type-directed multi-overload SRTP dispatch
+    // (FSharpPlus-style '(^a or ^b or ^c) : Transform') that no overload can satisfy must fail at
+    // compile time (FS0041), not compile into a NotSupportedException stub. Deleted neg117 shape.
+    let private returnDirectedMultiOverloadUnsatisfiableSrtp = """
+module Neg117
+
+#nowarn "64" // This construct causes code to be less generic than indicated by the type annotations.
+
+module TargetA =
+
+    [<RequireQualifiedAccess>]
+    type TransformerKind =
+        | A
+        | B
+
+    type M1 = int
+
+    type M2 = float
+
+    type Target() =
+
+        member __.TransformM1 (kind: TransformerKind) : M1[] option = [| 0 |] |> Some
+        member __.TransformM2 (kind: TransformerKind) : M2[] option = [| 1. |] |> Some
+
+    type TargetA =
+
+        static member instance : Target option = None
+
+        static member inline Transform(_: ^r, _: TargetA) = fun (kind:TransformerKind) -> TargetA.instance.Value.TransformM1 kind : ^r
+        static member inline Transform(_: ^r, _: TargetA) = fun (kind:TransformerKind) ->  TargetA.instance.Value.TransformM2 kind : ^r
+
+        static member inline Transform(kind: TransformerKind) =
+            let inline call2(a:^a, b:^b) = ((^a or ^b) : (static member Transform: _ * _ -> _) b, a)
+            let inline call (a: 'a) = fun (x: 'x) -> call2(a, Unchecked.defaultof<'r>) x : 'r
+            call Unchecked.defaultof<TargetA> kind
+
+    let inline Transform kind = TargetA.Transform kind
+
+module TargetB =
+    [<RequireQualifiedAccess>]
+    type TransformerKind =
+        | C
+        | D
+
+    type M1 = | M1
+
+    type M2 = | M2
+
+    type Target() =
+
+        member __.TransformM1 (kind: TransformerKind) = [| M1 |] |> Some
+        member __.TransformM2 (kind: TransformerKind) = [| M2 |] |> Some
+
+    type TargetB =
+
+        static member instance : Target option = None
+    
+        static member inline Transform(_: ^r, _: TargetB) = fun (kind:TransformerKind) -> TargetB.instance.Value.TransformM1 kind : ^r
+        static member inline Transform(_: ^r, _: TargetB) = fun (kind:TransformerKind) -> TargetB.instance.Value.TransformM2 kind : ^r
+
+        static member inline Transform(kind: TransformerKind) =
+            let inline call2(a:^a, b:^b) = ((^a or ^b) : (static member Transform: _ * _ -> _) b, a)
+            let inline call (a: 'a) = fun (x: 'x) -> call2(a, Unchecked.defaultof<'r>) x : 'r
+            call Unchecked.defaultof<TargetB> kind
+    let inline Transform kind = TargetB.Transform kind
+
+module Superpower =
+
+    type Transformer =
+        
+        static member inline Transform(_: ^f, _: TargetB.TargetB, _: Transformer) =
+            fun x -> TargetB.Transform x : ^f
+        
+        static member inline Transform(_: ^r, _: TargetA.TargetA, _: Transformer) =
+           fun x -> TargetA.Transform x : ^r
+
+        static member inline YeahTransform kind =
+            let inline call2(a:^a, b:^b, c: ^c) = ((^a or ^b or ^c) : (static member Transform: _ * _ * _ -> _) c, b, a)
+            let inline call (a: 'a) = fun (x: 'x) -> call2(a, Unchecked.defaultof<_>, Unchecked.defaultof<'r>) x : 'r
+            call Unchecked.defaultof<Transformer> kind 
+
+module Examples =
+    let a kind = Superpower.Transformer.YeahTransform kind : TargetA.M1[]
+"""
+
+    [<Theory>]
+    [<InlineData("9.0")>]
+    [<InlineData("preview")>]
+    let ``Return-directed multi-overload unsatisfiable SRTP is rejected at compile time`` (langVersion: string) =
+        FSharp returnDirectedMultiOverloadUnsatisfiableSrtp
+        |> asLibrary
+        |> withLangVersion langVersion
+        |> compile
+        |> shouldFail
+        |> withErrorCode 41
+        |> withDiagnosticMessageMatches "No overloads match"
+        |> withDiagnosticMessageMatches "Transform"
+        |> ignore

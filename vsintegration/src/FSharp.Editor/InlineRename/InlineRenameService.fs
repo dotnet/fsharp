@@ -7,6 +7,7 @@ open System.Collections.Generic
 open System.Collections.Immutable
 open System.Composition
 open System.Linq
+open System.Text
 open System.Threading
 open System.Threading.Tasks
 
@@ -33,8 +34,28 @@ type internal InlineRenameLocationSet
 
     inherit FSharpInlineRenameLocationSet()
 
+    static let docTagName (replacementText: string) =
+        if
+            replacementText.StartsWith("'", StringComparison.Ordinal)
+            || replacementText.StartsWith("^", StringComparison.Ordinal)
+        then
+            replacementText.Substring(1)
+        elif Tokenizer.isDoubleBacktickIdent replacementText then
+            replacementText.Substring(2, replacementText.Length - 4)
+        else
+            replacementText
+
+    // An XML attribute value cannot hold "&", "<" or the quote around it.
+    static let escapeAttributeValue (quote: char) (value: string) =
+        if value.AsSpan().IndexOfAny('&', '<', quote) < 0 then
+            value
+        else
+            let quoteEntity = if quote = '\'' then "&apos;" else "&quot;"
+
+            StringBuilder(value).Replace("&", "&amp;").Replace("<", "&lt;").Replace(string quote, quoteEntity).ToString()
+
     static let rec applyChanges
-        replacementText
+        (replacementText: string)
         (solution: Solution)
         (locationsByDocument: (Document * FSharpInlineRenameLocation list) list)
         =
@@ -45,9 +66,21 @@ type internal InlineRenameLocationSet
             | [] -> return solution
             | (document, locations) :: rest ->
                 let! oldSource = document.GetTextAsync(cancellationToken)
+                let docName = docTagName replacementText
 
                 let newSource =
-                    oldSource.WithChanges(locations |> List.map (fun l -> TextChange(l.TextSpan, replacementText)))
+                    oldSource.WithChanges(
+                        locations
+                        |> List.map (fun l ->
+                            let text =
+                                if Tokenizer.isXmlDocLine oldSource l.TextSpan then
+                                    // The span is the whole attribute value, so its quote is right before it.
+                                    escapeAttributeValue oldSource[l.TextSpan.Start - 1] docName
+                                else
+                                    replacementText
+
+                            TextChange(l.TextSpan, text))
+                    )
 
                 return! applyChanges replacementText (solution.WithDocumentText(document.Id, newSource)) rest
         }
@@ -60,6 +93,9 @@ type internal InlineRenameLocationSet
             let! newSolution =
                 applyChanges replacementText originalSolution (locations |> Array.toList |> List.groupBy (fun x -> x.Document))
 
+            let isUnescapedWildcardRenameOfUsedSymbol =
+                replacementText = "_" && locations.Length > 1
+
             let replacementText =
                 match symbolKind with
                 | LexerSymbolKind.GenericTypeParameter
@@ -69,6 +105,7 @@ type internal InlineRenameLocationSet
 
             let replacementTextValid =
                 Tokenizer.isValidNameForSymbol (symbolKind, symbol, replacementText)
+                && not isUnescapedWildcardRenameOfUsedSymbol
 
             let documentIds = locations |> Seq.map (fun doc -> doc.Document.Id) |> Seq.distinct
             return new InlineRenameReplacementInfo(newSolution, replacementTextValid, documentIds) :> FSharpInlineRenameReplacementInfo
@@ -98,9 +135,15 @@ type internal InlineRenameInfo
             }
 
     let symbolUses =
-        SymbolHelpers.getSymbolUsesInSolution (symbolUse, checkFileResults, document) ct
+        SymbolHelpers.getSymbolUsesInSolution (symbolUse, checkFileResults, document, RelatedSymbolUseKind.AllInCodeAndDocs) ct
 
     let symbolDisplayName = symbolUse.Symbol.DisplayName
+
+    let recordTypeName =
+        match symbolUse.Symbol with
+        | :? FSharpEntity as entity when entity.IsFSharpRecord || entity.IsOpaque ->
+            ValueSome(FSharpKeywords.NormalizeIdentifierBackticks symbolDisplayName)
+        | _ -> ValueNone
 
     override _.CanRename = true
     override _.LocalizedErrorMessage = null
@@ -160,12 +203,51 @@ type internal InlineRenameInfo
                             let document = document.Project.Solution.GetDocument(documentId)
                             let! sourceText = document.GetTextAsync(cancellationToken)
 
+                            let! recordOptions =
+                                match recordTypeName with
+                                | ValueSome name ->
+                                    cancellableTask {
+                                        let! defines, langVersion = document.GetFsharpParsingOptionsAsync(nameof (InlineRenameInfo))
+                                        return ValueSome(defines, langVersion, name)
+                                    }
+                                | ValueNone -> CancellableTask.singleton ValueNone
+
+                            let tryGetEditSpan (textSpan: TextSpan) =
+                                match recordOptions with
+                                | ValueSome(defines, langVersion, name) when not textSpan.IsEmpty ->
+                                    // Record construction/update references can describe expressions, not type-name tokens.
+                                    match
+                                        Tokenizer.getSymbolAtPosition (
+                                            document.Id,
+                                            sourceText,
+                                            textSpan.End - 1,
+                                            document.FilePath,
+                                            defines,
+                                            SymbolLookupKind.Greedy,
+                                            false,
+                                            false,
+                                            Some langVersion,
+                                            cancellationToken
+                                        )
+                                    with
+                                    | Some token when FSharpKeywords.NormalizeIdentifierBackticks token.Ident.idText = name ->
+                                        match RoslynHelpers.TryFSharpRangeToTextSpan(sourceText, token.Range) with
+                                        | ValueSome tokenSpan when tokenSpan.End = textSpan.End && tokenSpan.Start >= textSpan.Start ->
+                                            ValueSome tokenSpan
+                                        | _ -> ValueNone
+                                    | _ -> ValueNone
+                                | ValueSome _ -> ValueNone
+                                | ValueNone -> ValueSome textSpan
+
                             return
                                 [|
                                     for symbolUse in symbolUses do
-                                        match Tokenizer.TryFSharpRangeToTextSpanForEditor(sourceText, symbolUse, symbolDisplayName) with
+                                        match
+                                            Tokenizer.TryFSharpRangeToTextSpanForEditor(sourceText, symbolUse, symbolDisplayName)
+                                            |> ValueOption.bind tryGetEditSpan
+                                        with
                                         | ValueSome textSpan -> yield FSharpInlineRenameLocation(document, textSpan)
-                                        | ValueNone -> ()
+                                        | _ -> ()
                                 |]
                         }
                 }
@@ -183,6 +265,13 @@ type internal InlineRenameInfo
 type internal InlineRenameService [<ImportingConstructor>] () =
 
     inherit FSharpInlineRenameServiceImplementation()
+
+    static let hasDeclarationAmongUses (checkFileResults: FSharpCheckFileResults) (symbolUse: FSharpSymbolUse) ct =
+        match symbolUse.Symbol.DeclarationLocation with
+        | Some declRange when String.Equals(declRange.FileName, symbolUse.Range.FileName, StringComparison.Ordinal) ->
+            checkFileResults.GetUsesOfSymbolInFile(symbolUse.Symbol, cancellationToken = ct)
+            |> Array.exists (fun su -> Range.rangeContainsRange declRange su.Range)
+        | _ -> true
 
     override _.GetRenameInfoAsync(document: Document, position: int, cancellationToken: CancellationToken) : Task<FSharpInlineRenameInfo> =
         cancellableTask {
@@ -211,6 +300,7 @@ type internal InlineRenameService [<ImportingConstructor>] () =
 
                 match symbolUse with
                 | None -> return Unchecked.defaultof<_>
+                | Some symbolUse when not (hasDeclarationAmongUses checkFileResults symbolUse ct) -> return Unchecked.defaultof<_>
                 | Some symbolUse ->
                     match RoslynHelpers.TryFSharpRangeToTextSpan(sourceText, symbolUse.Range) with
                     | ValueNone -> return Unchecked.defaultof<_>

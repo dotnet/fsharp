@@ -5,6 +5,7 @@
 module internal FSharp.Compiler.CompilerImports
 
 open System
+open System.Collections.Immutable
 open Internal.Utilities.Library
 open FSharp.Compiler
 open FSharp.Compiler.AbstractIL.IL
@@ -44,6 +45,8 @@ val IsOptimizationDataResource: ILResource -> bool
 
 /// Determine if an IL resource attached to an F# assembly is an F# optimization data resource (data stream B)
 val IsOptimizationDataResourceB: ILResource -> bool
+
+val GetNameOfILModule: ILModuleDef -> string
 
 /// Determine if an IL resource attached to an F# assembly is an F# quotation data resource for reflected definitions
 val IsReflectedDefinitionsResource: ILResource -> bool
@@ -98,6 +101,12 @@ type ResolvedExtensionReference =
     | ResolvedExtensionReference of string * AssemblyReference list * Tainted<ITypeProvider> list
 #endif
 
+/// Shares one copy of an assembly's Entity graph between the projects resolving that assembly, and
+/// everything it can reach, to the same files. Entries are weak: nothing is retained on a project's behalf.
+module internal SharedImportedCcus =
+
+    val clear: unit -> unit
+
 /// Represents a resolved imported binary
 [<RequireQualifiedAccess>]
 type ImportedBinary =
@@ -146,6 +155,10 @@ type RawFSharpAssemblyData =
 
     interface IRawFSharpAssemblyData
 
+/// The TcGlobals for tcConfig's options over the framework imports of g, which may have
+/// been built for another project.
+val TcGlobalsForTcConfig: tcConfig: TcConfig -> g: TcGlobals -> TcGlobals
+
 /// Represents a table of imported assemblies with their resolutions.
 /// Is a disposable object, but it is recommended not to explicitly call Dispose unless you absolutely know nothing will be using its contents after the disposal.
 /// Otherwise, simply allow the GC to collect this and it will properly call Dispose from the finalizer.
@@ -159,8 +172,12 @@ type TcImports =
 
     member GetCcusInDeclOrder: unit -> CcuThunk list
 
-    /// This excludes any framework imports (which may be shared between multiple builds)
-    member GetCcusExcludingBase: unit -> CcuThunk list
+#if !NO_TYPEPROVIDERS
+    /// The ccus imported by this layer, not by the framework imports below it (which may be shared between multiple builds),
+    /// that host type providers. Only a type provider raises the invalidation event of a ccu, and a ccu shared between
+    /// projects hosts none.
+    member GetTypeProviderCcusExcludingBase: unit -> ImmutableArray<CcuThunk>
+#endif
 
     member FindDllInfo: CompilationThreadToken * range * string -> ImportedBinary
 

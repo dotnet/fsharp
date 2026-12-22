@@ -15,7 +15,7 @@ open FSharp.Compiler.TypedTree
 type OverloadResolutionCacheKey =
     {
         /// Hash combining all method identities in the method group
-        MethodGroupHash: int
+        MethodGroupHash: int64
         /// Type structures for caller object arguments (the 'this' argument for instance/extension methods)
         /// This is critical for extension methods where the 'this' type determines the overload
         ObjArgTypeStructures: TypeStructure[]
@@ -23,8 +23,8 @@ type OverloadResolutionCacheKey =
         ArgTypeStructures: TypeStructure[]
         /// Type structure for expected return type (if any), to differentiate calls with different expected types
         ReturnTypeStructure: TypeStructure voption
-        /// Number of caller-provided type arguments (to distinguish calls with different type instantiations)
-        CallerTyArgCount: int
+        /// Type structures for explicit type arguments; ValueNone for implicit instantiation
+        ExplicitTyArgStructures: TypeStructure[] voption
     }
 
 /// Result of cached overload resolution
@@ -38,7 +38,7 @@ type OverloadResolutionCacheResult =
 val getOverloadResolutionCache: (TcGlobals -> Cache<OverloadResolutionCacheKey, OverloadResolutionCacheResult>)
 
 /// Compute a hash for a method info for caching purposes
-val computeMethInfoHash: MethInfo -> int
+val computeMethInfoHash: MethInfo -> int64
 
 /// Try to get a type structure for caching in the overload resolution context.
 ///
@@ -53,7 +53,7 @@ val computeMethInfoHash: MethInfo -> int
 val tryGetTypeStructureForOverloadCache: g: TcGlobals -> ty: TType -> TypeStructure voption
 
 /// Try to compute a cache key for overload resolution.
-/// Returns None if the resolution cannot be cached (e.g., unresolved type variables, named arguments).
+/// Returns ValueNone for uncacheable resolutions, including unresolved explicit type arguments and named arguments.
 val tryComputeOverloadCacheKey:
     g: TcGlobals ->
     calledMethGroup: CalledMeth<'T> list ->

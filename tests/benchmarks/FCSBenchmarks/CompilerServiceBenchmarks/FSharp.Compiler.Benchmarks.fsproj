@@ -14,7 +14,10 @@
     <Compile Include="GraphTypeCheckingBenchmarks.fs" />
     <Compile Include="BackgroundCompilerBenchmarks.fs" />
     <Compile Include="ComputationExpressionBenchmarks.fs" />
+    <Compile Include="ProjectProbes.fs" />
     <Compile Include="NamespaceImportBenchmarks.fs" />
+    <Compile Include="TypeHierarchyBenchmarks.fs" />
+    <Compile Include="SymbolApiBenchmarks.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
 

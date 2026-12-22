@@ -1,4 +1,4 @@
-﻿module FSharpChecker.FindReferences
+module FSharpChecker.FindReferences
 
 open System.Threading.Tasks
 open Xunit
@@ -13,29 +13,37 @@ open FSharp.Test.ProjectGeneration.Helpers
 type Occurrence = Definition | InType | Use
 
 let deriveOccurrence (su:FSharpSymbolUse) =
-    if su.IsFromDefinition 
+    if su.IsFromDefinition
     then Definition
     elif su.IsFromType
     then InType
     elif su.IsFromUse
     then Use
-    else failwith $"Unexpected type of occurrence (for this test), symbolUse = {su}" 
+    else failwith $"Unexpected type of occurrence (for this test), symbolUse = {su}"
 
 // =============================================================================
 // Test Helpers - Reduce boilerplate in single-file find-references tests
 // =============================================================================
 
-/// Finds all references to a symbol in source code using singleFileChecker.
+/// Finds all references to a symbol in source code checked as `fileName` using singleFileCheckerWithName.
 /// Returns a list of (fileName, line, startCol, endCol) tuples.
-let findRefsInSource source symbolName =
-    let fileName, options, checker = singleFileChecker source
-    let symbolUse = getSymbolUse fileName source symbolName options checker |> Async.RunSynchronously
-    checker.FindBackgroundReferencesInFile(fileName, options, symbolUse.Symbol)
-    |> Async.RunSynchronously
+let findRefsInFile fileName source symbolName =
+    async {
+        let! _, options, checker = singleFileCheckerWithName fileName source
+        let! symbolUse = getSymbolUse fileName source symbolName options checker
+        return! checker.FindBackgroundReferencesInFile(fileName, options, symbolUse.Symbol)
+    }
+
+/// Runs a complete find-references test on `fileName`: finds symbol and asserts expected ranges.
+let testFindRefsInFile fileName source symbolName expectedRanges : Task =
+    task {
+        let! references = findRefsInFile fileName source symbolName
+        references |> expectToFind expectedRanges
+    }
 
 /// Runs a complete find-references test: finds symbol and asserts expected ranges.
 let testFindRefsInSource source symbolName expectedRanges =
-    findRefsInSource source symbolName |> expectToFind expectedRanges
+    testFindRefsInFile "test.fs" source symbolName expectedRanges
 
 /// Asserts that the given ranges contain exactly the expected line numbers.
 let expectLines expectedLines (ranges: range seq) =
@@ -97,12 +105,12 @@ let createProject() = SyntheticProject.Create(impFile())
 [<Fact>]
 let ``Finding usage of type via GetUsesOfSymbolInFile should also find it's constructors`` () =
     createProject().Workflow
-        {        
+        {
             checkFile "First" (fun (typeCheckResult: FSharpCheckFileResults) ->
-             
+
                 let symbolUse = typeCheckResult.GetSymbolUseAtLocation(7, 11, "type MyType() =", ["MyType"]).Value
-                let references = 
-                    typeCheckResult.GetUsesOfSymbolInFile(symbolUse.Symbol) 
+                let references =
+                    typeCheckResult.GetUsesOfSymbolInFile(symbolUse.Symbol)
                     |> Array.sortBy (fun su -> su.Range.StartLine)
                     |> Array.map (fun su -> su.Range.StartLine, su.Range.StartColumn, su.Range.EndColumn, deriveOccurrence su)
 
@@ -111,7 +119,7 @@ let ``Finding usage of type via GetUsesOfSymbolInFile should also find it's cons
                        8,25,31,InType
                        10,8,14,Use
                        11,12,18,Use
-                    |],references)  )           
+                    |],references)  )
         }
 
 
@@ -450,7 +458,7 @@ let ``We find values of a type that has been aliased`` () =
     }
 
 [<Fact>]
-let ``We don't find type aliases for a type`` () =
+let ``We don't find type aliases for a type`` () : Task =
     let source = """
 type MyType =
     member _.foo = "boo"
@@ -526,7 +534,7 @@ module ActivePatterns =
 
     /// https://github.com/dotnet/fsharp/issues/14206
     [<Fact>]
-    let ``Finding references to an active pattern case shouldn't find other cases`` () =
+    let ``Finding references to an active pattern case shouldn't find other cases`` () : Task =
         let source = """
 let (|Even|Odd|) v =
     if v % 2 = 0 then Even else Odd
@@ -537,7 +545,7 @@ match 2 with
         testFindRefsInSource source "Even" ["test.fs", 2, 6, 10; "test.fs", 3, 22, 26; "test.fs", 5, 2, 6]
 
     [<Fact>]
-    let ``We don't find references to cases from other active patterns with the same name`` () =
+    let ``We don't find references to cases from other active patterns with the same name`` () : Task =
         let source = """
 module One =
 
@@ -662,8 +670,8 @@ type internal SomeType() =
             (this :> IInterface1).Property1
         """
 
-        SyntheticProject.Create( 
-            { sourceFile "First" [] with Source = source1 }, 
+        SyntheticProject.Create(
+            { sourceFile "First" [] with Source = source1 },
             { sourceFile "Second" [] with Source = source2 } )
 
     let property1Locations() = [
@@ -706,7 +714,7 @@ type internal SomeType() =
         }
 
 [<Fact>]
-let ``Module with the same name as type`` () =
+let ``Module with the same name as type`` () : Task =
     let source = """
 module Foo
 
@@ -722,7 +730,7 @@ let y = MyType.Two
     testFindRefsInSource source "MyType" ["test.fs", 4, 5, 11; "test.fs", 7, 8, 14; "test.fs", 11, 8, 14]
 
 [<Fact>]
-let ``Module with the same name as type part 2`` () =
+let ``Module with the same name as type part 2`` () : Task =
     let source = """
 module Foo
 
@@ -745,7 +753,7 @@ module Properties =
     /// Documents compiler service behavior: returns property def, getter, setter, and usage references.
     /// VS layer filters out 'get'/'set' keywords using Tokenizer.tryFixupSpan.
     [<Fact>]
-    let ``We find all references for property with get and set accessors`` () =
+    let ``We find all references for property with get and set accessors`` () : Task =
         let source = """
 module Foo
 
@@ -775,7 +783,7 @@ module SingleLineInterfaceSyntax =
 
     /// Issue: https://github.com/dotnet/fsharp/issues/15399
     [<Fact>]
-    let ``We find interface members with single-line interface syntax`` () =
+    let ``We find interface members with single-line interface syntax`` () : Task =
         let source = """
 module Foo
 
@@ -793,7 +801,7 @@ foo.Bar()
         ]
 
     [<Fact>]
-    let ``We find interface type references with single-line interface syntax`` () =
+    let ``We find interface type references with single-line interface syntax`` () : Task =
         let source = """
 module Foo
 
@@ -811,55 +819,12 @@ let foo = Foo() :> IFoo
 
 module LineDirectives =
 
-    open System
-
-    /// A variant of singleFileChecker that allows a custom filename
-    /// to avoid test isolation issues with LineDirectives.store
-    let singleFileCheckerWithName (fileName: string) source =
-        let getSource _ fn =
-            FSharpFileSnapshot(
-              FileName = fn,
-              Version = "1",
-              GetSource = fun () -> source |> SourceTextNew.ofString |> Task.FromResult )
-            |> async.Return
-
-        let checker = FSharpChecker.Create(
-            keepAllBackgroundSymbolUses = false,
-            enableBackgroundItemKeyStoreAndSemanticClassification = true,
-            enablePartialTypeChecking = true,
-            captureIdentifiersWhenParsing = true,
-            useTransparentCompiler = true)
-
-        let options =
-            let baseOptions, _ =
-                checker.GetProjectOptionsFromScript(
-                    fileName,
-                    SourceText.ofString "",
-                    assumeDotNetFramework = false
-                )
-                |> Async.RunSynchronously
-
-            { baseOptions with
-                ProjectFileName = "project"
-                ProjectId = None
-                SourceFiles = [|fileName|]
-                IsIncompleteTypeCheckEnvironment = false
-                UseScriptResolutionRules = false
-                LoadTime = DateTime()
-                UnresolvedReferences = None
-                OriginalLoadReferences = []
-                Stamp = None }
-
-        let snapshot = FSharpProjectSnapshot.FromOptions(options, getSource) |> Async.RunSynchronously
-
-        fileName, snapshot, checker
-
     /// https://github.com/dotnet/fsharp/issues/9928
     /// Find All References should work correctly with #line directives.
     /// When #line is used, the returned ranges should be the remapped ranges
     /// (the "fake" file name and line numbers from the directive).
     [<Fact>]
-    let ``Find references works with #line directives`` () =
+    let ``Find references works with #line directives`` () : Task =
         let source = """
 module Foo
 #line 100 "generated.fs"
@@ -868,13 +833,7 @@ let Thing = 42
 let use1 = Thing + 1
 """
         // Use a unique filename to avoid test isolation issues with LineDirectives.store
-        let fileName, options, checker = singleFileCheckerWithName "lineDirectivesTest.fs" source
-
-        let symbolUse = getSymbolUse fileName source "Thing" options checker |> Async.RunSynchronously
-
-        checker.FindBackgroundReferencesInFile(fileName, options, symbolUse.Symbol)
-        |> Async.RunSynchronously
-        |> expectToFind [
+        testFindRefsInFile "lineDirectivesTest.fs" source "Thing" [
             // Definition at #line 100 (original line 4)
             "generated.fs", 100, 4, 9
             // Use at #line 102 (original line 6)
@@ -882,65 +841,161 @@ let use1 = Thing + 1
         ]
 
 module OrPatternSymbolResolution =
-    
+
     /// https://github.com/dotnet/fsharp/issues/5546
     /// In SynPat.Or patterns (e.g., | x | x), both bindings were incorrectly marked
     /// as Binding occurrences. The second (and subsequent) occurrences should be Use.
     [<Fact>]
     let ``Or pattern second binding is classified as Use not Binding`` () =
         SyntheticProject.Create(
-            { sourceFile "OrPattern" [] with 
+            { sourceFile "OrPattern" [] with
                 ExtraSource = "let test input = match input with | x | x -> x" })
-            .Workflow {        
+            .Workflow {
                 checkFile "OrPattern" (fun (typeCheckResult: FSharpCheckFileResults) ->
                     // Get all symbol uses for the variable 'x'
                     let allSymbols = typeCheckResult.GetAllUsesOfAllSymbolsInFile()
-                    
+
                     // Find the uses of 'x' in the pattern
-                    let xUses = 
-                        allSymbols 
+                    let xUses =
+                        allSymbols
                         |> Seq.filter (fun su -> su.Symbol.DisplayName = "x")
                         |> Seq.sortBy (fun su -> su.Range.StartLine, su.Range.StartColumn)
                         |> Seq.toArray
-                    
+
                     // Should have 3 occurrences: first binding (Def), second binding (Use), and usage in body (Use)
                     Assert.True(xUses.Length >= 2, $"Expected at least 2 uses of 'x', got {xUses.Length}")
-                    
+
                     // First occurrence should be definition
                     Assert.True(xUses.[0].IsFromDefinition, "First 'x' in Or pattern should be a definition")
-                    
+
                     // Second occurrence should be use, not definition (#5546)
                     Assert.True(xUses.[1].IsFromUse, "Second 'x' in Or pattern should be a use, not a definition"))
             }
 
 module EventHandlerSyntheticSymbols =
-    
+
     /// https://github.com/dotnet/fsharp/issues/4136
     /// Events with [<CLIEvent>] generate synthetic 'handler' values that should not
     /// appear in GetAllUsesOfAllSymbolsInFile results.
     [<Fact>]
     let ``Event handler synthetic symbols are filtered from references`` () =
         SyntheticProject.Create(
-            { sourceFile "EventTest" [] with 
+            { sourceFile "EventTest" [] with
                 ExtraSource = "open System\ntype MyClass() =\n    let event = new Event<EventHandler, EventArgs>()\n    [<CLIEvent>]\n    member this.SelectionChanged = event.Publish" })
-            .Workflow {        
+            .Workflow {
                 checkFile "EventTest" (fun (typeCheckResult: FSharpCheckFileResults) ->
                     let allSymbols = typeCheckResult.GetAllUsesOfAllSymbolsInFile()
-                    
+
                     // Check that no synthetic 'handler' values are exposed
-                    let handlerUses = 
-                        allSymbols 
+                    let handlerUses =
+                        allSymbols
                         |> Seq.filter (fun su -> su.Symbol.DisplayName = "handler")
                         |> Seq.toArray
-                    
+
                     // The synthetic 'handler' argument should be filtered out
-                    Assert.True(handlerUses.Length = 0, 
+                    Assert.True(handlerUses.Length = 0,
                         $"Expected no 'handler' symbols (synthetic event handler values should be filtered), got {handlerUses.Length}"))
             }
 
 /// https://github.com/dotnet/fsharp/issues/15290
 module RecordCopyAndUpdate =
-    
+
+    [<Theory>]
+    [<InlineData(false, false)>]
+    [<InlineData(true, false)>]
+    [<InlineData(false, true)>]
+    [<InlineData(true, true)>]
+    let ``Issue 20791 - record references distinguish type tokens and semantic expressions`` (fast, transparent) : Task =
+        task {
+            let source = """module Main
+type State = { Count: int }
+type Outer = { Inner: State }
+let state = { Count = 0 }
+let update (state: State) = { state with Count = state.Count + 1 }
+let outer = { Inner = state }
+let nested = { outer with Inner.Count = 2 }
+let explicitNested = { outer with Inner = { state with Count = 3 } }
+"""
+            let project =
+                { SyntheticProject.Create({ sourceFile "Main" [] with Source = source }) with AutoAddModules = false }
+            let checker =
+                FSharpChecker.Create(
+                    useTransparentCompiler = transparent,
+                    enableBackgroundItemKeyStoreAndSemanticClassification = true,
+                    captureIdentifiersWhenParsing = true)
+            let! _ = SaveAndCheckProject project checker false
+            let! results = checkFile "Main" project checker
+            let check = getTypeCheckResult results
+            let symbol = check.GetSymbolUseAtLocation(2, 10, "type State = { Count: int }", ["State"]).Value.Symbol
+            let text = SourceText.ofString source
+            let describe (range: range) =
+                range.StartLine, range.StartColumn, range.EndLine, range.EndColumn, text.GetSubTextFromRange range
+            let ordinary = check.GetUsesOfSymbolInFile(symbol, relatedSymbolKinds = RelatedSymbolUseKind.None)
+            let related = check.GetUsesOfSymbolInFile(symbol, relatedSymbolKinds = RelatedSymbolUseKind.CopyAndUpdateRecord)
+            let expectedOrdinary =
+                [|2, 5, 2, 10, "State"; 3, 22, 3, 27, "State"; 5, 19, 5, 24, "State"|]
+            let expectedRelated =
+                [|yield! expectedOrdinary
+                  5, 28, 5, 66, "{ state with Count = state.Count + 1 }"
+                  8, 42, 8, 66, "{ state with Count = 3 }"|]
+            for use' in related do
+                Assert.True(symbol.IsEffectivelySameAs use'.Symbol)
+            let outer = check.GetSymbolUseAtLocation(3, 10, "type Outer = { Inner: State }", ["Outer"]).Value.Symbol
+            Assert.Equal<(int * int * int * int * string) array>(
+                [|3, 5, 3, 10, "Outer"
+                  7, 13, 7, 43, "{ outer with Inner.Count = 2 }"
+                  8, 21, 8, 68, "{ outer with Inner = { state with Count = 3 } }"|],
+                check.GetUsesOfSymbolInFile(outer, relatedSymbolKinds = RelatedSymbolUseKind.AllInCode)
+                |> Array.map (fun use' -> describe use'.Range)
+                |> Array.sort)
+            Assert.Equal<(int * int * int * int * string) array>(
+                expectedOrdinary,
+                ordinary |> Array.map (fun use' -> describe use'.Range) |> Array.sort)
+            Assert.Equal<(int * int * int * int * string) array>(
+                expectedRelated, related |> Array.map (fun use' -> describe use'.Range) |> Array.sort)
+            let options = project.GetProjectOptions checker
+            let! background =
+                if transparent then
+                    async {
+                        let! snapshot = FSharpProjectSnapshot.FromOptions(options, getFileSnapshot project)
+                        return! checker.FindBackgroundReferencesInFile(project.GetFilePath "Main", snapshot, symbol)
+                    }
+                else
+                    checker.FindBackgroundReferencesInFile(project.GetFilePath "Main", options, symbol, fastCheck = fast)
+            Assert.Equal<(int * int * int * int * string) array>(
+                related |> Array.map (fun use' -> describe use'.Range) |> Array.sort,
+                background |> Seq.map describe |> Seq.sort |> Seq.toArray)
+        }
+
+    [<Fact>]
+    let ``the obsolete option overload of GetUsesOfSymbolInFile hands the kinds on like the struct option one`` () =
+        let source = """
+type Record = { Count: int }
+let record = { Count = 0 }
+let updated = { record with Count = 1 }
+"""
+        checkAllSymbols source (fun result allUses ->
+            let symbol = (allUses |> Seq.find (fun su -> su.IsFromDefinition && su.Symbol.DisplayName = "Record")).Symbol
+
+            let current (kinds: RelatedSymbolUseKind voption) =
+                result.GetUsesOfSymbolInFile(symbol, ?relatedSymbolKinds = kinds) |> Array.map _.Range
+
+            #nowarn "44"
+            let obsolete (kinds: RelatedSymbolUseKind option) =
+                result.GetUsesOfSymbolInFileWithOptionKinds(symbol, kinds) |> Array.map _.Range
+            #warnon "44"
+
+            // Compiles only while F# sees one GetUsesOfSymbolInFile: next to a second overload,
+            // the argument without a type annotation is ambiguous (FS0041).
+            let named relatedSymbolKinds =
+                result.GetUsesOfSymbolInFile(symbol, relatedSymbolKinds = relatedSymbolKinds) |> Array.map _.Range
+
+            let kinds = RelatedSymbolUseKind.CopyAndUpdateRecord
+            Assert.Equal<range array>(current (ValueSome kinds), named kinds)
+            Assert.Equal<range array>(current ValueNone, obsolete None)
+            Assert.Equal<range array>(current (ValueSome kinds), obsolete (Some kinds))
+            Assert.True((obsolete (Some kinds)).Length > (obsolete None).Length))
+
     [<Fact>]
     let ``Find references of record type includes copy-and-update`` () =
         let source = """
@@ -953,7 +1008,7 @@ type R = { M: Model }
         testFindAllRefs source "Model" (fun ranges ->
             expectLinesInclude [3; 5; 7] ranges
             expectMinRefs 3 ranges)
-    
+
     [<Fact>]
     let ``Find references of record type includes copy-and-update with nested fields`` () =
         let source = """
@@ -966,7 +1021,7 @@ let o2 = { o with I.X = 2 }
 
 /// https://github.com/dotnet/fsharp/issues/16621
 module UnionCaseTesters =
-    
+
     [<Fact>]
     let ``Find references of union case includes tester usage`` () =
         let source = """
@@ -1033,7 +1088,7 @@ type Shape =
 
 /// https://github.com/dotnet/fsharp/issues/14902
 module AdditionalConstructors =
-    
+
     [<Fact>]
     let ``Find references of type includes all constructor usages`` () =
         let source = """
@@ -1060,8 +1115,8 @@ let a = MyClass()
 let b = MyClass(5)
 """
         checkAllSymbols source (fun _ allUses ->
-            let additionalCtorDef = 
-                allUses 
+            let additionalCtorDef =
+                allUses
                 |> Seq.tryFind (fun su -> su.IsFromDefinition && su.Range.StartLine = 4 && su.Range.StartColumn = 4)
             Assert.True(additionalCtorDef.IsSome, "Should find additional constructor at (4,4)")
             match additionalCtorDef.Value.Symbol with
@@ -1070,7 +1125,7 @@ let b = MyClass(5)
             | _ -> Assert.Fail("Expected FSharpMemberOrFunctionOrValue"))
 
 module ExternalDllOptimization =
-    
+
     /// Issue #10227: Optimize Find All References for external DLL symbols
     [<Fact>]
     let ``Find references to external DLL symbol works correctly`` () =
@@ -1089,7 +1144,7 @@ let copied = System.String.Copy myString
                     let usesInFile = result.GetUsesOfSymbolInFile(symbol)
                     Assert.True(usesInFile.Length >= 2, $"Expected at least 2 uses, found {usesInFile.Length}"))
             }
-    
+
     [<Fact>]
     let ``External symbol has assembly information`` () =
         let source = """
@@ -1105,6 +1160,155 @@ let count = list.Count
                     let assembly = symbolUse.Value.Symbol.Assembly
                     Assert.True(assembly.SimpleName.StartsWith("System") || assembly.SimpleName = "mscorlib" || assembly.SimpleName = "netstandard",
                         $"Assembly should be a system assembly, got: {assembly.SimpleName}"))
+            }
+
+/// https://github.com/dotnet/fsharp/issues/20630 https://github.com/dotnet/fsharp/issues/15134
+module XmlDocParameters =
+
+    open System
+    open FSharp.Test.Utilities
+
+    let private lineAfterModuleHeader = 2
+
+    let private legacyAll = enum<RelatedSymbolUseKind> 0x7FFFFFFF
+
+    let private expectDocUses (markedSource: string) =
+        let struct (lines, refs) = extractRefs markedSource
+        let rangeOf (r: MarkedRef) = lineAfterModuleHeader + r.Line, r.Column, r.Column + r.Text.Length
+        let isInDoc (r: MarkedRef) = lines[r.Line].TrimStart().StartsWith("///", StringComparison.Ordinal)
+        let codeRanges = refs |> List.filter (isInDoc >> not) |> List.map rangeOf |> List.sort |> List.toArray
+        let allRanges = refs |> List.map rangeOf |> List.sort |> List.toArray
+
+        checkAllSymbols (String.concat "\n" lines) (fun result allUses ->
+            let symbol =
+                (allUses |> Seq.find (fun su -> (su.Range.StartLine, su.Range.StartColumn, su.Range.EndColumn) = codeRanges[0])).Symbol
+
+            let usesOf kinds = result.GetUsesOfSymbolInFile(symbol, ?relatedSymbolKinds = kinds) |> Seq.map _.Range
+
+            usesOf ValueNone |> expectRanges codeRanges
+            usesOf (ValueSome RelatedSymbolUseKind.AllInCode) |> expectRanges codeRanges
+            usesOf (ValueSome legacyAll) |> expectRanges codeRanges
+            usesOf (ValueSome RelatedSymbolUseKind.XmlDocParameter) |> expectRanges allRanges
+            usesOf (ValueSome RelatedSymbolUseKind.AllInCodeAndDocs) |> expectRanges allRanges)
+
+    [<Theory>]
+    [<InlineData("""
+/// <summary>Adds.</summary>
+/// <param name="{ref}x{/ref}">The first number.</param>
+/// <param name="y">Added to <paramref name="{ref}x{/ref}"/>.</param>
+let add {ref}x{/ref} y = {ref}x{/ref} + y
+""", Label = "param and paramref of a let-bound function")>]
+    [<InlineData("""
+/// <param name=
+/// "{ref}x{/ref}"/>
+let f {ref}x{/ref} = {ref}x{/ref}
+""", Label = "a param name on the line after its attribute")>]
+    [<InlineData("""
+/// <typeparam name="{ref}T{/ref}">The element type, see <typeparamref name="{ref}T{/ref}"/>.</typeparam>
+/// <param name="x">The value.</param>
+let id<{ref}'T{/ref}> (x: {ref}'T{/ref}) = x
+""", Label = "typeparam and typeparamref of an explicitly generic function")>]
+    [<InlineData("""
+/// <typeparam name="{ref}T{/ref}">The element type, see <typeparamref name="{ref}T{/ref}"/>.</typeparam>
+let id (x: {ref}'T{/ref}) = x
+""", Label = "typeparam of a function that is generic through an annotation")>]
+    [<InlineData("""
+type C() =
+    /// <param name="{ref}value{/ref}">What to keep.</param>
+    member this.Keep({ref}value{/ref}: int) = {ref}value{/ref}
+""", Label = "param of a member, not confused with this")>]
+    [<InlineData("""
+/// <summary>A holder.</summary>
+/// <param name="{ref}seed{/ref}">The initial value.</param>
+type Holder({ref}seed{/ref}: int) =
+    member _.Seed = {ref}seed{/ref}
+""", Label = "param of a primary constructor documented on the type")>]
+    [<InlineData("""
+/// <typeparam name="{ref}T{/ref}">The payload.</typeparam>
+type Box<{ref}'T{/ref}>(value: {ref}'T{/ref}) =
+    member _.Value = value
+""", Label = "typeparam of a generic type")>]
+    [<InlineData("""
+type Shape =
+    /// <param name="{ref}radius{/ref}">Distance from the centre.</param>
+    | Circle of {ref}radius{/ref}: float
+""", Label = "param of a union case field")>]
+    [<InlineData("""
+/// <param name="nope">Not a parameter.</param>
+/// <param name="{ref}x{/ref}">The parameter.</param>
+let f {ref}x{/ref} = {ref}x{/ref}
+""", Label = "an unknown name in the doc reports nothing and does not break the others")>]
+    [<InlineData("""
+/// <param name="{ref}x{/ref}">Once.</param>
+/// <param name="{ref}x{/ref}">Twice.</param>
+let f {ref}x{/ref} = {ref}x{/ref}
+""", Label = "a duplicated param name reports every occurrence")>]
+    [<InlineData("""
+/// <param name="{ref}a b{/ref}">Spaced.</param>
+let f {ref}``a b``{/ref} = {ref}``a b``{/ref}
+""", Label = "a backticked parameter is matched by its bare name")>]
+    [<InlineData("""
+/// <inheritdoc cref="System.Object.ToString"/>
+/// <include file="nope.xml" path="doc"/>
+/// <param name="{ref}x{/ref}">Still found.</param>
+let f {ref}x{/ref} = {ref}x{/ref}
+""", Label = "inheritdoc and an unexpanded include next to the tags")>]
+    [<InlineData("""
+/// <summary>Kept.</summary>
+/// <!-- <param name="x">Commented out.</param> -->
+let f {ref}x{/ref} = {ref}x{/ref}
+""", Label = "a tag inside an xml comment names nothing")>]
+    [<InlineData("""
+/// Plain text first: <param name="x">Text, not a tag.</param>
+let f {ref}x{/ref} = {ref}x{/ref}
+""", Label = "a doc that starts with plain text is an escaped summary and names nothing")>]
+    [<InlineData("""
+/// <typeparam name="{ref}T{/ref}">The element.</typeparam>
+let make () : {ref}'T{/ref} option =
+    let id (x: {ref}'T{/ref}) = x
+    let mutable state: 'T option = None
+    None
+""", Label = "typeparam of the return type, next to a local type variable of the same name")>]
+    [<InlineData("""
+/// <typeparam name="T">The element.</typeparam>
+let make () : 'T option =
+    let id (x: 'T) = x
+    let mutable state: {ref}'T{/ref} option = None
+    None
+""", Label = "a local type variable that only shares the name of a typeparam is not it")>]
+    [<InlineData("""
+type C() =
+    /// <typeparam name="{ref}T{/ref}">What is kept.</typeparam>
+    member _.Keep(x: {ref}'T{/ref}) = x
+""", Label = "typeparam of a member that is generic through an annotation")>]
+    [<InlineData("""
+/// <typeparam name="{ref}T{/ref}">The element.</typeparam>
+let rec keep (x: {ref}'T{/ref}) : {ref}'T{/ref} = if true then x else keep x
+""", Label = "typeparam of a recursive function that is generic through its annotations")>]
+    [<InlineData("""
+type Box<{ref}'T{/ref}>(value: {ref}'T{/ref}) =
+    /// <summary>The <typeparamref name="{ref}T{/ref}"/> that is held.</summary>
+    member _.Value: {ref}'T{/ref} = value
+""", Label = "typeparamref in a member doc to the type parameter of its type")>]
+    let ``every caller finds the uses in code, only one that asks for the names in docs finds those too`` markedSource =
+        expectDocUses markedSource
+
+    [<Fact>]
+    let ``param of a signature file val is found in code but its doc stays out of find all references`` () =
+        let signature = """
+/// <param name="x">The first number.</param>
+val add: x: int -> y: int -> int
+"""
+        let implementation = "let add x y = x + y"
+        SyntheticProject.Create(
+            { sourceFile "Source" [] with Source = implementation; SignatureFile = Custom signature })
+            .Workflow {
+                placeCursor "Source" "x"
+                findAllReferences (expectToFind [
+                    "FileSource.fsi", 4, 9, 10
+                    "FileSource.fs", 2, 8, 9
+                    "FileSource.fs", 2, 14, 15
+                ])
             }
 
 /// https://github.com/dotnet/fsharp/issues/16993
@@ -1147,7 +1351,7 @@ let arr = [| "a"; "b"; "c" |]
 let first = arr.First()
 """
         checkAllSymbols source (fun _ allUses ->
-            let firstUses = 
+            let firstUses =
                 allUses
                 |> Seq.filter (fun su -> su.Symbol.DisplayName = "First")
                 |> Seq.toArray
@@ -1160,7 +1364,7 @@ let first = arr.First()
 
 /// https://github.com/dotnet/fsharp/issues/5545
 module SAFEBookstoreSymbols =
-    
+
     [<Fact>]
     let ``Find references of DU type inside module finds all usages in same file`` () =
         let source = """
@@ -1185,7 +1389,7 @@ let handleMsg (m: WishlistMsg) =
                     expectLinesInclude [7; 11] ranges  // Type def + at least one usage
                     expectMinRefs 3 ranges)
             }
-    
+
     [<Fact>]
     let ``Find references of DU type in database pattern`` () =
         let source = """

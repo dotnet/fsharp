@@ -3,12 +3,14 @@
 namespace FSharp.Compiler.CodeAnalysis
 
 open System
+open System.ComponentModel
 open System.IO
 open System.Threading
 open Internal.Utilities.Library
 open FSharp.Compiler.AbstractIL.IL
 open FSharp.Compiler.AbstractIL.ILBinaryReader
 open FSharp.Compiler.AccessibilityLogic
+open FSharp.Compiler.AttributeChecking
 open FSharp.Compiler.CodeAnalysis
 open FSharp.Compiler.CheckDeclarations
 open FSharp.Compiler.CompilerConfig
@@ -240,10 +242,13 @@ type public FSharpParsingOptions =
 type public FSharpCodeCompletionOptions =
     { SuggestPatternNames: bool
       SuggestObsoleteSymbols: bool
+      SuggestEditorBrowsableSymbols: EditorBrowsableState
       SuggestGeneratedOverrides: bool
       SuggestOverrideBodies: bool }
 
     static member Default: FSharpCodeCompletionOptions
+
+    member internal AllowUnseen: UnseenItems
 
 /// A handle to the results of CheckFileInProject.
 [<Sealed>]
@@ -255,6 +260,9 @@ type public FSharpCheckFileResults =
 
     /// Get a view of the contents of the assembly up to and including the file just checked
     member PartialAssemblySignature: FSharpAssemblySignature
+
+    /// Get a view of the contents of the file just checked, inferred even when a signature file hides them
+    member FileSignature: FSharpAssemblySignature
 
     /// Get the resolution of the ProjectOptions
     member ProjectContext: FSharpProjectContext
@@ -422,7 +430,15 @@ type public FSharpCheckFileResults =
 
     /// <summary>Get any extra colorization info that is available after the typecheck</summary>
     member GetSemanticClassification:
-        range option * ?relatedSymbolKinds: RelatedSymbolUseKind -> SemanticClassificationItem[]
+        range option * [<Struct>] ?relatedSymbolKinds: RelatedSymbolUseKind -> SemanticClassificationItem[]
+
+    // The F# name differs from the compiled one: as a second overload in F#, this member would make
+    // relatedSymbolKinds = k ambiguous (FS0041) when k has no type annotation.
+    /// <summary>Get any extra colorization info that is available after the typecheck</summary>
+    [<Obsolete("This overload is kept for binary compatibility. Use the overload that takes relatedSymbolKinds as a struct option: relatedSymbolKinds = kinds, or ?relatedSymbolKinds = a voption.")>]
+    [<CompiledName("GetSemanticClassification")>]
+    member GetSemanticClassificationWithOptionKinds:
+        range option * relatedSymbolKinds: RelatedSymbolUseKind option -> SemanticClassificationItem[]
 
     /// <summary>Get the locations of format specifiers</summary>
     [<Obsolete("This member has been replaced by GetFormatSpecifierLocationsAndArity, which returns both range and arity of specifiers")>]
@@ -436,7 +452,17 @@ type public FSharpCheckFileResults =
 
     /// Get the textual usages that resolved to the given symbol throughout the file
     member GetUsesOfSymbolInFile:
-        symbol: FSharpSymbol * ?relatedSymbolKinds: RelatedSymbolUseKind * ?cancellationToken: CancellationToken ->
+        symbol: FSharpSymbol *
+        [<Struct>] ?relatedSymbolKinds: RelatedSymbolUseKind *
+        [<Struct>] ?cancellationToken: CancellationToken ->
+            FSharpSymbolUse[]
+
+    // A different F# name for the same reason as GetSemanticClassificationWithOptionKinds.
+    /// Get the textual usages that resolved to the given symbol throughout the file
+    [<Obsolete("This overload is kept for binary compatibility. Use the overload that takes struct options: relatedSymbolKinds = kinds, or ?relatedSymbolKinds = a voption; the same for cancellationToken.")>]
+    [<CompiledName("GetUsesOfSymbolInFile")>]
+    member GetUsesOfSymbolInFileWithOptionKinds:
+        symbol: FSharpSymbol * relatedSymbolKinds: RelatedSymbolUseKind option * ?cancellationToken: CancellationToken ->
             FSharpSymbolUse[]
 
     member internal GetVisibleNamespacesAndModulesAtPoint: pos -> ModuleOrNamespaceRef[]
@@ -459,7 +485,7 @@ type public FSharpCheckFileResults =
     /// Lays out and returns the formatted signature for the typechecked file as source text.
     member GenerateSignature: ?pageWidth: int -> ISourceText option
 
-    member internal CalculateSignatureHash: unit -> int option
+    member internal CalculateSignatureHash: unit -> int64 option
 
     /// Internal constructor
     static member internal MakeEmpty:
@@ -480,6 +506,7 @@ type public FSharpCheckFileResults =
         tcErrors: FSharpDiagnostic[] *
         keepAssemblyContents: bool *
         ccuSigForFile: ModuleOrNamespaceType *
+        ownSigForFile: ModuleOrNamespaceType *
         thisCcu: CcuThunk *
         tcImports: TcImports *
         tcAccessRights: AccessorDomain *

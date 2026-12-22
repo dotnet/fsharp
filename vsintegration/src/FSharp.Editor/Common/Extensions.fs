@@ -4,6 +4,7 @@
 module internal Microsoft.VisualStudio.FSharp.Editor.Extensions
 
 open System
+open System.Buffers
 open System.IO
 open System.Collections.Immutable
 open System.Collections.Generic
@@ -71,14 +72,14 @@ type Project with
 
 type TextViewEventsHandler
     (
-        onChangeCaretHandler: (IVsTextView * int * int -> unit) option,
-        onKillFocus: (IVsTextView -> unit) option,
-        onSetFocus: (IVsTextView -> unit) option
+        onChangeCaretHandler: (IVsTextView * int * int -> unit) voption,
+        onKillFocus: (IVsTextView -> unit) voption,
+        onSetFocus: (IVsTextView -> unit) voption
     ) =
     interface IVsTextViewEvents with
         member this.OnChangeCaretLine(view: IVsTextView, newline: int, oldline: int) =
             onChangeCaretHandler
-            |> Option.iter (fun handler -> handler (view, newline, oldline))
+            |> ValueOption.iter (fun handler -> handler (view, newline, oldline))
 
         member this.OnChangeScrollInfo
             (_view: IVsTextView, _iBar: int, _iMinUnit: int, _iMaxUnits: int, _iVisibleUnits: int, _iFirstVisibleUnit: int)
@@ -86,17 +87,17 @@ type TextViewEventsHandler
             ()
 
         member this.OnKillFocus(view: IVsTextView) =
-            onKillFocus |> Option.iter (fun handler -> handler (view))
+            onKillFocus |> ValueOption.iter (fun handler -> handler (view))
 
         member this.OnSetBuffer(_view: IVsTextView, _buffer: IVsTextLines) = ()
 
         member this.OnSetFocus(view: IVsTextView) =
-            onSetFocus |> Option.iter (fun handler -> handler (view))
+            onSetFocus |> ValueOption.iter (fun handler -> handler (view))
 
-type ConnectionPointSubscription = System.IDisposable option
+type ConnectionPointSubscription = System.IDisposable voption
 
 // Usage example:
-//  If a handler is None, to not handle that event
+//  If a handler is ValueNone, to not handle that event
 //  let subscription = subscribeToTextViewEvents (textView, onChangeCaretHandler, onKillFocus, onSetFocus)
 //  Unsubscribe using subscription.Dispose()
 let subscribeToTextViewEvents (textView: IVsTextView, onChangeCaretHandler, onKillFocus, onSetFocus) : ConnectionPointSubscription =
@@ -108,16 +109,21 @@ let subscribeToTextViewEvents (textView: IVsTextView, onChangeCaretHandler, onKi
         let mutable cookie = 0u
 
         match cpContainer.FindConnectionPoint(ref riid) with
-        | null -> None
+        | null -> ValueNone
         | cp ->
-            Some(
-                cp.Advise(handler, &cookie)
+            cp.Advise(handler, &cookie)
 
+            // `Unadvise` throws when called twice with the same cookie.
+            let unadvised = ref 0
+
+            ValueSome(
                 { new IDisposable with
-                    member _.Dispose() = cp.Unadvise(cookie)
+                    member _.Dispose() =
+                        if Interlocked.Exchange(&unadvised.contents, 1) = 0 then
+                            cp.Unadvise(cookie)
                 }
             )
-    | _ -> None
+    | _ -> ValueNone
 
 type Document with
 
@@ -129,7 +135,7 @@ type Document with
             | null -> None
             | languageServices -> languageServices.GetService<'T>() |> Some
 
-    member this.TryGetIVsTextView() : IVsTextView option =
+    member this.TryGetIVsTextView() : IVsTextView voption =
         match ServiceProvider.GlobalProvider.GetService(typeof<SVsTextManager>) with
         | :? IVsTextManager as textManager ->
             // Grab IVsRunningDocumentTable
@@ -140,20 +146,20 @@ type Document with
                     match Marshal.GetObjectForIUnknown docData with
                     | :? IVsTextBuffer as ivsTextBuffer ->
                         match textManager.GetActiveView(0, ivsTextBuffer) with
-                        | hr, vsTextView when ErrorHandler.Succeeded(hr) -> Some vsTextView
-                        | _ -> None
-                    | _ -> None
-                | _ -> None
-            | _ -> None
-        | _ -> None
+                        | hr, vsTextView when ErrorHandler.Succeeded(hr) -> ValueSome vsTextView
+                        | _ -> ValueNone
+                    | _ -> ValueNone
+                | _ -> ValueNone
+            | _ -> ValueNone
+        | _ -> ValueNone
 
-    member this.TryGetTextViewAndCaretPos() : (IVsTextView * Position) option =
+    member this.TryGetTextViewAndCaretPos() : (IVsTextView * Position) voption =
         match this.TryGetIVsTextView() with
-        | Some textView ->
+        | ValueSome textView ->
             match textView.GetCaretPos() with
-            | hr, line, column when ErrorHandler.Succeeded(hr) -> Some(textView, Position.fromZ line column)
-            | _ -> None
-        | None -> None
+            | hr, line, column when ErrorHandler.Succeeded(hr) -> ValueSome(textView, Position.fromZ line column)
+            | _ -> ValueNone
+        | ValueNone -> ValueNone
 
     member this.IsFSharpScript = isScriptFile this.FilePath
 
@@ -295,6 +301,22 @@ type SourceText with
 
     member this.ToFSharpSourceText() =
         SourceText.weakTable.GetValue(this, Runtime.CompilerServices.ConditionalWeakTable<_, _>.CreateValueCallback(SourceText.create))
+
+    /// The slices point into a pooled copy of the text and are valid only until the callback returns.
+    member this.WithLinesAsMemory(f: ReadOnlyMemory<char>[] -> 'T) =
+        let buffer = ArrayPool<char>.Shared.Rent this.Length
+
+        try
+            this.CopyTo(0, buffer, 0, this.Length)
+
+            let lines =
+                Array.init this.Lines.Count (fun i ->
+                    let line = this.Lines[i]
+                    ReadOnlyMemory<char>(buffer, line.Start, line.End - line.Start))
+
+            f lines
+        finally
+            ArrayPool<char>.Shared.Return buffer
 
 type NavigationItem with
 
@@ -527,6 +549,18 @@ module Array =
 
         loop 0
 
+    let inline tryPickV ([<InlineIfLambda>] chooser: 'T -> 'U voption) (array: 'T[]) =
+
+        let rec loop i =
+            if i >= array.Length then
+                ValueNone
+            else
+                match chooser array[i] with
+                | ValueNone -> loop (i + 1)
+                | res -> res
+
+        loop 0
+
     let inline chooseV ([<InlineIfLambda>] chooser: 'T -> 'U voption) (array: 'T[]) =
 
         let mutable i = 0
@@ -602,6 +636,12 @@ module List =
         match list with
         | [] -> ValueNone
         | h :: t -> if predicate h then ValueSome h else tryFindV predicate t
+
+    let rec tryLastV list =
+        match list with
+        | [] -> ValueNone
+        | [ last ] -> ValueSome last
+        | _ :: rest -> tryLastV rest
 
 [<RequireQualifiedAccess>]
 module Exception =

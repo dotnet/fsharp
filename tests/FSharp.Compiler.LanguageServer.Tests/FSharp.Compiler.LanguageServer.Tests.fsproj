@@ -16,7 +16,15 @@
 	</PropertyGroup>
 
 	<ItemGroup>
+		<Compile Include="ProtocolHelpers.fs" />
+		<Compile Include="SemanticTokensHelpers.fs" />
 		<Compile Include="Protocol.fs" />
+		<Compile Include="DiagnosticsProtocolTests.fs" />
+		<Compile Include="ProjectContextsProtocolTests.fs" />
+		<Compile Include="ProjectContextSelectionTests.fs" />
+		<Compile Include="SemanticTokensProtocolTests.fs" />
+		<Compile Include="SyntheticProjectsProtocolTests.fs" />
+		<Compile Include="TelemetryProtocolTests.fs" />
 	</ItemGroup>
 
 	<ItemGroup>
@@ -25,7 +33,8 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<PackageReference Include="Microsoft.VisualStudio.LanguageServer.Protocol" Version="17.13.6-preview" />
+		<PackageReference Include="Microsoft.VisualStudio.LanguageServer.Protocol" />
+		<PackageReference Include="Microsoft.VisualStudio.LanguageServer.Protocol.Extensions" />
 	</ItemGroup>
 
 	<ItemGroup>
@@ -39,7 +48,7 @@
 	</ItemGroup>
 
 	<ItemGroup Condition="'$(FSHARPCORE_USE_PACKAGE)' == 'true'">
-		<PackageReference Include="FSharp.Core" Version="$(FSharpCoreShippedPackageVersionValue)" />
+		<PackageReference Include="FSharp.Core" />
 	</ItemGroup>
 
 

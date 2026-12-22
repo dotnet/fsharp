@@ -32,11 +32,13 @@ let visitIdentAsPotentialModuleName (moduleNameIdent: Ident) =
 
 let visitSynLongIdent (lid: SynLongIdent) : FileContentEntry list = visitLongIdent lid.LongIdent
 
-let visitLongIdent (lid: LongIdent) =
+let visitLongIdent (lid: LongIdent) = prependLongIdent lid []
+
+let prependLongIdent (lid: LongIdent) (entries: FileContentEntry list) =
     match lid with
     | []
-    | [ _ ] -> []
-    | lid -> [ FileContentEntry.PrefixedIdentifier(longIdentToPath true lid) ]
+    | [ _ ] -> entries
+    | lid -> FileContentEntry.PrefixedIdentifier(longIdentToPath true lid) :: entries
 
 let visitLongIdentForModuleAbbrev (lid: LongIdent) =
     match lid with
@@ -60,7 +62,9 @@ let visitSynModuleDecl (decl: SynModuleDecl) : FileContentEntry list =
         | SynModuleDecl.Open(target = SynOpenDeclTarget.Type(typeName, _)) -> yield! visitSynType typeName
         | SynModuleDecl.Attributes(attributes, _) -> yield! List.collect visitSynAttributeList attributes
         | SynModuleDecl.Expr(expr, _) -> yield! visitSynExpr expr
-        | SynModuleDecl.NestedModule(moduleInfo = SynComponentInfo(longId = [ ident ]; attributes = attributes); decls = decls) ->
+        | SynModuleDecl.NestedModule(moduleInfo = compInfo; decls = decls) when compInfo.LongIdent.Length = 1 ->
+            let ident = compInfo.LongIdent.Head
+            let (SynComponentInfo(attributes = attributes)) = compInfo
             yield! visitSynAttributes attributes
             yield FileContentEntry.NestedModule(ident.idText, List.collect visitSynModuleDecl decls)
         | SynModuleDecl.NestedModule _ -> () // A nested module cannot have multiple identifiers. This will already be a parse error, but we could be working with recovered syntax tree
@@ -84,7 +88,9 @@ let visitSynModuleSigDecl (md: SynModuleSigDecl) =
         | SynModuleSigDecl.Open(target = SynOpenDeclTarget.ModuleOrNamespace(longId, _)) ->
             yield FileContentEntry.OpenStatement(synLongIdentToPath false longId)
         | SynModuleSigDecl.Open(target = SynOpenDeclTarget.Type(typeName, _)) -> yield! visitSynType typeName
-        | SynModuleSigDecl.NestedModule(moduleInfo = SynComponentInfo(longId = [ ident ]; attributes = attributes); moduleDecls = decls) ->
+        | SynModuleSigDecl.NestedModule(moduleInfo = compInfo; moduleDecls = decls) when compInfo.LongIdent.Length = 1 ->
+            let ident = compInfo.LongIdent.Head
+            let (SynComponentInfo(attributes = attributes)) = compInfo
             yield! visitSynAttributes attributes
             yield FileContentEntry.NestedModule(ident.idText, List.collect visitSynModuleSigDecl decls)
         | SynModuleSigDecl.NestedModule _ -> () // A nested module cannot have multiple identifiers. This will already be a parse error, but we could be working with recovered syntax tree
@@ -110,14 +116,41 @@ let visitSynUnionCase (SynUnionCase(attributes = attributes; caseType = caseType
         | SynUnionCaseKind.FullType(fullType = fullType) -> yield! visitSynType fullType
     ]
 
-let visitSynEnumCase (SynEnumCase(attributes = attributes)) = visitSynAttributes attributes
+let visitSynEnumCase (SynEnumCase(attributes = attributes; valueExpr = valueExpr)) =
+    [ yield! visitSynAttributes attributes; yield! visitSynExpr valueExpr ]
 
-let visitSynTypeDefn
-    (SynTypeDefn(
-        typeInfo = SynComponentInfo(attributes = attributes; longId = longId; typeParams = typeParams; constraints = constraints)
-        typeRepr = typeRepr
-        members = members))
-    : FileContentEntry list =
+let visitSynMeasure (measure: SynMeasure) : FileContentEntry list =
+    let rec prependEntries (measure: SynMeasure) (entries: FileContentEntry list) =
+        match measure with
+        | SynMeasure.Named(longId = longId) -> prependLongIdent longId entries
+        | SynMeasure.Product(measure1 = measure1; measure2 = measure2) -> prependEntries measure1 (prependEntries measure2 entries)
+        | SynMeasure.Seq(measures = measures) -> List.foldBack prependEntries measures entries
+        | SynMeasure.Divide(measure1 = measure1; measure2 = measure2) ->
+            let entries = prependEntries measure2 entries
+
+            match measure1 with
+            | Some measure1 -> prependEntries measure1 entries
+            | None -> entries
+        | SynMeasure.Power(measure = measure)
+        | SynMeasure.Paren(measure = measure) -> prependEntries measure entries
+        | SynMeasure.One _
+        | SynMeasure.Anon _
+        | SynMeasure.Var _ -> entries
+
+    prependEntries measure []
+
+let visitSynConst (constant: SynConst) : FileContentEntry list =
+    match constant with
+    | SynConst.UserNum(suffix = suffix) -> [ FileContentEntry.PrefixedIdentifier [ numericLiteralModuleName suffix ] ]
+    | SynConst.Measure(constant = constant; synMeasure = measure) -> visitSynConst constant @ visitSynMeasure measure
+    | _ -> []
+
+let visitSynTypeDefn (SynTypeDefn(typeInfo = typeInfo; typeRepr = typeRepr; members = members)) : FileContentEntry list =
+    let (SynComponentInfo(attributes = attributes; typeParams = typeParams; constraints = constraints)) =
+        typeInfo
+
+    let longId = typeInfo.LongIdent
+
     [
         yield! visitSynAttributes attributes
         yield! collectFromOption visitSynTyparDecls typeParams
@@ -159,12 +192,12 @@ let visitSynTypeDefn
         yield! List.collect visitSynMemberDefn members
     ]
 
-let visitSynTypeDefnSig
-    (SynTypeDefnSig(
-        typeInfo = SynComponentInfo(attributes = attributes; longId = longId; typeParams = typeParams; constraints = constraints)
-        typeRepr = typeRepr
-        members = members))
-    =
+let visitSynTypeDefnSig (SynTypeDefnSig(typeInfo = typeInfo; typeRepr = typeRepr; members = members)) =
+    let (SynComponentInfo(attributes = attributes; typeParams = typeParams; constraints = constraints)) =
+        typeInfo
+
+    let longId = typeInfo.LongIdent
+
     [
         yield! visitSynAttributes attributes
         yield! collectFromOption visitSynTyparDecls typeParams
@@ -283,7 +316,7 @@ let visitSynType (t: SynType) : FileContentEntry list =
             visit typeName (fun nodes -> nodes @ List.collect visitSynTypeConstraint constraints |> continuation)
         | SynType.HashConstraint(innerType, _) -> visit innerType continuation
         | SynType.MeasurePower(baseMeasure = baseMeasure) -> visit baseMeasure continuation
-        | SynType.StaticConstant _ -> continuation []
+        | SynType.StaticConstant(constant = constant) -> continuation (visitSynConst constant)
         | SynType.StaticConstantNull _ -> continuation []
         | SynType.StaticConstantExpr(expr, _) -> continuation (visitSynExpr expr)
         | SynType.StaticConstantNamed(ident, value, _) ->
@@ -387,7 +420,7 @@ let visitSynExpr (e: SynExpr) : FileContentEntry list =
 #endif
             match e with
             | NameofExpr nameofResult -> continuation [ visitNameofResult nameofResult ]
-            | SynExpr.Const _ -> continuation []
+            | SynExpr.Const(constant = constant) -> continuation (visitSynConst constant)
             | SynExpr.Paren(expr = expr) -> visit expr continuation
             | SynExpr.Quote(operator = operator; quotedExpr = quotedExpr) ->
                 visit operator (fun operatorNodes -> visit quotedExpr (fun quotedNodes -> operatorNodes @ quotedNodes |> continuation))
@@ -632,7 +665,7 @@ let visitPat (p: SynPat) : FileContentEntry list =
         | NameofPat moduleNameIdent -> continuation [ visitNameofResult moduleNameIdent ]
         | SynPat.Paren(pat = pat) -> visit pat continuation
         | SynPat.Typed(pat = pat; targetType = t) -> visit pat (fun nodes -> nodes @ visitSynType t |> continuation)
-        | SynPat.Const _ -> continuation []
+        | SynPat.Const(constant = constant) -> continuation (visitSynConst constant)
         | SynPat.Wild _ -> continuation []
         | SynPat.Named _ -> continuation []
         | SynPat.Attrib(pat, attributes, _) -> visit pat (fun nodes -> visitSynAttributes attributes @ nodes |> continuation)

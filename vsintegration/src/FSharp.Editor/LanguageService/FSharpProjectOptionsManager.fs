@@ -8,26 +8,67 @@ open System.Collections.Concurrent
 open System.Collections.Immutable
 open System.IO
 open System.Linq
-open Microsoft.CodeAnalysis
+open System.Threading
+open System.Threading.Tasks
+open System.Windows
 open FSharp.Compiler
 open FSharp.Compiler.CodeAnalysis
-open Microsoft.VisualStudio.FSharp.Editor
-open System.Threading
-open Microsoft.VisualStudio.FSharp.Interactive.Session
-open System.Runtime.CompilerServices
-open CancellableTasks
-open Microsoft.VisualStudio.FSharp.Editor.Extensions
-open System.Windows
-open Microsoft.VisualStudio
 open FSharp.Compiler.Text
+open Microsoft.CodeAnalysis
+open Microsoft.VisualStudio
+open Microsoft.VisualStudio.FSharp.Editor
+open Microsoft.VisualStudio.FSharp.Interactive.Session
+open Microsoft.VisualStudio.FSharp.Editor.Extensions
 open Microsoft.VisualStudio.TextManager.Interop
+
+open CancellableTasks
 
 #nowarn "57"
 
-[<AutoOpen>]
-module private FSharpProjectOptionsHelpers =
+/// Runs an action once no trigger has arrived for the given delay.
+[<Sealed>]
+type internal Debouncer(wait: CancellationToken -> Task, action: unit -> Task<unit>) =
+    let mutable pending: CancellationTokenSource | null = null
 
-    let mapCpsProjectToSite (project: Project, cpsCommandLineOptions: IDictionary<ProjectId, string[] * string[]>) =
+    // Dispose and a newer Trigger take the source out first: a run that finds it gone must not start its action.
+    let tryTake (cts: CancellationTokenSource) =
+        obj.ReferenceEquals(Interlocked.CompareExchange(&pending, null, cts), cts)
+
+    new(delay: TimeSpan, action: unit -> Task<unit>) = new Debouncer((fun token -> Task.Delay(delay, token)), action)
+
+    member _.Trigger() : Task =
+        let cts = new CancellationTokenSource()
+        let token = cts.Token
+
+        match Interlocked.Exchange(&pending, cts) with
+        | null -> ()
+        | previous ->
+            previous.Cancel()
+            previous.Dispose()
+
+        backgroundTask {
+            try
+                do! wait token
+
+                if tryTake cts then
+                    cts.Dispose()
+                    do! action ()
+            with :? OperationCanceledException ->
+                ()
+        }
+
+    interface IDisposable with
+        member _.Dispose() =
+            match Interlocked.Exchange(&pending, null) with
+            | null -> ()
+            | cts ->
+                cts.Cancel()
+                cts.Dispose()
+
+[<AutoOpen>]
+module internal FSharpProjectOptionsHelpers =
+
+    let mapCpsProjectToSite (project: Project, cpsCommandLineOptions: IDictionary<ProjectId, struct (string[] * string[])>) =
         let sourcePaths, referencePaths, options =
             match cpsCommandLineOptions.TryGetValue(project.Id) with
             | true, (sourcePaths, options) -> sourcePaths, [||], options
@@ -46,7 +87,7 @@ module private FSharpProjectOptionsHelpers =
 
             member site.CompilationBinOutputPath =
                 site.CompilationOptions
-                |> Array.tryPick (fun s -> if s.StartsWith("-o:") then Some s.[3..] else None)
+                |> Array.tryPickV (fun s -> if s.StartsWith("-o:") then ValueSome s.[3..] else ValueNone)
 
             member _.ProjectFileName = project.FilePath
             member _.AdviseProjectSiteChanges(_, _) = ()
@@ -66,141 +107,319 @@ module private FSharpProjectOptionsHelpers =
     let inline hasProjectVersionChanged (oldProject: Project) (newProject: Project) =
         oldProject.Version <> newProject.Version
 
-    let hasDependentVersionChanged (oldProject: Project) (newProject: Project) (ct: CancellationToken) =
-        let oldProjectMetadataRefs = oldProject.MetadataReferences
-        let newProjectMetadataRefs = newProject.MetadataReferences
+    let hasDependentVersionChanged (oldProject: Project) (newProject: Project) =
+        cancellableTask {
+            let! ct = CancellableTask.getCancellationToken ()
+            let oldProjectMetadataRefs = oldProject.MetadataReferences
+            let newProjectMetadataRefs = newProject.MetadataReferences
 
-        if oldProjectMetadataRefs.Count <> newProjectMetadataRefs.Count then
-            true
+            if oldProjectMetadataRefs.Count <> newProjectMetadataRefs.Count then
+                return true
+            else
+
+                let oldProjectRefs = oldProject.ProjectReferences
+                let newProjectRefs = newProject.ProjectReferences
+
+                if oldProjectRefs.Count() <> newProjectRefs.Count() then
+                    return true
+                else
+                    let mutable result = false
+                    let mutable enum1 = oldProjectRefs.GetEnumerator()
+                    let mutable enum2 = newProjectRefs.GetEnumerator()
+
+                    while not result && enum1.MoveNext() && enum2.MoveNext() do
+                        ct.ThrowIfCancellationRequested()
+                        let p1 = enum1.Current
+                        let p2 = enum2.Current
+                        let doesProjectIdDiffer = p1.ProjectId <> p2.ProjectId
+                        let p1 = oldProject.Solution.GetProject(p1.ProjectId)
+                        let p2 = newProject.Solution.GetProject(p2.ProjectId)
+
+                        if doesProjectIdDiffer then
+                            result <- true
+                        elif p1.IsFSharp then
+                            result <- p1.Version <> p2.Version
+                        else
+                            let! v1 = p1.GetDependentVersionAsync(ct)
+                            and! v2 = p2.GetDependentVersionAsync(ct)
+                            result <- v1 <> v2
+
+                    return result
+        }
+
+    let isProjectInvalidated (oldProject: Project) (newProject: Project) =
+        cancellableTask {
+            let hasProjectVersionChanged = hasProjectVersionChanged oldProject newProject
+
+            if newProject.AreFSharpInMemoryCrossProjectReferencesEnabled then
+                if hasProjectVersionChanged then
+                    return true
+                else
+                    return! hasDependentVersionChanged oldProject newProject
+            else
+                return hasProjectVersionChanged
+        }
+
+type private SingleFileCacheEntry =
+    {
+        Project: Project
+        FileStamp: VersionStamp
+        ParsingOptions: FSharpParsingOptions
+        ProjectOptions: FSharpProjectOptions
+        Subscription: ConnectionPointSubscription
+    }
+
+module internal PEReferenceVersion =
+
+    // A source generator can turn an edit below the declaration level into other declarations. Only Roslyn's
+    // out-of-process host knows which analyzer references carry one: asking here would load them into Visual Studio.
+    let private mayRunSourceGenerators (project: Project) =
+        let solution = project.Solution
+
+        let hasAnalyzerReferences (projectId: ProjectId) =
+            match solution.GetProject projectId with
+            | null -> false
+            | dependency -> dependency.AnalyzerReferences.Count > 0
+
+        project.AnalyzerReferences.Count > 0
+        || solution.GetProjectDependencyGraph().GetProjectsThatThisProjectTransitivelyDependsOn(project.Id)
+           |> Seq.exists hasAnalyzerReferences
+
+    let getAsync (referencedProject: Project) (ct: CancellationToken) =
+        if mayRunSourceGenerators referencedProject then
+            referencedProject.GetDependentVersionAsync(ct)
         else
+            referencedProject.GetDependentSemanticVersionAsync(ct)
 
-            let oldProjectRefs = oldProject.ProjectReferences
-            let newProjectRefs = newProject.ProjectReferences
+/// <summary>
+/// The in-memory PE reference of a referenced project, kept while its <c>PEReferenceVersion</c> is unchanged.
+/// Roslyn recreates a <see cref="T:Microsoft.CodeAnalysis.Compilation"/> on every solution fork, and a reference per
+/// instance has a fresh stamp, which invalidates every FCS cache keyed on it.
+/// </summary>
+[<Sealed>]
+type private PEReferenceCacheEntry(version: VersionStamp, compilation: Compilation) =
+    let mutable pinnedUntilEmitted = compilation
+    let latest = WeakReference<Compilation>(compilation)
 
-            oldProjectRefs.Count() <> newProjectRefs.Count()
-            || (oldProjectRefs, newProjectRefs)
-               ||> Seq.exists2 (fun p1 p2 ->
-                   ct.ThrowIfCancellationRequested()
-                   let doesProjectIdDiffer = p1.ProjectId <> p2.ProjectId
-                   let p1 = oldProject.Solution.GetProject(p1.ProjectId)
-                   let p2 = newProject.Solution.GetProject(p2.ProjectId)
+    member _.Version = version
 
-                   doesProjectIdDiffer
-                   || (if p1.IsFSharp then
-                           p1.Version <> p2.Version
-                       else
-                           let v1 = p1.GetDependentVersionAsync(ct).Result
-                           let v2 = p2.GetDependentVersionAsync(ct).Result
-                           v1 <> v2))
+    member _.TryGetCompilation() =
+        match pinnedUntilEmitted with
+        | null ->
+            match latest.TryGetTarget() with
+            | true, compilation -> ValueSome compilation
+            | _ -> ValueNone
+        | pinned -> ValueSome pinned
 
-    let isProjectInvalidated (oldProject: Project) (newProject: Project) ct =
-        let hasProjectVersionChanged = hasProjectVersionChanged oldProject newProject
-
-        if newProject.AreFSharpInMemoryCrossProjectReferencesEnabled then
-            hasProjectVersionChanged || hasDependentVersionChanged oldProject newProject ct
-        else
-            hasProjectVersionChanged
+    member _.Emitted() = pinnedUntilEmitted <- null
 
 [<RequireQualifiedAccess>]
 type private FSharpProjectOptionsMessage =
     | TryGetOptionsByDocument of
         Document *
-        AsyncReplyChannel<(FSharpParsingOptions * FSharpProjectOptions) voption> *
+        AsyncReplyChannel<struct (FSharpParsingOptions * FSharpProjectOptions) voption> *
         CancellationToken *
         userOpName: string
-    | TryGetOptionsByProject of Project * AsyncReplyChannel<(FSharpParsingOptions * FSharpProjectOptions) voption> * CancellationToken
+    | TryGetOptionsByProject of
+        Project *
+        AsyncReplyChannel<struct (FSharpParsingOptions * FSharpProjectOptions) voption> *
+        CancellationToken
     | ClearOptions of ProjectId
     | ClearSingleFileOptionsCache of DocumentId
+    | ClearAllSingleFileOptions
+
+/// One lock for what the reactor publishes. Closing the solution moves the epoch, and a request publishes only
+/// under the epoch it took when it started. Nothing that blocks (I/O, COM, FCS) may run inside the lock.
+[<Sealed>]
+type internal PublicationGate() =
+    let gate = obj ()
+    let mutable epoch = 0
+
+    member _.Current = lock gate (fun () -> epoch)
+
+    member _.Run(action: unit -> 'T) = lock gate action
+
+    member _.Bump(clear: unit -> 'T) =
+        lock gate (fun () ->
+            epoch <- epoch + 1
+            clear ())
+
+    member _.TryPublish(captured: int, publish: unit -> unit) =
+        lock gate (fun () ->
+            if epoch = captured then
+                publish ()
+                true
+            else
+                false)
 
 [<Sealed>]
-type private FSharpProjectOptionsReactor(checker: FSharpChecker) =
+type private FSharpProjectOptionsReactor(checker: FSharpChecker, fileChangeWatcher: IFSharpFileChangeWatcher) =
     let cancellationTokenSource = new CancellationTokenSource()
 
     // Store command line options
-    let commandLineOptions = ConcurrentDictionary<ProjectId, string[] * string[]>()
+    let commandLineOptions =
+        ConcurrentDictionary<ProjectId, struct (string[] * string[])>()
 
     let legacyProjectSites = ConcurrentDictionary<ProjectId, IProjectSite>()
 
     let cache =
-        ConcurrentDictionary<ProjectId, Project * FSharpParsingOptions * FSharpProjectOptions>()
+        ConcurrentDictionary<ProjectId, struct (Project * FSharpParsingOptions * FSharpProjectOptions)>()
 
-    let singleFileCache =
-        ConcurrentDictionary<DocumentId, Project * VersionStamp * FSharpParsingOptions * FSharpProjectOptions * ConnectionPointSubscription>()
+    let singleFileCache = ConcurrentDictionary<DocumentId, SingleFileCacheEntry>()
 
-    // This is used to not constantly emit the same compilation.
-    let weakPEReferences = ConditionalWeakTable<Compilation, FSharpReferencedProject>()
+    let peReferences =
+        ConcurrentDictionary<ProjectId, PEReferenceCacheEntry * FSharpReferencedProject>()
+
     let lastSuccessfulCompilations = ConcurrentDictionary<ProjectId, Compilation>()
 
     let scriptUpdatedEvent = Event<FSharpProjectOptions>()
 
-    let createPEReference (referencedProject: Project) (comp: Compilation) =
-        let projectId = referencedProject.Id
+    let disposeSingleFileCacheEntry ({ Subscription = subscription }: SingleFileCacheEntry) =
+        subscription |> ValueOption.iter _.Dispose()
 
-        match weakPEReferences.TryGetValue comp with
-        | true, fsRefProj -> fsRefProj
+    let clearSingleFileCache () =
+        for entry in singleFileCache do
+            match singleFileCache.TryRemove(entry.Key) with
+            | true, cacheEntry -> disposeSingleFileCacheEntry cacheEntry
+            | _ -> ()
+
+    let referenceChangeTracker = new FSharpReferenceChangeTracker(fileChangeWatcher)
+    let referenceStamps = referenceChangeTracker :> IReferenceStamps
+
+    let publication = PublicationGate()
+
+    let referenceWatches = Dictionary<ProjectId, HashSet<string>>()
+
+    let watchReferenceFilesNoLock (projectId: ProjectId) (projectOptions: FSharpProjectOptions) =
+        let paths =
+            HashSet<string>(ReferenceStamps.referencePaths projectOptions, StringComparer.OrdinalIgnoreCase)
+
+        match referenceWatches.TryGetValue projectId with
+        | true, previous ->
+            for path in previous do
+                if not (paths.Contains path) then
+                    referenceChangeTracker.StopWatchingReference path
+
+            for path in paths do
+                if not (previous.Contains path) then
+                    referenceChangeTracker.StartWatchingReference path
         | _ ->
-            let mutable strongComp = comp
-            let weakComp = WeakReference<Compilation>(comp)
-            let mutable stamp = DateTime.UtcNow
+            for path in paths do
+                referenceChangeTracker.StartWatchingReference path
 
-            // Getting a C# reference assembly can fail if there are compilation errors that cannot be resolved.
-            // To mitigate this, we store the last successful compilation of a C# project and re-use it until we get a new successful compilation.
-            let getStream =
-                fun ct ->
-                    let tryStream (comp: Compilation) =
-                        let ms = new MemoryStream() // do not dispose the stream as it will be owned on the reference.
+        if paths.Count > 0 then
+            referenceWatches[projectId] <- paths
+        else
+            referenceWatches.Remove projectId |> ignore
 
-                        let emitOptions =
-                            Emit.EmitOptions(metadataOnly = true, includePrivateMembers = false, tolerateErrors = true)
+    let clearReferenceWatchesNoLock (projectId: ProjectId) =
+        match referenceWatches.TryGetValue projectId with
+        | true, paths ->
+            referenceWatches.Remove projectId |> ignore
 
-                        try
-                            let result = comp.Emit(ms, options = emitOptions, cancellationToken = ct)
+            for path in paths do
+                referenceChangeTracker.StopWatchingReference path
+        | _ -> ()
 
-                            if result.Success then
-                                strongComp <- Unchecked.defaultof<_> // Stop strongly holding the compilation since we have a result.
+    let clearReferenceWatches (projectId: ProjectId) =
+        publication.Run(fun () -> clearReferenceWatchesNoLock projectId)
+
+    let clearAllReferenceWatchesNoLock () =
+        for KeyValue(_, paths) in referenceWatches do
+            for path in paths do
+                referenceChangeTracker.StopWatchingReference path
+
+        referenceWatches.Clear()
+
+    let shouldWatchReferences (project: Project) =
+        checker.UsesTransparentCompiler
+        && project.IsTransparentCompilerSnapshotReuseEnabled
+
+    let reconcileReferenceWatchesNoLock (projectId: ProjectId) (projectOptions: FSharpProjectOptions) shouldWatch =
+        let watched = referenceWatches.ContainsKey projectId
+
+        if shouldWatch then
+            if not watched then
+                watchReferenceFilesNoLock projectId projectOptions
+        elif watched then
+            clearReferenceWatchesNoLock projectId
+
+    let buildPEReference (epoch: int) (referencedProject: Project) (entry: PEReferenceCacheEntry) =
+        let projectId = referencedProject.Id
+        let mutable stamp = DateTime.UtcNow
+
+        // Emitting can fail on unresolvable compilation errors: fall back to the project's last successful compilation.
+        let getStream =
+            fun ct ->
+                let tryStream (comp: Compilation) =
+                    let ms = new MemoryStream() // do not dispose the stream as it will be owned on the reference.
+
+                    let emitOptions =
+                        Emit.EmitOptions(metadataOnly = true, includePrivateMembers = false, tolerateErrors = true)
+
+                    try
+                        let result = comp.Emit(ms, options = emitOptions, cancellationToken = ct)
+
+                        if result.Success then
+                            entry.Emitted()
+
+                            // Not under the gate: FCS threads must not queue behind a solution close.
+                            if publication.Current = epoch then
                                 lastSuccessfulCompilations.[projectId] <- comp
-                                ms.Position <- 0L
-                                ms :> Stream |> Some
-                            else
-                                strongComp <- Unchecked.defaultof<_> // Stop strongly holding the compilation since we have a result.
-                                ms.Dispose() // it failed, dispose of stream
-                                None
-                        with
-                        | :? OperationCanceledException ->
-                            // Since we cancelled, do not null out the strong compilation ref and update the stamp.
-                            stamp <- DateTime.UtcNow
-                            ms.Dispose()
-                            None
-                        | _ ->
-                            strongComp <- Unchecked.defaultof<_> // Stop strongly holding the compilation since we have a result.
+
+                            ms.Position <- 0L
+                            ms :> Stream |> Some
+                        else
+                            entry.Emitted()
                             ms.Dispose() // it failed, dispose of stream
                             None
-
-                    let resultOpt =
-                        match weakComp.TryGetTarget() with
-                        | true, comp -> tryStream comp
-                        | _ -> None
-
-                    match resultOpt with
-                    | Some _ -> resultOpt
+                    with
+                    | :? OperationCanceledException ->
+                        // Since we cancelled, keep the compilation pinned and update the stamp.
+                        stamp <- DateTime.UtcNow
+                        ms.Dispose()
+                        None
                     | _ ->
-                        match lastSuccessfulCompilations.TryGetValue(projectId) with
-                        | true, comp -> tryStream comp
-                        | _ -> None
+                        entry.Emitted()
+                        ms.Dispose() // it failed, dispose of stream
+                        None
 
-            let getStamp = fun () -> stamp
+                let resultOpt =
+                    match entry.TryGetCompilation() with
+                    | ValueSome comp -> tryStream comp
+                    | ValueNone -> None
 
-            let fsRefProj =
-                FSharpReferencedProject.PEReference(getStamp, DelayedILModuleReader(referencedProject.OutputFilePath, getStream))
+                match resultOpt with
+                | Some _ -> resultOpt
+                | _ ->
+                    match lastSuccessfulCompilations.TryGetValue(projectId) with
+                    | true, comp -> tryStream comp
+                    | _ -> None
 
-            weakPEReferences.Add(comp, fsRefProj)
-            fsRefProj
+        let getStamp = fun () -> stamp
 
-    let rec tryComputeOptionsBySingleScriptOrFile (document: Document) userOpName =
+        FSharpReferencedProject.PEReference(getStamp, DelayedILModuleReader(referencedProject.OutputFilePath, getStream))
+
+    let tryGetPEReference (referencedProject: Project) (version: VersionStamp) =
+        match peReferences.TryGetValue referencedProject.Id with
+        | true, (entry, fsRefProj) when entry.Version = version -> ValueSome fsRefProj
+        | _ -> ValueNone
+
+    let createPEReference (epoch: int) (referencedProject: Project) (version: VersionStamp) (comp: Compilation) =
+        let entry = PEReferenceCacheEntry(version, comp)
+        let fsRefProj = buildPEReference epoch referencedProject entry
+
+        // A request that outlives the solution must not keep its compilation alive.
+        publication.TryPublish(epoch, fun () -> peReferences.[referencedProject.Id] <- (entry, fsRefProj))
+        |> ignore
+
+        fsRefProj
+
+    let rec tryComputeOptionsBySingleScriptOrFileUnder (epoch: int) (document: Document) userOpName =
         cancellableTask {
             let! ct = CancellableTask.getCancellationToken ()
             let! fileStamp = document.GetTextVersionAsync(ct)
-            let textViewAndCaret () : (IVsTextView * Position) option = document.TryGetTextViewAndCaretPos()
+            let textViewAndCaret () : (IVsTextView * Position) voption = document.TryGetTextViewAndCaretPos()
 
             match singleFileCache.TryGetValue(document.Id) with
             | false, _ ->
@@ -210,7 +429,7 @@ type private FSharpProjectOptionsReactor(checker: FSharpChecker) =
                     let caret = textViewAndCaret ()
 
                     match caret with
-                    | None ->
+                    | ValueNone ->
                         checker.GetProjectOptionsFromScript(
                             document.FilePath,
                             sourceText.ToFSharpSourceText(),
@@ -219,7 +438,7 @@ type private FSharpProjectOptionsReactor(checker: FSharpChecker) =
                             userOpName = userOpName
                         )
 
-                    | Some(_, caret) ->
+                    | ValueSome(_, caret) ->
                         checker.GetProjectOptionsFromScript(
                             document.FilePath,
                             sourceText.ToFSharpSourceText(),
@@ -234,14 +453,12 @@ type private FSharpProjectOptionsReactor(checker: FSharpChecker) =
 
                 let otherOptions =
                     if project.IsFSharpMetadata then
-                        project.ProjectReferences
-                        |> Seq.map (fun x -> "-r:" + project.Solution.GetProject(x.ProjectId).OutputFilePath)
-                        |> Array.ofSeq
-                        |> Array.append (
-                            project.MetadataReferences.OfType<PortableExecutableReference>()
-                            |> Seq.map (fun x -> "-r:" + x.FilePath)
-                            |> Array.ofSeq
-                        )
+                        [|
+                            for x in project.MetadataReferences.OfType<PortableExecutableReference>() do
+                                yield "-r:" + x.FilePath
+                            for x in project.ProjectReferences do
+                                yield "-r:" + project.Solution.GetProject(x.ProjectId).OutputFilePath
+                        |]
                     else
                         [||]
 
@@ -266,50 +483,89 @@ type private FSharpProjectOptionsReactor(checker: FSharpChecker) =
 
                 let parsingOptions, _ = checker.GetParsingOptionsFromProjectOptions(projectOptions)
 
-                let updateProjectOptions () =
-                    async {
-                        let! scriptProjectOptions, _ = getProjectOptionsFromScript textViewAndCaret
+                let debouncer =
+                    new Debouncer(
+                        TimeSpan.FromMilliseconds 500.,
+                        fun () ->
+                            backgroundTask {
+                                let! scriptProjectOptions, _ = getProjectOptionsFromScript textViewAndCaret
 
-                        checker.NotifyFileChanged(document.FilePath, scriptProjectOptions)
-                        |> Async.Start
-                    }
-                    |> Async.Start
+                                do! checker.NotifyFileChanged(document.FilePath, scriptProjectOptions)
+                            }
+                    )
+
+                let updateProjectOptions () = debouncer.Trigger() |> ignore
 
                 let onChangeCaretHandler (_, _newline: int, _oldline: int) = updateProjectOptions ()
                 let onKillFocus (_) = updateProjectOptions ()
                 let onSetFocus (_) = updateProjectOptions ()
 
-                let addToCacheAndSubscribe value =
-                    match value with
-                    | projectId, fileStamp, parsingOptions, projectOptions, _ ->
-                        let subscription =
-                            match textViewAndCaret () with
-                            | Some(textView, _) ->
-                                subscribeToTextViewEvents (textView, (Some onChangeCaretHandler), (Some onKillFocus), (Some onSetFocus))
-                            | None -> None
+                let addToCacheAndSubscribe (entry: SingleFileCacheEntry) =
+                    let textViewSubscription =
+                        match textViewAndCaret () with
+                        | ValueSome(textView, _) ->
+                            subscribeToTextViewEvents (
+                                textView,
+                                (ValueSome onChangeCaretHandler),
+                                (ValueSome onKillFocus),
+                                (ValueSome onSetFocus)
+                            )
+                        | ValueNone -> ValueNone
 
-                        (projectId, fileStamp, parsingOptions, projectOptions, subscription)
+                    let subscription =
+                        ValueSome
+                            { new IDisposable with
+                                member _.Dispose() =
+                                    textViewSubscription |> ValueOption.iter _.Dispose()
+                                    (debouncer :> IDisposable).Dispose()
+                            }
 
-                singleFileCache.AddOrUpdate(
-                    document.Id, // The key to the cache
-                    (fun _ value -> addToCacheAndSubscribe value), // Function to add the cached value if the key does not exist
-                    (fun _ _ value -> value), // Function to update the value if the key exists
-                    (document.Project, fileStamp, parsingOptions, projectOptions, None) // The value to add or update
-                )
-                |> ignore
+                    { entry with
+                        Subscription = subscription
+                    }
 
-                return ValueSome(parsingOptions, projectOptions)
+                let entry =
+                    addToCacheAndSubscribe
+                        {
+                            Project = document.Project
+                            FileStamp = fileStamp
+                            ParsingOptions = parsingOptions
+                            ProjectOptions = projectOptions
+                            Subscription = ValueNone
+                        }
 
-            | true, (oldProject, oldFileStamp, parsingOptions, projectOptions, _) ->
-                if fileStamp <> oldFileStamp || isProjectInvalidated document.Project oldProject ct then
+                if publication.TryPublish(epoch, fun () -> singleFileCache.[document.Id] <- entry) then
+                    return ValueSome struct (parsingOptions, projectOptions)
+                else
+                    disposeSingleFileCacheEntry entry
+                    return ValueNone
+
+            | true,
+              {
+                  Project = oldProject
+                  FileStamp = oldFileStamp
+                  ParsingOptions = parsingOptions
+                  ProjectOptions = projectOptions
+                  Subscription = _
+              } ->
+                let! isInvalidated =
+                    if fileStamp <> oldFileStamp then
+                        CancellableTask.singleton true
+                    else
+                        isProjectInvalidated document.Project oldProject
+
+                if isInvalidated then
                     match singleFileCache.TryRemove(document.Id) with
-                    | true, (_, _, _, _, Some subscription) -> subscription.Dispose()
+                    | true, entry -> disposeSingleFileCacheEntry entry
                     | _ -> ()
 
-                    return! tryComputeOptionsBySingleScriptOrFile document userOpName
+                    return! tryComputeOptionsBySingleScriptOrFileUnder epoch document userOpName
                 else
-                    return ValueSome(parsingOptions, projectOptions)
+                    return ValueSome struct (parsingOptions, projectOptions)
         }
+
+    let tryComputeOptionsBySingleScriptOrFile (document: Document) userOpName =
+        cancellableTask { return! tryComputeOptionsBySingleScriptOrFileUnder publication.Current document userOpName }
 
     let tryGetProjectSite (project: Project) =
         // Cps
@@ -321,7 +577,16 @@ type private FSharpProjectOptionsReactor(checker: FSharpChecker) =
             | true, site -> ValueSome site
             | _ -> ValueNone
 
-    let rec tryComputeOptions (project: Project) =
+    let invalidateStampsOfReplacedMetadataReferences (oldProject: Project) (project: Project) =
+        for reference in project.GetChanges(oldProject).GetAddedMetadataReferences() do
+            match reference with
+            | :? PortableExecutableReference as peReference ->
+                match peReference.FilePath with
+                | null -> ()
+                | path -> referenceStamps.Invalidate path
+            | _ -> ()
+
+    let rec tryComputeOptionsUnder (epoch: int) (project: Project) =
         cancellableTask {
             let projectId = project.Id
             let! ct = CancellableTask.getCancellationToken ()
@@ -340,16 +605,20 @@ type private FSharpProjectOptionsReactor(checker: FSharpChecker) =
                         let referencedProject = project.Solution.GetProject(projectReference.ProjectId)
 
                         if referencedProject.Language = FSharpConstants.FSharpLanguageName then
-                            match! tryComputeOptions referencedProject with
+                            match! tryComputeOptionsUnder epoch referencedProject with
                             | ValueNone -> canBail <- true
-                            | ValueSome(_, projectOptions) ->
+                            | ValueSome struct (_, projectOptions) ->
                                 referencedProjects.Add(
                                     FSharpReferencedProject.FSharpReference(referencedProject.OutputFilePath, projectOptions)
                                 )
                         elif referencedProject.SupportsCompilation then
-                            let! comp = referencedProject.GetCompilationAsync(ct)
-                            let peRef = createPEReference referencedProject comp
-                            referencedProjects.Add(peRef)
+                            let! version = PEReferenceVersion.getAsync referencedProject ct
+
+                            match tryGetPEReference referencedProject version with
+                            | ValueSome peRef -> referencedProjects.Add peRef
+                            | ValueNone ->
+                                let! comp = referencedProject.GetCompilationAsync(ct)
+                                referencedProjects.Add(createPEReference epoch referencedProject version comp)
 
                 if canBail then
                     return ValueNone
@@ -362,8 +631,10 @@ type private FSharpProjectOptionsReactor(checker: FSharpChecker) =
                             [|
                                 // Clear any references from CompilationOptions.
                                 // We get the references from Project.ProjectReferences/Project.MetadataReferences.
+                                // A path map belongs to the build output: applied here it rewrites the file name of
+                                // every range imported from a referenced project, and navigation finds no document.
                                 for x in projectSite.CompilationOptions do
-                                    if not (x.Contains("-r:")) then
+                                    if not (x.Contains("-r:") || x.StartsWith("--pathmap:", StringComparison.Ordinal)) then
                                         x
 
                                 for x in project.MetadataReferences.OfType<PortableExecutableReference>() do
@@ -408,12 +679,14 @@ type private FSharpProjectOptionsReactor(checker: FSharpChecker) =
 
                             if not (Seq.isEmpty projectsToClearCache) then
                                 projectsToClearCache
-                                |> Seq.iter (fun pair -> cache.TryRemove pair.Key |> ignore)
+                                |> Seq.iter (fun pair ->
+                                    cache.TryRemove pair.Key |> ignore
+                                    clearReferenceWatches pair.Key)
 
                                 let options =
                                     projectsToClearCache
                                     |> Seq.map (fun pair ->
-                                        let _, _, projectOptions = pair.Value
+                                        let struct (_, _, projectOptions) = pair.Value
                                         projectOptions)
 
                                 checker.ClearCache(options, userOpName = "tryComputeOptions")
@@ -423,21 +696,54 @@ type private FSharpProjectOptionsReactor(checker: FSharpChecker) =
                                 if not (currentSolution.ContainsProject(pair.Key)) then
                                     lastSuccessfulCompilations.TryRemove(pair.Key) |> ignore)
 
+                            peReferences.ToArray()
+                            |> Array.iter (fun pair ->
+                                if not (currentSolution.ContainsProject(pair.Key)) then
+                                    peReferences.TryRemove(pair.Key) |> ignore)
+
                             checker.InvalidateConfiguration(projectOptions, userOpName = "tryComputeOptions")
 
                             let parsingOptions, _ = checker.GetParsingOptionsFromProjectOptions(projectOptions)
 
-                            cache.[projectId] <- (project, parsingOptions, projectOptions)
+                            let shouldWatch = shouldWatchReferences project
 
-                            return ValueSome(parsingOptions, projectOptions)
+                            let published =
+                                publication.TryPublish(
+                                    epoch,
+                                    fun () ->
+                                        cache.[projectId] <- struct (project, parsingOptions, projectOptions)
 
-            | true, (oldProject, parsingOptions, projectOptions) ->
-                if isProjectInvalidated oldProject project ct then
+                                        if shouldWatch then
+                                            watchReferenceFilesNoLock projectId projectOptions
+                                        else
+                                            clearReferenceWatchesNoLock projectId
+                                )
+
+                            if published then
+                                return ValueSome struct (parsingOptions, projectOptions)
+                            else
+                                // The solution closed meanwhile: take back what FCS was told about these options.
+                                checker.ClearCache([ projectOptions ], userOpName = "tryComputeOptions")
+                                return ValueNone
+
+            | true, struct (oldProject, parsingOptions, projectOptions) ->
+                let! isInvalidated = isProjectInvalidated oldProject project
+
+                if isInvalidated then
+                    invalidateStampsOfReplacedMetadataReferences oldProject project
                     cache.TryRemove(projectId) |> ignore
-                    return! tryComputeOptions project ct
+                    return! tryComputeOptionsUnder epoch project
                 else
-                    return ValueSome(parsingOptions, projectOptions)
+                    let shouldWatch = shouldWatchReferences project
+
+                    publication.TryPublish(epoch, fun () -> reconcileReferenceWatchesNoLock projectId projectOptions shouldWatch)
+                    |> ignore
+
+                    return ValueSome struct (parsingOptions, projectOptions)
         }
+
+    let tryComputeOptions (project: Project) =
+        cancellableTask { return! tryComputeOptionsUnder publication.Current project }
 
     let loop (agent: MailboxProcessor<FSharpProjectOptionsMessage>) =
         async {
@@ -508,19 +814,20 @@ type private FSharpProjectOptionsReactor(checker: FSharpChecker) =
 
                 | FSharpProjectOptionsMessage.ClearOptions(projectId) ->
                     match cache.TryRemove(projectId) with
-                    | true, (_, _, projectOptions) ->
-                        lastSuccessfulCompilations.TryRemove(projectId) |> ignore
-                        checker.ClearCache([ projectOptions ])
+                    | true, struct (_, _, projectOptions) -> checker.ClearCache([ projectOptions ])
                     | _ -> ()
 
+                    lastSuccessfulCompilations.TryRemove(projectId) |> ignore
+                    peReferences.TryRemove(projectId) |> ignore
                     legacyProjectSites.TryRemove(projectId) |> ignore
+                    clearReferenceWatches projectId
                 | FSharpProjectOptionsMessage.ClearSingleFileOptionsCache(documentId) ->
                     match singleFileCache.TryRemove(documentId) with
-                    | true, (_, _, _, projectOptions, subscription) ->
-                        lastSuccessfulCompilations.TryRemove(documentId.ProjectId) |> ignore
-                        checker.ClearCache([ projectOptions ])
-                        subscription |> Option.iter (fun handler -> handler.Dispose())
+                    | true, entry ->
+                        checker.ClearCache([ entry.ProjectOptions ])
+                        disposeSingleFileCacheEntry entry
                     | _ -> ()
+                | FSharpProjectOptionsMessage.ClearAllSingleFileOptions -> clearSingleFileCache ()
         }
 
     let agent =
@@ -539,7 +846,7 @@ type private FSharpProjectOptionsReactor(checker: FSharpChecker) =
         agent.Post(FSharpProjectOptionsMessage.ClearSingleFileOptionsCache(documentId))
 
     member _.SetCommandLineOptions(projectId, sourcePaths, options) =
-        commandLineOptions.[projectId] <- (sourcePaths, options)
+        commandLineOptions.[projectId] <- struct (sourcePaths, options)
 
     member _.SetLegacyProjectSite(projectId, projectSite) =
         legacyProjectSites.[projectId] <- projectSite
@@ -550,24 +857,34 @@ type private FSharpProjectOptionsReactor(checker: FSharpChecker) =
         | _ -> None
 
     member _.ClearAllCaches() =
-        commandLineOptions.Clear()
-        legacyProjectSites.Clear()
-        cache.Clear()
-        singleFileCache.Clear()
-        lastSuccessfulCompilations.Clear()
+        publication.Bump(fun () ->
+            commandLineOptions.Clear()
+            legacyProjectSites.Clear()
+            cache.Clear()
+            lastSuccessfulCompilations.Clear()
+            peReferences.Clear()
+            clearAllReferenceWatchesNoLock ())
+
+        // Through the agent, so no in-flight request re-adds an entry behind the drain.
+        agent.Post(FSharpProjectOptionsMessage.ClearAllSingleFileOptions)
 
     member _.ScriptUpdated = scriptUpdatedEvent.Publish
 
+    member _.ReferenceStamps = referenceStamps
+
     interface IDisposable with
-        member _.Dispose() =
+        member this.Dispose() =
+            this.ClearAllCaches()
+            referenceChangeTracker.Dispose()
             cancellationTokenSource.Cancel()
             cancellationTokenSource.Dispose()
-            (agent :> IDisposable).Dispose()
+            agent.Dispose()
+            clearSingleFileCache ()
 
 /// Manages mappings of Roslyn workspace Projects/Documents to FCS.
-type internal FSharpProjectOptionsManager(checker: FSharpChecker, workspace: Workspace) =
+type internal FSharpProjectOptionsManager(checker: FSharpChecker, workspace: Workspace, fileChangeWatcher: IFSharpFileChangeWatcher) =
 
-    let reactor = new FSharpProjectOptionsReactor(checker)
+    let reactor = new FSharpProjectOptionsReactor(checker, fileChangeWatcher)
 
     do
         // We need to listen to this event for lifecycle purposes.
@@ -635,5 +952,7 @@ type internal FSharpProjectOptionsManager(checker: FSharpChecker, workspace: Wor
         reactor.SetCommandLineOptions(projectId, sourcePaths, options.ToArray())
 
     member _.ClearAllCaches() = reactor.ClearAllCaches()
+
+    member _.ReferenceStamps = reactor.ReferenceStamps
 
     member _.Checker = checker

@@ -225,6 +225,12 @@ type TypeCheckingConfig =
         DumpGraph: bool
     }
 
+/// A field belongs here when two projects differing in it cannot reuse one imported form
+[<RequireQualifiedAccess>]
+type ImportReuseKey =
+    { LangVersion: decimal
+      CheckNullness: bool }
+
 [<NoEquality; NoComparison>]
 type TcConfigBuilder =
     {
@@ -433,6 +439,9 @@ type TcConfigBuilder =
 
         mutable parallelIlxGen: bool
 
+        /// Keep --test:HotReloadClassStateMachines consistent across the baseline and all updates.
+        mutable emitHotReloadClassStateMachines: bool
+
         mutable emitMetadataAssembly: MetadataAssemblyGeneration
 
         mutable preferredUiLang: string option
@@ -490,6 +499,8 @@ type TcConfigBuilder =
 
         sdkDirOverride: string option
 
+        fsharpBinariesDirOverride: string option
+
         /// A function to call to try to get an object that acts as a snapshot of the metadata section of a .NET binary,
         /// and from which we can read the metadata. Only used when metadataOnly=true.
         mutable tryGetMetadataSnapshot: ILReaderTryGetMetadataSnapshot
@@ -515,6 +526,8 @@ type TcConfigBuilder =
 
         mutable parallelReferenceResolution: ParallelReferenceResolution
 
+        mutable shareImportedAssemblies: bool
+
         mutable captureIdentifiersWhenParsing: bool
 
         mutable typeCheckingConfig: TypeCheckingConfig
@@ -536,6 +549,7 @@ type TcConfigBuilder =
         defaultCopyFSharpCore: CopyFSharpCoreFlag *
         tryGetMetadataSnapshot: ILReaderTryGetMetadataSnapshot *
         sdkDirOverride: string option *
+        fsharpBinariesDirOverride: string option *
         rangeForErrors: range ->
             TcConfigBuilder
 
@@ -559,6 +573,7 @@ type TcConfigBuilder =
 
     member AddPathMapping: oldPrefix: string * newPrefix: string -> unit
 
+    /// Parse file[,name[,access]], allowing a quoted file path to contain commas.
     static member SplitCommandLineResourceInfo: string -> string * string * ILResourceAccess
 
     // Directories to start probing in for native DLLs for FSI dynamic loading
@@ -766,6 +781,8 @@ type TcConfig =
 
     member parallelIlxGen: bool
 
+    member emitHotReloadClassStateMachines: bool
+
     member emitMetadataAssembly: MetadataAssemblyGeneration
 
     member pathMap: PathMap
@@ -888,9 +905,13 @@ type TcConfig =
 
     member parallelReferenceResolution: ParallelReferenceResolution
 
+    member shareImportedAssemblies: bool
+
     member captureIdentifiersWhenParsing: bool
 
     member typeCheckingConfig: TypeCheckingConfig
+
+    member importReuseKey: ImportReuseKey
 
     member dumpSignatureData: bool
 

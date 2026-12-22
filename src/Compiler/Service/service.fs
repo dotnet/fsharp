@@ -11,10 +11,12 @@ open FSharp.Compiler.Caches
 open FSharp.Compiler.CodeAnalysis
 open FSharp.Compiler.CodeAnalysis.TransparentCompiler
 open FSharp.Compiler.CompilerConfig
+open FSharp.Compiler.CompilerImports
 open FSharp.Compiler.CompilerOptions
 open FSharp.Compiler.Diagnostics
 open FSharp.Compiler.Driver
 open FSharp.Compiler.DiagnosticsLogger
+open FSharp.Compiler.IO
 open FSharp.Compiler.Symbols
 open FSharp.Compiler.Tokenization
 open FSharp.Compiler.Text
@@ -97,10 +99,12 @@ type FSharpChecker
         enableBackgroundItemKeyStoreAndSemanticClassification,
         enablePartialTypeChecking,
         parallelReferenceResolution,
+        shareImportedAssemblies,
         captureIdentifiersWhenParsing,
         getSource,
         useChangeNotifications,
         useTransparentCompiler,
+        fsharpBinariesDirOverride,
         ?transparentCompilerCacheSizes
     ) =
 
@@ -117,9 +121,11 @@ type FSharpChecker
                 enableBackgroundItemKeyStoreAndSemanticClassification,
                 enablePartialTypeChecking,
                 parallelReferenceResolution,
+                shareImportedAssemblies,
                 captureIdentifiersWhenParsing,
                 getSource,
                 useChangeNotifications,
+                fsharpBinariesDirOverride,
                 ?cacheSizes = transparentCompilerCacheSizes
             )
             :> IBackgroundCompiler
@@ -135,9 +141,11 @@ type FSharpChecker
                 enableBackgroundItemKeyStoreAndSemanticClassification,
                 enablePartialTypeChecking,
                 parallelReferenceResolution,
+                shareImportedAssemblies,
                 captureIdentifiersWhenParsing,
                 getSource,
-                useChangeNotifications
+                useChangeNotifications,
+                fsharpBinariesDirOverride
             )
             :> IBackgroundCompiler
 
@@ -181,10 +189,12 @@ type FSharpChecker
             ?enableBackgroundItemKeyStoreAndSemanticClassification,
             ?enablePartialTypeChecking,
             ?parallelReferenceResolution: bool,
+            ?shareImportedAssemblies: bool,
             ?captureIdentifiersWhenParsing: bool,
             ?documentSource: DocumentSource,
             ?useTransparentCompiler: bool,
-            ?transparentCompilerCacheSizes: CacheSizes
+            ?transparentCompilerCacheSizes: CacheSizes,
+            ?fsharpBinariesDirOverride: string
         ) =
 
         use _ = Activity.startNoTags "FSharpChecker.Create"
@@ -215,7 +225,11 @@ type FSharpChecker
         if keepAssemblyContents && enablePartialTypeChecking then
             invalidArg "enablePartialTypeChecking" "'keepAssemblyContents' and 'enablePartialTypeChecking' cannot be both enabled."
 
+        let shareImportedAssemblies = defaultArg shareImportedAssemblies true
+
         let parallelReferenceResolution = inferParallelReferenceResolution parallelReferenceResolution
+
+        let fsharpBinariesDirOverride = fsharpBinariesDirOverride |> Option.map FileSystem.GetFullPathShim
 
         FSharpChecker(
             legacyReferenceResolver,
@@ -228,12 +242,14 @@ type FSharpChecker
             enableBackgroundItemKeyStoreAndSemanticClassification,
             enablePartialTypeChecking,
             parallelReferenceResolution,
+            shareImportedAssemblies,
             captureIdentifiersWhenParsing,
             (match documentSource with
              | Some(DocumentSource.Custom f) -> Some f
              | _ -> None),
             useChangeNotifications,
             useTransparentCompiler,
+            fsharpBinariesDirOverride,
             ?transparentCompilerCacheSizes = transparentCompilerCacheSizes
         )
 
@@ -247,6 +263,9 @@ type FSharpChecker
     member this.Caches = this.TransparentCompiler.Caches
 
     member _.ReferenceResolver = legacyReferenceResolver
+
+    member _.SetReferenceStampProvider(getReferenceStamp: string -> DateTime) =
+        backgroundCompiler.SetReferenceStampProvider getReferenceStamp
 
     member _.MatchBraces(fileName, sourceText: ISourceText, options: FSharpParsingOptions, ?userOpName: string) =
         let userOpName = defaultArg userOpName "Unknown"
@@ -330,6 +349,7 @@ type FSharpChecker
         braceMatchCache.Clear(utok)
         backgroundCompiler.ClearCaches()
         ClearAllILModuleReaderCache()
+        SharedImportedCcus.clear ()
 
     member ic.ClearLanguageServiceRootCachesAndCollectAndFinalizeAllTransients() =
         use _ =
@@ -521,7 +541,12 @@ type FSharpChecker
             ?userOpName: string
         ) =
         let userOpName = defaultArg userOpName "Unknown"
-        let documentSource = defaultArg documentSource DocumentSource.FileSystem
+
+        let documentSource =
+            match documentSource, getSource with
+            | Some documentSource, _ -> documentSource
+            | None, Some getSource -> DocumentSource.Custom getSource
+            | None, None -> DocumentSource.FileSystem
 
         backgroundCompiler.GetProjectSnapshotFromScript(
             fileName,
@@ -589,6 +614,7 @@ type FSharpChecker
                 defaultCopyFSharpCore = CopyFSharpCoreFlag.No,
                 tryGetMetadataSnapshot = tryGetMetadataSnapshot,
                 sdkDirOverride = None,
+                fsharpBinariesDirOverride = None,
                 rangeForErrors = range0
             )
 
@@ -688,7 +714,8 @@ type CompilerEnvironment() =
                 rangeForErrors = range0,
                 useSdkRefs = true,
                 isInteractive = false,
-                sdkDirOverride = None
+                sdkDirOverride = None,
+                fsharpBinariesDirOverride = None
             )
 
         let references, _ = fxResolver.GetDefaultReferences(useFsiAuxLib = false)

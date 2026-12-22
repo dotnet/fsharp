@@ -14,6 +14,7 @@ open System.Text
 open Xunit
 open FSharp.Compiler.CodeAnalysis
 open FSharp.Compiler.Diagnostics
+open FSharp.Compiler.Symbols
 open FSharp.Compiler.Text
 open FSharp.Compiler.Caches
 open FSharp.Test.Assert
@@ -31,7 +32,7 @@ let generateRepetitiveOverloadCalls (callCount: int) =
     let sb = StringBuilder()
     sb.AppendLine("open System") |> ignore
     sb.AppendLine() |> ignore
-    
+
     sb.AppendLine("type TestAssert =") |> ignore
     sb.AppendLine("    static member Equal(expected: int, actual: int) = expected = actual") |> ignore
     sb.AppendLine("    static member Equal(expected: string, actual: string) = expected = actual") |> ignore
@@ -42,7 +43,7 @@ let generateRepetitiveOverloadCalls (callCount: int) =
     sb.AppendLine("    static member Equal(expected: int64, actual: int64) = expected = actual") |> ignore
     sb.AppendLine("    static member Equal(expected: obj, actual: obj) = obj.Equals(expected, actual)") |> ignore
     sb.AppendLine() |> ignore
-    
+
     sb.AppendLine("let runTests() =") |> ignore
     sb.AppendLine("    let mutable x: int = 0") |> ignore
     sb.AppendLine("    let mutable y: int = 0") |> ignore
@@ -50,10 +51,10 @@ let generateRepetitiveOverloadCalls (callCount: int) =
         sb.AppendLine(sprintf "    x <- %d" i) |> ignore
         sb.AppendLine(sprintf "    y <- %d" (i + 1)) |> ignore
         sb.AppendLine("    ignore (TestAssert.Equal(x, y))") |> ignore
-    
+
     sb.AppendLine() |> ignore
     sb.AppendLine("runTests()") |> ignore
-    
+
     sb.ToString()
 
 
@@ -102,7 +103,7 @@ let s2 = Overloaded.Process("b")
 let f1 = Overloaded.Process(1.0)
 let f2 = Overloaded.Process(2.0)
 """
-    
+
     checkSourceHasNoErrors source |> ignore
 
     let after = CacheMetrics.getTotalsByName "overloadResolutionCache"
@@ -286,6 +287,40 @@ let a3 = Processor.Handle([3])
 let ``Overload resolution correctness`` (_scenario: string, source: string) =
     checkSourceHasNoErrors source |> ignore
 
+[<Theory>]
+[<InlineData("", false)>]
+[<InlineData("", true)>]
+[<InlineData("<char>", false)>]
+[<InlineData("<char>", true)>]
+[<InlineData("<_>", false)>]
+[<InlineData("<_>", true)>]
+let ``Overload cache distinguishes explicit type arguments`` (typeArgs: string, reverse: bool) =
+    let calls =
+        [ $"let sequence (a: string) (b: string) = Overloaded.M{typeArgs}(a, b)"
+          "let value (a: string) (b: string) = Overloaded.M<string>(a, b)" ]
+    let calls = if reverse then List.rev calls else calls
+    let callText = String.concat "\n" calls
+    let source = $"""
+type Overloaded =
+    static member M<'T>(x: 'T, y: obj) = "value"
+    static member M<'T>(x: seq<'T>, y: seq<'T>) = "sequence"
+{callText}
+"""
+
+    let check langVersion =
+        let file = Path.ChangeExtension(getTemporaryFileName (), ".fsx")
+        let _, results = parseAndCheckScriptWithOptions (file, source, [| $"--langversion:{langVersion}" |])
+        results.Diagnostics |> Array.filter (fun d -> d.Severity = FSharpDiagnosticSeverity.Error) |> shouldBeEmpty
+        calls |> List.mapi (fun i call ->
+            let column = call.IndexOf("Overloaded.M", StringComparison.Ordinal) + "Overloaded.M".Length
+            let usage = results.GetSymbolUseAtLocation(5 + i, column, call, ["Overloaded"; "M"]) |> Option.get
+            let symbol = usage.Symbol :?> FSharpMemberOrFunctionOrValue
+            symbol.CurriedParameterGroups.[0].[0].Type.IsGenericParameter)
+
+    let expected = if reverse then [true; false] else [false; true]
+    check "10.0" |> shouldEqual expected
+    check "preview" |> shouldEqual expected
+
 [<Fact>]
 let ``Overload cache benefits from rigid generic type parameters`` () =
     checker.ClearLanguageServiceRootCachesAndCollectAndFinalizeAllTransients()
@@ -312,5 +347,5 @@ let d2 = Assert.Equal<int>(30, 40)
 let d3 = Assert.Equal<string>("x", "y")
 let d4 = Assert.Equal<string>("z", "w")
 """
-    
+
     checkSourceHasNoErrors source |> ignore
