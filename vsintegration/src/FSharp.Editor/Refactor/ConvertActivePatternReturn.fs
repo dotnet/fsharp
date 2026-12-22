@@ -4,7 +4,6 @@ namespace Microsoft.VisualStudio.FSharp.Editor
 
 open System
 open System.Composition
-open System.Threading
 
 open Microsoft.CodeAnalysis
 open Microsoft.CodeAnalysis.CodeActions
@@ -12,6 +11,7 @@ open Microsoft.CodeAnalysis.CodeRefactorings
 open Microsoft.CodeAnalysis.Text
 
 open FSharp.Compiler.CodeAnalysis
+open FSharp.Compiler.Diagnostics
 open FSharp.Compiler.Features
 open FSharp.Compiler.Symbols
 open FSharp.Compiler.Syntax
@@ -160,38 +160,43 @@ module private ActivePatternReturnConversion =
 
         casesResolve && attributeResolves
 
-    let writtenAnnotationIsNotRedefined (parseTree: ParsedInput) (target: Target) =
-        match target.Annotation with
-        | Annotation.Head head ->
-            let written = toggleValuePrefix target.IsStruct head.idText
+    /// Whether any use of the pattern, in any project that sees it, takes it as a function: a match site uses its case, not the function.
+    let isUsedAsFunctionValue (document: Document) (checkResults: FSharpCheckFileResults) (sourceText: SourceText) (target: Target) =
+        cancellableTask {
+            let m = target.Name.idRange
+            let line = sourceText.Lines[Line.toZ m.EndLine].ToString()
 
-            (true, parseTree)
-            ||> ParsedInput.fold (fun isFree _ node ->
-                isFree
-                && match node with
-                   | SyntaxNode.SynTypeDefn(SynTypeDefn(typeInfo = info)) ->
-                       info.LongIdent
-                       |> List.forall (fun ident -> not (String.Equals(ident.idText, written, StringComparison.Ordinal)))
-                   | _ -> true)
-        | Annotation.Absent
-        | Annotation.Unsupported -> true
+            match
+                checkResults.GetSymbolUsesAtLocation(m.EndLine, m.EndColumn, line, [ target.Name.idText ])
+                |> List.tryFindV (fun symbolUse ->
+                    match symbolUse.Symbol with
+                    | :? FSharpMemberOrFunctionOrValue -> true
+                    | _ -> false)
+            with
+            | ValueNone -> return false
+            | ValueSome symbolUse ->
+                let! uses = SymbolHelpers.getSymbolUses symbolUse document checkResults RelatedSymbolUseKind.None
 
-    let isUsedAsFunctionValue
-        (checkResults: FSharpCheckFileResults)
-        (sourceText: SourceText)
-        (cancellationToken: CancellationToken)
-        (target: Target)
-        =
-        let m = target.Name.idRange
-        let line = sourceText.Lines[Line.toZ m.EndLine].ToString()
+                return
+                    uses
+                    |> Seq.exists (fun (useDocument: Document, useRange) ->
+                        useDocument.Id <> document.Id
+                        || not (Range.rangeContainsRange useRange m || Range.rangeContainsRange m useRange))
+        }
 
-        checkResults.GetSymbolUsesAtLocation(m.EndLine, m.EndColumn, line, [ target.Name.idText ])
-        |> List.exists (fun symbolUse ->
-            match symbolUse.Symbol with
-            | :? FSharpMemberOrFunctionOrValue as value ->
-                checkResults.GetUsesOfSymbolInFile(value, cancellationToken = cancellationToken)
-                |> Array.exists (fun valueUse -> not valueUse.IsFromDefinition)
-            | _ -> false)
+    let private errorCount (checkResults: FSharpCheckFileResults) =
+        checkResults.Diagnostics
+        |> Seq.filter (fun diagnostic -> diagnostic.Severity = FSharpDiagnosticSeverity.Error)
+        |> Seq.length
+
+    // A written name can bind to anything in scope, such as an alias an `open` brings in, which only the checker knows.
+    let convertedFileChecks (document: Document) (checkResults: FSharpCheckFileResults) (converted: SourceText) =
+        cancellableTask {
+            let! _, convertedResults =
+                document.WithText(converted).GetFSharpParseAndCheckResultsAsync(nameof isOfFSharpCoreEntity)
+
+            return errorCount convertedResults <= errorCount checkResults
+        }
 
     let private raisingFunctions =
         set
@@ -459,22 +464,27 @@ type internal FSharpConvertActivePatternReturnRefactoring [<ImportingConstructor
                         if
                             ActivePatternReturnConversion.existingNamesAreFSharpCore isFSharpCore target
                             && ActivePatternReturnConversion.writtenNamesAreFSharpCore checkResults target
-                            && ActivePatternReturnConversion.writtenAnnotationIsNotRedefined parseResults.ParseTree target
-                            && not (ActivePatternReturnConversion.isUsedAsFunctionValue checkResults sourceText cancellationToken target)
                         then
-                            let title =
-                                if target.IsStruct then
-                                    SR.UseOptionActivePatternReturn()
-                                else
-                                    SR.UseStructActivePatternReturn()
+                            let converted =
+                                sourceText.WithChanges(ActivePatternReturnConversion.changes sourceText target)
 
-                            let changedDocument =
-                                cancellableTask {
-                                    let changes = ActivePatternReturnConversion.changes sourceText target
-                                    return document.WithText(sourceText.WithChanges changes)
-                                }
+                            let! isUsedAsFunctionValue =
+                                ActivePatternReturnConversion.isUsedAsFunctionValue document checkResults sourceText target
 
-                            context.RegisterRefactoring(CodeAction.Create(title, changedDocument, title))
+                            if not isUsedAsFunctionValue then
+                                let! convertedFileChecks =
+                                    ActivePatternReturnConversion.convertedFileChecks document checkResults converted
+
+                                if convertedFileChecks then
+                                    let title =
+                                        if target.IsStruct then
+                                            SR.UseOptionActivePatternReturn()
+                                        else
+                                            SR.UseStructActivePatternReturn()
+
+                                    let changedDocument = cancellableTask { return document.WithText(converted) }
+
+                                    context.RegisterRefactoring(CodeAction.Create(title, changedDocument, title))
                 | _ -> ()
         }
         |> CancellableTask.startAsTask context.CancellationToken

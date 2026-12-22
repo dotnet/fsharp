@@ -14,6 +14,7 @@ open Xunit
 
 open FSharp.Compiler.Diagnostics
 
+open FSharp.Test.ProjectGeneration
 open FSharp.Editor.Tests.Helpers
 open FSharp.Editor.Tests.Refactors.RefactorTestFramework
 
@@ -458,3 +459,56 @@ val (|Even|_|): int -> unit option
 
     Assert.False(document.IsFSharpSignatureFile)
     Assert.Empty(actions)
+
+[<Theory>]
+[<InlineData("module Aliases\n\nmodule Value =\n    type voption<'T> = 'T list Microsoft.FSharp.Core.voption\n",
+             "module B\n\nopen Aliases.Value\n\nlet (|P|_|) (x: int) : int option = Some x\n",
+             false,
+             "|P",
+             false,
+             TestDisplayName = "Imported alias with the name of the written type")>]
+[<InlineData("module Aliases\n\nmodule Value =\n    type voption<'T> = 'T list Microsoft.FSharp.Core.voption\n",
+             "module B\n\nlet (|P|_|) (x: int) : int option = Some x\n",
+             false,
+             "|P",
+             true,
+             TestDisplayName = "Alias that is not imported")>]
+[<InlineData("module A\n\nlet (|Even|_|) x = if x % 2 = 0 then Some () else None\n",
+             "module B\n\nlet result: unit option = A.(|Even|_|) 2\n",
+             true,
+             "|Even",
+             false,
+             TestDisplayName = "Pattern used as a function in another file")>]
+[<InlineData("module A\n\nlet (|Even|_|) x = if x % 2 = 0 then Some () else None\n",
+             "module B\n\nlet f v =\n    match v with\n    | A.Even -> 1\n    | _ -> 0\n",
+             true,
+             "|Even",
+             true,
+             TestDisplayName = "Pattern only matched in another file")>]
+let ``Conversion follows the other files of the project`` (first: string, second: string, actOnFirst: bool, marker: string, isOffered: bool) =
+    let project =
+        { SyntheticProject.Create(
+              { sourceFile "First" [] with Source = first },
+              { sourceFile "Second" [ "First" ] with Source = second }
+          ) with
+            AutoAddModules = false
+        }
+
+    let solution, _ = RoslynTestHelpers.CreateSolution project
+    use context = new TestContext(solution)
+    let documents = (Seq.exactlyOne context.Solution.Projects).Documents |> Seq.toList
+    let document = if actOnFirst then documents[0] else documents[1]
+    let source = if actOnFirst then first else second
+    let actions = ResizeArray<CodeAction>()
+
+    let refactoringContext =
+        CodeRefactoringContext(
+            document,
+            TextSpan(source.IndexOf(marker, StringComparison.Ordinal), 1),
+            actions.Add,
+            CancellationToken.None
+        )
+
+    (new FSharpConvertActivePatternReturnRefactoring()).ComputeRefactoringsAsync(refactoringContext).GetAwaiter().GetResult()
+
+    Assert.Equal((if isOffered then 1 else 0), actions.Count)
