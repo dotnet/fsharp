@@ -102,6 +102,28 @@ let ``Can remove a node and update dependents`` () =
     Assert.Equal(2, graph.GetValue(3))
     Assert.Equal(3, graph.GetValue(4))
 
+[<Theory>]
+[<InlineData true>]
+[<InlineData false>]
+let ``Locked graph returns a snapshot of dependency sets`` (getDependents: bool) =
+    let graph =
+        LockOperatedDependencyGraph<int, int>() :> IThreadSafeDependencyGraph<_, _>
+
+    graph.AddOrUpdateNode(1, 1)
+    graph.AddOrUpdateNode(2, [ 1 ], Seq.sum)
+    graph.AddOrUpdateNode(3, 3)
+
+    let snapshot, expected =
+        if getDependents then
+            graph.GetDependentsOf 1, [ 2 ]
+        else
+            graph.GetDependenciesOf 2, [ 1 ]
+
+    graph.AddDependency(3, 1)
+    graph.AddDependency(2, 3)
+
+    Assert.Equal<int list>(expected, Seq.toList snapshot)
+
 type MyDiscriminatedUnion =
     | CaseA of int
     | CaseB of string
