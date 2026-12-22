@@ -580,6 +580,7 @@ type TcConfigBuilder =
         mutable deterministic: bool
         mutable parallelParsing: bool
         mutable parallelIlxGen: bool
+        mutable emitHotReloadClassStateMachines: bool
         mutable emitMetadataAssembly: MetadataAssemblyGeneration
         mutable preferredUiLang: string option
         mutable lcid: int option
@@ -642,6 +643,9 @@ type TcConfigBuilder =
 
         /// Override the SDK directory used by FxResolver, used for FCS only
         sdkDirOverride: string option
+
+        /// Override the directory of FSharp.Core.dll, FSharp.Compiler.Interactive.Settings.dll and the dependency managers, used for FCS only
+        fsharpBinariesDirOverride: string option
 
         /// A function to call to try to get an object that acts as a snapshot of the metadata section of a .NET binary,
         /// and from which we can read the metadata. Only used when metadataOnly=true.
@@ -712,6 +716,7 @@ type TcConfigBuilder =
             defaultCopyFSharpCore,
             tryGetMetadataSnapshot,
             sdkDirOverride,
+            fsharpBinariesDirOverride,
             rangeForErrors
         ) =
 
@@ -824,6 +829,7 @@ type TcConfigBuilder =
             deterministic = false
             parallelParsing = true
             parallelIlxGen = true
+            emitHotReloadClassStateMachines = false
             emitMetadataAssembly = MetadataAssemblyGeneration.None
             preferredUiLang = None
             lcid = None
@@ -864,6 +870,7 @@ type TcConfigBuilder =
             useFsiAuxLib = isInteractive
             rangeForErrors = rangeForErrors
             sdkDirOverride = sdkDirOverride
+            fsharpBinariesDirOverride = fsharpBinariesDirOverride
             xmlDocInfoLoader = None
             exiter = QuitProcessExiter
             parallelReferenceResolution = ParallelReferenceResolution.On
@@ -894,7 +901,8 @@ type TcConfigBuilder =
                     rangeForErrors = tcConfigB.rangeForErrors,
                     useSdkRefs = tcConfigB.useSdkRefs,
                     isInteractive = tcConfigB.isInteractive,
-                    sdkDirOverride = tcConfigB.sdkDirOverride
+                    sdkDirOverride = tcConfigB.sdkDirOverride,
+                    fsharpBinariesDirOverride = tcConfigB.fsharpBinariesDirOverride
                 )
 
             tcConfigB.fxResolver <- Some fxResolver
@@ -1197,7 +1205,13 @@ type TcConfig private (data: TcConfigBuilder, validate: bool) =
 
         match fileNameOpt with
         | Some _ -> dllReference
-        | None -> AssemblyReference(range0, getDefaultFSharpCoreLocation (), None)
+        | None ->
+            let defaultFSharpCoreLocation =
+                match data.fsharpBinariesDirOverride with
+                | Some dir -> Path.Combine(dir, getFSharpCoreLibraryName + ".dll")
+                | None -> getDefaultFSharpCoreLocation ()
+
+            AssemblyReference(range0, defaultFSharpCoreLocation, None)
 
     // clrRoot: the location of the primary assembly (mscorlib.dll or netstandard.dll or System.Runtime.dll)
     //
@@ -1397,6 +1411,7 @@ type TcConfig private (data: TcConfigBuilder, validate: bool) =
     member _.deterministic = data.deterministic
     member _.parallelParsing = data.parallelParsing
     member _.parallelIlxGen = data.parallelIlxGen
+    member _.emitHotReloadClassStateMachines = data.emitHotReloadClassStateMachines
     member _.emitMetadataAssembly = data.emitMetadataAssembly
     member _.pathMap = data.pathMap
     member _.langVersion = data.langVersion
