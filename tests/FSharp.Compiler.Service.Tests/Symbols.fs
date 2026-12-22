@@ -302,6 +302,7 @@ type Parser() =
 
         let generatedIds =
             Regex.Matches(File.ReadAllText xmlPath, "<member name=\"([^\"]+)\">")
+            |> Seq.cast<Match>
             |> Seq.map (fun m -> m.Groups[1].Value)
             |> set
 
