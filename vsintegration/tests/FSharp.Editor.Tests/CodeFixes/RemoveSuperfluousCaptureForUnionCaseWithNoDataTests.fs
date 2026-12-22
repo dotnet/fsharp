@@ -158,3 +158,48 @@ let f x =
     let actual = codeFix |> tryFix code Auto
 
     Assert.Equal(expected, actual)
+
+[<Theory>]
+[<InlineData("let f x = match x with | E.A x -> () | _ -> ()", "let f x = match x with | E.A -> () | _ -> ()")>]
+[<InlineData("let f x = match x with | E.A _ -> () | _ -> ()", "let f x = match x with | E.A -> () | _ -> ()")>]
+[<InlineData("let (E.A x) = E.A", "let (E.A) = E.A")>]
+[<InlineData("let f x = match x with | L x -> () | _ -> ()", "let f x = match x with | L -> () | _ -> ()")>]
+[<InlineData("let f x = match x with | (L _) -> () | _ -> ()", "let f x = match x with | (L) -> () | _ -> ()")>]
+[<InlineData("let f x = match x with | M.L (x, y) -> () | _ -> ()", "let f x = match x with | M.L -> () | _ -> ()")>]
+[<InlineData("let f x = match x with | System.Int32.MaxValue x -> () | _ -> ()",
+             "let f x = match x with | System.Int32.MaxValue -> () | _ -> ()")>]
+[<InlineData("let f x = match x with | System.StringComparison.Ordinal x -> () | _ -> ()",
+             "let f x = match x with | System.StringComparison.Ordinal -> () | _ -> ()")>]
+[<InlineData("let f x = match x with | E.A E.B -> () | _ -> ()", "let f x = match x with | E.A -> () | _ -> ()")>]
+[<InlineData("let f x y = match x, y with | E.A a, (L b) -> () | _ -> ()", "let f x y = match x, y with | E.A, (L b) -> () | _ -> ()")>]
+[<InlineData("let f x y = match x, y with | (L b), E.A a -> () | _ -> ()", "let f x y = match x, y with | (L), E.A a -> () | _ -> ()")>]
+[<InlineData("let f x =\n    match x with\n    | E.A\n        x -> ()\n    | _ -> ()",
+             "let f x =\n    match x with\n    | E.A -> ()\n    | _ -> ()")>]
+[<InlineData("let f x = match x with | None<'a> x -> () | _ -> ()", "let f x = match x with | None<'a> -> () | _ -> ()")>]
+[<InlineData("let f x y = match x, y with | E.A, L -> () | _ -> ()", null)>]
+let ``Removes arguments of literal and case patterns that take none`` (input: string, expected: string) =
+    let prelude =
+        """
+type E =
+    | A = 1
+    | B = 2
+
+let [<Literal>] L = 1
+
+module M =
+    let [<Literal>] L = 1
+
+"""
+
+    let expected =
+        expected
+        |> Option.ofObj
+        |> Option.map (fun fixedCode ->
+            {
+                Message = "Remove unused binding"
+                FixedCode = prelude + fixedCode
+            })
+
+    let actual = codeFix |> tryFix (prelude + input) Auto
+
+    Assert.Equal(expected, actual)
