@@ -485,11 +485,17 @@ val (|Even|_|): int -> unit option
              "|Even",
              true,
              TestDisplayName = "Pattern only matched in another file")>]
-let ``Conversion follows the other files of the project`` (first: string, second: string, actOnFirst: bool, marker: string, isOffered: bool) =
+let ``Conversion follows the other files of the project``
+    (first: string, second: string, actOnFirst: bool, marker: string, isOffered: bool)
+    =
     let project =
         { SyntheticProject.Create(
-              { sourceFile "First" [] with Source = first },
-              { sourceFile "Second" [ "First" ] with Source = second }
+              { sourceFile "First" [] with
+                  Source = first
+              },
+              { sourceFile "Second" [ "First" ] with
+                  Source = second
+              }
           ) with
             AutoAddModules = false
         }
@@ -502,12 +508,7 @@ let ``Conversion follows the other files of the project`` (first: string, second
     let actions = ResizeArray<CodeAction>()
 
     let refactoringContext =
-        CodeRefactoringContext(
-            document,
-            TextSpan(source.IndexOf(marker, StringComparison.Ordinal), 1),
-            actions.Add,
-            CancellationToken.None
-        )
+        CodeRefactoringContext(document, TextSpan(source.IndexOf(marker, StringComparison.Ordinal), 1), actions.Add, CancellationToken.None)
 
     (new FSharpConvertActivePatternReturnRefactoring()).ComputeRefactoringsAsync(refactoringContext).GetAwaiter().GetResult()
 

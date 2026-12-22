@@ -168,7 +168,8 @@ module private ActivePatternReturnConversion =
             let isDefinition (symbolUse: FSharpSymbolUse) =
                 symbolUse.IsFromDefinition
                 && (symbolUse.Symbol :? FSharpMemberOrFunctionOrValue)
-                && (Range.rangeContainsRange symbolUse.Range m || Range.rangeContainsRange m symbolUse.Range)
+                && (Range.rangeContainsRange symbolUse.Range m
+                    || Range.rangeContainsRange m symbolUse.Range)
 
             match checkResults.GetAllUsesOfAllSymbolsInFile() |> Seq.tryFindV isDefinition with
             | ValueNone -> return false
@@ -194,7 +195,10 @@ module private ActivePatternReturnConversion =
                                     results.GetUsesOfSymbolInFile(definition.Symbol, cancellationToken = cancellationToken)
                                     |> Array.exists (fun symbolUse ->
                                         candidate.Id <> document.Id
-                                        || not (Range.rangeContainsRange symbolUse.Range m || Range.rangeContainsRange m symbolUse.Range))
+                                        || not (
+                                            Range.rangeContainsRange symbolUse.Range m
+                                            || Range.rangeContainsRange m symbolUse.Range
+                                        ))
 
                 return isUsed
         }
@@ -207,8 +211,7 @@ module private ActivePatternReturnConversion =
     // A written name can bind to anything in scope, such as an alias an `open` brings in, which only the checker knows.
     let convertedFileChecks (document: Document) (checkResults: FSharpCheckFileResults) (converted: SourceText) =
         cancellableTask {
-            let! _, convertedResults =
-                document.WithText(converted).GetFSharpParseAndCheckResultsAsync(nameof isOfFSharpCoreEntity)
+            let! _, convertedResults = document.WithText(converted).GetFSharpParseAndCheckResultsAsync(nameof isOfFSharpCoreEntity)
 
             return errorCount convertedResults <= errorCount checkResults
         }
@@ -483,12 +486,10 @@ type internal FSharpConvertActivePatternReturnRefactoring [<ImportingConstructor
                             let converted =
                                 sourceText.WithChanges(ActivePatternReturnConversion.changes sourceText target)
 
-                            let! isUsedAsFunctionValue =
-                                ActivePatternReturnConversion.isUsedAsFunctionValue document checkResults target
+                            let! isUsedAsFunctionValue = ActivePatternReturnConversion.isUsedAsFunctionValue document checkResults target
 
                             if not isUsedAsFunctionValue then
-                                let! convertedFileChecks =
-                                    ActivePatternReturnConversion.convertedFileChecks document checkResults converted
+                                let! convertedFileChecks = ActivePatternReturnConversion.convertedFileChecks document checkResults converted
 
                                 if convertedFileChecks then
                                     let title =
