@@ -379,6 +379,7 @@
     <Compile Include="TypedTree\TypedTreeOps.ExprOps.fs" />
     <Compile Include="TypedTree\TypedTreeOps.Transforms.fsi" />
     <Compile Include="TypedTree\TypedTreeOps.Transforms.fs" />
+    <Compile Include="TypedTree\TypedTreeDiff.fs" />
     <Compile Include="TypedTree\RuntimeAsync.fsi" />
     <Compile Include="TypedTree\RuntimeAsync.fs" />
     <Compile Include="TypedTree\TypedTreePickle.fsi" />
@@ -491,6 +492,7 @@
     <Compile Include="CodeGen\IlxGen.fs" />
     <Compile Include="CodeGen\ILBaselineReader.fs" />
     <Compile Include="CodeGen\HotReloadBaseline.fs" />
+    <Compile Include="HotReload\BuildOutput.fs" />
     <Compile Include="Driver\FxResolver.fsi" />
     <Compile Include="Driver\FxResolver.fs" />
     <Compile Include="DependencyManager/AssemblyResolveHandler.fsi">
