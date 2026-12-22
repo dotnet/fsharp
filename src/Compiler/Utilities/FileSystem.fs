@@ -5,6 +5,8 @@ open System
 open System.IO
 open System.IO.MemoryMappedFiles
 open System.Buffers
+open System.Collections.Generic
+open System.Collections.Immutable
 open System.Reflection
 open System.Threading
 open System.Runtime.InteropServices
@@ -151,6 +153,9 @@ type ByteArrayMemory(bytes: byte[], offset, length) =
         else
             new MemoryStream([||], 0, 0, false) :> Stream
 
+    member _.CopyTo(destination: Span<byte>) =
+        ReadOnlySpan<byte>(bytes, offset, length).CopyTo(destination)
+
 [<Experimental("This FCS API/Type is experimental and subject to change.")>]
 [<Sealed>]
 type SafeUnmanagedMemoryStream =
@@ -273,13 +278,14 @@ type RawByteMemory(addr: nativeptr<byte>, length: int, holder: obj) =
         else
             String.Empty
 
-    override _.Slice(pos, count) =
+    override this.Slice(pos, count) =
         checkCount count
 
         if count > 0 then
             check pos
             check (pos + count - 1)
-            RawByteMemory(NativePtr.add addr pos, count, holder) :> ByteMemory
+            // `this`, not `holder`: a weak cache then finds this memory again while a slice is in use.
+            RawByteMemory(NativePtr.add addr pos, count, this) :> ByteMemory
         else
             ByteArrayMemory(Array.empty, 0, 0) :> ByteMemory
 
@@ -315,6 +321,9 @@ type RawByteMemory(addr: nativeptr<byte>, length: int, holder: obj) =
         else
             new MemoryStream([||], 0, 0, false) :> Stream
 
+    member _.CopyTo(destination: Span<byte>) =
+        ReadOnlySpan<byte>(NativePtr.toVoidPtr addr, length).CopyTo(destination)
+
 [<Struct; NoEquality; NoComparison>]
 type ReadOnlyByteMemory(bytes: ByteMemory) =
 
@@ -336,7 +345,13 @@ type ReadOnlyByteMemory(bytes: ByteMemory) =
     member _.Slice(pos, count) =
         bytes.Slice(pos, count) |> ReadOnlyByteMemory
 
-    member _.CopyTo stream = bytes.CopyTo stream
+    member _.CopyTo(stream: Stream) = bytes.CopyTo stream
+
+    member _.CopyTo(destination: Span<byte>) =
+        match bytes with
+        | :? RawByteMemory as raw -> raw.CopyTo(destination)
+        | :? ByteArrayMemory as array -> array.CopyTo(destination)
+        | _ -> ReadOnlySpan<byte>(bytes.ToArray()).CopyTo(destination)
 
     member _.Copy(srcOffset, dest, destOffset, count) =
         bytes.Copy(srcOffset, dest, destOffset, count)
@@ -354,7 +369,7 @@ module MemoryMappedFileExtensions =
         let length = int64 length
 
         if length = 0L then
-            None
+            ValueNone
         else
             // Try to create a memory mapped file and copy the contents of the given bytes to it.
             // If this fails, then we clean up and return None.
@@ -371,17 +386,27 @@ module MemoryMappedFileExtensions =
                 try
                     use stream = mmf.CreateViewStream(0L, length, MemoryMappedFileAccess.ReadWrite)
                     copyTo stream
-                    Some mmf
+                    ValueSome mmf
                 with _ ->
                     mmf.Dispose()
-                    None
+                    ValueNone
             with _ ->
-                None
+                ValueNone
 
     type MemoryMappedFile with
 
-        static member TryFromByteMemory(bytes: ReadOnlyByteMemory) =
-            trymmf (int64 bytes.Length) bytes.CopyTo
+        static member TryFromByteMemories(chunks: IReadOnlyList<ReadOnlyByteMemory>, length: int64) =
+            trymmf length (fun stream ->
+                let start =
+                    stream.SafeMemoryMappedViewHandle.DangerousGetHandle()
+                    |> NativePtr.ofNativeInt<byte>
+
+                let mutable offset = 0
+
+                for i = 0 to chunks.Count - 1 do
+                    let chunk = chunks[i]
+                    chunk.CopyTo(Span<byte>(NativePtr.toVoidPtr (NativePtr.add start offset), chunk.Length))
+                    offset <- offset + chunk.Length)
 
         static member TryFromMemory(bytes: ReadOnlyMemory<byte>) =
             let length = int64 bytes.Length
@@ -1092,23 +1117,51 @@ type ByteStorage(getByteMemory: unit -> ReadOnlyByteMemory) =
 
     static member FromByteMemory(bytes: ReadOnlyByteMemory) = ByteStorage(fun () -> bytes)
 
-    static member FromByteMemoryAndCopy(bytes: ReadOnlyByteMemory, useBackingMemoryMappedFile: bool) =
-        let length = bytes.Length
+    static member FromByteMemoriesAndCopy(chunks: IReadOnlyList<ReadOnlyByteMemory>, useBackingMemoryMappedFile: bool) =
+        let length =
+            let mutable total = 0L
 
-        if useBackingMemoryMappedFile then
-            match MemoryMappedFile.TryFromByteMemory(bytes) with
-            | Some mmf -> ByteStorage(fun () -> ByteMemory.FromMemoryMappedFile(mmf).Slice(0, length).AsReadOnly())
-            | _ ->
-                let copiedBytes = ByteMemory.FromArray(bytes.ToArray()).AsReadOnly()
-                ByteStorage.FromByteMemory(copiedBytes)
-        else
-            let copiedBytes = ByteMemory.FromArray(bytes.ToArray()).AsReadOnly()
-            ByteStorage.FromByteMemory(copiedBytes)
+            for i = 0 to chunks.Count - 1 do
+                total <- total + int64 chunks[i].Length
+
+            total
+
+        let section =
+            if useBackingMemoryMappedFile && length <= int64 Int32.MaxValue then
+                MemoryMappedFile.TryFromByteMemories(chunks, length)
+            else
+                ValueNone
+
+        let storages = ImmutableArray.CreateBuilder<ByteStorage>(chunks.Count)
+
+        match section with
+        | ValueSome mmf ->
+            let whole =
+                ByteStorage(fun () -> ByteMemory.FromMemoryMappedFile(mmf).Slice(0, int length).AsReadOnly())
+
+            let mutable start = 0
+
+            for i = 0 to chunks.Count - 1 do
+                let offset = start
+                let count = chunks[i].Length
+                storages.Add(ByteStorage(fun () -> whole.GetByteMemory().Slice(offset, count)))
+                start <- start + count
+        | _ ->
+            for i = 0 to chunks.Count - 1 do
+                storages.Add(ByteStorage.FromByteMemory(ByteMemory.FromArray(chunks[i].ToArray()).AsReadOnly()))
+
+        storages.MoveToImmutable()
+
+    static member FromByteMemoryAndCopy(bytes: ReadOnlyByteMemory, useBackingMemoryMappedFile: bool) =
+        let storages =
+            ByteStorage.FromByteMemoriesAndCopy([| bytes |], useBackingMemoryMappedFile)
+
+        storages[0]
 
     static member FromMemoryAndCopy(bytes: ReadOnlyMemory<byte>, useBackingMemoryMappedFile: bool) =
         if useBackingMemoryMappedFile then
             match MemoryMappedFile.TryFromMemory(bytes) with
-            | Some mmf -> ByteStorage(fun () -> ByteMemory.FromMemoryMappedFile(mmf).AsReadOnly())
+            | ValueSome mmf -> ByteStorage(fun () -> ByteMemory.FromMemoryMappedFile(mmf).AsReadOnly())
             | _ ->
                 let copiedBytes = ByteMemory.FromArray(bytes.ToArray()).AsReadOnly()
                 ByteStorage.FromByteMemory(copiedBytes)
