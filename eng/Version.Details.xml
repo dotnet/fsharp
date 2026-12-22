@@ -89,6 +89,10 @@
       <Uri>https://github.com/dotnet/arcade</Uri>
       <Sha>5f02d1df5ffe9b527b61d270f2c9fd2ad9da95d8</Sha>
     </Dependency>
+    <Dependency Name="Microsoft.DotNet.Helix.Sdk" Version="11.0.0-beta.26614.3">
+      <Uri>https://github.com/dotnet/arcade</Uri>
+      <Sha>5f02d1df5ffe9b527b61d270f2c9fd2ad9da95d8</Sha>
+    </Dependency>
     <Dependency Name="optimization.windows_nt-x64.MIBC.Runtime" Version="1.0.0-prerelease.26407.1">
       <Uri>https://dev.azure.com/dnceng/internal/_git/dotnet-optimization</Uri>
       <Sha>e960b77a63b94a4b7c1f077c2d325d003a461d2d</Sha>
