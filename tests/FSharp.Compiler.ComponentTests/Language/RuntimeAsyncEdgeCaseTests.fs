@@ -257,43 +257,56 @@ let outer (n: int) : Task<int> =
 let private ceAwaitInsideTry = """
       IL_0052:  newobj     instance void M/'outer@13-1'::.ctor()
       IL_0057:  stloc.s    V_4
+      IL_0059:  ldc.i4.0
+      IL_005a:  stloc.3
       .try
       {
         .try
         {
-          IL_0059:  ldc.i4.1
-          IL_005a:  call       class [runtime]System.Threading.Tasks.Task [runtime]System.Threading.Tasks.Task::Delay(int32)
-          IL_005f:  call       void [runtime]System.Runtime.CompilerServices.AsyncHelpers::Await(class [runtime]System.Threading.Tasks.Task)
-          IL_0064:  ldloc.0
-          IL_0065:  ldc.i4.1
-          IL_0066:  add
-          IL_0067:  stloc.0
-          IL_0068:  leave.s    IL_0070
+          IL_005b:  ldc.i4.1
+          IL_005c:  call       class [runtime]System.Threading.Tasks.Task [runtime]System.Threading.Tasks.Task::Delay(int32)
+          IL_0061:  call       void [runtime]System.Runtime.CompilerServices.AsyncHelpers::Await(class [runtime]System.Threading.Tasks.Task)
+          IL_0066:  ldloc.0
+          IL_0067:  ldc.i4.1
+          IL_0068:  add
+          IL_0069:  stloc.0
+          IL_006a:  leave.s    IL_0072
 
         }
         finally
         {
-          IL_006a:  ldloc.0
-          IL_006b:  ldc.i4.s   100
-          IL_006d:  add
-          IL_006e:  stloc.0
-          IL_006f:  endfinally
+          IL_006c:  ldloc.0
+          IL_006d:  ldc.i4.s   100
+          IL_006f:  add
+          IL_0070:  stloc.0
+          IL_0071:  endfinally
         }
 """
 
 // (2) `use` disposal emitted AFTER the protected region: the compiler rewrite hoists the awaited
 // DisposeAsync out of the finally — isinst IAsyncDisposable -> DisposeAsync() -> Await(ValueTask).
 let private ceDisposalHoist = """
-      IL_00a2:  isinst     [runtime]System.IAsyncDisposable
-      IL_00a7:  stloc.s    V_9
-      IL_00a9:  ldloc.s    V_9
-      IL_00ab:  brfalse.s  IL_00bf
+      IL_0095:  isinst     [runtime]System.IAsyncDisposable
+      IL_009a:  stloc.s    V_8
+      IL_009c:  ldloc.s    V_8
+      IL_009e:  brfalse.s  IL_00b2
 
-      IL_00ad:  ldloc.s    V_9
-      IL_00af:  stloc.s    V_10
-      IL_00b1:  ldloc.s    V_10
-      IL_00b3:  callvirt   instance valuetype [runtime]System.Threading.Tasks.ValueTask [runtime]System.IAsyncDisposable::DisposeAsync()
-      IL_00b8:  call       void [runtime]System.Runtime.CompilerServices.AsyncHelpers::Await(valuetype [runtime]System.Threading.Tasks.ValueTask)
+      IL_00a0:  ldloc.s    V_8
+      IL_00a2:  stloc.s    V_9
+      IL_00a4:  ldloc.s    V_9
+      IL_00a6:  callvirt   instance valuetype [runtime]System.Threading.Tasks.ValueTask [runtime]System.IAsyncDisposable::DisposeAsync()
+      IL_00ab:  call       void [runtime]System.Runtime.CompilerServices.AsyncHelpers::Await(valuetype [runtime]System.Threading.Tasks.ValueTask)
+"""
+
+// (3) After disposal, an exception the protected region recorded (a local that stays null on success, so
+// nothing is allocated) is rethrown with ExceptionDispatchInfo, keeping the stack trace of its original throw.
+let private ceDisposalRethrow = """
+      IL_00cc:  ldloc.s    V_5
+      IL_00ce:  brfalse.s  IL_00de
+
+      IL_00d0:  ldloc.s    V_5
+      IL_00d2:  call       class [runtime]System.Runtime.ExceptionServices.ExceptionDispatchInfo [runtime]System.Runtime.ExceptionServices.ExceptionDispatchInfo::Capture(class [runtime]System.Exception)
+      IL_00d7:  callvirt   instance void [runtime]System.Runtime.ExceptionServices.ExceptionDispatchInfo::Throw()
 """
 
 // MethodImplOptions.Async (0x2000) is a *method header* flag, not an IL instruction — neither the
@@ -329,7 +342,7 @@ let ``composed CE body: await inside try, hoisted disposal, async flag on the li
     |> withFSharpCoreShippedNet
     |> compile
     |> shouldSucceed
-    |> verifyILContains [ ceAwaitInsideTry; ceDisposalHoist ]
+    |> verifyILContains [ ceAwaitInsideTry; ceDisposalHoist; ceDisposalRethrow ]
     |> withMetadataReader assertAsyncFlagOnLiftedClosureOnly
 
 // DEMO (auduchinok's sequence-points baseline format): source spans interleaved with the IL that
