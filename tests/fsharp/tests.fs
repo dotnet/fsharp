@@ -572,6 +572,7 @@ module CoreTestsPart2 =
             |> Array.filter (fun s -> not (s.Contains("--help' for options")))
             |> Array.filter (fun s -> not (s.Contains("[Loading")))
             |> Array.filter (fun s -> not (s.Contains("Binding session")))
+            |> Array.filter (fun s -> not (s.StartsWith("MSBuild server unavailable", StringComparison.Ordinal)))
             |> (fun lines -> File.WriteAllLines(getfullpath cfg toFile, lines))
 
         removeCDandHelp rawFileOut diffFileOut
