@@ -1239,14 +1239,20 @@ type IncrementalBuilder(initialState: IncrementalBuilderInitialState, state: Inc
     let updateCurrentState (update: IncrementalBuilderState -> IncrementalBuilderState) cache =
         async {
             let! ct = Async.CancellationToken
-            do! semaphore.WaitAsync(ct) |> Async.AwaitTask
+            let enter = semaphore.WaitAsync(ct)
             try
+                do! enter |> Async.AwaitTask
                 ct.ThrowIfCancellationRequested()
                 // Read the state only under the lock: concurrent updates starting from the same stale snapshot
                 // would each build a fresh chain of bound models and lose each other's notifications.
                 currentState <- computeStampedFileNames initialState (update currentState) cache
             finally
-                semaphore.Release() |> ignore
+                // Cancellation can skip the code after a successful WaitAsync, so release whenever the semaphore was taken.
+                try
+                    enter.Wait()
+                    semaphore.Release() |> ignore
+                with _ ->
+                    ()
         }
 
     let checkFileTimeStamps (cache: TimeStampCache) = updateCurrentState id cache
