@@ -119,7 +119,9 @@ let ContainsSuspensionOutsideMarkers (g: TcGlobals) expr =
                     then
                         false
                     else
-                        IsRuntimeAsyncSuspensionExpr g expr || noInterceptF acc expr
+                        match expr with
+                        | Expr.Quote _ -> false
+                        | _ -> IsRuntimeAsyncSuspensionExpr g expr || noInterceptF acc expr
         }
 
     FoldExpr folder false expr
