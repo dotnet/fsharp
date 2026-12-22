@@ -164,8 +164,7 @@ type internal FSharpBlockStructureService [<ImportingConstructor>] () =
 
                 let! parseResults =
                     cancellableTask {
-                        // A cancellation of its own making - the checker relabels the internal ones with
-                        // the caller's token - is no more an answer here than missing options are.
+                        // The checker relabels its own cancellations with the caller's token, so they fall back too.
                         let! parseResults =
                             document.TryGetFSharpParseResultsAsync(nameof (FSharpBlockStructureService))
                             |> CancellableTask.ifCanceledReturn ValueNone
@@ -173,8 +172,6 @@ type internal FSharpBlockStructureService [<ImportingConstructor>] () =
                         match parseResults with
                         | ValueSome parseResults -> return parseResults
                         | ValueNone ->
-                            // Outlining only needs a parse; while the project has no options (loading or
-                            // reloading) parse with the quick ones rather than collapse every region.
                             return!
                                 document
                                     .GetFSharpChecker()

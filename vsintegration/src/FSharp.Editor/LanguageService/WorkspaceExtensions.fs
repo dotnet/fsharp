@@ -553,7 +553,7 @@ type Document with
         match this.GetFsharpParsingOptions() with
         | defines, _ -> defines
 
-    /// Parses the given F# document; ValueNone while its project has no compilation options.
+    /// ValueNone while the project has no compilation options.
     member this.TryGetFSharpParseResultsAsync(userOpName) : CancellableTask<FSharpParseFileResults voption> =
         cancellableTask {
             match! this.TryGetFSharpCompilationOptionsAsync(userOpName) with
