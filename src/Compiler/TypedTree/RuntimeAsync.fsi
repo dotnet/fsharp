@@ -41,5 +41,9 @@ val IsRuntimeAsyncBoundary: g: TcGlobals -> expr: Expr -> bool
 
 val ExistsExpr: predicate: (Expr -> bool) -> expr: Expr -> bool
 
+/// The splices of a quotation without conversion data, such as one inlined from another assembly:
+/// the data cell is not pickled.
+val CollectSplices: g: TcGlobals -> quotedExpr: Expr -> Expr list
+
 /// A suspension that does not run inside the body or recipe of a marker in the same expression.
 val ContainsSuspensionOutsideMarkers: g: TcGlobals -> expr: Expr -> bool

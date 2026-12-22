@@ -609,12 +609,8 @@ match invoke "Quoted" [||] [| box (Task.FromResult 1) |] with
         |> compileExeAndRun
         |> shouldSucceed
 
-    [<InlineData(false)>]
-    [<InlineData(true)>]
-    [<Theory>]
-    let ``Inline members that suspend in a quotation splice throw when called directly`` (optimize: bool) =
-        let library =
-            FSharp """
+    let private quotationLibrary optimize =
+        FSharp """
 module RuntimeAsyncQuotationLibrary
 
 open System.Runtime.CompilerServices
@@ -628,12 +624,16 @@ let inline quoted (t: Task<int>) = <@ AsyncHelpers.Await t @>
 let inline splicedValue (e: Expr<int>) = <@ %e + 1 @>
 let inline quotedAndSplicedValue (t: Task<int>) (e: Expr<int>) = <@ AsyncHelpers.Await t + %e @>
 """
-            |> asLibrary
-            |> withName "RuntimeAsyncQuotationLibrary"
-            |> withLangVersionPreview
-            |> withFSharpCoreShippedNet
-            |> withOptimization optimize
+        |> asLibrary
+        |> withName "RuntimeAsyncQuotationLibrary"
+        |> withLangVersionPreview
+        |> withFSharpCoreShippedNet
+        |> withOptimization optimize
 
+    [<InlineData(false)>]
+    [<InlineData(true)>]
+    [<Theory>]
+    let ``Inline members that suspend in a quotation splice throw when called directly`` (optimize: bool) =
         FSharp """
 module RuntimeAsyncQuotationConsumer
 
@@ -690,9 +690,50 @@ if not failures.IsEmpty then
         |> withLangVersionPreview
         |> withFSharpCoreShippedNet
         |> withOptimization optimize
-        |> withReferences [ library ]
+        |> withReferences [ quotationLibrary optimize ]
         |> asExe
         |> compileExeAndRun
+        |> shouldSucceed
+
+    let private compileSpanUseAfterImportedQuotation optimize quotation =
+        FSharp $"""
+module RuntimeAsyncQuotationSpanConsumer
+
+open System
+open System.Threading.Tasks
+open Microsoft.FSharp.Core.CompilerServices
+open Microsoft.FSharp.Quotations
+open RuntimeAsyncQuotationLibrary
+
+let run (array: int[]) (t: Task<Expr<int>>) (e: Expr<int>) =
+    StateMachineHelpers.__runtimeAsyncReturn (
+        let span = ReadOnlySpan<int>(array)
+        let quotation = {quotation}
+        struct (quotation, span.Length))
+"""
+        |> withLangVersionPreview
+        |> withFSharpCoreShippedNet
+        |> withOptimization optimize
+        |> withReferences [ quotationLibrary optimize ]
+        |> compile
+
+    [<InlineData(false, "spliced t")>]
+    [<InlineData(true, "spliced t")>]
+    [<InlineData(false, "splicedInNestedQuotation t")>]
+    [<InlineData(true, "splicedInNestedQuotation t")>]
+    [<Theory>]
+    let ``runtime async rejects a span used after a suspension in an imported quotation splice`` (optimize: bool, quotation: string) =
+        compileSpanUseAfterImportedQuotation optimize quotation
+        |> shouldFail
+        |> withErrorCode 3919
+
+    [<InlineData(false, "splicedValue e")>]
+    [<InlineData(true, "splicedValue e")>]
+    [<InlineData(false, "quotedAndSplicedValue (Task.FromResult 1) e")>]
+    [<InlineData(true, "quotedAndSplicedValue (Task.FromResult 1) e")>]
+    [<Theory>]
+    let ``runtime async allows a span used after an imported quotation that does not suspend`` (optimize: bool, quotation: string) =
+        compileSpanUseAfterImportedQuotation optimize quotation
         |> shouldSucceed
 
     [<Fact>]
