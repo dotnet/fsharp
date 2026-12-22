@@ -3,6 +3,9 @@
 namespace FSharp.Build.UnitTests
 
 open System
+open System.Diagnostics
+open System.IO
+open System.Runtime.InteropServices
 open System.Threading
 open System.Threading.Tasks
 open Microsoft.Build.Framework
@@ -98,3 +101,29 @@ module BuildTaskTestHelpers =
         )
 
         [| for task in tasks -> task.Result |]
+
+    // The repo-local SDK when present, otherwise the one the build put on PATH (e.g. a machine-wide install).
+    let private dotnetDirectory =
+        lazy
+            let dotnetExe = if RuntimeInformation.IsOSPlatform OSPlatform.Windows then "dotnet.exe" else "dotnet"
+
+            [ Path.Combine(TestFramework.repoRoot, ".dotnet")
+              for entry in Environment.GetEnvironmentVariable("PATH").Split(Path.PathSeparator) do
+                  let entry = entry.Trim('"')
+                  if entry <> "" then entry ]
+            |> List.find (fun dir -> File.Exists(Path.Combine(dir, dotnetExe)))
+            |> Path.GetFullPath
+
+    /// A directory containing the dotnet host that `from` can reach with a relative path.
+    let relativelyReachableDotnetDirectory (from: DirectoryInfo) =
+        let dotnetDirectory = dotnetDirectory.Value
+
+        if String.Equals(Path.GetPathRoot dotnetDirectory, Path.GetPathRoot from.FullName, StringComparison.OrdinalIgnoreCase) then
+            dotnetDirectory
+        else
+            // No relative path crosses Windows volumes, so junction the SDK into `from`.
+            let link = Path.Combine(from.FullName, "dotnet")
+            use mklink = Process.Start(ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{dotnetDirectory}\" >nul", UseShellExecute = false))
+            mklink.WaitForExit()
+            Assert.Equal(0, mklink.ExitCode)
+            link

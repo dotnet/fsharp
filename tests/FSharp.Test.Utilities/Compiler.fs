@@ -2553,12 +2553,14 @@ $ code --diff {outFile} {expectedFile}
 
     /// Run an F# tool (FSI or FSC) as a subprocess. Shared helper for runFsiProcess / runFscProcess.
     let private runToolProcess (toolPath: string) (args: string list) : ProcessResult =
+        let quote (arg: string) =
+            if arg.IndexOfAny([| ' '; '\t' |]) >= 0 && not (arg.StartsWith("\"", StringComparison.Ordinal)) then $"\"{arg}\"" else arg
 #if NETCOREAPP
         let exe = TestFramework.initialConfig.DotNetExe
-        let arguments = toolPath + " " + (args |> String.concat " ")
+        let arguments = quote toolPath + " " + (args |> List.map quote |> String.concat " ")
 #else
         let exe = toolPath
-        let arguments = args |> String.concat " "
+        let arguments = args |> List.map quote |> String.concat " "
 #endif
         let exitCode, stdout, stderr = Commands.executeProcess exe arguments (Directory.GetCurrentDirectory())
         { ExitCode = exitCode; StdOut = stdout; StdErr = stderr }

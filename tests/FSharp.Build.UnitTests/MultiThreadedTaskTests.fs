@@ -210,7 +210,7 @@ type FscFsiMultiThreadedTaskTests() =
                                 toolPaths.Add pathToTool
                                 base.GetProcessStartInfo(pathToTool, commands, responseFileSwitch) }
 
-                let toolDirectory = Path.GetFullPath(Path.Combine(TestFramework.repoRoot, ".dotnet")) + string Path.DirectorySeparatorChar
+                let toolDirectory = relativelyReachableDotnetDirectory directory + string Path.DirectorySeparatorChar
                 let projectDirectory = Uri(directory.FullName + string Path.DirectorySeparatorChar)
                 task.ToolPath <- projectDirectory.MakeRelativeUri(Uri(toolDirectory)).ToString() |> Uri.UnescapeDataString
                 task.ToolExe <- if RuntimeInformation.IsOSPlatform OSPlatform.Windows then "dotnet.exe" else "dotnet"

@@ -19,7 +19,12 @@ let repetitions = int (option "--repetitions" "3")
 let projectCount = int (option "--projects" "16")
 if projectCount < 4 || repetitions < 1 then failwith "Require --projects >= 4 and --repetitions >= 1"
 let repo = Path.GetFullPath(Path.Combine(__SOURCE_DIRECTORY__, "../../.."))
-let dotnet = Path.Combine(repo, ".dotnet", if OperatingSystem.IsWindows() then "dotnet.exe" else "dotnet")
+let dotnetExe = if OperatingSystem.IsWindows() then "dotnet.exe" else "dotnet"
+// The repo-local SDK when present, otherwise the dotnet host running this script (e.g. a machine-wide install).
+let dotnetRoot =
+    let repoLocal = Path.Combine(repo, ".dotnet")
+    if File.Exists(Path.Combine(repoLocal, dotnetExe)) then repoLocal else Path.GetDirectoryName Environment.ProcessPath
+let dotnet = Path.Combine(dotnetRoot, dotnetExe)
 let root = Path.Combine(repo, "artifacts", "MultithreadedTasks", DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff"))
 let cwd = Path.Combine(root, "unrelated-cwd")
 Directory.CreateDirectory cwd |> ignore
@@ -53,7 +58,7 @@ let succeed label arguments =
 
 let _, sdk = succeed "sdk" [ "--version" ]
 let _, msbuild = succeed "msbuild" [ "msbuild"; "-version"; "-nologo" ]
-let sdkPath = Path.Combine(repo, ".dotnet", "sdk", sdk.Trim())
+let sdkPath = Path.Combine(dotnetRoot, "sdk", sdk.Trim())
 let product = Path.Combine(repo, "artifacts", "bin", "fsc", configuration, "net11.0")
 let taskProduct = Path.Combine(repo, "artifacts", "bin", "FSharp.Build", configuration, "netstandard2.0")
 let taskAssembly = Path.Combine(taskProduct, "FSharp.Build.dll")
