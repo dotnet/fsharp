@@ -851,7 +851,8 @@ let rec BuildSwitch inpExprOpt g isNullFiltered expr edges dflt m =
                     compactify (Some (h :: prev :: moreprev)) t
                 | Const.UInt16 iprev, Const.UInt16 inext when int32 iprev+1 = int32 inext ->
                     compactify (Some (h :: prev :: moreprev)) t
-                | Const.UInt32 iprev, Const.UInt32 inext when int32 iprev+1 = int32 inext ->
+                // IlxGen switches on the int32 image, so a group must not span 0x7FFFFFFFu -> 0x80000000u
+                | Const.UInt32 iprev, Const.UInt32 inext when iprev + 1u = inext && inext <> 0x80000000u ->
                     compactify (Some (h :: prev :: moreprev)) t
                 | Const.Char cprev, Const.Char cnext when (int32 cprev + 1 = int32 cnext) ->
                     compactify (Some (h :: prev :: moreprev)) t
