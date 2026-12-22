@@ -111,6 +111,10 @@ type private DiffTestHarness(?otherOptions: string array) =
 
         tcGlobals, implFile
 
+    member this.CompileDeclaration(declaration: string) =
+        this.Rewrite("module Library\nlet unchanged () = ()\n" + declaration + "\n")
+        this.Compile()
+
     member _.Diff baseline updated =
         let tcGlobals, baselineImpl = baseline
         let _, updatedImpl = updated
@@ -224,9 +228,7 @@ type TypedTreeDiffTests() =
     [<InlineData("type C() = static member val P = 1 with get, set", "type C() = static member val P = 2 with get, set")>]
     member _.``edits to exception layout or one-time initialization require restart`` (before: string, after: string) =
         use harness = new DiffTestHarness()
-        let compile declaration =
-            harness.Rewrite("module Library\nlet unchanged () = ()\n" + declaration + "\n")
-            harness.Compile()
+        let compile = harness.CompileDeclaration
 
         let baseline = compile before
         let unchanged = harness.Diff baseline (compile before)
@@ -284,9 +286,7 @@ type TypedTreeDiffTests() =
         =
         use harness = new DiffTestHarness()
 
-        let compile declaration =
-            harness.Rewrite("module Library\nlet unchanged () = ()\n" + declaration + "\n")
-            harness.Compile()
+        let compile = harness.CompileDeclaration
 
         let baseline = compile before
         let unchanged = harness.Diff baseline (compile before)
@@ -308,11 +308,7 @@ type TypedTreeDiffTests() =
         =
         use harness = new DiffTestHarness()
 
-        let compile declaration =
-            harness.Rewrite("module Library\nlet unchanged () = ()\n" + declaration + "\n")
-            harness.Compile()
-
-        let changed = harness.Diff (compile before) (compile after)
+        let changed = harness.Diff (harness.CompileDeclaration before) (harness.CompileDeclaration after)
 
         Assert.Contains(
             changed.RudeEdits,
@@ -334,11 +330,7 @@ type TypedTreeDiffTests() =
         =
         use harness = new DiffTestHarness()
 
-        let compile declaration =
-            harness.Rewrite("module Library\nlet unchanged () = ()\n" + declaration + "\n")
-            harness.Compile()
-
-        let changed = harness.Diff (compile before) (compile after)
+        let changed = harness.Diff (harness.CompileDeclaration before) (harness.CompileDeclaration after)
         let edit = Assert.Single(changed.RudeEdits)
         Assert.Equal(RudeEditKind.DeclarationAdded, edit.Kind)
         Assert.Equal(kind, string edit.Symbol.Value.Kind)

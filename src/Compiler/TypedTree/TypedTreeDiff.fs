@@ -20,7 +20,7 @@ open FSharp.Compiler.TypedTreeOps
 type SymbolKind =
     | Value
     | Entity
-    /// An instance field of a class. The stamp is the stamp of the class.
+    /// The stamp identifies the declaring class.
     | Field
 
 /// Identifies the emitted method or accessor represented by a value.
@@ -1096,7 +1096,6 @@ and private snapshotModuleContents g denv path snapshots contents =
     | ModuleOrNamespaceContents.TMDefs defs -> (snapshots, defs) ||> List.fold (snapshotModuleContents g denv path)
     | ModuleOrNamespaceContents.TMDefLet(binding, _) -> addBinding path (snapshotBinding g denv path binding) snapshots
     | ModuleOrNamespaceContents.TMDefRec(_, _, tycons, moduleBindings, _) ->
-        // Validate expression identity before the constructor binding walk.
         let snapshots =
             List.fold (snapshotModuleBinding g denv path) snapshots moduleBindings
 
