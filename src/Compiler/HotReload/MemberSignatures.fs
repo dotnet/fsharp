@@ -1,6 +1,7 @@
 module internal FSharp.Compiler.HotReload.MemberSignatures
 
 open Internal.Utilities.Library
+
 open FSharp.Compiler.AbstractIL.IL
 open FSharp.Compiler.TcGlobals
 open FSharp.Compiler.TypedTree
@@ -33,15 +34,21 @@ let rec private tryTypeIdentityFromTType (g: TcGlobals) (typarOrdinals: Map<Stam
     let tryEncodeGenericArgs (args: TType list) =
         let encoded =
             args
-            |> List.filter (function
-                | TType_measure _ -> false
-                | _ -> true)
+            |> List.filter (isMeasureTy g >> not)
             |> List.map (tryTypeIdentityFromTType g typarOrdinals)
 
         if encoded |> List.exists Option.isNone then
             None
         else
             Some(encoded |> List.choose id)
+
+    let tryPointerIdentity elementType =
+        // Generic native pointers erase to native int in method signatures.
+        if (freeInTypes CollectTypars [ elementType ]).FreeTypars.IsEmpty then
+            tryTypeIdentityFromTType g typarOrdinals elementType
+            |> Option.map RuntimeTypeIdentity.PointerType
+        else
+            None
 
     match ty with
     | TType_forall(typars, bodyTy) when List.forall (fun (typar: Typar) -> typar.IsErased) typars ->
@@ -59,16 +66,8 @@ let rec private tryTypeIdentityFromTType (g: TcGlobals) (typarOrdinals: Map<Stam
 
         tryTypeIdentityFromTType g typarOrdinals elementType
         |> Option.map RuntimeTypeIdentity.ByRefType
-    | _ when isNativePtrTy g ty ->
-        // Generic native pointers erase to native int in method signatures.
-        let elementType = destNativePtrTy g ty
-
-        if (freeInTypes CollectTypars [ elementType ]).FreeTypars.IsEmpty then
-            tryTypeIdentityFromTType g typarOrdinals elementType
-            |> Option.map RuntimeTypeIdentity.PointerType
-        else
-            None
-    | TType_app(tcref, tinst, _) ->
+    | _ when isNativePtrTy g ty -> tryPointerIdentity (destNativePtrTy g ty)
+    | AppTy g (tcref, tinst) ->
         // Independent compilations have distinct intrinsic type references. Their IL representation stays stable.
         match tcref.CompiledRepresentation, tinst with
         | CompiledTypeRepr.ILAsmOpen(ILType.Array(shape, ILType.TypeVar 0us)), [ elementType ] ->
@@ -81,11 +80,7 @@ let rec private tryTypeIdentityFromTType (g: TcGlobals) (typarOrdinals: Map<Stam
             typeSpec.TypeRef.FullName = "System.IntPtr"
             && tcref.LogicalName = g.nativeptr_tcr.LogicalName
             ->
-            if (freeInTypes CollectTypars [ elementType ]).FreeTypars.IsEmpty then
-                tryTypeIdentityFromTType g typarOrdinals elementType
-                |> Option.map RuntimeTypeIdentity.PointerType
-            else
-                None
+            tryPointerIdentity elementType
         | _ ->
             try
                 let fullName = tcref.CompiledRepresentationForNamedType.FullName
@@ -101,11 +96,12 @@ let rec private tryTypeIdentityFromTType (g: TcGlobals) (typarOrdinals: Map<Stam
         | Some domainIdentity, Some rangeIdentity ->
             Some(runtimeNamedTypeIdentity "Microsoft.FSharp.Core.FSharpFunc`2" [ domainIdentity; rangeIdentity ])
         | _ -> None
-    | TType_ucase _ -> None
     | TType_var(typar, _) ->
         Map.tryFind typar.Stamp typarOrdinals
         |> Option.map RuntimeTypeIdentity.TypeVariable
-    | TType_measure _ -> None
+    | TType_measure _
+    | TType_ucase _
+    | TType_app _ -> None
 
 let private tryGetMethodTyparOrdinals (g: TcGlobals) (var: Val) =
     var.ValReprInfo
@@ -160,7 +156,6 @@ let private tryGetReturnTypeIdentity (g: TcGlobals) (typarOrdinals: Map<Stamp, i
             match returnTy with
             | None -> Some RuntimeTypeIdentity.VoidType
             | Some ty ->
-                // Independent compilations can use different unit tycon references.
                 match tryTypeIdentityFromTType g typarOrdinals ty with
                 | Some(RuntimeTypeIdentity.NamedType(unitName, [])) when unitName = "Microsoft.FSharp.Core.Unit" ->
                     Some RuntimeTypeIdentity.VoidType
