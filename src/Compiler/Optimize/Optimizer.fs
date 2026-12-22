@@ -5093,8 +5093,9 @@ and OptimizeBinding cenv isRec env (TBind(vref, expr, spBind)) =
             // local) so it does not trip this check. Values that are themselves inline are
             // excluded, as they are expanded transitively when the outer member is inlined.
             let fvs = freeInExpr CollectLocals exprOptimized
-            if fvs.FreeLocals |> Zset.exists (fun v -> not v.ShouldInline && not (canAccessFromEverywhere v.Accessibility)) then
-                errorR(Error(FSComp.SR.optValueMarkedInlineButIncomplete(richTextOfValName g vref), vref.Range))
+            match fvs.FreeLocals |> Zset.elements |> List.tryFind (fun v -> not v.ShouldInline && not (canAccessFromEverywhere v.Accessibility)) with
+            | Some v -> errorR(Error(FSComp.SR.optValueMarkedInlineUsesInaccessibleValue(richTextOfValName g vref, richTextOfValName g v), vref.Range))
+            | None -> ()
 
         let env = BindInternalLocalVal cenv vref (mkValInfo einfo vref) env
 

@@ -47,6 +47,11 @@
         <target state="new">{0} should not be aliased.</target>
         <note />
       </trans-unit>
+      <trans-unit id="chkCantStoreByrefLikeValue">
+        <source>The type '{0}' cannot store the byref-like value of field '{1}' of type '{2}'. Only byref-like structs ([&lt;IsByRefLike; Struct&gt;]) can contain byref-like fields.</source>
+        <target state="new">The type '{0}' cannot store the byref-like value of field '{1}' of type '{2}'. Only byref-like structs ([&lt;IsByRefLike; Struct&gt;]) can contain byref-like fields.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="chkConstructorWithArgumentsOnStaticClasses">
         <source>If a type uses both [&lt;Sealed&gt;] and [&lt;AbstractClass&gt;] attributes, it means it is static. Constructor with arguments is not allowed.</source>
         <target state="translated">형식이 [&lt;Sealed&gt;] 및 [&lt;AbstractClass&gt;] 특성을 모두 사용하는 경우 정적임을 의미합니다. 인수가 있는 생성자는 허용되지 않습니다.</target>
@@ -65,6 +70,11 @@
       <trans-unit id="chkDuplicatedMethodParameter">
         <source>Duplicate parameter. The parameter '{0}' has been used more that once in this method.</source>
         <target state="translated">매개 변수가 중복되었습니다. 이 메소드에서 매개 변수 '{0}'이(가) 두 번 이상 사용되었습니다.</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="chkErrorUseOfByrefType">
+        <source>The byref type '{0}' cannot be used as a type argument or field type here.</source>
+        <target state="new">The byref type '{0}' cannot be used as a type argument or field type here.</target>
         <note />
       </trans-unit>
       <trans-unit id="chkExplicitFieldsDeclarationsOnStaticClasses">
@@ -847,6 +857,11 @@
         <target state="new">An inline member cannot use 'base' or protected members unless those uses can be eliminated before the member itself is inlined.</target>
         <note />
       </trans-unit>
+      <trans-unit id="optValueMarkedInlineUsesInaccessibleValue">
+        <source>The value '{0}' was marked inline but its implementation makes use of '{1}', which is internal or private and not sufficiently accessible</source>
+        <target state="new">The value '{0}' was marked inline but its implementation makes use of '{1}', which is internal or private and not sufficiently accessible</target>
+        <note />
+      </trans-unit>
       <trans-unit id="optsAllSigs">
         <source>Print the inferred interfaces of all compilation files to associated signature files</source>
         <target state="translated">모든 컴파일 파일의 유추된 인터페이스를 관련 서명 파일로 인쇄합니다.</target>
@@ -1367,6 +1382,11 @@
         <target state="new">Expected unit-of-measure type parameter must be marked with the [&lt;Measure&gt;] attribute.</target>
         <note />
       </trans-unit>
+      <trans-unit id="tcFixedNotAllowedInModuleOrClassLet">
+        <source>'fixed' cannot be used in a module-level or class 'let' binding. Move the 'use x = fixed expr' declaration into a function or method.</source>
+        <target state="new">'fixed' cannot be used in a module-level or class 'let' binding. Move the 'use x = fixed expr' declaration into a function or method.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="tcGenericAttributesNotSupported">
         <source>Generic attribute types are not supported in F#. The type '{0}' has type parameters and cannot be used as an attribute.</source>
         <target state="new">Generic attribute types are not supported in F#. The type '{0}' has type parameters and cannot be used as an attribute.</target>
@@ -1750,6 +1770,11 @@
       <trans-unit id="tcTypeDoesNotHaveAnyNull">
         <source>The type '{0}' does not support a nullness qualification.</source>
         <target state="new">The type '{0}' does not support a nullness qualification.</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="tcTypeUsedAsUnitOfMeasurePrefix">
+        <source>'{0}' is a type, not a unit of measure, so it cannot be used as a prefix argument to '{1}'. Did you mean '{2} {3}' or '{4}&lt;{5}&gt;'?</source>
+        <target state="new">'{0}' is a type, not a unit of measure, so it cannot be used as a prefix argument to '{1}'. Did you mean '{2} {3}' or '{4}&lt;{5}&gt;'?</target>
         <note />
       </trans-unit>
       <trans-unit id="tcUnableToParseInterpolatedString">
@@ -3018,8 +3043,8 @@
         <note />
       </trans-unit>
       <trans-unit id="chkErrorUseOfByref">
-        <source>A type instantiation involves a byref type. This is not permitted by the rules of Common IL.</source>
-        <target state="translated">형식 인스턴스에 byref 형식이 포함되어 있습니다. 이는 공통 IL의 규칙에서 허용되지 않습니다.</target>
+        <source>The byref-like type '{0}' cannot be used as a type argument or field type here. Only byref-like structs and .NET type parameters declared with 'allows ref struct' accept byref-like types.</source>
+        <target state="new">The byref-like type '{0}' cannot be used as a type argument or field type here. Only byref-like structs and .NET type parameters declared with 'allows ref struct' accept byref-like types.</target>
         <note />
       </trans-unit>
       <trans-unit id="chkErrorContainsCallToRethrow">
@@ -3143,8 +3168,8 @@
         <note />
       </trans-unit>
       <trans-unit id="chkCantStoreByrefValue">
-        <source>A type would store a byref typed value. This is not permitted by Common IL.</source>
-        <target state="translated">형식에 byref 형식의 값이 저장됩니다. 이는 공통 IL에서 허용되지 않습니다.</target>
+        <source>The type '{0}' cannot store the byref value of field '{1}' of type '{2}'. F# does not support byref fields.</source>
+        <target state="new">The type '{0}' cannot store the byref value of field '{1}' of type '{2}'. F# does not support byref fields.</target>
         <note />
       </trans-unit>
       <trans-unit id="chkDuplicateMethod">
@@ -6480,11 +6505,6 @@
       <trans-unit id="impImportedAssemblyUsesNotPublicType">
         <source>An imported assembly uses the type '{0}' but that type is not public</source>
         <target state="translated">가져온 어셈블리가 '{0}' 형식을 사용하지만 해당 형식이 public이 아닙니다.</target>
-        <note />
-      </trans-unit>
-      <trans-unit id="optValueMarkedInlineButIncomplete">
-        <source>The value '{0}' was marked inline but its implementation makes use of an internal or private function which is not sufficiently accessible</source>
-        <target state="translated">값 '{0}'이(가) inline으로 표시되었지만 해당 구현이 충분히 액세스할 수 없는 내부 또는 개인 함수를 사용합니다.</target>
         <note />
       </trans-unit>
       <trans-unit id="optValueMarkedInlineButWasNotBoundInTheOptEnv">
