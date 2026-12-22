@@ -68,7 +68,7 @@ let main argv =
                 failwith $"fsc exit {result.ExitCode}\nstdout:{result.StdOut}\nstderr:{result.StdErr}"
             use pe = new PEReader(File.OpenRead out)
             let md = pe.GetMetadataReader()
-            let hex (blob: BlobHandle) = Convert.ToHexString(md.GetBlobBytes blob)
+            let hex (blob: BlobHandle) = BitConverter.ToString(md.GetBlobBytes blob).Replace("-", "")
             [ for h in md.MethodDefinitions do
                   let m = md.GetMethodDefinition h
                   md.GetString m.Name, hex m.Signature
