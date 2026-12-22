@@ -654,7 +654,7 @@ type private Engine(solution: Solution, toStruct: bool, userOpName: string) =
 
     member this.ForEachUse (symbolUse: FSharpSymbolUse) (source: Source) (declaration: range) (visit: Source -> range -> unit) =
         cancellableTask {
-            let! uses = SymbolHelpers.getSymbolUses symbolUse source.Document source.Check
+            let! uses = SymbolHelpers.getSymbolUses symbolUse source.Document source.Check RelatedSymbolUseKind.None
 
             for useDocument, useRange in uses do
                 if not (isDeclaration useRange declaration) then
@@ -800,6 +800,19 @@ type private Engine(solution: Solution, toStruct: bool, userOpName: string) =
         tryParameterPosition pat path
         |> ValueOption.iter (fun struct (name, group, index) -> this.EnqueueParameter source name group index)
 
+    // A use the propagation cannot follow shows up as an error in a file it visited.
+    member _.StillCompiles(converted: Solution) =
+        cancellableTask {
+            let mutable compiles = true
+
+            for KeyValue(documentId, source) in sources do
+                if compiles then
+                    let! _, checkResults = converted.GetDocument(documentId).GetFSharpParseAndCheckResultsAsync userOpName
+                    compiles <- errorCount checkResults <= errorCount source.Check
+
+            return compiles
+        }
+
     member this.Run(document: Document, caretNode: CaretNode) =
         cancellableTask {
             let! source = this.Load document
@@ -833,18 +846,6 @@ type private Engine(solution: Solution, toStruct: bool, userOpName: string) =
             | _ -> return ValueNone
         }
 
-    // A use the propagation cannot follow shows up as an error in a file it visited.
-    member _.StillCompiles(converted: Solution) =
-        cancellableTask {
-            let mutable compiles = true
-
-            for KeyValue(documentId, source) in sources do
-                if compiles then
-                    let! _, checkResults = converted.GetDocument(documentId).GetFSharpParseAndCheckResultsAsync userOpName
-                    compiles <- errorCount checkResults <= errorCount source.Check
-
-            return compiles
-        }
 
 let tryConvert (document: Document) (caretNode: CaretNode) (userOpName: string) =
     Engine(document.Project.Solution, not (isStructNode caretNode), userOpName).Run(document, caretNode)
