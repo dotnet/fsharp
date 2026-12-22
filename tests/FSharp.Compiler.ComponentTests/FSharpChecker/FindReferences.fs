@@ -968,6 +968,35 @@ let explicitNested = { outer with Inner = { state with Count = 3 } }
         }
 
     [<Fact>]
+    let ``the obsolete option overload of GetUsesOfSymbolInFile hands the kinds on like the struct option one`` () =
+        let source = """
+type Record = { Count: int }
+let record = { Count = 0 }
+let updated = { record with Count = 1 }
+"""
+        checkAllSymbols source (fun result allUses ->
+            let symbol = (allUses |> Seq.find (fun su -> su.IsFromDefinition && su.Symbol.DisplayName = "Record")).Symbol
+
+            let current (kinds: RelatedSymbolUseKind voption) =
+                result.GetUsesOfSymbolInFile(symbol, ?relatedSymbolKinds = kinds) |> Array.map _.Range
+
+            #nowarn "44"
+            let obsolete (kinds: RelatedSymbolUseKind option) =
+                result.GetUsesOfSymbolInFileWithOptionKinds(symbol, kinds) |> Array.map _.Range
+            #warnon "44"
+
+            // Compiles only while F# sees one GetUsesOfSymbolInFile: next to a second overload,
+            // the argument without a type annotation is ambiguous (FS0041).
+            let named relatedSymbolKinds =
+                result.GetUsesOfSymbolInFile(symbol, relatedSymbolKinds = relatedSymbolKinds) |> Array.map _.Range
+
+            let kinds = RelatedSymbolUseKind.CopyAndUpdateRecord
+            Assert.Equal<range array>(current (ValueSome kinds), named kinds)
+            Assert.Equal<range array>(current ValueNone, obsolete None)
+            Assert.Equal<range array>(current (ValueSome kinds), obsolete (Some kinds))
+            Assert.True((obsolete (Some kinds)).Length > (obsolete None).Length))
+
+    [<Fact>]
     let ``Find references of record type includes copy-and-update`` () =
         let source = """
 type Model = { V: string; I: int }
@@ -1156,11 +1185,11 @@ module XmlDocParameters =
 
             let usesOf kinds = result.GetUsesOfSymbolInFile(symbol, ?relatedSymbolKinds = kinds) |> Seq.map _.Range
 
-            usesOf None |> expectRanges codeRanges
-            usesOf (Some RelatedSymbolUseKind.AllInCode) |> expectRanges codeRanges
-            usesOf (Some legacyAll) |> expectRanges codeRanges
-            usesOf (Some RelatedSymbolUseKind.XmlDocParameter) |> expectRanges allRanges
-            usesOf (Some RelatedSymbolUseKind.AllInCodeAndDocs) |> expectRanges allRanges)
+            usesOf ValueNone |> expectRanges codeRanges
+            usesOf (ValueSome RelatedSymbolUseKind.AllInCode) |> expectRanges codeRanges
+            usesOf (ValueSome legacyAll) |> expectRanges codeRanges
+            usesOf (ValueSome RelatedSymbolUseKind.XmlDocParameter) |> expectRanges allRanges
+            usesOf (ValueSome RelatedSymbolUseKind.AllInCodeAndDocs) |> expectRanges allRanges)
 
     [<Theory>]
     [<InlineData("""

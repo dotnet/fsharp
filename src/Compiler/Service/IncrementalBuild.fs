@@ -567,32 +567,7 @@ type FrameworkImportsCache(size) =
         let node = this.GetNode(tcConfig, frameworkDLLs, nonFrameworkResolutions)
         let! tcGlobals, frameworkTcImports = node.GetOrComputeValue()
 
-        // If the tcGlobals was loaded from a different project, langVersion, realsig and pathMap may be
-        // different for each cached project.  So here we create a new tcGlobals, with the existing framework
-        // values and the updated realsig, langversion and pathMap
-        let tcGlobals =
-            if tcGlobals.langVersion <> tcConfig.langVersion
-                || tcGlobals.realsig <> tcConfig.realsig
-                || tcGlobals.pathMap <> tcConfig.pathMap then
-                    TcGlobals(
-                        tcGlobals.compilingFSharpCore,
-                        tcGlobals.ilg,
-                        tcGlobals.fslibCcu,
-                        tcGlobals.directoryToResolveRelativePaths,
-                        tcGlobals.isInteractive,
-                        tcGlobals.checkNullness,
-                        tcGlobals.useReflectionFreeCodeGen,
-                        tcGlobals.tryFindSysTypeCcuHelper,
-                        tcGlobals.emitDebugInfoInQuotations,
-                        tcGlobals.noDebugAttributes,
-                        tcConfig.pathMap,
-                        tcConfig.langVersion,
-                        tcConfig.realsig,
-                        tcConfig.compilationMode
-                    )
-
-            else
-                tcGlobals
+        let tcGlobals = TcGlobalsForTcConfig tcConfig tcGlobals
 
         return tcGlobals, frameworkTcImports, nonFrameworkResolutions, unresolved
       }
@@ -722,9 +697,12 @@ module IncrementalBuilderHelpers =
             try
                 let! tcImports = TcImports.BuildNonFrameworkTcImports(tcConfigP, frameworkTcImports, nonFrameworkResolutions, unresolvedReferences, dependencyProvider)
 #if !NO_TYPEPROVIDERS
-                tcImports.GetCcusExcludingBase() |> Seq.iter (fun ccu ->
+                tcImports.GetTypeProviderCcusExcludingBase() |> ImmutableArray.iter (fun ccu ->
                     // When a CCU reports an invalidation, merge them together and just report a
                     // general "imports invalidated". This triggers a rebuild.
+                    //
+                    // Only a ccu that hosts type providers can report an invalidation. Subscribing to the others would leave
+                    // one more handler that nothing removes on every ccu shared between projects, for every builder created.
                     //
                     // We are explicit about what the handler closure captures to help reason about the
                     // lifetime of captured objects, especially in case the type provider instance gets leaked
@@ -1467,6 +1445,7 @@ type IncrementalBuilder(initialState: IncrementalBuilderInitialState, state: Inc
         (
             legacyReferenceResolver,
             defaultFSharpBinariesDir,
+            fsharpBinariesDirOverride,
             frameworkTcImportsCache: FrameworkImportsCache,
             loadClosureOpt: LoadClosure option,
             sourceFiles: string list,
@@ -1530,6 +1509,7 @@ type IncrementalBuilder(initialState: IncrementalBuilderInitialState, state: Inc
                          defaultCopyFSharpCore=CopyFSharpCoreFlag.No,
                          tryGetMetadataSnapshot=tryGetMetadataSnapshot,
                          sdkDirOverride=sdkDirOverride,
+                         fsharpBinariesDirOverride=fsharpBinariesDirOverride,
                          rangeForErrors=range0)
 
                 tcConfigB.primaryAssembly <-
@@ -1674,7 +1654,7 @@ type IncrementalBuilder(initialState: IncrementalBuilderInitialState, state: Inc
             // For projects create a fresh one for the project.
             let dependencyProvider =
                 match dependencyProvider with
-                | None -> new DependencyProvider()
+                | None -> new DependencyProvider(fsharpBinariesDirOverride)
                 | Some dependencyProvider -> dependencyProvider
 
             let defaultTimeStamp = DateTime.UtcNow
