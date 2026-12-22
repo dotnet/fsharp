@@ -63,6 +63,15 @@ module private DotLambdaConversion =
         comments
         |> List.exists (fun (CommentTrivia.LineComment comment | CommentTrivia.BlockComment comment) -> Range.rangeContainsRange m comment)
 
+    // A name in an inactive branch is bound again by the parameter this conversion introduces or removes.
+    let hasConditionalDirectiveIn (directives: ConditionalDirectiveTrivia list) (m: range) =
+        directives
+        |> List.exists (fun
+            (ConditionalDirectiveTrivia.If(range = directive)
+            | ConditionalDirectiveTrivia.Elif(range = directive)
+            | ConditionalDirectiveTrivia.Else(range = directive)
+            | ConditionalDirectiveTrivia.EndIf(range = directive)) -> Range.rangeContainsRange m directive)
+
     let rec lastOffsideSensitiveLine (expr: SynExpr) =
         match expr with
         | SynExpr.App(flag = ExprAtomicFlag.Atomic; funcExpr = func) -> lastOffsideSensitiveLine func
@@ -125,10 +134,10 @@ module private DotLambdaConversion =
             TextChange(span, $"({lambda}{chain})")
 
     let tryFind (sourceText: SourceText) (position: pos) (parseTree: ParsedInput) =
-        let comments =
+        let struct (comments, directives) =
             match parseTree with
-            | ParsedInput.ImplFile file -> file.Trivia.CodeComments
-            | ParsedInput.SigFile file -> file.Trivia.CodeComments
+            | ParsedInput.ImplFile file -> struct (file.Trivia.CodeComments, file.Trivia.ConditionalDirectives)
+            | ParsedInput.SigFile file -> struct (file.Trivia.CodeComments, file.Trivia.ConditionalDirectives)
 
         (position, parseTree)
         ||> ParsedInput.tryPickLast (fun path node ->
@@ -136,7 +145,9 @@ module private DotLambdaConversion =
             | SyntaxNode.SynExpr(SynExpr.Lambda(
                 fromMethod = false
                 parsedData = Some([ SynPat.Named(ident = SynIdent(parameter, _); isThisVal = false; accessibility = None) ], body)) as lambda) when
-                not (isInQuotation path) && not (isAppliedDirectly lambda path)
+                not (isInQuotation path)
+                && not (isAppliedDirectly lambda path)
+                && not (hasConditionalDirectiveIn directives lambda.Range)
                 ->
                 let identifiers = identifiersIn body
 
@@ -160,6 +171,7 @@ module private DotLambdaConversion =
                 not body.IsArbExprAndThusAlreadyReportedError
                 && not (isInQuotation path)
                 && lastOffsideSensitiveLine body = range.StartLine
+                && not (hasConditionalDirectiveIn directives range)
                 ->
                 Some
                     {

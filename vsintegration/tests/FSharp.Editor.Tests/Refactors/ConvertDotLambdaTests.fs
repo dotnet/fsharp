@@ -115,6 +115,8 @@ let ``Shorthand converts to lambda`` (marker: string, before: string, after: str
 [<InlineData("_.Replace(\"a\",\n        \"b\").Trim()")>]
 [<InlineData("[ \" a \" ] |> List.map (fun s ->\n    s.Trim()\n        .Length)")>]
 [<InlineData("1 + 2")>]
+[<InlineData("fun x -> x.CompareTo(\n#if ALT\n        x\n#else\n        0\n#endif\n        )")>]
+[<InlineData("_.CompareTo(\n#if ALT\n        x\n#else\n        \"a\"\n#endif\n        )")>]
 let ``No action`` (binding: string) =
     let code = inModule binding
     use context = TestContext.CreateWithCode code
