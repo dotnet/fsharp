@@ -30,8 +30,8 @@ type CapabilitiesManager(config: FSharpLanguageServerConfig, scOverrides: IServe
                     (DiagnosticOptions(
                         WorkDoneProgress = true,
                         InterFileDependencies = true,
-                        Identifier = "potato",
-                        WorkspaceDiagnostics = true
+                        Identifier = "syntax",
+                        WorkspaceDiagnostics = false
                     )),
             SemanticTokensOptions =
                 addIf
