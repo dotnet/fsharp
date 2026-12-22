@@ -84,7 +84,7 @@ module ``PseudoCustomAttributes Test Cases`` =
     let private win32VersionStrings (dll: string) =
         use pe = new PEReader(File.OpenRead dll)
         let rsrc = pe.PEHeaders.SectionHeaders |> Seq.find (fun h -> h.Name = ".rsrc")
-        let text = Encoding.Unicode.GetString(pe.GetSectionData(rsrc.VirtualAddress).GetContent().AsSpan())
+        let text = Encoding.Unicode.GetString(pe.GetSectionData(rsrc.VirtualAddress).GetContent() |> Seq.toArray)
 
         let value (key: string) =
             match text.IndexOf(key + "\000", StringComparison.Ordinal) with
