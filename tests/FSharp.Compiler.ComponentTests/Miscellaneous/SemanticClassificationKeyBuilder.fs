@@ -42,10 +42,10 @@ let ``The view of a store iterates the items written to it`` (count: int) =
 
 [<Theory>]
 [<InlineData(1, false)>]
-[<InlineData(65535, false)>]
-[<InlineData(65536, true)>]
+[<InlineData(84_999, false)>]
+[<InlineData(85_000, true)>]
 [<InlineData(200_000, true)>]
-let ``Key store bytes are a section only from 64 KB`` (length: int, inSection: bool) =
+let ``Key store bytes are a section only from the large object heap limit`` (length: int, inSection: bool) =
     let content = Array.init length byte
     let builder = BlobBuilder()
     builder.WriteBytes content

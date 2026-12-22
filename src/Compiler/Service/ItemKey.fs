@@ -23,6 +23,16 @@ open FSharp.Compiler.TcGlobals
 #nowarn "9"
 #nowarn "51"
 
+[<AutoOpen>]
+module private LargeObjectHeap =
+
+    /// Arrays of 85,000 bytes or more go to the large object heap.
+    [<Literal>]
+    let LargeObjectHeapThreshold = 85_000
+
+    let fitsSmallObjectHeap (count: int) =
+        int64 count * int64 sizeof<byte> < int64 LargeObjectHeapThreshold
+
 [<RequireQualifiedAccess; NoEquality; NoComparison>]
 type KeyStoreBytes =
     | InArray of bytes: byte[]
@@ -32,7 +42,10 @@ type KeyStoreBytes =
         let result =
             match builder.Count with
             | 0 -> ValueNone
-            | length when length < 65536 -> ValueSome(KeyStoreBytes.InArray(builder.ToArray()))
+            | length when fitsSmallObjectHeap length ->
+                let bytes = builder.ToArray()
+                assert (int64 bytes.Length * int64 sizeof<byte> < int64 LargeObjectHeapThreshold)
+                ValueSome(KeyStoreBytes.InArray bytes)
             | length ->
                 let section =
                     MemoryMappedFile.CreateNew(

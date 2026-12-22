@@ -10,7 +10,7 @@ open FSharp.Compiler.Text
 open FSharp.Compiler.TcGlobals
 
 /// The bytes of a key store. A memory mapped section costs a kernel handle and at least a page,
-/// so stores smaller than 64 KB are byte arrays.
+/// so a store whose array stays off the large object heap is a byte array.
 [<RequireQualifiedAccess; NoEquality; NoComparison>]
 type internal KeyStoreBytes =
     | InArray of bytes: byte[]
