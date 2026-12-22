@@ -1759,6 +1759,107 @@ let main _ =
         |> compileAndRun
         |> verifySequencePoints
 
+    let private genericClassSources =
+        [ // Secondary constructor
+          """
+type K<'T>(n: int) =
+    new () = K([1; 2] |> List.sum)
+    member _.N = n
+
+printfn "%d" (K<int>().N)
+""", "3";
+          // Primary constructor let, instance and static member
+          """
+type K<'T>() =
+    let x = [1; 2] |> List.sum
+    member _.X = x
+    member _.M() = [3; 4] |> List.sum
+    static member S() = [5; 6] |> List.sum
+
+let k = K<string>()
+printfn "%d %d %d" k.X (k.M()) (K<string>.S())
+""", "3 7 11";
+          // Inlined body uses the class type parameter
+          """
+let inline dflt<'a> () = Unchecked.defaultof<'a>
+
+type K<'T>() =
+    member _.D() : 'T = dflt ()
+
+printfn "%d" (K<int>().D())
+""", "0";
+          """
+type K<'T, 'U>() =
+    member _.M() = [1; 2] |> List.sum
+
+printfn "%d" (K<int, string>().M())
+""", "3";
+          """
+module Outer
+
+module Inner =
+    type K<'T>() =
+        member _.M() = [1; 2] |> List.sum
+
+printfn "%d" (Inner.K<int>().M())
+""", "3";
+          """
+namespace N
+
+type K<'T>() =
+    member _.M() = [1; 2] |> List.sum
+
+module Program =
+    [<EntryPoint>]
+    let main _ =
+        printfn "%d" (K<int>().M())
+        0
+""", "3";
+          """
+type K<'T>() =
+    static let mutable p = 3
+    static member private Zero() = 0
+    static member inline private P() = p + K<'T>.Zero()
+    member inline private this.Q() = K<'T>.P()
+    member this.R() = this.Q()
+
+printfn "%d" (K<int>().R())
+""", "3";
+          // Protected members of an IL base class
+          """
+type D<'U>() =
+    inherit ProtectedBase.B()
+    static member inline private P (x: ^T) = ProtectedBase.B.ProtF + ProtectedBase.B.ProtM() + int x
+    member _.R() = D<'U>.P 10
+
+printfn "%d" (D<int>().R())
+""", "13" ]
+
+    let private protectedBase =
+        CSharp """namespace ProtectedBase { public class B { protected static int ProtF = 1; protected static int ProtM() => 2; } }"""
+        |> withName "ProtectedBase"
+
+    let genericClassCases: obj[] seq =
+        seq {
+            for realsig in [ true; false ] do
+                for i in 0 .. genericClassSources.Length - 1 do
+                    yield [| box realsig; box i |]
+        }
+
+    // https://github.com/dotnet/fsharp/issues/21048
+    [<Theory; MemberData(nameof genericClassCases)>]
+    let ``Inline call in generic class member runs`` (realsig: bool) (case: int) =
+        let source, expected = genericClassSources[case]
+        FSharp source
+        |> withDebug
+        |> withNoOptimize
+        |> withRealInternalSignature realsig
+        |> withReferences [ protectedBase ]
+        |> asExe
+        |> compileAndRun
+        |> shouldSucceed
+        |> withStdOutContains expected
+
     [<Fact>]
     let ``Resumable 01`` () =
         FSharp """

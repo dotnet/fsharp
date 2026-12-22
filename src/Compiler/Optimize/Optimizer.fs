@@ -4161,20 +4161,28 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
 
             // Captured values are passed by value, so writes to a mutable local would be lost -
             // LowerLocalMutables promotes those to reference cells only after this loop. 'base' calls and
-            // protected fields cannot leave their member at all.
-            let cannotLiftCapturedVals =
+            // protected members cannot leave their member at all: the helper is emitted outside the class.
+            let cannotLift =
                 usesMethodLocalConstructsOrProtectedField cenv specLambdaRFvs specLambdaR
                 || capturedVals |> List.exists (fun v -> v.IsMutable)
 
-            if not (List.isEmpty capturedVals) && cannotLiftCapturedVals then
+            if cannotLift then
                 reduceRuntimeAsyncApplication specLambdaR specLambdaTy
             else
 
             let debugValName = $"<{vref.LogicalName}>__debug"
 
+            // The static method is emitted at module scope (IlxGen redirects non-member top-level
+            // values there), so it does not depend on the type arguments of a generic enclosing class.
+            // Under --realsig+ that scope cannot see IL-private members of the class, and the closure
+            // form, which stays nested in the class, has to be used.
+            let mustCompileAsClosure =
+                freeTyparsNeedWitnesses
+                || (not mustInlineRuntimeAsync && g.realsig && BodyReferencesTypeScopedPrivate specLambdaR)
+
             // The closure form wraps tupled args in a reference Tuple<> and cannot hold byrefs.
             // When byrefs appear in the specialized call shape and the closure path is our only
-            // option (witnesses required), skip specialization entirely and let the outer pass
+            // option, skip specialization entirely and let the outer pass
             // emit a regular call - IlxGen handles $W witness rewriting inside inline callers.
             let specArgsHaveByref =
                 let rec check ty =
@@ -4190,7 +4198,7 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
 
                 check specLambdaTy
 
-            if freeTyparsNeedWitnesses && specArgsHaveByref then
+            if mustCompileAsClosure && specArgsHaveByref then
                 if mustInlineRuntimeAsync then
                     errorR(Error(FSComp.SR.optFailedToInlineValue(RichText.mkText vref.LogicalName), m))
                 None
@@ -4200,10 +4208,10 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
                 else
                     // Static method path (no witnesses needed): abstract over free typars so IlxGen emits
                     // a method with flattened arguments rather than a closure that wraps args in Tuple<>.
-                    // Closure path (witnesses needed, no byref): keep the body as-is; witnesses from the
+                    // Closure path (witnesses or type-scoped privates, no byref): keep the body as-is; witnesses from the
                     // enclosing scope flow through the closure, so no typar abstraction is needed.
                     let debugValTy, debugValBody, valReprInfo, typeInstForCall, capturedArgs =
-                        if not freeTyparsNeedWitnesses then
+                        if not mustCompileAsClosure then
                             let liftedBody, liftedTy = mkMultiLambdasCore g m capturedArgGroups (specLambdaR, specLambdaTy)
                             let ty = mkForallTyIfNeeded freeTypars liftedTy
                             let body = mkTypeLambda m freeTypars (liftedBody, liftedTy)
@@ -4224,7 +4232,7 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
 
                     let debugVal =
                         Construct.NewVal(debugValName, m, None, debugValTy, Immutable, true, valReprInfo, taccessPublic, ValNotInRecScope, None,
-                            NormalVal, [], ValInline.InlinedDefinition, XmlDoc.Empty, true, false, false, false, false, false, None,
+                            NormalVal, [], ValInline.InlinedDefinition, XmlDoc.Empty, false, false, false, false, false, false, None,
                             ParentNone)
 
                     let callExpr = mkApps g ((exprForVal m debugVal, debugValTy), typeInstForCall, capturedArgs @ argsR, m)

@@ -116,6 +116,13 @@ module internal ExprFolding =
     /// Fold over all the expressions in an expression
     val FoldExpr: ExprFolder<'State> -> 'State -> Expr -> 'State
 
+    /// Under --realsig+, code moved out of its declaring type (a TLR lift, a debug inline helper) loses
+    /// access to source-`private` members of a class/struct, because IL `private` is type-scoped and the
+    /// CLR raises MethodAccessException. Private members of modules are not at risk: the moved code lands
+    /// in the same module IL class. F# RecdFields always compile to IL `assembly` or wider, so only
+    /// val/method references whose declaring entity is a class need to be checked.
+    val BodyReferencesTypeScopedPrivate: Expr -> bool
+
 #if DEBUG
     /// Extract some statistics from an expression
     val ExprStats: Expr -> string

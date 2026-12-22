@@ -159,32 +159,6 @@ let IsRefusedTLR g (f: Val) =
     let refuseTest = alreadyChosen || mutableVal || byrefVal || specialVal || dllImportStubOrOtherNeverInline || isResumableCode || isInlineIfLambda
     refuseTest
 
-/// Under --realsig+, a TLR-lifted helper is emitted at module scope (outside its declaring
-/// type when that type is a class). If the helper's body invokes a source-`private` member
-/// of a class/struct, the CLR raises MethodAccessException at runtime because IL `private`
-/// is type-scoped.
-///
-/// Private members of MODULES are not at risk: the lifted helper lands in the same module
-/// IL class as the private val. F# RecdFields always compile to IL `assembly` or wider, so
-/// field access is safe; only val/method references whose declaring entity is a class need
-/// to be checked.
-let BodyReferencesTypeScopedPrivate e =
-    let mutable found = false
-    let folder =
-        { ExprFolder0 with
-            exprIntercept = fun _recurseF noInterceptF z expr ->
-                if found then z
-                else
-                    match expr with
-                    | Expr.Val (vref, _, _) when vref.Accessibility.IsPrivate ->
-                        match vref.TryDeclaringEntity with
-                        | Parent eref when not eref.IsModuleOrNamespace -> found <- true
-                        | _ -> ()
-                    | _ -> ()
-                    noInterceptF z expr }
-    FoldExpr folder () e |> ignore
-    found
-
 let IsMandatoryTopLevel (f: Val) =
     let specialVal = f.MemberInfo.IsSome
     let isModulBinding = f.IsMemberOrModuleBinding

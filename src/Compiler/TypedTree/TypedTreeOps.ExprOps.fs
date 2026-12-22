@@ -694,6 +694,29 @@ module internal ExprFolding =
     let FoldImplFile folders state implFile =
         ExprFolders(folders).FoldImplFile state implFile
 
+    let BodyReferencesTypeScopedPrivate e =
+        let mutable found = false
+
+        let folder =
+            { ExprFolder0 with
+                exprIntercept =
+                    fun _recurseF noInterceptF z expr ->
+                        if found then
+                            z
+                        else
+                            match expr with
+                            | Expr.Val(vref, _, _) when vref.Accessibility.IsPrivate ->
+                                match vref.TryDeclaringEntity with
+                                | Parent eref when not eref.IsModuleOrNamespace -> found <- true
+                                | _ -> ()
+                            | _ -> ()
+
+                            noInterceptF z expr
+            }
+
+        FoldExpr folder () e |> ignore
+        found
+
 #if DEBUG
     //-------------------------------------------------------------------------
     // ExprStats

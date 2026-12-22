@@ -25,6 +25,15 @@ Test::main
     IL_0013:  ldc.i4.1
     IL_0014:  ret
 
+Test::<g>__debug@5
+  (4,26-4,35)  n + int y
+    IL_0000:  ldarg.0
+    IL_0001:  ldfld C::n
+    IL_0006:  ldarg.1
+    IL_0007:  conv.i4
+    IL_0008:  add
+    IL_0009:  ret
+
 C::.ctor
   (2,6-2,7)  C
     IL_0000:  ldarg.0
@@ -46,17 +55,8 @@ C::M
     IL_0007:  ldarg.0
     IL_0008:  ldarg.1
     IL_0009:  tail.
-    IL_000b:  call C::<g>__debug@5
+    IL_000b:  call Test::<g>__debug@5
     IL_0010:  ret
-
-C::<g>__debug@5
-  (4,26-4,35)  n + int y
-    IL_0000:  ldarg.0
-    IL_0001:  ldfld C::n
-    IL_0006:  ldarg.1
-    IL_0007:  conv.i4
-    IL_0008:  add
-    IL_0009:  ret
 
 g@4-1::Invoke
   (4,26-4,35)  n + int y
