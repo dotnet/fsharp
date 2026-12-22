@@ -167,16 +167,12 @@ type internal FSharpClassificationService(provider: string, options: EditorOptio
     static let openedDocumentsSemanticClassificationCache =
         new DocumentCache<SemanticClassificationLookup>("fsharp-opened-documents-semantic-classification-cache", 2.)
 
-    // Roslyn replaces a span's semantic tags with whatever this service returns, so answering "nothing"
-    // while the checker is unavailable (project loading or reloading, a superseded check) strips the
-    // colours the user already sees. Keep the last whole-file lookup per document, outliving the
-    // version-keyed cache above, and re-emit it for those requests.
+    // Roslyn replaces a span's tags with whatever comes back, so an unavailable checker must not answer "nothing".
     static let lastGoodSemanticClassification =
         ConditionalWeakTable<DocumentId, LastGoodSemanticClassification>()
 
     static let workspacesWatchedForClose = ConditionalWeakTable<Workspace, obj>()
 
-    // A DocumentId outlives the closing of its document, so the entry has to be dropped then.
     static let forgetOnClose (workspace: Workspace) =
         workspacesWatchedForClose.GetValue(
             workspace,
@@ -198,10 +194,8 @@ type internal FSharpClassificationService(provider: string, options: EditorOptio
             lastGoodSemanticClassification.Remove documentId |> ignore
             lastGoodSemanticClassification.Add(documentId, lastGood))
 
-    // Only for the text it was computed from: the lookup names positions, so against edited text it
-    // would colour the wrong characters.
     static let tryGetLastGood (documentId: DocumentId) =
-        // Under the writer's lock: between its Remove and Add the entry is briefly missing.
+        // The writer's Remove and Add leave a gap.
         lock lastGoodSemanticClassification (fun () ->
             match lastGoodSemanticClassification.TryGetValue documentId with
             | true, lastGood -> ValueSome lastGood
@@ -218,8 +212,6 @@ type internal FSharpClassificationService(provider: string, options: EditorOptio
         | true, sourceText -> addLastGood document.Id sourceText targetSpan result
         | _ -> ()
 
-    // Which of the two caches a document lands in is not observable from its classifications - a miss
-    // only costs a recheck - so tests reach the caches directly to tell the branches apart.
     static member internal OpenedDocumentsSemanticClassificationCache =
         openedDocumentsSemanticClassificationCache
 
@@ -316,6 +308,7 @@ type internal FSharpClassificationService(provider: string, options: EditorOptio
                     let mutable outcome = "faulted"
                     let mutable cacheHit = false
                     let mutable documentLength = -1
+                    let mutable unavailable = false
 
                     try
                         try
@@ -337,30 +330,28 @@ type internal FSharpClassificationService(provider: string, options: EditorOptio
                                 addSemanticClassificationByLookup sourceText textSpan classificationDataLookup result
                             | ValueNone when not isOpenDocument ->
                                 match! document.TryGetFSharpSemanticClassificationAsync(nameof (FSharpClassificationService)) with
-                                | ValueNone -> ()
+                                | ValueNone -> unavailable <- true
                                 | ValueSome classificationData ->
                                     let classificationDataLookup = toSemanticClassificationLookup classificationData
                                     do! unopenedDocumentsSemanticClassificationCache.SetAsync(document, classificationDataLookup)
                                     addSemanticClassificationByLookup sourceText textSpan classificationDataLookup result
                             | ValueNone ->
                                 match! document.TryGetFSharpParseAndCheckResultsAsync(nameof (IFSharpClassificationService)) with
-                                // Results without type information come from an aborted check and classify to
-                                // nothing; caching that would pin the version to no colours.
+                                // An aborted check classifies to nothing; caching that would pin the version to no colours.
                                 | ValueSome(struct (_, checkResults)) when checkResults.HasFullTypeCheckInfo ->
-                                    // The cache is keyed by version, not by span, so it has to hold the whole file:
-                                    // the next request at this version is usually for a different span.
+                                    // Cached per version, so the whole file rather than this span.
                                     let classificationData =
                                         checkResults.GetSemanticClassification(None, RelatedSymbolUseKind.AllInCode)
 
-                                    // A checked file can have nothing to classify - `namespace global` over
-                                    // declarations an inactive #if hides - and that is the answer for this version.
                                     let classificationDataLookup = itemToSemanticClassificationLookup classificationData
                                     do! openedDocumentsSemanticClassificationCache.SetAsync(document, classificationDataLookup)
                                     rememberLastGood document sourceText classificationDataLookup
                                     addSemanticClassificationByLookup sourceText textSpan classificationDataLookup result
-                                | _ -> addLastGood document.Id sourceText textSpan result
+                                | _ ->
+                                    unavailable <- true
+                                    addLastGood document.Id sourceText textSpan result
 
-                            outcome <- "completed"
+                            outcome <- if unavailable then "unavailable" else "completed"
                         with :? OperationCanceledException as error ->
                             outcome <- "cancelled"
                             ExceptionDispatchInfo.Capture(error).Throw()
@@ -383,8 +374,6 @@ type internal FSharpClassificationService(provider: string, options: EditorOptio
                             |]
                         )
                 }
-                // A cancellation that is not Roslyn's own (a superseded or aborted check surfaces as one)
-                // must not turn into an empty answer, which Roslyn would paint as "no colours".
                 |> CancellableTask.ifCanceledThen (fun () -> addLastGoodForCurrentText document textSpan result)
                 |> CancellableTask.startAsTask cancellationToken
 
