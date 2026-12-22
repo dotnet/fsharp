@@ -89,13 +89,13 @@ If you don't know what a pull request is read this article: <https://help.github
 - **DO** submit issues for other features. This facilitates discussion of a feature separately from its implementation, and increases the acceptance rates for pull requests.
 - **DO NOT** submit large code formatting changes without discussing with the team first.
 
-#### Repository automation via commands
+#### Formatting and baselines
 
-The following comments in a PR can be used as commands to execute scripts which automate repository maintenance and make it part of the visible diff.
- - `/run fantomas` runs `dotnet fantomas .`
--  `/run ilverify` updates IL verification baseline
-- `/run xlf` refreshes localisation files for translatable strings
-- `/run test-baseline ...` runs tests with the `TEST_UPDATE_BSL: 1` environment variable and an argument supplied filter (passed to `dotnet test -- --filter-query ..`). Its goal is to refresh baselines.
+Run these locally and commit the result as part of the PR diff:
+- `dotnet fantomas .` formats the code.
+- `TEST_UPDATE_BSL=1 dotnet test <proj> --filter-class "<glob>"` reruns tests and refreshes their baselines.
+- `TEST_UPDATE_BSL=1 pwsh tests/ILVerify/ilverify.ps1` refreshes the IL verification baselines.
+- `dotnet build src/Compiler /t:UpdateXlf` refreshes localisation files for translatable strings.
 
 This code repository uses a lot of baselines - captures for important output - to spot regressions and willingfully accept changes via PR review.
 For example, the following errors can appear during CI runs:
@@ -103,11 +103,8 @@ For example, the following errors can appear during CI runs:
 - Differences in generated `IL output`
 - Diffrences in produced baseline diagnostics
 
-After identifying a failing test which relies on a baseline, the command can then for example be:
-- `/run test-baseline /*/*/ParseFile*/*` to update parsing tests related to syntactical tree
-- `/run test-baseline /*/*/SurfaceAreaTest*/*` to update the API surface area of FSharp.Compiler.Service
-- `/run test-baseline /*/*/*/*EmittedIL*Nullness*` to update IL baseline (namespace `EmittedIL`) for tests that touch the `Nullness` feature
-
+For example, to update the API surface area of FSharp.Compiler.Service:
+`TEST_UPDATE_BSL=1 dotnet test tests/FSharp.Compiler.Service.Tests --filter-class "*SurfaceAreaTest*" -c Release`
 
 ### Reviewing pull requests
 
