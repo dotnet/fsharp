@@ -658,3 +658,76 @@ match 4 with
 
         Assert.Contains(expected, actual)
         ()
+
+    let private collectDocs (xml: string) =
+        let items = ResizeArray<FSharp.Compiler.Text.TaggedText>()
+        let collector = TextSanitizingCollector(items.Add) :> ITaggedTextCollector
+        (XmlDocumentation.XmlDocReader.TryCreate xml).Value.CollectSummary(collector, true)
+        List.ofSeq items
+
+    let private linkOf (item: FSharp.Compiler.Text.TaggedText) =
+        match item with
+        | :? ExternalLinkTaggedText as link -> Some(link.Text, link.Uri.AbsoluteUri)
+        | _ -> None
+
+    [<Theory>]
+    [<InlineData("""<summary>See <see href="https://learn.microsoft.com/dotnet/core/extensions/workers">Worker Services in .NET</see> for guidelines.</summary>""",
+                 "See Worker Services in .NET for guidelines.",
+                 "Worker Services in .NET",
+                 "https://learn.microsoft.com/dotnet/core/extensions/workers")>]
+    [<InlineData("""<summary><seealso href="https://a.example/c">Docs</seealso></summary>""", "Docs", "Docs", "https://a.example/c")>]
+    [<InlineData("""<summary><see href="https://a.example/c"/></summary>""",
+                 "https://a.example/c",
+                 "https://a.example/c",
+                 "https://a.example/c")>]
+    [<InlineData("""<summary><see href="https://a.example/c">   </see></summary>""",
+                 "https://a.example/c",
+                 "https://a.example/c",
+                 "https://a.example/c")>]
+    [<InlineData("""<summary><see href="http://a.example">x</see></summary>""", "x", "x", "http://a.example/")>]
+    [<InlineData("<summary>See <see href=\"https://a.example/c\">Worker\n    Services</see> for</summary>",
+                 "See Worker Services for",
+                 "Worker Services",
+                 "https://a.example/c")>]
+    [<InlineData("""<summary>s</summary><remarks>R <see href="https://a.example/r">Rem</see></remarks>""",
+                 "Rem",
+                 "Rem",
+                 "https://a.example/r")>]
+    [<InlineData("""<summary>s</summary><returns>V <see href="https://a.example/v">Ret</see></returns>""",
+                 "Ret",
+                 "Ret",
+                 "https://a.example/v")>]
+    [<InlineData("""<summary><see href="file:///C:/x.exe">F</see></summary>""", "F", null, null)>]
+    [<InlineData("""<summary><see href="javascript:alert(1)">J</see></summary>""", "J", null, null)>]
+    [<InlineData("""<summary><see href="not a uri">N</see></summary>""", "N", null, null)>]
+    [<InlineData("""<summary>See <see cref="T:System.String"/>.</summary>""", "See System.String.", null, null)>]
+    [<InlineData("""<summary>Or <see langword="null"/>.</summary>""", "Or null.", null, null)>]
+    let ``XML doc see href renders link text with its url`` (xml: string, expectedText: string, linkText: string, url: string) =
+        let items = collectDocs xml
+        Assert.Contains(expectedText, items |> List.map _.Text |> String.concat "")
+
+        let expectedLinks =
+            match linkText with
+            | null -> []
+            | _ -> [ linkText, url ]
+
+        Assert.Equal<(string * string) list>(expectedLinks, items |> List.choose linkOf)
+
+    [<Fact>]
+    let ``XML doc see href becomes a navigable quick info run`` () =
+        let url = "https://a.example/c"
+        let docs = collectDocs $"""<summary>See <see href="{url}">Docs</see></summary>"""
+
+        let rec runs (element: obj) : Microsoft.VisualStudio.Text.Adornments.ClassifiedTextRun seq =
+            match element with
+            | :? Microsoft.VisualStudio.Text.Adornments.ContainerElement as c -> Seq.collect runs c.Elements
+            | :? Microsoft.VisualStudio.Text.Adornments.ClassifiedTextElement as t -> t.Runs
+            | _ -> Seq.empty
+
+        let content =
+            QuickInfoViewProvider.provideContent (None, [], docs, Unchecked.defaultof<_>, (fun _ -> ""))
+            |> runs
+            |> Seq.map (fun r -> r.Text, r.NavigationAction <> null, r.Tooltip)
+            |> List.ofSeq
+
+        Assert.Equal<(string * bool * string) list>([ "See ", false, null; "Docs", true, url ], content)
