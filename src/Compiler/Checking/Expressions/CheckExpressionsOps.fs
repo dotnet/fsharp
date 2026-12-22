@@ -414,6 +414,7 @@ let AnalyzeObjExprStructCaptures
     // - The value is NOT a module binding
     // - The value is NOT a member or module binding (excludes property getters, etc.)
     // - The value is NOT a constructor
+    // - The value is NOT a mutable local (LowerLocalMutables boxes it into a ref cell instead)
     let structCaptures =
         match enclosingStructTyconRefOpt with
         | None -> []
@@ -423,7 +424,8 @@ let AnalyzeObjExprStructCaptures
                 not v.IsModuleBinding
                 && not v.IsMemberOrModuleBinding
                 && not (Set.contains v.Stamp methodParams)
-                && v.LogicalName <> ".ctor")
+                && v.LogicalName <> ".ctor"
+                && not v.IsMutable)
 
     let shouldTransform = not (List.isEmpty structCaptures)
     (shouldTransform, structCaptures, methodParams)
