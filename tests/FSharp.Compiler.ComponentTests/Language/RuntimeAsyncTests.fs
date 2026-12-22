@@ -131,23 +131,20 @@ let run (ready: Task<int>) : Task<int> =
             |> withReferences references
             |> compile
         result |> shouldFail |> withErrorCode 3918 |> ignore
-        let ranges =
-            match optimize, shape with
-            // Optimized task-template inlining attributes the call to the inner task keyword.
-            | true, "local" -> [10, 21, 25]
-            | true, _ -> [9, 21, 25]
-            | false, "direct" -> [10, 25, 49]
-            | false, "local" -> [9, 52, 108; 11, 25, 41]
-            | false, "imported" -> [10, 25, 54]
-            | false, "unit" -> [10, 13, 37]
+        // The call that suspends, or the call to the inline helper that contains it.
+        let line, startCol, endCol =
+            match shape with
+            | "direct" -> 10, 25, 49
+            | "local" -> 11, 25, 41
+            | "imported" -> 10, 25, 54
+            | "unit" -> 10, 13, 37
             | _ -> failwith $"Unexpected shape: {shape}"
-        Assert.Equal(ranges.Length, result.Output.Diagnostics.Length)
-        Assert.Equal(ranges.Length, result.Output.PerFileErrors.Length)
+        Assert.Single(result.Output.Diagnostics) |> ignore
+        Assert.Single(result.Output.PerFileErrors) |> ignore
         result
         |> withDiagnostics [
-            for line, startCol, endCol in ranges ->
-                Error 3918, Line line, Col startCol, Line line, Col endCol,
-                "Runtime async suspension method 'Await' may only be called from a runtime async method."
+            Error 3918, Line line, Col startCol, Line line, Col endCol,
+            "Runtime async suspension method 'Await' may only be called from a runtime async method."
         ]
         |> ignore
 
@@ -226,10 +223,10 @@ let main _ =
             for name in ["child"; "run"] do
                 let method = methods |> List.filter (fun method -> md.GetString method.Name = name) |> Assert.Single
                 Assert.Equal(0x2000, int method.ImplAttributes &&& 0x2000)
-            if optimize then
-                let liftedChild =
-                    methods |> List.filter (fun method -> md.GetString method.Name = "Invoke" && int method.ImplAttributes &&& 0x2000 <> 0)
-                Assert.Single(liftedChild) |> ignore)
+            // The task calls 'child'. It has no copy of the body of 'child'.
+            let liftedChild =
+                methods |> List.filter (fun method -> md.GetString method.Name = "Invoke" && int method.ImplAttributes &&& 0x2000 <> 0)
+            Assert.Empty liftedChild)
         let _, _, il = ILChecker.verifyILAndReturnActual [] result.OutputPath.Value []
         let methodBody name =
             Regex.Match(il, @"(?ms)^(?<indent>[ \t]*)\.method[^{}]*\b" + name + @"(?:<[^>]+>)?\([^{}]*\{.*?^\k<indent>\}").Value
@@ -237,11 +234,7 @@ let main _ =
         Assert.NotEmpty(moveNext)
         Assert.Contains("void", moveNext)
         Assert.DoesNotContain("AsyncHelpers::Await", moveNext)
-        if optimize then
-            Assert.Contains("AsyncHelpers::Await", methodBody "Invoke")
-            Assert.Contains("FSharpFunc`2", moveNext)
-        else
-            Assert.Contains("TaskComposition::child", moveNext)
+        Assert.Contains("TaskComposition::child", moveNext)
         for name in ["child"; "run"] do
             Assert.Contains("AsyncHelpers::Await", methodBody name)
 
