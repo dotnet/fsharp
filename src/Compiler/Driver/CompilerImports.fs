@@ -1450,6 +1450,7 @@ and [<Sealed>] TcImports
 
     // The assemblies of the base layers followed by ccuInfos, built on demand. RegisterCcu drops the array,
     // and a different array from the base means the base has registered an assembly since.
+    // So default means stale, not empty.
     let mutable importedAssemblies: ImmutableArray<ImportedAssembly> =
         Unchecked.defaultof<_>
 
