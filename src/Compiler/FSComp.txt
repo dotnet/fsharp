@@ -1806,3 +1806,4 @@ featureTypeArgumentDependencyOrdering,"ordering explicit type arguments by their
 featureReraiseInComputationExpressions,"calls to 'reraise' in a computation expression handler"
 featureConditionalAutoOpen,"conditional assembly auto-opens"
 optsFeatures,"Enable an opt-in feature of referenced assemblies"
+featureConstantInterpolatedStrings,"interpolated strings in constant expressions"

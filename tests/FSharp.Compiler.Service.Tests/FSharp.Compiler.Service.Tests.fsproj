@@ -71,10 +71,13 @@
     <Compile Include="QuickParseTests.fs" />
     <Compile Include="CompilerTestHelpers.fs" />
     <Compile Include="ManglingNameOfProvidedTypes.fs" />
+    <Compile Include="TypeProviderDesignTimeLookupTests.fs" />
     <Compile Include="UnlinkedEntityTests.fs" />
+    <Compile Include="RewriteExprTests.fs" />
     <Compile Include="HashIfExpression.fs" />
     <Compile Include="ProductVersion.fs" />
     <Compile Include="EditDistance.fs" />
+    <Compile Include="HotReload\TypedTreeDiffTests.fs" />
     <Compile Include="SuggestionBuffer.fs" />
     <Compile Include="ByteMemoryTests.fs" />
     <Compile Include="BlockTests.fs" />
@@ -228,6 +231,14 @@
 	</ProjectReference>
     <ProjectReference Include="..\..\tests\FSharp.Test.Utilities\FSharp.Test.Utilities.fsproj" />
     <ProjectReference Include="..\service\data\CSharp_Analysis\CSharp_Analysis.csproj" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net472'">
+    <!-- FSharp.Compiler.Service's PackageReference to System.Memory (for ReadOnlySpan/ReadOnlyMemory) is only
+         transitive here, so the SetTargetFramework override above does not carry it in on net472; pin it directly.
+         Not needed on the .NET Core inner build: there System.Memory ships with the framework and NuGet's
+         package-pruning check (NU1510) errors on an explicit reference to it. -->
+    <PackageReference Include="System.Memory" />
   </ItemGroup>
 
 </Project>
