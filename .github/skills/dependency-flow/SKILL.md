@@ -1,0 +1,97 @@
+---
+name: dependency-flow
+description: "How dotnet/fsharp dependencies flow: darc, Maestro channels, default channels, subscriptions, arcade, global.json, VMR codeflow, and the two product cuts (.NET SDK/source-build cut, VS net472 cut). Use for darc/Maestro flow PRs ('Update dependencies from ...', darc-* branches), NU1109/NU1605 on a flow PR, Maestro policy failures, Roslyn/MSBuild/Microsoft.VisualStudio.* versions, release/dev* branches, and before you edit eng/Version.Details.*, eng/Versions.props, eng/Packages.props or global.json."
+---
+
+# Dependency flow
+
+Flow PR fails restore → its input is wrong. Fix the input, not the pins.
+
+## Two product cuts
+
+| | .NET SDK cut | VS cut |
+|---|---|---|
+| Ships in | .NET SDK: dotnet/dotnet build and source-build | Visual Studio, net472 |
+| Runs in | own process: fsc, fsi, FSharp.Build in MSBuild | one `devenv.exe` process with Roslyn, MSBuild and the VS SDK |
+| Version ceiling | live source-built runtime | Roslyn and MSBuild that ship in the target VS |
+| Wrong version gives | prebuilts, NU1109 in the source-only build | MEF load failure, `MissingMethodException` in VS |
+| Rules | `.github/instructions/EngVersioning.instructions.md` | this skill |
+
+Target VS of a branch: `VSInsertionTargetBranchName` in `azure-pipelines.yml`.
+- Two branches can share one VS.
+- Example: `release/10.0.4xx` and `release/dev18.11` both insert into `rel/d18.11-ltsc`.
+
+## How a version arrives
+
+```
+build of repo X, branch B
+  -> default channel (X, B) -> channel C          # Maestro assigns it at publish
+  -> subscription (X, C)    -> dotnet/fsharp, branch T
+  -> darc PR "[T] Update dependencies from X"    # edits eng/Version.Details.{xml,props}, global.json
+```
+
+- `eng/Version.Details.xml` is the source of truth. darc generates `eng/Version.Details.props` from it.
+- `<Source Uri="https://github.com/dotnet/dotnet" Mapping="fsharp">` = VMR codeflow. System.* come from the VMR.
+- Each `msbuild-sdks` entry in `global.json` needs a `ToolsetDependencies` entry.
+  - Else the Maestro "MSBuild SDK Validation" policy fails on every flow PR.
+  - Example: Helix.Sdk, fixed by #21027.
+- Default channels, subscriptions and channels are configuration as code. Repo `dnceng/internal` `maestro-configuration`, branch `production`:
+  - `configuration/default-channels/<org>-<repo>.yml`, grouped by source repo
+  - `configuration/subscriptions/<org>-<repo>.yml`, grouped by target repo
+  - Change them by PR. "Maestro Configuration Approvers" approve it.
+  - Ingestion applies them after merge.
+  - `darc add-default-channel` only opens such a PR.
+
+## Owners
+
+| Packages | Flow from | Fix in |
+|---|---|---|
+| `Microsoft.CodeAnalysis.*`, `Microsoft.VisualStudio.LanguageServices*` | roslyn | roslyn flow PR |
+| `Microsoft.VisualStudio.*` that Roslyn pulls: editor, Threading | none, pinned in `eng/Versions.props` / `eng/Packages.props` | the roslyn flow PR that needs them |
+| `Microsoft.Build.*` | msbuild | msbuild flow PR |
+| `System.*` | VMR | VMR flow PR |
+| `Microsoft.DotNet.Arcade.Sdk`, `Microsoft.DotNet.Helix.Sdk`, `eng/common`, SDK in `global.json` | arcade | arcade flow PR |
+| `FSBuildVersion` | none | base branch, once. VMR-backed branches: match dotnet/dotnet `src/fsharp/eng/Versions.props` |
+
+## Rules for flow PRs
+
+1. Wrong version → fix the input.
+   - Read the build (`BarId`): branch and channels.
+   - Build in the wrong channel: remove it from the channel, then fix the default channel in maestro-configuration.
+   - Example: Roslyn `release/dev18.11` had no default channel. A `release/stable` 5.12 build went into "VS 18.11" and flowed into #20950.
+2. VS ceiling. Roslyn and MSBuild must not be newer than the target VS:
+   ```
+   roslyn:<branch>:eng/config/PublishData.json   branchInfo.vsBranch
+     <= dotnet/fsharp:<T>:azure-pipelines.yml    VSInsertionTargetBranchName
+   ```
+3. VS pins = closure of that Roslyn or MSBuild build.
+   - Raise a pin only to the version that NU1109 names.
+   - Never align pins to a newer VS.
+4. `System.*`: use `$(System*Version)` directly.
+   - Raise them in `eng/Version.Details.*`.
+   - See `docs/postmortems/regression-sourcebuild-cpm-runtime-version-floor.md`.
+5. No literal versions, no `VersionOverride`, no floors in a flow PR.
+6. Same failure on the base branch or on other flow PRs = base-wide. Fix it once in its owner, not in each flow PR.
+7. PR A needs a version that PR B brings → merge B first, then merge the base branch into A.
+
+## Recipes
+
+Maestro REST API. `darc get-subscriptions`, `get-default-channels` and `get-build` give the same data.
+
+```bash
+TOK=$(az account get-access-token --resource api://54c17f3d-7325-4eca-9db7-f090bfc765a8 --query accessToken -o tsv)
+m() { curl -s -H "Authorization: Bearer $TOK" "https://maestro.dot.net/api/$1api-version=2020-02-20" "${@:2}"; }
+m "subscriptions?targetRepository=https://github.com/dotnet/fsharp&"
+m "default-channels?repository=https://github.com/dotnet/roslyn&"
+m "builds/<barId>?"
+m "channels/<channelId>/builds/<barId>?" -X DELETE   # remove a misfiled build; POST adds it back
+```
+
+VS closure check, on any OS:
+
+```bash
+BUILDING_USING_DOTNET=false dotnet restore vsintegration/src/FSharp.Editor/FSharp.Editor.fsproj
+# NU1109: Detected package downgrade: X from <needed> to centrally defined <pin>  -> pin X = <needed>
+```
+
+Restore all `vsintegration/src/*/*.??proj` and `vsintegration/tests/*/*.??proj`. Zero NU1109 is the bar.
