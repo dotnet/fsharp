@@ -66,11 +66,11 @@ module private DotLambdaConversion =
     // A name in an inactive branch is bound again by the parameter this conversion introduces or removes.
     let hasConditionalDirectiveIn (directives: ConditionalDirectiveTrivia list) (m: range) =
         directives
-        |> List.exists (fun
-            (ConditionalDirectiveTrivia.If(range = directive)
+        |> List.exists (function
+            | ConditionalDirectiveTrivia.If(range = directive)
             | ConditionalDirectiveTrivia.Elif(range = directive)
             | ConditionalDirectiveTrivia.Else(range = directive)
-            | ConditionalDirectiveTrivia.EndIf(range = directive)) -> Range.rangeContainsRange m directive)
+            | ConditionalDirectiveTrivia.EndIf(range = directive) -> Range.rangeContainsRange m directive)
 
     let rec lastOffsideSensitiveLine (expr: SynExpr) =
         match expr with
