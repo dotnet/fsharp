@@ -153,14 +153,25 @@ Inline values whose bodies contain a marker or an `AsyncHelpers`
 suspension are recursively specialized at their call sites, including when
 optimization is disabled. The analysis follows inline and local values with a
 cycle guard, and `InlineIfLambda` arguments are forced through when the caller
-is already in a runtime-async context. A recursive function that is not marked
-`inline` is never forced inline. If such a function suspends outside a marker,
-code generation reports FS3918.
+is already in a runtime-async context.
+
+Functions that are not marked `inline` have different rules, so that the
+optimization mode does not decide whether a suspension is legal:
+
+- A top-level function or member that contains a marker or a suspension is never
+  inlined.
+- A call that passes a suspending function or delegate to a function that is not
+  marked `inline` is not inlined.
+- A local function that suspends outside a marker is inlined at each call in both
+  optimization modes, and is then removed if nothing uses it. A recursive local
+  function is not.
+
+Code generation reports FS3918 for each suspension that stays outside a marker.
+Some programs still compile only with `--optimize+`, because it also simplifies
+local values that are used once.
 
 Method splitting never moves an expression containing a suspension into a
-separate method, since that method would not be runtime-async. A method whose
-body is a return marker is never exported as an inline definition: its
-suspensions are valid only in the generated runtime-async method.
+separate method, since that method would not be runtime-async.
 
 ### Custom optimizations
 

@@ -416,6 +416,54 @@ let outer (n: int) : Task<int> =
         |> compile
         |> shouldFail
         |> withErrorCodes [ 3918 ]
+
+    [<Theory>]
+    // Non-inline functions and members
+    [<InlineData(false, "let run (f: unit -> int) : Task<int> = __runtimeAsyncReturn (f ())\nlet test (t: Task<int>) = run (fun () -> AsyncHelpers.Await t)")>]
+    [<InlineData(false, "let run (f: unit -> 'T) : Task<'T> = __runtimeAsyncReturn (f ())\nlet test (t: Task<int>) = (fun () -> AsyncHelpers.Await t) |> run")>]
+    [<InlineData(false, "let run (f: Func<int>) : Task<int> = __runtimeAsyncReturn (f.Invoke())\nlet test (t: Task<int>) = run (Func<int>(fun () -> AsyncHelpers.Await t))")>]
+    [<InlineData(false, "let run c (f: unit -> int) : Task<int> = if c then Task.FromResult 0 else __runtimeAsyncReturn (f ())\nlet test (t: Task<int>) = run (isNull t) (fun () -> AsyncHelpers.Await t)")>]
+    [<InlineData(false, "type C() =\n    member _.Run(f: unit -> int) : Task<int> = __runtimeAsyncReturn (f ())\nlet test (t: Task<int>) = C().Run(fun () -> AsyncHelpers.Await t)")>]
+    [<InlineData(false, "let apply (f: unit -> int) = f ()\nlet test (t: Task<int>) : Task<int> = __runtimeAsyncReturn (apply (fun () -> AsyncHelpers.Await t))")>]
+    [<InlineData(false, "let await (t: Task<int>) = AsyncHelpers.Await t\nlet test (t: Task<int>) : Task<int> = __runtimeAsyncReturn (await t)")>]
+    [<InlineData(true, "let start (t: Task<int>) : Task<int> = __runtimeAsyncReturn (AsyncHelpers.Await t)\nlet test (t: Task<int>) : Task<int> = __runtimeAsyncReturn (AsyncHelpers.Await(start t))")>]
+    [<InlineData(true, "let inline run (f: unit -> int) : Task<int> = __runtimeAsyncReturn (f ())\nlet test (t: Task<int>) = run (fun () -> AsyncHelpers.Await t)")>]
+    // Local functions
+    [<InlineData(true, "let test (t: Task<int>) : Task<int> =\n    let await () = AsyncHelpers.Await t\n    __runtimeAsyncReturn (await () + await () - 5)")>]
+    [<InlineData(true, "let test (t: Task<int>) : Task<int> = __runtimeAsyncReturn (\n    let inline await () = AsyncHelpers.Await t\n    await () + await () - 5)")>]
+    [<InlineData(true, "let test (t: Task<int>) : Task<int> = __runtimeAsyncReturn (\n    let await () = AsyncHelpers.Await t\n    let twice () = await () + await ()\n    twice () - 5)")>]
+    [<InlineData(true, "let test (t: Task<int>) : Task<int> = __runtimeAsyncReturn (\n    let await () =\n        for i in 1 .. 3 do Console.Out.Write(\"{0}{1}{2}\", \"\", \"\", \"\")\n        for i in 1 .. 3 do Console.Out.Write(\"{0}{1}{2}\", \"\", \"\", \"\")\n        AsyncHelpers.Await t\n    await () + await () - 5)")>]
+    [<InlineData(true, "let test (t: Task<int>) : Task<int> = __runtimeAsyncReturn (let await () = AsyncHelpers.Await t in 5)")>]
+    [<InlineData(false, "let test (t: Task<int>) : Task<int> = __runtimeAsyncReturn (let await x = AsyncHelpers.Await t + x in List.sum (List.map await [ 0 ]))")>]
+    [<InlineData(false, "let test (t: Task<int>) : Task<int> =\n    let run (f: unit -> int) : Task<int> = __runtimeAsyncReturn (f ())\n    run (fun () -> AsyncHelpers.Await t)")>]
+    let ``runtime async code is accepted or rejected in both optimization modes`` (accepted: bool, definition: string) =
+        for optimize in [ false; true ] do
+            let result =
+                FSharp $"""
+module Program
+
+open System
+open System.Threading.Tasks
+open System.Runtime.CompilerServices
+open Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers
+
+{definition}
+
+[<EntryPoint>]
+let main _ =
+    let source = TaskCompletionSource<int>()
+    let result = test source.Task
+    source.SetResult 5
+    if result.Result = 5 then 0 else 1
+"""
+                |> withLangVersionPreview
+                |> withFSharpCoreShippedNet
+                |> withOptimization optimize
+
+            if accepted then
+                result |> compileExeAndRun |> shouldSucceed |> ignore
+            else
+                result |> compile |> shouldFail |> withErrorCodes [ 3918 ] |> ignore
 #endif
 
     let private runtimeAsyncNestedInlineSource = """

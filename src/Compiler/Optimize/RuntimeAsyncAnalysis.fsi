@@ -16,22 +16,26 @@ type RuntimeAsyncAnalyzer =
     /// A suspension in the expression itself, or in the construction of a sequence recipe it contains.
     member ContainsSuspension: expr: Expr -> bool
 
-    /// The value can reach itself through known lambda bodies. The body of the enclosing function is not known
-    /// while it is being optimized, so a top-level value that reaches that function is also recursive.
-    /// A local value is not, because its suspensions are legal only when it is inlined.
-    member IsRecursive: enclosingFunction: Val option * vref: ValRef -> bool
+    /// A suspension outside every marker body and recipe, directly or through the inline and local values
+    /// the expression references.
+    member ContainsExposedSuspension: expr: Expr -> bool
 
-val ShouldForceRuntimeAsyncInline:
-    analyzer: RuntimeAsyncAnalyzer -> runtimeAsyncContext: bool -> vref: ValRef -> inlineBody: Expr option -> bool
+[<RequireQualifiedAccess; Struct>]
+type RuntimeAsyncInlining =
+    /// Inlined also with '--optimize-', because its suspensions are legal only in the caller.
+    | Forced
+    /// Not inlined, because the result would decide whether a suspension is legal.
+    | Prevented
+    | Ordinary
 
-val ShouldForceRuntimeAsyncApplication:
+val DecideRuntimeAsyncInlining:
+    g: TcGlobals ->
     analyzer: RuntimeAsyncAnalyzer ->
     runtimeAsyncContext: bool ->
-    enclosingFunction: Val option ->
-    vref: ValRef ->
+    callee: Expr ->
     inlineBody: Expr option ->
     args: Expr list ->
-        bool
+        RuntimeAsyncInlining
 
 val ReduceRuntimeAsyncReturnedClosureApplications: g: TcGlobals -> analyzer: RuntimeAsyncAnalyzer -> expr: Expr -> Expr
 
