@@ -203,27 +203,32 @@ module private FunctionExtraction =
         parameters
         |> List.exists (fun parameter -> parameter.Uses |> List.exists (fun m -> assigned.Contains m.Start))
 
-    let mutatesStructCopy (expr: SynExpr) (parameters: Parameter list) =
-        let receivers =
-            (HashSet<pos>(), [ SyntaxNode.SynExpr expr ])
-            ||> SyntaxNodes.fold (fun positions _ node ->
-                match node with
-                | SyntaxNode.SynExpr(SynExpr.LongIdent(longDotId = SynLongIdent(id = head :: _ :: _)))
-                | SyntaxNode.SynExpr(SynExpr.LongIdentSet(longDotId = SynLongIdent(id = head :: _ :: _)))
-                | SyntaxNode.SynExpr(SynExpr.DotGet(expr = SynExpr.Ident head))
-                | SyntaxNode.SynExpr(SynExpr.DotSet(targetExpr = SynExpr.Ident head))
-                | SyntaxNode.SynExpr(SynExpr.DotIndexedGet(objectExpr = SynExpr.Ident head))
-                | SyntaxNode.SynExpr(SynExpr.DotIndexedSet(objectExpr = SynExpr.Ident head))
-                | SyntaxNode.SynExpr(SynExpr.AddressOf(expr = SynExpr.Ident head)) -> positions.Add head.idRange.Start |> ignore
-                | _ -> ()
+    // A parameter is a copy: the address of a mutable local cannot be taken through it, and a struct member writes to the copy.
+    let mutatesParameterCopy (expr: SynExpr) (parameters: Parameter list) =
+        let addressed = HashSet<pos>()
+        let receivers = HashSet<pos>()
 
-                positions)
+        ((), [ SyntaxNode.SynExpr expr ])
+        ||> SyntaxNodes.fold (fun () _ node ->
+            match node with
+            | SyntaxNode.SynExpr(SynExpr.AddressOf(expr = SynExpr.Ident head)) -> addressed.Add head.idRange.Start |> ignore
+            | SyntaxNode.SynExpr(SynExpr.LongIdent(longDotId = SynLongIdent(id = head :: _ :: _)))
+            | SyntaxNode.SynExpr(SynExpr.LongIdentSet(longDotId = SynLongIdent(id = head :: _ :: _)))
+            | SyntaxNode.SynExpr(SynExpr.DotGet(expr = SynExpr.Ident head))
+            | SyntaxNode.SynExpr(SynExpr.DotSet(targetExpr = SynExpr.Ident head))
+            | SyntaxNode.SynExpr(SynExpr.DotIndexedGet(objectExpr = SynExpr.Ident head))
+            | SyntaxNode.SynExpr(SynExpr.DotIndexedSet(objectExpr = SynExpr.Ident head)) -> receivers.Add head.idRange.Start |> ignore
+            | _ -> ())
+
+        let isUsedIn (positions: HashSet<pos>) (parameter: Parameter) =
+            parameter.Uses |> List.exists (fun m -> positions.Contains m.Start)
 
         parameters
         |> List.exists (fun parameter ->
             parameter.Value.IsMutable
-            && parameter.Value.FullTypeSafe |> Option.exists isStruct
-            && parameter.Uses |> List.exists (fun m -> receivers.Contains m.Start))
+            && (isUsedIn addressed parameter
+                || (parameter.Value.FullTypeSafe |> Option.exists isStruct
+                    && isUsedIn receivers parameter)))
 
     let rec private identifierArguments (argument: SynExpr) =
         match argument with
@@ -438,7 +443,7 @@ module private FunctionExtraction =
         | ValueSome captures when
             not (assignsCapturedValue target.Expr captures.Parameters)
             && not (mutableCapturedByClosure extraction.CheckResults declaration captures.Parameters)
-            && not (mutatesStructCopy target.Expr captures.Parameters)
+            && not (mutatesParameterCopy target.Expr captures.Parameters)
             ->
             let annotate =
                 annotationOf setting (positionsNeedingType target.Expr captures.MethodNameEnds)

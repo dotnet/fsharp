@@ -351,6 +351,15 @@ let f () =
 """,
              "s.Inc()",
              "")>]
+[<InlineData("Mutable reference local whose address the selection takes",
+             """
+let f (d: System.Collections.Generic.Dictionary<int, string>) =
+    let mutable r = null
+    let ok = d.TryGetValue(1, &r)
+    (ok, r)
+""",
+             "d.TryGetValue(1, &r)",
+             "")>]
 [<InlineData("Mutable local read at once becomes a parameter",
              """
 let f () =
