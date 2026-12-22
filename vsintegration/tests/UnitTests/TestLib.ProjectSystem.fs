@@ -108,6 +108,11 @@ type TheTests() =
     static member internal CreateProject(filename : string, forceUTF8 : string, configChangeNotifier, serviceProvider) =
         UIStuff.SetupSynchronizationContext()
         let buildEngine = Utilities.InitializeMsBuildEngine(null)
+        // The test process hosts MSBuild in-proc from the referenced Microsoft.Build packages, but evaluates the
+        // installed VS toolset. Newer VS ships Microsoft.NET.Build.Extensions tasks (ResolvePackageFileConflicts, run
+        // before ResolveAssemblyReferences) built against a newer Microsoft.Build.Framework, which cannot be loaded by
+        // an older in-proc engine. These tests use no packages, so skip that conflict resolution step.
+        buildEngine.SetGlobalProperty("DisableHandlePackageFileConflicts", "true") |> ignore
         let buildProject = Utilities.InitializeMsBuildProject(buildEngine, filename, null)
         let package = new FSharpProjectPackage()
         let project = new UnitTestingFSharpProjectNode(package)
