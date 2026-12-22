@@ -18,8 +18,10 @@ Flow PR fails restore → its input is wrong. Fix the input, not the pins.
 | Rules | `.github/instructions/EngVersioning.instructions.md` | this skill |
 
 Target VS of a branch: `VSInsertionTargetBranchName` in `azure-pipelines.yml`.
-- Two branches can share one VS.
-- Example: `release/10.0.4xx` and `release/dev18.11` both insert into `rel/d18.11-ltsc`.
+- One VS branch has exactly one F# branch that inserts into it: `main` → VS `main`, `release/devX.Y` → `rel/...`.
+- SDK branches (`release/N.0.Nxx`) flow to the VMR only. They have no VS insertion stage.
+- The insert tasks run only when `Build.SourceBranch` is `refs/heads/$(FSharpReleaseBranchName)`.
+- A new branch takes a moving VS branch (`rel/insiders`, `rel/stable`) → the old F# branch stops inserting into it.
 
 ## How a version arrives
 
@@ -95,3 +97,14 @@ BUILDING_USING_DOTNET=false dotnet restore vsintegration/src/FSharp.Editor/FShar
 ```
 
 Restore all `vsintegration/src/*/*.??proj` and `vsintegration/tests/*/*.??proj`. Zero NU1109 is the bar.
+
+One inserting F# branch per VS branch. Output must be empty:
+
+```bash
+for b in main $(git ls-remote --heads origin 'release/*' | sed 's#.*refs/heads/##'); do
+  y=$(git show origin/$b:azure-pipelines.yml 2>/dev/null) || continue
+  echo "$y" | grep -q 'insert-into-vs.yml' || continue
+  [ "$(echo "$y" | grep -A1 'name: FSharpReleaseBranchName' | awk 'END{print $2}')" = "$b" ] &&
+    echo "$y" | grep -A1 'name: VSInsertionTargetBranchName' | awk 'END{print $2}'
+done | sort | uniq -d
+```
