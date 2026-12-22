@@ -1474,22 +1474,26 @@ and [<Sealed>] TcImports
     //      If it successfully removed it from the dictionary then do the fixup
     //          If the thunk remains unresolved add it back to the ccuThunks dictionary for further processing
     //      If not then move on to the next thunk
+    //   The fixups run outside tciLock: they can import assemblies on pool threads that take the lock.
     let fixupOrphanCcus () =
-        tciLock.AcquireLock(fun tcitok ->
-            RequireTcImportsLock(tcitok, ccuThunks)
-            let contents = ccuThunks |> Seq.toArray
+        let contents =
+            tciLock.AcquireLock(fun tcitok ->
+                RequireTcImportsLock(tcitok, ccuThunks)
+                let contents = ccuThunks.ToArray()
+                ccuThunks <- ResizeArray()
+                contents)
 
-            let unsuccessful =
-                [
-                    for ccuThunk, func in contents do
-                        if ccuThunk.IsUnresolvedReference then
-                            func ()
+        try
+            for ccuThunk, func in contents do
+                if ccuThunk.IsUnresolvedReference then
+                    func ()
+        finally
+            tciLock.AcquireLock(fun tcitok ->
+                RequireTcImportsLock(tcitok, ccuThunks)
 
-                        if ccuThunk.IsUnresolvedReference then
-                            (ccuThunk, func)
-                ]
-
-            ccuThunks <- ResizeArray unsuccessful)
+                for ccuThunk, _ as entry in contents do
+                    if ccuThunk.IsUnresolvedReference then
+                        ccuThunks.Add entry)
 
     let availableToOptionalCcu =
         function

@@ -3,6 +3,7 @@
 open System
 open FSharp.Compiler.Interactive.Shell
 open FSharp.Test
+open FSharp.Test.Compiler
 open Xunit
 
 type Sentinel () =
@@ -722,3 +723,64 @@ module FsiTests =
             fsiSession.GetBoundValues() |> List.find (fun v -> v.Name = name)
 
         Assert.shouldBe (box 3) (byName "c").Value.ReflectionValue
+
+    let private orphanLibraries =
+        lazy
+            let root = TestFramework.createTemporaryDirectory ()
+            let lib dirName name refs src =
+                let compiled =
+                    FSharp src
+                    |> asLibrary
+                    |> withName name
+                    |> withOptions [ for r in refs -> "-r:" + r ]
+                    |> withOutputDirectory (Some(root.CreateSubdirectory dirName))
+                    |> compile
+                    |> shouldSucceed
+                compiled.OutputPath.Value
+            let t3 = lib "dir3" "T3" [] "module T3\ntype S = { Y: int }"
+            let t2 = lib "dir3" "T2" [ t3 ] "module T2\ntype R = { X: int; S: T3.S }"
+            lib "dir1" "P1" [ t2; t3 ] "module P1\nlet make () : T2.R = { X = 1; S = { Y = 3 } }" |> ignore
+            lib "dir1" "P2" [ t2; t3 ] "module P2\nlet make () : T2.R = { X = 2; S = { Y = 3 } }" |> ignore
+            lib "dir2" "Q" [] "module Q\nlet y = 1" |> ignore
+            root.FullName
+
+    let private directives dirName dlls =
+        let dir = IO.Path.Combine(orphanLibraries.Value, dirName)
+        String.concat "" ($"#I @\"{dir}\"\n" :: [ for dll in dlls -> $"#r \"{dll}.dll\"\n" ])
+
+    /// Interaction 1 references P1 and P2 while their dependency T2 (dir3) is not on the search path.
+    let private evalAfterOrphanReferences t2Visible (options: string list) =
+        let fsiConfig = FsiEvaluationSession.GetDefaultConfiguration()
+        let fsiSession = FsiEvaluationSession.Create(fsiConfig, [| "fsi.exe"; "--noninteractive"; yield! options |], stdin, stdout, stderr, collectible = true)
+        let eval step code =
+            let task = Threading.Tasks.Task.Run(fun () -> fsiSession.EvalInteractionNonThrowing code)
+            if not (task.Wait(TimeSpan.FromSeconds 60.)) then failwith $"interaction {step} did not finish in 60 s"
+            match task.Result with
+            | Choice1Of2 _, [||] -> ()
+            | result -> failwith $"interaction {step} failed: %A{result}"
+        eval 1 (directives "dir1" [ "P1"; "P2" ])
+        eval 2 ((if t2Visible then directives "dir3" [] else "") + directives "dir2" [ "Q" ])
+        fsiSession
+
+    [<Theory>]
+    [<InlineData("--parallelreferenceresolution")>]
+    [<InlineData("--parallelcompilation-")>]
+    let ``issue 20966 - #r that makes an orphan reference resolvable does not deadlock`` (option: string) =
+        use fsiSession = evalAfterOrphanReferences true [ option ]
+        fsiSession.EvalInteraction "let a = Q.y + (P1.make ()).X + (P2.make ()).X + (P1.make ()).S.Y"
+        let a = fsiSession.GetBoundValues() |> List.find (fun v -> v.Name = "a")
+        Assert.shouldBe (box 7) a.Value.ReflectionValue
+
+    [<Fact>]
+    let ``issue 20966 - orphan reference that never becomes available is still reported`` () =
+        use fsiSession = evalAfterOrphanReferences false []
+        let _, diagnostics = fsiSession.EvalInteractionNonThrowing "let a = (P1.make ()).X"
+        Assert.shouldBe "The type referenced through 'T2.R' is defined in an assembly that is not referenced. You must add a reference to assembly 'T2'." diagnostics[0].Message
+
+    [<Fact>]
+    let ``issue 20966 - typecheck-only script referencing a library with an orphan reference succeeds`` () =
+        Fsx (directives "dir1" [ "P1" ] + directives "dir3" [] + directives "dir2" [ "Q" ] + "let a = (P1.make ()).X + Q.y")
+        |> withOptions [ "--typecheck-only" ]
+        |> runFsi
+        |> shouldSucceed
+        |> ignore
