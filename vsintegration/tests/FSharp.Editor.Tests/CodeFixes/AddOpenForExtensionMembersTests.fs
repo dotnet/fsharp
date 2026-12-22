@@ -145,9 +145,7 @@ let extensionOpens =
 
             ("a C# extension on an unmanaged type parameter extends a number", constrainedOn "unmanaged" "int", [| "open Lib" |])
 
-            ("a C# extension on an unmanaged type parameter extends a generic struct of numbers",
-             unmanagedOnCellOf "int",
-             [| "open Lib" |])
+            ("a C# extension on an unmanaged type parameter extends a generic struct of numbers", unmanagedOnCellOf "int", [| "open Lib" |])
 
             ("a C# extension on an unmanaged type parameter does not extend a generic struct of strings", unmanagedOnCellOf "string", [||])
 
