@@ -1,6 +1,7 @@
 module FSharp.Editor.Tests.Refactors.ConvertTupleTests
 
 open System.Collections.Generic
+open System.Threading
 
 open Microsoft.CodeAnalysis.CodeActions
 open Microsoft.CodeAnalysis.CodeRefactorings
@@ -207,6 +208,34 @@ let pair = struct (1, 2)
     )
 
 [<Theory>]
+[<InlineData("c, d")>]
+[<InlineData("a, b")>]
+let ``As parameter takes the arguments of its calls along`` (marker: string) =
+    let reference =
+        """
+let sum ((a, b) as p) =
+    let (c, d) = p
+    a + c
+
+let total = sum (1, 2)
+"""
+
+    let structs =
+        """
+let sum (struct (a, b) as p) =
+    let struct (c, d) = p
+    a + c
+
+let total = sum (struct (1, 2))
+"""
+
+    Assert.Equal(structs, refactored reference marker)
+
+let private assertNotApplied (action: CodeAction) =
+    let operations = action.GetOperationsAsync CancellationToken.None |> GetTaskResult
+    Assert.DoesNotContain(operations, fun operation -> operation :? ApplyChangesOperation)
+
+[<Theory>]
 [<InlineData("""
 let pair = (1, 2)
 let first = fst pair
@@ -217,7 +246,13 @@ let pair: int * int = struct (1, 2)
 let first = fst pair
 """,
              "int * int")>]
-let ``No action when a use cannot be followed`` (code: string, marker: string) = Assert.Empty(actionsAt code marker)
+let ``Conversion is not applied when a use cannot be followed`` (body: string, marker: string) =
+    let code = inModuleM body
+    use context = TestContext.CreateWithCode code
+
+    tryGetRefactoringActions code (positionOf code marker) context (new FSharpConvertTupleRefactoring())
+    |> Seq.exactlyOne
+    |> assertNotApplied
 
 [<Theory>]
 [<InlineData("failwith \"no\"")>]
@@ -256,7 +291,7 @@ module B
 let others = [ (3, 4) ]
 let chosen flag = if flag then A.pair else List.head others
 """)>]
-let ``No action when a use in another file cannot be followed`` (using: string) =
+let ``Conversion is not applied when a use in another file cannot be followed`` (using: string) =
     let declaring =
         """
 module A
@@ -279,10 +314,10 @@ let pair = (1, 2)
     (new FSharpConvertTupleRefactoring()).ComputeRefactoringsAsync(refactoringContext)
     |> fun task -> task.GetAwaiter().GetResult()
 
-    Assert.Empty actions
+    assertNotApplied (Seq.exactlyOne actions)
 
 [<Fact>]
-let ``No action when a use in the declaring file cannot be followed`` () =
+let ``Conversion is not applied when a use in the declaring file cannot be followed`` () =
     let declaring =
         """
 module A
@@ -300,7 +335,9 @@ let (a, b) = A.pair
 
     use context = TestContext.CreateWithCodeAndDependency code declaring
 
-    Assert.Empty(tryGetRefactoringActions code (positionOf code "a, b") context (new FSharpConvertTupleRefactoring()))
+    tryGetRefactoringActions code (positionOf code "a, b") context (new FSharpConvertTupleRefactoring())
+    |> Seq.exactlyOne
+    |> assertNotApplied
 
 [<Theory>]
 [<InlineData("int * int")>]

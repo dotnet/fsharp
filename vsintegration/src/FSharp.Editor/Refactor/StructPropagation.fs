@@ -11,6 +11,8 @@ open Microsoft.CodeAnalysis
 open Microsoft.CodeAnalysis.CodeActions
 open Microsoft.CodeAnalysis.CodeRefactorings
 open Microsoft.CodeAnalysis.Text
+open Microsoft.VisualStudio.Shell
+open Microsoft.VisualStudio.Shell.Interop
 
 open FSharp.Compiler.CodeAnalysis
 open FSharp.Compiler.Diagnostics
@@ -717,9 +719,18 @@ type private Engine(solution: Solution, kind: StructKind, toStruct: bool, userOp
             tryPatternIdent lhs |> ValueOption.exists isDeclared
             || tryPatternIdent rhs |> ValueOption.exists isDeclared
             ->
-            let matched = tryMatchedExpression pat path
-            matched |> ValueOption.iter (this.FromMatched source)
-            matched.IsSome
+            match tryMatchedExpression pat path with
+            | ValueSome matched ->
+                this.FromMatched source matched
+                true
+            | ValueNone ->
+                // `((a, b) as p)` is a parameter: its pattern and the arguments of every call follow `p`.
+                match tryParameterOf pat path with
+                | ValueSome(struct (name, group, index)) ->
+                    this.IntoPattern source pat path
+                    this.EnqueueParameter source name group index
+                    true
+                | ValueNone -> false
         | SyntaxNode.SynPat(SynPat.Typed(pat = inner; targetType = annotation)) when tryPatternIdent inner |> ValueOption.exists isDeclared ->
             this.AddAnnotation source annotation
             false
@@ -974,6 +985,14 @@ type private Engine(solution: Solution, kind: StructKind, toStruct: bool, userOp
             | _ -> return not unfollowed
         }
 
+    // Looks at the caret's file only, so it is cheap enough to decide what to offer.
+    member this.CanStart(document: Document, caretNode: CaretNode) =
+        cancellableTask {
+            let! source = this.Load document
+            this.Seed source caretNode
+            return not failed
+        }
+
     member this.Run(document: Document, caretNode: CaretNode) =
         cancellableTask {
             let! source = this.Load document
@@ -1007,7 +1026,6 @@ type private Engine(solution: Solution, kind: StructKind, toStruct: bool, userOp
             | _ -> return ValueNone
         }
 
-
 let private hasSignatureFile (document: Document) =
     let signaturePath = document.FilePath + "i"
 
@@ -1028,8 +1046,42 @@ let private isInQuotation (caretNode: CaretNode) =
         | SyntaxNode.SynExpr(SynExpr.Quote _) -> true
         | _ -> false)
 
-let private conversionAction (title: string) (solution: Solution) =
-    CodeAction.Create(title, Func<CancellationToken, Task<Solution>>(fun _ -> Task.FromResult solution), title)
+type private ReportFailureOperation(message: string) =
+    inherit CodeActionOperation()
+
+    override _.Title = message
+
+    override _.Apply(_: Workspace, _: CancellationToken) =
+        VsShellUtilities.ShowMessageBox(
+            ServiceProvider.GlobalProvider,
+            message,
+            null,
+            OLEMSGICON.OLEMSGICON_WARNING,
+            OLEMSGBUTTON.OLEMSGBUTTON_OK,
+            OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST
+        )
+        |> ignore
+
+/// Searches the solution only when the action is previewed or applied.
+type private ConversionAction(title: string, convert: unit -> CancellableTask<Solution voption>) =
+    inherit CodeAction()
+
+    override _.Title = title
+
+    override _.EquivalenceKey = title
+
+    override _.ComputeOperationsAsync(cancellationToken: CancellationToken) : Task<IEnumerable<CodeActionOperation>> =
+        cancellableTask {
+            let! converted = convert ()
+
+            let operation: CodeActionOperation =
+                match converted with
+                | ValueSome solution -> ApplyChangesOperation solution
+                | ValueNone -> ReportFailureOperation(SR.ConversionNotApplied())
+
+            return Seq.singleton operation
+        }
+        |> CancellableTask.start cancellationToken
 
 let registerConversion
     (context: CodeRefactoringContext)
@@ -1065,12 +1117,14 @@ let registerConversion
             match found with
             | ValueSome caretNode when not (isInQuotation caretNode) && canChange kind sourceText caretNode ->
                 let isStruct = kind.IsStruct caretNode
-                let! converted = Engine(document.Project.Solution, kind, not isStruct, userOpName).Run(document, caretNode)
+                // An engine collects changes, so every run takes its own.
+                let newEngine () =
+                    Engine(document.Project.Solution, kind, not isStruct, userOpName)
 
-                match converted with
-                | ValueSome solution ->
+                let! canStart = newEngine().CanStart(document, caretNode)
+
+                if canStart then
                     let title = if isStruct then toReferenceTitle () else toStructTitle ()
-                    context.RegisterRefactoring(conversionAction title solution)
-                | ValueNone -> ()
+                    context.RegisterRefactoring(ConversionAction(title, fun () -> newEngine().Run(document, caretNode)))
             | _ -> ()
     }
