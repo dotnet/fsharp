@@ -453,7 +453,7 @@ type internal FSharpConvertNamespaceModuleRefactoring [<ImportingConstructor>] (
                     if attributesKeepTheirMeaning then
                         let title = NamespaceModuleConversion.title shape
 
-                        let changedDocument =
+                        let changedDocument () =
                             cancellableTask {
                                 let! cancellationToken = CancellableTask.getCancellationToken ()
                                 let! options = document.GetOptionsAsync cancellationToken
@@ -478,7 +478,8 @@ type internal FSharpConvertNamespaceModuleRefactoring [<ImportingConstructor>] (
                                 return document.WithText(sourceText.WithChanges changes)
                             }
 
-                        context.RegisterRefactoring(CodeAction.Create(title, changedDocument, title))
+                        // A state machine is reused by every call of one cancellable task, so preview and apply each get their own.
+                        context.RegisterRefactoring(CodeAction.Create(title, (fun ct -> changedDocument () ct), title))
                 | _ -> ()
         }
         |> CancellableTask.startAsTask context.CancellationToken
