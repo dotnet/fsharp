@@ -65,7 +65,9 @@ the publication step with that local summary and patch.
 
 ## Inputs
 
-Read these environment variables before doing anything else:
+Read these environment variables before doing anything else. Read them with
+`cat /tmp/binlogs/agent-inputs.env`. Do not use other commands to read the
+environment.
 
 | Variable | Meaning |
 | --- | --- |
@@ -177,9 +179,11 @@ the evidence is exceptionally strong.
 
 ### 5. Apply and check the fix
 
-For a high-confidence source fix, including one on a contributor fork:
+For a high-confidence source fix, including one on a contributor fork,
+repeat the checks in section 6 before queueing any publication output.
 
-1. Revalidate the open PR's head and merge SHA before editing.
+1. Revalidate the open PR's head and merge SHA before editing. Use the same
+   checks as in section 6.
 2. Require `git rev-parse HEAD` to equal `GH_AW_PR_HEAD_SHA`, then create the
    local branch `GH_AW_PR_HEAD_REF` at that commit in CI. Locally, retain the
    contributor's branch and stop if the worktree is dirty. PR files remain
@@ -223,15 +227,21 @@ If the failure needs no source change, report `not-needed` and why.
 
 ### 6. Revalidate before the first output
 
-Read PR `GH_AW_PR_NUMBER` immediately before the first safe-output call.
-Require it to remain open and require both:
+Read PR `GH_AW_PR_NUMBER` in the base repository (`GITHUB_REPOSITORY` in CI)
+immediately before the first publication output. Require an open PR and
+`head.sha == GH_AW_PR_HEAD_SHA`.
 
-- `head.sha == GH_AW_PR_HEAD_SHA`
-- `merge_commit_sha == GH_AW_PR_MERGE_SHA`
+- If the PR response includes a merge SHA, require
+  `merge_commit_sha == GH_AW_PR_MERGE_SHA`.
+- If `merge_commit_sha` is absent or null, use the read-only GitHub MCP
+  `get_commit` tool in the same base repository. Set its `sha` argument to
+  `refs/pull/<GH_AW_PR_NUMBER>/merge`. Require the returned commit `sha` to
+  equal `GH_AW_PR_MERGE_SHA`. Do not look up the saved SHA or use a local ref:
+  neither proves the current merge ref.
 
-If either value is missing or changed, call `noop` with a short stale-revision
-reason and stop. The workflow performs the same check again immediately before
-publication.
+If any check fails or either revision cannot be verified, call `noop` with a
+short reason and stop. The workflow independently checks the latest failed
+build and both PR SHAs through REST before publishing.
 
 ### 7. Publish the result
 
