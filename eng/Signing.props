@@ -1,9 +1,9 @@
 <Project>
 
   <ItemGroup>
-    <FileSignInfo Include="Nerdbank.Streams.dll" CertificateName="None" />
-    <FileSignInfo Include="Newtonsoft.Json.dll" CertificateName="None" />
-    <!-- StreamJsonRpc's own serialization stack, shipped for real by fsi's JSON-RPC server mode. -->
+    <!-- StreamJsonRpc's dependencies, shipped by fsi's JSON-RPC server mode. -->
+    <FileSignInfo Include="Nerdbank.Streams.dll" CertificateName="3PartySHA2" />
+    <FileSignInfo Include="Newtonsoft.Json.dll" CertificateName="3PartySHA2" />
     <FileSignInfo Include="MessagePack.dll" CertificateName="3PartySHA2" />
     <FileSignInfo Include="MessagePack.Annotations.dll" CertificateName="3PartySHA2" />
     <FileSignInfo Include="Nerdbank.MessagePack.dll" CertificateName="3PartySHA2" />
