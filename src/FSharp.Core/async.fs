@@ -466,11 +466,19 @@ module AsyncPrimitives =
     /// The mutable global CancellationTokenSource, see Async.DefaultCancellationToken
     let mutable defaultCancellationTokenSource = new CancellationTokenSource()
 
+    /// Send a NullReferenceException to the exception continuation if 'computation' is null (e.g. from an
+    /// unconfigured mock), instead of letting it escape the trampoline. Call immediately before invoking it.
+    let inline FaultIfNull (computation: Async<'T>) (ctxt: AsyncActivation<'T>) =
+        if isNull (box computation) then
+            ctxt.OnExceptionRaised()
+            raise (NullReferenceException())
+
     /// Primitive to invoke an async computation.
     //
     // Note: direct calls to this function may end up in user assemblies via inlining
     [<DebuggerHidden>]
     let Invoke (computation: Async<'T>) (ctxt: AsyncActivation<_>) : AsyncReturn =
+        FaultIfNull computation ctxt
         AsyncActivation<'T>.HijackCheckThenCall ctxt computation.Invoke ctxt
 
     /// Apply 'userCode' to 'arg'. If no exception is raised then call the normal continuation.  Used to implement
@@ -531,7 +539,11 @@ module AsyncPrimitives =
             if not ok then
                 ctxt.OnExceptionRaised()
 
-        if ok then res.Invoke ctxt else fake ()
+        if ok then
+            FaultIfNull res ctxt
+            res.Invoke ctxt
+        else
+            fake ()
 
     /// Apply 'filterFunction' to 'arg'. If the result is 'Some' invoke the resulting computation. If the result is 'None'
     /// then send 'result1' to the exception continuation.
@@ -621,6 +633,7 @@ module AsyncPrimitives =
         if ctxt.IsCancellationRequested then
             ctxt.OnCancellation()
         else
+            FaultIfNull computation ctxt
             computation.Invoke ctxt
 
     /// Re-route the exception continuation to call to catchFunction. If catchFunction returns None then call the exception continuation.
@@ -642,6 +655,7 @@ module AsyncPrimitives =
                     else
                         CallFilterThenInvoke ctxt catchFunction edi)
 
+            FaultIfNull computation ctxt
             computation.Invoke ctxt
 
     /// Make an async for an AsyncResult
@@ -736,6 +750,7 @@ module AsyncPrimitives =
                         cexn
                         (ctxt.WithContinuations(cont = (fun _ -> ccont cexn), econt = (fun _ -> ccont cexn))))
 
+            FaultIfNull computation ctxt
             computation.Invoke ctxt)
 
     /// A single pre-allocated computation that fetched the current cancellation token
@@ -910,6 +925,7 @@ module AsyncPrimitives =
                     (econt >> fake)
                     (ccont >> fake)
 
+            FaultIfNull computation ctxt
             computation.Invoke ctxt)
         |> unfake
 
@@ -1109,6 +1125,7 @@ module AsyncPrimitives =
             let ctxt =
                 AsyncActivation.Create cancellationToken trampolineHolder cont econt ccont
 
+            FaultIfNull computation ctxt
             computation.Invoke ctxt)
 
     /// Run the asynchronous workflow and wait for its result.
@@ -1536,6 +1553,7 @@ type Async =
                     econt = (fun edi -> ctxt.cont (Choice2Of2(edi.GetAssociatedSourceException())))
                 )
 
+            FaultIfNull computation newCtxt
             computation.Invoke newCtxt)
 
     static member RunSynchronously(computation: Async<'T>, ?timeout, ?cancellationToken: CancellationToken) =
@@ -1691,7 +1709,9 @@ type Async =
                                                     recordFailure (Choice2Of2 cexn) |> unfake
                                                     worker trampolineHolder |> fake)
 
-                                        computations.[j].Invoke taskCtxt |> unfake
+                                        let computation = computations.[j]
+                                        FaultIfNull computation taskCtxt
+                                        computation.Invoke taskCtxt |> unfake
 
                         for x = 1 to maxDegreeOfParallelism do
                             let trampolineHolder = TrampolineHolder()

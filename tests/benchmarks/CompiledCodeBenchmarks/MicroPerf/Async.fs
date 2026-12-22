@@ -19,3 +19,20 @@ type AsyncWhileMemoryBench() =
         i <- i + 1
       return i
     } |> Async.StartAsTask
+
+[<MemoryDiagnoser>]
+[<MarkdownExporterAttribute.GitHub>]
+type AsyncBindBench() =
+
+  [<Benchmark>]
+  member _.Run() =
+    let rec loop i acc =
+      async {
+        if i = 10_000 then
+          return acc
+        else
+          let! x = async.Return i
+          let! y = async { try return x with _ -> return 0 }
+          return! loop (i + 1) (acc + y)
+      }
+    loop 0 0 |> Async.RunSynchronously
