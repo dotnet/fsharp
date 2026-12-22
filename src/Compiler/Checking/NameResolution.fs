@@ -5253,7 +5253,21 @@ let rec ResolvePartialLongIdentInModuleOrNamespace (ncenv: NameResolver) nenv is
 
          | _ -> [])
 
-      @ (LookupTypeNameInEntityNoArity m id modref.ModuleOrNamespaceType
+      // Follow the expression lookup order of ResolveExprLongIdentInModuleOrNamespace: values and union cases shadow types
+      @ (match mty.AllValsByLogicalName.TryGetValue id with
+         | true, vspec when IsValAccessible ad (mkNestedValRef modref vspec) ->
+             ResolvePartialLongIdentInType ncenv nenv isApplicableMeth m ad false rest vspec.Type allowUnseen
+         | _ ->
+
+         match TryFindTypeWithUnionCase modref (Ident(id, m)) with
+         | Some tycon when
+             IsTyconReprAccessible ncenv.amap m ad (modref.NestedTyconRef tycon)
+             && not (EntityHasWellKnownAttribute g WellKnownEntityAttributes.RequireQualifiedAccessAttribute tycon)
+             ->
+             []
+         | _ ->
+
+         LookupTypeNameInEntityNoArity m id modref.ModuleOrNamespaceType
          |> List.collect (fun tycon ->
              let tcref = modref.NestedTyconRef tycon
              if not (IsTyconUnseenObsoleteSpec ad g ncenv.amap m tcref UnseenItems.All) then
