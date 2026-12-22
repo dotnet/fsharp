@@ -440,5 +440,14 @@ let morphILTypeRefsInILModuleMemoized isInKnownSet f modul =
     let fTy = Tables.memoize (morphILTypeRefsInILType f)
     morphILTypeInILModule isInKnownSet (fun _ _ _ ty -> fTy ty) modul
 
+let morphILTypeRefsInILTypeDefMemoized isInKnownSet f tdef =
+    let fTy = Tables.memoize (morphILTypeRefsInILType f)
+    let fInstr = morphILTypesInILInstr ((fun _ -> fTy), (fun _ _ -> fTy))
+
+    let fMethodDefs _ =
+        mdefs_ty2ty_ilmbody2ilmbody ((fun _ -> fTy), (fun _ -> ilmbody_instr2instr_ty2ty (fInstr, fTy)))
+
+    tdef_ty2ty_ilmbody2ilmbody_mdefs2mdefs isInKnownSet [] ((fun _ _ -> fTy), fMethodDefs) tdef
+
 let morphILScopeRefsInILModuleMemoized isInKnownSet f modul =
     morphILTypeRefsInILModuleMemoized isInKnownSet (morphILScopeRefsInILTypeRef f) modul

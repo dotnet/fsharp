@@ -19,6 +19,9 @@ val morphILTypeRefsInILType: (ILTypeRef -> ILTypeRef) -> ILType -> ILType
 /// Morph all type references throughout an entire module.
 val morphILTypeRefsInILModuleMemoized: (string -> bool) -> (ILTypeRef -> ILTypeRef) -> ILModuleDef -> ILModuleDef
 
+/// Morph all type references throughout a type definition and its nested types.
+val morphILTypeRefsInILTypeDefMemoized: (string -> bool) -> (ILTypeRef -> ILTypeRef) -> ILTypeDef -> ILTypeDef
+
 val morphILScopeRefsInILModuleMemoized: (string -> bool) -> (ILScopeRef -> ILScopeRef) -> ILModuleDef -> ILModuleDef
 
 val morphILInstrsInILCode: (ILInstr -> ILInstr list) -> ILCode -> ILCode

@@ -87,6 +87,24 @@ type BasicGenerativeProvider (config : TypeProviderConfig) as this =
         let t = ProvidedTypeDefinition(asm, ns, "GenerativeProvider", Some typeof<obj>, isErased=false)
         t.DefineStaticParameters( [ProvidedStaticParameter("Count", typeof<int>)], fun typeName args -> createType typeName (unbox<int> args.[0]))
         t
+
+    // A generative type declared several times by the consumer, see https://github.com/dotnet/fsharp/issues/37
+    let generativeType =
+        let asm = ProvidedAssembly()
+        let t = ProvidedTypeDefinition(asm, ns, "GenerativeType", Some typeof<obj>, isErased=false)
+        t.AddMember(ProvidedConstructor([], invokeCode = fun _ -> <@@ () @@>))
+        t.AddMember(ProvidedProperty("MyProperty", typeof<string>, getterCode = fun _ -> <@@ "inst" @@>))
+        t.AddMember(ProvidedProperty("MyStaticProperty", typeof<string>, isStatic = true, getterCode = fun _ -> <@@ "static" @@>))
+        t.AddMember(ProvidedMethod("MyMethod", [], typeof<string>, invokeCode = fun _ -> <@@ "meth" @@>))
+        t.AddMember(ProvidedMethod("Self", [], t, invokeCode = fun args -> args.[0]))
+        t.AddMember(ProvidedEvent("MyEvent", typeof<System.EventHandler>, adderCode = (fun _ -> <@@ () @@>), removerCode = (fun _ -> <@@ () @@>)))
+        let inner = ProvidedTypeDefinition("Inner", Some typeof<obj>, isErased=false)
+        inner.AddMember(ProvidedConstructor([], invokeCode = fun _ -> <@@ () @@>))
+        inner.AddMember(ProvidedProperty("InnerProperty", typeof<string>, getterCode = fun _ -> <@@ "inner" @@>))
+        t.AddMember inner
+        asm.AddTypes [ t ]
+        t
+
     do
-        this.AddNamespace(ns, [myParamType])
+        this.AddNamespace(ns, [myParamType; generativeType])
 
