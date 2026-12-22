@@ -29,6 +29,8 @@
     <Compile Include="IndentationServiceTests.fs" />
     <Compile Include="CompletionProviderTests.fs" />
     <Compile Include="FindReferencesTests.fs" />
+    <Compile Include="MultiTargetFindReferencesTests.fs" />
+    <Compile Include="InlineRenameXmlDocTests.fs" />
     <Compile Include="InlineRenameTests.fs" />
     <Compile Include="GoToDefinitionServiceTests.fs" />
     <Compile Include="PathMapNavigationTests.fs" />
@@ -37,6 +39,7 @@
     <Compile Include="TaskListServiceTests.fs" />
     <Compile Include="NavigateToSearchServiceTests.fs" />
     <Compile Include="CopilotContextProviderTests.fs" />
+    <Compile Include="CrossLanguageSymbolNavigationTests.fs" />
     <Compile Include="CodeFixes\CodeFixTestFramework.fs" />
     <Compile Include="ActivePatternEditorTests.fs" />
     <Compile Include="CodeFixes\AddInstanceMemberParameterTests.fs" />
@@ -95,6 +98,7 @@
     <Compile Include="SyntacticColorizationServiceTests.fs" />
     <Compile Include="DocumentHighlightsServiceTests.fs" />
     <Compile Include="InlineRenameServiceTests.fs" />
+    <Compile Include="ProjectOptionsReactorTests.fs" />
   </ItemGroup>
 
   <ItemGroup>

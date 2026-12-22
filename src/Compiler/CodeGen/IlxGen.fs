@@ -532,15 +532,18 @@ let ComputeTypeAccess (tref: ILTypeRef) hidden (accessibility: Accessibility) re
 /// Indicates how type parameters are mapped to IL type variables
 [<NoEquality; NoComparison>]
 type TypeReprEnv
-    (reprs: Map<Stamp, uint16 * Typar>, count: int, templateReplacement: (TyconRef * ILTypeRef * Typars * TyparInstantiation) option) =
+    (
+        reprs: Map<Stamp, uint16 * Typar>,
+        count: int,
+        templateReplacement: (TyconRef * ILTypeRef * Typars * TyparInstantiation * ILBoxity) option
+    ) =
 
     static let empty = TypeReprEnv(count = 0, reprs = Map.empty, templateReplacement = None)
 
-    /// Get the template replacement information used when using struct types for state machines based on a "template" struct
     member _.TemplateReplacement = templateReplacement
 
-    member _.WithTemplateReplacement(tcref, ilCloTyRef, cloFreeTyvars, templateTypeInst) =
-        TypeReprEnv(reprs, count, Some(tcref, ilCloTyRef, cloFreeTyvars, templateTypeInst))
+    member _.WithTemplateReplacement(tcref, ilCloTyRef, cloFreeTyvars, templateTypeInst, boxity) =
+        TypeReprEnv(reprs, count, Some(tcref, ilCloTyRef, cloFreeTyvars, templateTypeInst, boxity))
 
     member _.WithoutTemplateReplacement() = TypeReprEnv(reprs, count, None)
 
@@ -655,6 +658,21 @@ let isStateMachineTemplate g (templateTcref, templateTypeInst: TyparInstantiatio
     tyconRefEq g tcref templateTcref
     && typesAEquivAux EraseMeasures g TypeEquivEnv.EmptyIgnoreNulls (List.map snd templateTypeInst) tinst
 
+let isTaskBuilderSetStateMachine g (thisVar: Val, stateVar: Val, body: Expr) =
+    match stripDebugPoints body with
+    | Expr.Op(TOp.ILCall(ilMethRef = ilMethRef),
+              _,
+              [ Expr.Op(TOp.ValFieldGetAddr(builderField, _), _, [ Expr.Op(TOp.ValFieldGetAddr _, _, [ Expr.Val(machine, _, _) ], _) ], _)
+                Expr.Val(state, _, _) ],
+              _) ->
+        ilMethRef.Name.Equals("SetStateMachine", StringComparison.Ordinal)
+        && ilMethRef.DeclaringTypeRef.FullName.Equals("System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1", StringComparison.Ordinal)
+        && tyconRefEq g builderField.TyconRef g.TaskStateMachineData_tcr
+        && builderField.FieldName.Equals("MethodBuilder", StringComparison.Ordinal)
+        && valEq machine.Deref thisVar
+        && valEq state.Deref stateVar
+    | _ -> false
+
 let rec GenTypeArgAux cenv m tyenv tyarg =
     GenTypeAux cenv m tyenv VoidNotOK PtrTypesNotOK tyarg
 
@@ -681,10 +699,10 @@ and GenNamedTyAppAux (cenv: cenv) m (tyenv: TypeReprEnv) ptrsOK tcref tinst =
     let g = cenv.g
 
     match tyenv.TemplateReplacement with
-    | Some(tcref2, ilCloTyRef, cloFreeTyvars, templateTypeInst) when isStateMachineTemplate g (tcref2, templateTypeInst) tcref tinst ->
+    | Some(tcref2, ilCloTyRef, cloFreeTyvars, templateTypeInst, boxity) when isStateMachineTemplate g (tcref2, templateTypeInst) tcref tinst ->
         let cloInst = List.map mkTyparTy cloFreeTyvars
         let ilTypeInst = GenTypeArgsAux cenv m tyenv cloInst
-        mkILValueTy ilCloTyRef ilTypeInst
+        mkILNamedTy boxity ilCloTyRef ilTypeInst
     | _ ->
         let tinst = DropErasedTyargs tinst
         // See above note on ptrsOK
@@ -917,7 +935,7 @@ let GenFieldSpecForStaticField (isInteractive, g: TcGlobals, ilContainerTy, vspe
 
 let GenRecdFieldRef m cenv (tyenv: TypeReprEnv) (rfref: RecdFieldRef) tyargs =
     match tyenv.TemplateReplacement with
-    | Some(tcref2, ilCloTyRef, cloFreeTyvars, templateTypeInst) when
+    | Some(tcref2, ilCloTyRef, cloFreeTyvars, templateTypeInst, boxity) when
         isStateMachineTemplate cenv.g (tcref2, templateTypeInst) rfref.TyconRef tyargs
         ->
         // Fixup references to the fields of a struct machine template
@@ -932,7 +950,7 @@ let GenRecdFieldRef m cenv (tyenv: TypeReprEnv) (rfref: RecdFieldRef) tyargs =
         let ilCloTy =
             let cloInst = List.map mkTyparTy cloFreeTyvars
             let ilTypeInst = GenTypeArgsAux cenv m tyenv cloInst
-            mkILValueTy ilCloTyRef ilTypeInst
+            mkILNamedTy boxity ilCloTyRef ilTypeInst
 
         let tyenvinner = TypeReprEnv.Empty.ForTypars cloFreeTyvars
 
@@ -1404,9 +1422,9 @@ let RemoveTemplateReplacement eenv =
         tyenv = eenv.tyenv.WithoutTemplateReplacement()
     }
 
-let AddTemplateReplacement eenv (tcref, ftyvs, ilTy, inst) =
+let AddTemplateReplacement eenv (tcref, ftyvs, ilTy, inst, boxity) =
     { eenv with
-        tyenv = eenv.tyenv.WithTemplateReplacement(tcref, ftyvs, ilTy, inst)
+        tyenv = eenv.tyenv.WithTemplateReplacement(tcref, ftyvs, ilTy, inst, boxity)
     }
 
 let AddStorageForLocalWitness eenv (w, s) =
@@ -2333,7 +2351,7 @@ type AnonTypeGenerationTable() =
 
             let ilCtorDef =
                 (mkILSimpleStorageCtorWithParamNames (ilBaseTySpec, ilTy, [], flds, ILMemberAccess.Public, None, None))
-                    .With(customAttrs = mkILCustomAttrs [ GetDynamicDependencyAttribute g 0x660 ilTy ])
+                    .With(customAttrs = mkILCustomAttrs (GetDynamicDependencyAttributes g 0x660 ilTy))
 
             // Create a tycon that looks exactly like a record definition, to help drive the generation of equality/comparison code
             let m = range0
@@ -4392,8 +4410,20 @@ and GenSetUnionCaseField cenv cgbuf eenv (e, ucref, tyargs, n, e2, m) sequel =
     CG.EmitInstr cgbuf (pop 2) Push0 (mkStData (cuspec, idx, n))
     GenUnitThenSequel cenv eenv m eenv.cloc cgbuf sequel
 
+// The template's byref receiver points to the object reference in a class state machine.
+and GenStateMachineByrefThisDeref cenv cgbuf eenv (e, f: RecdFieldRef, tyargs, m) =
+    match eenv.tyenv.TemplateReplacement with
+    | Some(tcref, _, _, templateTypeInst, ILBoxity.AsObject) when
+        isStateMachineTemplate cenv.g (tcref, templateTypeInst) f.TyconRef tyargs
+        && isByrefTy cenv.g (tyOfExpr cenv.g e)
+        ->
+        let ilMachineTy = (GenRecdFieldRef m cenv eenv.tyenv f tyargs).DeclaringType
+        CG.EmitInstr cgbuf (pop 1) (Push [ ilMachineTy ]) (mkNormalLdobj ilMachineTy)
+    | _ -> ()
+
 and GenGetRecdFieldAddr cenv cgbuf eenv (e, f, tyargs, m) sequel =
     GenExpr cenv cgbuf eenv e Continue
+    GenStateMachineByrefThisDeref cenv cgbuf eenv (e, f, tyargs, m)
     let fref = GenRecdFieldRef m cenv eenv.tyenv f tyargs
     CG.EmitInstr cgbuf (pop 1) (Push [ ILType.Byref fref.ActualType ]) (I_ldflda fref)
     GenSequel cenv eenv.cloc cgbuf sequel
@@ -4405,11 +4435,13 @@ and GenGetStaticFieldAddr cenv cgbuf eenv (f, tyargs, m) sequel =
 
 and GenGetRecdField cenv cgbuf eenv (e, f, tyargs, m) sequel =
     GenExpr cenv cgbuf eenv e Continue
+    GenStateMachineByrefThisDeref cenv cgbuf eenv (e, f, tyargs, m)
     GenFieldGet false cenv cgbuf eenv (f, tyargs, m)
     GenSequel cenv eenv.cloc cgbuf sequel
 
 and GenSetRecdField cenv cgbuf eenv (e1, f, tyargs, e2, m) sequel =
     GenExpr cenv cgbuf eenv e1 Continue
+    GenStateMachineByrefThisDeref cenv cgbuf eenv (e1, f, tyargs, m)
     GenExpr cenv cgbuf eenv e2 Continue
     GenFieldStore false cenv cgbuf eenv (f, tyargs, m) sequel
 
@@ -6623,6 +6655,40 @@ and GenObjectExprMethod cenv eenvinner (cgbuf: CodeGenBuffer) useMethodImpl tmet
         let mdef = mdef.With(customAttrs = mkILCustomAttrs ilAttribs)
         [ (useMethodImpl, methodImplGenerator, methTyparsOfOverridingMethod), mdef ]
 
+and GenClassStateMachineMethodBody cenv mgbuf eenv ilMachineTy (thisVals: ValRef list) (methodName, argCount, body: Expr, sequel) =
+    let g = cenv.g
+    let m = body.Range
+
+    let genBody cgbuf eenv =
+        LocalScope "smref" cgbuf (fun scopeMarks ->
+            let allocLocal name ty =
+                let idx, _, _ =
+                    AllocLocal cenv cgbuf eenv true (freshIlxName g name m, ty, false) scopeMarks
+
+                idx
+
+            let smIdx = allocLocal "sm" ilMachineTy
+            let smRefIdx = allocLocal "smref" (ILType.Byref ilMachineTy)
+
+            // Mono rejects the address of 'this' in a class.
+            CG.EmitInstr cgbuf (pop 0) (Push [ ilMachineTy ]) mkLdarg0
+            CG.EmitInstr cgbuf (pop 1) (Push []) (I_stloc(uint16 smIdx))
+            CG.EmitInstr cgbuf (pop 0) (Push [ ILType.Byref ilMachineTy ]) (I_ldloca(uint16 smIdx))
+            CG.EmitInstr cgbuf (pop 1) (Push []) (I_stloc(uint16 smRefIdx))
+
+            let eenv =
+                eenv
+                |> AddStorageForLocalVals g (thisVals |> List.map (fun v -> (v.Deref, Local(smRefIdx, false, None))))
+
+            GenExpr cenv cgbuf eenv body sequel)
+
+    let eenv = { eenv with exitSequel = sequel }
+
+    let _, code =
+        CodeGenMethod cenv mgbuf false ([], methodName, eenv, argCount, None, genBody, m)
+
+    code
+
 and GenStructStateMachine cenv cgbuf eenvouter (res: LoweredStateMachine) sequel =
 
     let (LoweredStateMachine(templateStructTy,
@@ -6637,6 +6703,16 @@ and GenStructStateMachine cenv cgbuf eenvouter (res: LoweredStateMachine) sequel
     let m = moveNextBody.Range
     let g = cenv.g
     let amap = cenv.amap
+
+    let emitStateMachineAsClass =
+        g.emitHotReloadClassStateMachines
+        && isTaskBuilderSetStateMachine g (setStateMachineThisVar, setStateMachineStateVar, setStateMachineBody)
+
+    let stateMachineBoxity =
+        if emitStateMachineAsClass then
+            ILBoxity.AsObject
+        else
+            ILBoxity.AsValue
 
     let stateVarsSet =
         stateVars |> List.map (fun vref -> vref.Deref) |> Zset.ofList valOrder
@@ -6662,7 +6738,7 @@ and GenStructStateMachine cenv cgbuf eenvouter (res: LoweredStateMachine) sequel
             eenvouter
             |> AddStorageForLocalVals g [ (moveNextThisVar, Local(0, false, None)) ]
 
-        GetIlxClosureInfo cenv m ILBoxity.AsValue false false (mkLocalValRef moveNextThisVar :: thisVars) eenvouter moveNextBody
+        GetIlxClosureInfo cenv m stateMachineBoxity false false (mkLocalValRef moveNextThisVar :: thisVars) eenvouter moveNextBody
 
     let cloFreeVars = cloinfo.cloFreeVars
 
@@ -6670,7 +6746,7 @@ and GenStructStateMachine cenv cgbuf eenvouter (res: LoweredStateMachine) sequel
     let ilCloGenericFormals = cloinfo.cloILGenericParams
     let ilCloGenericActuals = cloinfo.cloSpec.GenericArgs
     let ilCloTypeRef = cloinfo.cloSpec.TypeRef
-    let ilCloTy = mkILValueTy ilCloTypeRef ilCloGenericActuals
+    let ilCloTy = mkILNamedTy stateMachineBoxity ilCloTypeRef ilCloGenericActuals
 
     // The closure implements what ever interfaces the template implements.
     let interfaceTys =
@@ -6679,13 +6755,17 @@ and GenStructStateMachine cenv cgbuf eenvouter (res: LoweredStateMachine) sequel
     let ilInterfaceTys =
         List.map (GenType cenv m eenvinner.tyenv >> InterfaceImpl.Create) interfaceTys
 
-    let super = g.iltyp_ValueType
+    let super =
+        if emitStateMachineAsClass then
+            g.ilg.typ_Object
+        else
+            g.iltyp_ValueType
 
     let templateTyconRef, templateTypeArgs = destAppTy g templateStructTy
     let templateTypeInst = mkTyconRefInst templateTyconRef templateTypeArgs
 
     let eenvinner =
-        AddTemplateReplacement eenvinner (templateTyconRef, ilCloTypeRef, cloinfo.cloFreeTyvars, templateTypeInst)
+        AddTemplateReplacement eenvinner (templateTyconRef, ilCloTypeRef, cloinfo.cloFreeTyvars, templateTypeInst, stateMachineBoxity)
 
     // In MoveNext we're relying on default initialization of locals, so force it in spite of the presence of any SkipLocalsInit
     let eenvinner = ForceInitLocals eenvinner
@@ -6730,6 +6810,13 @@ and GenStructStateMachine cenv cgbuf eenvouter (res: LoweredStateMachine) sequel
 
         (thisVar, mkRecdFieldGetViaExprAddr (exprForVal m thisVar, finfo.RecdFieldRef, finfo.TypeInst, m)),
         (thisVar, setDataValueVar, mkRecdFieldSetViaExprAddr (exprForVal m thisVar, finfo.RecdFieldRef, finfo.TypeInst, setDataValueExpr, m))
+
+    // The .NET Framework builder throws if SetStateMachine reenters it.
+    let setStateMachineBody =
+        if emitStateMachineAsClass then
+            mkUnit g setStateMachineBody.Range
+        else
+            setStateMachineBody
 
     let methods =
         [
@@ -6795,7 +6882,16 @@ and GenStructStateMachine cenv cgbuf eenvouter (res: LoweredStateMachine) sequel
                             inInlineMethod = false
                         }
 
-                    CodeGenMethodForExpr cenv cgbuf.mgbuf false ([], imethName, eenvinner, 1 + argVals.Length, None, bodyR, sequel)
+                    if emitStateMachineAsClass then
+                        GenClassStateMachineMethodBody
+                            cenv
+                            cgbuf.mgbuf
+                            eenvinner
+                            ilCloTy
+                            thisVals
+                            (imethName, 1 + argVals.Length, bodyR, sequel)
+                    else
+                        CodeGenMethodForExpr cenv cgbuf.mgbuf false ([], imethName, eenvinner, 1 + argVals.Length, None, bodyR, sequel)
 
                 let ilParams =
                     (ilArgTys, argVals)
@@ -6900,6 +6996,12 @@ and GenStructStateMachine cenv cgbuf eenvouter (res: LoweredStateMachine) sequel
         |> mkILCustomAttrs
         |> storeILCustomAttrs
 
+    let ctorDefs =
+        if emitStateMachineAsClass then
+            [ mkILNonGenericEmptyCtor (g.ilg.typ_Object, None, None) ]
+        else
+            []
+
     let cloTypeDef =
         ILTypeDef(
             name = ilCloTypeRef.Name,
@@ -6910,7 +7012,7 @@ and GenStructStateMachine cenv cgbuf eenvouter (res: LoweredStateMachine) sequel
             fields = mkILFields fdefs,
             events = emptyILEvents,
             properties = emptyILProperties,
-            methods = mkILMethods mdefs,
+            methods = mkILMethods (ctorDefs @ mdefs),
             methodImpls = mkILMethodImpls mimpls,
             nestedTypes = emptyILTypeDefs,
             implements = ilInterfaceTys,
@@ -6930,7 +7032,7 @@ and GenStructStateMachine cenv cgbuf eenvouter (res: LoweredStateMachine) sequel
 
     LocalScope "machine" cgbuf (fun scopeMarks ->
         let eenvouter =
-            AddTemplateReplacement eenvouter (templateTyconRef, ilCloTypeRef, cloinfo.cloFreeTyvars, templateTypeInst)
+            AddTemplateReplacement eenvouter (templateTyconRef, ilCloTypeRef, cloinfo.cloFreeTyvars, templateTypeInst, stateMachineBoxity)
 
         let ilMachineAddrTy = ILType.Byref ilCloTy
 
@@ -6946,33 +7048,42 @@ and GenStructStateMachine cenv cgbuf eenvouter (res: LoweredStateMachine) sequel
             eenvouter
             |> AddStorageForLocalVals g [ (afterCodeThisVar, Local(locIdx2, realloc, None)) ]
 
-        // Zero-initialize the machine
-        EmitInitLocal cgbuf ilCloTy locIdx
+        if emitStateMachineAsClass then
+            CG.EmitInstr cgbuf (pop 0) (Push [ ilCloTy ]) (I_newobj(mkILCtorMethSpecForTy (ilCloTy, []), None))
+            CG.EmitInstr cgbuf (pop 1) (Push []) (I_stloc(uint16 locIdx))
+        else
+            EmitInitLocal cgbuf ilCloTy locIdx
 
         // Initialize the address-of-machine local
         CG.EmitInstr cgbuf (pop 0) (Push [ ilMachineAddrTy ]) (I_ldloca(uint16 locIdx))
         CG.EmitInstr cgbuf (pop 1) (Push []) (I_stloc(uint16 locIdx2))
+
+        let emitMachineFieldStoreReceiver () =
+            if emitStateMachineAsClass then
+                CG.EmitInstr cgbuf (pop 0) (Push [ ilCloTy ]) (I_ldloc(uint16 locIdx))
+            else
+                CG.EmitInstr cgbuf (pop 0) (Push [ ilMachineAddrTy ]) (I_ldloc(uint16 locIdx2))
 
         // Initialize witness closure variables (these come first in ilCloAllFreeVars)
         let nWitnesses = cloinfo.cloWitnessInfos.Length
 
         for i in 0 .. nWitnesses - 1 do
             let ilv = cloinfo.ilCloAllFreeVars.[i]
-            CG.EmitInstr cgbuf (pop 0) (Push [ ilMachineAddrTy ]) (I_ldloc(uint16 locIdx2))
+            emitMachineFieldStoreReceiver ()
             GenWitnessArgFromWitnessInfo cenv cgbuf eenvouter m cloinfo.cloWitnessInfos.[i]
             CG.EmitInstr cgbuf (pop 2) (Push []) (mkNormalStfld (mkILFieldSpecInTy (ilCloTy, ilv.fvName, ilv.fvType)))
 
         // Initialize the regular closure variables (skip witness entries in ilCloAllFreeVars)
         for fv, ilv in Seq.zip cloFreeVars (cloinfo.ilCloAllFreeVars |> Seq.skip nWitnesses) do
             if stateVarsSet.Contains fv then
-                // zero-initialize the state var
-                if realloc then
-                    CG.EmitInstr cgbuf (pop 0) (Push [ ilMachineAddrTy ]) (I_ldloc(uint16 locIdx2))
+                // A reused struct local can hold state from a previous invocation.
+                if realloc && not emitStateMachineAsClass then
+                    emitMachineFieldStoreReceiver ()
                     GenDefaultValue cenv cgbuf eenvouter (fv.Type, m)
                     CG.EmitInstr cgbuf (pop 2) (Push []) (mkNormalStfld (mkILFieldSpecInTy (ilCloTy, ilv.fvName, ilv.fvType)))
             else
                 // initialize the captured var
-                CG.EmitInstr cgbuf (pop 0) (Push [ ilMachineAddrTy ]) (I_ldloc(uint16 locIdx2))
+                emitMachineFieldStoreReceiver ()
                 GenGetFreeVarForClosure cenv cgbuf eenvouter m fv
                 CG.EmitInstr cgbuf (pop 2) (Push []) (mkNormalStfld (mkILFieldSpecInTy (ilCloTy, ilv.fvName, ilv.fvType)))
 
@@ -7742,7 +7853,7 @@ and GetIlxClosureFreeVars cenv m (thisVars: ValRef list) boxity eenv takenNames 
         let opts =
             match eenv.tyenv.TemplateReplacement with
             | None -> opts
-            | Some(tcref, _, typars, _) -> opts.WithTemplateReplacement(tyconRefEq g tcref, typars)
+            | Some(tcref, _, typars, _, _) -> opts.WithTemplateReplacement(tyconRefEq g tcref, typars)
 
         accFreeInExpr
             opts
@@ -12661,7 +12772,7 @@ and GenTypeDef cenv mgbuf lazyInitInfo eenv m (tycon: Tycon) : ILTypeRef option 
                                 None,
                                 eenv.imports
                             ))
-                                .With(customAttrs = mkILCustomAttrs [ GetDynamicDependencyAttribute g 0x660 ilThisTy ])
+                                .With(customAttrs = mkILCustomAttrs (GetDynamicDependencyAttributes g 0x660 ilThisTy))
 
                         yield ilMethodDef
                         // FSharp 1.0 bug 1988: Explicitly setting the ComVisible(true) attribute on an F# type causes an F# record to be emitted in a way that enables mutation for COM interop scenarios
