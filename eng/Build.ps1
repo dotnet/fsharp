@@ -503,6 +503,16 @@ function TryDownloadDotnetFrameworkSdk() {
     }
 }
 
+# Install the .NET SDK shipped with the targeted VS release side by side with the build SDK.
+# Its Microsoft.NETCore.App.Ref pack matches the net10.0 test host runtime; FxResolver needs a
+# ref pack no newer than the running runtime to resolve default framework references.
+function InstallTargetDotnetSdk([string] $dotnetRoot) {
+    $version = $GlobalJson.tools.'dotnet-target-sdk'
+    if ($version -and -not (Test-Path (Join-Path $dotnetRoot "sdk\$version"))) {
+        InstallDotNet $dotnetRoot $version '' '' $true $runtimeSourceFeed $runtimeSourceFeedKey -noPath
+    }
+}
+
 function EnablePreviewSdks() {
     if (Test-Path variable:global:_MSBuildExe) {
         return
@@ -557,6 +567,9 @@ try {
 
     $dotnetPath = InitializeDotNetCli
     $env:DOTNET_ROOT = "$dotnetPath"
+    if ($restore -and -not $productBuild) {
+        InstallTargetDotnetSdk $dotnetPath
+    }
     Get-Item -Path Env:
 
     if ($bootstrap) {
