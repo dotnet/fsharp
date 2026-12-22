@@ -2864,15 +2864,15 @@ module internal SeqExprPatterns =
         | ValApp g g.seq_append_vref (_, [ arg1; arg2 ], m) -> ValueSome(arg1, arg2, m)
         | _ -> ValueNone
 
-    let isVarFreeInExpr v e =
-        Zset.contains v (freeInExpr CollectTyparsAndLocals e).FreeLocals
+    let isVarFreeInExpr opts v e =
+        Zset.contains v (freeInExpr opts e).FreeLocals
 
     /// Detect a 'while gd do expr' within a 'seq { ... }'
     [<return: Struct>]
     let (|SeqWhile|_|) g expr =
         match expr with
         | ValApp g g.seq_generated_vref (_, [ Expr.Lambda(_, _, _, [ dummyv ], guardExpr, _, _); innerExpr ], m) when
-            not (isVarFreeInExpr dummyv guardExpr)
+            not (isVarFreeInExpr CollectTyparsAndLocals dummyv guardExpr)
             ->
 
             // The debug point for 'while' is attached to the innerExpr, see TcSequenceExpression
@@ -2891,7 +2891,7 @@ module internal SeqExprPatterns =
     let (|SeqTryFinally|_|) g expr =
         match expr with
         | ValApp g g.seq_finally_vref (_, [ arg1; Expr.Lambda(_, _, _, [ dummyv ], compensation, _, _) as arg2 ], m) when
-            not (isVarFreeInExpr dummyv compensation)
+            not (isVarFreeInExpr CollectTyparsAndLocals dummyv compensation)
             ->
 
             // The debug point for 'try' and 'finally' are attached to the first and second arguments
@@ -2951,9 +2951,9 @@ module internal SeqExprPatterns =
         | _ -> ValueNone
 
     [<return: Struct>]
-    let (|SeqDelay|_|) g expr =
+    let (|SeqDelay|_|) g freeVarOptions expr =
         match expr with
-        | ValApp g g.seq_delay_vref ([ elemTy ], [ Expr.Lambda(_, _, _, [ v ], e, _, _) ], _m) when not (isVarFreeInExpr v e) ->
+        | ValApp g g.seq_delay_vref ([ elemTy ], [ Expr.Lambda(_, _, _, [ v ], e, _, _) ], _m) when not (isVarFreeInExpr freeVarOptions v e) ->
             ValueSome(e, elemTy)
         | _ -> ValueNone
 

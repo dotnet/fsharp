@@ -1315,7 +1315,16 @@ module internal ExprFreeVars =
     and freeInDecisionTree opts dtree =
         accFreeInDecisionTree opts dtree emptyFreeVars
 
-    and freeInExpr opts expr = accFreeInExpr opts expr emptyFreeVars
+    and freeInExpr opts expr =
+        match opts.exprCache with
+        | None -> accFreeInExpr opts expr emptyFreeVars
+        | Some cache ->
+            match cache.TryGetValue expr with
+            | true, fvs -> fvs
+            | _ ->
+                let fvs = accFreeInExpr opts expr emptyFreeVars
+                cache[expr] <- fvs
+                fvs
 
     // Note: these are only an approximation - they are currently used only by the optimizer
     let rec accFreeInModuleOrNamespace opts mexpr acc =

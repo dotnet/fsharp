@@ -106,6 +106,8 @@ let ConvertSequenceExprToObject g amap (runtimeAsync: RuntimeAsyncUnwind option)
     // Runtime-async sequences run cleanup and handlers inside 'generate'. While unwinding after a
     // fault or a dispose request, the jump table sends each 'pc' to its innermost pending finally or handler.
     let unwindTargets = System.Collections.Generic.Dictionary<ILCodeLabel, ILCodeLabel>()
+    let freeVarOptions = CollectLocalsWithStackGuardAndExprCache()
+    let stackGuard = StackGuard("ConvertSequenceExprToObject")
 
     let isUnwinding (ra: RuntimeAsyncUnwind) m =
         mkLazyOr g m (mkNonNullTest g m (exprForValRef m ra.Fault)) (exprForValRef m ra.Disposing)
@@ -162,7 +164,11 @@ let ConvertSequenceExprToObject g amap (runtimeAsync: RuntimeAsyncUnwind option)
                 let checkDispose = checkDisposeBody
                 generate, dispose, checkDispose) }
 
-    let rec ConvertSeqExprCode
+    let rec ConvertSeqExprCode isWholeExpr isTailCall noDisposeContinuationLabel currentDisposeContinuationLabel expr =
+        stackGuard.Guard(fun () ->
+            ConvertSeqExprCodeUnguarded isWholeExpr isTailCall noDisposeContinuationLabel currentDisposeContinuationLabel expr)
+
+    and ConvertSeqExprCodeUnguarded
                  isWholeExpr
                  isTailCall // is this sequence in tailcall position?
                  noDisposeContinuationLabel // represents the label for the code where there is effectively nothing to do to dispose the iterator for the current state
@@ -200,7 +206,7 @@ let ConvertSequenceExprToObject g amap (runtimeAsync: RuntimeAsyncUnwind option)
                    asyncVars = emptyFreeVars
                   }
 
-        | SeqDelay g (delayedExpr, _elemTy) ->
+        | SeqDelay g freeVarOptions (delayedExpr, _elemTy) ->
             // printfn "found Seq.delay"
             // note, using 'isWholeExpr' here prevents 'seq { yield! e }' and 'seq { 0 .. 1000 }' from being compiled
             ConvertSeqExprCode isWholeExpr isTailCall noDisposeContinuationLabel currentDisposeContinuationLabel delayedExpr
@@ -217,9 +223,10 @@ let ConvertSequenceExprToObject g amap (runtimeAsync: RuntimeAsyncUnwind option)
                         res2.asyncVars
                     else
                         // All of 'e2' is needed after resuming at any of the labels
-                        unionFreeVars res1.asyncVars (freeInExpr CollectLocals e2)
+                        unionFreeVars res1.asyncVars (freeInExpr freeVarOptions e2)
 
                 Some { phase2 = (fun ctxt ->
+                          stackGuard.Guard(fun () ->
                             let generate1, dispose1, checkDispose1 = res1.phase2 ctxt
                             let generate2, dispose2, checkDispose2 = res2.phase2 ctxt
                             let generate = mkSequential m generate1 generate2
@@ -227,7 +234,7 @@ let ConvertSequenceExprToObject g amap (runtimeAsync: RuntimeAsyncUnwind option)
                             // However leaving as is for now.
                             let dispose = mkSequential m dispose2 dispose1
                             let checkDispose = mkSequential m checkDispose2 checkDispose1
-                            generate, dispose, checkDispose)
+                            generate, dispose, checkDispose))
                        entryPoints= res1.entryPoints @ res2.entryPoints
                        stateVars = res1.stateVars @ res2.stateVars
                        significantClose = res1.significantClose || res2.significantClose
@@ -243,7 +250,7 @@ let ConvertSequenceExprToObject g amap (runtimeAsync: RuntimeAsyncUnwind option)
                     if res2.entryPoints.IsEmpty then
                         res2.asyncVars  // the whole loop is synchronous, no labels
                     else
-                        freeInExpr CollectLocals expr // everything is needed on subsequent iterations
+                        freeInExpr freeVarOptions expr // everything is needed on subsequent iterations
 
                 Some { phase2 = (fun ctxt ->
                             let generate2, dispose2, checkDispose2 = res2.phase2 ctxt
@@ -306,7 +313,7 @@ let ConvertSequenceExprToObject g amap (runtimeAsync: RuntimeAsyncUnwind option)
             let resBody = ConvertSeqExprCode false false noDisposeContinuationLabel innerDisposeContinuationLabel e1
             match resBody with
             | Some res1  ->
-                let asyncVars = unionFreeVars res1.asyncVars (freeInExpr CollectLocals compensation)
+                let asyncVars = unionFreeVars res1.asyncVars (freeInExpr freeVarOptions compensation)
                 let addTryDebugPoint e =
                     match spTry with
                     | DebugPointAtTry.Yes m -> Expr.DebugPoint(DebugPointAtLeafExpr.Yes(false, m), e)
@@ -383,7 +390,7 @@ let ConvertSequenceExprToObject g amap (runtimeAsync: RuntimeAsyncUnwind option)
             let handlerLabel = generateCodeLabel()
             let afterLabel = generateCodeLabel()
             let exnVal, exnExpr = mkCompGenLocal m "exn" g.exn_ty
-            let body = match source with SeqDelay g (body, _) -> body | _ -> source
+            let body = match source with SeqDelay g freeVarOptions (body, _) -> body | _ -> source
             let apply f = MakeApplicationAndBetaReduce g (f, tyOfExpr g f, [], [ exnExpr ], m)
             let rethrow = mkCompGenSequential m (ra.Rethrow exnExpr) (mkCallSeqEmpty g m elementTy)
 
@@ -438,7 +445,7 @@ let ConvertSequenceExprToObject g amap (runtimeAsync: RuntimeAsyncUnwind option)
                 let asyncVars =
                     let asyncVars = unionFreeVars resBody.asyncVars resHandler.asyncVars
                     if resBody.entryPoints.IsEmpty then asyncVars
-                    else unionFreeVars asyncVars (freeInExpr CollectLocals handlerExpr)
+                    else unionFreeVars asyncVars (freeInExpr freeVarOptions handlerExpr)
 
                 Some { phase2 = (fun (pcVar, _, _, pcMap as ctxt) ->
                             let generateBody, disposeBody, checkDisposeBody = resBody.phase2 ctxt

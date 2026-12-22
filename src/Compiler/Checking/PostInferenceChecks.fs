@@ -198,6 +198,8 @@ type cenv =
 
       stackGuard: StackGuard
 
+      freeVarOptions: FreeVarOptions
+
       g: TcGlobals
 
       amap: ImportMap
@@ -556,7 +558,7 @@ let CheckEscapes cenv allowProtected m syntacticArgs body = (* m is a range suit
            (v.IsBaseVal || isByrefLikeTy cenv.g m v.Type) &&
            not (ListSet.contains valEq v syntacticArgs)
 
-        let frees = freeInExpr (CollectLocalsWithStackGuard()) body
+        let frees = freeInExpr cenv.freeVarOptions body
         let fvs   = frees.FreeLocals
 
         if not allowProtected && frees.UsesMethodLocalConstructs  then
@@ -890,7 +892,7 @@ let (|OptionalCoerce|) expr =
 let CheckNoReraise cenv freesOpt (body: Expr) =
     if cenv.reportErrors then
         // Avoid recomputing the free variables
-        let fvs = match freesOpt with None -> freeInExpr (CollectLocalsWithStackGuard()) body | Some fvs -> fvs
+        let fvs = match freesOpt with None -> freeInExpr cenv.freeVarOptions body | Some fvs -> fvs
         if fvs.UsesUnboundRethrow then
             errorR(Error(FSComp.SR.chkErrorContainsCallToRethrow(), body.Range))
 
@@ -2950,6 +2952,7 @@ let CheckImplFile (g, amap, reportErrors, infoReader, internalsVisibleToPaths, v
           boundVals = Dictionary<_, _>(100, HashIdentity.Structural)
           limitVals = Dictionary<_, _>(100, HashIdentity.Structural)
           stackGuard = StackGuard("CheckImplFile")
+          freeVarOptions = CollectLocalsWithStackGuardAndExprCache()
           potentialUnboundUsesOfVals = Map.empty
           anonRecdTypes = StampMap.Empty
           usesQuotations = false
