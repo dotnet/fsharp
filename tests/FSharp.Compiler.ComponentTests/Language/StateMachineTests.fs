@@ -716,6 +716,135 @@ check "localAcrossAwait" [ 1; 2 ] (localAcrossAwait ()).Result
         |> compileExeAndRun
         |> shouldSucceed
 
+    // https://github.com/dotnet/fsharp/issues/15449
+    [<Theory; InlineData(false); InlineData(true)>]
+    let ``Issue 15449 - state machine started inside another state machine of the same builder`` optimize =
+        FSharp """
+module Issue15449
+
+#nowarn "57"
+
+open System.Runtime.CompilerServices
+open System.Threading
+open System.Threading.Tasks
+open Microsoft.FSharp.Core.CompilerServices
+open Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers
+
+type CancellableTask<'T> = CancellationToken -> Task<'T>
+
+[<Struct; NoComparison; NoEquality>]
+type Data<'T> =
+    [<DefaultValue(false)>]
+    val mutable Result: 'T
+
+    [<DefaultValue(false)>]
+    val mutable MethodBuilder: AsyncTaskMethodBuilder<'T>
+
+type Code<'TOverall, 'T> = ResumableCode<Data<'TOverall>, 'T>
+
+type CancellableTaskBuilder() =
+    // Keep: touching ResumptionDynamicInfo on a local machine is what surfaced #15449 (FS0073) in Release.
+    static member inline RunDynamic(code: Code<'T, 'T>) : CancellableTask<'T> =
+        let mutable sm = ResumableStateMachine<Data<'T>>()
+
+        fun _ct ->
+            sm.ResumptionDynamicInfo <- null
+            failwith "dynamic"
+
+    member inline _.Delay([<InlineIfLambda>] f: unit -> Code<'TOverall, 'T>) : Code<'TOverall, 'T> = ResumableCode.Delay f
+
+    member inline _.Zero() : Code<'TOverall, unit> = ResumableCode.Zero()
+
+    member inline _.Return(value: 'T) : Code<'T, 'T> =
+        Code<'T, _>(fun sm ->
+            sm.Data.Result <- value
+            true)
+
+    member inline _.Source(task: Task<'T>) = fun () -> task.GetAwaiter()
+
+    member inline _.Source(awaitable: YieldAwaitable) = fun () -> awaitable.GetAwaiter()
+
+    member inline _.Bind<'T1, 'T2, 'TOverall, 'Awaiter
+        when 'Awaiter :> ICriticalNotifyCompletion
+        and 'Awaiter: (member IsCompleted: bool)
+        and 'Awaiter: (member GetResult: unit -> 'T1)>
+        ([<InlineIfLambda>] getAwaiter: unit -> 'Awaiter, [<InlineIfLambda>] continuation: 'T1 -> Code<'TOverall, 'T2>)
+        : Code<'TOverall, 'T2> =
+        Code<'TOverall, _>(fun sm ->
+            if __useResumableCode then
+                let mutable awaiter = getAwaiter ()
+                let mutable __stack_fin = true
+
+                if not awaiter.IsCompleted then
+                    let __stack_yield_fin = ResumableCode.Yield().Invoke(&sm)
+                    __stack_fin <- __stack_yield_fin
+
+                if __stack_fin then
+                    (continuation (awaiter.GetResult())).Invoke(&sm)
+                else
+                    sm.Data.MethodBuilder.AwaitUnsafeOnCompleted(&awaiter, &sm)
+                    false
+            else
+                failwith "dynamic")
+
+    member inline _.Run(code: Code<'T, 'T>) : CancellableTask<'T> =
+        if __useResumableCode then
+            __stateMachine<Data<'T>, CancellableTask<'T>>
+                (MoveNextMethodImpl<_>(fun sm ->
+                    __resumeAt sm.ResumptionPoint
+                    let __stack_code_fin = code.Invoke(&sm)
+
+                    if __stack_code_fin then
+                        sm.Data.MethodBuilder.SetResult sm.Data.Result))
+                (SetStateMachineMethodImpl<_>(fun sm state -> sm.Data.MethodBuilder.SetStateMachine state))
+                (AfterCode<_, _>(fun sm ->
+                    let mutable sm = sm
+
+                    fun _ct ->
+                        sm.Data.MethodBuilder <- AsyncTaskMethodBuilder<'T>.Create()
+                        sm.Data.MethodBuilder.Start(&sm)
+                        sm.Data.MethodBuilder.Task))
+        else
+            CancellableTaskBuilder.RunDynamic code
+
+let cancellableTask = CancellableTaskBuilder()
+
+let inline start ct ([<InlineIfLambda>] ctask: CancellableTask<'T>) = ctask ct
+
+let ct = CancellationToken.None
+
+let returnsStartedTask () =
+    cancellableTask { return cancellableTask { () } |> start ct }
+
+let bindsStartedTask () =
+    cancellableTask {
+        let! _ = cancellableTask { () } |> start ct
+        return ()
+    }
+
+let returnsStartedTaskNoPipe () =
+    cancellableTask { return start ct (cancellableTask { return 42 }) }
+
+let yieldsThenBindsStartedTask () =
+    cancellableTask {
+        do! Task.Yield()
+        let! x = cancellableTask { return 41 } |> start ct
+        return x + 1
+    }
+
+let check name expected actual =
+    if expected <> actual then failwith $"%s{name}: expected %A{expected}, got %A{actual}"
+
+check "returnsStartedTask" () (returnsStartedTask () ct).Result.Result
+check "bindsStartedTask" () (bindsStartedTask () ct).Result
+check "returnsStartedTaskNoPipe" 42 (returnsStartedTaskNoPipe () ct).Result.Result
+check "yieldsThenBindsStartedTask" 42 (yieldsThenBindsStartedTask () ct).Result
+"""
+        |> withOptimization optimize
+        |> withOptions [ "--warnaserror+:3511" ]
+        |> compileExeAndRun
+        |> shouldSucceed
+
     [<Theory>]
     [<InlineData(false, false)>]
     [<InlineData(true, false)>]
