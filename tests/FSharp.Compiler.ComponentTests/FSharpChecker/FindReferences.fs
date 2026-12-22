@@ -2,6 +2,7 @@ module FSharpChecker.FindReferences
 
 open System.Threading.Tasks
 open Xunit
+open Internal.Utilities.Library
 open FSharp.Compiler.CodeAnalysis
 open FSharp.Compiler.CodeAnalysis.ProjectSnapshot
 open FSharp.Compiler.Text
@@ -108,8 +109,8 @@ let ``All uses are found when the key store of a file is a section`` () : Task =
         let! references = findRefsInFile "test.fs" source "value"
         Assert.Equal(count + 1, Seq.length references)
 
-        // The store holds the range of every use, so it is at the large object heap limit or above.
-        Assert.True(Seq.length references * sizeof<range> >= 85_000)
+        // The store holds the range of every use, so it is at the threshold or above.
+        Assert.True(Seq.length references * sizeof<range> >= LOH_SIZE_THRESHOLD_BYTES)
     }
 
 /// https://github.com/dotnet/fsharp/issues/13199

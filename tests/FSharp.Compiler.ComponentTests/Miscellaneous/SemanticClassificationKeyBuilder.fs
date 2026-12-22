@@ -42,8 +42,8 @@ let ``The view of a store iterates the items written to it`` (count: int) =
 
 [<Theory>]
 [<InlineData(1, false)>]
-[<InlineData(84_999, false)>]
-[<InlineData(85_000, true)>]
+[<InlineData(79_999, false)>]
+[<InlineData(80_000, true)>]
 [<InlineData(200_000, true)>]
 let ``Key store bytes are a section only from the large object heap limit`` (length: int, inSection: bool) =
     let content = Array.init length byte
