@@ -11,7 +11,5 @@
     <Compile Include="Formatting.fs" />
     <Compile Include="Program.fs" />
     <ProjectReference Include="Library\PrintfInterpolationLibrary.fsproj" />
-    <!-- The SDK-bundled ILCompiler 10.0.13 is flagged by GHSA-p3jp-9v83-76w9 (NU1903). -->
-    <KnownILCompilerPack Update="Microsoft.DotNet.ILCompiler" ILCompilerPackVersion="10.0.14" />
   </ItemGroup>
 </Project>
