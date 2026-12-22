@@ -3107,12 +3107,12 @@ module EstablishTypeDefinitionCores =
         | SynType.LongIdentApp (StripParenTypes (SynType.LongIdent (SynLongIdent(tc, _, _))), SynLongIdent(longId, _, _), _, args, _commas, _, m) -> Some(tc@longId, args, m)
         | _ -> None
 
-    /// Check whether 'type X = ABC<...>' is a generative provided type definition
-    let private TcTyconDefnCore_TryAsGenerateDeclaration (cenv: cenv) (envinner: TcEnv) tpenv (tycon: Tycon, rhsType) =
+    /// Check whether 'type X = ABC<...>' is a generative provided type definition and, if so, pass it to 'establish'
+    let private TcTyconDefnCore_TryAsGenerateDeclaration (cenv: cenv) (envinner: TcEnv) tpenv establish (tycon: Tycon, rhsType) =
 
         let tcref = mkLocalTyconRef tycon
         match TcTyconDefnCore_GetGenerateDeclaration_Rhs rhsType with
-        | None -> None
+        | None -> false
         | Some (tc, args, m) ->
             let ad = envinner.AccessRights
             match ResolveTypeLongIdent cenv.tcSink cenv.nameResolver ItemOccurrence.UseInType OpenQualified envinner.NameEnv ad tc TypeNameResolutionStaticArgsInfo.DefiniteEmpty PermitDirectReferenceToGeneratedType.Yes with
@@ -3126,18 +3126,19 @@ module EstablishTypeDefinitionCores =
                         | _ -> failwith "unreachable"
 
                     if IsGeneratedTypeDirectReference (typeBeforeArguments, m) then
-                        let generatedTypePath = tcref.CompilationPath.MangledPath @ [ tcref.LogicalName ]
-                        let _hasNoArgs, providedTypeAfterStaticArguments, checkTypeName = TcProvidedTypeAppToStaticConstantArgs cenv envinner (Some generatedTypePath) tpenv tcrefBeforeStaticArguments args m
-                        let isGenerated = providedTypeAfterStaticArguments.PUntaint((fun st -> not st.IsErased), m)
-                        if isGenerated then
-                           Some (tcrefBeforeStaticArguments, providedTypeAfterStaticArguments, checkTypeName, args, m)
-                        else
-                           None  // The provided type (after ApplyStaticArguments) must also be marked 'IsErased=false'
+                        typeBeforeArguments.SerializeGenerativeDeclaration (fun () ->
+                            let generatedTypePath = tcref.CompilationPath.MangledPath @ [ tcref.LogicalName ]
+                            let _hasNoArgs, providedTypeAfterStaticArguments, checkTypeName = TcProvidedTypeAppToStaticConstantArgs cenv envinner (Some generatedTypePath) tpenv tcrefBeforeStaticArguments args m
+                            // The provided type (after ApplyStaticArguments) must also be marked 'IsErased=false'
+                            let isGenerated = providedTypeAfterStaticArguments.PUntaint((fun st -> not st.IsErased), m)
+                            if isGenerated then
+                                establish (tcrefBeforeStaticArguments, providedTypeAfterStaticArguments, checkTypeName, args, m)
+                            isGenerated)
                     else
                         // This must be a direct reference to a generated type, otherwise it is a type abbreviation
-                        None
+                        false
             | _ ->
-                None
+                false
 
 
     /// Check and establish a 'type X = ABC<...>' provided type definition
@@ -3335,13 +3336,12 @@ module EstablishTypeDefinitionCores =
               // for a generative provided type definition, then there is no more work to do).
               if (match tycon.entity_tycon_repr with TNoRepr -> true | _ -> false) then
 
-                // Determine if this is a generative type definition.
-                match TcTyconDefnCore_TryAsGenerateDeclaration cenv envinner tpenv (tycon, rhsType) with
-                | Some (tcrefForContainer, providedTypeAfterStaticArguments, checkTypeName, args, m) ->
-                   // If this is a generative provided type definition then establish the provided type and all its nested types. Only do this on the first pass.
-                   if firstPass then
-                       TcTyconDefnCore_Phase1C_EstablishDeclarationForGeneratedSetOfTypes cenv inSig (tycon, rhsType, tcrefForContainer, providedTypeAfterStaticArguments, checkTypeName, args, m)
-                | None ->
+                // If this is a generative provided type definition then establish the provided type and all its nested types. Only do this on the first pass.
+                let establish (tcrefForContainer, providedTypeAfterStaticArguments, checkTypeName, args, m) =
+                    if firstPass then
+                        TcTyconDefnCore_Phase1C_EstablishDeclarationForGeneratedSetOfTypes cenv inSig (tycon, rhsType, tcrefForContainer, providedTypeAfterStaticArguments, checkTypeName, args, m)
+
+                if not (TcTyconDefnCore_TryAsGenerateDeclaration cenv envinner tpenv establish (tycon, rhsType)) then
 #else
                   ignore inSig 
 #endif

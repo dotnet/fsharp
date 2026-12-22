@@ -11,6 +11,15 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Independent files, so parallel checking runs their generative declarations concurrently (issue 20479) -->
+    <Compile Include="Concurrent1.fs" />
+    <Compile Include="Concurrent2.fs" />
+    <Compile Include="Concurrent3.fs" />
+    <Compile Include="Concurrent4.fs" />
+    <Compile Include="Concurrent5.fs" />
+    <Compile Include="Concurrent6.fs" />
+    <Compile Include="Concurrent7.fs" />
+    <Compile Include="Concurrent8.fs" />
     <Compile Include="BasicProvider.Tests.fs" />
     <Content Include="$(MSBuildProjectDirectory)\**\*.*"
              Exclude="$(MSBuildProjectDirectory)\bin\**\*.*;$(MSBuildProjectDirectory)\obj\**\*.*;$(MSBuildProjectDirectory)\FSharp.Core\SampleTuples\**\*.*;$(MSBuildProjectDirectory)\Directory.Build.props;$(MSBuildProjectDirectory)\Directory.Build.targets;">

@@ -63,11 +63,19 @@ type BasicGenerativeProvider (config : TypeProviderConfig) as this =
     // check we contain a copy of runtime files, and are not referencing the runtime DLL
     do assert (typeof<BasicProvider.Helpers.SomeRuntimeHelper>.Assembly.GetName().Name = asm.GetName().Name)
 
+    let mutable lastAppliedTypeName = ""
+
     let createType typeName (count:int) =
+        lastAppliedTypeName <- typeName
         let asm = ProvidedAssembly()
         let myType = ProvidedTypeDefinition(asm, ns, typeName, Some typeof<obj>, isErased=false)
 
-        let ctor = ProvidedConstructor([], invokeCode = fun args -> <@@ "My internal state" :> obj @@>)
+        // Generated code is built later, in GetGeneratedAssemblyContents. Like older Type Provider SDKs, which bind
+        // generated types by name to their latest ApplyStaticArguments result, this needs no other declaration in between.
+        let ctor = ProvidedConstructor([], invokeCode = fun args ->
+            if lastAppliedTypeName <> typeName then
+                failwithf "'%s' was generated after ApplyStaticArguments for '%s'" typeName lastAppliedTypeName
+            <@@ "My internal state" :> obj @@>)
         myType.AddMember(ctor)
 
         let ctor2 = ProvidedConstructor([ProvidedParameter("InnerState", typeof<string>)], invokeCode = fun args -> <@@ (%%(args.[1]):string) :> obj @@>)

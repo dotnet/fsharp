@@ -93,7 +93,7 @@ type internal TypeProviderError
             for msg in errors do
                 f (TypeProviderError(errNum, tpDesignation, m, [msg], typeNameContext, methodNameContext))
 
-type TaintedContext = { TypeProvider: ITypeProvider; TypeProviderAssemblyRef: ILScopeRef; Lock: TypeProviderLock }
+type TaintedContext = { TypeProvider: ITypeProvider; TypeProviderAssemblyRef: ILScopeRef; Lock: TypeProviderLock; GenerativeDeclarationLock: obj }
 
 [<NoEquality>][<NoComparison>]
 type internal Tainted<'T> (context: TaintedContext, value: 'T) =
@@ -144,6 +144,8 @@ type internal Tainted<'T> (context: TaintedContext, value: 'T) =
 
     member this.PApplyNoFailure f = this.PApply (f, range0)
 
+    member _.SerializeGenerativeDeclaration (f: unit -> 'U) = lock context.GenerativeDeclarationLock f
+
     member this.PApplyWithProvider(f, range: range) =
         let u = this.Protect (fun x -> f (x, context.TypeProvider)) range
         Tainted(context, u)
@@ -175,7 +177,7 @@ type internal Tainted<'T> (context: TaintedContext, value: 'T) =
 
     static member CreateAll(providerSpecs: (ITypeProvider * ILScopeRef) list) =
         [for tp,nm in providerSpecs do
-             yield Tainted<_>({ TypeProvider=tp; TypeProviderAssemblyRef=nm; Lock=TypeProviderLock() },tp) ]
+             yield Tainted<_>({ TypeProvider=tp; TypeProviderAssemblyRef=nm; Lock=TypeProviderLock(); GenerativeDeclarationLock=obj() },tp) ]
 
     member _.OfType<'U> () =
         match box value with

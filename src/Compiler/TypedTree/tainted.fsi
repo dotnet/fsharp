@@ -78,6 +78,12 @@ type internal Tainted<'T> =
     /// Apply an operation. No exception may be raised by 'f'
     member PApplyNoFailure: f: ('T -> 'U) -> Tainted<'U>
 
+    /// Run 'f' while no other generative type declaration against the same provider is in progress, so one declaration's
+    /// ApplyStaticArguments and generated-assembly reads never interleave with another's: providers such as older Type
+    /// Provider SDKs bind generated types by name to their latest ApplyStaticArguments result.
+    /// Separate from the provider-call lock, which must not be held across compiler code.
+    member SerializeGenerativeDeclaration: f: (unit -> 'U) -> 'U
+
     /// Apply an operation. Any exception will be attributed to the type provider with an error located at the given range
     member PApplyWithProvider: ('T * ITypeProvider -> 'U) * range: range -> Tainted<'U>
 
