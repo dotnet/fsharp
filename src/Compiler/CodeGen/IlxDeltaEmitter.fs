@@ -102,8 +102,7 @@ let private currentHeapOffsets (baseline: HotReloadBaseline.FSharpEmitBaseline) 
         UserStringHeapStart = original.UserStringHeapSize + chain.UserStringStreamLengthAdded
     }
 
-/// Closures, object expressions and state machines. A name with '@' that starts with '<'
-/// (startup code, private implementation details) is module infrastructure instead.
+// Startup code and private implementation details also use '@', but their names start with '<'.
 let private isClosureLikeName (name: string) =
     name.IndexOf('@') >= 0 && not (name.StartsWith("<", StringComparison.Ordinal))
 
@@ -744,7 +743,6 @@ let private methodCode
             code.WriteCompressedInteger literal.Length
             code.WriteUTF16 literal
         | 0x2B ->
-            // Each delta appends its method instantiations as new rows.
             let instantiation =
                 reader.GetMethodSpecification(MetadataTokens.MethodSpecificationHandle(rowOf token))
 

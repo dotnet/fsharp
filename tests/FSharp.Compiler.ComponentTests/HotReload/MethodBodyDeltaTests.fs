@@ -201,7 +201,6 @@ let ``A body edit keeps the method token and chains rows and generations`` () =
         Assert.Equal<int list>([ methodToken ], delta.UpdatedMethodTokens)
         Assert.Equal<int list>([ baseline.Definitions.Types["Sample"] ], delta.UpdatedTypeTokens)
         Assert.Equal<EditAndContinueCapability list>([ EditAndContinueCapability.Baseline ], delta.RequiredCapabilities)
-        // The unchanged String.Concat call and its references keep their rows.
         Assert.Empty(loggedRows TableNames.MemberRef delta)
         Assert.Empty(loggedRows TableNames.TypeRef delta)
         Assert.Empty(loggedRows TableNames.AssemblyRef delta)
@@ -240,7 +239,6 @@ let ``A body edit keeps the method token and chains rows and generations`` () =
         Assert.Equal(first.GenerationId, reader.GetGuid moduleDef.GenerationId)
         Assert.Equal(0, reader.GetTableRowCount TableIndex.Param))
 
-    // A method RVA of 0 would mean "no body".
     Assert.Equal<int list>([ 4 ], deltaBodies first |> List.map _.Rva)
     Assert.Equal<byte list>([ 0uy; 0uy; 0uy; 0uy ], List.ofArray first.IL[0..3])
 
