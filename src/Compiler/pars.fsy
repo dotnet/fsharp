@@ -1737,8 +1737,8 @@ tyconDefn:
 
 /* The cases of a union type whose '=' is missing */
 opt_unionTypeRepr:
-  | unionTypeRepr
-     { Some $1 }
+  | barAndgrabXmlDoc attrUnionCaseDecls
+     { Some($2 $1) }
 
   | /* EMPTY */
      { None }

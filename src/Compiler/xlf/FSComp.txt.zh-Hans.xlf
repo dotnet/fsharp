@@ -732,6 +732,11 @@
         <target state="new">The file '{0}' was also pointed to in a line directive in '{1}'. Proper warn directive application may not be possible.</target>
         <note />
       </trans-unit>
+      <trans-unit id="lexNumericLiteralMemberAccess">
+        <source>'{0}' is read as the numeric literal '{1}' followed by '{2}'. To access a member of an integer literal, put it in parentheses: '({3}).{4}'.</source>
+        <target state="new">'{0}' is read as the numeric literal '{1}' followed by '{2}'. To access a member of an integer literal, put it in parentheses: '({3}).{4}'.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="lexRBraceInInterpolatedString">
         <source>A '}}' character must be escaped (by doubling) in an interpolated string.</source>
         <target state="translated">在内插字符串中，必需对 "}}" 字符进行转义(通过加倍)。</target>
@@ -1075,6 +1080,11 @@
       <trans-unit id="parsNewExprMemberAccess">
         <source>This member access is ambiguous. Please use parentheses around the object creation, e.g. '(new SomeType(args)).MemberName'</source>
         <target state="translated">此成员访问权限不明确。请在对象创建周围使用括号，例如 “(new SomeType(args)).MemberName”</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="parsNullBeforeBarInType">
+        <source>Nullable reference types are written '&lt;type&gt; | null', not 'null | &lt;type&gt;'.</source>
+        <target state="new">Nullable reference types are written '&lt;type&gt; | null', not 'null | &lt;type&gt;'.</target>
         <note />
       </trans-unit>
       <trans-unit id="parsOnlySimplePatternsAreAllowedInConstructors">

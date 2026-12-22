@@ -106,6 +106,11 @@ let after = 1""",
 
             "17408 null or-patterns, langversion 8",
             (nullOrPatterns, [ "--langversion:8.0" ], [])
+
+            "16367 identifier after type name is not taken as a union case",
+            ("module M\ntype T x\nlet after = 1", [],
+             [ Error 10, Line 2, Col 8, Line 2, Col 9, "Unexpected identifier in type definition. Expected '=' or other token."
+               Error 10, Line 3, Col 1, Line 3, Col 14, "Incomplete structured construct at or before this point in implementation file" ])
         ]
 
     let controlCaseNames: obj array seq = controlCases.Keys |> Seq.map (fun name -> [| box name |])
