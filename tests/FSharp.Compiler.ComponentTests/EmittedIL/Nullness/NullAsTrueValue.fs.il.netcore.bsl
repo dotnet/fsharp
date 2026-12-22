@@ -68,7 +68,7 @@
       IL_0006:  ret
     } 
 
-    .method public static class TestModule/MyNullableOption`1<!T> get_MyNone() cil managed
+    .method public specialname static class TestModule/MyNullableOption`1<!T> get_MyNone() cil managed
     {
       .custom instance void [FSharp.Core]Microsoft.FSharp.Core.CompilationMappingAttribute::.ctor(valuetype [FSharp.Core]Microsoft.FSharp.Core.SourceConstructFlags,
                                                                                                   int32) = ( 01 00 08 00 00 00 00 00 00 00 00 00 ) 
@@ -113,7 +113,7 @@
       IL_000d:  ret
     } 
 
-    .method public hidebysig instance !T get_value() cil managed
+    .method public hidebysig specialname instance !T  get_value() cil managed
     {
       .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 
       .custom instance void [runtime]System.Diagnostics.DebuggerNonUserCodeAttribute::.ctor() = ( 01 00 00 00 ) 
@@ -265,7 +265,7 @@
       IL_0006:  ret
     } 
 
-    .method public static class TestModule/MyOptionWhichCannotHaveNullInTheInside`1<!T> get_MyNotNullNone() cil managed
+    .method public specialname static class TestModule/MyOptionWhichCannotHaveNullInTheInside`1<!T> get_MyNotNullNone() cil managed
     {
       .custom instance void [FSharp.Core]Microsoft.FSharp.Core.CompilationMappingAttribute::.ctor(valuetype [FSharp.Core]Microsoft.FSharp.Core.SourceConstructFlags,
                                                                                                   int32) = ( 01 00 08 00 00 00 00 00 00 00 00 00 ) 
@@ -311,7 +311,7 @@
       IL_000d:  ret
     } 
 
-    .method public hidebysig instance !T get_value() cil managed
+    .method public hidebysig specialname instance !T  get_value() cil managed
     {
       .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 
       .custom instance void [runtime]System.Diagnostics.DebuggerNonUserCodeAttribute::.ctor() = ( 01 00 00 00 ) 
@@ -459,7 +459,7 @@
       IL_0006:  ret
     } 
 
-    .method public static class TestModule/NonGenericassembly get_MyNone() cil managed
+    .method public specialname static class TestModule/NonGenericassembly get_MyNone() cil managed
     {
       .custom instance void [FSharp.Core]Microsoft.FSharp.Core.CompilationMappingAttribute::.ctor(valuetype [FSharp.Core]Microsoft.FSharp.Core.SourceConstructFlags,
                                                                                                   int32) = ( 01 00 08 00 00 00 00 00 00 00 00 00 ) 
@@ -508,7 +508,7 @@
       IL_000d:  ret
     } 
 
-    .method public hidebysig instance string get_nullableString() cil managed
+    .method public hidebysig specialname instance string  get_nullableString() cil managed
     {
       .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 
       .custom instance void [runtime]System.Diagnostics.DebuggerNonUserCodeAttribute::.ctor() = ( 01 00 00 00 ) 

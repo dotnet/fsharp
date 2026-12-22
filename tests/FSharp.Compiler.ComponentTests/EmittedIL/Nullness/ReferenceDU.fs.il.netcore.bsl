@@ -104,7 +104,7 @@
         IL_000d:  ret
       } 
 
-      .method public hidebysig instance int32 get_Item() cil managed
+      .method public hidebysig specialname instance int32  get_Item() cil managed
       {
         .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 
         .custom instance void [runtime]System.Diagnostics.DebuggerNonUserCodeAttribute::.ctor() = ( 01 00 00 00 ) 
@@ -160,7 +160,7 @@
         IL_000d:  ret
       } 
 
-      .method public hidebysig instance string get_nullableString() cil managed
+      .method public hidebysig specialname instance string  get_nullableString() cil managed
       {
         .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 
         .custom instance void [runtime]System.Diagnostics.DebuggerNonUserCodeAttribute::.ctor() = ( 01 00 00 00 ) 
@@ -235,7 +235,7 @@
         IL_000d:  ret
       } 
 
-      .method public hidebysig instance int32 get_Item() cil managed
+      .method public hidebysig specialname instance int32  get_Item() cil managed
       {
         .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 
         .custom instance void [runtime]System.Diagnostics.DebuggerNonUserCodeAttribute::.ctor() = ( 01 00 00 00 ) 
@@ -282,7 +282,7 @@
         IL_000d:  ret
       } 
 
-      .method public hidebysig instance string get_nullableString() cil managed
+      .method public hidebysig specialname instance string  get_nullableString() cil managed
       {
         .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 
         .custom instance void [runtime]System.Diagnostics.DebuggerNonUserCodeAttribute::.ctor() = ( 01 00 00 00 ) 
@@ -333,7 +333,7 @@
       IL_0006:  ret
     } 
 
-    .method public static class MyTestModule/MyDu get_JustLabel() cil managed
+    .method public specialname static class MyTestModule/MyDu get_JustLabel() cil managed
     {
       .custom instance void [FSharp.Core]Microsoft.FSharp.Core.CompilationMappingAttribute::.ctor(valuetype [FSharp.Core]Microsoft.FSharp.Core.SourceConstructFlags,
                                                                                                   int32) = ( 01 00 08 00 00 00 00 00 00 00 00 00 ) 
@@ -345,7 +345,7 @@
       IL_0005:  ret
     } 
 
-    .method public hidebysig instance bool get_IsJustLabel() cil managed
+    .method public hidebysig specialname instance bool  get_IsJustLabel() cil managed
     {
       .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 
       .custom instance void [runtime]System.Diagnostics.DebuggerNonUserCodeAttribute::.ctor() = ( 01 00 00 00 ) 
@@ -371,7 +371,7 @@
       IL_0006:  ret
     } 
 
-    .method public hidebysig instance bool get_IsJustInt() cil managed
+    .method public hidebysig specialname instance bool  get_IsJustInt() cil managed
     {
       .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 
       .custom instance void [runtime]System.Diagnostics.DebuggerNonUserCodeAttribute::.ctor() = ( 01 00 00 00 ) 
@@ -399,7 +399,7 @@
       IL_0006:  ret
     } 
 
-    .method public hidebysig instance bool get_IsMaybeString() cil managed
+    .method public hidebysig specialname instance bool  get_IsMaybeString() cil managed
     {
       .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 
       .custom instance void [runtime]System.Diagnostics.DebuggerNonUserCodeAttribute::.ctor() = ( 01 00 00 00 ) 
@@ -412,7 +412,7 @@
       IL_0009:  ret
     } 
 
-    .method public hidebysig instance int32 get_Tag() cil managed
+    .method public hidebysig specialname instance int32  get_Tag() cil managed
     {
       .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 
       .custom instance void [runtime]System.Diagnostics.DebuggerNonUserCodeAttribute::.ctor() = ( 01 00 00 00 ) 
@@ -549,7 +549,7 @@
       IL_000d:  ret
     } 
 
-    .method public hidebysig instance string get_nullableString() cil managed
+    .method public hidebysig specialname instance string  get_nullableString() cil managed
     {
       .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 
       .custom instance void [runtime]System.Diagnostics.DebuggerNonUserCodeAttribute::.ctor() = ( 01 00 00 00 ) 
@@ -562,7 +562,7 @@
       IL_0006:  ret
     } 
 
-    .method public hidebysig instance int32 get_Tag() cil managed
+    .method public hidebysig specialname instance int32  get_Tag() cil managed
     {
       .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 
       .custom instance void [runtime]System.Diagnostics.DebuggerNonUserCodeAttribute::.ctor() = ( 01 00 00 00 ) 

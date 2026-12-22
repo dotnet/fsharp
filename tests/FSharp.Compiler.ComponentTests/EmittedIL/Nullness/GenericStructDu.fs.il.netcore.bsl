@@ -72,7 +72,7 @@
     .custom instance void [runtime]System.Diagnostics.DebuggerBrowsableAttribute::.ctor(valuetype [runtime]System.Diagnostics.DebuggerBrowsableState) = ( 01 00 00 00 00 00 00 00 ) 
     .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 
     .custom instance void [runtime]System.Diagnostics.DebuggerNonUserCodeAttribute::.ctor() = ( 01 00 00 00 ) 
-    .method public static valuetype TestModule/MyStructOption`1<!T> get_MyStructNone() cil managed
+    .method public specialname static valuetype TestModule/MyStructOption`1<!T> get_MyStructNone() cil managed
     {
       .custom instance void [FSharp.Core]Microsoft.FSharp.Core.CompilationMappingAttribute::.ctor(valuetype [FSharp.Core]Microsoft.FSharp.Core.SourceConstructFlags,
                                                                                                   int32) = ( 01 00 08 00 00 00 00 00 00 00 00 00 ) 
@@ -85,7 +85,7 @@
       IL_0006:  ret
     } 
 
-    .method public hidebysig instance bool get_IsMyStructNone() cil managed
+    .method public hidebysig specialname instance bool  get_IsMyStructNone() cil managed
     {
       .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 
       .custom instance void [runtime]System.Diagnostics.DebuggerNonUserCodeAttribute::.ctor() = ( 01 00 00 00 ) 
@@ -136,7 +136,7 @@
       IL_0031:  ret
     } 
 
-    .method public hidebysig instance bool get_IsMyStructSome() cil managed
+    .method public hidebysig specialname instance bool  get_IsMyStructSome() cil managed
     {
       .custom instance void [runtime]System.Diagnostics.CodeAnalysis.MemberNotNullWhenAttribute::.ctor(bool,
                                                                                                               string[]) = ( 01 00 01 04 00 00 00 0D 6E 6F 74 4E 75 6C 6C 46   
@@ -171,7 +171,7 @@
       IL_0007:  ret
     } 
 
-    .method public hidebysig instance class [FSharp.Core]Microsoft.FSharp.Collections.FSharpList`1<class [FSharp.Core]Microsoft.FSharp.Collections.FSharpList`1<string>> get_nestedGenericField() cil managed
+    .method public hidebysig specialname instance class [FSharp.Core]Microsoft.FSharp.Collections.FSharpList`1<class [FSharp.Core]Microsoft.FSharp.Collections.FSharpList`1<string>>  get_nestedGenericField() cil managed
     {
       .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 
       .custom instance void [runtime]System.Diagnostics.DebuggerNonUserCodeAttribute::.ctor() = ( 01 00 00 00 ) 
@@ -184,7 +184,7 @@
       IL_0006:  ret
     } 
 
-    .method public hidebysig instance string get_notNullField2() cil managed
+    .method public hidebysig specialname instance string  get_notNullField2() cil managed
     {
       .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 
       .custom instance void [runtime]System.Diagnostics.DebuggerNonUserCodeAttribute::.ctor() = ( 01 00 00 00 ) 
@@ -197,7 +197,7 @@
       IL_0006:  ret
     } 
 
-    .method public hidebysig instance string get_canBeNullField() cil managed
+    .method public hidebysig specialname instance string  get_canBeNullField() cil managed
     {
       .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 
       .custom instance void [runtime]System.Diagnostics.DebuggerNonUserCodeAttribute::.ctor() = ( 01 00 00 00 ) 
@@ -210,7 +210,7 @@
       IL_0006:  ret
     } 
 
-    .method public hidebysig instance !T get_notNullField1() cil managed
+    .method public hidebysig specialname instance !T  get_notNullField1() cil managed
     {
       .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 
       .custom instance void [runtime]System.Diagnostics.DebuggerNonUserCodeAttribute::.ctor() = ( 01 00 00 00 ) 
@@ -223,7 +223,7 @@
       IL_0006:  ret
     } 
 
-    .method public hidebysig instance int32 get_Tag() cil managed
+    .method public hidebysig specialname instance int32  get_Tag() cil managed
     {
       .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 
       .custom instance void [runtime]System.Diagnostics.DebuggerNonUserCodeAttribute::.ctor() = ( 01 00 00 00 ) 

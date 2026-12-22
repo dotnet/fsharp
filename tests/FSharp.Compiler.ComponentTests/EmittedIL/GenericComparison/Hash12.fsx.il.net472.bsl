@@ -93,7 +93,7 @@
         IL_0014:  ret
       } 
 
-      .method public hidebysig instance int32 get_Item1() cil managed
+      .method public hidebysig specialname instance int32  get_Item1() cil managed
       {
         .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 
         .custom instance void [runtime]System.Diagnostics.DebuggerNonUserCodeAttribute::.ctor() = ( 01 00 00 00 ) 
@@ -104,7 +104,7 @@
         IL_0006:  ret
       } 
 
-      .method public hidebysig instance int32 get_Item2() cil managed
+      .method public hidebysig specialname instance int32  get_Item2() cil managed
       {
         .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 
         .custom instance void [runtime]System.Diagnostics.DebuggerNonUserCodeAttribute::.ctor() = ( 01 00 00 00 ) 
@@ -115,7 +115,7 @@
         IL_0006:  ret
       } 
 
-      .method public hidebysig instance int32 get_Tag() cil managed
+      .method public hidebysig specialname instance int32  get_Tag() cil managed
       {
         .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 
         .custom instance void [runtime]System.Diagnostics.DebuggerNonUserCodeAttribute::.ctor() = ( 01 00 00 00 ) 
@@ -615,7 +615,7 @@
         IL_0014:  ret
       } 
 
-      .method public hidebysig instance class assembly/HashMicroPerfAndCodeGenerationTests/Key get_Item1() cil managed
+      .method public hidebysig specialname instance class assembly/HashMicroPerfAndCodeGenerationTests/Key  get_Item1() cil managed
       {
         .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 
         .custom instance void [runtime]System.Diagnostics.DebuggerNonUserCodeAttribute::.ctor() = ( 01 00 00 00 ) 
@@ -626,7 +626,7 @@
         IL_0006:  ret
       } 
 
-      .method public hidebysig instance class [runtime]System.Tuple`2<class assembly/HashMicroPerfAndCodeGenerationTests/Key,class assembly/HashMicroPerfAndCodeGenerationTests/Key> get_Item2() cil managed
+      .method public hidebysig specialname instance class [runtime]System.Tuple`2<class assembly/HashMicroPerfAndCodeGenerationTests/Key,class assembly/HashMicroPerfAndCodeGenerationTests/Key>  get_Item2() cil managed
       {
         .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 
         .custom instance void [runtime]System.Diagnostics.DebuggerNonUserCodeAttribute::.ctor() = ( 01 00 00 00 ) 
@@ -637,7 +637,7 @@
         IL_0006:  ret
       } 
 
-      .method public hidebysig instance int32 get_Tag() cil managed
+      .method public hidebysig specialname instance int32  get_Tag() cil managed
       {
         .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 
         .custom instance void [runtime]System.Diagnostics.DebuggerNonUserCodeAttribute::.ctor() = ( 01 00 00 00 ) 

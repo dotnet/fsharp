@@ -217,6 +217,79 @@ type Abstract2() =
         ]
         |> ignore
 
+    // https://github.com/dotnet/fsharp/issues/21068
+    // Union property getters must carry specialname (CLS Rule 24), like ordinary property getters.
+    // Methods are named "DeclaringType.Method"; nested case types and debug proxies of U's definition are searched.
+    [<Theory>]
+    [<InlineData("type U = | Empty | Single of value: int | Pair of int * string", "U",
+                 "Single.get_value;Pair.get_Item1;Pair.get_Item2;U.get_Tag;U.get_IsEmpty;U.get_IsSingle;U.get_IsPair;U.get_Empty", true)>]
+    [<InlineData("type U = Wrapper of item: string", "U", "U.get_item", true)>]
+    [<InlineData("[<Struct>] type U = A | B of x: int * y: string", "U", "U.get_x;U.get_y;U.get_Tag;U.get_IsA;U.get_IsB", true)>]
+    [<InlineData("type G<'T> = Box of 'T | Other of value: 'T\ntype U = G<int>", "G`1", "Box.get_Item;Other.get_value;Other@DebugTypeProxy.get_value;G`1.get_Tag", true)>]
+    [<InlineData("type U = Result<int, string>", "FSharpResult`2",
+                 "FSharpResult`2.get_Tag;FSharpResult`2.get_IsOk;FSharpResult`2.get_IsError;FSharpResult`2.get_ResultValue;FSharpResult`2.get_ErrorValue", true)>]
+    [<InlineData("type U = Choice<int, string>", "FSharpChoice`2", "Choice1Of2.get_Item;Choice2Of2.get_Item;FSharpChoice`2.get_Tag;FSharpChoice`2.get_IsChoice1Of2", true)>]
+    [<InlineData("type U = | Empty | Single of value: int | Pair of int * string", "U", "U.NewSingle;U.NewPair", false)>]
+    [<InlineData("[<CompilationRepresentation(CompilationRepresentationFlags.UseNullAsTrueValue)>] type U = | Empty | Single of value: int", "U", "U.GetTag", false)>]
+    [<InlineData("[<DefaultAugmentation(false)>] type U = | Empty | Single of value: int", "U", "U.get_Empty", false)>]
+    let ``Issue_21068_UnionGetterSpecialName`` (decl: string, rootType: string, methods: string, expected: bool) =
+        FSharp $"""
+module Test
+open System.Reflection
+{decl}
+
+[<EntryPoint>]
+let main _ =
+    let flags = BindingFlags.Public ||| BindingFlags.NonPublic ||| BindingFlags.Instance ||| BindingFlags.Static ||| BindingFlags.DeclaredOnly
+    let root = if typeof<U>.IsGenericType then typeof<U>.GetGenericTypeDefinition() else typeof<U>
+    if root.Name <> "{rootType}" then failwithf "unexpected root %%s" root.Name
+    let found =
+        [ for t in Array.append [| root |] (root.GetNestedTypes flags) do
+            for m in t.GetMethods flags -> t.Name + "." + m.Name, m.IsSpecialName ]
+        |> Map.ofList
+    let wrong =
+        "{methods}".Split ';'
+        |> Array.filter (fun n -> Map.tryFind n found <> Some {(if expected then "true" else "false")})
+        |> Array.map (fun n -> n, Map.tryFind n found)
+    if wrong.Length > 0 then failwithf "IsSpecialName mismatch: %%A" wrong
+    0
+"""
+        |> asExe
+        |> withDebug
+        |> compileAndRun
+        |> shouldSucceed
+        |> ignore
+
+    // https://github.com/dotnet/fsharp/issues/21068
+    [<Fact>]
+    let ``Issue_21068_UnionGetterSpecialName_IL`` () =
+        FSharp """
+module Test
+
+type Sample =
+    | Empty
+    | Single of value: int
+    | Pair of int * string
+
+[<EntryPoint>]
+let main _ =
+    let p = Pair(42, "abc")
+    let ok =
+        (Reflection.FSharpType.GetUnionCases typeof<Sample> |> Array.map _.Name) = [| "Empty"; "Single"; "Pair" |]
+        && snd (Reflection.FSharpValue.GetUnionFields(p, typeof<Sample>)) = [| box 42; box "abc" |]
+        && Reflection.FSharpValue.MakeUnion((Reflection.FSharpType.GetUnionCases typeof<Sample>).[1], [| box 7 |]) = box (Single 7)
+        && sprintf "%A" p = "Pair (42, \"abc\")"
+    if not ok then failwith "union reflection changed"
+    0
+"""
+        |> asExe
+        |> compile
+        |> shouldSucceed
+        |> verifyILContains [ ".method public hidebysig specialname instance int32  get_value() cil managed" ]
+        |> run
+        |> shouldSucceed
+        |> ignore
+
     // https://github.com/dotnet/fsharp/issues/14321
     // IL verification: DU case properties and IWSAM implementations coexist without duplicates
     [<Fact>]
@@ -245,7 +318,7 @@ type CarError =
         |> shouldSucceed
         |> verifyIL [
             // DU case property getter exists on CarError
-            """.method public static class Test/CarError get_Overheated() cil managed"""
+            """.method public specialname static class Test/CarError get_Overheated() cil managed"""
 
             // Explicit IWSAM implementation uses mangled name
             """.method public hidebysig specialname static class Test/CarError  'Test.EngineError<Test.CarError>.get_Overheated'() cil managed"""

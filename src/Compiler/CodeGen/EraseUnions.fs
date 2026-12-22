@@ -165,6 +165,7 @@ let private mkMethodsAndPropertiesForFields (ctx: TypeDefContext) (ilTy: ILType)
                         ilReturn,
                         mkMethodBody (true, [], 2, nonBranchingInstrsToCode [ mkLdarg 0us; mkNormalLdfld fspec ], attr, imports)
                     )
+                    |> _.WithSpecialName
                     |> addMethodGeneratedAttrs
 
         ]
@@ -229,6 +230,7 @@ let private emitDebugProxyType (ctx: TypeDefContext) (altTy: ILType) (fields: Il
             let mbody = mkMethodBody (true, [], 2, instrs, None, imports)
 
             mkILNonGenericInstanceMethod ("get_" + field.Name, ILMemberAccess.Public, [], mkILReturn field.Type, mbody)
+            |> _.WithSpecialName
             |> ctx.stamping.stampMethodAsGenerated)
         |> Array.toList
 
@@ -387,6 +389,7 @@ let private emitTesterMethodAndProperty (ctx: TypeDefContext) (num: int) (alt: I
                 )
             ))
                 .With(customAttrs = additionalAttributes)
+            |> _.WithSpecialName
             |> ctx.stamping.stampMethodAsGenerated
         ],
         [
@@ -440,6 +443,7 @@ let private emitNullaryCaseAccessor (ctx: TypeDefContext) (num: int) (alt: IlxUn
             mkMethodBody (true, [], fields.Length, nonBranchingInstrsToCode (emitRawNewData g.ilg cuspec num), attr, imports)
         )
         |> (fun mdef -> mdef.With(customAttrs = alt.altCustomAttrs))
+        |> _.WithSpecialName
         |> ctx.stamping.stampMethodAsGenerated
 
     let nullaryProp =
@@ -931,6 +935,7 @@ let private emitTagInfrastructure (ctx: TypeDefContext) =
         | _ ->
             [
                 mkILNonGenericInstanceMethod ("get_" + tagPropertyName, cud.HelpersAccessibility, [], mkILReturn tagFieldType, body)
+                |> _.WithSpecialName
                 |> ctx.stamping.stampMethodAsGenerated
             ],
 
