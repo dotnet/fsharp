@@ -174,8 +174,25 @@ type internal FSharpClassificationService(provider: string, options: EditorOptio
     static let lastGoodSemanticClassification =
         ConditionalWeakTable<DocumentId, LastGoodSemanticClassification>()
 
-    static let rememberLastGood (documentId: DocumentId) (text: SourceText) (lookup: SemanticClassificationLookup) =
+    static let workspacesWatchedForClose = ConditionalWeakTable<Workspace, obj>()
+
+    // A DocumentId outlives the closing of its document, so the entry has to be dropped then.
+    static let forgetOnClose (workspace: Workspace) =
+        workspacesWatchedForClose.GetValue(
+            workspace,
+            ConditionalWeakTable<_, _>.CreateValueCallback(fun workspace ->
+                workspace.DocumentClosed.Add(fun args ->
+                    lock lastGoodSemanticClassification (fun () -> lastGoodSemanticClassification.Remove args.Document.Id |> ignore))
+
+                box workspace.Kind)
+        )
+        |> ignore
+
+    static let rememberLastGood (document: Document) (text: SourceText) (lookup: SemanticClassificationLookup) =
+        let documentId = document.Id
         let lastGood = { Text = text; Lookup = lookup }
+        forgetOnClose document.Project.Solution.Workspace
+
         // net472 has no ConditionalWeakTable.AddOrUpdate.
         lock lastGoodSemanticClassification (fun () ->
             lastGoodSemanticClassification.Remove documentId |> ignore
@@ -339,7 +356,7 @@ type internal FSharpClassificationService(provider: string, options: EditorOptio
                                     // declarations an inactive #if hides - and that is the answer for this version.
                                     let classificationDataLookup = itemToSemanticClassificationLookup classificationData
                                     do! openedDocumentsSemanticClassificationCache.SetAsync(document, classificationDataLookup)
-                                    rememberLastGood document.Id sourceText classificationDataLookup
+                                    rememberLastGood document sourceText classificationDataLookup
                                     addSemanticClassificationByLookup sourceText textSpan classificationDataLookup result
                                 | _ -> addLastGood document.Id sourceText textSpan result
 

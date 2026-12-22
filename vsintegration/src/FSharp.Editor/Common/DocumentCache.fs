@@ -19,12 +19,17 @@ type DocumentCache<'Value when 'Value: not struct>(name: string, ?cacheItemPolic
         defaultArg cacheItemPolicy (CacheItemPolicy(SlidingExpiration = (TimeSpan.FromSeconds defaultSlidingExpiration)))
 
     // A document's own text is not the whole story: an edit elsewhere in the project can change what
-    // its names mean while its text stands still, so the key has to cover both versions.
+    // its names mean while its text stands still, so the key has to cover both versions. Renaming
+    // another file can change its module name and leaves both as they were, so the paths count too.
+    static let filesStamp (project: Project) =
+        (0, project.Documents)
+        ||> Seq.fold (fun stamp document -> stamp * 31 + StringComparer.OrdinalIgnoreCase.GetHashCode document.FilePath)
+
     static let currentVersion (doc: Document) (ct: CancellationToken) =
         task {
             let! textVersion = doc.GetTextVersionAsync ct
             let! semanticVersion = doc.Project.GetDependentSemanticVersionAsync ct
-            return textVersion, semanticVersion
+            return textVersion, semanticVersion, filesStamp doc.Project
         }
 
     static let tryGetCachedValueAsync (doc: Document, cache: MemoryCache, ct: CancellationToken) =
@@ -36,7 +41,7 @@ type DocumentCache<'Value when 'Value: not struct>(name: string, ?cacheItemPolic
 
                 match cache.Get(doc.Id.ToString()) with
                 | null -> return ValueNone
-                | :? ((VersionStamp * VersionStamp) * 'Value) as value ->
+                | :? ((VersionStamp * VersionStamp * int) * 'Value) as value ->
                     if fst value = version then
                         return ValueSome(snd value)
                     else
