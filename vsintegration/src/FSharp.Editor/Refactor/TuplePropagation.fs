@@ -800,17 +800,20 @@ type private Engine(solution: Solution, toStruct: bool, userOpName: string) =
         tryParameterPosition pat path
         |> ValueOption.iter (fun struct (name, group, index) -> this.EnqueueParameter source name group index)
 
-    // A use the propagation cannot follow shows up as an error in a file it visited.
+    // A use the propagation cannot follow shows up as an error. The checker reads the other files from disk,
+    // so only a conversion that stays in one document can be checked.
     member _.StillCompiles(converted: Solution) =
         cancellableTask {
-            let mutable compiles = true
+            let changed =
+                [ for KeyValue(documentId, documentChanges) in changes do
+                      if documentChanges.Count > 0 then
+                          documentId ]
 
-            for KeyValue(documentId, source) in sources do
-                if compiles then
-                    let! _, checkResults = converted.GetDocument(documentId).GetFSharpParseAndCheckResultsAsync userOpName
-                    compiles <- errorCount checkResults <= errorCount source.Check
-
-            return compiles
+            match changed with
+            | [ documentId ] ->
+                let! _, checkResults = converted.GetDocument(documentId).GetFSharpParseAndCheckResultsAsync userOpName
+                return errorCount checkResults <= errorCount sources[documentId].Check
+            | _ -> return true
         }
 
     member this.Run(document: Document, caretNode: CaretNode) =
