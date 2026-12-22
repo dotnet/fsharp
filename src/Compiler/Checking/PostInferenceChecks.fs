@@ -1772,7 +1772,7 @@ and CheckExprOp cenv env (op, tyargs, args, m) ctxt expr =
     | TOp.AnonRecdGet _, _, [arg1]
     | TOp.TupleFieldGet _, _, [arg1] ->
         CheckTypeInstNoByrefs cenv env m tyargs
-        CheckExprsPermitByRefLike cenv env [arg1]
+        CheckFieldGetArgs cenv env m expr [arg1]
 
     | TOp.ValFieldGet _rf, _, [arg1] ->
         CheckTypeInstNoByrefs cenv env m tyargs
@@ -2036,18 +2036,19 @@ and CheckExprsPermitByRefLike cenv env exprs : Limit =
     |> CombineLimits
 
 /// Check the object of a field read. The value read is a copy, so it never refers to the object's own storage.
+/// A byref-like value read may still refer to whatever the object refers to, so it keeps the object's limit,
+/// except when read straight from a struct's `this`, whose contents come from the caller.
 and CheckFieldGetArgs cenv env m fieldValue args : Limit =
+    let g = cenv.g
     let limit = CheckExprsPermitByRefLike cenv env args
-    if not (cenv.g.langVersion.SupportsFeature LanguageFeature.ByrefScopeOfStructThis) then
+    if not (g.langVersion.SupportsFeature LanguageFeature.ByrefScopeOfStructThis) then
         limit
-    elif not (isByrefLikeTy cenv.g m (tyOfExpr cenv.g fieldValue)) then
+    elif not (isByrefLikeTy g m (tyOfExpr g fieldValue)) then
         NoLimit
-    elif HasLimitFlag LimitFlags.ByRefOfStackReferringSpanLike limit then
-        { scope = 1; flags = LimitFlags.StackReferringSpanLike }
-    elif HasLimitFlag LimitFlags.ByRefOfSpanLike limit then
-        { scope = 1; flags = LimitFlags.SpanLike }
     else
-        limit
+        match args with
+        | [ Expr.Val (vref, _, _) ] when vref.IsMemberThisVal && isByrefTy g vref.Type -> { limit with scope = 0 }
+        | _ -> limit
 
 and CheckExprPermitByRefLike cenv env expr : Limit =
     CheckExpr cenv env expr PermitByRefExpr.Yes

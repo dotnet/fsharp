@@ -983,12 +983,14 @@ type outref<'T> with
     [<Theory>]
     [<InlineData("preview", "    member this.GetX() : byref<int> = &(W.Id(&this)).X", 3228)>]
     [<InlineData("preview", "    member this.GetX() : byref<int> = let r = &W.Id(&this) in &r.X", 3209)>]
+#if NETCOREAPP
     [<InlineData("preview", """
 [<Struct; IsReadOnly>]
 type R =
     val X: int
     static member IdIn(x: inref<R>) : inref<R> = &x
     member this.GetX() : inref<int> = &(R.IdIn(&this)).X""", 3228)>]
+#endif
     [<InlineData("preview", "    member this.GetX() : byref<int> = &(W.Id(&(W.Id(&this)))).X", 3228)>]
     [<InlineData("preview", "    static member GetX(x: byref<W>) : byref<int> = &(W.Id(&x)).X", 0)>]
     [<InlineData("preview", """
@@ -999,12 +1001,20 @@ type WExt =
     [<InlineData("preview", """
     member this.Read() = (W.Id(&this)).X
     member this.Get() : byref<int> = &this.Arr.[0]""", 0)>]
+#if NETCOREAPP
     [<InlineData("preview", """
 [<Struct; IsByRefLike>]
 type ElementRef<'T> =
     { Values: 'T[]; Index: int }
     member this.GetPinnableReference() : byref<'T> = &this.Values[this.Index]""", 0)>]
+#endif
     [<InlineData("preview", "    member this.GetX() : byref<int> = &W.Elem(this.Arr)", 0)>]
+    [<InlineData("preview", """
+[<Struct>]
+type D =
+    val Data: struct {| Arr: int[] |}
+    member this.Get() : byref<int> = &W.Elem(this.Data.Arr)""", 0)>]
+#if NETCOREAPP
     [<InlineData("preview", """
 [<Struct; IsByRefLike>]
 type Inner =
@@ -1014,6 +1024,7 @@ type Outer =
     val In: Inner
     static member Head(i: Inner) : byref<int> = &i.P.[0]
     member this.First : byref<int> = &Outer.Head(this.In)""", 0)>]
+#endif
     [<InlineData("preview", """
 [<Struct>]
 type U =
@@ -1042,7 +1053,11 @@ type W =
         |> asLibrary
         |> withLangVersion langVersion
         |> typecheck
-        |> withErrorCodes (if expectedError = 0 then [] else [ expectedError ])
+        |> fun result ->
+            if expectedError = 0 then
+                shouldSucceed result
+            else
+                result |> shouldFail |> withErrorCode expectedError
 
     [<Fact>]
     let ``StructThisEscape - static member returning a field address of a heap struct runs`` () =
@@ -1084,6 +1099,62 @@ let main _ =
         |> withOptions ["--warnaserror+"; "--nowarn:988"]
         |> compileExeAndRun
         |> shouldSucceed
+
+    [<Theory>]
+    [<InlineData("11.0")>]
+    [<InlineData("preview")>]
+    let ``StructThisEscape - ref field of a local ref struct cannot escape`` (langVersion: string) =
+        let csLib =
+            CSharp """
+public ref struct H
+{
+    public ref int P;
+    public H(ref int x) { P = ref x; }
+}"""
+            |> withCSharpLanguageVersion CSharpLanguageVersion.CSharp11
+            |> withName "CsRefFieldLib"
+
+        FSharp """
+module Repro
+let Id (x: byref<int>) : byref<int> = &x
+let f () : byref<int> =
+    let mutable x = 1
+    let mutable h = H(&x)
+    &Id(h.P)
+"""
+        |> withReferences [ csLib ]
+        |> withLangVersion langVersion
+        |> asLibrary
+        |> compile
+        |> shouldFail
+        |> withErrorCode 3228
+
+    [<Theory>]
+    [<InlineData("11.0")>]
+    [<InlineData("preview")>]
+    let ``StructThisEscape - span field of a local wrapper cannot escape`` (langVersion: string) =
+        FSharp """
+module Repro
+open System
+open System.Runtime.CompilerServices
+
+[<Struct; IsByRefLike>]
+type Wrapper =
+    val Span: Span<int>
+    new(s) = { Span = s }
+
+let head (s: Span<int>) : byref<int> = &s.[0]
+
+let f () : byref<int> =
+    let mutable x = 1
+    let wrapper = Wrapper(Span<int>(&x))
+    &head wrapper.Span
+"""
+        |> withLangVersion langVersion
+        |> asLibrary
+        |> typecheck
+        |> shouldFail
+        |> withErrorCode 3228
 #endif
 
 #if NETCOREAPP
