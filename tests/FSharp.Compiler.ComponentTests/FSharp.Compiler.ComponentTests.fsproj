@@ -506,6 +506,7 @@
     <Compile Include="CompilerService\Caches.fs" />
     <Compile Include="CompilerService\EncMethodDebugInformationTests.fs" />
     <Compile Include="HotReload\EditAndContinueCapabilitiesTests.fs" />
+    <Compile Include="HotReload\MethodBodyDeltaTests.fs" />
     <Compile Include="CompilerService\LruCache.fs" />
     <Compile Include="CompilerService\AsyncMemoize.fs" />
     <Compile Include="CompilerService\FSharpWorkspace.fs" />

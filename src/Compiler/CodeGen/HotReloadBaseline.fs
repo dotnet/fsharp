@@ -91,6 +91,9 @@ type DeltaChain =
         TypeReferences: Map<ILTypeRef, int>
         MemberReferences: Map<MemberReferenceIdentity, int>
         TypeSpecifications: Map<byte[], int>
+        ChangedCode: Map<int, byte[]>
+        /// Live instances can outlast the edit that made their closure identity ambiguous.
+        UnprovenClasses: Set<int>
     }
 
 let emptyDeltaChain =
@@ -106,6 +109,8 @@ let emptyDeltaChain =
         TypeReferences = Map.empty
         MemberReferences = Map.empty
         TypeSpecifications = Map.empty
+        ChangedCode = Map.empty
+        UnprovenClasses = Set.empty
     }
 
 type FSharpEmitBaseline =
