@@ -255,45 +255,45 @@ let outer (n: int) : Task<int> =
 // at the `use` resource allocation because the checker anchors on the first line, and a bare `.try`
 // also matches the builder's own TryWith/TryFinally members.
 let private ceAwaitInsideTry = """
-      IL_0022:  newobj     instance void M/'outer@13-1'::.ctor()
-      IL_0027:  stloc.3
+      IL_0052:  newobj     instance void M/'outer@13-1'::.ctor()
+      IL_0057:  stloc.s    V_4
       .try
       {
         .try
         {
-          IL_0028:  ldc.i4.1
-          IL_0029:  call       class [runtime]System.Threading.Tasks.Task [runtime]System.Threading.Tasks.Task::Delay(int32)
-          IL_002e:  call       void [runtime]System.Runtime.CompilerServices.AsyncHelpers::Await(class [runtime]System.Threading.Tasks.Task)
-          IL_0033:  ldloc.0
-          IL_0034:  ldc.i4.1
-          IL_0035:  add
-          IL_0036:  stloc.0
-          IL_0037:  leave.s    IL_003f
+          IL_0059:  ldc.i4.1
+          IL_005a:  call       class [runtime]System.Threading.Tasks.Task [runtime]System.Threading.Tasks.Task::Delay(int32)
+          IL_005f:  call       void [runtime]System.Runtime.CompilerServices.AsyncHelpers::Await(class [runtime]System.Threading.Tasks.Task)
+          IL_0064:  ldloc.0
+          IL_0065:  ldc.i4.1
+          IL_0066:  add
+          IL_0067:  stloc.0
+          IL_0068:  leave.s    IL_0070
 
-        }  
+        }
         finally
         {
-          IL_0039:  ldloc.0
-          IL_003a:  ldc.i4.s   100
-          IL_003c:  add
-          IL_003d:  stloc.0
-          IL_003e:  endfinally
-        }  
+          IL_006a:  ldloc.0
+          IL_006b:  ldc.i4.s   100
+          IL_006d:  add
+          IL_006e:  stloc.0
+          IL_006f:  endfinally
+        }
 """
 
 // (2) `use` disposal emitted AFTER the protected region: the compiler rewrite hoists the awaited
 // DisposeAsync out of the finally — isinst IAsyncDisposable -> DisposeAsync() -> Await(ValueTask).
 let private ceDisposalHoist = """
-      IL_0070:  isinst     [runtime]System.IAsyncDisposable
-      IL_0075:  stloc.s    V_8
-      IL_0077:  ldloc.s    V_8
-      IL_0079:  brfalse.s  IL_008d
+      IL_00a2:  isinst     [runtime]System.IAsyncDisposable
+      IL_00a7:  stloc.s    V_9
+      IL_00a9:  ldloc.s    V_9
+      IL_00ab:  brfalse.s  IL_00bf
 
-      IL_007b:  ldloc.s    V_8
-      IL_007d:  stloc.s    V_9
-      IL_007f:  ldloc.s    V_9
-      IL_0081:  callvirt   instance valuetype [runtime]System.Threading.Tasks.ValueTask [runtime]System.IAsyncDisposable::DisposeAsync()
-      IL_0086:  call       void [runtime]System.Runtime.CompilerServices.AsyncHelpers::Await(valuetype [runtime]System.Threading.Tasks.ValueTask)
+      IL_00ad:  ldloc.s    V_9
+      IL_00af:  stloc.s    V_10
+      IL_00b1:  ldloc.s    V_10
+      IL_00b3:  callvirt   instance valuetype [runtime]System.Threading.Tasks.ValueTask [runtime]System.IAsyncDisposable::DisposeAsync()
+      IL_00b8:  call       void [runtime]System.Runtime.CompilerServices.AsyncHelpers::Await(valuetype [runtime]System.Threading.Tasks.ValueTask)
 """
 
 // MethodImplOptions.Async (0x2000) is a *method header* flag, not an IL instruction — neither the
