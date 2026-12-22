@@ -2,9 +2,19 @@
 
 namespace FSharp.Editor.Tests
 
+open System
+open System.Reflection
+open System.Runtime.InteropServices
+open System.Runtime.Remoting
+open System.Runtime.Remoting.Messaging
+open System.Runtime.Remoting.Proxies
 open System.Threading
+open System.Threading.Tasks
+open Microsoft.VisualStudio
 open Microsoft.VisualStudio.FSharp.Editor
 open Microsoft.VisualStudio.FSharp.Editor.QuickInfo
+open Microsoft.VisualStudio.Shell
+open Microsoft.VisualStudio.Shell.Interop
 open Xunit
 open FSharp.Editor.Tests.Helpers
 open Microsoft.VisualStudio.FSharp.Editor.CancellableTasks
@@ -658,3 +668,89 @@ match 4 with
 
         Assert.Contains(expected, actual)
         ()
+
+    [<Fact>]
+    let ``Issue 18738 - Concurrent AppendDocumentation for the same assembly does not throw`` () =
+        let timeout = TimeSpan.FromSeconds 5.
+        use bothMissed = new Barrier(2)
+        use firstCached = new ManualResetEventSlim()
+        let arrivals = ref 0
+
+        let index =
+            { new IVsXMLMemberIndex with
+                member _.BuildMemberIndex() = VSConstants.S_OK
+
+                member _.ParseMemberSignature(_, _) =
+                    firstCached.Set()
+                    VSConstants.E_FAIL
+
+                member _.GetMemberXML(_, _) = VSConstants.E_NOTIMPL
+                member _.GetMemberDataFromXML(_, _) = VSConstants.E_NOTIMPL
+            }
+
+        let service =
+            { new IVsXMLMemberIndexService with
+                member _.CreateXMLMemberIndex(_, idx) =
+                    bothMissed.SignalAndWait timeout |> ignore
+
+                    if Interlocked.Increment arrivals = 2 then
+                        firstCached.Wait timeout |> ignore
+
+                    idx <- index
+                    VSConstants.S_OK
+
+                member _.GetMemberDataFromXML(_, _) = VSConstants.E_NOTIMPL
+            }
+
+        // Provider's constructor subscribes to SolutionEvents, which needs SVsSolution from a sited global service provider.
+        let stub =
+            { new RealProxy(typeof<IVsSolution>) with
+                member _.Invoke msg =
+                    let call = msg :?> IMethodCallMessage
+                    let returnType = (call.MethodBase :?> MethodInfo).ReturnType
+
+                    let result =
+                        if returnType = typeof<int> then
+                            box VSConstants.S_OK
+                        elif returnType.IsValueType then
+                            Activator.CreateInstance returnType
+                        else
+                            null
+
+                    ReturnMessage(result, call.Args, call.ArgCount, null, call)
+              interface IRemotingTypeInfo with
+                  member _.TypeName = null
+
+                  member _.TypeName
+                      with set _ = ()
+
+                  member _.CanCastTo(_, _) = true
+            }
+                .GetTransparentProxy()
+
+        ServiceProvider.CreateFromSetSite(
+            { new OLE.Interop.IServiceProvider with
+                member _.QueryService(guidService, _, ppvObject) =
+                    if
+                        guidService = typeof<SVsSolution>.GUID
+                        || guidService = typeof<SVsActivityLog>.GUID
+                    then
+                        ppvObject <- Marshal.GetIUnknownForObject stub
+                        VSConstants.S_OK
+                    else
+                        ppvObject <- 0n
+                        VSConstants.E_NOINTERFACE
+            }
+        )
+        |> ignore
+
+        let builder = XmlDocumentation.Provider(service) :> IDocumentationBuilder
+        let collector = TextSanitizingCollector(ignore) :> ITaggedTextCollector
+
+        let appendDocumentation () =
+            builder.AppendDocumentation(collector, collector, "A.dll", "M:A.B", false, false, false, None)
+
+        let start () =
+            Task.Factory.StartNew(Action appendDocumentation, TaskCreationOptions.LongRunning)
+
+        [| start (); start () |] |> Task.WaitAll
