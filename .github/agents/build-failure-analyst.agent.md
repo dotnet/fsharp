@@ -65,7 +65,9 @@ the publication step with that local summary and patch.
 
 ## Inputs
 
-Read these environment variables before doing anything else:
+Read these environment variables before doing anything else. Read them with
+`cat /tmp/binlogs/agent-inputs.env`. Do not use other commands to read the
+environment.
 
 | Variable | Meaning |
 | --- | --- |
