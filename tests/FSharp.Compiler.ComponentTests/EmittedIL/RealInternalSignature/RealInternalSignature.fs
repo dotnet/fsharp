@@ -964,49 +964,215 @@ module Test6
         |> compile
         |> shouldSucceed
 
-    [<Fact>]
-    let ``Calling protected static base member from `static do` does not raise MethodAccessException when --realsig+`` () =
-        FSharp """
-#nowarn "44" // using Uri.EscapeString just because it's protected static
+    let private protectedStaticBase =
+        CSharp """
+namespace CsBase
+{
+    public class B
+    {
+        protected static string P => "protected-property";
+        protected static string F = "protected-field";
+    }
+}"""
+        |> withName "CsBase"
 
-type C(str : string) =
+    let private uriClassWithStaticDo typars = $"""
+#nowarn "44" // Uri.EscapeString is protected static
+
+type C{typars}(str: string) =
     inherit System.Uri(str)
-    
-    static do 
+    static do
         System.Uri.EscapeString("http://www.myserver.com") |> ignore
         printfn "Hello, World"
+"""
 
-module M =
-    [<EntryPoint>]
-    let main args =
-       let res = C("http://www.myserver.com")
-       0
-        """
-        |> withRealInternalSignature true
-        |> compileExeAndRun
+    let private mainCreating expr = $"""
+[<EntryPoint>]
+let main _ =
+    ({expr}) |> ignore
+    0
+"""
+
+    // name, source, uses the C# base, expected output in order
+    let private staticInitCases =
+        [
+            "Protected static method in static do",
+            uriClassWithStaticDo "" + mainCreating "C(\"http://www.myserver.com\")",
+            false,
+            [ "Hello, World" ]
+
+            "Protected static method in static let",
+            """
+#nowarn "44"
+type C(str: string) =
+    inherit System.Uri(str)
+    static let s = System.Uri.EscapeString "a b"
+    static member S = s
+"""
+            + mainCreating "printfn \"%s\" C.S",
+            false,
+            [ "a%20b" ]
+
+            "Protected static property of a C# base in static do",
+            """
+type C() =
+    inherit CsBase.B()
+    static do printfn "%s" CsBase.B.P
+"""
+            + mainCreating "C()",
+            true,
+            [ "protected-property" ]
+
+            "Protected static field of a C# base in static do",
+            """
+type C() =
+    inherit CsBase.B()
+    static do printfn "%s" CsBase.B.F
+"""
+            + mainCreating "C()",
+            true,
+            [ "protected-field" ]
+
+            "Protected static method in static do of a generic class",
+            uriClassWithStaticDo "<'T>" + mainCreating "C<int>(\"http://www.myserver.com\")",
+            false,
+            [ "Hello, World" ]
+
+            "Static init order with protected access in the second class",
+            """
+#nowarn "44"
+type A() =
+    static do printfn "A"
+
+type C(str: string) =
+    inherit System.Uri(str)
+    static do
+        System.Uri.EscapeString "x" |> ignore
+        printfn "C"
+
+type B() =
+    static do printfn "B"
+"""
+            + mainCreating "A(), C(\"http://x\"), B()",
+            false,
+            [ "A"; "C"; "B" ]
+
+            "Class static do without protected access",
+            """
+type C() =
+    static do printfn "Hello, World"
+"""
+            + mainCreating "C()",
+            false,
+            [ "Hello, World" ]
+
+            "Module do calling a public method",
+            """
+do System.Console.WriteLine "Hello, World"
+"""
+            + mainCreating "()",
+            false,
+            [ "Hello, World" ]
+        ]
+
+    let staticInitCaseData: obj[] seq =
+        seq {
+            for name, _, _, _ in staticInitCases do
+                for realSig in [ true; false ] do
+                    for optimize in [ true; false ] do
+                        [| box name; box realSig; box optimize |]
+        }
+
+    [<Theory; MemberData(nameof staticInitCaseData)>]
+    let ``Static class initialization runs with access to protected base members`` (name: string) (realSig: bool) (optimize: bool) =
+        let _, source, usesCsBase, expected =
+            staticInitCases |> List.find (fun (n, _, _, _) -> n = name)
+
+        let compiled =
+            FSharp source
+            |> withReferences (if usesCsBase then [ protectedStaticBase ] else [])
+            |> withRealInternalSignature realSig
+            |> withOptimization optimize
+            |> asExe
+            |> compile
+            |> shouldSucceed
+
+        match compiled.OutputPath with
+        | Some outputPath when usesCsBase ->
+            compiled
+            |> verifyPEFileWithSystemDllsAndReferences [ System.IO.Path.Combine(System.IO.Path.GetDirectoryName outputPath, "CsBase.dll") ]
+        | _ -> compiled |> verifyPEFileWithSystemDlls
         |> shouldSucceed
-        |> withStdOutContainsAllInOrder [
-            "Hello, World"
+        |> ignore
+
+        compiled
+        |> run
+        |> shouldSucceed
+        |> withStdOutContainsAllInOrder expected
+        |> ignore
+
+    [<Fact>]
+    let ``Protected static init code is placed in an assembly method on the class under --realsig-`` () =
+        FSharp(uriClassWithStaticDo "" + mainCreating "C(\"http://www.myserver.com\")")
+        |> withRealInternalSignature false
+        |> asExe
+        |> compile
+        |> shouldSucceed
+        |> verifyIL [
+            """
+.method assembly static void  staticInitialization@() cil managed
+{
+
+  .maxstack  4
+  .locals init (string V_0,
+           class [FSharp.Core]Microsoft.FSharp.Core.PrintfFormat`4<class [FSharp.Core]Microsoft.FSharp.Core.Unit,class [runtime]System.IO.TextWriter,class [FSharp.Core]Microsoft.FSharp.Core.Unit,class [FSharp.Core]Microsoft.FSharp.Core.Unit> V_1)
+  IL_0000:  ldstr      "http://www.myserver.com"
+  IL_0005:  call       string [runtime]System.Uri::EscapeString(string)
+  IL_000a:  stloc.0
+  IL_000b:  ldstr      "Hello, World"
+  IL_0010:  newobj     instance void class [FSharp.Core]Microsoft.FSharp.Core.PrintfFormat`5<class [FSharp.Core]Microsoft.FSharp.Core.Unit,class [runtime]System.IO.TextWriter,class [FSharp.Core]Microsoft.FSharp.Core.Unit,class [FSharp.Core]Microsoft.FSharp.Core.Unit,class [FSharp.Core]Microsoft.FSharp.Core.Unit>::.ctor(string)
+  IL_0015:  stloc.1
+  IL_0016:  call       class [netstandard]System.IO.TextWriter [netstandard]System.Console::get_Out()
+  IL_001b:  ldloc.1
+  IL_001c:  call       !!0 [FSharp.Core]Microsoft.FSharp.Core.PrintfModule::PrintFormatLineToTextWriter<class [FSharp.Core]Microsoft.FSharp.Core.Unit>(class [runtime]System.IO.TextWriter,
+                                                                                                                                                       class [FSharp.Core]Microsoft.FSharp.Core.PrintfFormat`4<!!0,class [runtime]System.IO.TextWriter,class [FSharp.Core]Microsoft.FSharp.Core.Unit,class [FSharp.Core]Microsoft.FSharp.Core.Unit>)
+  IL_0021:  pop
+  IL_0022:  ret
+}
+"""
+            """
+.class private abstract auto ansi sealed '<StartupCode$assembly>'.$Test
+       extends [runtime]System.Object
+{
+  .field static assembly int32 init@
+  .custom instance void [runtime]System.Diagnostics.DebuggerBrowsableAttribute::.ctor(valuetype [runtime]System.Diagnostics.DebuggerBrowsableState) = ( 01 00 00 00 00 00 00 00 ) 
+  .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 
+  .custom instance void [runtime]System.Diagnostics.DebuggerNonUserCodeAttribute::.ctor() = ( 01 00 00 00 ) 
+  .method private specialname rtspecialname static void  .cctor() cil managed
+  {
+
+    .maxstack  8
+    IL_0000:  call       void Test/C::staticInitialization@()
+    IL_0005:  ret
+  }
+
+}
+"""
         ]
 
     [<Fact>]
-    let ``Calling protected static base member from `static do` raises MethodAccessException with --realsig-`` () =
-        FSharp """
-#nowarn "44" // using Uri.EscapeString just because it's protected static
+    let ``Protected call in an ordinary member keeps closures in the module under --realsig-`` () =
+        let compiled =
+            FSharp """
+module Test
+type C() =
+    static do printfn "init"
+    member this.Copy() = this.MemberwiseClone()
+    member _.Inc(xs: int list) = xs |> List.map (fun x -> x + 1)
+"""
+            |> withRealInternalSignature false
+            |> compile
+            |> shouldSucceed
 
-type C(str : string) =
-    inherit System.Uri(str)
-    
-    static do 
-        System.Uri.EscapeString("http://www.myserver.com") |> ignore
-        printfn "Hello, World"
-
-module M =
-    [<EntryPoint>]
-    let main args =
-       let res = C("http://www.myserver.com")
-       0
-        """
-        |> withRealInternalSignature false
-        |> compileExeAndRun
-        |> shouldFail
+        compiled |> verifyILPresent [ "Test/Inc@" ]
+        compiled |> verifyILNotPresent [ "Test/C/Inc@" ]
