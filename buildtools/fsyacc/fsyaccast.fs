@@ -204,14 +204,12 @@ let (|GotoItemIdx|) (i64:uint64) = int32 ((i64 >>> 32) &&& 0xFFFFFFFFUL), int32 
 let ProcessWorkList start f =
     let work = ref (start : 'a list)
     let queueWork = (fun x -> work := x :: !work)
-    let rec loop() =
+    while not (List.isEmpty !work) do
         match !work with
         | [] -> ()
         | x::t ->
             work := t;
-            f queueWork x;
-            loop()
-    loop()
+            f queueWork x
 
 /// A standard utility to compute a least fixed point of a set under a generative computation
 let LeastFixedPoint f set =
