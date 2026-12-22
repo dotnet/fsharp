@@ -178,6 +178,45 @@ let r = { Field1 = "hallo"; Field2 = 1 }
             (Error 39, Line 8, Col 29, Line 8, Col 35, "The record label 'Field2' is not defined. Maybe you want one of the following:" + Environment.NewLine + "   MyRecord.Field2")
         ]
 
+    let private qualifiedRecordLabelSource code =
+        FSharp ("""
+namespace Test1
+type MyRecord = { Label1: string; Label2: string }
+
+namespace Test2
+module M =
+    type R = { Alpha: int; Beta: int }
+module Program =
+    """ + code)
+
+    // https://github.com/dotnet/fsharp/issues/5613
+    [<Theory>]
+    [<InlineData("let f () = { Test1.Label1 = \"\"; Label2 = \"\" }", 37, 43, "Label2", "Test1.Label2")>]
+    [<InlineData("let f () = { Label1 = \"\"; Test1.Label2 = \"\" }", 18, 24, "Label1", "Test1.Label1")>]
+    [<InlineData("let f () = { Test1.MyRecord.Label1 = \"\"; Label2 = \"\" }", 46, 52, "Label2", "Test1.MyRecord.Label2")>]
+    [<InlineData("let f () = { M.Alpha = 1; Beta = 2 }", 31, 35, "Beta", "M.Beta")>]
+    [<InlineData("let p r = match r with { Test1.Label1 = a; Label2 = b } -> a + b", 48, 54, "Label2", "Test1.Label2")>]
+    [<InlineData("let f () = { Test1.Label1 = \"\"; Label2 = \"\"; Label3 = \"\" }", 37, 43, "Label2", "Test1.Label2")>]
+    let ``Suggest qualified record label`` (code: string, startCol: int, endCol: int, label: string, suggestion: string) =
+        let result = qualifiedRecordLabelSource code |> typecheck |> shouldFail
+        let expected =
+            Error 39, 9, startCol, endCol, $"The record label '{label}' is not defined. Maybe you want one of the following:{Environment.NewLine}   {suggestion}"
+        let actual =
+            [ for d in result.Output.Diagnostics -> d.Error, d.Range.StartLine, d.Range.StartColumn + 1, d.Range.EndColumn + 1, d.Message ]
+        Assert.Contains(expected, actual)
+
+    [<Theory>]
+    [<InlineData("let f () = ({ Label1 = \"\"; Label2 = \"\" } : Test1.MyRecord)", null)>]
+    [<InlineData("let k () : Test1.MyRecord = { Label1 = \"\"; Label2 = \"\" }", null)>]
+    [<InlineData("let q (r: Test1.MyRecord) = match r with { Test1.Label1 = a; Label2 = b } -> a + b", null)>]
+    [<InlineData("let f () = { Test1.Label1 = \"\"; Labl9 = \"\" }", "The record label 'Labl9' is not defined.")>]
+    [<InlineData("let f () = { Test1.Label1 = \"\"; Label2 = \"\"; Label3 = \"\" }", "The record label 'Label3' is not defined.")>]
+    let ``Suggest qualified record label - no change`` (code: string, expectedMessage: string) =
+        let result = qualifiedRecordLabelSource code |> typecheck
+        match expectedMessage with
+        | null -> result |> shouldSucceed |> ignore
+        | message -> result |> shouldFail |> withDiagnosticMessage message |> ignore
+
     [<Fact>]
     let ``Suggest Type Parameters`` () =
         FSharp """

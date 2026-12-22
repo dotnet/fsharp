@@ -1941,21 +1941,43 @@ let BuildFieldMap (cenv: cenv) env isPartial ty (flds: (Ident * ExplicitOrSpread
 
     let allFields = flds |> List.map (fun (ident, _) -> ident)
 
-    let fldResolutions =
+    let resolutions =
         flds
-        |> List.choose (fun (fldId, fld) ->
-            try
-                let fldExpr, fldInfo =
-                    match fld with
-                    | ExplicitOrSpread.Explicit (path, fldExpr) -> ExplicitOrSpread.Explicit fldExpr, ExplicitOrSpread.Explicit (path, fldId)
-                    | ExplicitOrSpread.Spread fldExpr -> ExplicitOrSpread.Spread fldExpr, ExplicitOrSpread.Spread fldId
+        |> List.map (fun (fldId, fld) ->
+            let path, fldExpr, fldInfo =
+                match fld with
+                | ExplicitOrSpread.Explicit (path, fldExpr) -> path, ExplicitOrSpread.Explicit fldExpr, ExplicitOrSpread.Explicit (path, fldId)
+                | ExplicitOrSpread.Spread fldExpr -> [], ExplicitOrSpread.Spread fldExpr, ExplicitOrSpread.Spread fldId
 
-                ResolveField cenv.tcSink cenv.nameResolver env.eNameResEnv ad ty fldInfo allFields
-                |> Option.map (fun frefSet -> fldId, frefSet, fldExpr)
-            with e ->
-                errorRecoveryNoRange e
+            let res =
+                try
+                    Ok (ResolveField cenv.tcSink cenv.nameResolver env.eNameResEnv ad ty fldInfo allFields)
+                with
+                | UndefinedName _ as e when path.IsEmpty -> Result.Error e
+                | e ->
+                    errorRecoveryNoRange e
+                    Ok None
+            fldId, path, fldExpr, res)
+
+    // A sibling written as 'Path.Label' tells which record an unresolved bare label belongs to.
+    let suggestQualifiedLabel (id: Ident) (addToBuffer: string -> unit) =
+        for _, path, _, res in resolutions do
+            match res with
+            | Ok (Some frefSet) when not path.IsEmpty && frefSet |> List.exists (fun (FieldResolution(rfinfo, _)) -> (rfinfo.TyconRef.GetFieldByName id.idText).IsSome) ->
+                addToBuffer (textOfLid path + "." + id.idText)
+            | _ -> ()
+
+    let fldResolutions =
+        resolutions
+        |> List.choose (fun (fldId, _, fldExpr, res) ->
+            match res with
+            | Ok frefSet -> frefSet |> Option.map (fun frefSet -> fldId, frefSet, fldExpr)
+            | Result.Error (UndefinedName(depth, errorText, id, suggestions)) ->
+                errorRecoveryNoRange (UndefinedName(depth, errorText, id, fun addToBuffer -> suggestions addToBuffer; suggestQualifiedLabel id addToBuffer))
                 None
-        )
+            | Result.Error e ->
+                errorRecoveryNoRange e
+                None)
 
     if fldResolutions.IsEmpty then None else
 
