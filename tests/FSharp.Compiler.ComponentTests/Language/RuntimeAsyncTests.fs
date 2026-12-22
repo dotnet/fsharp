@@ -131,23 +131,20 @@ let run (ready: Task<int>) : Task<int> =
             |> withReferences references
             |> compile
         result |> shouldFail |> withErrorCode 3918 |> ignore
-        let ranges =
-            match optimize, shape with
-            // Optimized task-template inlining attributes the call to the inner task keyword.
-            | true, "local" -> [10, 21, 25]
-            | true, _ -> [9, 21, 25]
-            | false, "direct" -> [10, 25, 49]
-            | false, "local" -> [9, 52, 108; 11, 25, 41]
-            | false, "imported" -> [10, 25, 54]
-            | false, "unit" -> [10, 13, 37]
+        // The call that suspends, or the call to the inline helper that contains it.
+        let line, startCol, endCol =
+            match shape with
+            | "direct" -> 10, 25, 49
+            | "local" -> 11, 25, 41
+            | "imported" -> 10, 25, 54
+            | "unit" -> 10, 13, 37
             | _ -> failwith $"Unexpected shape: {shape}"
-        Assert.Equal(ranges.Length, result.Output.Diagnostics.Length)
-        Assert.Equal(ranges.Length, result.Output.PerFileErrors.Length)
+        Assert.Single(result.Output.Diagnostics) |> ignore
+        Assert.Single(result.Output.PerFileErrors) |> ignore
         result
         |> withDiagnostics [
-            for line, startCol, endCol in ranges ->
-                Error 3918, Line line, Col startCol, Line line, Col endCol,
-                "Runtime async suspension method 'Await' may only be called from a runtime async method."
+            Error 3918, Line line, Col startCol, Line line, Col endCol,
+            "Runtime async suspension method 'Await' may only be called from a runtime async method."
         ]
         |> ignore
 
@@ -226,10 +223,10 @@ let main _ =
             for name in ["child"; "run"] do
                 let method = methods |> List.filter (fun method -> md.GetString method.Name = name) |> Assert.Single
                 Assert.Equal(0x2000, int method.ImplAttributes &&& 0x2000)
-            if optimize then
-                let liftedChild =
-                    methods |> List.filter (fun method -> md.GetString method.Name = "Invoke" && int method.ImplAttributes &&& 0x2000 <> 0)
-                Assert.Single(liftedChild) |> ignore)
+            // The task calls 'child'. It has no copy of the body of 'child'.
+            let liftedChild =
+                methods |> List.filter (fun method -> md.GetString method.Name = "Invoke" && int method.ImplAttributes &&& 0x2000 <> 0)
+            Assert.Empty liftedChild)
         let _, _, il = ILChecker.verifyILAndReturnActual [] result.OutputPath.Value []
         let methodBody name =
             Regex.Match(il, @"(?ms)^(?<indent>[ \t]*)\.method[^{}]*\b" + name + @"(?:<[^>]+>)?\([^{}]*\{.*?^\k<indent>\}").Value
@@ -237,11 +234,7 @@ let main _ =
         Assert.NotEmpty(moveNext)
         Assert.Contains("void", moveNext)
         Assert.DoesNotContain("AsyncHelpers::Await", moveNext)
-        if optimize then
-            Assert.Contains("AsyncHelpers::Await", methodBody "Invoke")
-            Assert.Contains("FSharpFunc`2", moveNext)
-        else
-            Assert.Contains("TaskComposition::child", moveNext)
+        Assert.Contains("TaskComposition::child", moveNext)
         for name in ["child"; "run"] do
             Assert.Contains("AsyncHelpers::Await", methodBody name)
 
@@ -326,6 +319,168 @@ let run (data: byte[]) (gate: Task<unit>) =
         ]
         |> compileExeAndRun
         |> shouldSucceed
+
+    let private runtimeAsyncLibrary definition = $"""
+module RuntimeAsyncLibrary
+
+open System.Threading.Tasks
+open System.Runtime.CompilerServices
+open Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers
+
+type RuntimeTaskBuilder() =
+    member inline _.Delay([<InlineIfLambda>] generator: unit -> 'T) = generator
+    member inline _.Run([<InlineIfLambda>] code: unit -> 'T) : Task<'T> = __runtimeAsyncReturn (code ())
+    member inline _.ReturnFrom(task: Task<'T>) = AsyncHelpers.Await task
+
+let runtimeTask = RuntimeTaskBuilder()
+
+let faults (task: Task) = task.ContinueWith(fun (completed: Task) -> completed.IsFaulted).Result
+
+{definition}
+"""
+
+    let private runtimeAsyncMain check = $"""
+[<EntryPoint>]
+let main _ = if {check} then 0 else 1
+"""
+
+    // The optimizer keeps inline information only for small bodies, so most of these bodies must stay small.
+    // The recursion of 'f (1 / n)' ends with a DivideByZeroException.
+    [<Theory>]
+    [<InlineData("let rec f (n: int) : Task<int> = __runtimeAsyncReturn (if n = 0 then 0 else AsyncHelpers.Await(f (n - 1)) + 1)", "(f 100).Result = 100")>]
+    [<InlineData("type C() =\n    member this.F(n: int) : Task<int> = __runtimeAsyncReturn (if n = 0 then 0 else AsyncHelpers.Await(this.F(n - 1)) + 1)", "(C().F 100).Result = 100")>]
+    [<InlineData("let rec f (n: int) : Task<int> = __runtimeAsyncReturn (if n = 0 then 0 else AsyncHelpers.Await(g (n - 1)) + 1)\nand g (n: int) : Task<int> = __runtimeAsyncReturn (if n = 0 then 0 else AsyncHelpers.Await(f (n - 1)) + 1)", "(f 101).Result = 101")>]
+    [<InlineData("let rec f (x: 'T) (n: int) : Task<int> = __runtimeAsyncReturn (if n = 0 then 0 else AsyncHelpers.Await(f x (n - 1)) + 1)", "(f \"a\" 100).Result = 100")>]
+    [<InlineData("let rec f<'T> (x: 'T) (n: int) : Task<int> = __runtimeAsyncReturn (if n = 0 then 0 else AsyncHelpers.Await(f<'T * 'T> (x, x) (n - 1)) + 1)", "(f 1 5).Result = 5")>]
+    [<InlineData("let rec f (n: int) : ValueTask<int> = __runtimeAsyncReturnValueTask (if n = 0 then 0 else AsyncHelpers.Await(f (n - 1)) + 1)", "(f 100).Result = 100")>]
+    [<InlineData("let rec f (n: int) : Task = __runtimeAsyncReturnUnit (AsyncHelpers.Await(f (1 / n)))", "faults (f 2)")>]
+    [<InlineData("let rec f (n: int) : ValueTask = __runtimeAsyncReturnValueTaskUnit (AsyncHelpers.Await(f (1 / n)))", "faults ((f 2).AsTask())")>]
+    [<InlineData("let rec f (n: int) : Task<int> = runtimeTask { return! f (1 / n) }", "faults (f 2)")>]
+    [<InlineData("let rec f (n: int) : Task<int> = if n = 0 then Task.FromResult 0 else __runtimeAsyncReturn (AsyncHelpers.Await(f (n - 1)) + 1)", "(f 100).Result = 100")>]
+    [<InlineData("let rec f (n: int) : Task<int> = __runtimeAsyncReturn (try AsyncHelpers.Await(f (1 / n)) with _ -> 7)", "(f 2).Result = 7")>]
+    [<InlineData("let rec f (n: int) : Task<int> = __runtimeAsyncReturn (try 1 / n with _ -> AsyncHelpers.Await(f 1))", "(f 0).Result = 1")>]
+    [<InlineData("let rec f (n: int) : Task = __runtimeAsyncReturnUnit (try () finally AsyncHelpers.Await(f (1 / n)))", "faults (f 2)")>]
+    let ``runtime async recursive functions compile and run`` (definition: string, check: string) =
+        for optimize in [ false; true ] do
+            FSharp(runtimeAsyncLibrary definition + runtimeAsyncMain check)
+            |> withLangVersionPreview
+            |> withFSharpCoreShippedNet
+            |> withOptimization optimize
+            |> compileExeAndRun
+            |> shouldSucceed
+            |> ignore
+
+    [<Fact>]
+    let ``runtime async recursive functions are called across assemblies`` () =
+        let configure = withLangVersionPreview >> withFSharpCoreShippedNet >> withOptimize
+
+        let library =
+            "let rec f (n: int) : Task<int> = __runtimeAsyncReturn (if n = 0 then 0 else AsyncHelpers.Await(f (n - 1)) + 1)"
+            |> runtimeAsyncLibrary
+            |> FSharp
+            |> withName "RuntimeAsyncLibrary"
+            |> configure
+
+        FSharp("module Program\nopen RuntimeAsyncLibrary\n" + runtimeAsyncMain "(f 100).Result = 100")
+        |> configure
+        |> withReferences [ library ]
+        |> compileExeAndRun
+        |> shouldSucceed
+
+    [<Theory>]
+    [<InlineData("let start (t: Task<int>) : Task<int> = __runtimeAsyncReturn (AsyncHelpers.Await t)", "start t")>]
+    [<InlineData("let start c (t: Task<int>) : Task<int> = if c then t else __runtimeAsyncReturn (AsyncHelpers.Await t)", "start false t")>]
+    [<InlineData("let start c (f: unit -> int) : Task<int> = if c then Task.FromResult 0 else __runtimeAsyncReturn (f ())", "start false (fun () -> 5)")>]
+    [<InlineData("type C() =\n    member _.Start(c, t: Task<int>) : Task<int> = if c then t else __runtimeAsyncReturn (AsyncHelpers.Await t)", "C().Start(false, t)")>]
+    let ``runtime async functions that are not inline can be called from FSharp 10`` (definition: string, call: string) =
+        let library =
+            FSharp(runtimeAsyncLibrary definition)
+            |> withName "RuntimeAsyncLibrary"
+            |> withLangVersionPreview
+            |> withFSharpCoreShippedNet
+            |> withOptimize
+
+        FSharp("module Program\nopen RuntimeAsyncLibrary\nlet t = System.Threading.Tasks.Task.FromResult 5\n" + runtimeAsyncMain $"({call}).Result = 5")
+        |> withLangVersion10
+        |> withFSharpCoreShippedNet
+        |> withOptimize
+        |> withReferences [ library ]
+        |> compileExeAndRun
+        |> shouldSucceed
+
+    [<Theory>]
+    [<InlineData(false)>]
+    [<InlineData(true)>]
+    let ``runtime async rejects suspension in a recursive local function`` (optimize: bool) =
+        FSharp """
+module RecursiveLocalSuspension
+
+open System.Threading.Tasks
+open System.Runtime.CompilerServices
+open Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers
+
+let outer (n: int) : Task<int> =
+    __runtimeAsyncReturn (
+        let rec sum (n: int) : int = if n = 0 then 0 else AsyncHelpers.Await(Task.FromResult 1) + sum (n - 1)
+        sum n)
+"""
+        |> withLangVersionPreview
+        |> withFSharpCoreShippedNet
+        |> withOptimization optimize
+        |> compile
+        |> shouldFail
+        |> withErrorCodes [ 3918 ]
+
+    [<Theory>]
+    // Non-inline functions and members
+    [<InlineData(false, "let run (f: unit -> int) : Task<int> = __runtimeAsyncReturn (f ())\nlet test (t: Task<int>) = run (fun () -> AsyncHelpers.Await t)")>]
+    [<InlineData(false, "let run (f: unit -> 'T) : Task<'T> = __runtimeAsyncReturn (f ())\nlet test (t: Task<int>) = (fun () -> AsyncHelpers.Await t) |> run")>]
+    [<InlineData(false, "let run (f: Func<int>) : Task<int> = __runtimeAsyncReturn (f.Invoke())\nlet test (t: Task<int>) = run (Func<int>(fun () -> AsyncHelpers.Await t))")>]
+    [<InlineData(false, "let run c (f: unit -> int) : Task<int> = if c then Task.FromResult 0 else __runtimeAsyncReturn (f ())\nlet test (t: Task<int>) = run (isNull t) (fun () -> AsyncHelpers.Await t)")>]
+    [<InlineData(false, "type C() =\n    member _.Run(f: unit -> int) : Task<int> = __runtimeAsyncReturn (f ())\nlet test (t: Task<int>) = C().Run(fun () -> AsyncHelpers.Await t)")>]
+    [<InlineData(false, "let apply (f: unit -> int) = f ()\nlet test (t: Task<int>) : Task<int> = __runtimeAsyncReturn (apply (fun () -> AsyncHelpers.Await t))")>]
+    [<InlineData(false, "let await (t: Task<int>) = AsyncHelpers.Await t\nlet test (t: Task<int>) : Task<int> = __runtimeAsyncReturn (await t)")>]
+    [<InlineData(true, "let start (t: Task<int>) : Task<int> = __runtimeAsyncReturn (AsyncHelpers.Await t)\nlet test (t: Task<int>) : Task<int> = __runtimeAsyncReturn (AsyncHelpers.Await(start t))")>]
+    // Callback parameters of inline functions
+    [<InlineData(true, "let inline run ([<InlineIfLambda>] f: unit -> int) : Task<int> = __runtimeAsyncReturn (f () + f () - 5)\nlet test (t: Task<int>) = run (fun () -> AsyncHelpers.Await t)")>]
+    [<InlineData(false, "let inline run (f: unit -> int) : Task<int> = __runtimeAsyncReturn (f () + f () - 5)\nlet test (t: Task<int>) = run (fun () -> AsyncHelpers.Await t)")>]
+    // Local functions
+    [<InlineData(false, "let test (t: Task<int>) : Task<int> =\n    let await () = AsyncHelpers.Await t\n    __runtimeAsyncReturn (await () + await () - 5)")>]
+    [<InlineData(false, "let test (t: Task<int>) : Task<int> = __runtimeAsyncReturn (\n    let await () = AsyncHelpers.Await t\n    let twice () = await () + await ()\n    twice () - 5)")>]
+    [<InlineData(true, "let test (t: Task<int>) : Task<int> =\n    let inline await () = AsyncHelpers.Await t\n    __runtimeAsyncReturn (await () + await () - 5)")>]
+    [<InlineData(true, "let test (t: Task<int>) : Task<int> = __runtimeAsyncReturn (\n    let inline await () = AsyncHelpers.Await t\n    let inline twice () = await () + await ()\n    twice () - 5)")>]
+    [<InlineData(true, "let test (t: Task<int>) : Task<int> = __runtimeAsyncReturn (\n    let inline await () =\n        for i in 1 .. 3 do Console.Out.Write(\"{0}{1}{2}\", \"\", \"\", \"\")\n        for i in 1 .. 3 do Console.Out.Write(\"{0}{1}{2}\", \"\", \"\", \"\")\n        AsyncHelpers.Await t\n    await () + await () - 5)")>]
+    [<InlineData(true, "let test (t: Task<int>) : Task<int> = __runtimeAsyncReturn (let inline await () = AsyncHelpers.Await t in 5)")>]
+    [<InlineData(false, "let test (t: Task<int>) : Task<int> = __runtimeAsyncReturn (let await x = AsyncHelpers.Await t + x in List.sum (List.map await [ 0 ]))")>]
+    [<InlineData(false, "let test (t: Task<int>) : Task<int> =\n    let run (f: unit -> int) : Task<int> = __runtimeAsyncReturn (f ())\n    run (fun () -> AsyncHelpers.Await t)")>]
+    let ``runtime async code is accepted or rejected in both optimization modes`` (accepted: bool, definition: string) =
+        for optimize in [ false; true ] do
+            let result =
+                FSharp $"""
+module Program
+
+open System
+open System.Threading.Tasks
+open System.Runtime.CompilerServices
+open Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers
+
+{definition}
+
+[<EntryPoint>]
+let main _ =
+    let source = TaskCompletionSource<int>()
+    let result = test source.Task
+    source.SetResult 5
+    if result.Result = 5 then 0 else 1
+"""
+                |> withLangVersionPreview
+                |> withFSharpCoreShippedNet
+                |> withOptimization optimize
+
+            if accepted then
+                result |> compileExeAndRun |> shouldSucceed |> ignore
+            else
+                result |> compile |> shouldFail |> withErrorCodes [ 3918 ] |> ignore
 #endif
 
     let private runtimeAsyncNestedInlineSource = """
@@ -497,6 +652,83 @@ let main _ =
                 if asClosure then List.replicate 6 "Invoke"
                 else [ "taskResult"; "valueTaskResult"; "taskUnit"; "valueTaskUnit"; "taskGenericUnit"; "valueTaskGenericUnit" ]
             Assert.Equal<string list>(List.sort expected, List.sort asyncMethods))
+
+    [<Theory>]
+    [<InlineData(false)>]
+    [<InlineData(true)>]
+    let ``runtime async return marker checks its argument against the expected type`` (optimize: bool) =
+        let result =
+            FSharp """
+module RuntimeAsyncExpectedTypeTest
+
+open System.Threading.Tasks
+open System.Runtime.CompilerServices
+open Microsoft.FSharp.Core.CompilerServices
+
+[<NoCompilerInlining>]
+let widened () : Task<int64> =
+    StateMachineHelpers.__runtimeAsyncReturn (
+        AsyncHelpers.Await(Task.Delay 1)
+        1)
+
+[<NoCompilerInlining>]
+let upcasted () : Task<obj> =
+    StateMachineHelpers.__runtimeAsyncReturn (
+        AsyncHelpers.Await(Task.Delay 1)
+        "text")
+
+[<NoCompilerInlining>]
+let lambda () : Task<string -> int> =
+    StateMachineHelpers.__runtimeAsyncReturn (
+        AsyncHelpers.Await(Task.Delay 1)
+        fun s -> s.Length)
+
+[<NoCompilerInlining>]
+let shorthand () : ValueTask<string -> int> =
+    StateMachineHelpers.__runtimeAsyncReturnValueTask (
+        AsyncHelpers.Await(Task.Delay 1)
+        _.Length)
+
+[<EntryPoint>]
+let main _ =
+    if widened().Result <> 1L then failwith "widened"
+    if upcasted().Result :?> string <> "text" then failwith "upcasted"
+    if lambda().Result "abc" <> 3 then failwith "lambda"
+    if shorthand().Result "abcd" <> 4 then failwith "shorthand"
+    0
+"""
+            |> withLangVersionPreview
+            |> withFSharpCoreShippedNet
+            |> withOptimization optimize
+            |> compileExeAndRun
+            |> shouldSucceed
+
+        result |> withMetadataReader (fun md ->
+            let asyncMethods =
+                [ for handle in md.MethodDefinitions do
+                    let method = md.GetMethodDefinition handle
+                    if int method.ImplAttributes &&& 0x2000 <> 0 then
+                        yield md.GetString method.Name ]
+            Assert.Equal<string list>([ "lambda"; "shorthand"; "upcasted"; "widened" ], List.sort asyncMethods))
+
+    [<Fact>]
+    let ``runtime async return marker reports a mismatch at its argument`` () =
+        FSharp """
+module RuntimeAsyncArgumentMismatchTest
+
+open System.Threading.Tasks
+open Microsoft.FSharp.Core.CompilerServices
+
+let f () : Task<string> =
+    StateMachineHelpers.__runtimeAsyncReturn 1
+"""
+        |> withLangVersionPreview
+        |> withFSharpCoreShippedNet
+        |> compile
+        |> shouldFail
+        |> withDiagnostics [
+            (Error 1, Line 8, Col 46, Line 8, Col 47, "This expression was expected to have type\n    'string'    \nbut here has type\n    'int'    ")
+        ]
 
     [<Theory>]
     [<InlineData(false, "Task")>]
@@ -950,6 +1182,145 @@ let f () : Task<int> =
         |> FsFromPath
         |> withLangVersionPreview
         |> withFSharpCoreShippedNet
+        |> compileExeAndRun
+        |> shouldSucceed
+
+    [<InlineData(false)>]
+    [<InlineData(true)>]
+    [<Theory>]
+    let ``runtime async rethrow after a suspending handler or compensation keeps the original stack trace`` (optimize: bool) =
+        FSharp """
+module RuntimeAsyncRethrowStackTraceTest
+
+open System
+open System.Threading.Tasks
+open System.Runtime.CompilerServices
+open Microsoft.FSharp.Core.CompilerServices
+
+[<MethodImpl(MethodImplOptions.NoInlining)>]
+let throwingFrame () : int = raise (InvalidOperationException "boom")
+
+let suspendingFinally () : Task<int> =
+    StateMachineHelpers.__runtimeAsyncReturn (
+        try
+            throwingFrame ()
+        finally
+            AsyncHelpers.Await(Task.Delay 1))
+
+let reraiseAfterSuspension () : Task<int> =
+    StateMachineHelpers.__runtimeAsyncReturn (
+        try
+            throwingFrame ()
+        with _ ->
+            AsyncHelpers.Await(Task.Delay 1)
+            reraise ())
+
+let unmatchedSuspendingHandler () : Task<int> =
+    StateMachineHelpers.__runtimeAsyncReturn (
+        try
+            throwingFrame ()
+        with :? TimeoutException ->
+            AsyncHelpers.Await(Task.Delay 1)
+            0)
+
+let failures = ResizeArray<string>()
+
+let check name (start: unit -> Task<int>) =
+    try
+        start().GetAwaiter().GetResult() |> ignore
+        failures.Add $"{name}: no exception"
+    with
+    | :? InvalidOperationException as error when error.Message = "boom" ->
+        if not ((string error.StackTrace).Contains "throwingFrame") then
+            failures.Add $"{name}: stack trace lost the original throw site:\n{error.StackTrace}"
+    | error -> failures.Add $"{name}: unexpected {error}"
+
+[<EntryPoint>]
+let main _ =
+    check "suspending finally" suspendingFinally
+    check "reraise after suspension" reraiseAfterSuspension
+    check "unmatched suspending handler" unmatchedSuspendingHandler
+
+    for failure in failures do
+        eprintfn "%s" failure
+
+    failures.Count
+"""
+        |> withLangVersionPreview
+        |> withFSharpCoreShippedNet
+        |> withOptimization optimize
+        |> compileExeAndRun
+        |> shouldSucceed
+
+    [<InlineData(false)>]
+    [<InlineData(true)>]
+    [<Theory>]
+    let ``runtime async suspending handler or compensation does not allocate when the body succeeds`` (optimize: bool) =
+        FSharp """
+module RuntimeAsyncCaptureAllocationTest
+
+open System
+open System.Threading.Tasks
+open System.Runtime.CompilerServices
+open Microsoft.FSharp.Core.CompilerServices
+
+[<MethodImpl(MethodImplOptions.NoInlining)>]
+let compute (value: int) = value + 1000
+
+let plainHandler (value: int) : Task<int> =
+    StateMachineHelpers.__runtimeAsyncReturn (
+        try
+            compute value
+        with _ ->
+            0)
+
+let suspendingHandler (gate: Task) (value: int) : Task<int> =
+    StateMachineHelpers.__runtimeAsyncReturn (
+        try
+            compute value
+        with _ ->
+            AsyncHelpers.Await gate
+            0)
+
+let suspendingFinally (gate: Task) (value: int) : Task<int> =
+    StateMachineHelpers.__runtimeAsyncReturn (
+        try
+            compute value
+        finally
+            AsyncHelpers.Await gate)
+
+let iterations = 10_000
+
+// Each call completes synchronously, so it allocates only its Task<int> unless the rewrite adds more.
+let bytesPerCall (start: int -> Task<int>) =
+    for i in 1..iterations do
+        start(i).Result |> ignore
+
+    let before = GC.GetAllocatedBytesForCurrentThread()
+
+    for i in 1..iterations do
+        start(i).Result |> ignore
+
+    float (GC.GetAllocatedBytesForCurrentThread() - before) / float iterations
+
+[<EntryPoint>]
+let main _ =
+    let gate = Task.CompletedTask
+    let baseline = bytesPerCall plainHandler
+    let mutable failed = 0
+
+    for name, start in [ "suspending handler", suspendingHandler gate; "suspending finally", suspendingFinally gate ] do
+        let extra = bytesPerCall start - baseline
+
+        if extra > 1.0 then
+            eprintfn "%s allocates %.1f extra bytes per successful call" name extra
+            failed <- failed + 1
+
+    failed
+"""
+        |> withLangVersionPreview
+        |> withFSharpCoreShippedNet
+        |> withOptimization optimize
         |> compileExeAndRun
         |> shouldSucceed
 
@@ -1811,6 +2182,67 @@ let run (gate: Task<int>) flag =
         |> compile
         |> shouldFail
         |> withErrorCode 3918
+
+    [<InlineData(false)>]
+    [<InlineData(true)>]
+    [<Theory>]
+    let ``runtime async awaits in the body of a range loop`` (optimize: bool) =
+        FSharp """
+module RuntimeAsyncRangeLoopTest
+
+open System.Threading.Tasks
+open System.Runtime.CompilerServices
+open Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers
+
+type Builder() =
+    member inline _.Delay([<InlineIfLambda>] f: unit -> 'T) = f
+    member inline _.Run([<InlineIfLambda>] f: unit -> 'T) : Task<'T> = __runtimeAsyncReturn (f ())
+    member inline _.Return(x: 'T) = x
+    member inline _.Zero() = ()
+    member inline _.Combine(first: unit, [<InlineIfLambda>] rest: unit -> 'T) = ignore first; rest ()
+    member inline _.For(xs: seq<'T>, [<InlineIfLambda>] body: 'T -> unit) = for x in xs do body x
+    member inline _.Bind(t: Task<'T>, [<InlineIfLambda>] k: 'T -> 'U) = k (AsyncHelpers.Await t)
+
+let b = Builder()
+
+let int32Range n : Task<int> = b {
+    let mutable s = 0
+    for i in 1 .. n do
+        let! v = Task.FromResult (i * 10)
+        s <- s + v
+    return s }
+
+let int64Range n : Task<int64> = b {
+    let mutable s = 0L
+    for i in 1L .. n do
+        let! v = Task.FromResult (i * 10L)
+        s <- s + v
+    return s }
+
+let steppedRange n : Task<int> = b {
+    let mutable s = 0
+    for i in 1 .. 2 .. n do
+        let! v = Task.FromResult (i * 10)
+        s <- s + v
+    return s }
+
+let differentAwaitedType n : Task<string> = b {
+    let mutable s = ""
+    for i in 1 .. n do
+        let! v = Task.FromResult (string (i * 10))
+        s <- s + v
+    return s }
+
+[<EntryPoint>]
+let main _ =
+    let actual = (int32Range 2).Result, (int64Range 2L).Result, (steppedRange 3).Result, (differentAwaitedType 2).Result
+    if actual = (30, 30L, 40, "1020") then 0 else failwith $"%A{actual}"
+"""
+        |> withLangVersionPreview
+        |> withFSharpCoreShippedNet
+        |> withOptimization optimize
+        |> compileExeAndRun
+        |> shouldSucceed
 
     [<Fact>]
     let ``runtime async evaluates inline callback construction once`` () =
