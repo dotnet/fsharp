@@ -161,18 +161,16 @@ module private ActivePatternReturnConversion =
         casesResolve && attributeResolves
 
     /// Whether any use of the pattern, in any project that sees it, takes it as a function: a match site uses its case, not the function.
-    let isUsedAsFunctionValue (document: Document) (checkResults: FSharpCheckFileResults) (sourceText: SourceText) (target: Target) =
+    let isUsedAsFunctionValue (document: Document) (checkResults: FSharpCheckFileResults) (target: Target) =
         cancellableTask {
             let m = target.Name.idRange
-            let line = sourceText.Lines[Line.toZ m.EndLine].ToString()
 
-            match
-                checkResults.GetSymbolUsesAtLocation(m.EndLine, m.EndColumn, line, [ target.Name.idText ])
-                |> List.tryFindV (fun symbolUse ->
-                    match symbolUse.Symbol with
-                    | :? FSharpMemberOrFunctionOrValue -> true
-                    | _ -> false)
-            with
+            let isDefinition (symbolUse: FSharpSymbolUse) =
+                symbolUse.IsFromDefinition
+                && (symbolUse.Symbol :? FSharpMemberOrFunctionOrValue)
+                && (Range.rangeContainsRange symbolUse.Range m || Range.rangeContainsRange m symbolUse.Range)
+
+            match checkResults.GetAllUsesOfAllSymbolsInFile() |> Seq.tryFindV isDefinition with
             | ValueNone -> return false
             | ValueSome symbolUse ->
                 let! uses = SymbolHelpers.getSymbolUses symbolUse document checkResults RelatedSymbolUseKind.None
@@ -469,7 +467,7 @@ type internal FSharpConvertActivePatternReturnRefactoring [<ImportingConstructor
                                 sourceText.WithChanges(ActivePatternReturnConversion.changes sourceText target)
 
                             let! isUsedAsFunctionValue =
-                                ActivePatternReturnConversion.isUsedAsFunctionValue document checkResults sourceText target
+                                ActivePatternReturnConversion.isUsedAsFunctionValue document checkResults target
 
                             if not isUsedAsFunctionValue then
                                 let! convertedFileChecks =
