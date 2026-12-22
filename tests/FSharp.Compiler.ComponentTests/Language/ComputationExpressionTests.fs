@@ -3090,3 +3090,31 @@ Known types of arguments: float * ('a -> int)
 Available overloads:
  - member Builder.Bind: x: int * f: (int -> int) -> int // Argument 'x' doesn't match
  - member Builder.Bind: x: string * f: (string -> int) -> int // Argument 'x' doesn't match") ]
+
+    // https://github.com/dotnet/fsharp/issues/18540
+    [<Fact>]
+    let ``Issue 18540 - do! Bind overload error is reported at the bound expression`` () =
+        FSharp """
+module Test
+
+type Builder() =
+    member _.Bind(m: int, f: unit -> int) : int = f ()
+    member _.Bind(m: string, f: unit -> int) : int = f ()
+    member _.Zero() = 2
+
+let x =
+    Builder() {
+        do! ()
+    }
+"""
+        |> typecheck
+        |> shouldFail
+        |> withDiagnostics [
+            (Error 41, Line 11, Col 13, Line 11, Col 15, "No overloads match for method 'Bind'.
+
+Known types of arguments: unit * (unit -> int)
+
+Available overloads:
+ - member Builder.Bind: m: int * f: (unit -> int) -> int // Argument 'm' doesn't match
+ - member Builder.Bind: m: string * f: (unit -> int) -> int // Argument 'm' doesn't match")
+        ]
