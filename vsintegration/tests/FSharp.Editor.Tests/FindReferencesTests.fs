@@ -1,6 +1,7 @@
 ﻿module FSharp.Editor.Tests.FindReferencesTests
 
 open System.IO
+open System.Threading.Tasks
 
 open Microsoft.CodeAnalysis.ExternalAccess.FSharp.Editor.FindUsages
 open Microsoft.VisualStudio.FSharp.Editor
