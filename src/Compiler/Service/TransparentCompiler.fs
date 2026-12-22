@@ -584,6 +584,7 @@ type internal TransparentCompiler
         (projectIdentifier: FSharpProjectIdentifier)
         (otherOptions: string list)
         (stamp: int64 option)
+        (projectSourceFiles: FSharpFileSnapshot seq)
         =
         { new ICacheKey<string * FSharpProjectIdentifier, string> with
             member _.GetKey() = fileName, projectIdentifier
@@ -597,6 +598,11 @@ type internal TransparentCompiler
                         match stamp with
                         | None -> ()
                         | Some stamp -> string stamp
+                        // A script's #load-ed files precede it in the snapshot.
+                        if IsScript fileName then
+                            for file in projectSourceFiles |> Seq.takeWhile (fun f -> f.FileName <> fileName) do
+                                file.FileName
+                                file.Version
                     |]
                 |> Md5Hasher.addBytes (source.GetChecksum().ToArray())
                 |> Md5Hasher.addBool useSimpleResolution
@@ -618,6 +624,7 @@ type internal TransparentCompiler
         (projectIdentifier: FSharpProjectIdentifier)
         (otherOptions: string list)
         (stamp: int64 option)
+        (projectSourceFiles: FSharpFileSnapshot seq)
         =
         let useFsiAuxLib = defaultArg useFsiAuxLib true
         let useSdkRefs = defaultArg useSdkRefs true
@@ -634,6 +641,7 @@ type internal TransparentCompiler
                 projectIdentifier
                 otherOptions
                 stamp
+                projectSourceFiles
 
         caches.ScriptClosure.Get(
             key,
@@ -908,6 +916,7 @@ type internal TransparentCompiler
                                 projectSnapshot.Identifier
                                 projectSnapshot.OtherOptions
                                 projectSnapshot.Stamp
+                                projectSnapshot.SourceFiles
 
                         return (Some closure)
                     }
@@ -1863,6 +1872,7 @@ type internal TransparentCompiler
                             projectSnapshot.Identifier
                             projectSnapshot.OtherOptions
                             projectSnapshot.Stamp
+                            projectSnapshot.SourceFiles
 
                     let typedResults =
                         FSharpCheckFileResults.Make(
@@ -2677,6 +2687,15 @@ type internal TransparentCompiler
 
                 let otherFlags = [ yield "--noframework"; yield "--warn:3"; yield! otherFlags ]
 
+                let! sourceFiles =
+                    loadClosure.SourceFiles
+                    |> List.map (fun (sf, _) ->
+                        if sf = fileName then
+                            async.Return currentSourceFile
+                        else
+                            FSharpFileSnapshot.CreateFromDocumentSource(sf, documentSource))
+                    |> MultipleDiagnosticsLoggers.Parallel
+
                 // Once we do have the script closure, we can populate the cache to re-use can later.
                 let loadClosureKey =
                     mkScriptClosureCacheKey
@@ -2689,18 +2708,10 @@ type internal TransparentCompiler
                         (FSharpProjectIdentifier(projectFileName, ""))
                         otherFlags
                         optionsStamp
+                        sourceFiles
 
                 // Populate the cache.
                 let! _ = caches.ScriptClosure.Get(loadClosureKey, async { return loadClosure })
-
-                let! sourceFiles =
-                    loadClosure.SourceFiles
-                    |> List.map (fun (sf, _) ->
-                        if sf = fileName then
-                            async.Return currentSourceFile
-                        else
-                            FSharpFileSnapshot.CreateFromDocumentSource(sf, documentSource))
-                    |> MultipleDiagnosticsLoggers.Parallel
 
                 let references =
                     loadClosure.References

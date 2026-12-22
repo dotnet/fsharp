@@ -1485,6 +1485,77 @@ let ``A custom document source that returns None reads the file from disk`` useT
         Assert.Equal("let onDisk = 1", text)
     }
 
+let private scriptsThatLoadEachOther =
+    [ "a.fsx", "#load \"b.fsx\"\nlet y = B.x"
+      "b.fsx", "module B\n#load \"c.fsx\"\nlet x = C.z"
+      "c.fsx", "module C\nlet z = 1" ]
+
+/// Writes a.fsx -> b.fsx -> c.fsx to disk.
+let private writeScriptsThatLoadEachOther () =
+    let directory = TestFramework.createTemporaryDirectory ()
+    let path name = Path.Combine(directory.FullName, name)
+    for name, text in scriptsThatLoadEachOther do
+        File.WriteAllText(path name, text)
+    path
+
+let private createCheckerReadingDisk useTransparentCompiler =
+    let getSource fileName = async { return if File.Exists fileName then Some(SourceText.ofString (File.ReadAllText fileName)) else None }
+    FSharpChecker.Create(useTransparentCompiler = useTransparentCompiler, documentSource = DocumentSource.Custom getSource)
+
+let private checkProjectOfA (checker: FSharpChecker) path =
+    async {
+        let script = path "a.fsx"
+        let! snapshot, _ = checker.GetProjectSnapshotFromScript(script, SourceTextNew.ofString (File.ReadAllText script))
+        let! results = checker.ParseAndCheckProject snapshot
+        return results.Diagnostics |> Array.map string |> Array.sort
+    }
+
+// https://github.com/dotnet/fsharp/issues/20750
+[<Theory>]
+[<InlineData(false, "b.fsx")>]
+[<InlineData(true, "b.fsx")>]
+[<InlineData(false, "c.fsx")>]
+[<InlineData(true, "c.fsx")>]
+let ``Script closure follows a change in a loaded file`` useTransparentCompiler editedFile =
+    task {
+        let path = writeScriptsThatLoadEachOther ()
+        let checker = createCheckerReadingDisk useTransparentCompiler
+
+        let assertSameAsFreshChecker () =
+            task {
+                let! expected = checkProjectOfA (createCheckerReadingDisk useTransparentCompiler) path
+                let! actual = checkProjectOfA checker path
+                Assert.Equal<string[]>(expected, actual)
+            }
+
+        do! assertSameAsFreshChecker ()
+
+        // The resolved reference changes the project references, so the project is set up again from the script closure.
+        let originalText = File.ReadAllText(path editedFile)
+        let references = $"#r @\"{typeof<FactAttribute>.Assembly.Location}\"\n#r \"DoesNotExist.dll\"\n"
+        File.WriteAllText(path editedFile, originalText.Insert(originalText.IndexOf '\n' + 1, references))
+        do! assertSameAsFreshChecker ()
+
+        File.WriteAllText(path editedFile, originalText)
+        do! assertSameAsFreshChecker ()
+    }
+
+[<Fact>]
+let ``Script closure is recomputed only when a loaded file changes`` () =
+    task {
+        let path = writeScriptsThatLoadEachOther ()
+        let checker = createCheckerReadingDisk true
+        let observe, check = recordEvents getFileNameKey
+        observe _.ScriptClosure checker
+
+        let! _ = checkProjectOfA checker path
+        let! _ = checkProjectOfA checker path
+        File.WriteAllText(path "b.fsx", "module B\n#load \"c.fsx\"\nlet x = C.z + 1")
+        let! _ = checkProjectOfA checker path
+
+        check "a.fsx" [ Requested; Started; Finished; Requested; Requested; Weakened; Requested; Started; Finished ]
+    }
+
 [<Fact>]
 let ``Parsing without cache and without project snapshot`` () =
     async {
