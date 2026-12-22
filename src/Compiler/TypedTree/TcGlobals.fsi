@@ -138,6 +138,21 @@ val internal tname_IsByRefLikeAttribute: string = "System.Runtime.CompilerServic
 [<Literal>]
 val internal tname_InlineArrayAttribute: string = "System.Runtime.CompilerServices.InlineArrayAttribute"
 
+/// A TcGlobals is reused for another TcConfig on the same framework imports only when these are equal,
+/// so a per-project option belongs here.
+[<RequireQualifiedAccess>]
+type internal TcGlobalsOptions =
+    { isInteractive: bool
+      checkNullness: bool
+      useReflectionFreeCodeGen: bool
+      emitDebugInfoInQuotations: bool
+      noDebugAttributes: bool
+      pathMap: Internal.Utilities.PathMap
+      langVersion: Features.LanguageVersion
+      realsig: bool
+      emitHotReloadClassStateMachines: bool
+      compilationMode: CompilationMode }
+
 type internal TcGlobals =
 
     new:
@@ -145,21 +160,15 @@ type internal TcGlobals =
         ilg: FSharp.Compiler.AbstractIL.IL.ILGlobals *
         fslibCcu: TypedTree.CcuThunk *
         directoryToResolveRelativePaths: string *
-        isInteractive: bool *
-        checkNullness: bool *
-        useReflectionFreeCodeGen: bool *
         tryFindSysTypeCcuHelper: (string list -> string -> bool -> TypedTree.CcuThunk option) *
-        emitDebugInfoInQuotations: bool *
-        noDebugAttributes: bool *
-        pathMap: Internal.Utilities.PathMap *
-        langVersion: Features.LanguageVersion *
-        realsig: bool *
-        compilationMode: CompilationMode ->
+        options: TcGlobalsOptions ->
             TcGlobals
 
     static member IsInEmbeddableKnownSet: name: string -> bool
 
     member directoryToResolveRelativePaths: string
+
+    member options: TcGlobalsOptions
 
     member noDebugAttributes: bool
 
@@ -275,6 +284,8 @@ type internal TcGlobals =
     member ResumableCode_tcr: TypedTree.EntityRef
 
     member ResumableStateMachine_tcr: TypedTree.EntityRef
+
+    member TaskStateMachineData_tcr: TypedTree.EntityRef
 
     member System_Runtime_CompilerServices_RuntimeFeature_ty: TypedTree.TType option
 
@@ -927,6 +938,8 @@ type internal TcGlobals =
     member raw_expr_tcr: TypedTree.EntityRef
 
     member realsig: bool
+
+    member emitHotReloadClassStateMachines: bool
 
     member ref_tuple1_tcr: TypedTree.EntityRef
 
