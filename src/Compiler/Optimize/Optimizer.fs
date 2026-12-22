@@ -5045,6 +5045,8 @@ and OptimizeBinding cenv isRec env (TBind(vref, expr, spBind)) =
             && (match expr with SharedMatchFunction _ -> true | _ -> false)
             && ExistsExpr (IsRuntimeAsyncSuspensionExpr g) exprOptimized
 
+        if keepsSuspension && not vref.IsDecisionTreeJoin then
+            vref.SetInlineInfo ValInline.Always
         let rec cut ivalue =
             match ivalue with
             | CurriedLambdaValue (_, arities, size, body, _) ->
