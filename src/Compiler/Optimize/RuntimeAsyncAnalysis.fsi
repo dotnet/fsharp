@@ -16,10 +16,8 @@ type RuntimeAsyncAnalyzer =
     /// A suspension in the expression itself, or in the construction of a sequence recipe it contains.
     member ContainsSuspension: expr: Expr -> bool
 
-val ShouldForceRuntimeAsyncInline:
-    analyzer: RuntimeAsyncAnalyzer -> runtimeAsyncContext: bool -> vref: ValRef -> inlineBody: Expr option -> bool
-
-val ShouldForceRuntimeAsyncApplication:
+/// The call must be inlined also with '--optimize-'. Only for values marked 'inline' or 'InlineIfLambda'.
+val ShouldForceRuntimeAsyncInlining:
     analyzer: RuntimeAsyncAnalyzer ->
     runtimeAsyncContext: bool ->
     vref: ValRef ->
