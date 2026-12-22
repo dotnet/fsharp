@@ -12,11 +12,16 @@ open FSharp.Test.Assert
 open FSharp.Test
 open System
 open System.IO
+open FSharp.Compiler.CheckDeclarations
 open FSharp.Compiler.CodeAnalysis
+open FSharp.Compiler.CompilerConfig
+open FSharp.Compiler.CompilerImports
 open FSharp.Compiler.Diagnostics
 open FSharp.Compiler.EditorServices
 open FSharp.Compiler.IO
 open FSharp.Compiler.Text
+open FSharp.Compiler.Text.Range
+open Internal.Utilities.Library
 open FSharp.Compiler.Service.Tests.Common
 open FSharp.Compiler.Symbols
 open FSharp.Compiler.Symbols.FSharpExprPatterns
@@ -238,6 +243,50 @@ let ``TcImports lists its imported ccus once`` () =
         Assert.True(ccus.Equals(tcImports.GetCcusInDeclOrder()))
         Assert.Contains("FSharp.Core", names)
         Assert.Contains("CSharp_Analysis", names)
+
+[<Fact>]
+let ``TcImports lists an assembly registered after the list was read`` () =
+    // A private checker, because the test registers into the base layer
+    let privateChecker = FSharpChecker.Create()
+    let options = createProjectOptions [ "module M" ] []
+    let _, answer = privateChecker.ParseAndCheckFileInProject(options.SourceFiles[0], 0, SourceText.ofString "module M", options) |> Async.RunSynchronouslyImmediate
+
+    match answer with
+    | FSharpCheckFileAnswer.Aborted -> failwith "should not be aborted"
+    | FSharpCheckFileAnswer.Succeeded results ->
+        let tcImports = results.TryGetCurrentTcImports().Value
+        let ctok = CompilationThreadToken()
+
+        let register (target: TcImports) (path: string) =
+            let resolutions = target.ResolveAssemblyReference(ctok, AssemblyReference(range0, path, None), ResolveAssemblyReferenceMode.ReportErrors)
+            let amap = target.GetImportMap()
+            let _, tcEnv = CreateInitialTcEnv(amap.g, amap, range0, "M", System.Collections.Immutable.ImmutableArray.Empty)
+            RequireReferences(ctok, target, tcEnv, "M", resolutions) |> ignore
+
+        let names () =
+            tcImports.GetImportedAssemblies() |> Seq.map _.FSharpViewOfMetadata.AssemblyName |> Seq.toList
+
+        let ccuNames () =
+            tcImports.GetCcusInDeclOrder() |> Seq.map _.AssemblyName |> Seq.toList
+
+        let before = tcImports.GetCcusInDeclOrder()
+        let namesBefore = ccuNames ()
+
+        register tcImports typeof<Xunit.FactAttribute>.Assembly.Location
+        let local = typeof<Xunit.FactAttribute>.Assembly.GetName().Name
+        ccuNames () |> shouldEqual (namesBefore @ [ local ])
+        names () |> shouldEqual (ccuNames ())
+
+        // The base layer comes first, so its addition goes in front of the local one
+        register tcImports.Base.Value typeof<Xunit.Assert>.Assembly.Location
+        let inBase = typeof<Xunit.Assert>.Assembly.GetName().Name
+        let added = ccuNames ()
+        added |> List.filter ((<>) inBase) |> shouldEqual (namesBefore @ [ local ])
+        added |> List.findIndex ((=) inBase) |> shouldEqual (added.Length - 2)
+        names () |> shouldEqual added
+
+        before |> Seq.map _.AssemblyName |> Seq.toList |> shouldEqual namesBefore
+        Assert.True(tcImports.GetCcusInDeclOrder().Equals(tcImports.GetCcusInDeclOrder()))
 
 [<Fact>]
 let ``Test Project1 should have protected FullName and TryFullName return same results`` () =
