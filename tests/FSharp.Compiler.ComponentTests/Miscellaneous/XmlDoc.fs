@@ -87,7 +87,9 @@ module XmlDocSigParserTests =
            [| "M:System.String.#ctor"; [ "System"; "String" ]; ".ctor"; 0; "Method" |]
            [| "M:Docs.Money.op_Explicit(Docs.Money)~System.Int32"; [ "Docs"; "Money" ]; "op_Explicit"; 0; "Method" |]
            [| "M:Docs.Money.op_Explicit(Docs.Money)~System.Collections.Generic.List{System.Int32}"; [ "Docs"; "Money" ]; "op_Explicit"; 0; "Method" |]
-           [| "M:Docs.Money.op_Explicit(Docs.Money)~System.Int32[]"; [ "Docs"; "Money" ]; "op_Explicit"; 0; "Method" |] |]
+           [| "M:Docs.Money.op_Explicit(Docs.Money)~System.Int32[]"; [ "Docs"; "Money" ]; "op_Explicit"; 0; "Method" |]
+           [| "M:Docs.Money.op_Explicit(Docs.Money)~System.Int32[0:, 0:]"; [ "Docs"; "Money" ]; "op_Explicit"; 0; "Method" |]
+           [| "M:Docs.Money.op_Explicit(Docs.Money)~Docs.My Type-1"; [ "Docs"; "Money" ]; "op_Explicit"; 0; "Method" |] |]
 
     [<Theory>]
     [<MemberData(nameof memberReferenceData)>]
@@ -195,8 +197,17 @@ type Parser =
     static member Parse(text: string) : int = int text
     /// Parses a float.
     [<AllowOverloadOnReturnType>]
-    static member Parse(text: string) : float = float text"""
-          [ "M:Docs.Parser.Parse(System.String)~System.Int32"; "M:Docs.Parser.Parse(System.String)~System.Double" ] |]
+    static member Parse(text: string) : float = float text
+    /// Parses a char.
+    [<AllowOverloadOnReturnType>]
+    static member Parse(c: char) : int = int c
+    /// Only overload.
+    [<AllowOverloadOnReturnType>]
+    static member Single(text: string) : int = 0"""
+          [ "M:Docs.Parser.Parse(System.String)~System.Int32"
+            "M:Docs.Parser.Parse(System.String)~System.Double"
+            "M:Docs.Parser.Parse(System.Char)"
+            "M:Docs.Parser.Single(System.String)" ] |]
        [| """
 type Money() =
     /// To list.
@@ -223,16 +234,27 @@ type C =
     static member M(x: int) : int = x
     /// String overload.
     static member M(x: string) : int = 0"""
-          [ "M:Docs.C.M(System.Int32)"; "M:Docs.C.M(System.String)" ] |] |]
+          [ "M:Docs.C.M(System.Int32)"; "M:Docs.C.M(System.String)" ] |]
+       [| """
+type Money() =
+    /// To int.
+    [<CompiledName("op_Explicit")>]
+    static member Convert(m: Money) : int = 0"""
+          [ "M:Docs.Money.op_Explicit(Docs.Money)~System.Int32" ] |]
+       [| """
+type B() =
+    /// Slot.
+    abstract M: int -> int
+    default _.M x = x
+    /// Property.
+    member val P = 0 with get, set"""
+          [ "M:Docs.B.M(System.Int32)"; "P:Docs.B.P" ] |] |]
 
-// https://github.com/dotnet/fsharp/issues/21082
-[<Theory>]
-[<MemberData(nameof returnTypeOverloadDocIdsData)>]
-let ``Issue 21082 - return-type overloads get distinct XML doc IDs`` (decls: string, expectedIds: string list) =
+let private assertXmlDocIdsOnce (expectedIds: string list) (cu: CompilationUnit) =
     let outDir = createTemporaryDirectory ()
     let xmlPath = Path.Combine(outDir.FullName, "test.xml")
 
-    FSharp("namespace Docs\n" + decls)
+    cu
     |> asLibrary
     |> withOutputDirectory (Some outDir)
     |> withOptions [ $"--doc:{xmlPath}" ]
@@ -245,3 +267,32 @@ let ``Issue 21082 - return-type overloads get distinct XML doc IDs`` (decls: str
     for id in expectedIds do
         let count = Regex.Matches(generated, Regex.Escape $"""<member name="{id}">""").Count
         Assert.True((count = 1), $"Expected '{id}' once, found {count} in:\n{generated}")
+
+// https://github.com/dotnet/fsharp/issues/21082
+[<Theory>]
+[<MemberData(nameof returnTypeOverloadDocIdsData)>]
+let ``Issue 21082 - return-type overloads get distinct XML doc IDs`` (decls: string, expectedIds: string list) =
+    FSharp("namespace Docs\n" + decls) |> assertXmlDocIdsOnce expectedIds
+
+[<Fact>]
+let ``Issue 21082 - return-type overloads declared in a signature file get distinct XML doc IDs`` () =
+    Fsi
+        """
+namespace Docs
+[<Class>]
+type Parser =
+    /// Parses an int.
+    static member Parse: text: string -> int
+    /// Parses a float.
+    static member Parse: text: string -> float"""
+    |> withAdditionalSourceFile (
+        FsSource
+            """
+namespace Docs
+type Parser() =
+    [<AllowOverloadOnReturnType>]
+    static member Parse(text: string) : int = 0
+    [<AllowOverloadOnReturnType>]
+    static member Parse(text: string) : float = 0.0"""
+    )
+    |> assertXmlDocIdsOnce [ "M:Docs.Parser.Parse(System.String)~System.Int32"; "M:Docs.Parser.Parse(System.String)~System.Double" ]

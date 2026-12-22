@@ -148,7 +148,7 @@ module internal XmlDocSignatures =
         else
             !!path + "." + name
 
-    let XmlDocSigOfVal g full path (v: Val) =
+    let private xmlDocSigOfValParts g full path (v: Val) =
         let parentTypars, methTypars, cxs, argInfos, retTy, prefix, path, name =
 
             // CLEANUP: this is one of several code paths that treat module values and members
@@ -216,20 +216,52 @@ module internal XmlDocSignatures =
                | _ -> [])
 
         let args = XmlDocArgsEnc g (parentTypars, methTypars) argTys
-
-        let retTyEnc =
-            if
-                not full
-                && (IsConversionOpName v.LogicalName
-                    || HasFSharpAttribute g g.attrib_AllowOverloadOnReturnTypeAttribute v.Attribs)
-            then
-                XmlDocRetTyEnc g (parentTypars, methTypars) retTy
-            else
-                ""
-
         let arity = List.length methTypars
         let genArity = if arity = 0 then "" else sprintf "``%d" arity
-        prefix + prependPath path name + genArity + args + retTyEnc
+
+        struct (prefix + prependPath path name + genArity + args, prefix, name, (parentTypars, methTypars), retTy)
+
+    /// Other vals that could share a doc ID with 'v' and differ only by return type: overloads in the same type or module.
+    let private overloadsOfVal (v: Val) =
+        let isOverload (v2: Val) =
+            v2.LogicalName = v.LogicalName && not (obj.ReferenceEquals(v, v2))
+
+        if v.IsMember && not v.IsExtensionMember then
+            v.MemberApparentEntity.MembersOfFSharpTyconByName
+            |> NameMultiMap.find v.LogicalName
+            |> List.map _.Deref
+            |> List.filter isOverload
+        elif v.IsExtensionMember && v.HasDeclaringEntity then
+            v.DeclaringEntity.ModuleOrNamespaceType.AllValsAndMembers
+            |> Seq.filter isOverload
+            |> Seq.toList
+        else
+            []
+
+    let XmlDocSigOfVal g full path (v: Val) =
+        let struct (baseSig, prefix, name, typars, retTy) =
+            xmlDocSigOfValParts g full path v
+
+        if full || prefix <> "M:" then
+            baseSig
+        elif IsConversionOpName name || IsConversionOpName v.LogicalName then
+            baseSig + XmlDocRetTyEnc g typars retTy
+        else
+            // C# tools append the return type only to conversion operators, so other members get it only
+            // when an [<AllowOverloadOnReturnType>] overload would otherwise have the same ID.
+            match overloadsOfVal v with
+            | [] -> baseSig
+            | overloads ->
+                let retTyEnc = XmlDocRetTyEnc g typars retTy
+
+                let differsOnlyByReturnType (v2: Val) =
+                    let struct (baseSig2, _, _, typars2, retTy2) = xmlDocSigOfValParts g full path v2
+                    baseSig2 = baseSig && XmlDocRetTyEnc g typars2 retTy2 <> retTyEnc
+
+                if overloads |> List.exists differsOnlyByReturnType then
+                    baseSig + retTyEnc
+                else
+                    baseSig
 
     let BuildXmlDocSig prefix path = prefix + List.fold prependPath "" path
 

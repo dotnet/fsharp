@@ -257,6 +257,61 @@ type Money() =
         opExplicitSigs money |> shouldEqual (set [ "M:M.Money.op_Explicit(M.Money)~System.Int32"; "M:M.Money.op_Explicit(M.Money)~System.Double" ])
         opExplicitSigs decimal |> Set.contains "M:System.Decimal.op_Explicit(System.Decimal)~System.Int32" |> shouldEqual true
 
+module XmlDocSigOfILMethods =
+    open System.IO
+    open System.Text.RegularExpressions
+    open FSharp.Test.Compiler
+
+    // https://github.com/dotnet/fsharp/issues/21082
+    [<Fact>]
+    let ``XmlDocSig of return-type overloads imported without interface data matches the generated XML`` () =
+        let outDir = TestFramework.createTemporaryDirectory ()
+        let xmlPath = Path.Combine(outDir.FullName, "Docs.xml")
+
+        let dllPath =
+            FSharp """
+namespace Docs
+type Parser() =
+    /// Int.
+    [<AllowOverloadOnReturnType>]
+    static member Parse(text: string) : int = 0
+    /// Float.
+    [<AllowOverloadOnReturnType>]
+    static member Parse(text: string) : float = 0.0
+    /// Single.
+    [<AllowOverloadOnReturnType>]
+    static member Single(text: string) : int = 0
+    /// Convert.
+    [<CompiledName("op_Explicit")>]
+    static member Convert(p: Parser) : int = 0
+"""
+            |> asLibrary
+            |> withName "Docs"
+            |> withOutputDirectory (Some outDir)
+            |> withNoInterfaceData
+            |> withOptions [ $"--doc:{xmlPath}" ]
+            |> compile
+            |> shouldSucceed
+            |> fun result -> result.OutputPath.Value
+
+        let generatedIds =
+            Regex.Matches(File.ReadAllText xmlPath, "<member name=\"([^\"]+)\">")
+            |> Seq.map (fun m -> m.Groups[1].Value)
+            |> set
+
+        let fileName, options = mkTestFileAndOptions [| $"-r:{dllPath}" |]
+        let _, checkResults = parseAndCheckFile fileName "module M" options
+
+        let parser =
+            checkResults.ProjectContext.GetReferencedAssemblies()
+            |> List.pick (fun asm -> asm.Contents.FindEntityByPath ["Docs"; "Parser"])
+
+        parser.MembersFunctionsAndValues
+        |> Seq.filter (fun m -> not m.IsConstructor)
+        |> Seq.map _.XmlDocSig
+        |> set
+        |> shouldEqual generatedIds
+
 module Attributes =
     [<Fact>]
     let ``Emit conditional attributes`` () =

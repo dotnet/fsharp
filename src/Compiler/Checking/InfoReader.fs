@@ -1265,12 +1265,21 @@ let rec GetXmlDocSigOfMethInfo (infoReader: InfoReader)  m (minfo: MethInfo) =
         match TryFindMetadataInfoOfExternalEntityRef infoReader ilminfo.DeclaringTyconRef  with
         | None -> None
         | Some (ccuFileName, formalTypars, formalTypeInfo) ->
-            let filminfo = ILMethInfo(g, IlType formalTypeInfo, ilminfo.RawMetadata, fmtps)
-            let args =
-                if ilminfo.IsILExtensionMethod then
-                    filminfo.GetRawArgTypes(amap, m, minfo.FormalMethodInst)
-                else
-                    filminfo.GetParamTypes(amap, m, minfo.FormalMethodInst)
+            let argsEncOf (mdef: ILMethodDef) =
+                let fm = ILMethInfo(g, IlType formalTypeInfo, mdef, fmtps)
+                let args =
+                    if ilminfo.IsILExtensionMethod then
+                        fm.GetRawArgTypes(amap, m, minfo.FormalMethodInst)
+                    else
+                        fm.GetParamTypes(amap, m, minfo.FormalMethodInst)
+                XmlDocArgsEnc g (formalTypars, fmtps) args
+
+            let retTyEncOf (mdef: ILMethodDef) =
+                let fm = ILMethInfo(g, IlType formalTypeInfo, mdef, fmtps)
+                XmlDocRetTyEnc g (formalTypars, fmtps) (fm.GetCompiledReturnType(amap, m, minfo.FormalMethodInst))
+
+            let mdef = ilminfo.RawMetadata
+            let argsEnc = argsEncOf mdef
 
             // http://msdn.microsoft.com/en-us/library/fsbx0t7x.aspx
             // If the name of the item itself has periods, they are replaced by the hash-sign ('#').
@@ -1278,13 +1287,23 @@ let rec GetXmlDocSigOfMethInfo (infoReader: InfoReader)  m (minfo: MethInfo) =
             // qualified name of the String constructor would be "System.String.#ctor".
             let normalizedName = ilminfo.ILName.Replace(".", "#")
 
+            // Must agree with XmlDocSigOfVal for F# libraries compiled without interface data.
             let retTyEnc =
-                if IsConversionOpName ilminfo.ILName then
-                    XmlDocRetTyEnc g (formalTypars, fmtps) (filminfo.GetCompiledReturnType(amap, m, minfo.FormalMethodInst))
+                if IsConversionOpName mdef.Name then
+                    retTyEncOf mdef
                 else
-                    ""
+                    let differsOnlyByReturnType (mdef2: ILMethodDef) =
+                        mdef2.Parameters.Length = mdef.Parameters.Length
+                        && mdef2.GenericParams.Length = mdef.GenericParams.Length
+                        && mdef2.Return.Type <> mdef.Return.Type
+                        && argsEncOf mdef2 = argsEnc
 
-            Some (ccuFileName, "M:"+actualTypeName+"."+normalizedName+genericArity+XmlDocArgsEnc g (formalTypars, fmtps) args+retTyEnc)
+                    if formalTypeInfo.RawMetadata.Methods.FindByName mdef.Name |> List.exists differsOnlyByReturnType then
+                        retTyEncOf mdef
+                    else
+                        ""
+
+            Some (ccuFileName, "M:"+actualTypeName+"."+normalizedName+genericArity+argsEnc+retTyEnc)
 
     | MethInfoWithModifiedReturnType(mi,_) -> GetXmlDocSigOfMethInfo infoReader m mi
     | DefaultStructCtor(g, ty) ->
