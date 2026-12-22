@@ -281,6 +281,12 @@ type Parser() =
     /// Single.
     [<AllowOverloadOnReturnType>]
     static member Single(text: string) : int = 0
+    /// Generic int.
+    [<AllowOverloadOnReturnType>]
+    static member Gen<'a>(x: 'a) : int = 0
+    /// Generic same.
+    [<AllowOverloadOnReturnType>]
+    static member Gen<'a>(x: 'a) : 'a = x
     /// Convert.
     [<CompiledName("op_Explicit")>]
     static member Convert(p: Parser) : int = 0

@@ -1295,8 +1295,8 @@ let rec GetXmlDocSigOfMethInfo (infoReader: InfoReader)  m (minfo: MethInfo) =
                     let differsOnlyByReturnType (mdef2: ILMethodDef) =
                         mdef2.Parameters.Length = mdef.Parameters.Length
                         && mdef2.GenericParams.Length = mdef.GenericParams.Length
-                        && mdef2.Return.Type <> mdef.Return.Type
                         && argsEncOf mdef2 = argsEnc
+                        && retTyEncOf mdef2 <> retTyEncOf mdef
 
                     if formalTypeInfo.RawMetadata.Methods.FindByName mdef.Name |> List.exists differsOnlyByReturnType then
                         retTyEncOf mdef
