@@ -2,6 +2,10 @@
 
 namespace Globalization
 
+open System
+open System.IO
+open System.Reflection.PortableExecutable
+open System.Text
 open Xunit
 open FSharp.Test
 open FSharp.Test.Compiler
@@ -75,3 +79,43 @@ module ``PseudoCustomAttributes Test Cases`` =
         |> ignoreWarnings
         |> compileExeAndRun
         |> shouldSucceed
+
+    // FileVersionInfo reads managed metadata on Linux and macOS, so read the .rsrc StringFileInfo directly.
+    let private win32VersionStrings (dll: string) =
+        use pe = new PEReader(File.OpenRead dll)
+        let rsrc = pe.PEHeaders.SectionHeaders |> Seq.find (fun h -> h.Name = ".rsrc")
+        let text = Encoding.Unicode.GetString(pe.GetSectionData(rsrc.VirtualAddress).GetContent().AsSpan())
+
+        let value (key: string) =
+            match text.IndexOf(key + "\000", StringComparison.Ordinal) with
+            | -1 -> "<absent>"
+            | i ->
+                let rest = text.Substring(i + key.Length).TrimStart '\000'
+                rest.Substring(0, rest.IndexOf '\000')
+
+        [ for k in [ "InternalName"; "OriginalFilename"; "ProductVersion"; "FileVersion" ] -> k, value k ]
+
+    // https://github.com/dotnet/fsharp/issues/12460
+    [<Fact>]
+    let ``Win32 version resource matches C#`` () =
+        let dll =
+            FSharp
+                """
+namespace N
+open System.Reflection
+[<assembly: AssemblyVersion("1.0.0.0")>]
+[<assembly: AssemblyFileVersion("1.0.0.0")>]
+[<assembly: AssemblyInformationalVersion("1.0.0")>]
+do ()
+"""
+            |> asLibrary
+            |> withName "lib"
+            |> compile
+            |> shouldSucceed
+            |> _.OutputPath.Value
+
+        let actual = dict (win32VersionStrings dll)
+        Assert.Equal("lib.dll", actual["InternalName"])
+        Assert.Equal("lib.dll", actual["OriginalFilename"])
+        Assert.Equal("1.0.0", actual["ProductVersion"])
+        Assert.Equal("1.0.0.0", actual["FileVersion"])

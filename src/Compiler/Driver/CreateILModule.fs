@@ -253,10 +253,7 @@ module MainModuleBuilder =
         match findStringAttr attrName with
         | None
         | Some "" -> fileVersion |> toDotted
-        | Some(AttributeHelpers.ILVersion v) -> v |> toDotted
-        | Some v ->
-            // Warning will be reported by CheckExpressions.fs
-            v
+        | Some v -> v
 
     let ConvertProductVersionToILVersionInfo (version: string) : ILVersionInfo =
         let parseOrZero i (v: string) =
@@ -523,7 +520,10 @@ module MainModuleBuilder =
                               $"%d{fileVersionInfo.Major}.%d{fileVersionInfo.Minor}.%d{fileVersionInfo.Build}.%d{fileVersionInfo.Revision}")
                              ("ProductVersion", productVersionString)
                              match tcConfig.outputFile with
-                             | Some f -> ("OriginalFilename", !!Path.GetFileName(f))
+                             | Some f ->
+                                 let fileName = !!Path.GetFileName(f)
+                                 ("InternalName", fileName)
+                                 ("OriginalFilename", fileName)
                              | None -> ()
                              yield! FindAttribute "Comments" "System.Reflection.AssemblyDescriptionAttribute"
                              yield! FindAttribute "FileDescription" "System.Reflection.AssemblyTitleAttribute"
@@ -536,14 +536,6 @@ module MainModuleBuilder =
 
                 // These entries listed in the MSDN documentation as "standard" string entries are not yet settable
 
-                // InternalName:
-                //     The Value member identifies the file's internal name, if one exists. For example, this
-                //     string could contain the module name for Windows dynamic-link libraries (DLLs), a virtual
-                //     device name for Windows virtual devices, or a device name for MS-DOS device drivers.
-                // OriginalFilename:
-                //     The Value member identifies the original name of the file, not including a path. This
-                //     enables an application to determine whether a file has been renamed by a user. This name
-                //     may not be MS-DOS 8.3-format if the file is specific to a non-FAT file system.
                 // PrivateBuild:
                 //     The Value member describes by whom, where, and why this private version of the
                 //     file was built. This string should only be present if the VS_FF_PRIVATEBUILD flag
@@ -573,7 +565,12 @@ module MainModuleBuilder =
                     let dwFileType = 0x01 // REVIEW: HARDWIRED
                     let dwFileSubtype = 0x00 // REVIEW: HARDWIRED
                     let lwFileDate = 0x00L // REVIEW: HARDWIRED
-                    let ilProductVersion = productVersionString |> ConvertProductVersionToILVersionInfo
+
+                    let ilProductVersion =
+                        match productVersionString with
+                        | AttributeHelpers.ILVersion v -> v
+                        | v -> ConvertProductVersionToILVersionInfo v
+
                     (fileVersionInfo, ilProductVersion, dwFileFlagsMask, dwFileFlags, dwFileOS, dwFileType, dwFileSubtype, lwFileDate)
 
                 let vsVersionInfoResource =
