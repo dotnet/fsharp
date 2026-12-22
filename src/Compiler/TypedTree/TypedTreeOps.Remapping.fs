@@ -599,16 +599,25 @@ module internal SignatureOps =
             let tab1 = mty1.AllEntitiesByLogicalMangledName
             let tab2 = mty2.AllEntitiesByLogicalMangledName
 
+            // Clashing modules and namespaces are merged. A clashing type is kept unchanged and wins over a module
+            // or namespace, because union cases, fields, members and values refer to it by stamp.
             let entities =
                 [
                     for e1 in mty1.AllEntities do
                         match tab2.TryGetValue e1.LogicalName with
-                        | true, e2 -> yield CombineEntities path e1 e2
+                        | true, e2 ->
+                            if obj.ReferenceEquals(tab1[e1.LogicalName], e1) then
+                                ReportDuplicateEntity path e1 e2
+
+                            match e1.IsModuleOrNamespace, e2.IsModuleOrNamespace with
+                            | true, true -> yield CombineEntities path e1 e2
+                            | true, false -> ()
+                            | false, _ -> yield e1
                         | _ -> yield e1
 
                     for e2 in mty2.AllEntities do
                         match tab1.TryGetValue e2.LogicalName with
-                        | true, _ -> ()
+                        | true, _ when e2.IsModuleOrNamespace -> ()
                         | _ -> yield e2
                 ]
 
@@ -616,7 +625,7 @@ module internal SignatureOps =
 
             ModuleOrNamespaceType(kind, vals, QueueList.ofList entities)
 
-        and CombineEntities path (entity1: Entity) (entity2: Entity) =
+        and ReportDuplicateEntity path (entity1: Entity) (entity2: Entity) =
 
             let path2 = path @ [ entity2.DemangledModuleOrNamespaceName ]
 
@@ -658,6 +667,10 @@ module internal SignatureOps =
                         entity2.Range
                     )
                 )
+
+        and CombineEntities path (entity1: Entity) (entity2: Entity) =
+
+            let path2 = path @ [ entity2.DemangledModuleOrNamespaceName ]
 
             entity1
             |> Construct.NewModifiedTycon(fun data1 ->

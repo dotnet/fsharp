@@ -722,6 +722,59 @@ let ``Test multi project 2 all symbols`` () =
     symFromB.IsAccessible(mpB.ProjectContext.AccessibilityRights) |> shouldEqual true
     symFromB.IsAccessible(mpC.ProjectContext.AccessibilityRights) |> shouldEqual false
 
+let duplicateEntityNameCases : obj array seq =
+    seq {
+        for file1, file2, app, libError, appErrors in
+            [ "namespace Lib\ntype T = T1", "namespace Lib\ntype T = T2", "T1\nlet _ = T2", 249, [||]
+              "namespace Lib\nmodule M = let x = 1", "namespace Lib\ntype M = M1", "M.x\nlet _ = M1", 250, [| 39 |]
+              "namespace Lib.N\ntype U = U1", "namespace Lib\ntype N = N1", "N.U1\nlet _ = N1", 3889, [| 39 |]
+              "namespace Lib\ntype M = M1", "namespace Lib\nmodule M = let x = 1", "M1\nlet _ = M.x", 250, [| 39 |]
+              "namespace Lib\ntype N = N1", "namespace Lib.N\ntype U = U1", "N1\nlet _ = N.U1", 3889, [| 39 |]
+              "namespace Lib.N\ntype U = U1", "namespace Lib\nmodule N = let x = 1", "N.U1\nlet _ = N.x", 247, [||]
+              "namespace Lib\nmodule N = let x = 1", "namespace Lib.N\ntype U = U1", "N.x\nlet _ = N.U1", 247, [||]
+              "module Lib.M\nlet x = 1", "module Lib.M\nlet y = 1", "M.x\nlet _ = M.y", 248, [||]
+              "namespace Lib\ntype T = T1\nmodule V = let v = T1", "namespace Lib\ntype T = T2", "V.v", 249, [||]
+              "namespace Lib\ntype T = T1\nmodule V = let v = T1", "namespace Lib\nmodule T = let x = 1", "V.v", 250, [||]
+              "namespace Lib\ntype N = N1\nmodule V = let v = N1", "namespace Lib.N\ntype U = U1", "V.v", 3889, [||] ] do
+            for useTransparentCompiler in [ false; true ] do
+                [| box file1; file2; $"module App\nopen Lib\nlet _ = {app}"; libError; appErrors; useTransparentCompiler |]
+    }
+
+[<Theory>]
+[<MemberData(nameof duplicateEntityNameCases)>]
+let ``Issue 16970 - duplicate entity names in referenced project do not crash dependent project``
+        (file1: string, file2: string, app: string, libError: int, appErrors: int array, useTransparentCompiler: bool) =
+    let checker = FSharpChecker.Create(useTransparentCompiler = useTransparentCompiler)
+
+    let mkOptions sources =
+        let baseName = getTemporaryFileName ()
+        let dllName = Path.ChangeExtension(baseName, ".dll")
+        let fileNames =
+            sources
+            |> Array.map (fun (source: string) ->
+                let fileName = Path.ChangeExtension(getTemporaryFileName (), ".fs")
+                FileSystem.OpenFileForWriteShim(fileName).Write(source)
+                fileName)
+        let args = mkProjectCommandLineArgs (dllName, [||])
+        dllName, { checker.GetProjectOptionsFromCommandLineArgs(Path.ChangeExtension(baseName, ".fsproj"), args) with SourceFiles = fileNames }
+
+    let libDll, libOptions = mkOptions [| file1; file2 |]
+    let _, appOptions = mkOptions [| app |]
+    let appOptions =
+        { appOptions with
+            OtherOptions = Array.append appOptions.OtherOptions [| "-r:" + libDll |]
+            ReferencedProjects = [| FSharpReferencedProject.FSharpReference(libDll, libOptions) |] }
+
+    let errorNumbers (options: FSharpProjectOptions) ignoredFiles =
+        let results = checker.ParseAndCheckProject(options) |> Async.RunSynchronouslyImmediate
+        results.Diagnostics
+        |> Array.filter (fun d -> d.Severity = FSharpDiagnosticSeverity.Error && not (Array.contains d.FileName ignoredFiles))
+        |> Array.map _.ErrorNumber
+
+    errorNumbers libOptions [||] |> shouldEqual [| libError |]
+    // TransparentCompiler reports some library diagnostics (e.g. FS0239) against the app project.
+    errorNumbers appOptions libOptions.SourceFiles |> shouldEqual appErrors
+
 //------------------------------------------------------------------------------------
 
 module internal Project3A =
