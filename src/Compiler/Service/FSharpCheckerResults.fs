@@ -2889,7 +2889,9 @@ type internal TypeCheckInfo
     member _.GetFormatSpecifierLocationsAndArity() =
         sSymbolUses.GetFormatSpecifierLocationsAndArity()
 
-    member _.GetSemanticClassification(range: range option, ?relatedSymbolKinds: RelatedSymbolUseKind) : SemanticClassificationItem[] =
+    member _.GetSemanticClassification
+        (range: range option, [<Struct>] ?relatedSymbolKinds: RelatedSymbolUseKind)
+        : SemanticClassificationItem[] =
         sResolutions.GetSemanticClassification(
             g,
             amap,
@@ -3617,10 +3619,18 @@ type FSharpCheckFileResults
         | None -> [||]
         | Some(scope, _builderOpt) -> scope.GetFormatSpecifierLocationsAndArity()
 
-    member _.GetSemanticClassification(range: range option, ?relatedSymbolKinds: RelatedSymbolUseKind) =
+    member _.GetSemanticClassification
+        (range: range option, [<Struct>] ?relatedSymbolKinds: RelatedSymbolUseKind)
+        : SemanticClassificationItem[] =
         match details with
         | None -> [||]
         | Some(scope, _builderOpt) -> scope.GetSemanticClassification(range, ?relatedSymbolKinds = relatedSymbolKinds)
+
+    [<CompiledName("GetSemanticClassification")>]
+    member this.GetSemanticClassificationWithOptionKinds
+        (range: range option, relatedSymbolKinds: RelatedSymbolUseKind option)
+        : SemanticClassificationItem[] =
+        this.GetSemanticClassification(range, ?relatedSymbolKinds = Option.toValueOption relatedSymbolKinds)
 
     member _.PartialAssemblySignature =
         match details with
@@ -3670,20 +3680,32 @@ type FSharpCheckFileResults
                             FSharpSymbolUse(symbolUse.DisplayEnv, symbol, inst, symbolUse.ItemOccurrence, symbolUse.Range)
             }
 
-    member _.GetUsesOfSymbolInFile(symbol: FSharpSymbol, ?relatedSymbolKinds: RelatedSymbolUseKind, ?cancellationToken: CancellationToken) =
+    member _.GetUsesOfSymbolInFile
+        (symbol: FSharpSymbol, [<Struct>] ?relatedSymbolKinds: RelatedSymbolUseKind, [<Struct>] ?cancellationToken: CancellationToken)
+        : FSharpSymbolUse[] =
         match details with
         | None -> [||]
         | Some(scope, _builderOpt) ->
             [|
                 for symbolUse in
-                    scope.ScopeSymbolUses.GetUsesOfSymbol(symbol.Item, ?relatedSymbolKinds = Option.toValueOption relatedSymbolKinds)
+                    scope.ScopeSymbolUses.GetUsesOfSymbol(symbol.Item, ?relatedSymbolKinds = relatedSymbolKinds)
                     |> Seq.distinctBy (fun symbolUse -> symbolUse.ItemOccurrence, symbolUse.Range) do
-                    cancellationToken |> Option.iter (fun ct -> ct.ThrowIfCancellationRequested())
+                    cancellationToken |> ValueOption.iter _.ThrowIfCancellationRequested()
 
                     if symbolUse.ItemOccurrence <> ItemOccurrence.RelatedText then
                         let inst = symbolUse.ItemWithInst.TyparInstantiation
                         FSharpSymbolUse(symbolUse.DisplayEnv, symbol, inst, symbolUse.ItemOccurrence, symbolUse.Range)
             |]
+
+    [<CompiledName("GetUsesOfSymbolInFile")>]
+    member this.GetUsesOfSymbolInFileWithOptionKinds
+        (symbol: FSharpSymbol, relatedSymbolKinds: RelatedSymbolUseKind option, ?cancellationToken: CancellationToken)
+        : FSharpSymbolUse[] =
+        this.GetUsesOfSymbolInFile(
+            symbol,
+            ?relatedSymbolKinds = Option.toValueOption relatedSymbolKinds,
+            ?cancellationToken = Option.toValueOption cancellationToken
+        )
 
     member _.GetVisibleNamespacesAndModulesAtPoint(pos: pos) =
         match details with
@@ -4140,6 +4162,7 @@ type FsiInteractiveChecker
                 LoadClosure.ComputeClosureOfScriptText(
                     legacyReferenceResolver,
                     defaultFSharpBinariesDir,
+                    None,
                     fileName,
                     sourceText,
                     None,

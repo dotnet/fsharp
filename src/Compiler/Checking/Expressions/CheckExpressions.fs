@@ -4239,6 +4239,54 @@ let EliminateNullnessFromInputType (g: TcGlobals) (inputTy: TType) (pat: Pattern
     | None -> eliminateNull inputTy pat
     | _ -> inputTy
 
+let powersOfTen = [| 1e0; 1e1; 1e2; 1e3; 1e4; 1e5; 1e6; 1e7; 1e8; 1e9; 1e10; 1e11; 1e12; 1e13; 1e14; 1e15; 1e16; 1e17; 1e18 |]
+
+// The text .NET Framework (15 digits) and .NET Core (shortest that reads back) print alike: 15-digit text that reads back to the same
+// double, rebuilt as digits / 10^fractionDigits with one exact division instead of Double.Parse or a Decimal conversion.
+let constFloatText (d: float) =
+    let magnitude = abs d
+
+    match magnitude with
+    | 0.0 -> if BitConverter.DoubleToInt64Bits d = 0L then ValueSome "0" else ValueNone
+    | _ when magnitude >= 1e-4 && magnitude < 1e15 ->
+        let text = d.ToString("G15", Globalization.CultureInfo.InvariantCulture)
+        let point = text.IndexOf '.'
+        let fractionDigits = if point < 0 then 0 else text.Length - point - 1
+        let digits = text |> Seq.fold (fun digits c -> if Char.IsDigit c then digits * 10L + int64 c - int64 '0' else digits) 0L
+
+        if text.IndexOf 'E' < 0 && float digits / powersOfTen[fractionDigits] = magnitude then
+            ValueSome text
+        else
+            ValueNone
+    | _ -> ValueNone
+
+[<return: Struct>]
+let (|ConstText|_|) (c: Const) =
+    match c with
+    | Const.String text -> ValueSome text
+    | Const.Double n -> constFloatText n
+    | Const.SByte n -> ValueSome(string n)
+    | Const.Int16 n -> ValueSome(string n)
+    | Const.Int32 n -> ValueSome(string n)
+    | Const.Int64 n -> ValueSome(string n)
+    | Const.Byte n -> ValueSome(string n)
+    | Const.UInt16 n -> ValueSome(string n)
+    | Const.UInt32 n -> ValueSome(string n)
+    | Const.UInt64 n -> ValueSome(string n)
+    | Const.Decimal n -> ValueSome(string n)
+    | Const.Char n -> ValueSome(string n)
+    | Const.Bool n -> ValueSome(string n)
+    | _ -> ValueNone
+
+let isBareSpecifierFor (g: TcGlobals) (spec: string) (ty: TType) =
+    match spec with
+    | "%s" -> isStringTy g ty
+    | "%d"
+    | "%i" -> isIntegerTy g ty
+    | "%c" -> typeEquiv g g.char_ty ty
+    | "%M" -> isDecimalTy g ty
+    | _ -> false
+
 let tryEvalConstant (g: TcGlobals) (expr: Expr) =
     try
         suppressErrorReporting (fun () -> ValueSome(EvalLiteralExprOrAttribArg g expr))
@@ -4246,9 +4294,26 @@ let tryEvalConstant (g: TcGlobals) (expr: Expr) =
     | ReportedError _
     | :? DivideByZeroException -> ValueNone
 
+// Math.Pow gives different results on .NET Framework and .NET, such as 1.0 ** nan
+let usesExponentiation (g: TcGlobals) (expr: Expr) =
+    let folder =
+        { ExprFolder0 with
+            exprIntercept =
+                fun _ noInterceptF found expr ->
+                    match expr with
+                    | SpecificBinopExpr g g.exponentiation_vref _ -> true
+                    | _ -> found || noInterceptF found expr }
+
+    FoldExpr folder false expr
+
 let tryConstantHoleText (g: TcGlobals) (formatting: SynInterpolationFormatting) (hole: Expr) =
     match formatting, tryEvalConstant g hole with
-    | SynInterpolationFormatting.DotNet(None, None), ValueSome(Expr.Const(Const.String text, _, _)) when isStringTy g (tyOfExpr g hole) -> ValueSome text
+    // The evaluator drops upcasts and enum<_>, so the constant can have another type than the hole
+    | SynInterpolationFormatting.DotNet(None, None), ValueSome(Expr.Const(ConstText text, _, ty)) when
+        typeEquivAux EraseMeasures g ty (tyOfExpr g hole) && not (isEnumTy g ty || usesExponentiation g hole)
+        ->
+        ValueSome text
+    | SynInterpolationFormatting.Printf(spec, _), ValueSome(Expr.Const(ConstText text, _, _)) when isBareSpecifierFor g spec (tyOfExpr g hole) -> ValueSome text
     | _ -> ValueNone
 
 //-------------------------------------------------------------------------
