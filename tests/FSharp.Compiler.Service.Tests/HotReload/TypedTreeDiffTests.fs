@@ -249,6 +249,36 @@ type TypedTreeDiffTests() =
     [<InlineData("let a = System.Console.ReadLine()\nlet b = System.Console.ReadLine()",
                  "let b = System.Console.ReadLine()\nlet a = System.Console.ReadLine()",
                  "Unsupported")>]
+    [<InlineData("let mutable first = 1", "let mutable first = 1\nlet mutable second = 2\ndo first <- 3", "Unsupported")>]
+    [<InlineData("let mutable first = 1", "let mutable first = 2\nlet mutable second = 2", "Unsupported")>]
+    [<InlineData("let mutable first = 1\nlet mutable other = 3",
+                 "let mutable other = 3\nlet mutable first = 1\nlet mutable second = 2",
+                 "Unsupported")>]
+    [<InlineData("let mutable total = 1", "[<System.ComponentModel.Description(\"a\")>]\nlet mutable total = 1", "SignatureChange")>]
+    [<InlineData("let f () = 1", "[<ReflectedDefinition>]\nlet f () = 1", "SignatureChange")>]
+    [<InlineData("let f () = 1", "[<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]\nlet f () = 1", "SignatureChange")>]
+    [<InlineData("let f () = 1", "[<System.Runtime.CompilerServices.SkipLocalsInit>]\nlet f () = 1", "SignatureChange")>]
+    [<InlineData("let inline f x = x + 1", "[<System.ComponentModel.Description(\"a\")>]\nlet inline f x = x + 1", "SignatureChange")>]
+    [<InlineData("type C() =\n    member _.P = 1",
+                 "type C() =\n    [<System.ComponentModel.Description(\"a\")>]\n    member _.P = 1",
+                 "SignatureChange")>]
+    [<InlineData("[<Struct; NoComparison; NoEquality>]\ntype S =\n    val X: int",
+                 "[<Struct; NoComparison; NoEquality>]\ntype S =\n    val X: int\n    val Y: int",
+                 "TypeLayoutChange")>]
+    [<InlineData("type C() =\n    member _.M() = 1",
+                 "type C() =\n    [<DefaultValue>] static val mutable private S: int\n    member _.M() = 1",
+                 "TypeLayoutChange")>]
+    [<InlineData("[<System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)>]\ntype C =\n    new() = {}\n    member _.M() = 1",
+                 "[<System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)>]\ntype C =\n    [<DefaultValue>] val mutable Slot: int\n    new() = {}\n    member _.M() = 1",
+                 "TypeLayoutChange")>]
+    [<InlineData("type C() =\n    [<DefaultValue>] val mutable Slot: int\n    member _.M() = 1",
+                 "type C() =\n    [<DefaultValue>] val mutable Slot: string\n    member _.M() = 1",
+                 "TypeLayoutChange")>]
+    [<InlineData("let f () = 1", "[<System.ComponentModel.Description(\"a\")>]\nlet f () = 1", "SignatureChange")>]
+    [<InlineData("[<System.ComponentModel.Description(\"a\")>]\nlet f () = 1", "[<System.ComponentModel.Description(\"b\")>]\nlet f () = 1", "SignatureChange")>]
+    [<InlineData("[<System.ComponentModel.Description(\"a\")>]\nlet f () = 1", "let f () = 1", "SignatureChange")>]
+    [<InlineData("type C() =\n    member _.M() = 1", "type C() =\n    [<System.Obsolete(\"b\")>]\n    member _.M() = 1", "SignatureChange")>]
+    [<InlineData("[<System.Obsolete(\"before\")>]\nlet value = System.Random().Next()", "[<System.Obsolete(\"after\")>]\nlet value = System.Random().Next()", "SignatureChange")>]
     member _.``edits to inferred signatures, entities or startup order require restart``
         (before: string, after: string, expectedKind: string)
         =
@@ -265,6 +295,54 @@ type TypedTreeDiffTests() =
         let changed = harness.Diff baseline (compile after)
         Assert.Empty(changed.SemanticEdits)
         Assert.Contains(changed.RudeEdits, fun edit -> string edit.Kind = expectedKind)
+
+    [<Theory>]
+    [<InlineData("type C(name: string) =\n    member _.M() = \"\"", "type C(name: string) =\n    member _.M() = name", "binds 'name'")>]
+    [<InlineData("type C(``first@name``: string) =\n    member _.M() = \"\"",
+                 "type C(``first@name``: string) =\n    member _.M() = ``first@name``",
+                 "binds 'first@name'")>]
+    [<InlineData("type C() =\n    let start = 5\n    member _.M() = 1", "type C() =\n    let start = 5\n    member _.M() = start", "binds 'start'")>]
+    [<InlineData("type C() =\n    member _.M() = 1", "type C() as this =\n    member _.M() = 1", "self-referential-constructor")>]
+    member _.``a field for a value that instances already hold, or for a self identifier, changes the layout``
+        (before: string, after: string, reason: string)
+        =
+        use harness = new DiffTestHarness()
+
+        let compile declaration =
+            harness.Rewrite("module Library\nlet unchanged () = ()\n" + declaration + "\n")
+            harness.Compile()
+
+        let changed = harness.Diff (compile before) (compile after)
+
+        Assert.Contains(
+            changed.RudeEdits,
+            fun edit -> edit.Kind = RudeEditKind.TypeLayoutChange && edit.Message.IndexOf(reason, StringComparison.Ordinal) >= 0
+        )
+
+    [<Theory>]
+    [<InlineData("type C() =\n    member _.M() = 1", "type C() =\n    [<DefaultValue>] val mutable Slot: int\n    member _.M() = 1", "Field", "Slot")>]
+    [<InlineData("type C() =\n    member _.M() = 1", "type C() =\n    let mutable total = 1\n    member _.M() = total", "Field", "total")>]
+    [<InlineData("type C() =\n    member _.M() = 1", "type C() =\n    let start = 5\n    member _.M() = start", "Field", "start")>]
+    [<InlineData("", "let mutable total = 41", "Value", "total")>]
+    [<InlineData("let mutable first = 1", "let mutable first = 1\nlet mutable second = 2", "Value", "second")>]
+    [<InlineData("do printfn \"a\"\nlet mutable first = 1",
+                 "do printfn \"a\"\nlet mutable second = 2\nlet mutable first = 1",
+                 "Value",
+                 "second")>]
+    member _.``an instance field of a class or a value that adds to the initialization of a file is a declaration addition``
+        (before: string, after: string, kind: string, name: string)
+        =
+        use harness = new DiffTestHarness()
+
+        let compile declaration =
+            harness.Rewrite("module Library\nlet unchanged () = ()\n" + declaration + "\n")
+            harness.Compile()
+
+        let changed = harness.Diff (compile before) (compile after)
+        let edit = Assert.Single(changed.RudeEdits)
+        Assert.Equal(RudeEditKind.DeclarationAdded, edit.Kind)
+        Assert.Equal(kind, string edit.Symbol.Value.Kind)
+        Assert.Equal(name, edit.Symbol.Value.LogicalName)
 
     [<Theory>]
     [<InlineData("type C() =\n    static let x = 1\n    member _.M() = x + 1", "type C() =\n    static let x = 1\n    member _.M() = x + 2", "M")>]
