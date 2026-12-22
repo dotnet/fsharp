@@ -20,7 +20,7 @@ open FSharp.Compiler.TypedTree
 open TestDoubles
 
 let private unloadedNames =
-    [ "System.Xml.XDocument"; "System.IO.Pipes"; "System.Net.Mail"; "System.Formats.Tar"; "System.Resources.Writer" ]
+    [ "System.Xml.XDocument"; "System.IO.Pipes"; "System.Transactions"; "System.Security"; "System.Resources.Writer" ]
 
 let private onTestThread = AsyncLocal<bool>()
 
