@@ -337,3 +337,49 @@ type MyType() =
     let result = getTypeHints document
 
     Assert.Empty(result)
+
+[<Fact>]
+let ``Hint is not shown for an SRTP-annotated binding`` () =
+    let code =
+        """
+let inline average< ^T
+                   when ^T: (static member (+): ^T * ^T -> ^T)
+                   and  ^T: (static member DivideByInt : ^T * int -> ^T)
+                   and  ^T: (static member Zero : ^T)>
+                   (xs: ^T array) =
+    let mutable sum : ^T = (^T : (static member Zero: ^T) ())
+    for x in xs do
+        sum <- sum + x
+    LanguagePrimitives.DivideByInt sum xs.Length
+"""
+
+    let document = RoslynTestHelpers.GetFsDocument code
+
+    let result = getTypeHints document
+
+    Assert.DoesNotContain(result, (fun hint -> fst hint.Location = 6))
+    Assert.Contains(result, (fun hint -> fst hint.Location = 7))
+
+[<Fact>]
+let ``Hint is shown for a value inside an annotated binding`` () =
+    let code =
+        """
+let x : int =
+    let y = 1
+    y
+"""
+
+    let document = RoslynTestHelpers.GetFsDocument code
+
+    let expected =
+        [
+            {
+                Content = ": int"
+                Location = (2, 10)
+                Tooltip = "type int"
+            }
+        ]
+
+    let actual = getTypeHints document
+
+    Assert.Equal(expected, actual)

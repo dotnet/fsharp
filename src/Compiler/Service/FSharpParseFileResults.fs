@@ -364,9 +364,10 @@ type FSharpParseFileResults(diagnostics: FSharpDiagnostic[], input: ParsedInput,
             match node with
             | SyntaxNode.SynExpr(SynExpr.Typed(range = range))
             | SyntaxNode.SynPat(SynPat.Typed(range = range)) -> Position.posEq range.Start pos
-            | SyntaxNode.SynTypeDefn(SynTypeDefn(implicitConstructor = Some(SynMemberDefn.ImplicitCtor(ctorArgs = Typed))))
+            | SyntaxNode.SynTypeDefn(SynTypeDefn(implicitConstructor = Some(SynMemberDefn.ImplicitCtor(ctorArgs = Typed)))) -> true
             | SyntaxNode.SynBinding(SynBinding(
-                headPat = SynPat.Named _; returnInfo = Some(SynBindingReturnInfo(typeName = SynType.LongIdent _)))) -> true
+                headPat = SynPat.Named(range = patRange) | SynPat.Paren(pat = SynPat.Named(range = patRange)); returnInfo = Some _)) ->
+                rangeContainsPos patRange pos
             | _ -> false)
 
     member _.IsPositionWithinTypeDefinition pos =

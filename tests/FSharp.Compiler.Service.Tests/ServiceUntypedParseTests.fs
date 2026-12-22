@@ -1527,6 +1527,30 @@ let x: int = 12
         let parseFileResults, _ = getParseAndCheckResults source
         Assert.True(parseFileResults.IsTypeAnnotationGivenAtPosition (mkPos 2 5), "Expected annotation for argument 'x'")
 
+    [<Theory>]
+    [<InlineData("""
+let inline average< ^T
+                   when ^T: (static member (+): ^T * ^T -> ^T)
+                   and  ^T: (static member DivideByInt : ^T * int -> ^T)
+                   and  ^T: (static member Zero : ^T)>
+                   (xs: ^T array) =
+    let mutable sum : ^T = (^T : (static member Zero: ^T) ())
+    for x in xs do
+        sum <- sum + x
+    LanguagePrimitives.DivideByInt sum xs.Length
+""", 7, 16, true)>]
+    [<InlineData("\nlet a : 'a list = []", 2, 4, true)>]
+    [<InlineData("\nlet b : int list = [1]", 2, 4, true)>]
+    [<InlineData("\nlet c : int * int = (1, 2)", 2, 4, true)>]
+    [<InlineData("\nlet d : int[] = [|1|]", 2, 4, true)>]
+    [<InlineData("\nlet (q) : int = 1", 2, 5, true)>]
+    [<InlineData("\nlet x : int =\n    let y = 1\n    y", 3, 8, false)>]
+    [<InlineData("\nlet f : int = 1", 2, 4, true)>]
+    [<InlineData("\nlet private p : int = 1", 2, 12, true)>]
+    let ``IsTypeAnnotationGivenAtPosition - binding - type kinds`` (source: string, line: int, column: int, expected: bool) =
+        let parseFileResults, _ = getParseAndCheckResults source
+        Assert.Equal(expected, parseFileResults.IsTypeAnnotationGivenAtPosition (mkPos line column))
+
 
 module LambdaRecognition =
     [<Fact>]
