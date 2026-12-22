@@ -486,7 +486,7 @@ match captured with
 module Test
 module Functions =
     let f (x: int) = x + 1
-    let value = System.DateTime.Now.Ticks
+    let value = System.Environment.TickCount
     type Target() =
         let mutable p = 0
         [<DefaultValue>] val mutable Field: int
@@ -520,7 +520,7 @@ let viaInline () = inlined "s"
     [<InlineData("Target().P <- 1", "method instance void Test/Functions/Target::set_P(int32)")>]
     [<InlineData("Target().[1]", "method instance int32 Test/Functions/Target::get_Item(int32)")>]
     [<InlineData("Target().Field", "field int32 Test/Functions/Target::Field")>]
-    [<InlineData("value", "method int64 Test/Functions::get_value()")>]
+    [<InlineData("value", "method int32 Test/Functions::get_value()")>]
     [<InlineData("Target.G 1", "method !!0 Test/Functions/Target::G<[1]>(!!0)")>]
     [<InlineData("spliced<string> ()", "method !!T Test/Functions/Target::G<[1]>(!!T)")>]
     [<InlineData("viaInline ()", "method instance !0 class Test/Functions/Gen`1<string>::Id(!0)")>]
