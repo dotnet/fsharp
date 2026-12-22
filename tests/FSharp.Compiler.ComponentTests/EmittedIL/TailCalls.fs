@@ -368,7 +368,7 @@ let rec loop (n: int) =
 
     // A call must not drop the frame with 'tail.' while an argument holds the address of one of its locals: '&x', or a
     // byref-like value made from it, such as 'Span<int>(&x)' (#21056).
-    [<Fact>]
+    [<FactForNETCOREAPP>]
     let ``TailCall 12 - No tail call to an IL method with a Span argument``() =
         FSharp """
 module TailCall12
@@ -400,7 +400,7 @@ let run () : int =
   }
             """ ]
 
-    [<Fact>]
+    [<FactForNETCOREAPP>]
     let ``TailCall 13 - No tail call to an F# function with a Span argument``() =
         FSharp """
 module TailCall13
@@ -431,7 +431,7 @@ let run () : int =
   }
             """ ]
 
-    [<Fact>]
+    [<FactForNETCOREAPP>]
     let ``TailCall 14 - No tail call to a tupled F# member with a Span argument``() =
         FSharp """
 module TailCall14
@@ -465,7 +465,7 @@ let run () : int =
   }
             """ ]
 
-    [<Fact>]
+    [<FactForNETCOREAPP>]
     let ``TailCall 15 - No tail call to an F# instance member with a Span argument``() =
         FSharp """
 module TailCall15
@@ -498,7 +498,7 @@ let run (c: C) : int =
   }
             """ ]
 
-    [<Fact>]
+    [<FactForNETCOREAPP>]
     let ``TailCall 16 - No tail call with a Span made by a static IL method from the address of a local``() =
         FSharp """
 module TailCall16
@@ -537,7 +537,7 @@ let main _ =
   }
             """ ] "7443\n"
 
-    [<Fact>]
+    [<FactForNETCOREAPP>]
     let ``TailCall 17 - A Span over a caller's local is read after the call``() =
         FSharp """
 module TailCall17
@@ -628,7 +628,7 @@ let runDirect () : int =
   }
             """ ]
 
-    [<Fact>]
+    [<FactForNETCOREAPP>]
     let ``TailCall 19 - Passing on an incoming Span or byref keeps the tail call``() =
         FSharp """
 module TailCall19
@@ -689,7 +689,7 @@ let main _ =
             """ ]
             "7443 7443 7443\n"
 
-    [<Fact>]
+    [<FactForNETCOREAPP>]
     let ``TailCall 20 - Mutual recursion over a heap ReadOnlySpan keeps its tail calls``() =
         FSharp """
 module TailCall20
@@ -766,7 +766,7 @@ let main _ =
         |> shouldSucceed
         |> verifyOutput "7421\n"
 
-    [<Fact>]
+    [<FactForNETCOREAPP>]
     let ``TailCall 22 - Self call passing a Span over a local reads the previous level``() =
         FSharp """
 module TailCall22
@@ -827,7 +827,7 @@ let rec go (r: byref<int>) (n: int) : int =
   }
             """ ]
 
-    [<Fact>]
+    [<FactForNETCOREAPP>]
     let ``TailCall 24 - Self call passing a Span over a local is a call without a tail call``() =
         let result =
             FSharp """
@@ -869,7 +869,7 @@ let main _ =
         |> shouldSucceed
         |> verifyOutput "1\n1\n"
 
-    [<Fact>]
+    [<FactForNETCOREAPP>]
     let ``TailCall 26 - Self call passing a Span from a tupled method over a local reads the previous level``() =
         FSharp """
 module TailCall26
@@ -893,7 +893,7 @@ let main _ =
         |> shouldSucceed
         |> verifyOutput "1\n"
 
-    [<Fact>]
+    [<FactForNETCOREAPP>]
     let ``TailCall 27 - Debug self call passing a Span over a local has no tail call``() =
         let result =
             FSharp """
@@ -917,7 +917,7 @@ let main _ =
         result |> run |> shouldSucceed |> verifyOutput "7441\n" |> ignore
 
     // Loops that pass no address of their own locals stay loops and take a deep input.
-    [<Fact>]
+    [<FactForNETCOREAPP>]
     let ``TailCall 28 - ReadOnlySpan Slice loop stays a loop``() =
         FSharp """
 module TailCall28
@@ -1020,7 +1020,7 @@ let main _ =
   }
             """ ] "1000000\n"
 
-    [<Fact>]
+    [<FactForNETCOREAPP>]
     let ``TailCall 30 - Loop passing a Span over a heap array stays a loop``() =
         FSharp """
 module TailCall30
@@ -1081,7 +1081,7 @@ let main _ =
   }
             """ ] "1000000\n"
 
-    [<Fact>]
+    [<FactForNETCOREAPP>]
     let ``TailCall 31 - Span loop giving a local's address to TryParse stays a loop``() =
         FSharp """
 module TailCall31
@@ -1146,7 +1146,7 @@ let main _ =
   }
             """ ] "1000000\n"
 
-    [<Fact>]
+    [<FactForNETCOREAPP>]
     let ``TailCall 32 - Loop with no byref-like parameter stays a loop when it makes a Span over a local``() =
         FSharp """
 module TailCall32
@@ -1244,7 +1244,7 @@ let main _ =
   }
             """ ] "1000000\n"
 
-    [<Fact>]
+    [<FactForNETCOREAPP>]
     let ``TailCall 34 - Loop passing a Span made by a member of a struct local stays a loop``() =
         let result =
             FSharp """
@@ -1301,7 +1301,7 @@ let main _ =
         result |> run |> shouldSucceed |> verifyOutput "true true\n" |> ignore
 
     // A Span over a local that is converted before it is passed still holds the address.
-    [<Fact>]
+    [<FactForNETCOREAPP>]
     let ``TailCall 36 - Self call passing a converted Span over a local reads the previous level``() =
         FSharp """
 module TailCall36
