@@ -33,6 +33,17 @@ open FSharp.Compiler.Xml
 let parse_error_rich = Some(fun (ctxt: ParseErrorContext<_>) ->
     errorR(SyntaxError(box ctxt, ctxt.ParseState.LexBuffer.LexemeRange)))
 
+let mkUnionOrEnumTypeRepr (access: SynAccess option) mAccess (cases: Choice<SynEnumCase, SynUnionCase> list) mWhole =
+    if cases |> List.exists (function Choice1Of2 _ -> true | _ -> false) then
+        if Option.isSome access then errorR(Error(FSComp.SR.parsEnumTypesCannotHaveVisibilityDeclarations(), mAccess))
+        let enumCases =
+            cases |> List.choose (function
+                | Choice1Of2 data -> Some data
+                | Choice2Of2(SynUnionCase(range = m)) -> errorR(Error(FSComp.SR.parsAllEnumFieldsRequireValues(), m)); None)
+        SynTypeDefnSimpleRepr.Enum(enumCases, mWhole)
+    else
+        SynTypeDefnSimpleRepr.Union(access, cases |> List.choose (function Choice2Of2 data -> Some data | Choice1Of2 _ -> None), mWhole)
+
 %}
 
 // Producing these changes the lex state, e.g. string --> token, or nesting level of braces in interpolated strings
@@ -92,7 +103,7 @@ let parse_error_rich = Some(fun (ctxt: ParseErrorContext<_>) ->
 %token GREATER_RBRACK STRUCT SIG
 %token STATIC MEMBER CLASS ABSTRACT OVERRIDE DEFAULT CONSTRUCTOR INHERIT
 %token EXTERN VOID PUBLIC PRIVATE INTERNAL GLOBAL
-%token BAR_JUST_BEFORE_NULL
+%token BAR_JUST_BEFORE_NULL NULL_JUST_BEFORE_BAR
 
 /* for parser 'escape hatch' out of expression context without consuming the 'recover' token */
 %token TYPE_COMING_SOON TYPE_IS_HERE MODULE_COMING_SOON MODULE_IS_HERE
@@ -1688,7 +1699,7 @@ tyconDefn:
            let trivia: SynTypeDefnTrivia = { LeadingKeyword = leadingKeyword; EqualsRange = Some mEquals; WithKeyword = mWith }
            SynTypeDefn($1, tcDefRepr, members, memberCtorPattern, mWhole, trivia) }
 
-  | typeNameInfo opt_attributes opt_access opt_HIGH_PRECEDENCE_APP opt_simplePatterns optAsSpec recover
+  | typeNameInfo opt_attributes opt_access opt_HIGH_PRECEDENCE_APP opt_simplePatterns optAsSpec recover opt_unionTypeRepr
      { let vis, pat, az = $3, $5, $6
        let lid = $1.LongIdent
        // Gets the XML doc comments prior to the implicit constructor
@@ -1713,9 +1724,24 @@ tyconDefn:
            | _ ->
                [], mName
 
+       let repr, mWhole =
+           match $8 with
+           | Some cases ->
+               let mRepr = rhs parseState 8
+               mkUnionOrEnumTypeRepr None mRepr cases mRepr, unionRanges mWhole mRepr
+           | None -> SynTypeDefnSimpleRepr.None mName, mWhole
+
        fun leadingKeyword ->
            let trivia = { SynTypeDefnTrivia.Zero with LeadingKeyword = leadingKeyword }
-           SynTypeDefn($1, SynTypeDefnRepr.Simple(SynTypeDefnSimpleRepr.None(mName), mName), members, None, mWhole, trivia) }
+           SynTypeDefn($1, SynTypeDefnRepr.Simple(repr, repr.Range), members, None, mWhole, trivia) }
+
+/* The cases of a union type whose '=' is missing */
+opt_unionTypeRepr:
+  | unionTypeRepr
+     { Some $1 }
+
+  | /* EMPTY */
+     { None }
 
 /* The right-hand-side of a type definition */
 tyconDefnRhsBlock:
@@ -2465,18 +2491,7 @@ tyconDefnOrSpfnSimpleRepr:
      { if not (isNil $1) then errorR(Error(FSComp.SR.parsAttributesIllegalHere(), rhs parseState 1))
        let rangesOf3 = $3 |> List.map (function Choice1Of2 ec -> ec.Range | Choice2Of2 uc -> uc.Range)
        let mWhole = (rhs2 parseState 1 2, rangesOf3) ||> List.fold unionRanges
-       if $3 |> List.exists (function Choice1Of2 _ -> true | _ -> false) then (
-           if Option.isSome $2 then errorR(Error(FSComp.SR.parsEnumTypesCannotHaveVisibilityDeclarations(), rhs parseState 2))
-           SynTypeDefnSimpleRepr.Enum($3 |> List.choose (function
-                                              | Choice1Of2 data ->
-                                                Some(data)
-                                              | Choice2Of2(SynUnionCase(range=m)) ->
-                                                errorR(Error(FSComp.SR.parsAllEnumFieldsRequireValues(), m)); None),
-                           mWhole)
-       ) else
-           SynTypeDefnSimpleRepr.Union($2,
-                            $3 |> List.choose (function Choice2Of2 data -> Some(data) | Choice1Of2 _ -> failwith "huh?"),
-                            mWhole) }
+       mkUnionOrEnumTypeRepr $2 (rhs parseState 2) $3 mWhole }
 
   /* A record type definition */
   | opt_attributes opt_access braceFieldDeclList
@@ -4489,6 +4504,13 @@ declExpr:
        let spFor = DebugPointAtFor.Yes mFor
        let (pat, expr, _, spIn) = $2
        SynExpr.ForEach(spFor, spIn, SeqExprOnly true, true, pat, expr, $4, unionRanges mFor $4.Range) }
+
+  | FOR forLoopBinder OBLOCKSEP sequentialExpr %prec expr_let
+     { let mFor = rhs parseState 1
+       reportParseErrorAt mFor (FSComp.SR.parsForDoExpected ())
+       let spFor = DebugPointAtFor.Yes mFor
+       let (pat, expr, _, spIn) = $2
+       SynExpr.ForEach(spFor, spIn, SeqExprOnly false, true, pat, expr, $4, unionRanges mFor $4.Range) }
 
   | FOR forLoopRange doToken typedSequentialExprBlock doneDeclEnd
       { let mFor = rhs parseState 1
@@ -6581,6 +6603,11 @@ appTypeConPower:
 appTypeCanBeNullable:
   | appTypeWithoutNull BAR_JUST_BEFORE_NULL NULL
     { SynType.WithNull($1, false, lhs parseState, { BarRange = rhs parseState 2 }) }
+
+  | NULL_JUST_BEFORE_BAR BAR appTypeCanBeNullable
+    { let m = lhs parseState
+      errorR(Error(FSComp.SR.parsNullBeforeBarInType(), m))
+      SynType.WithNull($3, false, m, { BarRange = rhs parseState 2 }) }
 
   | appTypeWithoutNull
     { $1 }
