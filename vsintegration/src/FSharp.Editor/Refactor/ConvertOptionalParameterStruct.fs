@@ -589,7 +589,7 @@ type internal FSharpConvertOptionalParameterStructRefactoring [<ImportingConstru
         =
         cancellableTask {
             let! cancellationToken = CancellableTask.getCancellationToken ()
-            let! memberUses = SymbolHelpers.getSymbolUses memberUse document checkResults
+            let! memberUses = SymbolHelpers.getSymbolUses memberUse document checkResults RelatedSymbolUseKind.None
 
             let usesByDocument =
                 memberUses
