@@ -31,10 +31,6 @@ let private changeThenRead (x: SharedHolder) (y: SharedHolder) =
     x.Child.State <- 99
     y.Child.State
 
-/// A tree is pinned with every block it has: one that goes from three to two is a change as well
-let private blocks count =
-    Array.replicate count (Violation.Statement System.Linq.Expressions.ExpressionType.Block)
-
 let private quotedLambda =
     [| Violation.RuntimeHelperCall "LeafExpressionConverter.QuotationToLambdaExpression"
        Violation.RuntimeHelperCall "LeafExpressionConverter.SubstHelper" |]
@@ -425,7 +421,6 @@ let private consumers () =
           "exists after a tuple select"
           (fun db -> query { for c in db.Customers do select (c.City, c.Age) into t; exists (match t with city, age -> city = "Paris" && age < 30) })
           (fun _ -> true)
-      |> Scenario.violating (blocks 2)
 
       Scenario.value
           "count after a tuple select"

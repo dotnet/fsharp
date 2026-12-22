@@ -965,11 +965,27 @@ module internal Tokenizer =
     [<Literal>]
     let private doubleBackTickDelimiter = "``"
 
+    /// A span on a `///` line can only be a name inside an XML doc tag, such as `<param name="x">`.
+    let isXmlDocLine (sourceText: SourceText) (span: TextSpan) =
+        let line = sourceText.Lines.GetLineFromPosition(span.Start)
+        let mutable i = line.Start
+
+        while i < line.End && Char.IsWhiteSpace sourceText[i] do
+            i <- i + 1
+
+        i + 3 <= line.End
+        && sourceText[i] = '/'
+        && sourceText[i + 1] = '/'
+        && sourceText[i + 2] = '/'
+
     /// Fix invalid span if it appears to have redundant suffix and prefix.
     let fixupSpan (sourceText: SourceText, span: TextSpan) : TextSpan =
         let text = sourceText.GetSubText(span).ToString()
+        // the name in a doc tag is the whole span, even if it holds a '.', as in "a.b"
+        if isXmlDocLine sourceText span then
+            span
         // backticked ident
-        if text.EndsWith doubleBackTickDelimiter then
+        elif text.EndsWith doubleBackTickDelimiter then
             match text.LastIndexOf(doubleBackTickDelimiter, text.Length - 3, text.Length - 2) with
             | -1
             | 0 -> span

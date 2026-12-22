@@ -70,6 +70,9 @@ type internal TcInfo =
 
         stateContainsNodes: Set<NodeToTypeCheck>
 
+        /// Ids of the TcIntermediate results that were used to build this state
+        tcIntermediateIds: Set<int>
+
         sink: TcResultsSinkImpl list
     }
 
@@ -78,6 +81,9 @@ type internal TcInfo =
 [<NoEquality; NoComparison>]
 type internal TcIntermediate =
     {
+        /// Unique for each computation, so results computed from different upstream results can be told apart
+        id: int
+
         finisher: Finisher<NodeToTypeCheck, TcState, PartialResult>
         //tcEnvAtEndOfFile: TcEnv
 
@@ -131,7 +137,16 @@ type internal DependencyGraphType =
 [<Extension>]
 type internal Extensions =
     [<Extension>]
-    static member Key<'T when 'T :> IFileSnapshot>(fileSnapshots: 'T[], ?extraKeyFlag) =
+    static member DependencyGraphKey<'T when 'T :> IFileSnapshot>
+        (projectSnapshot: ProjectSnapshotBase<'T>, graphType: DependencyGraphType)
+        =
+        let fileSnapshots = projectSnapshot.SourceFiles
+
+        let lastFileName =
+            fileSnapshots
+            |> Array.tryLast
+            |> Option.map _.FileName
+            |> Option.defaultValue ""
 
         { new ICacheKey<_, _> with
             member _.GetLabel() =
@@ -144,13 +159,13 @@ type internal Extensions =
                 $"%d{fileSnapshots.Length} files ending with {lastFile}"
 
             member _.GetKey() =
-                Md5Hasher.empty
-                |> Md5Hasher.addStrings (fileSnapshots |> Seq.map (fun f -> f.FileName))
-                |> pair extraKeyFlag
+                // A project has a File graph for every checked file, built from the files up to it: the last file tells them apart
+                projectSnapshot.Identifier, graphType, lastFileName
 
             member _.GetVersion() =
                 Md5Hasher.empty
-                |> Md5Hasher.addBytes' (fileSnapshots |> Seq.map (fun f -> f.Version))
+                |> Md5Hasher.addString projectSnapshot.ParsingVersion
+                |> Md5Hasher.addSeq fileSnapshots addFileNameAndVersion
                 |> Md5Hasher.toString
         }
 
@@ -412,20 +427,41 @@ type internal CompilerCaches(cacheSizes: CacheSizes) =
 
     member val ScriptClosure = AsyncMemoize(cs.ScriptClosureKeepStrongly, cs.ScriptClosureKeepWeakly, name = "ScriptClosure")
 
-    member this.Clear(projects: Set<FSharpProjectIdentifier>) =
+    member private this.ClearParsingResults(projects: Set<FSharpProjectIdentifier>) =
         let shouldClear project = projects |> Set.contains project
 
+        this.ParsingTcConfig.Clear(shouldClear)
         this.ParseFile.Clear(fst >> shouldClear)
-        this.ParseAndCheckFileInProject.Clear(snd >> shouldClear)
-        this.ParseAndCheckProject.Clear(shouldClear)
+
+    member private this.ClearBootstrapInfo(projects: Set<FSharpProjectIdentifier>) =
+        let shouldClear project = projects |> Set.contains project
+
         this.BootstrapInfoStatic.Clear(shouldClear)
         this.BootstrapInfo.Clear(shouldClear)
-        this.ParsingTcConfig.Clear(shouldClear)
+
+    member private this.ClearTypeCheckResults(projects: Set<FSharpProjectIdentifier>) =
+        let shouldClear project = projects |> Set.contains project
+
         this.TcIntermediate.Clear(snd >> shouldClear)
+        this.ParseAndCheckFileInProject.Clear(snd >> shouldClear)
+        this.ParseAndCheckProject.Clear(shouldClear)
         this.AssemblyData.Clear(shouldClear)
         this.SemanticClassification.Clear(snd >> shouldClear)
         this.ItemKeyStore.Clear(snd >> shouldClear)
+
+    member this.Clear(projects: Set<FSharpProjectIdentifier>) =
+        let shouldClear project = projects |> Set.contains project
+
+        this.ClearParsingResults(projects)
         this.ScriptClosure.Clear(snd >> shouldClear)
+        this.ClearBootstrapInfo(projects)
+        this.ClearTypeCheckResults(projects)
+
+    member this.ClearInvalidatedByTypeProvider(projects: Set<FSharpProjectIdentifier>) =
+        // TODO: Ideally the bootstrap info would stay. It goes because its TcImports owns the type provider instances
+        // and interns the entities of the types they provided, so a kept TcImports would keep answering with those.
+        this.ClearBootstrapInfo(projects)
+        this.ClearTypeCheckResults(projects)
 
 type internal TransparentCompiler
     (
@@ -443,6 +479,7 @@ type internal TransparentCompiler
         captureIdentifiersWhenParsing,
         getSource: (string -> Async<ISourceText option>) option,
         useChangeNotifications,
+        fsharpBinariesDirOverride: string option,
         ?cacheSizes
     ) as self =
 
@@ -469,7 +506,7 @@ type internal TransparentCompiler
     // Sharing one for all scripts is necessary for good performance from GetProjectOptionsFromScript,
     // which requires a dependency provider to process through the project options prior to working out
     // if the cached incremental builder can be used for the project.
-    let dependencyProviderForScripts = new DependencyProvider()
+    let dependencyProviderForScripts = new DependencyProvider(fsharpBinariesDirOverride)
 
     // Legacy events, they're used in tests... eventually they should go away
     let beforeFileChecked = Event<string * FSharpProjectOptions>()
@@ -493,7 +530,8 @@ type internal TransparentCompiler
             shareImportedAssemblies,
             captureIdentifiersWhenParsing,
             getSource,
-            useChangeNotifications
+            useChangeNotifications,
+            fsharpBinariesDirOverride
         )
         :> IBackgroundCompiler
 
@@ -523,6 +561,7 @@ type internal TransparentCompiler
             LoadClosure.ComputeClosureOfScriptText(
                 legacyReferenceResolver,
                 defaultFSharpBinariesDir,
+                fsharpBinariesDirOverride,
                 fileName,
                 source,
                 None,
@@ -682,10 +721,13 @@ type internal TransparentCompiler
                             )
 #if !NO_TYPEPROVIDERS
                         // TODO: review and handle the event
-                        tcImports.GetCcusExcludingBase()
-                        |> Seq.iter (fun ccu ->
+                        tcImports.GetTypeProviderCcusExcludingBase()
+                        |> ImmutableArray.iter (fun ccu ->
                             // When a CCU reports an invalidation, merge them together and just report a
                             // general "imports invalidated". This triggers a rebuild.
+                            //
+                            // Only a ccu that hosts type providers can report an invalidation. Subscribing to the others would leave
+                            // one more handler that nothing removes on every ccu shared between projects, for every builder created.
                             //
                             // We are explicit about what the handler closure captures to help reason about the
                             // lifetime of captured objects, especially in case the type provider instance gets leaked
@@ -749,6 +791,7 @@ type internal TransparentCompiler
                     sigNameOpt = None
                     graphNode = None
                     stateContainsNodes = Set.empty
+                    tcIntermediateIds = Set.empty
                     sink = []
                 }
 
@@ -894,6 +937,7 @@ type internal TransparentCompiler
                     defaultCopyFSharpCore = CopyFSharpCoreFlag.No,
                     tryGetMetadataSnapshot = tryGetMetadataSnapshot,
                     sdkDirOverride = sdkDirOverride,
+                    fsharpBinariesDirOverride = fsharpBinariesDirOverride,
                     rangeForErrors = range0
                 )
 
@@ -960,6 +1004,8 @@ type internal TransparentCompiler
 
     let mutable BootstrapInfoIdCounter = 0
 
+    let mutable TcIntermediateIdCounter = 0
+
     /// Bootstrap info that does not depend source files
     let ComputeBootstrapInfoStatic (projectSnapshot: ProjectSnapshotBase<_>, tcConfig: TcConfig, assemblyName: string, loadClosureOpt) =
         let cacheKey = projectSnapshot.BaseCacheKeyWith("BootstrapInfoStatic", assemblyName)
@@ -984,33 +1030,7 @@ type internal TransparentCompiler
                 // Prepare the frameworkTcImportsCache
                 let! tcGlobals, frameworkTcImports = ComputeFrameworkImports tcConfig frameworkDLLs nonFrameworkResolutions
 
-                // If the tcGlobals was loaded from a different project, langVersion, realsig and pathMap may be
-                // different for each cached project.  So here we create a new tcGlobals, with the existing
-                // framework values and the updated realsig, langversion and pathMap
-                let tcGlobals =
-                    if
-                        tcGlobals.langVersion <> tcConfig.langVersion
-                        || tcGlobals.realsig <> tcConfig.realsig
-                        || tcGlobals.pathMap <> tcConfig.pathMap
-                    then
-                        TcGlobals(
-                            tcGlobals.compilingFSharpCore,
-                            tcGlobals.ilg,
-                            tcGlobals.fslibCcu,
-                            tcGlobals.directoryToResolveRelativePaths,
-                            tcGlobals.isInteractive,
-                            tcGlobals.checkNullness,
-                            tcGlobals.useReflectionFreeCodeGen,
-                            tcGlobals.tryFindSysTypeCcuHelper,
-                            tcGlobals.emitDebugInfoInQuotations,
-                            tcGlobals.noDebugAttributes,
-                            tcConfig.pathMap,
-                            tcConfig.langVersion,
-                            tcConfig.realsig,
-                            tcConfig.compilationMode
-                        )
-                    else
-                        tcGlobals
+                let tcGlobals = TcGlobalsForTcConfig tcConfig tcGlobals
 
                 // Note we are not calling diagnosticsLogger.GetDiagnostics() anywhere for this task.
                 // This is ok because not much can actually go wrong here.
@@ -1046,7 +1066,7 @@ type internal TransparentCompiler
                     if projectSnapshot.UseScriptResolutionRules then
                         dependencyProviderForScripts
                     else
-                        new DependencyProvider()
+                        new DependencyProvider(fsharpBinariesDirOverride)
 
                 let! tcImports, initialTcInfo =
                     CombineImportedAssembliesTask(
@@ -1068,7 +1088,8 @@ type internal TransparentCompiler
                 // TODO: In the future it might make sense to expose the event on the ProjectSnapshot and let the consumer deal with this.
                 // We could include a timestamp as part of the ProjectSnapshot key that represents the last time since the TypeProvider assembly was invalidated.
                 // When the event trigger, the consumer could then create a new snapshot based on the updated time.
-                importsInvalidatedByTypeProvider.Publish.Add(fun () -> caches.Clear(Set.singleton projectSnapshot.Identifier))
+                importsInvalidatedByTypeProvider.Publish.Add(fun () ->
+                    caches.ClearInvalidatedByTypeProvider(Set.singleton projectSnapshot.Identifier))
 
                 return bootstrapId, tcImports, tcGlobals, initialTcInfo, importsInvalidatedByTypeProvider
             }
@@ -1405,7 +1426,7 @@ type internal TransparentCompiler
         |> Graph.make
 
     let ComputeDependencyGraphForFile (tcConfig: TcConfig) (priorSnapshot: ProjectSnapshotBase<FSharpParsedFile>) =
-        let key = priorSnapshot.SourceFiles.Key(DependencyGraphType.File)
+        let key = priorSnapshot.DependencyGraphKey(DependencyGraphType.File)
         //let lastFileIndex = (parsedInputs |> Array.length) - 1
         //caches.DependencyGraph.Get(key, computeDependencyGraph parsedInputs (Graph.subGraphFor lastFileIndex))
         caches.DependencyGraph.Get(
@@ -1418,7 +1439,7 @@ type internal TransparentCompiler
 
     let ComputeDependencyGraphForProjectSignatures (tcConfig: TcConfig) (projectSnapshot: ProjectSnapshotBase<FSharpParsedFile>) =
 
-        let key = projectSnapshot.SourceFiles.Key(DependencyGraphType.ProjectSignatures)
+        let key = projectSnapshot.DependencyGraphKey(DependencyGraphType.ProjectSignatures)
 
         caches.DependencyGraph.Get(
             key,
@@ -1430,7 +1451,7 @@ type internal TransparentCompiler
 
     let ComputeDependencyGraphForProject (tcConfig: TcConfig) (projectSnapshot: ProjectSnapshotBase<FSharpParsedFile>) =
 
-        let key = projectSnapshot.SourceFiles.Key(DependencyGraphType.Project)
+        let key = projectSnapshot.DependencyGraphKey(DependencyGraphType.Project)
 
         caches.DependencyGraph.Get(
             key,
@@ -1448,7 +1469,10 @@ type internal TransparentCompiler
 
         ignore dependencyGraph
 
-        let key = projectSnapshot.FileKey(index).WithExtraVersion(bootstrapInfo.Id)
+        // The upstream results are part of the key. If one of them is collected and recomputed, it declares new
+        // entities, and a result computed from the old one must not be combined with it.
+        let key =
+            projectSnapshot.FileKey(index).WithExtraVersion((bootstrapInfo.Id, prevTcInfo.tcIntermediateIds))
 
         let _label, _k, _version = key.GetLabel(), key.GetKey(), key.GetVersion()
 
@@ -1538,6 +1562,7 @@ type internal TransparentCompiler
 
                     return
                         {
+                            id = Interlocked.Increment &TcIntermediateIdCounter
                             finisher = finisher
                             moduleNamesDict = moduleNamesDict
                             tcDiagnosticsRev = [ errHandler.CollectedPhasedDiagnostics ]
@@ -1586,6 +1611,7 @@ type internal TransparentCompiler
                                 latestCcuSigForFile = Some ccuSigForFile
                                 graphNode = Some node
                                 stateContainsNodes = tcInfo.stateContainsNodes |> Set.add node
+                                tcIntermediateIds = tcInfo.tcIntermediateIds |> Set.add tcIntermediate.id
                                 sink =
                                     if collectSinks then
                                         tcIntermediate.sink :: tcInfo.sink

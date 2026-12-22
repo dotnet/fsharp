@@ -237,7 +237,8 @@ type internal BackgroundCompiler =
         shareImportedAssemblies: bool *
         captureIdentifiersWhenParsing: bool *
         getSource: (string -> Async<ISourceText option>) option *
-        useChangeNotifications: bool ->
+        useChangeNotifications: bool *
+        fsharpBinariesDirOverride: string option ->
             BackgroundCompiler
 
     static member ActualCheckFileCount: int

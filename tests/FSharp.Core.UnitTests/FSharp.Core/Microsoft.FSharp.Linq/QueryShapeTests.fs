@@ -9,6 +9,7 @@ open System.Linq.Expressions
 open System.Reflection
 open Xunit
 
+[<Collection(nameof FSharp.Test.NotThreadSafeResourceCollection); ReplaceLets>]
 type QueryShapeTests() =
 
     static let rows (cases: Scenario[]) =

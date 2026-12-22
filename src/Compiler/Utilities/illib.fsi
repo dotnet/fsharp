@@ -96,6 +96,9 @@ module internal Array =
 
     val inline tryFindIndexV: [<InlineIfLambda>] predicate: ('T -> bool) -> arr: 'T[] -> int voption
 
+    /// Not inline: a test project cannot use an inline value of an internal module when it is optimized (FS1118).
+    val tryPickV: chooser: ('T -> 'U voption) -> arr: 'T[] -> 'U voption
+
     val lengthsEqAndForall2: p: ('a -> 'b -> bool) -> l1: 'a[] -> l2: 'b[] -> bool
 
     val order: eltOrder: IComparer<'T> -> IComparer<'T array>
