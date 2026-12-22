@@ -128,7 +128,8 @@ let rec IsILTypeByref inp =
     | ILType.Modified(_, _, nestedTy) -> IsILTypeByref nestedTy
     | _ -> false
 
-/// Does a call argument hold the address of a local or parameter of the method being generated: '&x', or a byref-like
+/// Does a call argument hold the address of a local or parameter of the method being generated, or of a field of one
+/// that is a struct: '&x', '&x.F', or a byref-like
 /// value that a constructor or method makes from '&x' given as an argument (not as its receiver), as in 'Span<int>(&x)'
 /// or its conversion to a ReadOnlySpan?
 /// A 'tail.' call permits the runtime to discard the frame that address points into, and a self call compiled as a
@@ -164,6 +165,8 @@ let ArgHoldsAddressOfLocal g (arg: Expr) =
                    | _ -> args
 
                untupled args |> List.exists holdsAddressOfLocal
+           // The address of a field of a struct, given the address of the struct
+           | Expr.Op((TOp.ValFieldGetAddr _ | TOp.ILAsm([ I_ldflda _ ], _)), _, [ objAddr ], _) -> holdsAddressOfLocal objAddr
            | _ -> false
 
     untupled [ arg ] |> List.exists holdsAddressOfLocal
