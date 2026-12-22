@@ -611,8 +611,13 @@ let visitSynExpr (e: SynExpr) : FileContentEntry list =
                 visit expr (fun eNodes ->
                     visit rhsExpr (fun rhsNodes -> [ yield! visitLongIdent longId; yield! eNodes; yield! rhsNodes ] |> continuation))
             | SynExpr.ArbitraryAfterError _ -> continuation []
-            | SynExpr.FromParseError _ -> continuation []
-            | SynExpr.DiscardAfterMissingQualificationAfterDot _ -> continuation []
+            | SynExpr.FromParseError(expr, _) -> visit expr continuation
+            // The trailing dot makes the last identifier a qualifier, so it is not cut off.
+            | SynExpr.DiscardAfterMissingQualificationAfterDot(SynExpr.Ident id, _, _) ->
+                continuation [ FileContentEntry.PrefixedIdentifier [ id.idText ] ]
+            | SynExpr.DiscardAfterMissingQualificationAfterDot(SynExpr.LongIdent(longDotId = lid), _, _) ->
+                continuation [ FileContentEntry.PrefixedIdentifier(synLongIdentToPath false lid) ]
+            | SynExpr.DiscardAfterMissingQualificationAfterDot(expr, _, _) -> visit expr continuation
             | SynExpr.Fixed(expr, _) -> visit expr continuation
             | SynExpr.InterpolatedString(contents = contents) ->
                 let continuations =
