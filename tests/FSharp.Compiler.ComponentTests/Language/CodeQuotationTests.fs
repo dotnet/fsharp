@@ -129,7 +129,7 @@ printfn "%A" (run ())
             match result with
             | CompilationResult.Success { OutputPath = Some p } ->
                 let _, _, il = ILChecker.verifyILAndReturnActual [] p [ "// dummy" ]
-                il.Split(".method") |> Array.skip 1
+                il.Split([| ".method" |], System.StringSplitOptions.None) |> Array.skip 1
             | _ -> failwith "No output"
 
         let opcodes (methodIL: string) =
@@ -137,7 +137,7 @@ printfn "%A" (run ())
 
         let isHelper (methodIL: string) = (methodIL.Split('\n')[0]).Contains("quotationBytes")
         let helpers, others = methods |> Array.partition isHelper
-        let initializeArrayCalls (methodIL: string) = methodIL.Split("InitializeArray").Length - 1
+        let initializeArrayCalls (methodIL: string) = methodIL.Split([| "InitializeArray" |], System.StringSplitOptions.None).Length - 1
 
         Assert.Equal(expectedHelpers, helpers.Length)
 
