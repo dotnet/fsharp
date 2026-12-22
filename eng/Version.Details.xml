@@ -101,5 +101,9 @@
       <Uri>https://dev.azure.com/dnceng/internal/_git/dotnet-optimization</Uri>
       <Sha>f76644a0ec7ae579dd7ab1992dff419814c9f71f</Sha>
     </Dependency>
+    <Dependency Name="Microsoft.DotNet.Helix.Sdk" Version="12.0.0-beta.26620.1">
+      <Uri>https://github.com/dotnet/arcade</Uri>
+      <Sha>6a3321b369ab219abd98f7fe7d97282d9591a0a2</Sha>
+    </Dependency>
   </ToolsetDependencies>
 </Dependencies>
