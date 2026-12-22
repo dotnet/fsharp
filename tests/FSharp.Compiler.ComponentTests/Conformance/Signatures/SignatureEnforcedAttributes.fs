@@ -501,3 +501,84 @@ let inline run ([<InlineIfLambda>] f: int -> int -> int) (x: int) = f x x
         |> compile
         |> shouldFail
         |> withErrorCode 3917
+
+    [<Literal>]
+    let private structSig = """
+module Lib
+open System.Runtime.CompilerServices
+[<Struct>]
+type S =
+    val X: int
+    [<Extension>]
+    static member PlusOne: a: int -> int
+"""
+
+    [<Literal>]
+    let private structImpl = """
+module Lib
+open System.Runtime.CompilerServices
+[<Struct>]
+type S =
+    val X: int
+    [<Extension>]
+    static member PlusOne(a: int) : int = a + 1
+"""
+
+    [<Literal>]
+    let private classSig = """
+module Lib
+open System.Runtime.CompilerServices
+[<Class>]
+type C =
+    new: unit -> C
+    [<Extension>]
+    static member PlusOne: a: int -> int
+"""
+
+    [<Literal>]
+    let private classImpl = """
+module Lib
+open System.Runtime.CompilerServices
+type C() =
+    [<Extension>]
+    static member PlusOne(a: int) : int = a + 1
+"""
+
+    // https://github.com/dotnet/fsharp/issues/21053
+    // expectedCode = 0 means no diagnostics; otherwise exactly one diagnostic with that code whose message contains fragment.
+    [<Theory>]
+    [<InlineData("struct", structSig, structImpl, "10.0", false, 0, "")>]
+    [<InlineData("struct", structSig, structImpl, "preview", false, 0, "")>]
+    [<InlineData("class", classSig, classImpl, "preview", false, 0, "")>]
+    [<InlineData("top-level module", "module Lib\nopen System.Runtime.CompilerServices\n[<Extension>]\nval PlusOne: a: int -> int", "module Lib\nopen System.Runtime.CompilerServices\n[<Extension>]\nlet PlusOne (a: int) = a + 1", "preview", false, 0, "")>]
+    [<InlineData("nested module", "module Lib\nopen System.Runtime.CompilerServices\nmodule Ext =\n    [<Extension>]\n    val PlusOne: a: int -> int", "module Lib\nopen System.Runtime.CompilerServices\nmodule Ext =\n    [<Extension>]\n    let PlusOne (a: int) = a + 1", "preview", false, 0, "")>]
+    [<InlineData("rec module", "module rec Lib\nopen System.Runtime.CompilerServices\nmodule Ext =\n    [<Extension>]\n    val PlusOne: a: int -> int", "module rec Lib\nopen System.Runtime.CompilerServices\nmodule Ext =\n    [<Extension>]\n    let PlusOne (a: int) = a + 1", "preview", false, 0, "")>]
+    [<InlineData("rec group", "module Lib\nopen System.Runtime.CompilerServices\n[<System.Diagnostics.DebuggerTypeProxy(typeof<B>)>]\ntype A =\n    new: unit -> A\nand [<Struct>] B =\n    val X: int\n    [<Extension>]\n    static member PlusOne: a: int -> int", "module Lib\nopen System.Runtime.CompilerServices\n[<System.Diagnostics.DebuggerTypeProxy(typeof<B>)>]\ntype A() = class end\nand [<Struct>] B =\n    val X: int\n    [<Extension>]\n    static member PlusOne(a: int) : int = a + 1", "preview", false, 0, "")>]
+    [<InlineData("struct consumer", structSig, structImpl, "preview", true, 0, "")>]
+    [<InlineData("class consumer", classSig, classImpl, "preview", true, 0, "")>]
+    [<InlineData("member-only mismatch", "module Lib\n[<Struct>]\ntype S =\n    val X: int\n    static member PlusOne: a: int -> int", structImpl, "preview", false, 3888, "on 'PlusOne'")>]
+    [<InlineData("user-written on class", "module Lib\n[<Sealed; AbstractClass>]\ntype C =\n    static member M: unit -> int", "module Lib\nopen System.Runtime.CompilerServices\n[<Extension; Sealed; AbstractClass>]\ntype C =\n    static member M() = 1", "preview", false, 3888, "on 'C'")>]
+    [<InlineData("user-written on struct sig", "module Lib\nopen System.Runtime.CompilerServices\n[<Struct; Extension>]\ntype S =\n    val X: int\n    [<Extension>]\n    static member PlusOne: a: int -> int", structImpl, "preview", false, 842, "")>]
+    let ``Issue_21053_ExtensionMemberSigImpl`` (_case: string, sigSrc: string, implSrc: string, langVersion: string, consume: bool, expectedCode: int, fragment: string) =
+        let cUnit =
+            fsFromString (fsi sigSrc)
+            |> FS
+            |> withAdditionalSourceFile (fs implSrc)
+            |> withLangVersion langVersion
+
+        if consume then
+            cUnit
+            |> withAdditionalSourceFile (SourceCodeFileKind.Create("Program.fs", "module Program\nopen Lib\n[<EntryPoint>]\nlet main _ = if (41).PlusOne() = 42 then 0 else 1"))
+            |> compileExeAndRun
+            |> shouldSucceed
+            |> ignore
+        else
+            let result = cUnit |> asLibrary |> compile
+            let diagnostics =
+                match result with
+                | CompilationResult.Success r
+                | CompilationResult.Failure r -> r.Diagnostics
+            match expectedCode, diagnostics with
+            | 0, [] -> ()
+            | code, [ d ] when (d.Error = Error code || d.Error = Warning code) && d.Message.Contains fragment -> ()
+            | _ -> failwith $"Unexpected diagnostics: %A{diagnostics}"

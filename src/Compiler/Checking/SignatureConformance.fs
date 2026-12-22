@@ -151,9 +151,20 @@ module private AttributeConformance =
     let checkEntity (g: TcGlobals) (implEntity: Entity) (sigEntity: Entity) (fallback: range) =
         // Opaque type in .fsi can't carry structural-equality / NoEquality. Modules pass: IsHiddenReprTycon=true but accept RQA.
         if sigEntity.IsModuleOrNamespace || not sigEntity.IsHiddenReprTycon then
+            // An Extension attribute the compiler copied from the entity's own [<Extension>] member or value is checked on that member or value.
+            let hasExtensionCopiedFromMember (e: Entity) =
+                match tryFindExtensionAttribute g e.Attribs with
+                | Some attrib ->
+                    let vals: Val seq = if e.IsModuleOrNamespace then e.ModuleOrNamespaceType.AllValsAndMembers else e.MembersOfFSharpTyconSorted |> Seq.map _.Deref
+                    vals |> Seq.exists (fun v -> v.Attribs |> List.exists (fun a -> Range.equals a.Range attrib.Range))
+                | None -> false
             let enforcedFlagsOnEntity (e: Entity) =
                 EntityHasWellKnownAttribute g enforcedEntitiesMask e |> ignore // forceload
-                e.EntityAttribs.Flags |> Flags.intersect enforcedEntitiesMask
+                let flags = e.EntityAttribs.Flags |> Flags.intersect enforcedEntitiesMask
+                if flags |> Flags.intersects E.ExtensionAttribute && hasExtensionCopiedFromMember e then
+                    flags |> Flags.except E.ExtensionAttribute
+                else
+                    flags
             checkEnforced (emitter g) enforcedFlagsOnEntity enforcedEntities
                 (fun (e: Entity) -> e.Attribs)
                 (classifyEntityAttrib g)
