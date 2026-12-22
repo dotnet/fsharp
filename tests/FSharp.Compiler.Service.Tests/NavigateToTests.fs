@@ -29,7 +29,15 @@ val takesUnit: unit -> int
 val takesNamedUnit: u: unit -> int
 val takesQualifiedUnit: Microsoft.FSharp.Core.unit -> int
 val takesPartlyQualifiedUnit: FSharp.Core.unit -> int
+val takesGlobalUnit: global.Microsoft.FSharp.Core.unit -> int
+val takesParenthesizedUnit: (unit) -> int
+val parenthesizedFunction: (unit -> int)
 val generic<'T> : 'T * 'T -> 'T
+
+module Core =
+    type unit = Unit of int
+
+val takesShadowedUnit: Core.unit -> int
 
 type C<'T> =
     member Method: a: int * b: int -> int
@@ -64,6 +72,10 @@ let ``A declaration in an implementation file counts the parameters it compiles 
 [<InlineData("takesNamedUnit", 0, 0)>]
 [<InlineData("takesQualifiedUnit", 0, 0)>]
 [<InlineData("takesPartlyQualifiedUnit", 0, 0)>]
+[<InlineData("takesGlobalUnit", 0, 0)>]
+[<InlineData("takesParenthesizedUnit", 0, 0)>]
+[<InlineData("parenthesizedFunction", 0, 0)>]
+[<InlineData("takesShadowedUnit", 1, 0)>]
 [<InlineData("generic", 2, 1)>]
 [<InlineData("C", 0, 1)>]
 [<InlineData("Method", 2, 0)>]

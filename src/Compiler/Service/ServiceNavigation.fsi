@@ -121,11 +121,9 @@ type NavigableItem =
         IsSignature: bool
         Kind: NavigableItemKind
         Container: NavigableContainer
-        /// The number of parameters of the method the declaration compiles to, as C# and VB count them to order
-        /// equally good Navigate To matches: every curried and tupled argument, without the instance and without a
-        /// solitary unit argument.
+        /// Curried and tupled arguments of the compiled method, without the instance and without a solitary unit
+        /// argument: what C# and VB count to order equally good Navigate To matches.
         ParameterCount: int
-        /// The number of explicitly declared type parameters.
         TypeParameterCount: int
     }
 

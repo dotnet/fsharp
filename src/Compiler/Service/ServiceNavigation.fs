@@ -775,31 +775,26 @@ module NavigateTo =
         | Some typars -> typars.TyparDecls.Length
         | None -> 0
 
-    let rec private isUnitType synType =
+    let rec private isErasedUnitParameterType synType =
         match synType with
         | SynType.LongIdent(SynLongIdent(ids, _, _)) ->
-            // `unit` lives in `Microsoft.FSharp.Core`, which every file opens; a signature may spell the namespace out.
             match ids |> List.map _.idText with
             | [ "unit" ]
-            | [ "Core"; "unit" ]
             | [ "FSharp"; "Core"; "unit" ]
-            | [ "Microsoft"; "FSharp"; "Core"; "unit" ] -> true
+            | [ "Microsoft"; "FSharp"; "Core"; "unit" ]
+            | [ PrettyNaming.MangledGlobalName; "Microsoft"; "FSharp"; "Core"; "unit" ] -> true
             | _ -> false
         | SynType.Paren(innerType, _)
         | SynType.WithGlobalConstraints(innerType, _, _)
-        // `val f: u: unit -> int` names the argument the compiler drops, so the name must not hide it.
-        | SynType.SignatureParameter(usedType = innerType) -> isUnitType innerType
+        | SynType.SignatureParameter(usedType = innerType) -> isErasedUnitParameterType innerType
         | _ -> false
 
-    /// The parameters of the compiled method: the parser leaves a solitary unit argument of a signature in its arity,
-    /// where a binding has already dropped it.
-    let private parameterCountOfSignature (SynValInfo(curriedArgInfos, _)) (synType: SynType) =
+    let private compiledParameterCountOfSignature (SynValInfo(curriedArgInfos, _)) (synType: SynType) =
         match curriedArgInfos, synType with
-        | [ [ _ ] ], SynType.Fun(argType = argType) when isUnitType argType -> 0
-        | [ [ _ ] ], SynType.WithGlobalConstraints(SynType.Fun(argType = argType), _, _) when isUnitType argType -> 0
+        | [ [ _ ] ], (SynType.Fun(argType = argType) | SynType.WithGlobalConstraints(SynType.Fun(argType = argType), _, _)) when isErasedUnitParameterType argType -> 0
         | _ -> List.sumBy List.length curriedArgInfos
 
-    let private parameterCountOfBinding (SynValData(memberFlags = memberFlags; valInfo = SynValInfo(curriedArgInfos, _))) =
+    let private compiledParameterCountOfBinding (SynValData(memberFlags = memberFlags; valInfo = SynValInfo(curriedArgInfos, _))) =
         match memberFlags, curriedArgInfos with
         | Some memberFlags, _self :: argInfos when memberFlags.IsInstance -> List.sumBy List.length argInfos
         | _ -> List.sumBy List.length curriedArgInfos
@@ -871,7 +866,7 @@ module NavigateTo =
             let (SynValSig(ident = SynIdent(id, _); explicitTypeParams = SynValTyparDecls(typars, _); synType = synType; arity = arity)) =
                 synValSig
 
-            addIdentWithArity kind id isSig container (parameterCountOfSignature arity synType) (typeParameterCountOf typars)
+            addIdentWithArity kind id isSig container (compiledParameterCountOfSignature arity synType) (typeParameterCountOf typars)
 
         let addField synField isSig container =
             let (SynField(idOpt = id)) = synField
@@ -914,20 +909,11 @@ module NavigateTo =
                 | SynPat.LongIdent(typarDecls = Some(SynValTyparDecls(typars, _))) -> typeParameterCountOf typars
                 | _ -> 0
 
-            let addBindingIdent id =
-                addIdentWithArity kind id false container (parameterCountOfBinding valData) typeParameterCount
-
             match headPat with
-            | SynPat.LongIdent(longDotId = SynLongIdent([ _; id ], _, _)) ->
-                // instance members
-                addBindingIdent id
-            | SynPat.LongIdent(longDotId = SynLongIdent([ id ], _, _)) ->
-                // functions
-                addBindingIdent id
+            | SynPat.LongIdent(longDotId = SynLongIdent(([ _; id ] | [ id ]), _, _))
             | SynPat.Named(SynIdent(id, _), _, _, _)
             | SynPat.As(_, SynPat.Named(SynIdent(id, _), _, _, _), _) ->
-                // values
-                addBindingIdent id
+                addIdentWithArity kind id false container (compiledParameterCountOfBinding valData) typeParameterCount
             | _ -> ()
 
         let addMember valSig (memberFlags: SynMemberFlags) isSig container =
