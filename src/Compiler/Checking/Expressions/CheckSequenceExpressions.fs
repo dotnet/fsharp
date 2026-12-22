@@ -356,7 +356,7 @@ let TcSequenceExpression (cenv: TcFileState) env tpenv comp (overallTy: OverallT
                 CompilePatternForMatchClauses cenv env withRange withRange true FailFilter None g.exn_ty g.int_ty filterClauses
 
             let v2, handlerExpr =
-                CompilePatternForMatchClauses cenv env withRange withRange true FailFilter None g.exn_ty genOuterTy handlers
+                CompilePatternForMatchClauses cenv env withRange withRange true Throw None g.exn_ty genOuterTy handlers
 
             // The 'when' guards are compiled into both lambdas, so bind the value in whichever one rethrows it,
             // and in neither when nothing does - a handler without 'reraise()' then compiles exactly as before.
@@ -367,7 +367,7 @@ let TcSequenceExpression (cenv: TcFileState) env tpenv comp (overallTy: OverallT
                     bodyExpr
 
             let filterLambda =
-                mkLambda filterExpr.Range v1 (bindCaughtExn v1 filterExpr, genOuterTy)
+                mkLambda filterExpr.Range v1 (bindCaughtExn v1 filterExpr, g.int_ty)
 
             let handlerLambda =
                 mkLambda handlerExpr.Range v2 (bindCaughtExn v2 handlerExpr, genOuterTy)

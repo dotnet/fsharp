@@ -480,3 +480,58 @@ match captured with
         |> asExe
         |> compileAndRun
         |> shouldSucceed
+
+    [<Theory>]
+    [<InlineData("seq { try yield raise (InvalidOperationException \"boom\") with :? ArgumentException -> yield 0 }", "InvalidOperationException")>]
+    [<InlineData("seq { try yield raise (InvalidOperationException \"boom\") with e when e.Message = \"x\" -> yield 1 }", "InvalidOperationException")>]
+    [<InlineData("seq { try yield raise (InvalidOperationException \"boom\") with :? ArgumentException -> yield 1 | :? FormatException -> yield 2 }", "InvalidOperationException")>]
+    [<InlineData("seq { try yield raise (InvalidOperationException \"boom\") with :? ArgumentException as e when e.ParamName = \"p\" -> yield 1 }", "InvalidOperationException")>]
+    [<InlineData("seq { try yield raise (InvalidOperationException \"boom\") with :? ArgumentException -> yield 1 | e when e.Message = \"boom\" -> yield reraise () }", "InvalidOperationException")>]
+    [<InlineData("seq { for _ in 1 .. 2 do try yield raise (InvalidOperationException \"boom\") with :? ArgumentException -> yield 0 }", "InvalidOperationException")>]
+    [<InlineData("[ try yield raise (InvalidOperationException \"boom\") with :? ArgumentException -> yield 0 ]", "InvalidOperationException")>]
+    [<InlineData("[| try yield raise (InvalidOperationException \"boom\") with :? ArgumentException -> yield 0 |]", "InvalidOperationException")>]
+    [<InlineData("seq { let n = ref 0 in try yield raise (InvalidOperationException \"boom\") with e when (n.Value <- n.Value + 1; n.Value = 1) -> yield 1 }", "InvalidOperationException")>]
+    [<InlineData("seq { try yield raise (ArgumentException \"a\") with :? ArgumentException -> yield 7 }", "[7]")>]
+    [<InlineData("seq { try yield raise (InvalidOperationException \"boom\") with e -> yield 0 }", "[0]")>]
+    [<InlineData("seq { try yield raise (InvalidOperationException \"boom\") with _ -> yield 0 }", "[0]")>]
+    let ``EnumerateTryWith handler falls back to the sequence type - issue 20040`` (snippet: string) (expected: string) =
+        Fsx $$"""
+open System
+open Microsoft.FSharp.Quotations
+open Microsoft.FSharp.Quotations.Patterns
+open Microsoft.FSharp.Linq.RuntimeHelpers
+
+let rec handlerLeaves expr =
+    match expr with
+    | Let(_, _, body) -> handlerLeaves body
+    | IfThenElse(_, thenExpr, elseExpr) -> handlerLeaves thenExpr @ handlerLeaves elseExpr
+    | _ -> [ expr ]
+
+let mutable handlersChecked = 0
+
+let rec checkHandlers expr =
+    match expr with
+    | Call(_, mi, [ _; _; Lambda(_, handler) ]) when mi.Name = "EnumerateTryWith" ->
+        handlersChecked <- handlersChecked + 1
+        for leaf in handlerLeaves handler do
+            if leaf.Type <> mi.ReturnType then failwith $"handler leaf {leaf} has type {leaf.Type}"
+    | _ -> ()
+
+    match expr with
+    | ExprShape.ShapeVar _ -> ()
+    | ExprShape.ShapeLambda(_, body) -> checkHandlers body
+    | ExprShape.ShapeCombination(_, args) -> List.iter checkHandlers args
+
+let outcome (run: unit -> int list) =
+    try $"%A{run ()}" with e -> e.GetType().Name
+
+let q = <@ Seq.toList ({{snippet}}) @>
+checkHandlers q
+if handlersChecked = 0 then failwith "no EnumerateTryWith call in the quotation"
+let direct = outcome (fun () -> Seq.toList ({{snippet}}))
+let quoted = outcome (fun () -> LeafExpressionConverter.EvaluateQuotation q :?> int list)
+if direct <> "{{expected}}" || quoted <> "{{expected}}" then failwith $"direct: {direct}, quoted: {quoted}"
+        """
+        |> asExe
+        |> compileAndRun
+        |> shouldSucceed
