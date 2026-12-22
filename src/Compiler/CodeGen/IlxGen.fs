@@ -2563,6 +2563,30 @@ and AssemblyBuilder(cenv: cenv, anonTypeTable: AnonTypeGenerationTable) as mgbuf
     let fieldSpecByRange =
         ConcurrentDictionary<struct (int * int * int * int * int * string), Lazy<ILFieldSpec>>(HashIdentity.Structural)
 
+    let quotationBytesMethodSpecByRange =
+        ConcurrentDictionary<struct (int * int * int * int * int * string), Lazy<ILMethodSpec>>(HashIdentity.Structural)
+
+    let getOrCreateRawDataMember (cache: ConcurrentDictionary<_, Lazy<'T>>) (m: range) (bytes: byte[]) (make: string -> 'T) =
+        // bytesKey is load-bearing: remarkExpr collapses distinct inline arrays to one range,
+        // so bytes content is the sole discriminator preventing silent member aliasing.
+        let bytesKey = System.Convert.ToBase64String(bytes)
+
+        let key =
+            struct (m.FileIndex, m.StartLine, m.StartColumn, m.EndLine, m.EndColumn, bytesKey)
+
+        cache
+            .GetOrAdd(
+                key,
+                (fun _ ->
+                    lazy
+                        let counterCell =
+                            rawDataLineCounters.GetOrAdd(struct (m.FileIndex, m.StartLine), (fun _ -> ref 0))
+
+                        let idx = System.Threading.Interlocked.Increment(counterCell)
+                        make $"%d{m.StartLine}_%d{idx}")
+            )
+            .Value
+
     let mutable explicitEntryPointInfo: ILTypeRef option = None
 
     /// static init fields on script modules.
@@ -2610,27 +2634,11 @@ and AssemblyBuilder(cenv: cenv, anonTypeTable: AnonTypeGenerationTable) as mgbuf
 
         rawDataValueTypeGenerator.Apply((TypeRefForCompLoc cloc, size))
 
-    member this.GetOrCreateRawDataFieldSpec(m: range, bytes: byte[], makeFspec: string -> ILFieldSpec) =
-        // bytesKey is load-bearing: remarkExpr collapses distinct inline arrays to one range,
-        // so bytes content is the sole discriminator preventing silent field aliasing.
-        let bytesKey = System.Convert.ToBase64String(bytes)
+    member _.GetOrCreateRawDataFieldSpec(m: range, bytes: byte[], makeFspec: string -> ILFieldSpec) =
+        getOrCreateRawDataMember fieldSpecByRange m bytes makeFspec
 
-        let key =
-            struct (m.FileIndex, m.StartLine, m.StartColumn, m.EndLine, m.EndColumn, bytesKey)
-
-        fieldSpecByRange
-            .GetOrAdd(
-                key,
-                (fun _ ->
-                    lazy
-                        let counterCell =
-                            rawDataLineCounters.GetOrAdd(struct (m.FileIndex, m.StartLine), (fun _ -> ref 0))
-
-                        let idx = System.Threading.Interlocked.Increment(counterCell)
-                        let nameSuffix = sprintf "%d_%d" m.StartLine idx
-                        makeFspec nameSuffix)
-            )
-            .Value
+    member _.GetOrCreateQuotationBytesMethod(m: range, bytes: byte[], makeMspec: string -> ILMethodSpec) =
+        getOrCreateRawDataMember quotationBytesMethodSpecByRange m bytes makeMspec
 
     member _.GenerateAnonType(genToStringMethod, anonInfo: AnonRecdTypeInfo) =
         anonTypeTable.GenerateAnonType(cenv, mgbuf, genToStringMethod, anonInfo)
@@ -3049,6 +3057,35 @@ module CG =
 let GenString cenv cgbuf s =
     CG.EmitInstr cgbuf (pop 0) (Push [ cenv.g.ilg.typ_String ]) (I_ldstr s)
 
+let GetOrCreateRawDataFieldSpec cenv (mgbuf: AssemblyBuilder) eenv (bytes: byte[]) m =
+    mgbuf.GetOrCreateRawDataFieldSpec(
+        m,
+        bytes,
+        fun unique ->
+            let vtspec = mgbuf.GenerateRawDataValueType(eenv.cloc, bytes.Length)
+            let ilFieldName = CompilerGeneratedName $"field{unique}"
+            let fty = ILType.Value vtspec
+
+            let ilFieldDef =
+                mkILStaticField (ilFieldName, fty, None, Some bytes, ILMemberAccess.Assembly)
+
+            let ilFieldDef =
+                ilFieldDef.With(customAttrs = mkILCustomAttrs [ cenv.g.DebuggerBrowsableNeverAttribute ])
+
+            let fspec = mkILFieldSpecInTy (mkILTyForCompLoc eenv.cloc, ilFieldName, fty)
+            CountStaticFieldDef()
+            mgbuf.AddFieldDef(fspec.DeclaringTypeRef, ilFieldDef)
+            fspec
+    )
+
+let mkNewRawDataArrayInstrs length ilElementType fspec =
+    [
+        mkLdcInt32 length
+        I_newarr(ILArrayShape.SingleDimensional, ilElementType)
+        AI_dup
+        I_ldtoken(ILToken.ILField fspec)
+    ]
+
 let GenConstArray cenv (cgbuf: CodeGenBuffer) eenv ilElementType (data: 'a[]) (write: ByteBuffer -> 'a -> unit) (m: range) =
     let g = cenv.g
     use buf = ByteBuffer.Create data.Length
@@ -3059,39 +3096,46 @@ let GenConstArray cenv (cgbuf: CodeGenBuffer) eenv ilElementType (data: 'a[]) (w
     if data.Length = 0 then
         CG.EmitInstrs cgbuf (pop 0) (Push [ ilArrayType ]) [ mkLdcInt32 0; I_newarr(ILArrayShape.SingleDimensional, ilElementType) ]
     else
-        let fspec =
-            cgbuf.mgbuf.GetOrCreateRawDataFieldSpec(
-                m,
-                bytes,
-                fun unique ->
-                    let vtspec = cgbuf.mgbuf.GenerateRawDataValueType(eenv.cloc, bytes.Length)
-                    let ilFieldName = CompilerGeneratedName $"field{unique}"
-                    let fty = ILType.Value vtspec
-
-                    let ilFieldDef =
-                        mkILStaticField (ilFieldName, fty, None, Some bytes, ILMemberAccess.Assembly)
-
-                    let ilFieldDef =
-                        ilFieldDef.With(customAttrs = mkILCustomAttrs [ g.DebuggerBrowsableNeverAttribute ])
-
-                    let fspec = mkILFieldSpecInTy (mkILTyForCompLoc eenv.cloc, ilFieldName, fty)
-                    CountStaticFieldDef()
-                    cgbuf.mgbuf.AddFieldDef(fspec.DeclaringTypeRef, ilFieldDef)
-                    fspec
-            )
+        let fspec = GetOrCreateRawDataFieldSpec cenv cgbuf.mgbuf eenv bytes m
 
         CG.EmitInstrs
             cgbuf
             (pop 0)
             (Push [ ilArrayType; ilArrayType; g.iltyp_RuntimeFieldHandle ])
-            [
-                mkLdcInt32 data.Length
-                I_newarr(ILArrayShape.SingleDimensional, ilElementType)
-                AI_dup
-                I_ldtoken(ILToken.ILField fspec)
-            ]
+            (mkNewRawDataArrayInstrs data.Length ilElementType fspec)
 
         CG.EmitInstr cgbuf (pop 2) Push0 (mkNormalCall (mkInitializeArrayMethSpec g))
+
+/// Native AOT only supports RuntimeHelpers.InitializeArray when the JIT expands the whole sequence,
+/// which can fail when the enclosing expression has values on the IL stack, so build the bytes in a helper.
+let GenQuotationBytesExpr cenv (mgbuf: AssemblyBuilder) eenv (bytes: byte[]) m =
+    let g = cenv.g
+    let ilByteArrayType = mkILArr1DTy g.ilg.typ_Byte
+
+    let mspec =
+        mgbuf.GetOrCreateQuotationBytesMethod(
+            m,
+            bytes,
+            fun unique ->
+                let ilTy = mkILTyForCompLoc eenv.cloc
+                let ilMethName = CompilerGeneratedName $"quotationBytes{unique}"
+                let fspec = GetOrCreateRawDataFieldSpec cenv mgbuf eenv bytes m
+
+                let ilInstrs =
+                    mkNewRawDataArrayInstrs bytes.Length g.ilg.typ_Byte fspec
+                    @ [ mkNormalCall (mkInitializeArrayMethSpec g) ]
+
+                let ilBody =
+                    mkMethodBody (false, [], 3, nonBranchingInstrsToCode ilInstrs, None, None)
+
+                let ilMethodDef =
+                    mkILNonGenericStaticMethod (ilMethName, ILMemberAccess.Assembly, [], mkILReturn ilByteArrayType, ilBody)
+
+                mgbuf.AddMethodDef(ilTy.TypeRef, ilMethodDef)
+                mkILNonGenericStaticMethSpecInTy (ilTy, ilMethName, [], ilByteArrayType)
+        )
+
+    mkAsmExpr ([ mkNormalCall mspec ], [], [], [ mkByteArrayTy g ], m)
 
 //-------------------------------------------------------------------------
 // This is the main code generation routine. It is used to generate
@@ -5956,7 +6000,11 @@ and GenQuotation cenv cgbuf eenv (ast, qdataCell, m, ety) sequel =
     let typeSpliceExprs =
         List.map (GenType cenv m eenv.tyenv >> (mkTypeOfExpr cenv m)) typeSplices
 
-    let bytesExpr = Expr.Op(TOp.Bytes astSerializedBytes, [], [], m)
+    let bytesExpr =
+        if cenv.options.emitConstantArraysUsingStaticDataBlobs then
+            GenQuotationBytesExpr cenv cgbuf.mgbuf eenv astSerializedBytes m
+        else
+            Expr.Op(TOp.Bytes astSerializedBytes, [], [], m)
 
     let deserializeExpr =
         let qf = QuotationTranslator.QuotationGenerationScope.ComputeQuotationFormat g

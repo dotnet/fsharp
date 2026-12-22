@@ -3,6 +3,7 @@
 namespace Language
 
 open Xunit
+open FSharp.Test
 open FSharp.Test.Compiler
 open FSharp.Quotations.Patterns
 
@@ -94,6 +95,56 @@ match expr with
         |> withLangVersion80
         |> compileAndRun
         |> shouldSucceed
+
+    // https://github.com/dotnet/fsharp/issues/20942
+    // Native AOT cannot run RuntimeHelpers.InitializeArray unless the JIT expands the whole
+    // newarr/dup/ldtoken/call sequence, which fails when values from the enclosing expression are on the stack.
+    let quotationBytesCases: obj[] list =
+        [
+            [| "reflected-definition-argument"
+               """
+type Holder() =
+    member _.Capture([<ReflectedDefinition(true)>] e: Quotations.Expr<float>) = e
+let holder = Holder()
+let run () = holder.Capture(List.average [1.0; 2.0; 3.0])
+printfn "%A" (run ())
+"""
+               1
+               0
+               "WithValue (2.0," |]
+            [| "closure"; "let f = fun (x: int) -> <@ x + 1 @>\nprintfn \"%A\" (f 3)"; 1; 0; "Call (None, op_Addition, [ValueWithName (3, x), Value (1)])" |]
+            [| "generic-type-splice"; "let g<'T> () = <@ typeof<'T> @>\nprintfn \"%A\" (g<int> ())"; 1; 0; "Call (None, TypeOf, [])" |]
+            [| "inline-call-sites"; "let inline q () = <@ 1 + 2 @>\nprintfn \"%A %A\" (q ()) (q ())"; 3; 0; "Call (None, op_Addition, [Value (1), Value (2)]) Call (None, op_Addition, [Value (1), Value (2)])" |]
+            [| "untyped"; "printfn \"%A\" <@@ \"a\" + \"b\" @@>"; 1; 0; "Call (None, op_Addition, [Value (\"a\"), Value (\"b\")])" |]
+            [| "byte-literals-only"; "let a = [| 1uy; 2uy; 3uy; 4uy; 5uy; 6uy |]\nlet b = \"abcdef\"B\nprintfn \"%A %A\" a b"; 0; 2; "[|1uy; 2uy; 3uy; 4uy; 5uy; 6uy|] [|97uy; 98uy; 99uy; 100uy; 101uy; 102uy|]" |]
+        ]
+
+    [<Theory>]
+    [<MemberData(nameof quotationBytesCases)>]
+    let ``Quotation bytes are built in a helper method with an empty IL stack - issue 20942`` (_case: string) (source: string) (expectedHelpers: int) (expectedInlineArrays: int) (expectedOutput: string) =
+        let result = FSharp source |> asExe |> compile |> shouldSucceed
+        result |> run |> shouldSucceed |> withStdOutContains expectedOutput |> ignore
+
+        let methods =
+            match result with
+            | CompilationResult.Success { OutputPath = Some p } ->
+                let _, _, il = ILChecker.verifyILAndReturnActual [] p [ "// dummy" ]
+                il.Split(".method") |> Array.skip 1
+            | _ -> failwith "No output"
+
+        let opcodes (methodIL: string) =
+            [ for m in System.Text.RegularExpressions.Regex.Matches(methodIL, @"IL_[0-9a-f]{4}:\s+(\S+)") -> m.Groups[1].Value ]
+
+        let isHelper (methodIL: string) = (methodIL.Split('\n')[0]).Contains("quotationBytes")
+        let helpers, others = methods |> Array.partition isHelper
+        let initializeArrayCalls (methodIL: string) = methodIL.Split("InitializeArray").Length - 1
+
+        Assert.Equal(expectedHelpers, helpers.Length)
+
+        for helper in helpers do
+            Assert.Equal<string list>([ "ldc.i4"; "newarr"; "dup"; "ldtoken"; "call"; "ret" ], opcodes helper)
+
+        Assert.Equal(expectedInlineArrays, others |> Array.sumBy initializeArrayCalls)
 
     // Tests for issues #11131 and #15648 - anonymous record field ordering
     // Note: The fix is in FSharp.Core/Linq.fs - these tests verify that queries
