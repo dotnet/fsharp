@@ -25,7 +25,8 @@ open FSharp.Compiler.TypeProviders
 type AccessorDomain =
     /// cpaths: indicates we have the keys to access any members private to the given paths
     /// tyconRefOpt:  indicates we have the keys to access any protected members of the super types of 'TyconRef'
-    | AccessibleFrom of cpaths: CompilationPath list * tyconRefOpt: TyconRef option
+    /// familyFieldsOnly: restricts the 'tyconRefOpt' keys to protected IL fields (closures, see LanguageFeature.AccessProtectedBaseFieldFromClosure)
+    | AccessibleFrom of cpaths: CompilationPath list * tyconRefOpt: TyconRef option * familyFieldsOnly: bool
 
     /// An AccessorDomain which returns public items
     | AccessibleFromEverywhere
@@ -51,7 +52,7 @@ type AccessorDomain =
 
     static member CustomEquals(g:TcGlobals, ad1:AccessorDomain, ad2:AccessorDomain) =
         match ad1, ad2 with
-        | AccessibleFrom(cs1, tc1), AccessibleFrom(cs2, tc2) -> (cs1 = cs2) && (match tc1, tc2 with None, None -> true | Some tc1, Some tc2 -> tyconRefEq g tc1 tc2 | _ -> false)
+        | AccessibleFrom(cs1, tc1, f1), AccessibleFrom(cs2, tc2, f2) -> (cs1 = cs2) && (f1 = f2) && (match tc1, tc2 with None, None -> true | Some tc1, Some tc2 -> tyconRefEq g tc1 tc2 | _ -> false)
         | AccessibleFromEverywhere, AccessibleFromEverywhere -> true
         | AccessibleFromSomeFSharpCode, AccessibleFromSomeFSharpCode  -> true
         | AccessibleFromSomewhere, AccessibleFromSomewhere  -> true
@@ -63,7 +64,7 @@ let IsAccessible ad taccess =
     | AccessibleFromEverywhere -> canAccessFromEverywhere taccess
     | AccessibleFromSomeFSharpCode -> canAccessFromSomewhere taccess
     | AccessibleFromSomewhere -> true
-    | AccessibleFrom (cpaths, _tcrefViewedFromOption) ->
+    | AccessibleFrom (cpaths, _tcrefViewedFromOption, _) ->
         ListInline.exists (fun cp -> canAccessFrom taccess cp) cpaths
 
 /// Indicates if an IL member is accessible (ignoring its enclosing type)
@@ -77,7 +78,9 @@ let private IsILMemberAccessible g amap m (tcrefOfViewedItem : TyconRef) ad acce
             access = ILMemberAccess.Family  ||
             access = ILMemberAccess.FamilyOrAssembly)
 
-    | AccessibleFrom (cpaths, tcrefViewedFromOption) ->
+    | AccessibleFrom (cpaths, tcrefViewedFromOption, familyFieldsOnly) ->
+
+            let tcrefViewedFromOption = if familyFieldsOnly then None else tcrefViewedFromOption
 
             let accessibleByFamily =
               ((access = ILMemberAccess.Family  ||
@@ -126,7 +129,7 @@ let private IsTyconAccessibleViaVisibleTo ad (tcrefOfViewedItem:TyconRef) =
     | AccessibleFromEverywhere
     | AccessibleFromSomewhere
     | AccessibleFromSomeFSharpCode -> false
-    | AccessibleFrom (cpaths, _tcrefViewedFromOption) ->
+    | AccessibleFrom (cpaths, _tcrefViewedFromOption, _) ->
         canAccessFromOneOf cpaths tcrefOfViewedItem.CompilationPath
 
 /// Indicates if given IL based TyconRef is accessible. If TyconRef is nested then we'll
@@ -228,6 +231,10 @@ let ComputeILAccess isPublic isFamily isFamilyOrAssembly isFamilyAndAssembly =
     else ILMemberAccess.Private
 
 let IsILFieldInfoAccessible g amap m ad x =
+    let ad =
+        match ad with
+        | AccessibleFrom(cpaths, tcrefOpt, true) -> AccessibleFrom(cpaths, tcrefOpt, false)
+        | _ -> ad
     match x with
     | ILFieldInfo (tinfo, fd) -> IsILTypeAndMemberAccessible g amap m ad ad tinfo fd.Access
 #if !NO_TYPEPROVIDERS

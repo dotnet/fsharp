@@ -148,7 +148,7 @@ exception InvalidAttributeTargetForLanguageElement of elementTargets: string arr
 
 /// Compute the available access rights from a particular location in code
 let ComputeAccessRights eAccessPath eInternalsVisibleCompPaths eFamilyType =
-    AccessibleFrom (eAccessPath :: eInternalsVisibleCompPaths, eFamilyType)
+    AccessibleFrom (eAccessPath :: eInternalsVisibleCompPaths, eFamilyType, false)
 
 //-------------------------------------------------------------------------
 // Helpers related to determining if we're in a constructor and/or a class
@@ -172,14 +172,15 @@ let ExitFamilyRegion env =
 
 let AreWithinCtorShape env = match env.eCtorInfo with None -> false | Some ctorInfo -> ctorInfo.ctorShapeCounter > 0
 
-/// #5302: keep the family region so a protected base field can be read from a closure (it nests under the
-/// declaring type, preserving family access) — except inside an object-expression body, whose closures are
-/// emitted beside the object-expression class rather than within it and so cannot keep family access.
+/// #5302: keep the family region for protected base fields only, so one can be read from a closure (it nests
+/// under the declaring type, preserving family access) — except inside an object-expression body, whose closures
+/// are emitted beside the object-expression class rather than within it and so cannot keep family access.
 let KeepFamilyRegionForClosure (g: TcGlobals) env =
-    if g.langVersion.SupportsFeature LanguageFeature.AccessProtectedBaseFieldFromClosure && not env.eInObjectExpr then
-        env
-    else
-        ExitFamilyRegion env
+    match env.eAccessRights with
+    | AccessibleFrom(cpaths, Some tcref, _) when
+        g.langVersion.SupportsFeature LanguageFeature.AccessProtectedBaseFieldFromClosure && not env.eInObjectExpr ->
+        { env with eAccessRights = AccessibleFrom(cpaths, Some tcref, true) }
+    | _ -> ExitFamilyRegion env
 
 let GetCtorShapeCounter env = match env.eCtorInfo with None -> 0 | Some ctorInfo -> ctorInfo.ctorShapeCounter
 

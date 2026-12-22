@@ -16,7 +16,8 @@ open FSharp.Compiler.TypedTree
 type AccessorDomain =
     /// cpaths: indicates we have the keys to access any members private to the given paths
     /// tyconRefOpt:  indicates we have the keys to access any protected members of the super types of 'TyconRef'
-    | AccessibleFrom of cpaths: CompilationPath list * tyconRefOpt: TyconRef option
+    /// familyFieldsOnly: restricts the 'tyconRefOpt' keys to protected IL fields (closures, see LanguageFeature.AccessProtectedBaseFieldFromClosure)
+    | AccessibleFrom of cpaths: CompilationPath list * tyconRefOpt: TyconRef option * familyFieldsOnly: bool
 
     /// An AccessorDomain which returns public items
     | AccessibleFromEverywhere
