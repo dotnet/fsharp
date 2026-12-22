@@ -109,7 +109,7 @@ steps:
         echo "GH_AW_BINLOG_LIST<<GH_AW_EOF"
         printf '%s' "$LIST"
         echo "GH_AW_EOF"
-      } >> "$GITHUB_ENV"
+      } | tee -a "$GITHUB_ENV" > /tmp/binlogs/agent-inputs.env
 
 tools:
   edit:
@@ -386,6 +386,8 @@ attempt a minimal fix through safe outputs. Do not spawn a sub-agent.
    `GH_AW_BINLOG_PATH`, `GH_AW_BINLOG_HOST_PATH`, `GH_AW_PR_NUMBER`,
    `GH_AW_PR_HEAD_SHA`, `GH_AW_PR_MERGE_SHA`, `GH_AW_PR_HEAD_REF`,
    `GH_AW_PR_HEAD_REPO`, and `GH_AW_WORKSPACE`.
+   Read them with `cat /tmp/binlogs/agent-inputs.env`. Do not use other
+   commands to read the environment.
 2. Load the detailed playbook with:
    `cat /tmp/binlogs/build-failure-analyst.agent.md`
 3. Follow that playbook exactly. Query every listed binlog. Treat binlog and
