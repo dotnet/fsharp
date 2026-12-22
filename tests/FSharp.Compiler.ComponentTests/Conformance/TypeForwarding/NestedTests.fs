@@ -13,9 +13,11 @@
 
 namespace Conformance.TypeForwarding
 
+open System.IO
 open Xunit
 open FSharp.Test.Compiler
 open FSharp.Test
+open TestFramework
 
 module NestedTypeForwardingTests =
 
@@ -581,3 +583,52 @@ let main _ =
 """
         TypeForwardingHelpers.verifyTypeForwarding nestedOriginalCSharp nestedForwarderCSharp nestedTargetCSharp fsharpSource
         |> TypeForwardingHelpers.shouldSucceed
+
+    let private issue20975ImplCSharp = """
+namespace Sample { public class Outer { public class First { public class Deep { } } public class Second { } public class Third { } } }
+namespace A.B { public class Outer { public class First { } public class Second { } } }
+public class Outer { public class First { } public class Second { } }
+"""
+
+    // Rows are "visibility Name" or "visibility Enclosing/Name"; ilasm writes them with nested visibility flags, unlike Roslyn.
+    let private facadeIL (outer: string) (rows: string) =
+        let nestedRows =
+            rows.Split ';'
+            |> Array.map (fun row ->
+                let visibility, path = let parts = row.Split ' ' in parts[0], parts[1]
+                let enclosing, name =
+                    match path.Split '/' with
+                    | [| name |] -> outer, name
+                    | parts -> $"{outer}/{parts[0]}", parts[1]
+                $".class extern nested {visibility} {name} {{ .class extern {enclosing} }}")
+            |> String.concat "\n"
+        $".assembly extern Impl {{ }}\n.assembly Facade {{ }}\n.module Facade.dll\n.class extern forwarder {outer} {{ .assembly extern Impl }}\n{nestedRows}\n"
+
+    [<Theory>]
+    [<InlineData("Sample.Outer", "public First;public Second", "Sample.Outer()", "Sample.Outer")>]
+    [<InlineData("Sample.Outer", "public First;public Second", "Sample.Outer.First();Sample.Outer.Second()", "Sample.Outer+First;Sample.Outer+Second")>]
+    [<InlineData("Sample.Outer", "public First;public Second;public Third", "Sample.Outer.Third()", "Sample.Outer+Third")>]
+    [<InlineData("Sample.Outer", "public First;public First/Deep;public Second", "Sample.Outer.First.Deep()", "Sample.Outer+First+Deep")>]
+    [<InlineData("A.B.Outer", "public First;public Second", "A.B.Outer.Second()", "A.B.Outer+Second")>]
+    [<InlineData("Outer", "public First;public Second", "Outer.First()", "Outer+First")>]
+    [<InlineData("Sample.Outer", "public First;assembly Second", "Sample.Outer.First()", "Sample.Outer+First")>]
+    [<InlineData("Sample.Outer", "public First", "Sample.Outer.First()", "Sample.Outer+First")>]
+    let ``Nested - issue 20975 - ilasm-style nested forwarders`` (outer: string, rows: string, exprs: string, expected: string) =
+        let ilPath = getTemporaryFileName () + ".il"
+        let facadeDll = Path.Combine(Path.GetDirectoryName ilPath, "Facade.dll")
+        File.WriteAllText(ilPath, facadeIL outer rows)
+        Assert.Equal("", ILChecker.reassembleIL ilPath facadeDll)
+
+        let printTypeNames =
+            exprs.Split ';'
+            |> Array.map (fun e -> $"printfn \"%%s\" (({e}).GetType().FullName)")
+            |> String.concat "\n"
+
+        FSharp printTypeNames
+        |> withReferences [ CSharp issue20975ImplCSharp |> withName "Impl" ]
+        |> withOptions [ "-r:" + facadeDll ]
+        |> asExe
+        |> compileAndRun
+        |> shouldSucceed
+        |> withStdOutContainsAllInOrder (List.ofArray (expected.Split ';'))
+        |> ignore
