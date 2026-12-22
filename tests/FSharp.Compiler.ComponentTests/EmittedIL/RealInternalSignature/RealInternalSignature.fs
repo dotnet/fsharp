@@ -1111,7 +1111,7 @@ do System.Console.WriteLine "Hello, World"
         |> withStdOutContainsAllInOrder expected
         |> ignore
 
-    [<Fact>]
+    [<FactForNETCOREAPP>]
     let ``Protected static init code is placed in an assembly method on the class under --realsig-`` () =
         FSharp(uriClassWithStaticDo "" + mainCreating "C(\"http://www.myserver.com\")")
         |> withRealInternalSignature false
