@@ -123,28 +123,7 @@
   <data name="101" xml:space="preserve">
     <value>F# Source File</value>
   </data>
-  <data name="6000" xml:space="preserve">
-    <value>F# Tools</value>
-  </data>
   <data name="6001" xml:space="preserve">
     <value>F# Interactive</value>
-  </data>
-  <data name="6008" xml:space="preserve">
-    <value>IntelliSense</value>
-  </data>
-  <data name="6009" xml:space="preserve">
-    <value>QuickInfo</value>
-  </data>
-  <data name="6010" xml:space="preserve">
-    <value>Code Fixes</value>
-  </data>
-  <data name="6011" xml:space="preserve">
-    <value>Performance</value>
-  </data>
-  <data name="6012" xml:space="preserve">
-    <value>Advanced</value>
-  </data>
-  <data name="6014" xml:space="preserve">
-    <value>Formatting</value>
   </data>
 </root>
