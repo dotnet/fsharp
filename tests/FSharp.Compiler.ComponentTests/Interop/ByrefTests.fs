@@ -2,6 +2,7 @@
 
 namespace Interop
 
+open Xunit
 open FSharp.Test
 open FSharp.Test.Compiler
 
@@ -218,4 +219,48 @@ let processRecord (recd:MyRecordFullOfWrongStuff<Span<Span<Uri>>>) =
                   Error 412, Line 13, Col 5, Line 13, Col 22, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL."
                   Error 412, Line 13, Col 5, Line 13, Col 16, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL."
                   Error 412, Line 13, Col 5, Line 13, Col 9, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL."]
+
+    let private compileAllowsRefStructUse src =
+        let csLib =
+            CSharp
+                "namespace CsLib { public static class C { public static void M<T>() where T : allows ref struct { } } public static class G<T> where T : allows ref struct { public static void M() { } } }"
+            |> withCSharpLanguageVersionPreview
+            |> withName "CsLib"
+
+        FSharp ("module Foo\nopen System\nopen CsLib\n" + src)
+        |> withReferences [ csLib ]
+        |> compile
+
+    // https://github.com/dotnet/fsharp/issues/20936
+    [<TheoryForNETCOREAPP>]
+    [<InlineData("let g (xs: seq<byref<int>>) = ()", "3300")>]
+    [<InlineData("let f xs = for x: int byref in xs do ()", "412,3300")>]
+    [<InlineData("let g (xs: seq<inref<int>>) = ()", "3300")>]
+    [<InlineData("let g (xs: seq<outref<int>>) = ()", "3300")>]
+    [<InlineData("let a (x: Action<byref<int>>) = ()", "3300")>]
+    [<InlineData("let b (x: Func<inref<int>, int>) = ()", "3300")>]
+    [<InlineData("let n (x: Action<seq<byref<int>>>) = ()", "3300")>]
+    [<InlineData("let h (xs: byref<int> list) = ()", "3300")>]
+    [<InlineData("let v : seq<byref<int>> = Unchecked.defaultof<_>", "412,431")>]
+    [<InlineData("let m () = C.M<byref<int>>()", "412")>]
+    [<InlineData("let m () = G<byref<int>>.M()", "412")>]
+    let ``Ref structs in generics - managed pointer instantiations are rejected - issue 20936`` (src: string) (codes: string) =
+        let result = compileAllowsRefStructUse src |> shouldFail
+
+        let actual =
+            result.Output.Diagnostics
+            |> List.choose (fun d -> match d.Error with Error n -> Some n | _ -> None)
+            |> List.distinct
+            |> List.sort
+
+        Assert.Equal<int list>(codes.Split ',' |> Array.map int |> List.ofArray, actual)
+
+    [<TheoryForNETCOREAPP>]
+    [<InlineData("let x (a: Action<ReadOnlySpan<int>>) = ()")>]
+    [<InlineData("let y (s: seq<Span<int>>) = ()")>]
+    [<InlineData("let z (r: byref<Span<int>>) = ()")>]
+    [<InlineData("let m () = C.M<Span<int>>()")>]
+    [<InlineData("let m () = G<Span<int>>.M()")>]
+    let ``Ref structs in generics - byref-like instantiations are accepted - issue 20936`` (src: string) =
+        compileAllowsRefStructUse src |> shouldSucceed
 

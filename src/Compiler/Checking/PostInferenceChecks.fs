@@ -344,9 +344,10 @@ type TypeInstCtx =
     | TyparInst of parent: TyconRef
     | TopLevelAllowingByRef
 
-    member x.TyparAllowsRefStruct() =
+    /// 'allows ref struct' admits byref-like structs such as Span<T>, never managed pointers (ECMA-335 II.9.4).
+    member x.PermitsByrefLike(g, tcref) =
         match x with
-        | IlGenericInst(_, allowsRefStruct) -> allowsRefStruct
+        | IlGenericInst(_, allowsRefStruct) -> allowsRefStruct && not (isByrefTyconRef g tcref)
         | _ -> false
 
 /// Callbacks for the CheckTypeDeep type walker.
@@ -509,7 +510,7 @@ type private CheckForByrefLikeVisitor(cenv: cenv, m: range, check: unit -> unit)
         member _.VisitTy _ = ()
 
         member _.VisitTyconRef(ctx, tcref) =
-            if isByrefLikeTyconRef cenv.g m tcref && not (ctx.TyparAllowsRefStruct()) then
+            if isByrefLikeTyconRef cenv.g m tcref && not (ctx.PermitsByrefLike(cenv.g, tcref)) then
                 check ()
 
         member _.VisitAppTy(_, _) = ()
@@ -772,7 +773,7 @@ type private ByrefTypeCheck
     member _.VisitTyconRef(ctx: TypeInstCtx, tcref) =
         let g = cenv.g
 
-        if not (ctx.TyparAllowsRefStruct()) then
+        if not (ctx.PermitsByrefLike(g, tcref)) then
             match permitByRefLike with
             | PermitByRefType.All -> ()
             | PermitByRefType.None ->
@@ -1658,21 +1659,24 @@ and CheckExprOp cenv env (op, tyargs, args, m) ctxt expr =
         | [],[] -> ()
         | enclTypeInst,methInst ->
             let tyconRef = ImportILTypeRef cenv.amap m ilMethRef.DeclaringTypeRef
+            let checkTypeArg allowsRefStruct ty =
+                if allowsRefStruct then
+                    if cenv.reportErrors then
+                        CheckForByrefType cenv env ty (fun () -> errorR(Error(FSComp.SR.chkErrorUseOfByref(), m)))
+                else
+                    CheckTypeNoByrefs cenv env m ty
+
             match tyconRef.TypeReprInfo with
             | TILObjectRepr(TILObjectReprData(scoref, _, tdef)) ->
                 (enclTypeInst,tdef.GenericParams)
-                ||> List.iter2 (fun typeInst typeGeneric ->
-                    if not typeGeneric.HasAllowsRefStruct then
-                        CheckTypeNoByrefs cenv env m typeInst)
+                ||> List.iter2 (fun typeInst typeGeneric -> checkTypeArg typeGeneric.HasAllowsRefStruct typeInst)
 
                 match methInst with
                 | [] -> ()
                 | methInst ->
                     let methDef = resolveILMethodRefWithRescope (rescopeILType scoref) tdef ilMethRef
                     (methInst,methDef.GenericParams)
-                    ||> List.iter2 (fun methInst methGeneric ->
-                        if not methGeneric.HasAllowsRefStruct then
-                            CheckTypeNoByrefs cenv env m methInst)
+                    ||> List.iter2 (fun methInst methGeneric -> checkTypeArg methGeneric.HasAllowsRefStruct methInst)
 
             | _ -> ()
 
