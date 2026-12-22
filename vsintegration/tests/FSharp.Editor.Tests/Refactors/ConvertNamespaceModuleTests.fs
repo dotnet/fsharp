@@ -74,6 +74,16 @@ let ``Lines inside a multi-line string in an inactive branch are not re-indented
     Assert.Equal(after, refactored before marker)
 
 [<Theory>]
+[<InlineData("namespace A.B\n\nmodule C =\n    [<System.Obsolete(\"\"\"a\n    b\"\"\")>]\n    let x = 1\n",
+             "namespace",
+             "module A.B.C\n[<System.Obsolete(\"\"\"a\n    b\"\"\")>]\nlet x = 1\n")>]
+[<InlineData("module A.B.C\n[<System.Obsolete(\"\"\"a\nb\"\"\")>]\nlet x = 1\n",
+             "module",
+             "namespace A.B\n\nmodule C =\n    [<System.Obsolete(\"\"\"a\nb\"\"\")>]\n    let x = 1\n")>]
+let ``Lines inside a multi-line string in an attribute argument are not re-indented`` (before: string, marker: string, after: string) =
+    Assert.Equal(after, refactored before marker)
+
+[<Theory>]
 [<InlineData("""
 namespace rec A.B
 

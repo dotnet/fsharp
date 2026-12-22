@@ -250,23 +250,28 @@ module private NamespaceModuleConversion =
 
         loop state
 
-    let private linesInsideInactiveLiterals (sourceText: SourceText) (defines: string list) (langVersion: string) (lines: HashSet<int>) =
+    // Only the tokenizer sees every literal: the syntax tree walk skips attribute and type provider arguments, and inactive branches.
+    let linesInsideLiterals (sourceText: SourceText) (defines: string list) (langVersion: string) =
         let tokenizerWithDefines = FSharpSourceTokenizer(defines, None, Some langVersion)
         let tokenizerAsIfBranchTaken = FSharpSourceTokenizer([], None, Some langVersion)
+        let lines = HashSet<int>()
         let mutable stateWithDefines = FSharpTokenizerLexState.Initial
         let mutable stateAsIfBranchTaken = FSharpTokenizerLexState.Initial
 
         for line in sourceText.Lines do
             let text = line.ToString()
 
-            let isInString =
+            if startsInsideString (FSharpLineTokenizer.ColorStateOfLexState stateWithDefines) then
+                lines.Add line.LineNumber |> ignore
+
+            let isInInactiveString =
                 startsInsideString (FSharpLineTokenizer.ColorStateOfLexState stateAsIfBranchTaken)
 
             if
                 isSkipped stateWithDefines
-                && (isInString || not (isDirectiveRecognizedWhileSkipping text))
+                && (isInInactiveString || not (isDirectiveRecognizedWhileSkipping text))
             then
-                if isInString then
+                if isInInactiveString then
                     lines.Add line.LineNumber |> ignore
 
                 stateAsIfBranchTaken <- scanLine tokenizerAsIfBranchTaken text stateAsIfBranchTaken
@@ -274,28 +279,6 @@ module private NamespaceModuleConversion =
                 stateAsIfBranchTaken <- FSharpTokenizerLexState.Initial
 
             stateWithDefines <- scanLine tokenizerWithDefines text stateWithDefines
-
-    let linesInsideLiterals (sourceText: SourceText) (parseTree: ParsedInput) (defines: string list) (langVersion: string) =
-        let lines =
-            (HashSet<int>(), parseTree)
-            ||> ParsedInput.fold (fun lines _ node ->
-                match node with
-                | SyntaxNode.SynExpr(SynExpr.Const(range = m))
-                | SyntaxNode.SynExpr(SynExpr.InterpolatedString(range = m))
-                | SyntaxNode.SynPat(SynPat.Const(range = m)) ->
-                    for line in m.StartLine + 1 .. m.EndLine do
-                        lines.Add(Line.toZ line) |> ignore
-                | _ -> ()
-
-                lines)
-
-        let directives =
-            match parseTree with
-            | ParsedInput.ImplFile file -> file.Trivia.ConditionalDirectives
-            | ParsedInput.SigFile file -> file.Trivia.ConditionalDirectives
-
-        if not directives.IsEmpty then
-            linesInsideInactiveLiterals sourceText defines langVersion lines
 
         lines
 
@@ -487,7 +470,7 @@ type internal FSharpConvertNamespaceModuleRefactoring [<ImportingConstructor>] (
                                     document.GetFsharpParsingOptionsAsync(nameof FSharpConvertNamespaceModuleRefactoring)
 
                                 let literalLines =
-                                    NamespaceModuleConversion.linesInsideLiterals sourceText parseResults.ParseTree defines langVersion
+                                    NamespaceModuleConversion.linesInsideLiterals sourceText defines langVersion
 
                                 let changes =
                                     NamespaceModuleConversion.changes sourceText literalLines indentSize shape
