@@ -459,3 +459,162 @@ let main _ =
         |> shouldSucceed
         |> ignore
 
+    // https://github.com/dotnet/fsharp/issues/21077
+    [<TheoryForNETCOREAPP>]
+    [<InlineData("pattern variable", """
+    let s = match o with :? int as v -> ReadOnlySpan<int>(&v) | _ -> ReadOnlySpan<int>.Empty
+    let mutable w = 99
+    keep &w
+    s.[0] * 1000 + w""", 48099)>]
+    [<InlineData("nested let", """
+    let s = (let mutable y = 48 in Span<int>(&y))
+    let mutable w = 99
+    keep &w
+    s.[0] * 1000 + w""", 48099)>]
+    [<InlineData("if branch", """
+    let s = if n > 0 then (let mutable y = 48 in Span<int>(&y)) else Span<int>.Empty
+    let mutable w = 99
+    keep &w
+    s.[0] * 1000 + w""", 48099)>]
+    [<InlineData("try finally", """
+    let s = try (let mutable y = 48 in Span<int>(&y)) finally ()
+    let mutable w = 99
+    keep &w
+    s.[0] * 1000 + w""", 48099)>]
+    [<InlineData("while condition", """
+    let mutable s = Span<int>.Empty
+    let mutable r = 0
+    let mutable i = 0
+    while (s <- (let mutable y = 48 in Span<int>(&y)); i < 1) do
+        let mutable w = 99
+        keep &w
+        r <- s.[0] * 1000 + w
+        i <- i + 1
+    r""", 48099)>]
+    [<InlineData("call arguments", """
+    combine (let mutable a = 48 in ReadOnlySpan<int>(&a)) (let mutable b = 99 in ReadOnlySpan<int>(&b))""", 48099)>]
+    [<InlineData("loop reuses earlier slot", """
+    let mutable s = Span<int>.Empty
+    let mutable r = 0
+    for i in 0 .. n do
+        r <- (let a = i + 98 in if i = 1 then s.[0] * 1000 + a else 0)
+        s <- (let mutable y = 48 in Span<int>(&y))
+    r""", 48099)>]
+    [<InlineData("native pointer", """
+    let p = (let mutable y = 48 in &&y)
+    let mutable w = 99
+    keep &w
+    NativePtr.read p * 1000 + w""", 48099)>]
+    [<InlineData("Unsafe.AsPointer", """
+    let p = (let mutable y = 48 in Unsafe.AsPointer(&y))
+    let mutable w = 99
+    keep &w
+    NativePtr.read (NativePtr.ofVoidPtr<int> p) * 1000 + w""", 48099)>]
+    [<InlineData("closure body", """
+    (fun () ->
+        let s = (let mutable y = 48 in Span<int>(&y))
+        let mutable w = 99
+        keep &w
+        s.[0] * 1000 + w) ()""", 48099)>]
+    let ``Issue_21077_AddressTakenLocalSlotReuse`` (_case: string, body: string, expected: int) =
+        let source = $"""
+module Test
+#nowarn "9" "51"
+open System
+open System.Runtime.CompilerServices
+open Microsoft.FSharp.NativeInterop
+
+[<MethodImpl(MethodImplOptions.NoInlining)>]
+let keep (r: byref<int>) = r <- r + 0
+
+[<MethodImpl(MethodImplOptions.NoInlining)>]
+let combine (a: ReadOnlySpan<int>) (b: ReadOnlySpan<int>) = a.[0] * 1000 + b.[0]
+
+[<MethodImpl(MethodImplOptions.NoInlining)>]
+let test (o: obj) (n: int) : int =
+{body}
+
+[<EntryPoint>]
+let main _ =
+    let r = test (box 48) 1
+    printfn "%%d" r
+    if r = {expected} then 0 else 1
+"""
+        for optimize in [ true; false ] do
+            FSharp source
+            |> withOptimization optimize
+            |> asExe
+            |> compileAndRun
+            |> shouldSucceed
+            |> withStdOutContains (string expected)
+            |> ignore
+
+    [<Fact>]
+    let ``Issue_21077_LocalSlotSharingIL`` () =
+        FSharp """
+module Test
+#nowarn "9" "51"
+open Microsoft.FSharp.NativeInterop
+
+let keep (r: byref<int>) = r <- r + 0
+
+let inline witnessCopy (x: ^T) =
+    let p = (let mutable y = 48 in &&y)
+    let mutable w = 99
+    keep &w
+    NativePtr.read p * 1000 + w + int x
+
+let sequentialScopes (n: int) =
+    let a = (let x = n + 1 in x * x)
+    let b = (let y = n + 2 in y * y)
+    a + b
+
+let byrefLocals (arr: int[]) =
+    let a = (let r = &arr.[0] in r <- r + 1; r)
+    let b = (let r2 = &arr.[1] in r2 <- r2 + 2; r2)
+    a + b
+"""
+        |> withOptimize
+        |> asLibrary
+        |> compile
+        |> shouldSucceed
+        |> verifyIL [
+            """
+  .method public static int32  sequentialScopes(int32 n) cil managed
+  {
+    
+    .maxstack  5
+    .locals init (int32 V_0)
+    IL_0000:  ldarg.0
+    IL_0001:  ldc.i4.1
+    IL_0002:  add
+    IL_0003:  stloc.0
+    IL_0004:  ldloc.0
+    IL_0005:  ldloc.0
+    IL_0006:  mul
+    IL_0007:  ldarg.0
+    IL_0008:  ldc.i4.2
+    IL_0009:  add
+    IL_000a:  stloc.0
+    IL_000b:  ldloc.0
+    IL_000c:  ldloc.0
+    IL_000d:  mul
+    IL_000e:  add
+    IL_000f:  ret
+  }"""
+            """
+  .method public static int32  byrefLocals(int32[] arr) cil managed
+  {
+    
+    .maxstack  6
+    .locals init (int32& V_0)"""
+            """
+  .method public static int32  witnessCopy$W<T>(class [FSharp.Core]Microsoft.FSharp.Core.FSharpFunc`2<!!T,int32> op_Explicit,
+                                                !!T x) cil managed
+  {
+    
+    .maxstack  5
+    .locals init (native int V_0,
+             int32 V_1,
+             int32 V_2)"""
+        ]
