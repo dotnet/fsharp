@@ -499,6 +499,83 @@ let main _ =
             Assert.Equal<string list>(List.sort expected, List.sort asyncMethods))
 
     [<Theory>]
+    [<InlineData(false)>]
+    [<InlineData(true)>]
+    let ``runtime async return marker checks its argument against the expected type`` (optimize: bool) =
+        let result =
+            FSharp """
+module RuntimeAsyncExpectedTypeTest
+
+open System.Threading.Tasks
+open System.Runtime.CompilerServices
+open Microsoft.FSharp.Core.CompilerServices
+
+[<NoCompilerInlining>]
+let widened () : Task<int64> =
+    StateMachineHelpers.__runtimeAsyncReturn (
+        AsyncHelpers.Await(Task.Delay 1)
+        1)
+
+[<NoCompilerInlining>]
+let upcasted () : Task<obj> =
+    StateMachineHelpers.__runtimeAsyncReturn (
+        AsyncHelpers.Await(Task.Delay 1)
+        "text")
+
+[<NoCompilerInlining>]
+let lambda () : Task<string -> int> =
+    StateMachineHelpers.__runtimeAsyncReturn (
+        AsyncHelpers.Await(Task.Delay 1)
+        fun s -> s.Length)
+
+[<NoCompilerInlining>]
+let shorthand () : ValueTask<string -> int> =
+    StateMachineHelpers.__runtimeAsyncReturnValueTask (
+        AsyncHelpers.Await(Task.Delay 1)
+        _.Length)
+
+[<EntryPoint>]
+let main _ =
+    if widened().Result <> 1L then failwith "widened"
+    if upcasted().Result :?> string <> "text" then failwith "upcasted"
+    if lambda().Result "abc" <> 3 then failwith "lambda"
+    if shorthand().Result "abcd" <> 4 then failwith "shorthand"
+    0
+"""
+            |> withLangVersionPreview
+            |> withFSharpCoreShippedNet
+            |> withOptimization optimize
+            |> compileExeAndRun
+            |> shouldSucceed
+
+        result |> withMetadataReader (fun md ->
+            let asyncMethods =
+                [ for handle in md.MethodDefinitions do
+                    let method = md.GetMethodDefinition handle
+                    if int method.ImplAttributes &&& 0x2000 <> 0 then
+                        yield md.GetString method.Name ]
+            Assert.Equal<string list>([ "lambda"; "shorthand"; "upcasted"; "widened" ], List.sort asyncMethods))
+
+    [<Fact>]
+    let ``runtime async return marker reports a mismatch at its argument`` () =
+        FSharp """
+module RuntimeAsyncArgumentMismatchTest
+
+open System.Threading.Tasks
+open Microsoft.FSharp.Core.CompilerServices
+
+let f () : Task<string> =
+    StateMachineHelpers.__runtimeAsyncReturn 1
+"""
+        |> withLangVersionPreview
+        |> withFSharpCoreShippedNet
+        |> compile
+        |> shouldFail
+        |> withDiagnostics [
+            (Error 1, Line 8, Col 46, Line 8, Col 47, "This expression was expected to have type\n    'string'    \nbut here has type\n    'int'    ")
+        ]
+
+    [<Theory>]
     [<InlineData(false, "Task")>]
     [<InlineData(true, "Task")>]
     [<InlineData(false, "Task<int>")>]
