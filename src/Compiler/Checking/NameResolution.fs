@@ -2942,7 +2942,7 @@ let rec ResolveLongIdentAsModuleOrNamespace sink (amap: Import.ImportMap) m firs
                 let mty = modref.ModuleOrNamespaceType
 
                 match lid with
-                | [] -> success [ (depth, modref, mty) ]
+                | [] -> success (depth, modref, mty)
                 | id :: rest ->
                     match mty.ModulesAndNamespacesByDemangledName.TryGetValue id.idText with
                     | true, res ->
@@ -2955,15 +2955,28 @@ let rec ResolveLongIdentAsModuleOrNamespace sink (amap: Import.ImportMap) m firs
                             namespaceNotFound modref mty id depth
                     | _ -> namespaceNotFound modref mty id depth
 
-            modrefs
-            |> List.map (fun modref ->
-                if IsEntityAccessible amap m ad modref then
-                    if notifySink = ShouldNotifySink.Yes then
-                        notifyNameResolution modref id.idRange
-                    look 1 modref rest
-                else
-                    raze (namespaceOrModuleNotFound.Force()))
-            |> List.reduce AddResults
+            let mutable notFound = NoResultsOrUsefulErrors
+
+            // A namespace has a modref per assembly that declares it, so collect the results in one pass:
+            // AddResults copies everything found so far.
+            let found =
+                [
+                    for modref in modrefs do
+                        let result =
+                            if IsEntityAccessible amap m ad modref then
+                                if notifySink = ShouldNotifySink.Yes then
+                                    notifyNameResolution modref id.idRange
+
+                                look 1 modref rest
+                            else
+                                raze (namespaceOrModuleNotFound.Force())
+
+                        match result with
+                        | Result res -> yield res
+                        | Exception err -> notFound <- AddResults notFound (raze err)
+                ]
+
+            if found.IsEmpty then notFound else success found
         | _ -> raze (namespaceOrModuleNotFound.Force())
 
 // Note - 'rest' is annotated due to a bug currently in Unity (see: https://github.com/dotnet/fsharp/pull/7427)
