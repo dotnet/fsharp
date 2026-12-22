@@ -67,6 +67,12 @@ Runtime restrictions and their compiler handling:
   the pending exception. This makes `use` on an `IAsyncDisposable` work under
   runtime async.
 
+  The body's result and the pending exception are held in two locals, the
+  exception staying null when the body succeeds, so the rewrite allocates
+  nothing on the success path. A pending exception, and `reraise ()` in a
+  rewritten handler, are rethrown with `ExceptionDispatchInfo.Capture(exn).Throw()`
+  so the exception keeps the stack trace of its original throw.
+
 Byref, byref-like, and pinned locals that are used after a suspension are
 rejected with diagnostic FS3919 when their non-preservable provenance is
 tracked. Pinned provenance is not currently propagated through ref cells or
@@ -128,14 +134,16 @@ The return intrinsics are ordinary values in the typed tree; no new expression
 node or `Val` flag is added. Type checking special-cases their applications in
 two places in `CheckExpressions.fs`:
 
-* `Propagate` skips function-type propagation for the intrinsic so the
-  argument is not checked against a function domain.
-* `TcApplicationThen` (`tryTcRuntimeAsyncApplication`) recognises the
+* `Propagate` gates the language feature for the intrinsic and then continues
+  as for an ordinary function. The expected type of the application reaches
+  the argument before the checker checks the argument. Thus type-directed
+  conversions, upcasts and lambda parameter types from the context apply, as
+  for an ordinary function argument.
+* `TcApplicationThen` (the `RuntimeAsyncApplication` pattern) recognises the
   intrinsic (possibly type-applied), gates the language feature and runtime
   capability, extracts the result carrier and argument type from the
   intrinsic's instantiated signature, and checks the argument with
-  `TcExprFlex2`. The result carrier then unifies with the declared return
-  type of the enclosing binding in the usual way.
+  `TcExprFlex2`.
 
 User code that defines its own same-named marker is unaffected: the intrinsic is
 only recognised when the `ValRef` resolves (via `valRefEq`) to the FSharp.Core
