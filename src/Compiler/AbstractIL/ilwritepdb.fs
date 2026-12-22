@@ -746,81 +746,90 @@ type PortablePdbGenerator
                 let mutable previousNonHiddenStartLine = -1
                 let mutable previousNonHiddenStartColumn = 0
 
+                // The document that the points written so far are in. It starts as sps[0].Document: the
+                // method's single document, or the initial document written above.
+                let mutable currentDocument = sps[0].Document
+
                 for i in 0 .. (sps.Length - 1) do
+                    //=============================================================================================================================================
+                    // Sequence-point-record
+                    // Validate these with magic numbers according to the portable pdb spec Sequence point description:
+                    // https://github.com/dotnet/corefx/blob/master/src/System.Reflection.Metadata/specs/PortablePdb-Metadata.md#methoddebuginformation-table-0x31
+                    //
+                    // So the spec is actually bit iffy!!!!! (More like guidelines really.  )
+                    //  It uses code similar to this to validate the values
+                    //    if (result < 0 || result >= ushort.MaxValue)  // be errorful
+                    // Spec Says 0x10000 and value max = 0xFFFF but it can't even be = to maxvalue, and so the range is 0 .. 0xfffe inclusive
+                    //=============================================================================================================================================
 
-                    if singleDocumentIndex <> -1 && sps[i].Document <> singleDocumentIndex then
-                        builder.WriteCompressedInteger(0)
+                    let capValue v maxValue =
+                        if v < 0 then 0
+                        elif v > maxValue then maxValue
+                        else v
 
-                        builder.WriteCompressedInteger(
-                            MetadataTokens.GetRowNumber(DocumentHandle.op_Implicit (getDocumentHandle sps[i].Document))
-                        )
-                    else
-                        //=============================================================================================================================================
-                        // Sequence-point-record
-                        // Validate these with magic numbers according to the portable pdb spec Sequence point description:
-                        // https://github.com/dotnet/corefx/blob/master/src/System.Reflection.Metadata/specs/PortablePdb-Metadata.md#methoddebuginformation-table-0x31
-                        //
-                        // So the spec is actually bit iffy!!!!! (More like guidelines really.  )
-                        //  It uses code similar to this to validate the values
-                        //    if (result < 0 || result >= ushort.MaxValue)  // be errorful
-                        // Spec Says 0x10000 and value max = 0xFFFF but it can't even be = to maxvalue, and so the range is 0 .. 0xfffe inclusive
-                        //=============================================================================================================================================
+                    let capOffset v = capValue v 0xfffe
+                    let capLine v = capValue v 0x1ffffffe
+                    let capColumn v = capValue v 0xfffe
 
-                        let capValue v maxValue =
-                            if v < 0 then 0
-                            elif v > maxValue then maxValue
-                            else v
+                    let offset = capOffset sps[i].Offset
+                    let startLine = capLine sps[i].Line
+                    let endLine = capLine sps[i].EndLine
+                    let startColumn = capColumn sps[i].Column
+                    let endColumn = capColumn sps[i].EndColumn
 
-                        let capOffset v = capValue v 0xfffe
-                        let capLine v = capValue v 0x1ffffffe
-                        let capColumn v = capValue v 0xfffe
+                    let offsetDelta = // delta from previous offset
+                        if i > 0 then
+                            offset - capOffset sps[i - 1].Offset
+                        else
+                            offset
 
-                        let offset = capOffset sps[i].Offset
-                        let startLine = capLine sps[i].Line
-                        let endLine = capLine sps[i].EndLine
-                        let startColumn = capColumn sps[i].Column
-                        let endColumn = capColumn sps[i].EndColumn
+                    if i < 1 || offsetDelta > 0 then
+                        let isHidden =
+                            startLine = 0xfeefee
+                            || endLine = 0xfeefee
+                            || (startColumn = 0 && endColumn = 0)
+                            || ((endLine - startLine) = 0 && (endColumn - startColumn) = 0)
 
-                        let offsetDelta = // delta from previous offset
-                            if i > 0 then
-                                offset - capOffset sps[i - 1].Offset
+                        // Document-record: a visible point in another document, for example after a #line
+                        // directive. It has a zero IL offset delta, and the point keeps its delta from the
+                        // previous point. A hidden point has no source position, so it stays in the current document.
+                        if not isHidden && sps[i].Document <> currentDocument then
+                            builder.WriteCompressedInteger 0
+
+                            builder.WriteCompressedInteger(
+                                MetadataTokens.GetRowNumber(DocumentHandle.op_Implicit (getDocumentHandle sps[i].Document))
+                            )
+
+                            currentDocument <- sps[i].Document
+
+                        builder.WriteCompressedInteger offsetDelta
+
+                        // Check for hidden-sequence-point-record
+                        if isHidden then
+                            // Hidden-sequence-point-record
+                            builder.WriteCompressedInteger 0
+                            builder.WriteCompressedInteger 0
+                        else
+                            // Non-hidden-sequence-point-record
+                            let deltaLines = endLine - startLine // lines
+                            builder.WriteCompressedInteger deltaLines
+
+                            let deltaColumns = endColumn - startColumn // Columns
+
+                            if deltaLines = 0 then
+                                builder.WriteCompressedInteger deltaColumns
                             else
-                                offset
+                                builder.WriteCompressedSignedInteger deltaColumns
 
-                        if i < 1 || offsetDelta > 0 then
-                            builder.WriteCompressedInteger offsetDelta
-
-                            // Check for hidden-sequence-point-record
-                            if
-                                startLine = 0xfeefee
-                                || endLine = 0xfeefee
-                                || (startColumn = 0 && endColumn = 0)
-                                || ((endLine - startLine) = 0 && (endColumn - startColumn) = 0)
-                            then
-                                // Hidden-sequence-point-record
-                                builder.WriteCompressedInteger 0
-                                builder.WriteCompressedInteger 0
+                            if previousNonHiddenStartLine < 0 then // delta Start Line & Column:
+                                builder.WriteCompressedInteger startLine
+                                builder.WriteCompressedInteger startColumn
                             else
-                                // Non-hidden-sequence-point-record
-                                let deltaLines = endLine - startLine // lines
-                                builder.WriteCompressedInteger deltaLines
+                                builder.WriteCompressedSignedInteger(startLine - previousNonHiddenStartLine)
+                                builder.WriteCompressedSignedInteger(startColumn - previousNonHiddenStartColumn)
 
-                                let deltaColumns = endColumn - startColumn // Columns
-
-                                if deltaLines = 0 then
-                                    builder.WriteCompressedInteger deltaColumns
-                                else
-                                    builder.WriteCompressedSignedInteger deltaColumns
-
-                                if previousNonHiddenStartLine < 0 then // delta Start Line & Column:
-                                    builder.WriteCompressedInteger startLine
-                                    builder.WriteCompressedInteger startColumn
-                                else
-                                    builder.WriteCompressedSignedInteger(startLine - previousNonHiddenStartLine)
-                                    builder.WriteCompressedSignedInteger(startColumn - previousNonHiddenStartColumn)
-
-                                previousNonHiddenStartLine <- startLine
-                                previousNonHiddenStartColumn <- startColumn
+                            previousNonHiddenStartLine <- startLine
+                            previousNonHiddenStartColumn <- startColumn
 
                 getDocumentHandle singleDocumentIndex, metadata.GetOrAddBlob builder
 
