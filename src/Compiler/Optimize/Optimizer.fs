@@ -5023,6 +5023,9 @@ and OptimizeBinding cenv isRec env (TBind(vref, expr, spBind)) =
                 if size > (cenv.settings.lambdaInlineThreshold + arities + 2) then
                     // Discarding lambda for large binding
                     UnknownValue
+                elif vref.IsCompiledAsTopLevel && RuntimeAsyncAnalyzer(g).ContainsRuntimeAsyncCode body then
+                    // Discarding lambda because consumers without the runtime-async feature would inline it
+                    UnknownValue
                 else
                     let fvs = freeInExpr CollectLocals body
                     if usesMethodLocalConstructsOrProtectedField cenv fvs body then

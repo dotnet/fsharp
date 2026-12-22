@@ -320,8 +320,8 @@ let run (data: byte[]) (gate: Task<unit>) =
         |> compileExeAndRun
         |> shouldSucceed
 
-    let private recursiveRuntimeAsyncLibrary definition = $"""
-module RecursiveRuntimeAsync
+    let private runtimeAsyncLibrary definition = $"""
+module RuntimeAsyncLibrary
 
 open System.Threading.Tasks
 open System.Runtime.CompilerServices
@@ -339,7 +339,7 @@ let faults (task: Task) = task.ContinueWith(fun (completed: Task) -> completed.I
 {definition}
 """
 
-    let private recursiveRuntimeAsyncMain check = $"""
+    let private runtimeAsyncMain check = $"""
 [<EntryPoint>]
 let main _ = if {check} then 0 else 1
 """
@@ -362,7 +362,7 @@ let main _ = if {check} then 0 else 1
     [<InlineData("let rec f (n: int) : Task = __runtimeAsyncReturnUnit (try () finally AsyncHelpers.Await(f (1 / n)))", "faults (f 2)")>]
     let ``runtime async recursive functions compile and run`` (definition: string, check: string) =
         for optimize in [ false; true ] do
-            FSharp(recursiveRuntimeAsyncLibrary definition + recursiveRuntimeAsyncMain check)
+            FSharp(runtimeAsyncLibrary definition + runtimeAsyncMain check)
             |> withLangVersionPreview
             |> withFSharpCoreShippedNet
             |> withOptimization optimize
@@ -376,13 +376,34 @@ let main _ = if {check} then 0 else 1
 
         let library =
             "let rec f (n: int) : Task<int> = __runtimeAsyncReturn (if n = 0 then 0 else AsyncHelpers.Await(f (n - 1)) + 1)"
-            |> recursiveRuntimeAsyncLibrary
+            |> runtimeAsyncLibrary
             |> FSharp
-            |> withName "RecursiveRuntimeAsync"
+            |> withName "RuntimeAsyncLibrary"
             |> configure
 
-        FSharp("module Program\nopen RecursiveRuntimeAsync\n" + recursiveRuntimeAsyncMain "(f 100).Result = 100")
+        FSharp("module Program\nopen RuntimeAsyncLibrary\n" + runtimeAsyncMain "(f 100).Result = 100")
         |> configure
+        |> withReferences [ library ]
+        |> compileExeAndRun
+        |> shouldSucceed
+
+    [<Theory>]
+    [<InlineData("let start (t: Task<int>) : Task<int> = __runtimeAsyncReturn (AsyncHelpers.Await t)", "start t")>]
+    [<InlineData("let start c (t: Task<int>) : Task<int> = if c then t else __runtimeAsyncReturn (AsyncHelpers.Await t)", "start false t")>]
+    [<InlineData("let start c (f: unit -> int) : Task<int> = if c then Task.FromResult 0 else __runtimeAsyncReturn (f ())", "start false (fun () -> 5)")>]
+    [<InlineData("type C() =\n    member _.Start(c, t: Task<int>) : Task<int> = if c then t else __runtimeAsyncReturn (AsyncHelpers.Await t)", "C().Start(false, t)")>]
+    let ``runtime async functions that are not inline can be called from FSharp 10`` (definition: string, call: string) =
+        let library =
+            FSharp(runtimeAsyncLibrary definition)
+            |> withName "RuntimeAsyncLibrary"
+            |> withLangVersionPreview
+            |> withFSharpCoreShippedNet
+            |> withOptimize
+
+        FSharp("module Program\nopen RuntimeAsyncLibrary\nlet t = System.Threading.Tasks.Task.FromResult 5\n" + runtimeAsyncMain $"({call}).Result = 5")
+        |> withLangVersion10
+        |> withFSharpCoreShippedNet
+        |> withOptimize
         |> withReferences [ library ]
         |> compileExeAndRun
         |> shouldSucceed
