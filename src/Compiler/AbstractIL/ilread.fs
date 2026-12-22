@@ -4145,26 +4145,35 @@ and sigptrGetILNativeType ctxt bytes sigptr : ILNativeType * int =
 // Note, pectxtEager and pevEager must not be captured by the results of this function
 // As a result, reading the resource offsets in the physical file is done eagerly to avoid holding on to any resources
 and seekReadManifestResources (ctxt: ILMetadataReader) canReduceMemory (mdv: BinaryView) (pectxtEager: PEReader) (pevEager: BinaryView) =
-    mkILResources
-        [
+    let rows =
+        [|
             for i = 1 to ctxt.getNumRows TableNames.ManifestResource do
                 let offset, flags, nameIdx, implIdx = seekReadManifestResourceRow ctxt mdv i
+                struct (offset, flags, nameIdx, seekReadImplAsScopeRef ctxt mdv implIdx)
+        |]
 
-                let scoref = seekReadImplAsScopeRef ctxt mdv implIdx
+    let localBytes =
+        rows
+        |> Array.map (fun (struct (offset, _, _, scoref)) ->
+            match scoref with
+            | ILScopeRef.Local ->
+                let start = pectxtEager.anyV2P ("resource", offset + pectxtEager.resourcesAddr)
+                let resourceLength = seekReadInt32 pevEager start
+                let offsetOfBytesFromStartOfPhysicalPEFile = start + 4
+                pevEager.Slice(offsetOfBytesFromStartOfPhysicalPEFile, resourceLength)
+            | _ -> ByteMemory.Empty.AsReadOnly())
+
+    let storages =
+        ByteStorage.FromByteMemoriesAndCopy(localBytes, useBackingMemoryMappedFile = canReduceMemory)
+
+    mkILResources
+        [
+            for i = 1 to rows.Length do
+                let struct (offset, flags, nameIdx, scoref) = rows[i - 1]
 
                 let location =
                     match scoref with
-                    | ILScopeRef.Local ->
-                        let start = pectxtEager.anyV2P ("resource", offset + pectxtEager.resourcesAddr)
-                        let resourceLength = seekReadInt32 pevEager start
-                        let offsetOfBytesFromStartOfPhysicalPEFile = start + 4
-
-                        let byteStorage =
-                            let bytes = pevEager.Slice(offsetOfBytesFromStartOfPhysicalPEFile, resourceLength)
-                            ByteStorage.FromByteMemoryAndCopy(bytes, useBackingMemoryMappedFile = canReduceMemory)
-
-                        ILResourceLocation.Local(byteStorage)
-
+                    | ILScopeRef.Local -> ILResourceLocation.Local(storages[i - 1])
                     | ILScopeRef.Module mref -> ILResourceLocation.File(mref, offset)
                     | ILScopeRef.Assembly aref -> ILResourceLocation.Assembly aref
                     | _ -> failwith "seekReadManifestResources: Invalid ILScopeRef"
