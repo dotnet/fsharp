@@ -226,7 +226,7 @@ let sum (struct (a, b) as p) =
     let struct (c, d) = p
     a + c
 
-let total = sum (struct (1, 2))
+let total = sum struct (1, 2)
 """
 
     Assert.Equal(structs, refactored reference marker)
@@ -244,6 +244,20 @@ let first = fst pair
 [<InlineData("""
 let pair: int * int = struct (1, 2)
 let first = fst pair
+""",
+             "int * int")>]
+[<InlineData("""
+type Pair = int * int
+let pair: Pair = (1, 2)
+let (a, b) = pair
+""",
+             "a, b")>]
+[<InlineData("""
+let pair =
+    1,
+    2
+let sum (p: int * int) = p
+let total = sum pair
 """,
              "int * int")>]
 let ``Conversion is not applied when a use cannot be followed`` (body: string, marker: string) =
@@ -839,23 +853,9 @@ let pair =
 """,
              "1,")>]
 [<InlineData("""
-let pair =
-    1,
-    2
-let sum (p: int * int) = p
-let total = sum pair
-""",
-             "int * int")>]
-[<InlineData("""
 type Pair = int * int
 let pair: Pair = (1, 2)
 let (a, b) = pair
 """,
              "1, 2")>]
-[<InlineData("""
-type Pair = int * int
-let pair: Pair = (1, 2)
-let (a, b) = pair
-""",
-             "a, b")>]
 let ``No action`` (code: string, marker: string) = Assert.Empty(actionsAt code marker)
