@@ -22,7 +22,6 @@ open System.Text.Json.Nodes
 
 #nowarn "57" // Experimental stuff
 
-/// Everything the checker needs for one Roslyn project, resolved once and cached per project.
 type internal FSharpCompilationOptions =
     {
         Checker: FSharpChecker
@@ -145,8 +144,6 @@ module private CheckerExtensions =
                             ValueSome(ProjectCache.Projects.GetValue(this, ConditionalWeakTable<_, _>.CreateValueCallback(fun _ -> result)))
                 }
 
-    // The raising members predate the `Try` ones; they keep their tuple shape until every caller has
-    // moved over, so a missing result stays an OperationCanceledException with the same message there.
     let getFSharpOptionsForProject (this: Project) =
         if not this.IsFSharp then
             raise (OperationCanceledException("Project is not a FSharp project."))
@@ -476,8 +473,7 @@ module private CheckerExtensions =
 
 type Document with
 
-    /// Get the compilation options of the F# project that is associated with the given F# document,
-    /// or ValueNone while the project has none yet (still loading, reloading, a miscellaneous file).
+    /// ValueNone while the project has no compilation options (still loading or reloading, a miscellaneous file).
     member this.TryGetFSharpCompilationOptionsAsync(userOpName) : CancellableTask<FSharpCompilationOptions voption> =
         if not this.Project.IsFSharp then
             CancellableTask.singleton ValueNone
@@ -568,8 +564,7 @@ type Document with
                 return! checker.ParseDocument(this, parsingOptions, userOpName)
         }
 
-    /// Parses and checks the given F# document; ValueNone while its project has no compilation options
-    /// or the check was aborted.
+    /// ValueNone while the project has no compilation options or the check was aborted.
     member this.TryGetFSharpParseAndCheckResultsAsync
         (userOpName)
         : CancellableTask<struct (FSharpParseFileResults * FSharpCheckFileResults) voption> =
@@ -590,8 +585,7 @@ type Document with
             | ValueNone -> return raise (OperationCanceledException("Unable to get FSharp parse and check results."))
         }
 
-    /// Get the semantic classifications of the given F# document; ValueNone while its project has no
-    /// compilation options or the background check produced none.
+    /// ValueNone while the project has no compilation options or the background check produced none.
     member this.TryGetFSharpSemanticClassificationAsync
         (userOpName)
         : CancellableTask<FSharp.Compiler.EditorServices.SemanticClassificationView voption> =

@@ -18,9 +18,7 @@ type DocumentCache<'Value when 'Value: not struct>(name: string, ?cacheItemPolic
     let policy =
         defaultArg cacheItemPolicy (CacheItemPolicy(SlidingExpiration = (TimeSpan.FromSeconds defaultSlidingExpiration)))
 
-    // A document's own text is not the whole story: an edit elsewhere in the project can change what
-    // its names mean while its text stands still, so the key has to cover both versions. Renaming
-    // another file can change its module name and leaves both as they were, so the paths count too.
+    // Renaming another file changes its module name but moves neither version.
     static let filesStamp (project: Project) =
         (0, project.Documents)
         ||> Seq.fold (fun stamp document -> stamp * 31 + StringComparer.OrdinalIgnoreCase.GetHashCode document.FilePath)
