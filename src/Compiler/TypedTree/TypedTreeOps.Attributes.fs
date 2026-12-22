@@ -1443,18 +1443,35 @@ module internal ByrefAndSpanHelpers =
     // See RFC FS-1053.md
     // Must use name-based matching (not type-identity) because user code can define
     // its own IsByRefLikeAttribute per RFC FS-1053.
-    let isByrefLikeTyconRef (g: TcGlobals) m (tcref: TyconRef) =
+    let rec isByrefLikeTyconRef (g: TcGlobals) m (tcref: TyconRef) =
         tcref.CanDeref
         && match tcref.TryIsByRefLike with
            | ValueSome res -> res
            | _ ->
                let res =
-                   isByrefTyconRef g tcref
-                   || (isStructTyconRef tcref
-                       && TyconRefHasAttributeByName m tname_IsByRefLikeAttribute tcref)
+                   match tcref.TypeReprInfo with
+                   | TMeasureableRepr reprTy -> isByrefLikeMeasureableRepr g m [ tcref ] reprTy
+                   | _ ->
+                       isByrefTyconRef g tcref
+                       || (isStructTyconRef tcref
+                           && TyconRefHasAttributeByName m tname_IsByRefLikeAttribute tcref)
 
-               tcref.SetIsByRefLike res
+               // The representation of a type being checked may not be established yet, e.g. for a measure-annotated abbreviation.
+               match tcref.TypeReprInfo with
+               | TNoRepr -> ()
+               | _ -> tcref.SetIsByRefLike res
+
                res
+
+    // Measure-annotated abbreviations are not covered by the cyclic abbreviation check, so track the visited ones.
+    and isByrefLikeMeasureableRepr g m visited reprTy =
+        match stripTyEqns g reprTy with
+        | TType_app(tcref, _, _) ->
+            match tcref.TypeReprInfo with
+            | _ when List.exists (tyconRefEq g tcref) visited -> false
+            | TMeasureableRepr reprTy when tcref.TryIsByRefLike.IsNone -> isByrefLikeMeasureableRepr g m (tcref :: visited) reprTy
+            | _ -> isByrefLikeTyconRef g m tcref
+        | _ -> false
 
     let isSpanLikeTyconRef g m tcref =
         isByrefLikeTyconRef g m tcref && not (isByrefTyconRef g tcref)

@@ -1034,3 +1034,69 @@ type outref<'T> with
             (Error 406, Line 8, Col 34, Line 8, Col 45, "The byref-typed variable 'span' is used in an invalid way. Byrefs cannot be captured by closures or passed to inner functions.")
         ]
 #endif
+
+#if NETCOREAPP
+    // https://github.com/dotnet/fsharp/issues/20907
+    let private measureTaggedPrelude = """
+module Repro
+open System
+open System.Runtime.CompilerServices
+[<Measure>] type m
+[<MeasureAnnotatedAbbreviation>] type TaggedSpan<[<Measure>] 'u> = Span<int>
+[<MeasureAnnotatedAbbreviation>] type TaggedRo<[<Measure>] 'u> = ReadOnlySpan<int>
+[<Struct; IsByRefLike>] type R = val X: int
+[<MeasureAnnotatedAbbreviation>] type TaggedR<[<Measure>] 'u> = R
+[<MeasureAnnotatedAbbreviation>] type TaggedInt<[<Measure>] 'u> = int
+let size (s: TaggedSpan<'u>) = 0
+let roSize (s: TaggedRo<'u>) = 0
+let rSize (r: TaggedR<'u>) = 0
+"""
+
+    [<Theory>]
+    [<InlineData("m")>]
+    [<InlineData("1")>]
+    let ``Issue20907 - measure-annotated Span abbreviation is byref-like`` (measure: string) =
+        let code = $"""
+let capture (s: TaggedSpan<{measure}>) = let t = s in fun () -> size t
+let instantiate (s: TaggedSpan<{measure}>) = id s
+
+[<EntryPoint>]
+let main args =
+    let s = Unchecked.defaultof<TaggedSpan<{measure}>>
+    if args.Length = 0 then capture s () else size (instantiate s)
+"""
+        FSharp (measureTaggedPrelude + code)
+        |> asExe
+        |> compile
+        |> shouldFail
+        |> withDiagnostics [
+            (Error 406, Line 15, Col 47, Line 15, Col 63, "The byref-typed variable 't' is used in an invalid way. Byrefs cannot be captured by closures or passed to inner functions.")
+            (Error 412, Line 16, Col 38, Line 16, Col 42, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
+            (Error 412, Line 20, Col 13, Line 20, Col 32, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
+        ]
+
+    [<Theory>]
+    [<InlineData("let g (s: TaggedSpan<'u>) = let t = s in fun () -> size t", 406)>]
+    [<InlineData("let g (s: TaggedRo<m>) = let t = s in fun () -> roSize t", 406)>]
+    [<InlineData("let g (s: TaggedRo<m>) = id s", 412)>]
+    [<InlineData("let g (r: TaggedR<m>) = let t = r in fun () -> rSize t", 406)>]
+    [<InlineData("let l = ResizeArray<TaggedSpan<m>>()", 412)>]
+    let ``Issue20907 - invalid use of measure-annotated byref-like abbreviation`` (code: string, error: int) =
+        FSharp (measureTaggedPrelude + code)
+        |> asExe
+        |> compile
+        |> shouldFail
+        |> withErrorCodes [ error ]
+
+    [<Theory>]
+    [<InlineData("let n (s: TaggedSpan<m>) = size s\nlet r (s: TaggedSpan<m>) : TaggedSpan<m> = s")>]
+    [<InlineData("[<Struct; IsByRefLike>] type Holder = val S: TaggedSpan<m>")>]
+    [<InlineData("let f (x: TaggedInt<m>) = let g = fun () -> x in id (g ())\nf Unchecked.defaultof<TaggedInt<m>> |> ignore")>]
+    [<InlineData("let f (x: float<m>) = let g = fun () -> x in ResizeArray<float<m>>([ g () ]).Count\nif f 3.0<m> <> 1 then failwith \"unexpected\"")>]
+    let ``Issue20907 - valid use of measure-annotated abbreviation`` (code: string) =
+        FSharp (measureTaggedPrelude + code)
+        |> asExe
+        |> withNoWarn 988
+        |> compileExeAndRun
+        |> shouldSucceed
+#endif
