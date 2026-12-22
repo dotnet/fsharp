@@ -529,6 +529,45 @@ let x = MyType()
         ])
     }
 
+[<Fact>]
+let ``Searches of one file that run at the same time do not take each other's ranges`` () : Task =
+    task {
+        let source =
+            seq {
+                "module Test"
+                "let first = 1"
+                "let second = 2"
+
+                for i in 1..1000 do
+                    $"let x{i} = first"
+                    $"let y{i} = second"
+            }
+            |> String.concat "\n"
+
+        let! _, options, checker = singleFileCheckerWithName "test.fs" source
+        let! first = getSymbolUse "test.fs" source "first" options checker
+        let! second = getSymbolUse "test.fs" source "second" options checker
+
+        let search (symbolUse: FSharpSymbolUse) =
+            async {
+                let! ranges = checker.FindBackgroundReferencesInFile("test.fs", options, symbolUse.Symbol)
+                return Seq.toArray ranges
+            }
+
+        let! expectedFirst = search first
+        let! expectedSecond = search second
+        Assert.Equal(1001, expectedFirst.Length)
+        Assert.Equal(1001, expectedSecond.Length)
+
+        let! results =
+            Async.Parallel
+                [ for _ in 1..32 do
+                      search first
+                      search second ]
+
+        let expected = [| for _ in 1..32 do expectedFirst; expectedSecond |]
+        Assert.Equal<range array array>(expected, results)
+    }
 
 module ActivePatterns =
 

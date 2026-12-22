@@ -176,8 +176,6 @@ module DebugKeyStore =
 [<Sealed>]
 type ItemKeyStore(mmf: MemoryMappedFile, length, tcGlobals, debugStore) =
 
-    let rangeBuffer = Array.zeroCreate<byte> sizeof<range>
-
     let mutable isDisposed = false
 
     let checkDispose () =
@@ -187,8 +185,12 @@ type ItemKeyStore(mmf: MemoryMappedFile, length, tcGlobals, debugStore) =
     member _.DebugStore = debugStore
 
     member _.ReadRange(reader: byref<BlobReader>) =
-        reader.ReadBytes(sizeof<range>, rangeBuffer, 0)
-        MemoryMarshal.Cast<byte, range>(Span(rangeBuffer)).[0]
+        // Searches of one store run at the same time, so nothing here may be shared between them.
+        let m =
+            MemoryMarshal.Read<range>(ReadOnlySpan<byte>(reader.CurrentPointer |> NativePtr.toVoidPtr, sizeof<range>))
+
+        reader.Offset <- reader.Offset + sizeof<range>
+        m
 
     member _.ReadKeyString(reader: byref<BlobReader>) =
         let size = reader.ReadInt32()
