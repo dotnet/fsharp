@@ -829,6 +829,65 @@ let usedTypeQualified = View.Window 1
         )
     }
 
+let private extensionOfOpenedTypeSource (extensionMember: string) (usage: string) =
+    $"""module Test
+type T() =
+    member _.X = 1
+
+[<AutoOpen>]
+module M =
+    type T with
+        {extensionMember}
+
+    let make () = T()
+
+open type T
+
+{usage}
+"""
+
+let private autoOpenTypeInNamespaceSource (usage: string) =
+    $"""namespace Lib.Router
+
+[<AutoOpen>]
+type Bindings =
+    static member useNavigate() : string = "nav"
+
+namespace App
+
+open Lib.Router
+
+module Usage =
+    let test () =
+        {usage}
+"""
+
+// https://github.com/dotnet/fsharp/issues/17629, https://github.com/dotnet/fsharp/issues/18389
+[<Theory>]
+[<InlineData("17629 static extension member", "open type T", false)>]
+[<InlineData("17629 instance extension member only", "open type T", true)>]
+[<InlineData("18389 AutoOpen type member", "open Lib.Router", false)>]
+[<InlineData("18389 AutoOpen type unused", "open Lib.Router", true)>]
+let ``Unused opens false positive`` (case: string, openText: string, expectedUnused: bool) : Task =
+    task {
+        let source =
+            match case with
+            | "17629 static extension member" -> extensionOfOpenedTypeSource "static member Lol = 3" "let lol = Lol"
+            | "17629 instance extension member only" -> extensionOfOpenedTypeSource "member _.Ext = 3" "let ext = make().Ext"
+            | "18389 AutoOpen type member" -> autoOpenTypeInNamespaceSource "useNavigate ()"
+            | "18389 AutoOpen type unused" -> autoOpenTypeInNamespaceSource "\"nav\""
+            | _ -> failwith $"unknown case {case}"
+
+        let lines = source.Replace("\r\n", "\n").Split('\n')
+        let! fileName, snapshot, checker = singleFileChecker source
+        let! parseResults, checkAnswer = checker.ParseAndCheckFileInProject(fileName, snapshot)
+        let checkResults = getTypeCheckResult (parseResults, checkAnswer)
+        let! unused = UnusedOpens.getUnusedOpens(checkResults, fun lineNo -> lines[lineNo - 1])
+        let unusedOpens = unused |> List.map (fun r -> lines[r.StartLine - 1].Trim())
+
+        Assert.True(List.contains openText unusedOpens = expectedUnused, $"%s{case}: unused opens %A{unusedOpens}")
+    }
+
 // --------------------------------------------------------------------------
 // #5229: recursive object self-reference must NOT be classified as MutableVar.
 // The compiler internally compiles `as this` / recursive `let rec` self refs

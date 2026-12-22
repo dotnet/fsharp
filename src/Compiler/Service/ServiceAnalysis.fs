@@ -79,11 +79,15 @@ module UnusedOpens =
         }
 
         static member Create(modul: FSharpEntity) =
+            let isAutoOpened (ent: FSharpEntity) =
+                (ent.IsFSharpModule || ent.IsFSharp && ent.GenericParameters.Count = 0)
+                && ent.HasAttribute<AutoOpenAttribute>()
+
             let rec getModuleAndItsAutoOpens (isNestedAutoOpen: bool) (modul: FSharpEntity) =
                 [|
                     yield OpenedModule(modul, isNestedAutoOpen)
                     for ent in modul.NestedEntities do
-                        if ent.IsFSharpModule && ent.HasAttribute<AutoOpenAttribute>() then
+                        if isAutoOpened ent then
                             yield! getModuleAndItsAutoOpens true ent
                 |]
 
@@ -304,6 +308,13 @@ module UnusedOpens =
                 match declaringEntity with
                 | Some entity when entity.IsNamespace || entity.IsFSharpModule || importedByOpenType ->
                     symbolUsesRangesByDeclaringEntity.BagAdd(entity, symbolUse.Range)
+                | _ -> ()
+
+                // `open type T` also brings static extension members of `T` into scope
+                match symbolUse.Symbol with
+                | :? FSharpMemberOrFunctionOrValue as f when f.IsExtensionMember && not f.IsInstanceMember ->
+                    f.ApparentEnclosingEntity
+                    |> Option.iter (fun entity -> symbolUsesRangesByDeclaringEntity.BagAdd(entity, symbolUse.Range))
                 | _ -> ()
 
             for symbolUse in symbolUses1 do
