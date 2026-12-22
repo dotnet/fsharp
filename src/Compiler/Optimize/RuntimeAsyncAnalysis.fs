@@ -422,7 +422,7 @@ let private analyzeRuntimeAsyncExpr (g: TcGlobals) expr =
             let analyzeSplices splices =
                 splices
                 |> List.map analyzeExpr
-                |> List.fold mergeRuntimeAsyncFlowSummaries emptyRuntimeAsyncFlowSummary
+                |> List.fold sequenceRuntimeAsyncFlowSummaries emptyRuntimeAsyncFlowSummary
 
             match dataCell.Value with
             | None -> CollectSplices g quotedExpr |> analyzeSplices
