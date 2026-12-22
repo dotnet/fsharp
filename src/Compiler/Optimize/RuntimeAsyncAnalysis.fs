@@ -69,7 +69,7 @@ type RuntimeAsyncAnalyzer(g: TcGlobals, getLambdaBody: ValRef -> Expr option) =
                                 true
                             else
                                 match stripExpr expr with
-                                | Expr.Val(vref, _, _) when vref.ShouldInline || vref.IsLocalRef ->
+                                | Expr.Val(vref, _, _) when vref.ShouldInline || not vref.IsCompiledAsTopLevel ->
                                     let result, valueComplete = containsValue vref
 
                                     if not valueComplete then
@@ -113,34 +113,20 @@ type RuntimeAsyncAnalyzer(g: TcGlobals, getLambdaBody: ValRef -> Expr option) =
             suspensionCache[expr] <- result
             result
 
-let ShouldForceRuntimeAsyncInline (analyzer: RuntimeAsyncAnalyzer) runtimeAsyncContext (vref: ValRef) inlineBody =
-    let containsRuntimeAsyncCode =
-        match inlineBody with
-        | Some body -> analyzer.ContainsRuntimeAsyncCode body
-        | None -> analyzer.ContainsRuntimeAsyncCode(exprForValRef vref.Range vref)
-
-    if containsRuntimeAsyncCode then
-        true
-    elif runtimeAsyncContext && vref.InlineIfLambda && not vref.ShouldInline then
-        true
-    elif not (vref.ShouldInline || vref.IsLocalRef) then
-        false
-    else
-        analyzer.ContainsRuntimeAsyncCode(exprForValRef vref.Range vref)
-
-let ShouldForceRuntimeAsyncApplication (analyzer: RuntimeAsyncAnalyzer) runtimeAsyncContext (vref: ValRef) inlineBody args =
-    ShouldForceRuntimeAsyncInline analyzer runtimeAsyncContext vref inlineBody
-    || ((vref.ShouldInline || vref.InlineIfLambda)
-        && List.exists analyzer.ContainsRuntimeAsyncCode args)
-    || (runtimeAsyncContext
-        && vref.ShouldInline
-        && List.exists
-            (fun arg ->
-                match stripExpr arg with
-                | Expr.Lambda _
-                | Expr.TyLambda _ -> true
-                | _ -> false)
-            args)
+let ShouldForceRuntimeAsyncInlining (analyzer: RuntimeAsyncAnalyzer) runtimeAsyncContext (vref: ValRef) inlineBody args =
+    (vref.ShouldInline || vref.InlineIfLambda)
+    && (Option.exists analyzer.ContainsRuntimeAsyncCode inlineBody
+        || analyzer.ContainsRuntimeAsyncCode(exprForValRef vref.Range vref)
+        || List.exists analyzer.ContainsRuntimeAsyncCode args
+        || (runtimeAsyncContext
+            && (not vref.ShouldInline
+                || List.exists
+                    (fun arg ->
+                        match stripExpr arg with
+                        | Expr.Lambda _
+                        | Expr.TyLambda _ -> true
+                        | _ -> false)
+                    args)))
 
 let ReduceRuntimeAsyncReturnedClosureApplications (g: TcGlobals) (analyzer: RuntimeAsyncAnalyzer) expr =
     let stackGuard = StackGuard("ReduceRuntimeAsyncReturnedClosureApplications")

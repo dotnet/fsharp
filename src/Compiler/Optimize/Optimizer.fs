@@ -504,6 +504,11 @@ type IncrementalOptimizationEnv =
       /// Indicates that the expression being optimized is the body of a runtime-async marker.
       runtimeAsyncContext: bool
 
+      /// The expression being optimized is part of a call whose function and arguments have no runtime-async code.
+      /// The arguments of nested calls are parts of that code, so they are not searched again. The bodies of the
+      /// functions that nested calls inline are new code, so they are always searched.
+      noRuntimeAsyncCode: bool
+
     }
 
     static member Empty =
@@ -519,7 +524,8 @@ type IncrementalOptimizationEnv =
           methEnv = { pipelineCount = 0 }
           referencedCcus = []
           earlierImplFileSignatures = []
-          runtimeAsyncContext = false }
+          runtimeAsyncContext = false
+          noRuntimeAsyncCode = false }
 
     override x.ToString() = "<IncrementalOptimizationEnv>"
 
@@ -1699,8 +1705,11 @@ let IsDiscardableEffectExpr expr =
 /// Checks is a value binding is non-discardable
 let ValueIsUsedOrHasEffect cenv fvs (b: Binding, binfo) =
     let v = b.Var
-    // No discarding for debug code, except InlineIfLambda
-    (not cenv.settings.EliminateUnusedBindings && not v.InlineIfLambda) ||
+    // The closure of a local 'inline' function cannot contain a suspension, and all its calls are inlined.
+    let isRuntimeAsyncLocalInline =
+        v.ShouldInline && not v.IsCompiledAsTopLevel && (RuntimeAsyncAnalyzer cenv.g).ContainsRuntimeAsyncCode b.Expr
+    // No discarding for debug code, except InlineIfLambda and local 'inline' functions with runtime-async code
+    (not cenv.settings.EliminateUnusedBindings && not v.InlineIfLambda && not isRuntimeAsyncLocalInline) ||
     // No discarding for members
     Option.isSome v.MemberInfo ||
     // No discarding for bindings that have an effect
@@ -4018,7 +4027,7 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
     let mustInlineRuntimeAsync =
         match runtimeAsyncAnalyzer, stripExpr valExpr with
         | Some analyzer, Expr.Val(vref, _, _) ->
-            ShouldForceRuntimeAsyncApplication analyzer env.runtimeAsyncContext vref inlineBody args
+            ShouldForceRuntimeAsyncInlining analyzer env.runtimeAsyncContext vref inlineBody args
         | _ -> false
 
     match cenv.settings.alwaysInline, stripExpr valExpr with
@@ -4255,7 +4264,12 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
           if size <= cenv.settings.lambdaInlineThreshold + args.Length then true
           // Not inlining lambda near, size too big:
           else false
-            )) ->
+            ) &&
+        // Inlining by size must not decide whether a suspension is legal. Last, because it searches the expressions.
+        not (containsRuntimeAsyncCode f2) &&
+        (env.noRuntimeAsyncCode || not (List.exists containsRuntimeAsyncCode args))) ->
+
+        let env = { env with noRuntimeAsyncCode = true }
 
         let isBaseCall = not (List.isEmpty args) &&
                               match args[0] with
@@ -5040,6 +5054,9 @@ and OptimizeBinding cenv isRec env (TBind(vref, expr, spBind)) =
                    || HasDecisionTreeJoins body
                    || (vref.IsCompilerGenerated && size > callSize + arities
                        && (match expr with SharedMatchFunction _ -> true | _ -> false)) then
+                    UnknownValue
+                elif vref.IsCompiledAsTopLevel && RuntimeAsyncAnalyzer(g).ContainsRuntimeAsyncCode body then
+                    // Discarding lambda because consumers without the runtime-async feature would inline it
                     UnknownValue
                 else
                     let fvs = freeInExpr CollectLocals body
