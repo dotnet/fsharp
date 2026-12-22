@@ -613,3 +613,189 @@ let trigger() =
         |> withNoOptimize
         |> compile
         |> shouldSucceed
+
+    [<Theory; InlineData(false); InlineData(true)>]
+    let ``ResumableStateMachine values of other instantiations are not replaced by the task state machine`` optimize =
+        FSharp """
+module ResumableStateMachineInstantiations
+
+#nowarn "57"
+
+open System.Threading.Tasks
+open Microsoft.FSharp.Core.CompilerServices
+
+type Holder<'T>() =
+    [<DefaultValue(false)>]
+    val mutable Machine: ResumableStateMachine<'T>
+
+type Data<'T>() =
+    [<DefaultValue(false)>]
+    val mutable items: ResizeArray<'T>
+
+type Runner<'T>() =
+    [<DefaultValue(false)>]
+    val mutable _machine: ResumableStateMachine<Data<'T>>
+
+    member this.Init(xs: 'T list) =
+        let d = Data<'T>()
+        d.items <- ResizeArray xs
+        this._machine.Data <- d
+
+    member this.CountAsync() =
+        task {
+            do! Task.Yield()
+            return this._machine.Data.items.Count
+        }
+
+let read (h: Holder<string>) =
+    task {
+        do! Task.Yield()
+        return h.Machine.Data
+    }
+
+let readInLoop (h: Holder<ResizeArray<string>>) =
+    task {
+        let results = ResizeArray()
+        for item in h.Machine.Data do
+            do! Task.Yield()
+            results.Add item
+        return List.ofSeq results
+    }
+
+let readWrite (h: Holder<int>) =
+    task {
+        h.Machine.Data <- 1
+        do! Task.Yield()
+        h.Machine.Data <- h.Machine.Data + 1
+        h.Machine.ResumptionPoint <- 7
+        return h.Machine.Data, h.Machine.ResumptionPoint
+    }
+
+let readWriteGeneric (h: Holder<'T>) (value: 'T) =
+    task {
+        do! Task.Yield()
+        h.Machine.Data <- value
+        return h.Machine.Data
+    }
+
+let localAcrossAwait () =
+    task {
+        let mutable local = ResumableStateMachine<int list>()
+        local.Data <- [ 1; 2 ]
+        do! Task.Yield()
+        return local.Data
+    }
+
+let check name expected actual =
+    if expected <> actual then failwith $"%s{name}: expected %A{expected}, got %A{actual}"
+
+let runner = Runner<int>()
+runner.Init [ 1; 2; 3 ]
+check "member read through this" 3 (runner.CountAsync()).Result
+
+let hl = Holder<ResizeArray<string>>()
+hl.Machine.Data <- ResizeArray [ "a"; "b" ]
+check "readInLoop" [ "a"; "b" ] (readInLoop hl).Result
+
+let hs = Holder<string>()
+hs.Machine.Data <- "hello"
+check "read" "hello" (read hs).Result
+
+let hi = Holder<int>()
+check "readWrite" (2, 7) (readWrite hi).Result
+check "readWrite field" 2 hi.Machine.Data
+
+let hg = Holder<int option>()
+check "readWriteGeneric" (Some 3) (readWriteGeneric hg (Some 3)).Result
+check "readWriteGeneric field" (Some 3) hg.Machine.Data
+
+check "localAcrossAwait" [ 1; 2 ] (localAcrossAwait ()).Result
+"""
+        |> withOptimization optimize
+        |> withOptions [ "--warnaserror+:3511" ]
+        |> compileExeAndRun
+        |> shouldSucceed
+
+    [<Theory>]
+    [<InlineData(false, false)>]
+    [<InlineData(true, false)>]
+    [<InlineData(true, true)>]
+    let ``A task suspends and resumes in a class state machine under the hot reload option`` (classMachines: bool, optimize: bool) =
+        FSharp $"""
+module Program
+
+open System.Reflection
+open System.Runtime.CompilerServices
+open System.Threading.Tasks
+
+let gate = TaskCompletionSource<int>()
+
+let run start =
+    task {{
+        let mutable total = start
+        for i in 1 .. 3 do
+            total <- total + i
+        let! extra = gate.Task
+        try
+            do! Task.Yield()
+            total <- total + extra
+        finally
+            total <- total + 100
+        return total
+    }}
+
+[<EntryPoint>]
+let main _ =
+    let pending = run 1
+    if pending.IsCompleted then failwith "The task must wait at its let!."
+    gate.SetResult 10
+    if pending.Result <> 117 then failwithf "Unexpected result %%d" pending.Result
+
+    let machine =
+        Assembly.GetExecutingAssembly().GetTypes()
+        |> Array.filter typeof<IAsyncStateMachine>.IsAssignableFrom
+        |> Array.exactlyOne
+
+    if machine.IsClass <> %b{classMachines} then failwithf "%%s: IsClass = %%b" machine.Name machine.IsClass
+    0
+"""
+        |> withDebug
+        |> withOptimization optimize
+        |> withOptions [ if classMachines then "--test:HotReloadClassStateMachines" ]
+        |> compileExeAndRun
+        |> shouldSucceed
+
+    [<Theory>]
+    [<InlineData(false, false)>]
+    [<InlineData(true, false)>]
+    [<InlineData(true, true)>]
+    let ``A custom SetStateMachine runs under the hot reload class state machine option`` (classMachines: bool, optimize: bool) =
+        FSharp """
+module Program
+
+#nowarn "57"
+
+open FSharp.Core.CompilerServices
+open FSharp.Core.CompilerServices.StateMachineHelpers
+open System.Runtime.CompilerServices
+
+let mutable calls = 0
+
+let inline notify (machine: byref<'T> when 'T :> IAsyncStateMachine) = machine.SetStateMachine(null)
+
+let run () =
+    __stateMachine<int, unit>
+        (MoveNextMethodImpl<_>(fun machine -> if __useResumableCode then machine.Data <- 1))
+        (SetStateMachineMethodImpl<_>(fun _ _ -> calls <- calls + 1))
+        (AfterCode<_, _>(fun machine -> notify &machine))
+
+[<EntryPoint>]
+let main _ =
+    run ()
+    if calls <> 1 then failwithf "SetStateMachine ran %d times" calls
+    0
+"""
+        |> withOptimization optimize
+        |> withOptions [ "--warnaserror+:3511"; if classMachines then "--test:HotReloadClassStateMachines" ]
+        |> compileExeAndRun
+        |> shouldSucceed

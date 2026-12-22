@@ -597,6 +597,22 @@ module TcRecdUnionAndEnumDeclarations =
 
         let checkXmlDocs = cenv.diagnosticOptions.CheckXmlDocs
         let xmlDoc = xmldoc.ToXmlDoc(checkXmlDocs, Some names)
+
+        match parent with
+        | Parent tcref ->
+            let fieldCandidates () =
+                let candidates = ImmutableArrayBuilder.create rfields.Length
+
+                rfields
+                |> List.iteri (fun i f ->
+                    if not f.rfield_name_generated then
+                        candidates.Add(struct (f.LogicalName, Item.UnionCaseField (UnionCaseInfo (thisTyInst, UnionCaseRef (tcref, id.idText)), i))))
+
+                candidates.ToImmutable()
+
+            ReportXmlDocRefUses cenv.tcSink xmlDoc fieldCandidates (fun () -> ImmutableArray.empty)
+        | ParentNone -> ()
+
         let attrs, getFinalAttrs, _ = TcAttributesCanFail cenv env AttributeTargets.UnionCaseDecl synAttrs
         let unionCase = Construct.NewUnionCase id rfields recordTy attrs xmlDoc vis
 
@@ -2927,6 +2943,7 @@ module EstablishTypeDefinitionCores =
 
         let checkXmlDocs = cenv.diagnosticOptions.CheckXmlDocs
         let xmlDoc = xmlDoc.ToXmlDoc(checkXmlDocs, Some paramNames )
+        ReportXmlDocRefUses cenv.tcSink xmlDoc (fun () -> ImmutableArray.empty) (fun () -> XmlDocTyparCandidates checkedTypars)
         Construct.NewTycon
             (cpath, id.idText, id.idRange, vis, visOfRepr, TyparKind.Type, LazyWithContext.NotLazy checkedTypars,
              xmlDoc, preferPostfix, preEstablishedHasDefaultCtor, hasSelfReferentialCtor, lmodTy)
@@ -4835,7 +4852,7 @@ module TcDeclarations =
                 // Only the keep the non-field-targeted attributes
                 let attribs = attribs |> List.filter (fun a -> match a.Target with Some t when t.idText = "field" -> false | _ -> true)
                 let fldId = ident (CompilerGeneratedName id.idText, mMemberPortion.MakeSynthetic())
-                let headPatIds = if isStatic then [id] else [ident ("__", mMemberPortion);id]
+                let headPatIds = if isStatic then [id] else [ident ("__", mMemberPortion.MakeSynthetic());id]
                 let headPat = SynPat.LongIdent (SynLongIdent(headPatIds, [], List.replicate headPatIds.Length None), None, Some noInferredTypars, SynArgPats.Pats [], None, mMemberPortion)
                 let memberFlags = { memberFlags with GetterOrSetterIsCompilerGenerated = true }
                 let memberFlagsForSet = { memberFlagsForSet with GetterOrSetterIsCompilerGenerated = true }
@@ -6055,6 +6072,7 @@ let emptyTcEnv g =
       eIsIndexerSetter = false
       eIsControlFlow = false
       eInNameOf = false
+      eInConstantContext = false
       eInObjectExpr = false
       eCaughtExceptionVal = ValueNone
       eCachedImplicitYieldExpressions = HashMultiMap(HashIdentity.Structural, useConcurrentDictionary = true)

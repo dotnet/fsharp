@@ -439,6 +439,9 @@ type TcConfigBuilder =
 
         mutable parallelIlxGen: bool
 
+        /// Keep --test:HotReloadClassStateMachines consistent across the baseline and all updates.
+        mutable emitHotReloadClassStateMachines: bool
+
         mutable emitMetadataAssembly: MetadataAssemblyGeneration
 
         mutable preferredUiLang: string option
@@ -496,6 +499,8 @@ type TcConfigBuilder =
 
         sdkDirOverride: string option
 
+        fsharpBinariesDirOverride: string option
+
         /// A function to call to try to get an object that acts as a snapshot of the metadata section of a .NET binary,
         /// and from which we can read the metadata. Only used when metadataOnly=true.
         mutable tryGetMetadataSnapshot: ILReaderTryGetMetadataSnapshot
@@ -544,6 +549,7 @@ type TcConfigBuilder =
         defaultCopyFSharpCore: CopyFSharpCoreFlag *
         tryGetMetadataSnapshot: ILReaderTryGetMetadataSnapshot *
         sdkDirOverride: string option *
+        fsharpBinariesDirOverride: string option *
         rangeForErrors: range ->
             TcConfigBuilder
 
@@ -774,6 +780,8 @@ type TcConfig =
     member parallelParsing: bool
 
     member parallelIlxGen: bool
+
+    member emitHotReloadClassStateMachines: bool
 
     member emitMetadataAssembly: MetadataAssemblyGeneration
 

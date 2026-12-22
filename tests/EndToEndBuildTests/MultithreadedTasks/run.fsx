@@ -19,7 +19,7 @@ let repetitions = int (option "--repetitions" "3")
 let projectCount = int (option "--projects" "16")
 if projectCount < 4 || repetitions < 1 then failwith "Require --projects >= 4 and --repetitions >= 1"
 let repo = Path.GetFullPath(Path.Combine(__SOURCE_DIRECTORY__, "../../.."))
-let dotnet = Path.Combine(repo, ".dotnet", if OperatingSystem.IsWindows() then "dotnet.exe" else "dotnet")
+let dotnet = Environment.ProcessPath
 let root = Path.Combine(repo, "artifacts", "MultithreadedTasks", DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff"))
 let cwd = Path.Combine(root, "unrelated-cwd")
 Directory.CreateDirectory cwd |> ignore
@@ -58,7 +58,7 @@ let tfm =
     let matched = Regex.Match(props, @"<FSharpNetCoreProductTargetFramework[^>]*>(net\d+\.\d+)</FSharpNetCoreProductTargetFramework>")
     if not matched.Success then failwith "Could not determine FSharpNetCoreProductTargetFramework from eng/TargetFrameworks.props"
     matched.Groups[1].Value
-let sdkPath = Path.Combine(repo, ".dotnet", "sdk", sdk.Trim())
+let sdkPath = Path.Combine(Path.GetDirectoryName dotnet, "sdk", sdk.Trim())
 let product = Path.Combine(repo, "artifacts", "bin", "fsc", configuration, tfm)
 let taskProduct = Path.Combine(repo, "artifacts", "bin", "FSharp.Build", configuration, "netstandard2.0")
 let taskAssembly = Path.Combine(taskProduct, "FSharp.Build.dll")
