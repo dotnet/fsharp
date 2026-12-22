@@ -18,6 +18,8 @@
 		<PackageReference Include="Microsoft.VisualStudio.ProjectSystem.Query" />
 		<!-- Pinned below the central version to match this VS extension's 17.13 tooling baseline. -->
 		<PackageReference Include="Microsoft.VisualStudio.Threading" VersionOverride="17.13.2" />
+		<!-- Pinned below the central version: RpcContracts >= 18.11 pulls Microsoft.NET.StringTools 18.7.x, which does not support net8.0. -->
+		<PackageReference Include="Microsoft.VisualStudio.RpcContracts" VersionOverride="18.9.453" />
 		<!--<PackageReference Include="Microsoft.VisualStudio.OpenTelemetry.ClientExtensions" Version="0.1.718-beta" />
 		<PackageReference Include="Microsoft.VisualStudio.OpenTelemetry.Collector" Version="0.1.718-beta" />
 		<PackageReference Include="OpenTelemetry" Version="1.11.2" />

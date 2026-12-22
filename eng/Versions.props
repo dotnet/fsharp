@@ -19,7 +19,7 @@
     <!-- F# Version components -->
     <FSMajorVersion>11</FSMajorVersion>
     <FSMinorVersion>0</FSMinorVersion>
-    <FSBuildVersion>102</FSBuildVersion>
+    <FSBuildVersion>103</FSBuildVersion>
     <FSRevisionVersion>0</FSRevisionVersion>
     <!-- -->
     <!-- F# Language version -->
@@ -100,6 +100,9 @@
     <SystemSecurityCryptographyXmlCentralVersion>$(SystemSecurityCryptographyXmlVersion)</SystemSecurityCryptographyXmlCentralVersion>
     <SystemCollectionsImmutableCentralVersion>$(SystemCollectionsImmutableVersion)</SystemCollectionsImmutableCentralVersion>
     <SystemReflectionMetadataCentralVersion>$(SystemReflectionMetadataVersion)</SystemReflectionMetadataCentralVersion>
+    <!-- Roslyn 5.12 / Microsoft.VisualStudio.SDK 18.12.x pull these at >= 10.0.10 (same floor rationale). -->
+    <SystemCompositionCentralVersion>$(SystemCompositionVersion)</SystemCompositionCentralVersion>
+    <SystemDiagnosticsDiagnosticSourceCentralVersion>$(SystemDiagnosticsDiagnosticSourceVersion)</SystemDiagnosticsDiagnosticSourceCentralVersion>
   </PropertyGroup>
 
   <PropertyGroup>
@@ -108,6 +111,8 @@
     <SystemSecurityCryptographyXmlCentralVersion Condition="$([MSBuild]::VersionLessThan('$(SystemSecurityCryptographyXmlVersion)', '$(SystemRuntimeCentralFloorVersion)'))">$(SystemRuntimeCentralFloorVersion)</SystemSecurityCryptographyXmlCentralVersion>
     <SystemCollectionsImmutableCentralVersion Condition="$([MSBuild]::VersionLessThan('$(SystemCollectionsImmutableVersion)', '$(SystemRuntimeCentralFloorVersion)'))">$(SystemRuntimeCentralFloorVersion)</SystemCollectionsImmutableCentralVersion>
     <SystemReflectionMetadataCentralVersion Condition="$([MSBuild]::VersionLessThan('$(SystemReflectionMetadataVersion)', '$(SystemRuntimeCentralFloorVersion)'))">$(SystemRuntimeCentralFloorVersion)</SystemReflectionMetadataCentralVersion>
+    <SystemCompositionCentralVersion Condition="$([MSBuild]::VersionLessThan('$(SystemCompositionVersion)', '$(SystemRuntimeCentralFloorVersion)'))">$(SystemRuntimeCentralFloorVersion)</SystemCompositionCentralVersion>
+    <SystemDiagnosticsDiagnosticSourceCentralVersion Condition="$([MSBuild]::VersionLessThan('$(SystemDiagnosticsDiagnosticSourceVersion)', '$(SystemRuntimeCentralFloorVersion)'))">$(SystemRuntimeCentralFloorVersion)</SystemDiagnosticsDiagnosticSourceCentralVersion>
   </PropertyGroup>
 
   <PropertyGroup>
@@ -117,9 +122,9 @@
     <SystemReflectionEmitVersion>4.7.0</SystemReflectionEmitVersion>
 
     <!-- Shared version groups referenced by multiple PackageVersion entries in eng/Packages.props. -->
-    <!-- Shared pin for the editor packages in eng/Packages.props; must match 18.9.123 (resolved transitively
-         via Microsoft.VisualStudio.SDK 18.9.496). Full NU1109 rationale lives there, next to the 18.9.x pins. -->
-    <VisualStudioEditorPackagesVersion>18.9.123</VisualStudioEditorPackagesVersion>
+    <!-- Shared pin for the editor packages in eng/Packages.props; must match 18.12.46 (resolved transitively
+         via Microsoft.VisualStudio.SDK 18.12.772). Full NU1109 rationale lives there, next to the VS SDK pins. -->
+    <VisualStudioEditorPackagesVersion>18.12.46</VisualStudioEditorPackagesVersion>
     <MicrosoftVisualStudioExtensibilityTestingVersion>0.1.800-beta</MicrosoftVisualStudioExtensibilityTestingVersion>
 
     <!-- Read by name by the Arcade SDK (tools/VisualStudio.targets injects it into VSIX projects), so it must
