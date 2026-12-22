@@ -1586,7 +1586,7 @@ let private writeProject (checker: FSharpChecker) (dir: string) files references
         SourceFiles = List.toArray paths
         OtherOptions =
             [| yield! baseOptions.OtherOptions
-               "--out:" + output projectFileName
+               yield "--out:" + output projectFileName
                for (r: FSharpProjectOptions) in references -> "-r:" + output r.ProjectFileName |]
         ReferencedProjects =
             [| for (r: FSharpProjectOptions) in references ->
@@ -1602,7 +1602,7 @@ let ``Same file name in different folders gets a numbered module name`` (row: in
 
         for files, expected in List.zip steps expectedNames do
             let options = writeProject checker dir files []
-            let relative (path: string) = Path.GetRelativePath(dir, path).Replace('\\', '/')
+            let relative (path: string) = path.Substring(dir.Length + 1).Replace('\\', '/')
 
             let! projectResults = checker.ParseAndCheckProject(options)
             let actual = [ for f in projectResults.AssemblyContents.ImplementationFiles -> relative f.FileName, f.QualifiedName ]
