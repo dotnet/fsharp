@@ -242,7 +242,7 @@ let s input =
         |> asLibrary |> withOptimize |> compile |> shouldSucceed
         |> fun result -> Assert.True(ilSize result < 4000, $"IL: {ilSize result}")
 
-    [<Fact>]
+    [<FactForNETCOREAPP>]
     let ``Issue 20632 - delayed sequences lower shared states`` () =
         FSharp (header + """let s input p =
     Seq.delay (fun () ->
