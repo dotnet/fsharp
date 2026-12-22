@@ -645,6 +645,20 @@ let result2 = s.(*2*)IsHyperbolicCaseWithLongName
         Assert.Empty(classify edited (TextSpan(0, editedText.Length)))
 
     [<Fact>]
+    member _.``Semantic classification forgets the last good lookup when the document closes``() =
+        let source = "let x = 1\nlet y = 2"
+        let document = openDocument source
+        let text = sourceTextOf document
+        Assert.NotEmpty(classify document (TextSpan(0, text.Length)))
+
+        clearProjectOptions document
+        (document.Project.Solution.Workspace :?> AdhocWorkspace).CloseDocument document.Id
+        let reopened = document.WithText(SourceText.From source)
+
+        // The workspace raises DocumentClosed on its own queue.
+        Assert.True(SpinWait.SpinUntil((fun () -> Seq.isEmpty (classify reopened (TextSpan(0, text.Length)))), TimeSpan.FromSeconds 10.))
+
+    [<Fact>]
     member _.``Semantic classification without project options and without an earlier result returns nothing and caches nothing``() =
         let document = openDocumentWithoutProjectOptions "let x = 1"
         let text = sourceTextOf document
