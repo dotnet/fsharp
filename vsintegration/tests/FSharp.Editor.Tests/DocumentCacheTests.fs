@@ -65,6 +65,19 @@ type DocumentCacheTests() =
             "A change to another file of the project must invalidate the cached value."
         )
 
+    // The other file's module name follows its file name, yet no version of the project moves.
+    [<Fact>]
+    member _.``A cached value is invalidated when another file of the project is renamed``() =
+        use cache = new DocumentCache<string>("DocumentCacheTests")
+        let otherId, targetId, workspace = openTwoFileProject ()
+
+        setValue cache (workspace.CurrentSolution.GetDocument targetId) "cached"
+
+        let renamed =
+            workspace.CurrentSolution.WithDocumentFilePath(otherId, @"C:\Renamed.fs")
+
+        Assert.True((tryGetValue cache (renamed.GetDocument targetId)).IsNone)
+
     [<Fact>]
     member _.``A cached value survives when nothing about the project has changed``() =
         use cache = new DocumentCache<string>("DocumentCacheTests")
