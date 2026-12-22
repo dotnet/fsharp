@@ -124,14 +124,15 @@ module Internal =
                 nodes[id] <- { node with Value = Some value }
                 value
 
-        member this.GetDependenciesOf(identifier: 'Id) =
+        // Copies, so callers can enumerate them outside the lock and while mutating the graph.
+        member this.GetDependenciesOf(identifier: 'Id) : 'Id seq =
             match dependencies.TryGetValue identifier with
-            | true, set -> set |> Seq.map id
+            | true, set -> Seq.toArray set
             | false, _ -> Seq.empty
 
-        member this.GetDependentsOf(identifier: 'Id) =
+        member this.GetDependentsOf(identifier: 'Id) : 'Id seq =
             match dependents.TryGetValue identifier with
-            | true, set -> set |> Seq.map id
+            | true, set -> Seq.toArray set
             | false, _ -> Seq.empty
 
         member this.AddDependency(node: 'Id, dependsOn: 'Id) =
@@ -195,7 +196,7 @@ module Internal =
             | false, _ -> ()
 
         member this.Debug_GetNodes(predicate: 'Id -> bool) : DependencyNode<'Id, 'Val> seq =
-            nodes.Values |> Seq.filter (fun node -> predicate node.Id)
+            nodes.Values |> Seq.filter (fun node -> predicate node.Id) |> Seq.toArray :> _
 
         member _.Debug_RenderMermaid(?mapping) =
 
