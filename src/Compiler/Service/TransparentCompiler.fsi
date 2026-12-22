@@ -29,9 +29,6 @@ type internal TcInfo =
         tcState: TcState
         tcEnvAtEndOfFile: TcEnv
 
-        /// Disambiguation table for module names
-        moduleNamesDict: ModuleNamesDict
-
         topAttribs: TopAttribs option
 
         latestCcuSigForFile: ModuleOrNamespaceType option
@@ -54,9 +51,6 @@ type internal TcInfo =
 type internal TcIntermediate =
     {
         finisher: Finisher<NodeToTypeCheck, TcState, PartialResult>
-
-        /// Disambiguation table for module names
-        moduleNamesDict: ModuleNamesDict
 
         /// Accumulated diagnostics, last file first
         tcDiagnosticsRev: PhasedDiagnostic array list

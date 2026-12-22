@@ -1525,3 +1525,104 @@ let b : int = ExtraIdentUserNeverWroteRulezzz
         Assert.Equal(0, checker.Caches.ParseFile.Count)
         Assert.Equal(1, checker.Caches.ParseFileWithoutProject.Count)
     }
+
+/// Per row: the steps, each with all files in compile order, and the expected qualified names of the implementation files after each step.
+let private sameNameRows: Map<int, (string * string) list list * (string * string) list list> =
+    let typesA = "A/Types.fs", "namespace A\ntype TA = int"
+    let typesBUsesA = "B/Types.fs", "namespace B\nopen A\ntype TB = TA"
+    let typesC = "C/Types.fs", "namespace C\ntype TC = int"
+    let pairsInAandB =
+        [ "A/Types.fsi", "namespace A\ntype TA = int"
+          typesA
+          "B/Types.fsi", "namespace B\ntype TB = string"
+          "B/Types.fs", "namespace B\ntype TB = string" ]
+    let otherX body = "X/Other.fs", $"namespace X\ntype TX = %s{body}"
+
+    Map [
+        1, ([ [ "A/Types.fsi", "namespace A\ntype TA = int"; typesA; otherX "int"; "B/Types.fs", "namespace B\nopen A\nopen X\ntype TB = TA * TX" ] ],
+            [ [ "A/Types.fsi", "Types"; "X/Other.fs", "Other"; "B/Types.fs", "Types___2" ] ])
+        2, ([ [ typesA; "B/Types.fs", "namespace B\ntype TB = int" ] ],
+            [ [ "A/Types.fs", "Types"; "B/Types.fs", "Types___2" ] ])
+        3, ([ [ typesA; "B/Types.fs", "namespace B\ntype TB = int"; typesC ] ],
+            [ [ "A/Types.fs", "Types"; "B/Types.fs", "Types___2"; "C/Types.fs", "Types___3" ] ])
+        4, ([ pairsInAandB ], [ [ "A/Types.fsi", "Types"; "B/Types.fsi", "Types___2" ] ])
+        5, ([ [ typesA; typesBUsesA ]; [ typesA; typesC; typesBUsesA ] ],
+            [ [ "A/Types.fs", "Types"; "B/Types.fs", "Types___2" ]
+              [ "A/Types.fs", "Types"; "C/Types.fs", "Types___2"; "B/Types.fs", "Types___3" ] ])
+        6, ([ [ typesA; otherX "int"; typesBUsesA ]; [ typesA; otherX "string"; typesBUsesA ] ],
+            List.replicate 2 [ "A/Types.fs", "Types"; "X/Other.fs", "Other"; "B/Types.fs", "Types___2" ])
+        7, ([ [ "A/Types.fs", "module A.Types\nlet a = 1"; "B/Types.fs", "module B.Types\nlet b = A.Types.a" ] ],
+            [ [ "A/Types.fs", "A.Types"; "B/Types.fs", "B.Types" ] ])
+    ]
+
+let sameNameCases: obj[] seq =
+    seq {
+        for row in sameNameRows.Keys do
+            for useTransparentCompiler in [ false; true ] -> [| box row; box useTransparentCompiler |]
+    }
+
+let private messages (diagnostics: FSharpDiagnostic[]) =
+    diagnostics |> Array.map (fun d -> $"{d.Message} ({d.FileName})")
+
+/// Writes the files that changed and returns options for a project in dir with the files in the given order.
+let private writeProject (checker: FSharpChecker) (dir: string) files references =
+    let paths =
+        [ for relativePath: string, source: string in files ->
+            let path = Path.Combine(Array.append [| dir |] (relativePath.Split '/'))
+            if not (File.Exists path && File.ReadAllText path = source) then
+                Directory.CreateDirectory(Path.GetDirectoryName path) |> ignore
+                File.WriteAllText(path, source)
+            path ]
+
+    let projectFileName = Path.Combine(dir, "Project.fsproj")
+    let output projectFileName = Path.ChangeExtension(projectFileName, ".dll")
+
+    let baseOptions, _ =
+        checker.GetProjectOptionsFromScript("file.fsx", SourceText.ofString "", assumeDotNetFramework = false)
+        |> Async.RunSynchronously
+
+    { baseOptions with
+        ProjectFileName = projectFileName
+        SourceFiles = List.toArray paths
+        OtherOptions =
+            [| yield! baseOptions.OtherOptions
+               "--out:" + output projectFileName
+               for (r: FSharpProjectOptions) in references -> "-r:" + output r.ProjectFileName |]
+        ReferencedProjects =
+            [| for (r: FSharpProjectOptions) in references ->
+                FSharpReferencedProject.FSharpReference(output r.ProjectFileName, r) |] }
+
+[<Theory>]
+[<MemberData(nameof sameNameCases)>]
+let ``Same file name in different folders gets a numbered module name`` (row: int) (useTransparentCompiler: bool) =
+    task {
+        let checker = FSharpChecker.Create(keepAssemblyContents = true, useTransparentCompiler = useTransparentCompiler)
+        let dir = TestFramework.createTemporaryDirectory().FullName
+        let steps, expectedNames = sameNameRows[row]
+
+        for files, expected in List.zip steps expectedNames do
+            let options = writeProject checker dir files []
+            let relative (path: string) = Path.GetRelativePath(dir, path).Replace('\\', '/')
+
+            let! projectResults = checker.ParseAndCheckProject(options)
+            let actual = [ for f in projectResults.AssemblyContents.ImplementationFiles -> relative f.FileName, f.QualifiedName ]
+            Assert.Empty(projectResults.Diagnostics |> messages)
+            Assert.Equal<(string * string) list>(expected, actual)
+
+            let lastFile = Array.last options.SourceFiles
+            let! _, answer = checker.ParseAndCheckFileInProject(lastFile, 0, SourceText.ofString (File.ReadAllText lastFile), options)
+            match answer with
+            | FSharpCheckFileAnswer.Succeeded results ->
+                Assert.Empty(results.Diagnostics |> messages)
+                Assert.Equal(snd (List.last expected), results.ImplementationFile.Value.QualifiedName)
+            | FSharpCheckFileAnswer.Aborted -> failwith "the check was aborted"
+
+        if row = 4 then
+            // Partial type checking checks a referenced project from its signatures only.
+            let checker = FSharpChecker.Create(enablePartialTypeChecking = true, useTransparentCompiler = useTransparentCompiler)
+            let referencedOptions = writeProject checker dir (List.last steps) []
+            let options =
+                writeProject checker (TestFramework.createTemporaryDirectory().FullName) [ "Use.fs", "module Use\nopen A\nopen B\nlet x : TA * TB = 1, \"\"" ] [ referencedOptions ]
+            let! projectResults = checker.ParseAndCheckProject(options)
+            Assert.Empty(projectResults.Diagnostics |> messages)
+    }

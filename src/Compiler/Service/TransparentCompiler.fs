@@ -52,9 +52,6 @@ type internal TcInfo =
         tcState: TcState
         tcEnvAtEndOfFile: TcEnv
 
-        /// Disambiguation table for module names
-        moduleNamesDict: ModuleNamesDict
-
         topAttribs: TopAttribs option
 
         latestCcuSigForFile: ModuleOrNamespaceType option
@@ -80,9 +77,6 @@ type internal TcIntermediate =
     {
         finisher: Finisher<NodeToTypeCheck, TcState, PartialResult>
         //tcEnvAtEndOfFile: TcEnv
-
-        /// Disambiguation table for module names
-        moduleNamesDict: ModuleNamesDict
 
         /// Accumulated diagnostics, last file first
         tcDiagnosticsRev: PhasedDiagnostic[] list
@@ -780,7 +774,6 @@ type internal TransparentCompiler
                     topAttribs = None
                     latestCcuSigForFile = None
                     tcDiagnosticsRev = [ initialErrors ]
-                    moduleNamesDict = Map.empty
                     tcDependencyFiles = basicDependencies
                     sigNameOpt = None
                     graphNode = None
@@ -1522,9 +1515,6 @@ type internal TransparentCompiler
                     file.ParseDiagnostics
                     |> Array.exists (fun diagnostic -> diagnostic.Severity = FSharpDiagnosticSeverity.Error)
 
-                let input, moduleNamesDict =
-                    DeduplicateParsedInputModuleName prevTcInfo.moduleNamesDict input
-
                 //let! ct = NodeCode.CancellationToken
 
                 try
@@ -1551,7 +1541,6 @@ type internal TransparentCompiler
                     return
                         {
                             finisher = finisher
-                            moduleNamesDict = moduleNamesDict
                             tcDiagnosticsRev = [ errHandler.CollectedPhasedDiagnostics ]
                             tcDependencyFiles = [ fileName ]
                             sink = sink
@@ -1591,7 +1580,6 @@ type internal TransparentCompiler
                             { tcInfo with
                                 tcState = tcState
                                 tcEnvAtEndOfFile = tcEnvAtEndOfFile
-                                moduleNamesDict = tcIntermediate.moduleNamesDict
                                 topAttribs = Some topAttribs
                                 tcDiagnosticsRev = tcIntermediate.tcDiagnosticsRev @ tcInfo.tcDiagnosticsRev
                                 tcDependencyFiles = tcIntermediate.tcDependencyFiles @ tcInfo.tcDependencyFiles
@@ -1646,6 +1634,24 @@ type internal TransparentCompiler
 
         }
 
+    /// Numbers the module names of files with the same name in different folders in project order, as fsc does.
+    let deduplicateModuleNames (parsedFiles: FSharpParsedFile[]) =
+        (Map.empty, parsedFiles)
+        ||> Array.mapFold (fun moduleNamesDict parsedFile ->
+            let input, moduleNamesDict =
+                DeduplicateParsedInputModuleName moduleNamesDict parsedFile.ParsedInput
+
+            FSharpParsedFile(
+                parsedFile.FileName,
+                (parsedFile :> IFileSnapshot).Version,
+                parsedFile.SourceText,
+                input,
+                parsedFile.ParseDiagnostics,
+                parsedFile.WarnScopes
+            ),
+            moduleNamesDict)
+        |> fst
+
     let parseSourceFiles (projectSnapshot: ProjectSnapshotWithSources) tcConfig =
         async {
             let! parsedInputs =
@@ -1653,7 +1659,12 @@ type internal TransparentCompiler
                 |> Seq.map (ComputeParseFile projectSnapshot tcConfig)
                 |> MultipleDiagnosticsLoggers.Parallel
 
-            return ProjectSnapshotBase<_>(projectSnapshot.ProjectConfig, projectSnapshot.ReferencedProjects, parsedInputs)
+            return
+                ProjectSnapshotBase<_>(
+                    projectSnapshot.ProjectConfig,
+                    projectSnapshot.ReferencedProjects,
+                    deduplicateModuleNames parsedInputs
+                )
         }
 
     /// Parse the files of a project, except the implementation files that have a signature file before them.
@@ -1716,7 +1727,12 @@ type internal TransparentCompiler
 
                         FSharpParsedFile(file.FileName, file.Version, file.Source, placeholder, [||], None))
 
-            return ProjectSnapshotBase<_>(projectSnapshot.ProjectConfig, projectSnapshot.ReferencedProjects, parsedFiles)
+            return
+                ProjectSnapshotBase<_>(
+                    projectSnapshot.ProjectConfig,
+                    projectSnapshot.ReferencedProjects,
+                    deduplicateModuleNames parsedFiles
+                )
         }
 
     // Type check file and all its dependencies
