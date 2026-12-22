@@ -439,6 +439,9 @@ type TcConfigBuilder =
 
         mutable parallelIlxGen: bool
 
+        /// Keep --test:HotReloadClassStateMachines consistent across the baseline and all updates.
+        mutable emitHotReloadClassStateMachines: bool
+
         mutable emitMetadataAssembly: MetadataAssemblyGeneration
 
         mutable preferredUiLang: string option
@@ -777,6 +780,8 @@ type TcConfig =
     member parallelParsing: bool
 
     member parallelIlxGen: bool
+
+    member emitHotReloadClassStateMachines: bool
 
     member emitMetadataAssembly: MetadataAssemblyGeneration
 
