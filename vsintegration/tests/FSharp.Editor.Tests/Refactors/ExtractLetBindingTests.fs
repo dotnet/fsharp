@@ -370,6 +370,17 @@ let f: string -> int =
     let extracted: string -> int = fun x -> x.Length
     extracted
 """)>]
+[<InlineData("Lambda without parentheses keeps the type of its let",
+             extractToLetBinding,
+             """
+let f: string -> int = fun x -> x.Length
+""",
+             "fun x -> x.Length",
+             """
+let f: string -> int =
+    let extracted: string -> int = fun x -> x.Length
+    extracted
+""")>]
 [<InlineData("Lambda over a type parameter of its function",
              extractToLetBinding,
              """

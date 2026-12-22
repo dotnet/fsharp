@@ -560,13 +560,14 @@ let rec private hasInferredTypeVariable (ty: FSharpType) =
         && ty.GenericArguments |> Seq.exists hasInferredTypeVariable
 
 let tryFunctionTypeText (checkResults: FSharpCheckFileResults) (target: ExtractionTarget) =
-    let parenthesizedFunction =
+    let recordedFunction =
         match target.Expr, target.Path with
         | SynExpr.Paren(expr = SynExpr.Lambda _ | SynExpr.MatchLambda _; range = m), _
-        | (SynExpr.Lambda _ | SynExpr.MatchLambda _), SyntaxNode.SynExpr(SynExpr.Paren(range = m)) :: _ -> ValueSome m
+        | (SynExpr.Lambda _ | SynExpr.MatchLambda _), SyntaxNode.SynExpr(SynExpr.Paren(range = m)) :: _
+        | (SynExpr.Lambda(range = m) | SynExpr.MatchLambda(range = m)), _ -> ValueSome m
         | _ -> ValueNone
 
-    parenthesizedFunction
+    recordedFunction
     |> ValueOption.bind (fun m ->
         match checkResults.TryGetCapturedType m, checkResults.TryGetCapturedDisplayContext m with
         | Some ty, Some displayContext when ty.StripAbbreviations().IsFunctionType && not (hasInferredTypeVariable ty) ->
