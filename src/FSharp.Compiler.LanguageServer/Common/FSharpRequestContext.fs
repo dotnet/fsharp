@@ -1,165 +1,94 @@
 ﻿namespace FSharp.Compiler.LanguageServer.Common
 
 open Microsoft.CommonLanguageServerProtocol.Framework
+open Microsoft.VisualStudio.LanguageServer.Protocol
+open System
+open System.Collections.Concurrent
 open System.Threading
 open System.Threading.Tasks
 
-open System
-open System.Collections.Generic
-open Microsoft.VisualStudio.LanguageServer.Protocol
-
-open FSharp.Compiler.CodeAnalysis
-open FSharp.Compiler.EditorServices
-open FSharp.Compiler.Tokenization
-
-open System.Threading
 open FSharp.Compiler.CodeAnalysis.Workspace
+open FSharp.Compiler.CodeAnalysis.ProjectSnapshot
+open FSharp.Compiler.LanguageServer
 
 #nowarn "57"
 
-module TokenTypes =
+/// Document state captured in request queue order, before later notifications can change the workspace.
+type internal RequestDocument =
+    {
+        Uri: Uri
+        ExplicitContext: FSharpProjectIdentifier option
+        ActiveContext: FSharpProjectIdentifier option
+        Snapshot: FSharpProjectSnapshot option
+    }
 
-    [<return: Struct>]
-    let (|LexicalClassification|_|) (tok: FSharpToken) =
-        if tok.IsKeyword then
-            ValueSome SemanticTokenTypes.Keyword
-        elif tok.IsNumericLiteral then
-            ValueSome SemanticTokenTypes.Number
-        elif tok.IsCommentTrivia then
-            ValueSome SemanticTokenTypes.Comment
-        elif tok.IsStringLiteral then
-            ValueSome SemanticTokenTypes.String
-        else
-            ValueNone
+type FSharpRequestContext
+    private
+    (
+        lspServices: ILspServices,
+        logger: ILspLogger,
+        workspace: FSharpWorkspace,
+        activeProjectContexts: ConcurrentDictionary<string, FSharpProjectIdentifier>,
+        openDocuments: ConcurrentDictionary<string, byte>,
+        document: Task<RequestDocument> option
+    ) =
+    new(lspServices, logger, workspace) =
+        FSharpRequestContext(lspServices, logger, workspace, ConcurrentDictionary(pathComparer), ConcurrentDictionary(pathComparer), None)
 
-    // Tokenizes the source code and returns a list of token ranges and their SemanticTokenTypes
-    let GetSyntacticTokenTypes (source: FSharp.Compiler.Text.ISourceText) (fileName: string) =
-        let mutable tokRangesAndTypes = []
+    /// The document state captured when the request was dequeued, if its handler identifies a text document.
+    member internal _.Document = document
 
-        let tokenCallback =
-            fun (tok: FSharpToken) ->
-                match tok with
-                | LexicalClassification tokType -> tokRangesAndTypes <- (tok.Range, tokType) :: tokRangesAndTypes
-                | _ -> ()
+    member internal this.CaptureDocument(textDocument: TextDocumentIdentifier) =
+        let explicitContext = tryGetProjectContext textDocument
+        let activeContext = this.TryGetActiveProjectContext textDocument.Uri
 
-        FSharpLexer.Tokenize(
-            source,
-            tokenCallback,
-            flags =
-                (FSharpLexerFlags.Default
-                 &&& ~~~FSharpLexerFlags.Compiling
-                 &&& ~~~FSharpLexerFlags.UseLexFilter),
-            filePath = fileName
-        )
+        let candidates = this.SyntheticProjects.ProjectsFor textDocument.Uri
 
-        tokRangesAndTypes
+        let snapshot =
+            Option.orElse activeContext explicitContext
+            |> Option.bind (fun context -> candidates |> Array.tryFind (fun snapshot -> snapshot.Identifier = context))
+            |> Option.orElse (Array.tryHead candidates)
 
-    let FSharpTokenTypeToLSP (fst: SemanticClassificationType) =
-        // XXX kinda arbitrary mapping
-        match fst with
-        | SemanticClassificationType.ReferenceType -> SemanticTokenTypes.Class
-        | SemanticClassificationType.ValueType -> SemanticTokenTypes.Struct
-        | SemanticClassificationType.UnionCase -> SemanticTokenTypes.Enum
-        | SemanticClassificationType.UnionCaseField -> SemanticTokenTypes.EnumMember
-        | SemanticClassificationType.Function -> SemanticTokenTypes.Function
-        | SemanticClassificationType.Property -> SemanticTokenTypes.Property
-        | SemanticClassificationType.Module -> SemanticTokenTypes.Type
-        | SemanticClassificationType.Namespace -> SemanticTokenTypes.Namespace
-        | SemanticClassificationType.Interface -> SemanticTokenTypes.Interface
-        | SemanticClassificationType.TypeArgument -> SemanticTokenTypes.TypeParameter
-        | SemanticClassificationType.Operator -> SemanticTokenTypes.Operator
-        | SemanticClassificationType.Method -> SemanticTokenTypes.Method
-        | SemanticClassificationType.ExtensionMethod -> SemanticTokenTypes.Method
-        | SemanticClassificationType.Field -> SemanticTokenTypes.Property
-        | SemanticClassificationType.Event -> SemanticTokenTypes.Event
-        | SemanticClassificationType.Delegate -> SemanticTokenTypes.Function
-        | SemanticClassificationType.NamedArgument -> SemanticTokenTypes.Parameter
-        | SemanticClassificationType.LocalValue -> SemanticTokenTypes.Variable
-        | SemanticClassificationType.Plaintext -> SemanticTokenTypes.String
-        | SemanticClassificationType.Type -> SemanticTokenTypes.Type
-        | SemanticClassificationType.Printf -> SemanticTokenTypes.Keyword
-        | _ -> SemanticTokenTypes.Comment
+        {
+            Uri = textDocument.Uri
+            ExplicitContext = explicitContext
+            ActiveContext = activeContext
+            Snapshot = snapshot
+        }
 
-    let toIndex (x: string) =
-        SemanticTokenTypes.AllTypes |> Seq.findIndex (fun y -> y = x)
+    member internal this.WithDocument(textDocument: TextDocumentIdentifier) =
+        let document =
+            // Capture failures fault this request; exceptions thrown while the queue creates contexts stop the server.
+            try
+                Task.FromResult(this.CaptureDocument textDocument)
+            with error ->
+                Task.FromException<RequestDocument> error
 
-type FSharpRequestContext(lspServices: ILspServices, logger: ILspLogger, workspace: FSharpWorkspace) =
+        FSharpRequestContext(lspServices, logger, workspace, activeProjectContexts, openDocuments, Some document)
+
+    member internal _.IsDocumentOpen(uri: Uri) = openDocuments.ContainsKey uri.LocalPath
+    member internal _.OpenDocument(uri: Uri) = openDocuments[uri.LocalPath] <- 0uy
+
+    member internal _.CloseDocument(uri: Uri) =
+        openDocuments.TryRemove uri.LocalPath |> ignore
+
     member _.LspServices = lspServices
     member _.Logger = logger
     member _.Workspace = workspace
 
-    member this.GetSemanticTokensForFile(file) =
-        task {
-            let! scv = this.Workspace.Query.GetSemanticClassification file
-            let! source = this.Workspace.Query.GetSource file
+    member _.SyntheticProjects: SyntheticProjects =
+        lspServices.GetRequiredService<SyntheticProjects>()
 
-            match scv, source with
-            | Some view, Some source ->
+    member _.TryGetActiveProjectContext(uri: Uri) =
+        match activeProjectContexts.TryGetValue uri.LocalPath with
+        | true, identifier -> Some identifier
+        | _ -> None
 
-                let tokens = ResizeArray()
+    member _.SetActiveProjectContext(uri: Uri, identifier) =
+        activeProjectContexts[uri.LocalPath] <- identifier
 
-                view.ForEach(fun item ->
-                    let range = item.Range
-                    let tokenType = item.Type |> TokenTypes.FSharpTokenTypeToLSP |> TokenTypes.toIndex
-                    tokens.Add(range, tokenType))
-
-                let syntacticClassifications =
-                    TokenTypes.GetSyntacticTokenTypes source file.LocalPath
-                    |> Seq.map (fun (r, t) -> (r, TokenTypes.toIndex t))
-
-                let allTokens = Seq.append tokens syntacticClassifications
-
-                let lspFormatTokens =
-                    allTokens
-                    |> Seq.map (fun (r, tokType) ->
-                        let length = r.EndColumn - r.StartColumn // XXX Does not deal with multiline tokens?
-
-                        {|
-                            startLine = r.StartLine - 1
-                            startCol = r.StartColumn
-                            length = length
-                            tokType = tokType
-                            tokMods = 0
-                        |})
-                    //(startLine, startCol, length, tokType, tokMods))
-                    |> Seq.sortWith (fun x1 x2 ->
-                        let c = x1.startLine.CompareTo(x2.startLine)
-                        if c <> 0 then c else x1.startCol.CompareTo(x2.startCol))
-
-                let tokensRelative =
-                    lspFormatTokens
-                    |> Seq.append
-                        [|
-                            {|
-                                startLine = 0
-                                startCol = 0
-                                length = 0
-                                tokType = 0
-                                tokMods = 0
-                            |}
-                        |]
-                    |> Seq.pairwise
-                    |> Seq.map (fun (prev, this) ->
-                        {|
-                            startLine = this.startLine - prev.startLine
-                            startCol =
-                                (if prev.startLine = this.startLine then
-                                     this.startCol - prev.startCol
-                                 else
-                                     this.startCol)
-                            length = this.length
-                            tokType = this.tokType
-                            tokMods = this.tokMods
-                        |})
-
-                return
-                    tokensRelative
-                    |> Seq.map (fun tok -> [| tok.startLine; tok.startCol; tok.length; tok.tokType; tok.tokMods |])
-                    |> Seq.concat
-                    |> Seq.toArray
-
-            | _ -> return [||]
-        }
+    member _.ClearActiveProjectContext(uri: Uri) =
+        activeProjectContexts.TryRemove uri.LocalPath |> ignore
 
 type ContextHolder(workspace, lspServices: ILspServices) =
 
@@ -177,11 +106,17 @@ type FShapRequestContextFactory(lspServices: ILspServices) =
 
     override _.CreateRequestContextAsync<'TRequestParam>
         (
-            _queueItem: IQueueItem<FSharpRequestContext>,
-            _methodHandler: IMethodHandler,
-            _requestParam: 'TRequestParam,
+            _queueItem: QueueItem<FSharpRequestContext>,
+            methodHandler: IMethodHandler,
+            requestParam: 'TRequestParam,
             _cancellationToken: CancellationToken
         ) =
-        lspServices.GetRequiredService<ContextHolder>()
-        |> _.GetContext()
-        |> Task.FromResult
+        let context = lspServices.GetRequiredService<ContextHolder>().GetContext()
+
+        let context =
+            match methodHandler with
+            | :? ITextDocumentIdentifierHandler<'TRequestParam, TextDocumentIdentifier> as handler ->
+                context.WithDocument(handler.GetTextDocumentIdentifier requestParam)
+            | _ -> context
+
+        Task.FromResult context

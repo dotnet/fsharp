@@ -403,5 +403,6 @@ attempt a minimal fix through safe outputs. Do not spawn a sub-agent.
    (or delivery `patch`, or status `failed`, `blocked`, `not-needed` with
    delivery `none`). Small fork fixes may also have exact inline suggestions.
    Targets are fixed by the workflow; never attempt to override them.
-6. Revalidate both the PR head and merge revisions before the first output.
-   Stop with `noop` if either changed.
+6. Follow the playbook's PR revalidation before editing and before queueing
+   any publication output. Stop with `noop` if the PR is closed or either
+   revision changed or cannot be verified.
