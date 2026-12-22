@@ -37,6 +37,8 @@ type internal SymbolEnv =
 
     member tcValF: ConstraintSolver.TcValF
 
+    member infoReader: InfoReader
+
     /// Symbols for values and members, shared by stamp
     member MemberSymbolCache: ConcurrentDictionary<Stamp, obj>
 
