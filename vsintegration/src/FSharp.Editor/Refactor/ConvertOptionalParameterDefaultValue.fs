@@ -392,10 +392,6 @@ module private OptionalParameterDefaultValueConversion =
             |> ValueSome
         | _ -> ValueNone
 
-    let private leadingSpaces (line: TextLine) =
-        let text = line.ToString()
-        text.Length - text.TrimStart(' ').Length
-
     let private lineBreakOf (sourceText: SourceText) (line: TextLine) =
         match line.EndIncludingLineBreak - line.End with
         | 0 -> Environment.NewLine
@@ -479,7 +475,8 @@ module private OptionalParameterDefaultValueConversion =
                 else
                     ValueSome(TextChange(TextSpan(bodyStart, 0), $"{declaration}{lineBreak}{indent}"))
             | Some _ when body.Range.StartLine = body.Range.EndLine ->
-                let indent = String(' ', leadingSpaces memberLine + indentSize)
+                // The offside line starts at the keyword, which attributes can push right of the start of its line.
+                let indent = String(' ', trivia.LeadingKeyword.Range.StartColumn + indentSize)
                 let bodyStart = (spanOf sourceText body.Range).Start
 
                 let whiteSpaceBeforeBody =
@@ -826,10 +823,11 @@ type internal FSharpConvertOptionalParameterDefaultValueRefactoring [<ImportingC
                         | ValueSome definitionChanges when isStructSupported ->
                             let title = SR.UseFSharpStructOptionalParameter()
 
+                            // A state machine is reused by every call of one cancellable task, so preview and apply each get their own.
                             yield
                                 CodeAction.Create(
                                     title,
-                                    changedSolution document sourceText checkResults memberUse parameter definitionChanges,
+                                    (fun ct -> changedSolution document sourceText checkResults memberUse parameter definitionChanges ct),
                                     title
                                 )
                         | _ -> ()

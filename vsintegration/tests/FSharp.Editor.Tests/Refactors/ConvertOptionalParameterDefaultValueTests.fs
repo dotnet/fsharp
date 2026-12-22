@@ -253,6 +253,14 @@ let ``Shadowing default converts both ways`` (_scenario: string, fsharpForm: str
         x <- x + 1
         x""",
              "?x")>]
+[<InlineData("member after an attribute on its own line start",
+             """type C() =
+    [<CompiledName("X")>] member _.M([<Optional; DefaultParameterValue(5)>] x: int) = x + 1""",
+             """type C() =
+    [<CompiledName("X")>] member _.M(?x: int) =
+                              let x = defaultArg x 5
+                              x + 1""",
+             "x:")>]
 [<InlineData("body after a multi-line comment",
              """type C() =
     static member M([<Optional; DefaultParameterValue(7)>] x: int) =
