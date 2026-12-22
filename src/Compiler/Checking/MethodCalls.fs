@@ -1106,16 +1106,21 @@ let BuildFSharpMethodCall g m (ty, vref: ValRef) valUseFlags minst args =
         if vref.IsExtensionMember then
             // For extension members, FormalMethodTypars includes the enclosing type's
             // type parameters (AnalyzeTypeOfMemberVal treats all typars as method typars).
-            // The minst from the trait solution contains fresh type variables for all of them,
-            // but the enclosing type's type parameters may not be solved through trait matching
-            // (the trait solver constrains method-level typars, not enclosing-type typars).
-            // Use argsOfAppTy to get the concrete enclosing type args, then append
-            // the remaining method-specific type args from minst.
+            // An instance member's receiver fixes them, so take them from the support type.
+            // A static member's parameters may mention them in any shape (e.g. FSharpFunc<'Input[], _>),
+            // so keep what trait solving chose, except for typars absent from the member's signature,
+            // which trait solving cannot determine.
             let parentTyArgs = argsOfAppTy g ty
             if List.length minst < parentTyArgs.Length then
                 error(InternalError("BuildFSharpMethodCall: minst shorter than enclosing type args for extension member", m))
-            else
+            elif vref.IsInstanceMember then
                 parentTyArgs @ List.skip parentTyArgs.Length minst
+            else
+                let sigTypars = (freeInType CollectTyparsNoCaching tau).FreeTypars
+                minst |> List.mapi (fun i ty ->
+                    match List.tryItem i tpsorig with
+                    | Some tp when i < parentTyArgs.Length && not (sigTypars.Contains tp) -> parentTyArgs[i]
+                    | _ -> ty)
         else
             argsOfAppTy g ty @ minst
     if tpsorig.Length <> vtinst.Length then error(InternalError("BuildFSharpMethodCall: unexpected List.length mismatch", m))

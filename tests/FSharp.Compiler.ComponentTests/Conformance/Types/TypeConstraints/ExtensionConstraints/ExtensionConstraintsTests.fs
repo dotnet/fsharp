@@ -58,6 +58,45 @@ module ExtensionConstraintsTests =
     let ``Struct extension members solve SRTP constraints and run without invalid IL`` () =
         compileAndRunPreview "StructExtensionMemberSRTP.fs"
 
+    [<Theory>]
+    [<InlineData(true)>]
+    [<InlineData(false)>]
+    let ``Issue20860 - Static extension member on a generic type solving SRTP is called at the checked instantiation`` optimize =
+        createTest "ExtensionMemberOnGenericTypeSRTP.fs"
+        |> withLangVersionPreview
+        |> withOptimization optimize
+        |> compileAndRun
+        |> shouldSucceed
+        |> verifyPEFileWithSystemDlls
+        |> shouldSucceed
+
+    [<Fact>]
+    let ``Issue20860 - FSI prints a value built by a static extension member on a generic type solving SRTP`` () =
+        use script = new FSharpScript(langVersion = LangVersion.Preview)
+
+        let result, errors =
+            script.Eval """
+type FSharpFunc<'Input, 'Output> with
+    static member ToFunc (f: FSharpFunc<'Input[], 'Output>) =
+        System.Func<obj, 'Input[], 'Output>(fun _ args -> f args)
+
+type Helper =
+    static member inline toInvocable (x: ^T) =
+        ((^T or Helper) : (static member ToFunc : ^T -> _) x)
+
+Helper.toInvocable (fun (args: obj[]) -> box args.Length)"""
+
+        Assert.Empty errors
+
+        match result with
+        | Result.Ok (Some value) -> Assert.IsType<System.Func<obj, obj[], obj>>(value.ReflectionValue) |> ignore
+        | Result.Ok None -> failwith "Expected a value"
+        | Result.Error ex -> raise ex
+
+    [<Fact>]
+    let ``Issue20860 - Inline generic caller of a static extension member on a generic type keeps each instantiation`` () =
+        compileAndRunPreview "ExtensionMemberOnGenericTypeSRTPGenericCaller.fs"
+
     // @gusty's miniFSharpPlus reproduction as a single end-to-end mini-library: extension
     // operators (++ >>= <*> |>>) and extension members solve SRTP constraints, the
     // Default1/2/3 return-type mechanism selects witnesses, and user-written generic SRTP code
