@@ -21,37 +21,37 @@
       <Uri>https://github.com/dotnet/msbuild</Uri>
       <Sha>9033290c83712e18ce95aad2e238eaddcfe96529</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.CodeAnalysis" Version="5.12.0-1.26526.11">
+    <Dependency Name="Microsoft.CodeAnalysis" Version="5.11.0-1.26525.1">
       <Uri>https://github.com/dotnet/roslyn</Uri>
-      <Sha>5d3c6f17bf4fa69c558dea29f1d1c40cb48f7307</Sha>
+      <Sha>906d33dcc99204af4d32a65ab0168d0e0b8a4266</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.CodeAnalysis.Features" Version="5.12.0-1.26526.11">
+    <Dependency Name="Microsoft.CodeAnalysis.Features" Version="5.11.0-1.26525.1">
       <Uri>https://github.com/dotnet/roslyn</Uri>
-      <Sha>5d3c6f17bf4fa69c558dea29f1d1c40cb48f7307</Sha>
+      <Sha>906d33dcc99204af4d32a65ab0168d0e0b8a4266</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.CodeAnalysis.EditorFeatures" Version="5.12.0-1.26526.11">
+    <Dependency Name="Microsoft.CodeAnalysis.EditorFeatures" Version="5.11.0-1.26525.1">
       <Uri>https://github.com/dotnet/roslyn</Uri>
-      <Sha>5d3c6f17bf4fa69c558dea29f1d1c40cb48f7307</Sha>
+      <Sha>906d33dcc99204af4d32a65ab0168d0e0b8a4266</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.CodeAnalysis.EditorFeatures.Text" Version="5.12.0-1.26526.11">
+    <Dependency Name="Microsoft.CodeAnalysis.EditorFeatures.Text" Version="5.11.0-1.26525.1">
       <Uri>https://github.com/dotnet/roslyn</Uri>
-      <Sha>5d3c6f17bf4fa69c558dea29f1d1c40cb48f7307</Sha>
+      <Sha>906d33dcc99204af4d32a65ab0168d0e0b8a4266</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.CodeAnalysis.CSharp" Version="5.12.0-1.26526.11">
+    <Dependency Name="Microsoft.CodeAnalysis.CSharp" Version="5.11.0-1.26525.1">
       <Uri>https://github.com/dotnet/roslyn</Uri>
-      <Sha>5d3c6f17bf4fa69c558dea29f1d1c40cb48f7307</Sha>
+      <Sha>906d33dcc99204af4d32a65ab0168d0e0b8a4266</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.CodeAnalysis.Compilers" Version="5.12.0-1.26526.11">
+    <Dependency Name="Microsoft.CodeAnalysis.Compilers" Version="5.11.0-1.26525.1">
       <Uri>https://github.com/dotnet/roslyn</Uri>
-      <Sha>5d3c6f17bf4fa69c558dea29f1d1c40cb48f7307</Sha>
+      <Sha>906d33dcc99204af4d32a65ab0168d0e0b8a4266</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.VisualStudio.LanguageServices" Version="5.12.0-1.26526.11">
+    <Dependency Name="Microsoft.VisualStudio.LanguageServices" Version="5.11.0-1.26525.1">
       <Uri>https://github.com/dotnet/roslyn</Uri>
-      <Sha>5d3c6f17bf4fa69c558dea29f1d1c40cb48f7307</Sha>
+      <Sha>906d33dcc99204af4d32a65ab0168d0e0b8a4266</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.VisualStudio.LanguageServices.ExternalAccess" Version="5.12.0-1.26526.11">
+    <Dependency Name="Microsoft.VisualStudio.LanguageServices.ExternalAccess" Version="5.11.0-1.26525.1">
       <Uri>https://github.com/dotnet/roslyn</Uri>
-      <Sha>5d3c6f17bf4fa69c558dea29f1d1c40cb48f7307</Sha>
+      <Sha>906d33dcc99204af4d32a65ab0168d0e0b8a4266</Sha>
     </Dependency>
     <!-- Necessary for source-build. This allows the live version of the package to be used by source-build. -->
     <Dependency Name="System.Collections.Immutable" Version="10.0.8">
