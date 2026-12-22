@@ -172,14 +172,31 @@ module private ActivePatternReturnConversion =
 
             match checkResults.GetAllUsesOfAllSymbolsInFile() |> Seq.tryFindV isDefinition with
             | ValueNone -> return false
-            | ValueSome symbolUse ->
-                let! uses = SymbolHelpers.getSymbolUses symbolUse document checkResults RelatedSymbolUseKind.None
+            | ValueSome definition ->
+                // The reference index lists no use of a pattern as a function, so the files that write its name are checked.
+                let! cancellationToken = CancellableTask.getCancellationToken ()
 
-                return
-                    uses
-                    |> Seq.exists (fun (useDocument: Document, useRange) ->
-                        useDocument.Id <> document.Id
-                        || not (Range.rangeContainsRange useRange m || Range.rangeContainsRange m useRange))
+                let projects =
+                    [ yield document.Project; yield! document.Project.GetDependentProjects() ]
+                    |> List.distinct
+
+                let mutable isUsed = false
+
+                for project in projects do
+                    for candidate in project.Documents do
+                        if not isUsed then
+                            let! text = candidate.GetTextAsync cancellationToken
+
+                            if text.ToString().IndexOf(target.Name.idText, StringComparison.Ordinal) >= 0 then
+                                let! _, results = candidate.GetFSharpParseAndCheckResultsAsync(nameof isOfFSharpCoreEntity)
+
+                                isUsed <-
+                                    results.GetUsesOfSymbolInFile(definition.Symbol, cancellationToken = cancellationToken)
+                                    |> Array.exists (fun symbolUse ->
+                                        candidate.Id <> document.Id
+                                        || not (Range.rangeContainsRange symbolUse.Range m || Range.rangeContainsRange m symbolUse.Range))
+
+                return isUsed
         }
 
     let private errorCount (checkResults: FSharpCheckFileResults) =
