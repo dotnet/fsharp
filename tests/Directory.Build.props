@@ -47,6 +47,12 @@
     <ServerGarbageCollection>true</ServerGarbageCollection>
   </PropertyGroup>
 
+  <!-- CI leg runtime_async: rerun the same tests with task, backgroundTask and taskSeq resolved to the runtime-async builders. -->
+  <PropertyGroup Condition="'$(TEST_RUNTIME_ASYNC_TASKS)' == '1'">
+    <Features>$(Features);runtime-async=on</Features>
+    <DefineConstants>$(DefineConstants);RUNTIME_ASYNC_TASKS</DefineConstants>
+  </PropertyGroup>
+
   <!-- Test-specific settings for xUnit3/MTP migration -->
   <!-- Force x64 for .NET Framework test executables to avoid OOM and sizeof issues.
        OutputType isn't available at props evaluation time, so this applies to all net472 test-runner projects. -->

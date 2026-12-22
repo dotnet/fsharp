@@ -4,7 +4,6 @@
 // See https://github.com/dotnet/fsharp/issues/13404
 
 open System
-open Microsoft.FSharp.Control
 open Xunit
 
 module NestedTasksFailingStateMachine =

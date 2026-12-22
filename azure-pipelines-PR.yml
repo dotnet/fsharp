@@ -224,13 +224,14 @@ stages:
           - checkout: self
             clean: true
 
-          - script: eng\CIBuildNoPublish.cmd -compressallmetadata -configuration Release /p:FSharpLangVersion=preview
+          - script: eng\CIBuildNoPublish.cmd -compressallmetadata -configuration Release -testFSharpCore /p:FSharpLangVersion=preview
             env:
+              TEST_RUNTIME_ASYNC_TASKS: 1 # FSharp.Core tests run task, backgroundTask and taskSeq on the runtime-async builders.
               DOTNET_DbgEnableMiniDump: 1
               DOTNET_DbgMiniDumpType: 2 # 1=mini, 2=heap, 3=triage, 4=full. Heap dumps include managed object data for debugging.
               DOTNET_DbgMiniDumpName: $(Build.SourcesDirectory)\artifacts\log\Release\$(Build.BuildId)-%e-%p-%t.dmp
               NativeToolsOnMachine: true
-            displayName: Build
+            displayName: Build and test FSharp.Core with runtime-async tasks
 
           - task: PublishBuildArtifacts@1
             displayName: Publish Build BinLog

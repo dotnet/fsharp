@@ -1,6 +1,6 @@
 module FSharp.Core.UnitTests.Control.TaskSequences
 
-#if NET11_0_OR_GREATER && BUILDING_WITH_REPO_COMPILER
+#if NET11_0_OR_GREATER && !BUILDING_WITH_LKG
 
 open System
 open System.Collections.Generic
