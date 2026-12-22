@@ -609,6 +609,92 @@ match invoke "Quoted" [||] [| box (Task.FromResult 1) |] with
         |> compileExeAndRun
         |> shouldSucceed
 
+    [<InlineData(false)>]
+    [<InlineData(true)>]
+    [<Theory>]
+    let ``Inline members that suspend in a quotation splice throw when called directly`` (optimize: bool) =
+        let library =
+            FSharp """
+module RuntimeAsyncQuotationLibrary
+
+open System.Runtime.CompilerServices
+open System.Threading.Tasks
+open Microsoft.FSharp.Quotations
+
+let inline spliced (t: Task<Expr<int>>) = <@ %(AsyncHelpers.Await t) + 1 @>
+let inline splicedUntyped (t: Task<Expr>) : Expr<int> = <@ %%(AsyncHelpers.Await t) + 1 @>
+let inline splicedInNestedQuotation (t: Task<Expr<int>>) = <@ <@ %(AsyncHelpers.Await t) + 1 @> @>
+let inline quoted (t: Task<int>) = <@ AsyncHelpers.Await t @>
+let inline splicedValue (e: Expr<int>) = <@ %e + 1 @>
+let inline quotedAndSplicedValue (t: Task<int>) (e: Expr<int>) = <@ AsyncHelpers.Await t + %e @>
+"""
+            |> asLibrary
+            |> withName "RuntimeAsyncQuotationLibrary"
+            |> withLangVersionPreview
+            |> withFSharpCoreShippedNet
+            |> withOptimization optimize
+
+        FSharp """
+module RuntimeAsyncQuotationConsumer
+
+open System
+open System.Reflection
+open System.Runtime.CompilerServices
+open System.Threading.Tasks
+open Microsoft.FSharp.Quotations
+
+type B() =
+    member inline _.Spliced(t: Task<Expr<int>>) = <@ %(AsyncHelpers.Await t) + 1 @>
+    member inline _.Quoted(t: Task<int>) = <@ AsyncHelpers.Await t @>
+    member inline _.ImportedSpliced(t: Task<Expr<int>>) = RuntimeAsyncQuotationLibrary.spliced t
+    member inline _.ImportedSplicedUntyped(t: Task<Expr>) = RuntimeAsyncQuotationLibrary.splicedUntyped t
+    member inline _.ImportedSplicedInNestedQuotation(t: Task<Expr<int>>) = RuntimeAsyncQuotationLibrary.splicedInNestedQuotation t
+    member inline _.ImportedQuoted(t: Task<int>) = RuntimeAsyncQuotationLibrary.quoted t
+    member inline _.ImportedSplicedValue(e: Expr<int>) = RuntimeAsyncQuotationLibrary.splicedValue e
+    member inline _.ImportedQuotedAndSplicedValue(t: Task<int>, e: Expr<int>) = RuntimeAsyncQuotationLibrary.quotedAndSplicedValue t e
+
+let invoke name ([<ParamArray>] args: obj[]) =
+    try Ok(typeof<B>.GetMethod(name: string).Invoke(B(), args))
+    with :? TargetInvocationException as e -> Error(e.InnerException.GetType())
+
+let expr = <@ 1 @>
+
+let failures =
+    [
+        for name, result in
+            [
+                "Spliced", invoke "Spliced" [| Task.FromResult expr |]
+                "ImportedSpliced", invoke "ImportedSpliced" [| Task.FromResult expr |]
+                "ImportedSplicedUntyped", invoke "ImportedSplicedUntyped" [| Task.FromResult expr.Raw |]
+                "ImportedSplicedInNestedQuotation", invoke "ImportedSplicedInNestedQuotation" [| Task.FromResult expr |]
+            ] do
+            match result with
+            | Error t when t = typeof<NotSupportedException> -> ()
+            | r -> $"{name} should throw: %A{r}"
+
+        for name, result in
+            [
+                "Quoted", invoke "Quoted" [| Task.FromResult 1 |]
+                "ImportedQuoted", invoke "ImportedQuoted" [| Task.FromResult 1 |]
+                "ImportedSplicedValue", invoke "ImportedSplicedValue" [| expr |]
+                "ImportedQuotedAndSplicedValue", invoke "ImportedQuotedAndSplicedValue" [| Task.FromResult 1; expr |]
+            ] do
+            match result with
+            | Ok(:? Expr) -> ()
+            | r -> $"{name} should return the quotation: %A{r}"
+    ]
+
+if not failures.IsEmpty then
+    failwith (String.concat "\n" failures)
+"""
+        |> withLangVersionPreview
+        |> withFSharpCoreShippedNet
+        |> withOptimization optimize
+        |> withReferences [ library ]
+        |> asExe
+        |> compileExeAndRun
+        |> shouldSucceed
+
     [<Fact>]
     let ``runtime async suspension outside runtime async is rejected`` () =
         FSharp """

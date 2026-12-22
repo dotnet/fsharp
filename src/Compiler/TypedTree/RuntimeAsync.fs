@@ -106,11 +106,26 @@ let ExistsExpr (predicate: Expr -> bool) expr =
 
     FoldExpr folder false expr
 
+/// Finds the splices in the quoted expression itself. The data cell of an imported quotation is empty because it is not pickled.
+let private ExistsSplice (g: TcGlobals) (predicate: Expr -> bool) quotedExpr =
+    let folder =
+        { ExprFolder0 with
+            exprIntercept =
+                fun recurseF noInterceptF acc expr ->
+                    match expr with
+                    | _ when acc -> true
+                    | Expr.App(InnerExprPat(Expr.Val(vref, _, _)), _, _, splice :: quotedArgs, _) when g.isSpliceOperator vref ->
+                        predicate splice || List.fold recurseF false quotedArgs
+                    | _ -> noInterceptF acc expr
+        }
+
+    FoldExpr folder false quotedExpr
+
 let ContainsSuspensionOutsideMarkers (g: TcGlobals) expr =
     let folder =
         { ExprFolder0 with
             exprIntercept =
-                fun _ noInterceptF acc expr ->
+                fun recurseF noInterceptF acc expr ->
                     if acc then
                         true
                     elif
@@ -120,7 +135,10 @@ let ContainsSuspensionOutsideMarkers (g: TcGlobals) expr =
                         false
                     else
                         match expr with
-                        | Expr.Quote _ -> false
+                        | Expr.Quote(quotedExpr, dataCell, _, _, _) ->
+                            match dataCell.Value with
+                            | Some((_, _, splices, _), _) -> List.fold recurseF false splices
+                            | None -> ExistsSplice g (recurseF false) quotedExpr
                         | _ -> IsRuntimeAsyncSuspensionExpr g expr || noInterceptF acc expr
         }
 
