@@ -3416,11 +3416,19 @@ let AnalyzeArbitraryExprAsEnumerable (cenv: cenv) (env: TcEnv) localAlloc m expr
         | _ -> true
 
     let tryType (exprToSearchForGetEnumeratorAndItem, tyToSearchForGetEnumeratorAndItem) =
+        // The extended type's type parameters are method type parameters of an extension member, so link them to the receiver
+        let extensionAppliesTo (minfo: MethInfo) minst objTy =
+            not minfo.IsExtensionMember ||
+            match minfo.GetObjArgTypes(cenv.amap, m, minst) with
+            | [ thisTy ] -> AddCxTypeMustSubsumeTypeUndoIfFailed env.DisplayEnv cenv.css m thisTy objTy
+            | _ -> true
+
         match findMethInfo true m "GetEnumerator" tyToSearchForGetEnumeratorAndItem with
         | Exception exn -> Exception exn
         | Result getEnumeratorMethInfo ->
 
         let getEnumeratorMethInst = FreshenMethInfo g env.TraitContext m getEnumeratorMethInfo
+        if not (extensionAppliesTo getEnumeratorMethInfo getEnumeratorMethInst tyToSearchForGetEnumeratorAndItem) then err true tyToSearchForGetEnumeratorAndItem else
         let getEnumeratorRetTy = getEnumeratorMethInfo.GetFSharpReturnType(cenv.amap, m, getEnumeratorMethInst)
         if hasArgs getEnumeratorMethInfo getEnumeratorMethInst then err true tyToSearchForGetEnumeratorAndItem else
 
@@ -3429,6 +3437,7 @@ let AnalyzeArbitraryExprAsEnumerable (cenv: cenv) (env: TcEnv) localAlloc m expr
         | Result moveNextMethInfo ->
 
         let moveNextMethInst = FreshenMethInfo g env.TraitContext m moveNextMethInfo
+        if not (extensionAppliesTo moveNextMethInfo moveNextMethInst getEnumeratorRetTy) then err false getEnumeratorRetTy else
         let moveNextRetTy = moveNextMethInfo.GetFSharpReturnType(cenv.amap, m, moveNextMethInst)
         if not (typeEquiv g g.bool_ty moveNextRetTy) then err false getEnumeratorRetTy else
         if hasArgs moveNextMethInfo moveNextMethInst then err false getEnumeratorRetTy else
@@ -3438,6 +3447,7 @@ let AnalyzeArbitraryExprAsEnumerable (cenv: cenv) (env: TcEnv) localAlloc m expr
         | Result getCurrentMethInfo ->
 
         let getCurrentMethInst = FreshenMethInfo g env.TraitContext m getCurrentMethInfo
+        if not (extensionAppliesTo getCurrentMethInfo getCurrentMethInst getEnumeratorRetTy) then err false getEnumeratorRetTy else
         if hasArgs getCurrentMethInfo getCurrentMethInst then err false getEnumeratorRetTy else
         let enumElemTy = getCurrentMethInfo.GetFSharpReturnType(cenv.amap, m, getCurrentMethInst)
 

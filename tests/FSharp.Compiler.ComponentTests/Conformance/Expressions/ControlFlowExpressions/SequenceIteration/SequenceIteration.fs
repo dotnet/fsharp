@@ -27,3 +27,119 @@ module SequenceIteration =
             (Warning 25, Line 27, Col 20, Line 27, Col 28, "Incomplete pattern matches on this expression. For example, the value 'None' may indicate a case not covered by the pattern(s).")
         ]
 
+
+    let private issue6803Prelude =
+        """
+module Test
+open System.Collections.Generic
+open System.Runtime.CompilerServices
+
+module Types =
+    type GenericType<'T> = { Value: 'T }
+
+    type Enumerator<'T>(value: 'T) =
+        let mutable moved = false
+        member _.Current = value
+        member _.MoveNext() = if moved then false else moved <- true; true
+
+    type ExtEnumerator<'T>(value: 'T) =
+        member val Moved = false with get, set
+        member _.Value = value
+
+    type IntrinsicGetEnumerator<'T>(value: 'T) =
+        member _.GetEnumerator() = ExtEnumerator(value)
+
+    type BaseBox<'T>(value: 'T) =
+        member _.BoxValue = value
+
+    type DerivedBox<'T>(value: 'T) =
+        inherit BaseBox<'T>(value)
+
+    type IBox<'T> =
+        abstract Get: unit -> 'T
+
+    type InterfaceBox<'T>(value: 'T) =
+        interface IBox<'T> with
+            member _.Get() = value
+
+    type NonGeneric() = class end
+
+    type SeqBox<'T>(items: 'T list) =
+        interface seq<'T> with
+            member _.GetEnumerator() : IEnumerator<'T> = (Seq.ofList items).GetEnumerator()
+            member _.GetEnumerator() : System.Collections.IEnumerator = (Seq.ofList items :> System.Collections.IEnumerable).GetEnumerator()
+
+open Types
+"""
+
+    [<Literal>]
+    let private FSharpStyleGetEnumerator =
+        "type GenericType<'T> with member this.GetEnumerator() = Enumerator(this.Value)"
+
+    [<Literal>]
+    let private CSharpStyleGetEnumerator =
+        "[<Extension>] type Ext = [<Extension>] static member GetEnumerator(this: GenericType<'T>) = Enumerator(this.Value)"
+
+    // https://github.com/dotnet/fsharp/issues/6803
+    [<Theory; InlineData(FSharpStyleGetEnumerator); InlineData(CSharpStyleGetEnumerator)>]
+    let ``Issue6803_Extension GetEnumerator rejects wrong element type`` (getEnumerator: string) =
+        FSharp(issue6803Prelude + getEnumerator + "\nfor x in { Value = 2 } do printfn \"%s\" x\n")
+        |> typecheck
+        |> shouldFail
+        |> withErrorCode 1
+        |> withDiagnosticMessageMatches "expected to have type\s+'string'\s+but here has type\s+'int'"
+
+    // https://github.com/dotnet/fsharp/issues/6803
+    [<Theory; InlineData(FSharpStyleGetEnumerator); InlineData(CSharpStyleGetEnumerator)>]
+    let ``Issue6803_Extension GetEnumerator infers element type from receiver`` (getEnumerator: string) =
+        FSharp(
+            issue6803Prelude
+            + getEnumerator
+            + """
+for y in { Value = "abc" } do if y.Length <> 3 then failwith "member access"
+let l = [ for z in { Value = 2 } -> z ]
+if l <> [ 2 ] then failwith "list"
+"""
+        )
+        |> asExe
+        |> compileExeAndRun
+        |> shouldSucceed
+
+    // https://github.com/dotnet/fsharp/issues/6803
+    [<Fact>]
+    let ``Issue6803_Extension enumerator patterns`` () =
+        FSharp(
+            issue6803Prelude
+            + """
+type ExtEnumerator<'T> with
+    member e.MoveNext() = if e.Moved then false else e.Moved <- true; true
+    member e.Current = e.Value
+
+for a in IntrinsicGetEnumerator("abc") do if a.Length <> 3 then failwith "extension MoveNext and Current"
+
+type BaseBox<'T> with
+    member this.GetEnumerator() = Enumerator(this.BoxValue)
+
+for b in DerivedBox("abc") do if b.Length <> 3 then failwith "base type"
+
+type IBox<'T> with
+    member this.GetEnumerator() = Enumerator(this.Get())
+
+for i in InterfaceBox("abc") do if i.Length <> 3 then failwith "interface"
+
+type NonGeneric with
+    member _.GetEnumerator() = Enumerator("abc")
+
+for n in NonGeneric() do if n.Length <> 3 then failwith "non-generic extension"
+
+[<Extension>]
+type SeqBoxExt =
+    [<Extension>]
+    static member GetEnumerator<'T when 'T: struct>(_this: SeqBox<'T>) = Enumerator(Unchecked.defaultof<'T>)
+
+for f in SeqBox([ "abc" ]) do if f.Length <> 3 then failwith "seq fallback"
+"""
+        )
+        |> asExe
+        |> compileExeAndRun
+        |> shouldSucceed
