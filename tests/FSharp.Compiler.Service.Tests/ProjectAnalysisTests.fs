@@ -123,6 +123,42 @@ let ``Issue 6036 - project check reports namespace-module collision`` () =
     diagnostic.Message
     |> shouldEqual "The name 'A.B' is used as both a namespace and a module in this assembly. Rename one of them to avoid the conflict."
 
+module FinisherDiagnosticsTests =
+
+    open FSharp.Compiler.CompilerDiagnostics
+    open FSharp.Compiler.DiagnosticsLogger
+
+    let private leafCount = 12
+
+    let private sources =
+        [ yield "module Repro.Dup\nlet a = 1"
+          yield "module Repro.Dup\nlet b = 2"
+          for i in 1..leafCount -> $"module Repro.Leaf{i}\nlet v = Repro.Dup.a + 1"
+          yield "module Repro.Final\nlet w = " + String.Join(" + ", [ for i in 1..leafCount -> $"Repro.Leaf{i}.v" ]) ]
+
+    let private check (fileIndex: int) =
+        let options = createProjectOptions sources []
+        let checker = FSharpChecker.Create(useTransparentCompiler = true)
+        let ambient = CapturingDiagnosticsLogger("test")
+        use _ = UseDiagnosticsLogger ambient
+
+        let _, answer =
+            checker.ParseAndCheckFileInProject(options.SourceFiles[fileIndex], 0, SourceText.ofString sources[fileIndex], options)
+            |> Async.RunSynchronously
+
+        answer, ambient.Diagnostics |> List.filter (fun d -> d.Number = 239) |> List.length
+
+    [<Fact>]
+    let ``Issue 20516 - Finisher diagnostics are not replayed per dependent in the transparent compiler`` () =
+        for _ in 1..20 do
+            check (sources.Length - 1) |> snd |> shouldEqual 1
+
+    [<Fact>]
+    let ``Issue 20516 - Finisher diagnostics are not replayed - a leaf still checks without diagnostics`` () =
+        match check 2 |> fst with
+        | FSharpCheckFileAnswer.Succeeded results -> results.Diagnostics |> shouldEqual [||]
+        | FSharpCheckFileAnswer.Aborted -> failwith "should not be aborted"
+
 [<Collection(nameof NotThreadSafeResourceCollection)>]
 module ClearLanguageServiceRootCachesTest =
     [<Fact>]

@@ -167,9 +167,6 @@ type internal Extensions =
 module private TypeCheckingGraphProcessing =
     open FSharp.Compiler.GraphChecking.GraphProcessing
 
-    // TODO Do we need to suppress some error logging if we
-    // TODO apply the same partial results multiple times?
-    // TODO Maybe we can enable logging only for the final fold
     /// <summary>
     /// Combine type-checking results of dependencies needed to type-check a 'higher' node in the graph
     /// </summary>
@@ -238,7 +235,11 @@ module private TypeCheckingGraphProcessing =
                 (node: NodeInfo<NodeToTypeCheck>)
                 : Async<TcInfo * Finisher<NodeToTypeCheck, TcInfo, PartialResult>> =
                 async {
-                    let folder (state: TcInfo) (Finisher(finisher = finisher)) : TcInfo = finisher state |> snd
+                    // Diagnostics of finishers are reported once, by the final fold.
+                    let folder (state: TcInfo) (Finisher(finisher = finisher)) : TcInfo =
+                        use _ = UseDiagnosticsLogger DiscardErrorsLogger
+                        finisher state |> snd
+
                     let deps = node.Deps |> Array.except [| node.Item |] |> Array.map getProcessedNode
 
                     let transitiveDeps =

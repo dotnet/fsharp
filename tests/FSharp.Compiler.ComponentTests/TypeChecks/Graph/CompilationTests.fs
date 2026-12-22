@@ -103,3 +103,66 @@ let ``Compile misordered scenario using sequential type-checking fails`` () =
     |> shouldFail
     |> withErrorCodes [238; 248]
     |> ignore
+
+let private duplicateModuleFiles scenario =
+    let dup2 = "Dup2.fs", "module Repro.Dup\nlet b = 2"
+
+    match scenario with
+    | "signature" -> [ "Dup.fsi", "module Repro.Dup\nval a: int"; "Dup.fs", "module Repro.Dup\nlet a = 1"; dup2 ]
+    | "namespace" -> [ "Ns1.fs", "namespace N\nmodule M =\n    let a = 1"; "Ns2.fs", "namespace N\nmodule M =\n    let b = 2" ]
+    | _ -> [ "Dup1.fs", "module Repro.Dup\nlet a = 1"; dup2 ]
+
+let private leafFile scenario i =
+    let body =
+        match scenario, i with
+        | "namespace", _ -> "let v = N.M.a + 1"
+        | "leaf type error", 2 -> "let v: string = Repro.Dup.a"
+        | "leaf nowarn", 1 -> "#nowarn \"25\"\nlet v = match 1 with 1 -> Repro.Dup.a"
+        | _ -> "let v = Repro.Dup.a + 1"
+
+    $"Leaf{i}.fs", $"module Repro.Leaf{i}\n{body}"
+
+let private compileDiagnostics scenario leafCount method =
+    let files =
+        [ yield! duplicateModuleFiles scenario; for i in 1..leafCount -> leafFile scenario i ]
+        |> List.map (fun (name, source) -> SourceCodeFileKind.Create(name, source))
+
+    let result =
+        fsFromString files.Head
+        |> FS
+        |> withAdditionalSourceFiles files.Tail
+        |> withOutputType CompileOutput.Library
+        |> withOptions [ "--nowarn:75" ]
+        |> withMethod method
+        |> compile
+
+    result.Output.Diagnostics
+    |> List.map (fun d -> d.Error, Path.GetFileName d.NativeRange.FileName, d.Range, d.Message)
+
+[<Theory>]
+[<InlineData("duplicate module", 12, "239 248")>]
+[<InlineData("duplicate module", 0, "239")>]
+[<InlineData("duplicate module", 1, "239 248")>]
+[<InlineData("duplicate module", 3, "239 248")>]
+[<InlineData("signature", 3, "239 248")>]
+[<InlineData("namespace", 3, "248")>]
+[<InlineData("leaf type error", 3, "1 239 248")>]
+[<InlineData("leaf nowarn", 3, "239 248")>]
+let ``Issue 20516 - Finisher diagnostics are reported once in graph-based type-checking`` (scenario: string, leafCount: int, expectedCodes: string) =
+    let graph = compileDiagnostics scenario leafCount Method.Graph
+    let sequential = compileDiagnostics scenario leafCount Method.Sequential
+
+    Assert.Equal<_ list>(sequential, graph)
+
+    let codes =
+        graph
+        |> List.map (fun (error, _, _, _) ->
+            match error with
+            | Error n
+            | Warning n
+            | Information n
+            | Hidden n -> n)
+        |> List.sort
+        |> List.map string
+
+    Assert.Equal(expectedCodes, String.Join(" ", codes))
