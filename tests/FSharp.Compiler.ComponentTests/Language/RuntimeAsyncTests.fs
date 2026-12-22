@@ -2164,6 +2164,67 @@ let run (gate: Task<int>) flag =
         |> shouldFail
         |> withErrorCode 3918
 
+    [<InlineData(false)>]
+    [<InlineData(true)>]
+    [<Theory>]
+    let ``runtime async awaits in the body of a range loop`` (optimize: bool) =
+        FSharp """
+module RuntimeAsyncRangeLoopTest
+
+open System.Threading.Tasks
+open System.Runtime.CompilerServices
+open Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers
+
+type Builder() =
+    member inline _.Delay([<InlineIfLambda>] f: unit -> 'T) = f
+    member inline _.Run([<InlineIfLambda>] f: unit -> 'T) : Task<'T> = __runtimeAsyncReturn (f ())
+    member inline _.Return(x: 'T) = x
+    member inline _.Zero() = ()
+    member inline _.Combine(first: unit, [<InlineIfLambda>] rest: unit -> 'T) = ignore first; rest ()
+    member inline _.For(xs: seq<'T>, [<InlineIfLambda>] body: 'T -> unit) = for x in xs do body x
+    member inline _.Bind(t: Task<'T>, [<InlineIfLambda>] k: 'T -> 'U) = k (AsyncHelpers.Await t)
+
+let b = Builder()
+
+let int32Range n : Task<int> = b {
+    let mutable s = 0
+    for i in 1 .. n do
+        let! v = Task.FromResult (i * 10)
+        s <- s + v
+    return s }
+
+let int64Range n : Task<int64> = b {
+    let mutable s = 0L
+    for i in 1L .. n do
+        let! v = Task.FromResult (i * 10L)
+        s <- s + v
+    return s }
+
+let steppedRange n : Task<int> = b {
+    let mutable s = 0
+    for i in 1 .. 2 .. n do
+        let! v = Task.FromResult (i * 10)
+        s <- s + v
+    return s }
+
+let differentAwaitedType n : Task<string> = b {
+    let mutable s = ""
+    for i in 1 .. n do
+        let! v = Task.FromResult (string (i * 10))
+        s <- s + v
+    return s }
+
+[<EntryPoint>]
+let main _ =
+    let actual = (int32Range 2).Result, (int64Range 2L).Result, (steppedRange 3).Result, (differentAwaitedType 2).Result
+    if actual = (30, 30L, 40, "1020") then 0 else failwith $"%A{actual}"
+"""
+        |> withLangVersionPreview
+        |> withFSharpCoreShippedNet
+        |> withOptimization optimize
+        |> compileExeAndRun
+        |> shouldSucceed
+
     [<Fact>]
     let ``runtime async evaluates inline callback construction once`` () =
         FSharp """
