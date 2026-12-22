@@ -7281,6 +7281,15 @@ and TcRecordConstruction (cenv: cenv) (overallTy: TType) isObjExpr env tpenv wit
 
     // Add rebindings for unbound field when an "old value" is available
     // Effect order: mutable fields may get modified by other bindings...
+    let withExprInfoOpt =
+        withExprInfoOpt |> Option.map (fun (withExpr, withExprAddrVal, withExprAddrValExpr) ->
+            let wrap, oldaddr, _readonly, _writeonly = mkExprAddrOfExpr g tycon.IsStructOrEnumTycon false NeverMutates withExpr None m
+            // Read fields straight through an existing immutable byref (e.g. struct 'this') rather than
+            // rebinding it to a byref local, which would be checked as a returnable position (FS3232).
+            match stripDebugPoints oldaddr with
+            | Expr.Val (vref, _, _) when isByrefTy g vref.Type && not vref.IsMutable -> wrap, None, oldaddr
+            | _ -> wrap, Some (withExprAddrVal, oldaddr), withExprAddrValExpr)
+
     let oldFldsList =
         match withExprInfoOpt with
         | None -> []
@@ -7340,11 +7349,11 @@ and TcRecordConstruction (cenv: cenv) (overallTy: TType) isObjExpr env tpenv wit
             [
                 match withExprInfoOpt with
                 | None -> id
-                | Some (withExpr, withExprAddrVal, _) ->
+                | Some (wrap, addrBinding, _) ->
                     // '{ recd with fields }'.
-                    // Assign the first object to a tmp and then construct
-                    let wrap, oldaddr, _readonly, _writeonly = mkExprAddrOfExpr g tycon.IsStructOrEnumTycon false NeverMutates withExpr None m
-                    fun expr -> wrap (mkCompGenLet m withExprAddrVal oldaddr expr)
+                    match addrBinding with
+                    | Some (withExprAddrVal, oldaddr) -> fun expr -> wrap (mkCompGenLet m withExprAddrVal oldaddr expr)
+                    | None -> wrap
 
                 yield! spreadSrcs
             ]
