@@ -92,42 +92,11 @@ module internal PervasiveAutoOpens =
     /// We set the limit to be 80k to account for larger pointer sizes for when F# is running 64-bit.
     let LOH_SIZE_THRESHOLD_BYTES = 80_000
 
-    type String with
-
-        member inline x.StartsWithOrdinal(value: string) =
-            x.StartsWith(value, StringComparison.Ordinal)
-
-        member inline x.EndsWithOrdinal(value: string) =
-            x.EndsWith(value, StringComparison.Ordinal)
-
-        member inline x.EndsWithOrdinalIgnoreCase(value: string) =
-            x.EndsWith(value, StringComparison.OrdinalIgnoreCase)
-
-        member inline x.IndexOfOrdinal(value: string) =
-            x.IndexOf(value, StringComparison.Ordinal)
-
-        member inline x.IndexOfOrdinal(value: string, startIndex) =
-            x.IndexOf(value, startIndex, StringComparison.Ordinal)
-
-        member inline x.IndexOfOrdinal(value: string, startIndex, count) =
-            x.IndexOf(value, startIndex, count, StringComparison.Ordinal)
-
     /// Get an initialization hole
     let getHole (r: _ ref) =
         match r.Value with
         | None -> failwith "getHole"
         | Some x -> x
-
-    let reportTime =
-        let mutable tPrev: (IDisposable | null) = null
-
-        fun descr ->
-            if isNotNull tPrev then
-                (!!tPrev).Dispose()
-                tPrev <- null
-
-            if descr <> "Finish" then
-                tPrev <- FSharp.Compiler.Diagnostics.Activity.Profiling.startAndMeasureEnvironmentStats descr
 
     let foldOn p f z x = f z (p x)
 
@@ -259,6 +228,24 @@ module Array =
 
     let inline tryPick ([<InlineIfLambda>] chooser: 'T -> 'U option) (arr: 'T[]) =
         let mutable res = None
+        let mutable i = 0
+
+        while res.IsNone && i < arr.Length do
+            res <- chooser arr[i]
+            i <- i + 1
+
+        res
+
+    let inline tryFindIndexV ([<InlineIfLambda>] predicate: 'T -> bool) (arr: 'T[]) =
+        let mutable i = 0
+
+        while i < arr.Length && not (predicate arr[i]) do
+            i <- i + 1
+
+        if i < arr.Length then ValueSome i else ValueNone
+
+    let tryPickV (chooser: 'T -> 'U voption) (arr: 'T[]) =
+        let mutable res = ValueNone
         let mutable i = 0
 
         while res.IsNone && i < arr.Length do
@@ -557,6 +544,16 @@ module List =
             | h :: t -> f i h || loop (i + 1) t
 
         loop 0 xs
+
+    let inline tryPickV ([<InlineIfLambda>] chooser: 'T -> 'U voption) (l: 'T list) =
+        let mutable res = ValueNone
+        let mutable rest = l
+
+        while res.IsNone && not rest.IsEmpty do
+            res <- chooser rest.Head
+            rest <- rest.Tail
+
+        res
 
     let inline lengthsEqAndForall2 ([<InlineIfLambda>] p) l1 l2 =
         List.length l1 = List.length l2 && ListInline.forall2 p l1 l2

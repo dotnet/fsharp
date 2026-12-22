@@ -27,6 +27,10 @@ module TestData =
         { Id = 2; DeptName = "Marketing" }
     ]
 
+    /// A struct that holds a sequence of itself
+    [<Struct>]
+    type Node = { Children: seq<Node> }
+
     type Table1 = { Id1: int; Id2: int; Value1: string }
     type Table2 = { Id1: int; Id2: int; Value2: string }
 
@@ -42,9 +46,31 @@ module TestData =
         { Table2.Id1 = 4; Id2 = 40; Value2 = "Z" }
     ]
 
+    type PairedTable = { PairKey: int * int; PairValue: string }
+
+    let pairedData = [|
+        { PairKey = (1, 10); PairValue = "P" }
+        { PairKey = (2, 20); PairValue = "Q" }
+        { PairKey = (4, 40); PairValue = "R" }
+    |]
+
 open TestData
 
 type QueryTupleJoinTests() =
+
+    [<Fact>]
+    member _.``Join of a key built on one side with a tuple property on the other``() =
+        let t1 = table1Data.AsQueryable()
+        let paired = pairedData.AsQueryable()
+
+        let result =
+            query {
+                for a in t1 do
+                join p in paired on ((a.Id1, a.Id2) = p.PairKey)
+                select (a.Value1, p.PairValue)
+            } |> Seq.toArray
+
+        Assert.Equal([| ("A", "P"); ("B", "Q") |], result)
 
     [<Fact>]
     member _.``Inline tuple join returns correct matches - issue 7885``() =
@@ -411,6 +437,36 @@ type EvaluateQuotationEdgeCaseTests() =
             v15 @>
         Assert.Equal(15, result :?> int)
 
+type StructTupleConversionTests() =
+
+    [<Fact>]
+    member _.``EvaluateQuotation reads a struct tuple pattern``() =
+        let result = LeafExpressionConverter.EvaluateQuotation <@ let struct (a, b) = struct (1, 20) in a + b @>
+        Assert.Equal(21, result :?> int)
+
+    [<Fact>]
+    member _.``EvaluateQuotation reads struct tuple elements stored in Rest``() =
+        let result =
+            LeafExpressionConverter.EvaluateQuotation
+                <@ let struct (_, _, _, _, _, _, g, h, i) = struct (1, 2, 3, 4, 5, 6, 7, 8, 9) in g * 100 + h * 10 + i @>
+        Assert.Equal(789, result :?> int)
+
+    [<Fact>]
+    member _.``EvaluateQuotation reads struct tuple elements nested twice in Rest``() =
+        let result =
+            LeafExpressionConverter.EvaluateQuotation
+                <@ let struct (_, _, _, _, _, _, _, _, _, _, _, _, _, _, o, p) =
+                       struct (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)
+                   o * 100 + p @>
+        Assert.Equal(1516, result :?> int)
+
+    [<Fact>]
+    member _.``QuotationToLambdaExpression converts a struct tuple pattern on a parameter``() =
+        let lambda =
+            LeafExpressionConverter.QuotationToLambdaExpression
+                <@ Func<struct (int * string), int>(fun t -> let struct (n, s) = t in n + s.Length) @>
+        Assert.Equal(13, lambda.Compile().Invoke(struct (10, "abc")))
+
 
 /// Tests for conditional without else branch in queries - Issue #3445
 type QueryConditionalTests() =
@@ -495,6 +551,16 @@ type QueryHeadOrDefaultTests() =
         // The result is null (default for reference type tuple)
         // Accessing .Item1/.Item2 would cause NRE - this is the known issue
         Assert.True(obj.ReferenceEquals(null, result))
+
+type QueryRecursiveTypeTests() =
+
+    [<Fact>]
+    member _.``exists over a struct that holds a sequence of itself``() =
+        let empty = Queryable.AsQueryable Seq.empty<TestData.Node>
+        let single = Queryable.AsQueryable [| { TestData.Node.Children = Seq.empty } |]
+
+        Assert.False(query { for n in empty do exists (Seq.isEmpty n.Children) })
+        Assert.True(query { for n in single do exists (Seq.isEmpty n.Children) })
 
 module SetterOrderTypes =
     type SetterLog() =
