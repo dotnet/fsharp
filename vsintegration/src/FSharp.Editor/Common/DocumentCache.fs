@@ -7,6 +7,14 @@ open System.Threading.Tasks
 open Microsoft.CodeAnalysis
 open CancellableTasks
 
+[<RequireQualifiedAccess>]
+module internal ProjectFiles =
+
+    /// Renaming a file can change its module name and leaves every version of its project as it was.
+    let pathsStamp (project: Project) =
+        (0, project.Documents)
+        ||> Seq.fold (fun stamp document -> stamp * 31 + StringComparer.OrdinalIgnoreCase.GetHashCode document.FilePath)
+
 [<Sealed; NoComparison; NoEquality>]
 type DocumentCache<'Value when 'Value: not struct>(name: string, ?cacheItemPolicy: CacheItemPolicy) =
 
@@ -18,16 +26,13 @@ type DocumentCache<'Value when 'Value: not struct>(name: string, ?cacheItemPolic
     let policy =
         defaultArg cacheItemPolicy (CacheItemPolicy(SlidingExpiration = (TimeSpan.FromSeconds defaultSlidingExpiration)))
 
-    // Renaming another file changes its module name but moves neither version.
-    static let filesStamp (project: Project) =
-        (0, project.Documents)
-        ||> Seq.fold (fun stamp document -> stamp * 31 + StringComparer.OrdinalIgnoreCase.GetHashCode document.FilePath)
-
+    // A document's own text is not the whole story: an edit elsewhere in the project can change what
+    // its names mean while its text stands still, so the key has to cover both versions, and the paths.
     static let currentVersion (doc: Document) (ct: CancellationToken) =
         task {
             let! textVersion = doc.GetTextVersionAsync ct
             let! semanticVersion = doc.Project.GetDependentSemanticVersionAsync ct
-            return textVersion, semanticVersion, filesStamp doc.Project
+            return textVersion, semanticVersion, ProjectFiles.pathsStamp doc.Project
         }
 
     static let tryGetCachedValueAsync (doc: Document, cache: MemoryCache, ct: CancellationToken) =

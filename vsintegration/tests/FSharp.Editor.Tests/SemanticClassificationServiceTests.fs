@@ -156,6 +156,7 @@ type SemanticClassificationServiceTests() =
         {
             TextVersion = document.GetTextVersionAsync(CancellationToken.None).GetAwaiter().GetResult()
             SemanticVersion = document.Project.GetDependentSemanticVersionAsync(CancellationToken.None).GetAwaiter().GetResult()
+            FilePathsStamp = ProjectFiles.pathsStamp document.Project
         }
 
     let isRemembered (document: Document) =
@@ -167,6 +168,7 @@ type SemanticClassificationServiceTests() =
         {
             TextVersion = VersionStamp.Create()
             SemanticVersion = VersionStamp.Create()
+            FilePathsStamp = 0
         }
 
     let joinNow (inFlight: InFlightClassification) cancellationToken =
@@ -719,13 +721,18 @@ let result2 = s.(*2*)IsHyperbolicCaseWithLongName
         let document = openDocument source
         let text = sourceTextOf document
         Assert.NotEmpty(classify document (TextSpan(0, text.Length)))
+        Assert.True(isRemembered document, "Classifying an open document must remember its classification.")
 
         clearProjectOptions document
         (document.Project.Solution.Workspace :?> AdhocWorkspace).CloseDocument document.Id
         let reopened = document.WithText(SourceText.From source)
 
         // The workspace raises DocumentClosed on its own queue.
-        Assert.True(SpinWait.SpinUntil((fun () -> Seq.isEmpty (classify reopened (TextSpan(0, text.Length)))), TimeSpan.FromSeconds 10.))
+        let isForgotten () =
+            not (fst (FSharpClassificationService.OpenDocumentClassifications.TryGetValue document.Id))
+
+        Assert.True(SpinWait.SpinUntil(isForgotten, TimeSpan.FromSeconds 60.), "The closed document still has a kept classification.")
+        Assert.Empty(classify reopened (TextSpan(0, text.Length)))
 
     [<Fact>]
     member _.``Semantic classification without project options and without an earlier result returns nothing and caches nothing``() =

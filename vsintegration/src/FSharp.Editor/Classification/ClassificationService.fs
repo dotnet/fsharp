@@ -39,12 +39,14 @@ type SemanticClassificationData = SemanticClassificationView
 type SemanticClassificationLookup = IReadOnlyDictionary<int, ResizeArray<SemanticClassificationItem>>
 
 /// What a classification answers for: the text it colours and the semantics it was checked against.
-/// An edit elsewhere in the project reclassifies this document without touching its text.
+/// An edit elsewhere in the project reclassifies this document without touching its text, and so does
+/// renaming another file, which moves neither version.
 [<Struct>]
 type internal ClassificationVersion =
     {
         TextVersion: VersionStamp
         SemanticVersion: VersionStamp
+        FilePathsStamp: int
     }
 
 /// The whole-file semantic classification of one version of an open document.
@@ -255,6 +257,20 @@ type internal FSharpClassificationService(provider: string, options: EditorOptio
         ConcurrentDictionary<DocumentId, InFlightClassification>()
 
     static let classificationGenerations = ref 0L
+
+    static let workspacesWatchedForClose = ConditionalWeakTable<Workspace, obj>()
+
+    // A DocumentId outlives the closing of its document, so the entry has to be dropped then.
+    static let forgetOnClose (workspace: Workspace) =
+        workspacesWatchedForClose.GetValue(
+            workspace,
+            ConditionalWeakTable<_, _>.CreateValueCallback(fun workspace ->
+                workspace.DocumentClosed.Add(fun args ->
+                    lock openDocumentClassifications (fun () -> openDocumentClassifications.Remove args.Document.Id |> ignore))
+
+                box workspace.Kind)
+        )
+        |> ignore
 
     // A request for another version replaces the classification in flight without cancelling it, so
     // the replaced one can still finish, and finish last. What a later-started one has kept stays.
@@ -487,6 +503,7 @@ type internal FSharpClassificationService(provider: string, options: EditorOptio
                                         do! unopenedDocumentsSemanticClassificationCache.SetAsync(document, classificationDataLookup)
                                         addSemanticClassificationByLookup sourceText textSpan classificationDataLookup result
                             else
+                                forgetOnClose workspace
                                 let! textVersion = document.GetTextVersionAsync(cancellationToken)
                                 let! semanticVersion = document.Project.GetDependentSemanticVersionAsync(cancellationToken)
 
@@ -494,6 +511,7 @@ type internal FSharpClassificationService(provider: string, options: EditorOptio
                                     {
                                         TextVersion = textVersion
                                         SemanticVersion = semanticVersion
+                                        FilePathsStamp = ProjectFiles.pathsStamp document.Project
                                     }
 
                                 branchStopwatch.Start()
