@@ -16,26 +16,14 @@ type RuntimeAsyncAnalyzer =
     /// A suspension in the expression itself, or in the construction of a sequence recipe it contains.
     member ContainsSuspension: expr: Expr -> bool
 
-    /// A suspension outside every marker body and recipe, directly or through the inline and local values
-    /// the expression references.
-    member ContainsExposedSuspension: expr: Expr -> bool
-
-[<RequireQualifiedAccess; Struct>]
-type RuntimeAsyncInlining =
-    /// Inlined also with '--optimize-', because its suspensions are legal only in the caller.
-    | Forced
-    /// Not inlined, because the result would decide whether a suspension is legal.
-    | Prevented
-    | Ordinary
-
-val DecideRuntimeAsyncInlining:
-    g: TcGlobals ->
+/// The call must be inlined also with '--optimize-'. Only for values marked 'inline' or 'InlineIfLambda'.
+val ShouldForceRuntimeAsyncInlining:
     analyzer: RuntimeAsyncAnalyzer ->
     runtimeAsyncContext: bool ->
-    callee: Expr ->
+    vref: ValRef ->
     inlineBody: Expr option ->
     args: Expr list ->
-        RuntimeAsyncInlining
+        bool
 
 val ReduceRuntimeAsyncReturnedClosureApplications: g: TcGlobals -> analyzer: RuntimeAsyncAnalyzer -> expr: Expr -> Expr
 

@@ -24,13 +24,12 @@ let rec private containsRecipeConstruction visit expr =
     | Expr.Sequential(first, rest, _, _) -> visit first || containsRecipeConstruction visit rest
     | _ -> visit expr
 
-/// Searches an expression and the bodies of the inline and local values that it references.
-/// 'classify' gives the result for an expression, or ValueNone to search its subexpressions.
-type private InlinedCodeSearch
-    (stackGuard: StackGuard, getLambdaBody: ValRef -> Expr option, classify: (Expr -> bool) -> Expr -> bool voption) =
+type RuntimeAsyncAnalyzer(g: TcGlobals, getLambdaBody: ValRef -> Expr option) =
     let expressionCache = Dictionary<Expr, bool>(HashIdentity.Reference)
+    let suspensionCache = Dictionary<Expr, bool>(HashIdentity.Reference)
     let valueCache = Dictionary<Stamp, bool>()
     let visitingValues = HashSet<Stamp>()
+    let stackGuard = StackGuard("RuntimeAsyncAnalyzer")
 
     let rec containsValue (vref: ValRef) =
         match valueCache.TryGetValue vref.Stamp with
@@ -66,20 +65,18 @@ type private InlinedCodeSearch
                         fun _ noInterceptF acc expr ->
                             if acc then
                                 true
+                            elif IsRuntimeAsyncBoundary g expr || (TryGetRuntimeAsyncSequence g expr).IsSome then
+                                true
                             else
-                                match classify (containsExpression >> fst) expr with
-                                | ValueSome result -> result
-                                | ValueNone ->
+                                match stripExpr expr with
+                                | Expr.Val(vref, _, _) when vref.ShouldInline || not vref.IsCompiledAsTopLevel ->
+                                    let result, valueComplete = containsValue vref
 
-                                    match stripExpr expr with
-                                    | Expr.Val(vref, _, _) when vref.ShouldInline || not vref.IsCompiledAsTopLevel ->
-                                        let result, valueComplete = containsValue vref
+                                    if not valueComplete then
+                                        complete <- false
 
-                                        if not valueComplete then
-                                            complete <- false
-
-                                        result
-                                    | _ -> noInterceptF acc expr
+                                    result
+                                | _ -> noInterceptF acc expr
                 }
 
             let result = FoldExpr folder false expr
@@ -89,40 +86,9 @@ type private InlinedCodeSearch
 
             result, complete
 
-    member _.Contains expr = containsExpression expr |> fst
-
-type RuntimeAsyncAnalyzer(g: TcGlobals, getLambdaBody: ValRef -> Expr option) =
-    let suspensionCache = Dictionary<Expr, bool>(HashIdentity.Reference)
-    let stackGuard = StackGuard("RuntimeAsyncAnalyzer")
-
-    let runtimeAsyncCode =
-        InlinedCodeSearch(
-            stackGuard,
-            getLambdaBody,
-            fun _ expr ->
-                if IsRuntimeAsyncBoundary g expr || (TryGetRuntimeAsyncSequence g expr).IsSome then
-                    ValueSome true
-                else
-                    ValueNone
-        )
-
-    let exposedSuspension =
-        InlinedCodeSearch(
-            stackGuard,
-            getLambdaBody,
-            fun visit expr ->
-                match TryGetRuntimeAsyncReturn g expr, TryGetRuntimeAsyncSequence g expr with
-                | Some _, _ -> ValueSome false
-                | _, Some(recipe, _) -> ValueSome(containsRecipeConstruction visit recipe)
-                | _ when IsRuntimeAsyncSuspensionExpr g expr -> ValueSome true
-                | _ -> ValueNone
-        )
-
     new(g: TcGlobals) = RuntimeAsyncAnalyzer(g, fun _ -> None)
 
-    member _.ContainsRuntimeAsyncCode expr = runtimeAsyncCode.Contains expr
-
-    member _.ContainsExposedSuspension expr = exposedSuspension.Contains expr
+    member _.ContainsRuntimeAsyncCode expr = containsExpression expr |> fst
 
     member this.ContainsSuspension expr =
         stackGuard.Guard(fun () -> this.ContainsSuspensionCore expr)
@@ -147,54 +113,20 @@ type RuntimeAsyncAnalyzer(g: TcGlobals, getLambdaBody: ValRef -> Expr option) =
             suspensionCache[expr] <- result
             result
 
-[<RequireQualifiedAccess; Struct>]
-type RuntimeAsyncInlining =
-    | Forced
-    | Prevented
-    | Ordinary
-
-let private shouldForceInlineValue (analyzer: RuntimeAsyncAnalyzer) runtimeAsyncContext (vref: ValRef) inlineBody args =
-    Option.exists analyzer.ContainsRuntimeAsyncCode inlineBody
-    || analyzer.ContainsRuntimeAsyncCode(exprForValRef vref.Range vref)
-    || List.exists analyzer.ContainsRuntimeAsyncCode args
-    || (runtimeAsyncContext && vref.InlineIfLambda && not vref.ShouldInline)
-    || (runtimeAsyncContext
-        && vref.ShouldInline
-        && List.exists
-            (fun arg ->
-                match stripExpr arg with
-                | Expr.Lambda _
-                | Expr.TyLambda _ -> true
-                | _ -> false)
-            args)
-
-let rec private isSuspendingCallback (g: TcGlobals) (analyzer: RuntimeAsyncAnalyzer) arg =
-    match stripExpr arg with
-    | Expr.Op(TOp.Tuple _, _, args, _) -> List.exists (isSuspendingCallback g analyzer) args
-    | _ ->
-        let argTy = tyOfExpr g arg
-
-        (isFunTy g argTy || isDelegateTy g argTy)
-        && analyzer.ContainsExposedSuspension arg
-
-let DecideRuntimeAsyncInlining (g: TcGlobals) (analyzer: RuntimeAsyncAnalyzer) runtimeAsyncContext callee inlineBody args =
-    match stripExpr callee with
-    | Expr.Val(vref, _, _) when vref.ShouldInline || vref.InlineIfLambda ->
-        if shouldForceInlineValue analyzer runtimeAsyncContext vref inlineBody args then
-            RuntimeAsyncInlining.Forced
-        else
-            RuntimeAsyncInlining.Ordinary
-    | Expr.Val(vref, _, _) when
-        not vref.IsCompiledAsTopLevel
-        && Option.exists analyzer.ContainsExposedSuspension inlineBody
-        ->
-        RuntimeAsyncInlining.Forced
-    | _ when
-        Option.exists analyzer.ContainsRuntimeAsyncCode inlineBody
-        || List.exists (isSuspendingCallback g analyzer) args
-        ->
-        RuntimeAsyncInlining.Prevented
-    | _ -> RuntimeAsyncInlining.Ordinary
+let ShouldForceRuntimeAsyncInlining (analyzer: RuntimeAsyncAnalyzer) runtimeAsyncContext (vref: ValRef) inlineBody args =
+    (vref.ShouldInline || vref.InlineIfLambda)
+    && (Option.exists analyzer.ContainsRuntimeAsyncCode inlineBody
+        || analyzer.ContainsRuntimeAsyncCode(exprForValRef vref.Range vref)
+        || List.exists analyzer.ContainsRuntimeAsyncCode args
+        || (runtimeAsyncContext
+            && (not vref.ShouldInline
+                || List.exists
+                    (fun arg ->
+                        match stripExpr arg with
+                        | Expr.Lambda _
+                        | Expr.TyLambda _ -> true
+                        | _ -> false)
+                    args)))
 
 let ReduceRuntimeAsyncReturnedClosureApplications (g: TcGlobals) (analyzer: RuntimeAsyncAnalyzer) expr =
     let stackGuard = StackGuard("ReduceRuntimeAsyncReturnedClosureApplications")

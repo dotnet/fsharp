@@ -504,6 +504,10 @@ type IncrementalOptimizationEnv =
       /// Indicates that the expression being optimized is the body of a runtime-async marker.
       runtimeAsyncContext: bool
 
+      /// The expression being optimized is part of a call that was searched for runtime-async code and has none.
+      /// Without this, each inlined call in a chain of nested calls would search its arguments again.
+      noRuntimeAsyncCode: bool
+
     }
 
     static member Empty =
@@ -519,7 +523,8 @@ type IncrementalOptimizationEnv =
           methEnv = { pipelineCount = 0 }
           referencedCcus = []
           earlierImplFileSignatures = []
-          runtimeAsyncContext = false }
+          runtimeAsyncContext = false
+          noRuntimeAsyncCode = false }
 
     override x.ToString() = "<IncrementalOptimizationEnv>"
 
@@ -808,20 +813,6 @@ let rec stripValue = function
   | ValValue(_, details) -> stripValue details (* step through ValValue "aliases" *)
   | SizeValue(_, details) -> stripValue details (* step through SizeValue "aliases" *)
   | vinfo -> vinfo
-
-let tryGetLambdaBody info =
-  match stripValue info with
-  | CurriedLambdaValue (_, _, _, body, _) -> Some body
-  | _ -> None
-
-let TryCreateRuntimeAsyncAnalyzer cenv env =
-    let getLambdaBody vref =
-        TryGetInfoForVal cenv env vref |> Option.bind (fun info -> tryGetLambdaBody info.ValExprInfo)
-
-    if cenv.g.langVersion.SupportsFeature LanguageFeature.RuntimeAsync then
-        Some(RuntimeAsyncAnalyzer(cenv.g, getLambdaBody))
-    else
-        None
 
 [<return: Struct>]
 let (|StripConstValue|_|) ev =
@@ -1713,11 +1704,11 @@ let IsDiscardableEffectExpr expr =
 /// Checks is a value binding is non-discardable
 let ValueIsUsedOrHasEffect cenv fvs (b: Binding, binfo) =
     let v = b.Var
-    let isSuspendingLocalFunction =
-        not v.IsCompiledAsTopLevel &&
-        tryGetLambdaBody binfo.Info |> Option.exists (RuntimeAsyncAnalyzer cenv.g).ContainsExposedSuspension
-    // No discarding for debug code, except InlineIfLambda and suspending local functions
-    (not cenv.settings.EliminateUnusedBindings && not v.InlineIfLambda && not isSuspendingLocalFunction) ||
+    // The closure of a local 'inline' function cannot contain a suspension, and all its calls are inlined.
+    let isRuntimeAsyncLocalInline =
+        v.ShouldInline && not v.IsCompiledAsTopLevel && (RuntimeAsyncAnalyzer cenv.g).ContainsRuntimeAsyncCode b.Expr
+    // No discarding for debug code, except InlineIfLambda and local 'inline' functions with runtime-async code
+    (not cenv.settings.EliminateUnusedBindings && not v.InlineIfLambda && not isRuntimeAsyncLocalInline) ||
     // No discarding for members
     Option.isSome v.MemberInfo ||
     // No discarding for bindings that have an effect
@@ -3979,7 +3970,23 @@ and TryDevirtualizeApplication cenv env (f, tyargs, args, m) =
 /// Attempt to inline an application of a known value at callsites
 and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, args: Expr list, m) =
     let g = cenv.g
-    let runtimeAsyncAnalyzer = TryCreateRuntimeAsyncAnalyzer cenv env
+    let getRuntimeAsyncLambdaBody (vref: ValRef) =
+        TryGetInfoForVal cenv env vref
+        |> Option.map (fun info -> stripValue info.ValExprInfo)
+        |> Option.bind (function
+            | CurriedLambdaValue (_, _, _, body, _) -> Some body
+            | _ -> None)
+
+    let inlineBody =
+        match stripValue finfo.Info with
+        | CurriedLambdaValue (_, _, _, body, _) -> Some body
+        | _ -> None
+
+    let runtimeAsyncAnalyzer =
+        if g.langVersion.SupportsFeature LanguageFeature.RuntimeAsync then
+            Some(RuntimeAsyncAnalyzer(g, getRuntimeAsyncLambdaBody))
+        else
+            None
 
     let containsRuntimeAsyncCode expr =
         match runtimeAsyncAnalyzer with
@@ -4004,13 +4011,11 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
         else
             reduced
 
-    let runtimeAsyncInlining =
-        match runtimeAsyncAnalyzer with
-        | Some analyzer ->
-            DecideRuntimeAsyncInlining g analyzer env.runtimeAsyncContext valExpr (tryGetLambdaBody finfo.Info) args
-        | None -> RuntimeAsyncInlining.Ordinary
-
-    let mustInlineRuntimeAsync = runtimeAsyncInlining.IsForced
+    let mustInlineRuntimeAsync =
+        match runtimeAsyncAnalyzer, stripExpr valExpr with
+        | Some analyzer, Expr.Val(vref, _, _) ->
+            ShouldForceRuntimeAsyncInlining analyzer env.runtimeAsyncContext vref inlineBody args
+        | _ -> false
 
     match cenv.settings.alwaysInline, stripExpr valExpr with
     | alwaysInline, Expr.Val(vref, _, _)
@@ -4131,9 +4136,9 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
                 else
                     specialize ()
 
-            // InlineIfLambda callbacks and local functions keep their source points; forced inline helpers belong at the call site.
+            // InlineIfLambda callbacks keep their source points; forced inline helpers belong at the call site.
             let specLambdaR =
-                if mustInlineRuntimeAsync && vref.ShouldInline && not vref.InlineIfLambda then
+                if mustInlineRuntimeAsync && not vref.InlineIfLambda then
                     remarkExpr m specLambdaR
                 else
                     specLambdaR
@@ -4238,7 +4243,6 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
        (// Considering inlining lambda
         cenv.optimizing &&
         cenv.settings.InlineLambdas &&
-        not runtimeAsyncInlining.IsPrevented &&
         not finfo.HasEffect &&
         // Don't inline recursively!
         not (Map.containsKey lambdaId env.dontInline) &&
@@ -4247,7 +4251,12 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
           if size <= cenv.settings.lambdaInlineThreshold + args.Length then true
           // Not inlining lambda near, size too big:
           else false
-            )) ->
+            ) &&
+        // Inlining by size must not decide whether a suspension is legal. Last, because it searches the expressions.
+        not (containsRuntimeAsyncCode f2) &&
+        (env.noRuntimeAsyncCode || not (List.exists containsRuntimeAsyncCode args))) ->
+
+        let env = { env with noRuntimeAsyncCode = true }
 
         let isBaseCall = not (List.isEmpty args) &&
                               match args[0] with
@@ -5030,19 +5039,10 @@ and OptimizeBinding cenv isRec env (TBind(vref, expr, spBind)) =
             | UnknownValue | ConstValue _ | ConstExprValue _ -> ivalue
             | SizeValue(_, a) -> MakeSizedValueInfo (cut a)
 
-        // Its calls are inlined in all optimization modes, see DecideRuntimeAsyncInlining.
-        let isSuspendingLocalFunction =
-            not vref.ShouldInline && not vref.InlineIfLambda && not vref.IsCompiledAsTopLevel &&
-            (match tryGetLambdaBody einfo.Info, TryCreateRuntimeAsyncAnalyzer cenv env with
-             | Some body, Some analyzer -> analyzer.ContainsExposedSuspension body
-             | _ -> false)
-
-        let keepLambda = vref.ShouldInline || vref.InlineIfLambda || (isSuspendingLocalFunction && not isRec)
-
-        let einfo = if keepLambda then einfo else {einfo with Info = cut einfo.Info }
+        let einfo = if vref.ShouldInline || vref.InlineIfLambda then einfo else {einfo with Info = cut einfo.Info }
 
         let einfo =
-            if (not keepLambda && (isSuspendingLocalFunction || not cenv.settings.KeepOptimizationValues)) ||
+            if (not vref.ShouldInline && not vref.InlineIfLambda && not cenv.settings.KeepOptimizationValues) ||
 
                // Bug 4916: do not record inline data for initialization trigger expressions
                // Note: we can't eliminate these value infos at the file boundaries because that would change initialization

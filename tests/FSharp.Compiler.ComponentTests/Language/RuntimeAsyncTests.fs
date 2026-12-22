@@ -427,13 +427,16 @@ let outer (n: int) : Task<int> =
     [<InlineData(false, "let apply (f: unit -> int) = f ()\nlet test (t: Task<int>) : Task<int> = __runtimeAsyncReturn (apply (fun () -> AsyncHelpers.Await t))")>]
     [<InlineData(false, "let await (t: Task<int>) = AsyncHelpers.Await t\nlet test (t: Task<int>) : Task<int> = __runtimeAsyncReturn (await t)")>]
     [<InlineData(true, "let start (t: Task<int>) : Task<int> = __runtimeAsyncReturn (AsyncHelpers.Await t)\nlet test (t: Task<int>) : Task<int> = __runtimeAsyncReturn (AsyncHelpers.Await(start t))")>]
-    [<InlineData(true, "let inline run (f: unit -> int) : Task<int> = __runtimeAsyncReturn (f ())\nlet test (t: Task<int>) = run (fun () -> AsyncHelpers.Await t)")>]
+    // Callback parameters of inline functions
+    [<InlineData(true, "let inline run ([<InlineIfLambda>] f: unit -> int) : Task<int> = __runtimeAsyncReturn (f () + f () - 5)\nlet test (t: Task<int>) = run (fun () -> AsyncHelpers.Await t)")>]
+    [<InlineData(false, "let inline run (f: unit -> int) : Task<int> = __runtimeAsyncReturn (f () + f () - 5)\nlet test (t: Task<int>) = run (fun () -> AsyncHelpers.Await t)")>]
     // Local functions
-    [<InlineData(true, "let test (t: Task<int>) : Task<int> =\n    let await () = AsyncHelpers.Await t\n    __runtimeAsyncReturn (await () + await () - 5)")>]
-    [<InlineData(true, "let test (t: Task<int>) : Task<int> = __runtimeAsyncReturn (\n    let inline await () = AsyncHelpers.Await t\n    await () + await () - 5)")>]
-    [<InlineData(true, "let test (t: Task<int>) : Task<int> = __runtimeAsyncReturn (\n    let await () = AsyncHelpers.Await t\n    let twice () = await () + await ()\n    twice () - 5)")>]
-    [<InlineData(true, "let test (t: Task<int>) : Task<int> = __runtimeAsyncReturn (\n    let await () =\n        for i in 1 .. 3 do Console.Out.Write(\"{0}{1}{2}\", \"\", \"\", \"\")\n        for i in 1 .. 3 do Console.Out.Write(\"{0}{1}{2}\", \"\", \"\", \"\")\n        AsyncHelpers.Await t\n    await () + await () - 5)")>]
-    [<InlineData(true, "let test (t: Task<int>) : Task<int> = __runtimeAsyncReturn (let await () = AsyncHelpers.Await t in 5)")>]
+    [<InlineData(false, "let test (t: Task<int>) : Task<int> =\n    let await () = AsyncHelpers.Await t\n    __runtimeAsyncReturn (await () + await () - 5)")>]
+    [<InlineData(false, "let test (t: Task<int>) : Task<int> = __runtimeAsyncReturn (\n    let await () = AsyncHelpers.Await t\n    let twice () = await () + await ()\n    twice () - 5)")>]
+    [<InlineData(true, "let test (t: Task<int>) : Task<int> =\n    let inline await () = AsyncHelpers.Await t\n    __runtimeAsyncReturn (await () + await () - 5)")>]
+    [<InlineData(true, "let test (t: Task<int>) : Task<int> = __runtimeAsyncReturn (\n    let inline await () = AsyncHelpers.Await t\n    let inline twice () = await () + await ()\n    twice () - 5)")>]
+    [<InlineData(true, "let test (t: Task<int>) : Task<int> = __runtimeAsyncReturn (\n    let inline await () =\n        for i in 1 .. 3 do Console.Out.Write(\"{0}{1}{2}\", \"\", \"\", \"\")\n        for i in 1 .. 3 do Console.Out.Write(\"{0}{1}{2}\", \"\", \"\", \"\")\n        AsyncHelpers.Await t\n    await () + await () - 5)")>]
+    [<InlineData(true, "let test (t: Task<int>) : Task<int> = __runtimeAsyncReturn (let inline await () = AsyncHelpers.Await t in 5)")>]
     [<InlineData(false, "let test (t: Task<int>) : Task<int> = __runtimeAsyncReturn (let await x = AsyncHelpers.Await t + x in List.sum (List.map await [ 0 ]))")>]
     [<InlineData(false, "let test (t: Task<int>) : Task<int> =\n    let run (f: unit -> int) : Task<int> = __runtimeAsyncReturn (f ())\n    run (fun () -> AsyncHelpers.Await t)")>]
     let ``runtime async code is accepted or rejected in both optimization modes`` (accepted: bool, definition: string) =
