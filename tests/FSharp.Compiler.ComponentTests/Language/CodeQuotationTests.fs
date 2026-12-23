@@ -201,6 +201,29 @@ printfn "%A" (run ())
 
         Assert.Equal(expectedInlineArrays, others |> Array.sumBy initializeArrayCalls)
 
+    let quotationsInGenericTypeCases: obj[] list =
+        [
+            for realsig in [ true; false ] do
+                [| "generic class"; "type G<'T>() =\n    member _.Q() = <@ 3 + 4 @>\nprintfn \"%A\" (G<int>().Q())"; realsig |]
+                [| "generic struct"; "[<Struct>]\ntype S<'T> =\n    member _.Q() = <@ 3 + 4 @>\nlet mutable s = S<int>()\nprintfn \"%A\" (s.Q())"; realsig |]
+                [| "generic class reading protected base field"
+                   "type W<'T>() =\n    inherit System.IO.StringWriter()\n    member this.Q() = (this.CoreNewLine.Length, <@ 3 + 4 @>)\nprintfn \"%A\" (snd ((new W<int>()).Q()))"
+                   realsig |]
+        ]
+
+    [<Theory>]
+    [<MemberData(nameof quotationsInGenericTypeCases)>]
+    let ``Quotation bytes helper is callable from generic type members - issue 20942`` (_case: string) (source: string) (realsig: bool) =
+        FSharp source
+        |> asExe
+        |> withDebug
+        |> withNoOptimize
+        |> withRealInternalSignature realsig
+        |> compileAndRun
+        |> shouldSucceed
+        |> withStdOutContains "Call (None, op_Addition, [Value (3), Value (4)])"
+        |> ignore
+
     // Tests for issues #11131 and #15648 - anonymous record field ordering
     // Note: The fix is in FSharp.Core/Linq.fs - these tests verify that queries
     // with anonymous records work correctly regardless of field order.

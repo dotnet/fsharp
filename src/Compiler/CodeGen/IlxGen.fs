@@ -3097,9 +3097,15 @@ let GenConstArray cenv (cgbuf: CodeGenBuffer) eenv ilElementType (data: 'a[]) (w
 
 /// Native AOT only supports RuntimeHelpers.InitializeArray when the JIT expands the whole sequence,
 /// which can fail when the enclosing expression has values on the IL stack, so build the bytes in a helper.
+/// The helper lives in the file's non-generic top-level functions class because eenv.cloc can name a generic type.
 let GenQuotationBytesExpr cenv (mgbuf: AssemblyBuilder) eenv (bytes: byte[]) m =
     let g = cenv.g
     let ilByteArrayType = mkILArr1DTy g.ilg.typ_Byte
+
+    let eenv =
+        { eenv with
+            cloc = CompLocForTopLevelFunctions eenv.cloc
+        }
 
     let mspec =
         mgbuf.GetOrCreateQuotationBytesMethod(
