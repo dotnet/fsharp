@@ -5054,7 +5054,7 @@ and OptimizeBinding cenv isRec env (TBind(vref, expr, spBind)) =
             // site), which is why diagnostics depending on a complete environment are suppressed.
             let cenv =
                 if vref.InlineInfo.ShouldInline then
-                    { cenv with optimizing = false; exportingTraitInline = valHasTraitConstraints g (mkLocalValRef vref) }
+                    { cenv with optimizing = false; exportingTraitInline = cenv.exportingTraitInline || valHasTraitConstraints g (mkLocalValRef vref) }
                 else
                     cenv
             let arityInfo = InferValReprInfoOfBinding g AllowTypeDirectedDetupling.No vref expr

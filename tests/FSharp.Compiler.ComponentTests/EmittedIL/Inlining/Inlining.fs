@@ -318,6 +318,10 @@ module Srtp =
     let inline readAs< ^T when ^T: (static member Id: string -> string)> () =
         (^T: (static member Id: string -> string) get ())
 
+    let inline localAs< ^T when ^T: (static member Id: string -> string)> () =
+        let inline g () = get ()
+        (^T: (static member Id: string -> string) g ())
+
     let inline readNoAs< ^T when ^T: (static member Id: string -> string)> () =
         (^T: (static member Id: string -> string) readIf false)
 """
@@ -342,6 +346,7 @@ let main _ =
     [<InlineData("State.readNI ()", "ok", "--optimize+", false, "", "ldsflda")>]
     [<InlineData("State.Inner.read ()", "inner", "--optimize+", false, "", "ldsflda")>]
     [<InlineData("State.Srtp.readAs<T> ()", "srtp", "--optimize+", false, "call       string [Lib]State/Srtp::get()", "ldsflda")>]
+    [<InlineData("State.Srtp.localAs<T> ()", "srtp", "--optimize+", false, "call       string [Lib]State/Srtp::get()", "ldsflda")>]
     [<InlineData("State.Srtp.readNoAs<T> ()", "no", "--optimize+", false, "", "readIf")>]
     [<InlineData("(State.bang (); State.value)", "ok!", "--optimize+", false, "call       void [Lib]State::bang()", "State::update")>]
     [<InlineData("State.read ()", "ok", "--optimize+", true, "", "State::read()")>]
