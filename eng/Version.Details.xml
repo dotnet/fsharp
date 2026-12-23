@@ -78,13 +78,10 @@
       <Uri>https://github.com/dotnet/dotnet</Uri>
       <Sha>4ddcb1cdad1b014388ade26a651444a42d47eb3c</Sha>
     </Dependency>
-    <!-- Necessary for source-build. This allows the live version of the package to be used by source-build.
-         Pinned at 10.0.16 to override the vulnerable 10.0.8 that MSBuild 18.9.27 brings transitively on net472
-         (GHSA-jhxf-6qff-p2jg, GHSA-mr7c-36pq-2g89). -->
-    <Dependency Name="System.Text.Json" Version="10.0.16" Pinned="true">
-      <Uri>https://github.com/dotnet/runtime</Uri>
-      <Sha>
-      </Sha>
+    <!-- Necessary for source-build. This allows the live version of the package to be used by source-build. -->
+    <Dependency Name="System.Text.Json" Version="10.0.17">
+      <Uri>https://github.com/dotnet/dotnet</Uri>
+      <Sha>4ddcb1cdad1b014388ade26a651444a42d47eb3c</Sha>
     </Dependency>
   </ProductDependencies>
   <ToolsetDependencies>
