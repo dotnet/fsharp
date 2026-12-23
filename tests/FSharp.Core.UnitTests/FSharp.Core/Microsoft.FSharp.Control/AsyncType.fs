@@ -350,6 +350,7 @@ type AsyncType() =
     [<InlineData "do!">]
     [<InlineData "try/finally">]
     [<InlineData "TryCancelled">]
+    [<InlineData "async.TryFinally">]
     [<InlineData "StartWithContinuations">]
     [<InlineData "StartAsTask after hop">]
     [<InlineData "StartAsTask">]
@@ -380,6 +381,7 @@ type AsyncType() =
                         finallyRan.Value <- true
                 })
             | "TryCancelled" -> immediate (Async.TryCancelled(nullComp, ignore))
+            | "async.TryFinally" -> immediate (async.TryFinally(nullComp, (fun () -> finallyRan.Value <- true)))
             | "StartAsTask after hop" ->
                 fun () ->
                     Async.StartAsTask(async {
@@ -400,14 +402,15 @@ type AsyncType() =
                     tcs.Task
 
         let t = start ()
-        Assert.True((t :> Task).ContinueWith(ignore).Wait(TimeSpan.FromSeconds 5.0), "Task did not complete")
+        verifyTaskCompletion ((t :> Task).ContinueWith(ignore))
         Assert.True(t.IsFaulted)
         Assert.IsType<NullReferenceException>(t.Exception.InnerException) |> ignore
-        Assert.Equal((shape = "try/finally"), finallyRan.Value)
+        Assert.Equal((shape = "try/finally" || shape = "async.TryFinally"), finallyRan.Value)
 
     [<Theory>]
     [<InlineData "try/with">]
     [<InlineData "Async.Catch">]
+    [<InlineData "async.TryWith">]
     member _.``NullAsync exception can be caught`` (shape: string) =
         let nullComp: Async<int> = Unchecked.defaultof<_>
 
@@ -420,6 +423,13 @@ type AsyncType() =
                     with :? NullReferenceException ->
                         return -1
                 }
+            | "async.TryWith" ->
+                async.TryWith(
+                    nullComp,
+                    function
+                    | :? NullReferenceException -> async.Return -1
+                    | _ -> async.Return 0
+                )
             | _ ->
                 async {
                     match! Async.Catch nullComp with
