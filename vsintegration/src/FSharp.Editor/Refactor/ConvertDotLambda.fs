@@ -31,10 +31,13 @@ module private DotLambdaConversion =
     let hasName (name: string) (ident: Ident) =
         String.Equals(ident.idText, name, StringComparison.Ordinal)
 
-    let identifiersIn (body: SynExpr) =
+    let rec identifiersIn (body: SynExpr) =
         ([], [ SyntaxNode.SynExpr body ])
         ||> SyntaxNodes.fold (fun identifiers _ node ->
             match node with
+            // The walker does not visit the operands of `?`. A bare name after it is a member name, not a use.
+            | SyntaxNode.SynExpr(SynExpr.Dynamic(funcExpr = func; argExpr = SynExpr.Ident _)) -> identifiersIn func @ identifiers
+            | SyntaxNode.SynExpr(SynExpr.Dynamic(funcExpr = func; argExpr = arg)) -> identifiersIn func @ identifiersIn arg @ identifiers
             | SyntaxNode.SynExpr(SynExpr.Ident ident)
             | SyntaxNode.SynExpr(SynExpr.LongIdent(longDotId = SynLongIdent(id = ident :: _)))
             | SyntaxNode.SynExpr(SynExpr.LongIdentSet(longDotId = SynLongIdent(id = ident :: _)))

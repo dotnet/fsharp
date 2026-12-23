@@ -57,6 +57,7 @@ let private refactored (code: string) (marker: string) =
 [<InlineData("fun x -> x (* why *) .P", "_ (* why *) .P")>]
 [<InlineData("List.map (fun x -> x.M(_argument)) xs", "List.map _.M(_argument) xs")>]
 [<InlineData("List.map (fun x ->\n    x.Prop) xs", "List.map _.Prop xs")>]
+[<InlineData("List.map (fun x -> x.M(y?x)) xs", "List.map _.M(y?x) xs")>]
 [<InlineData("let r =\n    fun x ->\n        x.P",
              "let r =\n    _.P",
              TestDisplayName = "Lambda spanning multiple lines still converts to shorthand")>]
@@ -71,6 +72,8 @@ let ``Lambda reading a member of its parameter converts to shorthand`` (before: 
 [<InlineData("_.", "x.M(_.P)", "x.M(fun x -> x.P)")>]
 [<InlineData("_.", "xs |> List.map _.M(x)", "xs |> List.map (fun x1 -> x1.M(x))")>]
 [<InlineData("_.", "_.M(_.P)", "fun x -> x.M(_.P)")>]
+[<InlineData("_.", "_.CompareTo(x?P)", "fun x1 -> x1.CompareTo(x?P)")>]
+[<InlineData("_.", "_.M(y?x)", "fun x -> x.M(y?x)")>]
 [<InlineData("_.", "_.Replace(\"a\", \"\"\"x\ny\"\"\")", "fun x -> x.Replace(\"a\", \"\"\"x\ny\"\"\")")>]
 [<InlineData("_ ", "_ .P", "fun x -> x .P")>]
 [<InlineData("_ ", "_ (* why *) .P", "fun x -> x (* why *) .P")>]
@@ -91,6 +94,8 @@ let ``Shorthand converts to lambda`` (marker: string, before: string, after: str
 [<InlineData("fun x -> x.M y")>]
 [<InlineData("fun x -> x.P + 1")>]
 [<InlineData("fun x -> x.M(x)")>]
+[<InlineData("fun x -> x.CompareTo(x?P)")>]
+[<InlineData("fun x -> x.M(y?(x))")>]
 [<InlineData("fun x -> x.M(fun x -> x)")>]
 [<InlineData("fun x -> x.M(x <- 1)")>]
 [<InlineData("fun x -> x.M(x.P <- 1)")>]
