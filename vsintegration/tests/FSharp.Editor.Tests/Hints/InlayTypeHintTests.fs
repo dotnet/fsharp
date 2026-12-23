@@ -361,6 +361,19 @@ let inline average< ^T
     Assert.Contains(result, (fun hint -> fst hint.Location = 7))
 
 [<Fact>]
+let ``Hint is not shown for an option-annotated binding`` () =
+    let code =
+        """
+let value : int option = None
+"""
+
+    let document = RoslynTestHelpers.GetFsDocument code
+
+    let result = getTypeHints document
+
+    Assert.Empty(result)
+
+[<Fact>]
 let ``Hint is shown for a value inside an annotated binding`` () =
     let code =
         """

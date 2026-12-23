@@ -361,13 +361,17 @@ type FSharpParseFileResults(diagnostics: FSharpDiagnostic[], input: ParsedInput,
                     | SynPat.Tuple(elementPats = AnyTyped) -> Some Typed
                     | _ -> None
 
+            let rec (|NamedPatRange|_|) (pat: SynPat) =
+                match pat with
+                | SynPat.Named(range = range) -> Some range
+                | SynPat.Paren(pat = NamedPatRange range) -> Some range
+                | _ -> None
+
             match node with
             | SyntaxNode.SynExpr(SynExpr.Typed(range = range))
             | SyntaxNode.SynPat(SynPat.Typed(range = range)) -> Position.posEq range.Start pos
             | SyntaxNode.SynTypeDefn(SynTypeDefn(implicitConstructor = Some(SynMemberDefn.ImplicitCtor(ctorArgs = Typed)))) -> true
-            | SyntaxNode.SynBinding(SynBinding(
-                headPat = SynPat.Named(range = patRange) | SynPat.Paren(pat = SynPat.Named(range = patRange)); returnInfo = Some _)) ->
-                rangeContainsPos patRange pos
+            | SyntaxNode.SynBinding(SynBinding(headPat = NamedPatRange patRange; returnInfo = Some _)) -> rangeContainsPos patRange pos
             | _ -> false)
 
     member _.IsPositionWithinTypeDefinition pos =

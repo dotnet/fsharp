@@ -1544,6 +1544,7 @@ let inline average< ^T
     [<InlineData("\nlet c : int * int = (1, 2)", 2, 4, true)>]
     [<InlineData("\nlet d : int[] = [|1|]", 2, 4, true)>]
     [<InlineData("\nlet (q) : int = 1", 2, 5, true)>]
+    [<InlineData("\nlet ((q)) : int = 1", 2, 6, true)>]
     [<InlineData("\nlet x : int =\n    let y = 1\n    y", 3, 8, false)>]
     [<InlineData("\nlet f : int = 1", 2, 4, true)>]
     [<InlineData("\nlet private p : int = 1", 2, 12, true)>]
