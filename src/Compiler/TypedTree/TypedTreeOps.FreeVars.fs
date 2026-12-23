@@ -1354,6 +1354,15 @@ module internal MemberRepresentation =
     let layoutOfPath p =
         sepListL SepL.dot (List.map (tagNamespace >> wordL) p)
 
+    let displayPathSegment (s: string) =
+        if s.IndexOf('`') >= 0 then
+            s
+        else
+            NormalizeIdentifierBackticks s
+
+    let layoutOfDisplayPath p =
+        layoutOfPath (List.map displayPathSegment p)
+
     let fullNameOfParentOfPubPath (pp: PublicPath) =
         if pp.HasEmptyEnclosingPath then
             ValueNone
@@ -1364,7 +1373,7 @@ module internal MemberRepresentation =
         if pp.HasEmptyEnclosingPath then
             ValueNone
         else
-            ValueSome(layoutOfPath pp.EnclosingCompilationPath.MangledPath)
+            ValueSome(layoutOfDisplayPath pp.EnclosingCompilationPath.MangledPath)
 
     let fullNameOfPubPath (pp: PublicPath) = textOfPath pp.FullPath
     let fullNameOfPubPathAsLayout (pp: PublicPath) = layoutOfPath (Array.toList pp.FullPath)
@@ -1379,7 +1388,7 @@ module internal MemberRepresentation =
         if nlr.Path.Length < 2 then
             ValueNone
         else
-            ValueSome(layoutOfPath (List.ofArray nlr.EnclosingMangledPath))
+            ValueSome(layoutOfDisplayPath (List.ofArray nlr.EnclosingMangledPath))
 
     let fullNameOfParentOfEntityRef eref =
         match eref with
@@ -1484,10 +1493,13 @@ module internal MemberRepresentation =
         | VRefLocal x ->
             match x.PublicPath, x.TryDeclaringEntity with
             | None, _ -> ValueNone
-            | Some _, Parent eref -> ValueSome(fullNameOfEntityRefAsLayout (fun (e: EntityRef) -> e.DemangledModuleOrNamespaceName) eref)
+            | Some _, Parent eref ->
+                ValueSome(fullNameOfEntityRefAsLayout (fun (e: EntityRef) -> displayPathSegment e.DemangledModuleOrNamespaceName) eref)
             | Some(ValPubPath(pp, _)), ParentNone -> ValueSome(fullNameOfPubPathAsLayout pp)
         | VRefNonLocal nlr ->
-            ValueSome(fullNameOfEntityRefAsLayout (fun (x: EntityRef) -> x.DemangledModuleOrNamespaceName) nlr.EnclosingEntity)
+            ValueSome(
+                fullNameOfEntityRefAsLayout (fun (x: EntityRef) -> displayPathSegment x.DemangledModuleOrNamespaceName) nlr.EnclosingEntity
+            )
 
     let fullDisplayTextOfParentOfModRef eref = fullNameOfParentOfEntityRef eref
 

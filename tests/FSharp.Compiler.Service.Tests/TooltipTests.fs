@@ -414,6 +414,46 @@ let f (x{{caret}}: {declaredType}) = ()
     |> assertAndGetSingleToolTipText
     |> Assert.shouldBeEquivalentTo tooltip
 
+let private tupledNamedFieldsSource =
+    """
+type DU =
+    | Case1 of x : (int * int) * y: int
+    | Case2 of x: int * int * y: int
+    | Case3 of z: (int * int)
+exception E of x: (int * int) * y: int
+"""
+
+[<Theory>]
+[<InlineData("let f{caret} (x: 'a) (y: 'b) : unit when 'a : not struct and 'b : not struct = ()",
+             "val f: x: 'a -> y: 'b -> unit (requires 'a: not struct and 'b: not struct)")>]
+[<InlineData("let h{caret}<'a, 'b, 'c when 'a : not struct and 'b : equality and 'c : (new: unit -> 'c)> (x: 'a) (y: 'b) (z: 'c) = ()",
+             "val h: x: 'a -> y: 'b -> z: 'c -> unit (requires 'a: not struct and 'b: equality and 'c: (new: unit -> 'c))")>]
+[<InlineData("let k{caret} (x: 'a) (y: 'b) = (x = x)", "val k: x: 'a -> y: 'b -> bool (requires 'a: equality)")>]
+[<InlineData("type T2{caret}<'a, 'b when 'a : equality>() = class end", "type T2<'a,'b (requires 'a: equality)> =\n  new: unit -> T2<'a,'b>")>]
+[<InlineData("let s{caret} (x: 'a) = (x = x)", "val s: x: 'a -> bool (requires equality)")>]
+#if NETCOREAPP
+[<InlineData("open System.Collections.Immutable\nlet builder{caret} = ImmutableArray.CreateBuilder<int>()", "val builder: ImmutableArray<int>.Builder")>]
+#endif
+[<InlineData("let e{caret} = (System.Collections.Generic.List<int>()).GetEnumerator()", "val e: System.Collections.Generic.List<int>.Enumerator")>]
+[<InlineData("let a = Case1{caret}((1,2),3)", "union case DU.Case1: x: (int * int) * y: int -> DU")>]
+[<InlineData("let a = Case2{caret}(1,2,3)", "union case DU.Case2: x: int * int * y: int -> DU")>]
+[<InlineData("let a = Case3{caret}((1,2))", "union case DU.Case3: z: (int * int) -> DU")>]
+[<InlineData("let a: DU{caret} = Case2(1,2,3)", "type DU =\n  | Case1 of x: (int * int) * y: int\n  | Case2 of x: int * int * y: int\n  | Case3 of z: (int * int)")>]
+[<InlineData("let a = E{caret}((1,2),3)", "exception E of x: (int * int) * y: int")>]
+[<InlineData("type R{caret} = { P: int * int }", "type R =\n  { P: int * int }")>]
+[<InlineData("type Foo{caret} =\n| F = 1\n| G = 2", "type Foo =\n  | F = 1\n  | G = 2")>]
+let ``Tooltip signature text`` (source: string, expected: string) =
+    Checker.getTooltip ("module M\n" + tupledNamedFieldsSource + source)
+    |> assertAndGetSingleToolTipText
+    |> normalize
+    |> Assert.shouldBeEquivalentTo expected
+
+[<Fact>]
+let ``IL enum tooltip has no Struct attribute`` () =
+    Checker.getTooltip "module M\nlet d = System.DayOfWeek{caret}.Monday"
+    |> assertAndGetSingleToolTipText
+    |> fun text -> Assert.StartsWith("type DayOfWeek =\n", normalize text)
+
 [<FactForNETCOREAPP>]
 let ``Should display nullable Csharp code analysis annotations on method argument`` () =
     Checker.getTooltipWithOptions [|"--checknulls+";"--langversion:preview"|] """
@@ -510,7 +550,7 @@ open System
 let myAction : Acti{caret}on<int,_,_,_> | null = null
 """
     |> assertAndGetSingleToolTipText
-    |> Assert.shouldStartWith ("""type Action<'T1,'T2,'T3,'T4 (allows ref struct and allows ref struct and allows ref struct and allows ref struct)>""" |> normalize)
+    |> Assert.shouldStartWith ("""type Action<'T1,'T2,'T3,'T4 ('T1: allows ref struct and 'T2: allows ref struct and 'T3: allows ref struct and 'T4: allows ref struct)>""" |> normalize)
 
 [<FactForNETCOREAPP>]
 let ``Allows ref struct is shown on BCL method usage`` () =
@@ -1150,6 +1190,19 @@ module MyType =
 """
     Assert.Contains("MyType.func123", remarks)
     Assert.DoesNotContain("MyTypeModule", remarks)
+
+[<Theory>]
+[<InlineData("let x{caret} = 1", "Full name: TestNs.``Thing with space``.x")>]
+[<InlineData("let r : R{caret} = { A = 1 }", "Full name: TestNs.``Thing with space``.R")>]
+[<InlineData("let e : System.Collections.Generic.List<int>.Enumerator{caret} = Unchecked.defaultof<_>", "Full name: System.Collections.Generic.List`1.Enumerator<_>")>]
+let ``Tooltip full name escapes module names`` (binding: string, expected: string) =
+    getFullNameRemarks $"""
+module TestNs
+module ``Thing with space`` =
+    type R = {{ A: int }}
+    {binding}
+"""
+    |> Assert.shouldBeEquivalentTo expected
 
 [<Fact>]
 let ``Non-companion module keeps literal name`` () =

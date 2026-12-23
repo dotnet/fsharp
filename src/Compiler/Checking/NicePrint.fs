@@ -220,9 +220,10 @@ module internal PrintUtilities =
             tyconTextL
         else
             let path =
-                if denv.includeStaticParametersInTypeNames then
-                    Option.defaultValue tcref.CompilationPath.DemangledPath demangledPath
-                else
+                match demangledPath with
+                | Some path -> path
+                | None when denv.includeStaticParametersInTypeNames -> tcref.CompilationPath.DemangledPath
+                | None ->
                     tcref.CompilationPath.DemangledPath
                     |> List.map (fun s ->
                         let i = s.IndexOf(',')
@@ -559,6 +560,8 @@ module PrintTypes =
         // let stat = if memFlags.IsFinal then stat ++ wordL "final" else stat in
         stat
 
+    let private genericArityRegex = System.Text.RegularExpressions.Regex(@"\`\d+")
+
     /// Layout a single attribute arg, following the cases of 'gen_attr_arg' in ilxgen.fs
     /// This is the subset of expressions we display in the NicePrint pretty printer
     /// See also dataExprL - there is overlap between these that should be removed
@@ -769,8 +772,9 @@ module PrintTypes =
         | _ -> varL
 
 
-    /// Layout type parameter constraints, taking TypeSimplificationInfo into account
-    and layoutConstraintsWithInfo denv env cxs =
+    /// Layout type parameter constraints, taking TypeSimplificationInfo into account.
+    /// Short constraints omit the type parameter, so they are only used when typarCount <= 1.
+    and layoutConstraintsWithInfo denv env typarCount cxs =
 
         // Internally member constraints get attached to each type variable in their support.
         // This means we get too many constraints being printed.
@@ -783,7 +787,8 @@ module PrintTypes =
                   TyparConstraint.MayResolveMember(traitInfo2, _) -> traitsAEquiv denv.g (TypeEquivEnv.EmptyWithNullChecks denv.g) traitInfo1 traitInfo2
                 | _ -> false)
 
-        let cxsL = List.collect (layoutConstraintWithInfo denv env) cxs
+        let shortForm = denv.shortConstraints && typarCount <= 1
+        let cxsL = List.collect (layoutConstraintWithInfo denv env shortForm) cxs
         match cxsL with
         | [] -> emptyL
         | _ ->
@@ -800,7 +805,7 @@ module PrintTypes =
                 wordL (tagKeyword "when") ^^ sepListL (wordL (tagKeyword "and")) cxsL
 
     /// Layout constraints, taking TypeSimplificationInfo into account
-    and layoutConstraintWithInfo denv env (tp, tpc) =
+    and layoutConstraintWithInfo denv env shortForm (tp, tpc) =
         let longConstraintPrefix l = (layoutTyparRefWithInfo denv env tp |> addColonL) ^^ l
         match tpc with
         | TyparConstraint.CoercesTo(tgtTy, _) ->
@@ -815,25 +820,25 @@ module PrintTypes =
               else []
 
         | TyparConstraint.IsEnum(ty, _) ->
-            if denv.shortConstraints then
+            if shortForm then
                 [ WordL.keywordEnum ]
             else
                 [longConstraintPrefix (layoutTypeAppWithInfoAndPrec denv env WordL.keywordEnum 2 true [ty])]
 
         | TyparConstraint.SupportsComparison _ ->
-            if denv.shortConstraints then
+            if shortForm then
                 [wordL (tagKeyword "comparison")]
             else
                 [wordL (tagKeyword "comparison") |> longConstraintPrefix]
 
         | TyparConstraint.SupportsEquality _ ->
-            if denv.shortConstraints then
+            if shortForm then
                 [wordL (tagKeyword "equality")]
             else
                 [wordL (tagKeyword "equality") |> longConstraintPrefix]
 
         | TyparConstraint.IsDelegate(aty, bty, _) ->
-            if denv.shortConstraints then
+            if shortForm then
                 [WordL.keywordDelegate]
             else
                 [layoutTypeAppWithInfoAndPrec denv env WordL.keywordDelegate 2 true [aty;bty] |> longConstraintPrefix]
@@ -845,25 +850,25 @@ module PrintTypes =
                 [(wordL (tagKeyword "not null") (* ^^ wordL(tagKeyword "null") *) ) |> longConstraintPrefix]
 
         | TyparConstraint.IsNonNullableStruct _ ->
-            if denv.shortConstraints then
+            if shortForm then
                 [wordL (tagText "value type")]
             else
                 [WordL.keywordStruct |> longConstraintPrefix]
 
         | TyparConstraint.IsUnmanaged _ ->
-            if denv.shortConstraints then
+            if shortForm then
                 [wordL (tagKeyword "unmanaged")]
             else
                 [wordL (tagKeyword "unmanaged") |> longConstraintPrefix]
 
         | TyparConstraint.AllowsRefStruct _ ->
-            if denv.shortConstraints then
+            if shortForm then
                 [wordL (tagKeyword "allows ref struct")]
             else
                 [wordL (tagKeyword "allows ref struct") |> longConstraintPrefix]
 
         | TyparConstraint.IsReferenceType _ ->
-            if denv.shortConstraints then
+            if shortForm then
                 [wordL (tagText "reference type")]
             else
                 [(wordL (tagKeyword "not") ^^ WordL.keywordStruct) |> longConstraintPrefix]
@@ -872,7 +877,7 @@ module PrintTypes =
             [bracketL (sepListL (sepL bar) (List.map (layoutTypeWithInfo denv env) tys)) |> longConstraintPrefix]
 
         | TyparConstraint.RequiresDefaultConstructor _ ->
-            if denv.shortConstraints then
+            if shortForm then
                 [wordL (tagKeyword "default") ^^ wordL (tagKeyword "constructor")]
             else
                 [bracketL (
@@ -991,16 +996,16 @@ module PrintTypes =
         | TType_app (tc, args, nullness) ->
             let prefix, denv = usePrefix denv tc
             let demangledCompilationPathOpt, args =
-                if not denv.includeStaticParametersInTypeNames then
+                let path = tc.CompilationPath.DemangledPath
+                if denv.shortTypeNames || not (path |> List.exists (fun s -> s.IndexOf('`') >= 0)) then
                     None, args
                 else
-                    let regex = System.Text.RegularExpressions.Regex(@"\`\d+")
                     let path, skip =
-                        (0, tc.CompilationPath.DemangledPath)
+                        (0, path)
                         ||> List.mapFold (fun skip path ->
                             // Verify the path does not contain a generic parameter count.
                             // For example Foo`3 indicates that there are three parameters in args that belong to this path.
-                            let m = regex.Match(path)
+                            let m = genericArityRegex.Match(path)
                             if not m.Success then
                                 path, skip
                             else
@@ -1008,13 +1013,13 @@ module PrintTypes =
                                 let genericArgs =
                                     List.skip skip args
                                     |> List.take take
-                                    |> List.map (layoutTypeWithInfoAndPrec denv env prec >> showL)
+                                    |> List.map (layoutTypeWithInfoAndPrec denv env 2 >> showL)
                                     |> String.concat ","
                                     |> sprintf "<%s>"
                                 String.Concat(path.Substring(0, m.Index), genericArgs), (skip + take)
                         )
 
-                    Some path, List.skip skip args
+                    if skip = 0 then None, args else Some path, List.skip skip args
 
             let part1 =
                 layoutTypeAppWithInfoAndPrec
@@ -1151,10 +1156,13 @@ module PrintTypes =
         ^^
         wordL rightAngle
 
+    let typarCountOfTypes g tys = (freeInTypesLeftToRight g false tys).Length
+
     /// Layout a single type used as the type of a member or value
     let layoutTopType denv env argInfos retTy cxs =
         let retTyL = layoutReturnType denv env retTy
-        let cxsL = layoutConstraintsWithInfo denv env cxs
+        let typarCount = typarCountOfTypes denv.g (retTy :: List.collect (List.map fst) argInfos)
+        let cxsL = layoutConstraintsWithInfo denv env typarCount cxs
         match argInfos with
         | [] -> retTyL --- cxsL
         | _ ->
@@ -1174,7 +1182,7 @@ module PrintTypes =
             layoutTyparRefWithInfo denv env h --- nmL
 
         | _ ->
-            let tpcsL = layoutConstraintsWithInfo denv env tpcs
+            let tpcsL = layoutConstraintsWithInfo denv env typars.Length tpcs
             let coreL = sepListL SepL.comma (List.map (layoutTyparRefWithInfo denv env) typars)
             if prefix || not (isNil tpcs) then
                 nmL ^^ angleL (coreL --- tpcsL)
@@ -1185,7 +1193,7 @@ module PrintTypes =
         layoutTraitWithInfo denv SimplifyTypes.typeSimplificationInfo0 traitInfo
 
     let layoutTyparConstraint denv (tp, tpc) =
-        match layoutConstraintWithInfo denv SimplifyTypes.typeSimplificationInfo0 (tp, tpc) with
+        match layoutConstraintWithInfo denv SimplifyTypes.typeSimplificationInfo0 denv.shortConstraints (tp, tpc) with
         | h :: _ -> h
         | [] -> emptyL
 
@@ -1194,7 +1202,7 @@ module PrintTypes =
         let env = SimplifyTypes.CollectInfo true (prettyRetTy :: prettyTys) cxs
         let prettyTysL = List.map (layoutTypeWithInfo denv env) prettyTys
         let prettyRetTyL = layoutTopType denv env [[]] prettyRetTy []
-        prettyTyparInst, (prettyTys, prettyRetTy), (prettyTysL, prettyRetTyL), layoutConstraintsWithInfo denv env env.postfixConstraints
+        prettyTyparInst, (prettyTys, prettyRetTy), (prettyTysL, prettyRetTyL), layoutConstraintsWithInfo denv env (typarCountOfTypes denv.g (prettyRetTy :: prettyTys)) env.postfixConstraints
 
     let prettyLayoutOfTopTypeInfoAux denv prettyArgInfos prettyRetTy cxs =
         let env = SimplifyTypes.CollectInfo true (prettyRetTy :: List.collect (List.map fst) prettyArgInfos) cxs
@@ -1297,7 +1305,8 @@ module PrintTypes =
             argInfos, retTy, genParamTys, typarsAndCxs
 
         let env = SimplifyTypes.CollectInfo true (List.collect (List.map fst) [argInfos]) cxs
-        let cxsL = layoutConstraintsWithInfo denv env env.postfixConstraints
+        let typarCount = typarCountOfTypes denv.g (retTy :: genParamTys @ List.map fst argInfos)
+        let cxsL = layoutConstraintsWithInfo denv env typarCount env.postfixConstraints
 
         (List.foldBack (---) (layoutCurriedArgInfos denv env [argInfos]) cxsL,
             layoutReturnType denv env retTy,
@@ -1306,7 +1315,7 @@ module PrintTypes =
     let prettyLayoutOfType denv ty =
         let ty, cxs = PrettyTypes.PrettifyType denv.g ty
         let env = SimplifyTypes.CollectInfo true [ty] cxs
-        let cxsL = layoutConstraintsWithInfo denv env env.postfixConstraints
+        let cxsL = layoutConstraintsWithInfo denv env (typarCountOfTypes denv.g [ty]) env.postfixConstraints
         layoutTypeWithInfoAndPrec denv env 2 ty --- cxsL
 
     let prettyLayoutOfTrait denv traitInfo =
@@ -1319,7 +1328,7 @@ module PrintTypes =
         match env.postfixConstraints with
         | cx :: _ ->
              // We expect at most one per constraint
-             sepListL emptyL (layoutConstraintWithInfo denv env cx)
+             sepListL emptyL (layoutConstraintWithInfo denv env denv.shortConstraints cx)
         | [] -> emptyL
 
     let prettyLayoutOfTypeNoConstraints denv ty =
@@ -1890,6 +1899,8 @@ module TastDefinitionPrinting =
             let rhs =
                 match stripTyparEqns fld.FormalType with
                 | TType_fun _ -> LeftL.leftParen ^^ layoutType denv fld.FormalType ^^ RightL.rightParen
+                | _ when enclosingTcref.IsUnionTycon || enclosingTcref.IsFSharpException ->
+                    layoutTypeWithInfoAndPrec denv SimplifyTypes.typeSimplificationInfo0 2 fld.FormalType
                 | _ -> layoutType denv fld.FormalType
 
             (lhs |> addColonL) --- rhs
@@ -2070,7 +2081,9 @@ module TastDefinitionPrinting =
             attribs
 
         let start, tagger =
-            if isStructTy g ty && not tycon.TypeAbbrev.IsSome then
+            if isEnumTy g ty then
+                None, tagEnum
+            elif isStructTy g ty && not tycon.TypeAbbrev.IsSome then
                 // Always show [<Struct>] whether verbose or not
                 Some "struct", tagStruct
             elif isInterfaceTy g ty then
@@ -2953,7 +2966,9 @@ let layoutOfParamData denv paramData = InfoMemberPrinting.layoutParamData denv p
 
 let layoutExnDef denv infoReader x = x |> TastDefinitionPrinting.layoutExnDefn denv infoReader
 
-let richTextOfTyparConstraints denv x = x |> PrintTypes.layoutConstraintsWithInfo denv SimplifyTypes.typeSimplificationInfo0 |> toRichText
+let richTextOfTyparConstraints denv x =
+    let typarCount = x |> List.map fst |> ListSet.setify typarEq |> List.length
+    x |> PrintTypes.layoutConstraintsWithInfo denv SimplifyTypes.typeSimplificationInfo0 typarCount |> toRichText
 
 let stringOfTyparConstraints denv x = (richTextOfTyparConstraints denv x).Text
 
