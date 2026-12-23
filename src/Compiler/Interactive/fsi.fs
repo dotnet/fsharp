@@ -3453,7 +3453,7 @@ type internal MagicAssemblyResolution() =
                             // OK, try to resolve as an existing DLL in the resolved reference set.  This does unification by assembly name
                             // once an assembly has been referenced.
                             let searchResult =
-                                tcImports.TryFindExistingFullyQualifiedPathBySimpleAssemblyName simpleAssemName
+                                tcImports.TryFindExistingFullyQualifiedPathBySimpleAssemblyName(ctok, simpleAssemName)
 
                             match searchResult with
                             | Some r -> OkResult([], Choice1Of2 r)

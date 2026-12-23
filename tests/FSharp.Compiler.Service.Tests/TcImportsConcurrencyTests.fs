@@ -15,6 +15,9 @@ open FSharp.Compiler.CodeAnalysis
 open FSharp.Compiler.CompilerConfig
 open FSharp.Compiler.CompilerImports
 open FSharp.Compiler.DependencyManager
+open FSharp.Compiler.Diagnostics
+open FSharp.Compiler.IO
+open FSharp.Compiler.Service.Tests.Common
 open FSharp.Compiler.Text.Range
 open FSharp.Compiler.TypedTree
 open TestDoubles
@@ -22,14 +25,48 @@ open TestDoubles
 let private unloadedNames =
     [ "System.Xml.XDocument"; "System.IO.Pipes"; "System.Transactions"; "System.Security"; "System.Resources.Writer" ]
 
-let private onTestThread = AsyncLocal<bool>()
+/// Every read of a watched assembly waits until `parties` reads of it arrive (or 3 s pass), so concurrent loads overlap
+type private ReadRun(names: string list, parties: int) =
+    let barriers = names |> List.map (fun n -> n, new Barrier(parties)) |> dict
+    let started = names |> List.map (fun n -> n, new ManualResetEventSlim()) |> dict
 
-let private buildTcImports implicitlyResolveAssemblies =
+    member val Reads = ConcurrentDictionary<string, int>()
+
+    member run.OnRead name =
+        match barriers.TryGetValue name with
+        | true, barrier ->
+            run.Reads.AddOrUpdate(name, 1, (fun _ n -> n + 1)) |> ignore
+            started[name].Set()
+            barrier.SignalAndWait(TimeSpan.FromSeconds 3.) |> ignore
+        | _ -> ()
+
+    member _.WaitUntilRead name =
+        Assert.True(started[name].Wait(TimeSpan.FromSeconds 30.), $"{name} was not read")
+
+/// Set on a run's workers only, so a worker outliving a timed-out run cannot count reads in a later one
+let private currentRun = AsyncLocal<ReadRun option>()
+
+type private ReadCountingFileSystem() =
+    inherit DefaultFileSystem()
+
+    // A binary is opened memory-mapped once per read of its metadata
+    override _.OpenFileForReadShim(filePath, ?useMemoryMappedFile: bool, ?shouldShadowCopy: bool) =
+        match currentRun.Value, useMemoryMappedFile with
+        | Some run, Some true -> run.OnRead(Path.GetFileNameWithoutExtension filePath)
+        | _ -> ()
+
+        base.OpenFileForReadShim(filePath, ?useMemoryMappedFile = useMemoryMappedFile, ?shouldShadowCopy = shouldShadowCopy)
+
+let private buildTcImportsWith implicitlyResolveAssemblies (configure: TcConfigBuilder -> unit) =
     let builder = getArbitraryTcConfigBuilder ()
     builder.legacyReferenceResolver <- SimulatedMSBuildReferenceResolver.getResolver ()
     builder.implicitlyResolveAssemblies <- implicitlyResolveAssemblies
+    configure builder
     let tcConfigP = TcConfigProvider.Constant(TcConfig.Create(builder, validate = false))
     TcImports.BuildTcImports(tcConfigP, new DependencyProvider()) |> Async.RunSynchronously |> snd
+
+let private buildTcImports implicitlyResolveAssemblies =
+    buildTcImportsWith implicitlyResolveAssemblies ignore
 
 let private importCount (tcImports: TcImports) name =
     tcImports.GetImportedAssemblies()
@@ -39,23 +76,19 @@ let private importCount (tcImports: TcImports) name =
 let private findCcu (tcImports: TcImports) name =
     tcImports.FindCcuFromAssemblyRef(CompilationThreadToken(), range0, ILAssemblyRef.Create(name, None, None, false, None, None))
 
-/// Runs each action on its own thread. Every read of a watched assembly waits until `parties` readers
-/// of it arrive (or 3 s pass), so concurrent loads overlap. Returns the read count per name.
-let private runWithReadBarrier (names: string list) parties (actions: (unit -> unit) list) =
-    let barriers = names |> List.map (fun n -> n, new Barrier(parties)) |> dict
-    let reads = ConcurrentDictionary<string, int>()
-    let original = AssemblyReader
+let private resolvedCcu =
+    function
+    | ResolvedCcu ccu -> ccu
+    | UnresolvedCcu n -> failwith $"{n} was not resolved"
 
-    AssemblyReader <-
-        { new IAssemblyReader with
-            member _.GetILModuleReader(path, opts) =
-                let name = Path.GetFileNameWithoutExtension path
+let private distinctCount (ccus: CcuThunk seq) =
+    HashSet<CcuThunk>(ccus, HashIdentity.Reference).Count
 
-                if onTestThread.Value && barriers.ContainsKey name then
-                    reads.AddOrUpdate(name, 1, (fun _ n -> n + 1)) |> ignore
-                    barriers[name].SignalAndWait(TimeSpan.FromSeconds 3.) |> ignore
-
-                original.GetILModuleReader(path, opts) }
+/// Runs each action on its own thread under `run`, with the reader caches cleared so every read reaches the disk
+let private runWithReadBarrier (run: ReadRun) (actions: (unit -> unit) list) =
+    let original = FileSystem
+    FileSystem <- ReadCountingFileSystem()
+    ClearAllILModuleReaderCache()
 
     try
         let start = new Barrier(actions.Length)
@@ -64,16 +97,16 @@ let private runWithReadBarrier (names: string list) parties (actions: (unit -> u
             [| for action in actions ->
                    Task.Factory.StartNew(
                        (fun () ->
-                           onTestThread.Value <- true
+                           currentRun.Value <- Some run
                            start.SignalAndWait()
                            action ()),
                        TaskCreationOptions.LongRunning
                    ) |]
 
         Assert.True(Task.WaitAll(tasks, TimeSpan.FromSeconds 60.), "concurrent loads did not finish")
-        reads
+        run.Reads
     finally
-        AssemblyReader <- original
+        FileSystem <- original
 
 [<Theory>]
 [<InlineData(1, 16)>]
@@ -82,27 +115,19 @@ let private runWithReadBarrier (names: string list) parties (actions: (unit -> u
 let ``Concurrent implicit load registers one assembly`` (nameCount: int) (threadsPerName: int) =
     let names = List.take nameCount unloadedNames
     let tcImports = buildTcImports true
-    let results = ConcurrentDictionary<string, ConcurrentBag<CcuResolutionResult>>()
+    let results = ConcurrentDictionary<string, ConcurrentBag<CcuThunk>>()
 
     let actions =
         [ for name in names do
               for _ in 1..threadsPerName ->
-                  fun () -> results.GetOrAdd(name, fun _ -> ConcurrentBag()).Add(findCcu tcImports name) ]
+                  fun () -> results.GetOrAdd(name, fun _ -> ConcurrentBag()).Add(resolvedCcu (findCcu tcImports name)) ]
 
-    let reads = runWithReadBarrier names threadsPerName actions
+    let reads = runWithReadBarrier (ReadRun(names, threadsPerName)) actions
 
     for name in names do
         Assert.Equal(1, importCount tcImports name)
         Assert.Equal(1, reads[name])
-
-        let ccus = HashSet<CcuThunk>(HashIdentity.Reference)
-
-        for result in results[name] do
-            match result with
-            | ResolvedCcu ccu -> ccus.Add ccu |> ignore
-            | UnresolvedCcu n -> failwith $"{n} was not resolved"
-
-        Assert.Equal(1, ccus.Count)
+        Assert.Equal(1, distinctCount results[name])
 
 [<Theory>]
 [<InlineData("lookupOnly")>]
@@ -119,8 +144,104 @@ let ``Concurrent implicit load of an assembly it must not load returns unresolve
             (findCcu tcImports name).IsResolvedCcu
 
     let resolved = ConcurrentBag<bool>()
-    let reads = runWithReadBarrier [ name ] 16 [ for _ in 1..16 -> fun () -> resolved.Add(resolve ()) ]
+    let reads = runWithReadBarrier (ReadRun([ name ], 16)) [ for _ in 1..16 -> fun () -> resolved.Add(resolve ()) ]
 
     Assert.DoesNotContain(true, resolved)
     Assert.False(reads.ContainsKey name)
     Assert.Equal(0, importCount tcImports name)
+
+[<Fact>]
+let ``Concurrent implicit loads through a project and its framework base import one assembly`` () =
+    let name = unloadedNames.Head
+    let tcImports = buildTcImports true
+    let ccus = ConcurrentBag<CcuThunk>()
+
+    let actions =
+        [ for layer in [ tcImports; tcImports.Base.Value ] do
+              for _ in 1..8 -> fun () -> ccus.Add(resolvedCcu (findCcu layer name)) ]
+
+    let reads = runWithReadBarrier (ReadRun([ name ], 2)) actions
+
+    Assert.Equal(1, importCount tcImports name)
+    Assert.Equal(1, reads[name])
+    Assert.Equal(1, distinctCount ccus)
+
+[<Fact>]
+let ``Looking up an assembly while another is read for an implicit load reads that one once`` () =
+    let loading, lookedUp = unloadedNames[0], unloadedNames[1]
+    let tcImports = buildTcImports true
+    let run = ReadRun([ loading ], 2)
+
+    let reads =
+        runWithReadBarrier
+            run
+            [
+                fun () -> findCcu tcImports loading |> ignore
+                fun () ->
+                    run.WaitUntilRead loading
+                    findCcu tcImports lookedUp |> ignore
+            ]
+
+    Assert.Equal(1, reads[loading])
+    Assert.Equal(1, importCount tcImports loading)
+    Assert.Equal(1, importCount tcImports lookedUp)
+
+let private compileLibrary dir name (source: string) references =
+    let fs = Path.Combine(dir, name + ".fs")
+    File.WriteAllText(fs, source)
+    let dll = Path.Combine(dir, name + ".dll")
+
+    let args =
+        [|
+            yield "fsc.exe"
+            yield!
+                mkProjectCommandLineArgsSilent (dll, [| fs |])
+                |> Array.filter (fun arg -> not (arg.StartsWith("--doc:", StringComparison.Ordinal)))
+            for r in references -> "-r:" + r
+        |]
+
+    let diagnostics, exn = checker.Compile args |> Async.RunSynchronously
+    Assert.True(exn.IsNone, $"compiling {name} threw: %A{exn}")
+    Assert.Empty(diagnostics |> Array.filter (fun d -> d.Severity = FSharpDiagnosticSeverity.Error))
+    dll
+
+[<Fact>]
+let ``An orphan fixup and a lookup loading the same assembly read it once`` () =
+    let dir = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName())
+    Directory.CreateDirectory dir |> ignore
+
+    try
+        let libA = compileLibrary dir "LibA" "module LibA\ntype T = { X: int }\n" []
+        let libB = compileLibrary dir "LibB" "module LibB\nlet f (t: LibA.T) = t.X\n" [ libA ]
+        compileLibrary dir "LibC" "module LibC\nlet x = 1\n" [] |> ignore
+
+        // LibB's reference to LibA stays an orphan fixup while LibA cannot be resolved
+        let hiddenLibA = libA + ".hidden"
+        File.Move(libA, hiddenLibA)
+
+        let tcImports =
+            buildTcImportsWith true (fun builder ->
+                builder.AddReferencedAssemblyByPath(range0, libB)
+                builder.AddIncludePath(range0, dir, dir))
+
+        File.Move(hiddenLibA, libA)
+        let run = ReadRun([ "LibA" ], 2)
+
+        let reads =
+            runWithReadBarrier
+                run
+                [
+                    fun () -> findCcu tcImports "LibA" |> ignore
+                    fun () ->
+                        run.WaitUntilRead "LibA"
+                        // Loading LibC retries the orphan fixups
+                        findCcu tcImports "LibC" |> ignore
+                ]
+
+        Assert.Equal(1, reads["LibA"])
+        Assert.Equal(1, importCount tcImports "LibA")
+    finally
+        try
+            Directory.Delete(dir, true)
+        with _ ->
+            ()
