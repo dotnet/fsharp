@@ -4209,7 +4209,7 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
                 else
                     // Static method path (no witnesses needed): abstract over free typars so IlxGen emits
                     // a method with flattened arguments rather than a closure that wraps args in Tuple<>.
-                    // Closure path (witnesses or type-scoped privates, no byref): keep the body as-is; witnesses from the
+                    // Closure path (witnesses or type-scoped privates, no byref-like): keep the body as-is; witnesses from the
                     // enclosing scope flow through the closure, so no typar abstraction is needed.
                     let debugValTy, debugValBody, valReprInfo, typeInstForCall, capturedArgs =
                         if not mustCompileAsClosure then
