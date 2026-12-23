@@ -5,6 +5,8 @@ namespace Microsoft.VisualStudio.FSharp.Editor
 open System
 open System.Collections.Immutable
 open System.Composition
+open System.IO
+open System.Reflection
 open System.Threading.Tasks
 
 open Microsoft.CodeAnalysis
@@ -103,13 +105,52 @@ module FSharpFindUsagesService =
         |> Seq.collect _.GetMembers()
         |> Seq.tryFindV (fun candidate -> DocumentationCommentId.CreateDeclarationId(candidate).Split('~').[0] = docId)
 
-    // Roslyn's parser reads the ids FCS writes, but sees only the references without an alias; walking the assembly covers the aliased ones.
+    // Roslyn's parser sees only the references without an alias, and walking an assembly needs Roslyn's spelling of the
+    // id: FCS writes a generic type used inside itself as Generic{`0}, Roslyn as Generic`1.
     let private symbolOfId (docId: string) (compilation: Compilation) (assembly: IAssemblySymbol) =
-        DocumentationCommentId.GetSymbolsForDeclarationId(docId, compilation)
-        |> Seq.tryFindV (fun symbol -> SymbolEqualityComparer.Default.Equals(symbol.ContainingAssembly, assembly))
-        |> ValueOption.orElseWith (fun () -> symbolInAssembly docId assembly)
+        let parsedIn (compilation: Compilation) (assembly: IAssemblySymbol) =
+            DocumentationCommentId.GetSymbolsForDeclarationId(docId, compilation)
+            |> Seq.tryFindV (fun symbol -> SymbolEqualityComparer.Default.Equals(symbol.ContainingAssembly, assembly))
 
-    let private findRoslynReferences (docId: string) (declaringAssembly: string) (project: Project) =
+        let spelledByRoslyn () =
+            match compilation.GetMetadataReference assembly with
+            | null -> docId
+            | reference when reference.Properties.Aliases.IsEmpty -> docId
+            | reference ->
+                let unaliased = reference.WithAliases ImmutableArray<string>.Empty
+                let withoutAlias = compilation.ReplaceReference(reference, unaliased)
+
+                match withoutAlias.GetAssemblyOrModuleSymbol unaliased with
+                | :? IAssemblySymbol as parsable ->
+                    parsedIn withoutAlias parsable
+                    |> ValueOption.map (fun symbol -> DocumentationCommentId.CreateDeclarationId(symbol).Split('~').[0])
+                    |> ValueOption.defaultValue docId
+                | _ -> docId
+
+        parsedIn compilation assembly
+        |> ValueOption.orElseWith (fun () -> symbolInAssembly (spelledByRoslyn ()) assembly)
+
+    let private declaringAssemblyOf (project: Project) =
+        match project.OutputFilePath with
+        | path when File.Exists path ->
+            try
+                AssemblyName.GetAssemblyName path
+            with
+            | :? IOException
+            | :? BadImageFormatException -> AssemblyName(Name = project.AssemblyName)
+        | _ -> AssemblyName(Name = project.AssemblyName)
+
+    // A consumer references a copy of that assembly; an unrelated one of the same name has another version or key.
+    let private isAssembly (declaring: AssemblyName) (assembly: IAssemblySymbol) =
+        String.Equals(assembly.Name, declaring.Name, StringComparison.OrdinalIgnoreCase)
+        && (match declaring.Version with
+            | null -> true
+            | version -> assembly.Identity.Version = version)
+        && (match declaring.GetPublicKeyToken() with
+            | null -> true
+            | token -> Seq.toArray assembly.Identity.PublicKeyToken = token)
+
+    let private findRoslynReferences (docId: string) (declaring: AssemblyName) (project: Project) =
         cancellableTask {
             let! cancellationToken = CancellableTask.getCancellationToken ()
 
@@ -118,7 +159,7 @@ module FSharpFindUsagesService =
             | compilation ->
                 let ofDeclaringAssembly =
                     compilation.SourceModule.ReferencedAssemblySymbols
-                    |> Seq.tryFindV (fun assembly -> String.Equals(assembly.Name, declaringAssembly, StringComparison.OrdinalIgnoreCase))
+                    |> Seq.tryFindV (isAssembly declaring)
                     |> ValueOption.bind (symbolOfId docId compilation)
 
                 match ofDeclaringAssembly with
@@ -141,13 +182,16 @@ module FSharpFindUsagesService =
     let private findCrossLanguageReferences (docId: string) (definitionItems: struct (FSharpDefinitionItem * Project)[]) =
         seq {
             for struct (definitionItem, declaringProject) in definitionItems do
+                let declaring = declaringAssemblyOf declaringProject
+
                 for project in ProjectFiltering.getProjectsReferencingAssembly declaringProject.OutputFilePath declaringProject.Solution do
                     if project.SupportsCompilation && not project.IsFSharp then
-                        struct (definitionItem, declaringProject.AssemblyName, project)
+                        struct (definitionItem, declaring, project)
         }
-        |> Seq.distinctBy (fun struct (_, _, project) -> project.Id)
-        |> Seq.map (fun struct (definitionItem, declaringAssembly, project) ->
-            findRoslynReferences docId declaringAssembly project
+        // One search per consumer and assembly: a file linked into two libraries is declared by both.
+        |> Seq.distinctBy (fun struct (_, declaring, project) -> struct (project.Id, declaring.FullName))
+        |> Seq.map (fun struct (definitionItem, declaring, project) ->
+            findRoslynReferences docId declaring project
             |> CancellableTask.map (Seq.map (fun location -> struct (definitionItem, location))))
         |> CancellableTask.whenAllThrottled ConcurrentCompilations
         // Each file span once: the target-framework instances of a consumer share their files.

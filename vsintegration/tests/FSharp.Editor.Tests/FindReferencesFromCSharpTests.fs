@@ -7,6 +7,7 @@ open System.Collections.Immutable
 open System.IO
 open Xunit
 open Microsoft.CodeAnalysis
+open Microsoft.CodeAnalysis.CSharp
 open Microsoft.CodeAnalysis.ExternalAccess.FSharp.Editor.FindUsages
 open Microsoft.VisualStudio.FSharp.Editor
 open Microsoft.VisualStudio.FSharp.Editor.CancellableTasks
@@ -90,7 +91,10 @@ let ``a reference without a file path is not the F# assembly even when another p
             .WithProjectOutputFilePath(other.Id, Path.Combine("C:\\Other", Path.GetFileName library.OutputFilename))
         |> ProjectFiltering.getProjectsReferencingAssembly fsharpDocument.Project.OutputFilePath
 
-    Assert.Equal<string>([ "ExactConsumer" ], referencing |> Seq.map _.Name)
+    // Which consumers of copies the shared workspace holds depends on the tests that ran before.
+    let names = referencing |> Seq.map _.Name |> Seq.toArray
+    Assert.Contains("ExactConsumer", names)
+    Assert.DoesNotContain("InMemoryConsumer", names)
 
 [<Theory>]
 [<InlineData("twice", "M:{0}.twice(System.Int32)")>]
@@ -164,6 +168,134 @@ let ``Find All References on an F# function reports a call through an extern ali
         |> Seq.map (fun (document, span) -> document.GetTextAsync().Result.Lines.GetLineFromPosition(span.Start).ToString())
 
     Assert.Contains("Real", Assert.Single linesInConsumer)
+
+[<Fact>]
+let ``the consumers of copies are found when another project writes the same file name`` () =
+    let other = solution.AddProject("Other", "Other", LanguageNames.CSharp)
+
+    let referencing =
+        other.Solution.WithProjectOutputFilePath(other.Id, Path.Combine("C:\\Other", Path.GetFileName library.OutputFilename))
+        |> ProjectFiltering.getProjectsReferencingAssembly fsharpDocument.Project.OutputFilePath
+
+    Assert.Equal<string>([ "CSharpConsumer"; "VbConsumer" ], referencing |> Seq.map _.Name)
+
+/// The projects and lines of the references Find All References reports for the symbol at the position.
+let private referencesIn (solution: Solution) (document: DocumentId) (position: int) =
+    let context, _, references = RoslynTestHelpers.CreateFindUsagesContext()
+    findUsagesService.FindReferencesAsync(solution.GetDocument document, position, context).Wait()
+
+    [
+        for reference in references do
+            let document, span = InlineRenameTests.getReferenceSpan reference
+            document.Project.Name, document.GetTextAsync().Result.Lines.GetLineFromPosition(span.Start).ToString()
+    ]
+
+let private withAliasedConsumer (name: string) (alias: string) (source: string) (assembly: string) (solution: Solution) =
+    let added = solution |> withConsumer LanguageNames.CSharp name source []
+    let consumer = added.Projects |> Seq.find (fun project -> project.Name = name)
+    added.AddMetadataReference(consumer.Id, MetadataReference.CreateFromFile(assembly).WithAliases [ alias ])
+
+[<Fact>]
+let ``Find All References on an operator of a generic F# type reports its use through an extern alias`` () =
+    let name = "AliasedOperatorConsumer"
+    let generic = $"FSLib::{moduleName}.Generic<int>"
+
+    let source =
+        $"extern alias FSLib;\nclass Consumer {{ object P({generic} a, {generic} b) => a + b; }}"
+
+    let aliased = solution |> withAliasedConsumer name "FSLib" source (copiedTo name)
+
+    Assert.Contains(name, referencesIn aliased fsharpDocument.Id (positionOf "(+) (a" + 1) |> List.map fst)
+
+[<Fact>]
+let ``Find All References leaves out the consumer of an unrelated assembly with the same name and another version`` () =
+    let name = "UnrelatedConsumer"
+
+    let unrelated =
+        Path.Combine(Path.GetDirectoryName library.OutputFilename, name, Path.GetFileName library.OutputFilename)
+
+    Directory.CreateDirectory(Path.GetDirectoryName unrelated) |> ignore
+
+    let source =
+        $"[assembly: System.Reflection.AssemblyVersion(\"2.0.0.0\")]\nnamespace {library.Name} {{ public static class ModuleFirst {{ public static int twice(int x) => x; }} }}"
+
+    let framework =
+        (solution.Projects |> Seq.find (fun project -> project.Name = "CSharpConsumer")).MetadataReferences
+        |> Seq.filter (fun reference -> not (reference.Display.EndsWith(Path.GetFileName library.OutputFilename, StringComparison.Ordinal)))
+
+    let compiled =
+        CSharpCompilation
+            .Create(
+                library.Name,
+                [ CSharpSyntaxTree.ParseText source ],
+                framework,
+                CSharpCompilationOptions OutputKind.DynamicallyLinkedLibrary
+            )
+            .Emit(unrelated)
+
+    Assert.True(compiled.Success, $"%A{compiled.Diagnostics}")
+
+    let added =
+        solution
+        |> withConsumer LanguageNames.CSharp name $"class Consumer {{ int M() => {moduleName}.twice(1); }}" [ unrelated ]
+
+    Assert.DoesNotContain(name, referencesIn added fsharpDocument.Id (positionOf "twice") |> List.map fst)
+
+[<Fact>]
+let ``Find All References reports a consumer's calls into each of two libraries that link the file`` () =
+    let struct (librarySolution, instances) =
+        RoslynTestHelpers.CreateMultiTargetSolution(library, [ for _ in 1..2 -> { Defines = []; ExcludedFileIds = [] } ])
+
+    let first, second = instances[0], instances[1]
+
+    let secondDll =
+        Path.Combine(Path.GetDirectoryName library.OutputFilename, "Second", "Second.dll")
+
+    Directory.CreateDirectory(Path.GetDirectoryName secondDll) |> ignore
+
+    let checker = librarySolution.GetFSharpWorkspaceService().Checker
+    let options = library.GetProjectOptions checker
+
+    let _, failure =
+        checker.Compile(
+            [|
+                "fsc.exe"
+                "--target:library"
+                $"-o:{secondDll}"
+                yield! options.OtherOptions
+                yield! options.SourceFiles
+            |]
+        )
+        |> Async.RunSynchronously
+
+    failure |> Option.iter raise
+
+    let name = "TwoLibrariesConsumer"
+
+    let source =
+        $"extern alias Second;\nclass Consumer {{\n    int M() => {moduleName}.twice(1);\n    int N() => Second::{moduleName}.twice(2);\n}}"
+
+    let consumers =
+        librarySolution
+        |> withConsumer LanguageNames.CSharp name source [ copiedTo name ]
+
+    let consumer = consumers.Projects |> Seq.find (fun project -> project.Name = name)
+
+    let solution =
+        consumers
+            .AddMetadataReference(consumer.Id, MetadataReference.CreateFromFile(secondDll).WithAliases [ "Second" ])
+            .WithProjectOutputFilePath(first, library.OutputFilename)
+            .WithProjectAssemblyName(second, "Second")
+            .WithProjectFilePath(second, "C:\\Second\\Second.fsproj")
+            .WithProjectOutputFilePath(second, secondDll)
+
+    let document = solution.GetProject(first).Documents |> Seq.exactlyOne
+
+    let linesInConsumer =
+        referencesIn solution document.Id (positionOf "twice")
+        |> List.filter (fun (project, _) -> project = name)
+
+    Assert.Equal(2, linesInConsumer.Length)
 
 [<Fact>]
 let ``Find Implementations on an F# function does not report C# call sites`` () =

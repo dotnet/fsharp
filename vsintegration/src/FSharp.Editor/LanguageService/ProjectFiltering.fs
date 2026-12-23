@@ -8,6 +8,18 @@ open Microsoft.CodeAnalysis
 
 module internal ProjectFiltering =
 
+    let private moduleVersionId (path: string) =
+        if not (File.Exists path) then
+            ValueNone
+        else
+            try
+                use metadata = ModuleMetadata.CreateFromFile path
+                ValueSome(metadata.GetModuleVersionId())
+            with
+            | :? IOException
+            | :? BadImageFormatException
+            | :? UnauthorizedAccessException -> ValueNone
+
     /// #10227: Filters projects to those referencing a specific assembly file.
     /// Used to optimize Find All References for external DLL symbols.
     let getProjectsReferencingAssembly (assemblyFilePath: string) (solution: Solution) =
@@ -31,7 +43,8 @@ module internal ProjectFiltering =
                 |> Seq.toArray)
             |> Seq.toArray
 
-        // Consumers reference copies of the assembly, so its file name identifies it unless several project files produce that name.
+        // Consumers reference copies of the assembly, so its file name identifies it unless several project files produce
+        // that name: then a copy is the one with the module id of an output of the declaring project.
         let isTheAssembly =
             if outputsPerProjectFile.Length < 2 then
                 sameFileName
@@ -41,7 +54,13 @@ module internal ProjectFiltering =
                     |> Array.tryFindV (Array.exists (samePath assemblyFilePath))
                     |> ValueOption.defaultValue [| assemblyFilePath |]
 
-                fun path -> declaringOutputs |> Array.exists (samePath path)
+                let declaringModules = lazy (declaringOutputs |> Array.chooseV moduleVersionId)
+
+                fun path ->
+                    declaringOutputs |> Array.exists (samePath path)
+                    || sameFileName path
+                       && moduleVersionId path
+                          |> ValueOption.exists (fun id -> Array.contains id declaringModules.Value)
 
         solution.Projects
         |> Seq.filter (fun project ->
