@@ -2986,7 +2986,7 @@ let rec CheckSigFileForDuplicates (g: TcGlobals) amap (denv: DisplayEnv) (mty: M
                 && not (valEq v v2)
                 && v.CompiledName g.CompilerGlobalState = v2.CompiledName g.CompilerGlobalState
                 && tyconRefEq g v.MemberApparentEntity v2.MemberApparentEntity
-                && (let ty = generalizedTyconRef g v.MemberApparentEntity
+                && (let ty = generalizedTyconRef g v.DeclaringEntity
                     let minfo = FSMeth(g, ty, mkLocalValRef v, Some 0UL)
                     let minfo2 = FSMeth(g, ty, mkLocalValRef v2, Some 0UL)
                     MethInfosEquivByNameAndSig EraseAll true g amap v.Range minfo minfo2)

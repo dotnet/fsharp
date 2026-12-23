@@ -128,6 +128,66 @@ type System.String with
     ]
 
 [<Fact>]
+let ``Issue 13981 - duplicate extension member of a generic type in a signature file is an error`` () =
+    sigAndImpl
+        """
+module Library
+
+open System.Collections.Generic
+
+type List<'T> with
+    member Foo: int
+    member Foo: int
+"""
+        """
+module Library
+
+open System.Collections.Generic
+
+type List<'T> with
+    member _.Foo = 1
+"""
+    |> withLangVersionPreview
+    |> compile
+    |> shouldFail
+    |> withDiagnostics [
+        (Error 37, Line 7, Col 12, Line 7, Col 15, "Two members called 'Foo' have the same signature")
+        (Error 37, Line 8, Col 12, Line 8, Col 15, "Two members called 'Foo' have the same signature")
+    ]
+
+[<Fact>]
+let ``Issue 13981 - overloads in a signature file that differ only by unit of measure are an error`` () =
+    sigAndImpl
+        """
+module Library
+
+[<Measure>] type kg
+[<Measure>] type m
+
+type T =
+    new: unit -> T
+    member M: float<kg> -> unit
+    member M: float<m> -> unit
+"""
+        """
+module Library
+
+[<Measure>] type kg
+[<Measure>] type m
+
+type T() =
+    member _.M(_: float<kg>) = ()
+"""
+    |> withLangVersionPreview
+    |> compile
+    |> shouldFail
+    |> withDiagnostics [
+        (Error 438, Line 10, Col 12, Line 10, Col 13, "Duplicate method. The method 'M' has the same name and signature as another method in type 'T' once tuples, functions, units of measure and/or provided types are erased.")
+        (Error 438, Line 9, Col 12, Line 9, Col 13, "Duplicate method. The method 'M' has the same name and signature as another method in type 'T' once tuples, functions, units of measure and/or provided types are erased.")
+        (Error 34, Line 8, Col 14, Line 8, Col 15, "Module 'Library' contains\nmember T.M: float<kg> -> unit \nbut its signature specifies\nmember T.M: float<m> -> unit \nThe types differ")
+    ]
+
+[<Fact>]
 let ``Issue 13981 - overloads, split accessors and abstract default pairs are not duplicates`` () =
     sigAndImpl
         """
