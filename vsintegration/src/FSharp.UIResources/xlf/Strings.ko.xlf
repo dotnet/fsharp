@@ -14,7 +14,7 @@
       </trans-unit>
       <trans-unit id="Analyze_full_solution_on_background">
         <source>Keep analyzing the entire solution for diagnostics as a low priority background task</source>
-        <target state="needs-review-translation">진단에 대한 전체 솔루션을 낮은 우선 순위 백그라운드 작업으로 계속 분석</target>
+        <target state="new">Keep analyzing the entire solution for diagnostics as a low priority background task</target>
         <note />
       </trans-unit>
       <trans-unit id="Background_analysis">
@@ -34,7 +34,7 @@
       </trans-unit>
       <trans-unit id="Enable_Live_Buffers">
         <source>Use live (unsaved) buffers for analysis</source>
-        <target state="needs-review-translation">분석에 라이브(저장되지 않은) 버퍼 사용</target>
+        <target state="new">Use live (unsaved) buffers for analysis</target>
         <note />
       </trans-unit>
       <trans-unit id="Enable_partial_type_checking">
@@ -109,7 +109,7 @@
       </trans-unit>
       <trans-unit id="Parallelization">
         <source>Parallelization</source>
-        <target state="needs-review-translation">병렬화</target>
+        <target state="new">Parallelization</target>
         <note />
       </trans-unit>
       <trans-unit id="Preferred_description_width_in_characters">
@@ -254,7 +254,7 @@
       </trans-unit>
       <trans-unit id="Use_Transparent_Compiler">
         <source>Use Transparent Compiler</source>
-        <target state="needs-review-translation">투명한 컴파일러 사용</target>
+        <target state="new">Use Transparent Compiler</target>
         <note />
       </trans-unit>
     </body>
