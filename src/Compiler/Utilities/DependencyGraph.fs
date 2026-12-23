@@ -294,10 +294,10 @@ type LockOperatedDependencyGraph<'Id, 'Val when 'Id: equality and 'Id: not null>
             lock lockObj (fun () -> graph.AddOrUpdateNode(id, dependsOn, compute))
 
         member _.GetDependenciesOf(id) =
-            lock lockObj (fun () -> graph.GetDependenciesOf(id))
+            lock lockObj (fun () -> graph.GetDependenciesOf(id) |> Seq.toArray :> _ seq)
 
         member _.GetDependentsOf(id) =
-            lock lockObj (fun () -> graph.GetDependentsOf(id))
+            lock lockObj (fun () -> graph.GetDependentsOf(id) |> Seq.toArray :> _ seq)
 
         member _.GetValue(id) =
             lock lockObj (fun () -> graph.GetValue(id))

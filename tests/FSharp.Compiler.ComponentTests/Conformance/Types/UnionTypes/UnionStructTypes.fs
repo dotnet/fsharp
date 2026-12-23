@@ -991,8 +991,7 @@ let main args =
       IL_0002:  newobj     instance void Foo/StructUnion::.ctor(int32)
       IL_0007:  ret
     }""";(*This is the getter on a per-instance basis, used as a way to check if a given instance is of a given case*)"""
-    .method public hidebysig instance bool 
-            get_IsCase3() cil managed
+    .method public hidebysig specialname instance bool  get_IsCase3() cil managed
     {
       .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 
       .custom instance void [runtime]System.Diagnostics.DebuggerNonUserCodeAttribute::.ctor() = ( 01 00 00 00 ) 

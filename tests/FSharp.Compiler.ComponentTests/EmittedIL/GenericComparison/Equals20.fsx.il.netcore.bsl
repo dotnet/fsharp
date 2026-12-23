@@ -71,7 +71,7 @@
         IL_0011:  ret
       } 
 
-      .method public hidebysig instance int32 get_Item() cil managed
+      .method public hidebysig specialname instance int32  get_Item() cil managed
       {
         .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 
         .custom instance void [runtime]System.Diagnostics.DebuggerNonUserCodeAttribute::.ctor() = ( 01 00 00 00 ) 
@@ -82,7 +82,7 @@
         IL_0006:  ret
       } 
 
-      .method public hidebysig instance int32 get_Tag() cil managed
+      .method public hidebysig specialname instance int32  get_Tag() cil managed
       {
         .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 
         .custom instance void [runtime]System.Diagnostics.DebuggerNonUserCodeAttribute::.ctor() = ( 01 00 00 00 ) 
