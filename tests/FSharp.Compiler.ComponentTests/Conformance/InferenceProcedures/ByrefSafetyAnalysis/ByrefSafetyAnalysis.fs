@@ -609,7 +609,7 @@ The type 'ByRefKinds.InOut' does not match the type 'ByRefKinds.In'")
         |> shouldFail
         |> withDiagnostics [
             (Error 39, Line 1, Col 18, Line 1, Col 19, "The type 'S' is not defined.")
-            (Error 72, Line 1, Col 24, Line 1, Col 27, "The type of this expression could not be inferred before accessing its members. Add a type annotation, e.g. (expr: SomeType), to constrain the type before this point.")
+            (Error 72, Line 1, Col 24, Line 1, Col 25, "The type of this expression could not be inferred before accessing its members. Add a type annotation, e.g. (expr: SomeType), to constrain the type before this point.")
         ]
 
     [<Fact>]
