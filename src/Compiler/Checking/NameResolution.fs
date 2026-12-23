@@ -4272,8 +4272,8 @@ let ResolveFieldPrim sink (ncenv: NameResolver) nenv ad ty (fldInfo: ExplicitOrS
                 match Map.tryFind id.idText nenv.eFieldLabels with
                 | Some frefs -> frefs
                 | None ->
-                    // record label is unknown -> suggest related labels and give a hint to the user
-                    error(SuggestLabelsOfRelatedRecords g nenv id allFields)
+                    // Raised unreported: BuildFieldMap adds suggestions from qualified sibling fields, then reports it.
+                    raise (SuggestLabelsOfRelatedRecords g nenv id allFields)
 
             // Eliminate duplicates arising from multiple 'open'
             frefs
