@@ -347,7 +347,6 @@ module internal TokenClassifications =
         | UPCAST
         | DOWNCAST
         | NULL
-        | NULL_JUST_BEFORE_BAR
         | RESERVED
         | MODULE
         | AND

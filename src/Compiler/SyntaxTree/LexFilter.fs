@@ -731,7 +731,6 @@ type LexFilterImpl (
     let mutable initialized = false
     let mutable offsideStack = []
     let mutable prevWasAtomicEnd = false
-    let mutable prevWasColon = false
 
     let peekInitial() =
         // Forget the lexbuf state we might have saved from previous input
@@ -1258,7 +1257,6 @@ type LexFilterImpl (
     let returnToken (tokenLexbufState: LexbufState) tok =
         setLexbufState tokenLexbufState
         prevWasAtomicEnd <- isAtomicExprEndToken tok
-        prevWasColon <- tok.IsCOLON
         tok
 
     let rec suffixExists p l = match l with [] -> false | _ :: t -> p t || suffixExists p t
@@ -2627,9 +2625,6 @@ type LexFilterImpl (
 
         | BAR, _ when (lexbuf.SupportsFeature(LanguageFeature.NullnessChecking) && match peekNextToken() with NULL -> true | _ -> false) ->
             returnToken tokenLexbufState BAR_JUST_BEFORE_NULL
-
-        | NULL, _ when prevWasColon && lexbuf.SupportsFeature(LanguageFeature.NullnessChecking) && peekNextToken().IsBAR ->
-            returnToken tokenLexbufState NULL_JUST_BEFORE_BAR
 
         // Ordinary tokens start a vanilla block
         | _, CtxtSeqBlock _ :: _ ->

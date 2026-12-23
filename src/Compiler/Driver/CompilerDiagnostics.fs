@@ -1327,8 +1327,7 @@ type Exception with
                 | Parser.TOKEN_STRUCT -> SR.GetString("Parser.TOKEN.STRUCT")
                 | Parser.TOKEN_UPCAST -> SR.GetString("Parser.TOKEN.UPCAST")
                 | Parser.TOKEN_DOWNCAST -> SR.GetString("Parser.TOKEN.DOWNCAST")
-                | Parser.TOKEN_NULL
-                | Parser.TOKEN_NULL_JUST_BEFORE_BAR -> SR.GetString("Parser.TOKEN.NULL")
+                | Parser.TOKEN_NULL -> SR.GetString("Parser.TOKEN.NULL")
                 | Parser.TOKEN_RESERVED -> SR.GetString("Parser.TOKEN.RESERVED")
                 | Parser.TOKEN_MODULE
                 | Parser.TOKEN_MODULE_COMING_SOON

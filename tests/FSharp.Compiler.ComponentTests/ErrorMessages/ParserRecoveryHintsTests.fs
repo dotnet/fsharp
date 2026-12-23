@@ -11,6 +11,9 @@ module ParserRecoveryHintsTests =
 
     let private nullBeforeBar = "Nullable reference types are written '<type> | null', not 'null | <type>'."
 
+    let private nullnessUnavailable =
+        "Feature 'nullness checking' is not available in F# 8.0. Please use language version 9.0 or greater."
+
     let private nullBarBinding = "module M\nlet notAValue: null | string = \"hi\""
 
     let private nullBarParameter = "module M\nlet getLength (x:  null | string) = x.Length"
@@ -89,15 +92,10 @@ let after = 1""",
     let private controlCases =
         dict [
             "17408 null bar type in binding, langversion 8",
-            (nullBarBinding, [ "--langversion:8.0" ],
-             [ Error 10, Line 2, Col 21, Line 2, Col 22, "Unexpected symbol '|' in binding. Expected '=' or other token." ])
+            (nullBarBinding, [ "--langversion:8.0" ], [ Error 3350, Line 2, Col 16, Line 2, Col 29, nullnessUnavailable ])
 
             "17408 null bar type in parameter, langversion 8",
-            (nullBarParameter, [ "--langversion:8.0" ],
-             [ Error 618, Line 2, Col 20, Line 2, Col 24, "Invalid literal in type"
-               Error 18, Line 2, Col 16, Line 2, Col 33, "The two sides of this 'or' pattern bind different sets of variables"
-               Error 72, Line 2, Col 37, Line 2, Col 45,
-               "The type of this expression could not be inferred before accessing its members. Add a type annotation, e.g. (expr: SomeType), to constrain the type before this point." ])
+            (nullBarParameter, [ "--langversion:8.0" ], [ Error 3350, Line 2, Col 20, Line 2, Col 33, nullnessUnavailable ])
 
             "17408 null or-patterns, nullness on",
             (nullOrPatterns, [ "--checknulls+"; "--langversion:preview" ],
@@ -117,7 +115,7 @@ let after = 1""",
 
     [<Theory>]
     [<MemberData(nameof controlCaseNames)>]
-    let ``Valid and legacy syntax keeps its diagnostics`` (name: string) =
+    let ``Valid syntax and older language versions get the expected diagnostics`` (name: string) =
         let source, options, expected = controlCases[name]
 
         FSharp source

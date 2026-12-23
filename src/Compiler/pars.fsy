@@ -103,7 +103,7 @@ let mkUnionOrEnumTypeRepr (access: SynAccess option) mAccess (cases: Choice<SynE
 %token GREATER_RBRACK STRUCT SIG
 %token STATIC MEMBER CLASS ABSTRACT OVERRIDE DEFAULT CONSTRUCTOR INHERIT
 %token EXTERN VOID PUBLIC PRIVATE INTERNAL GLOBAL
-%token BAR_JUST_BEFORE_NULL NULL_JUST_BEFORE_BAR
+%token BAR_JUST_BEFORE_NULL
 
 /* for parser 'escape hatch' out of expression context without consuming the 'recover' token */
 %token TYPE_COMING_SOON TYPE_IS_HERE MODULE_COMING_SOON MODULE_IS_HERE
@@ -274,6 +274,7 @@ let mkUnionOrEnumTypeRepr (access: SynAccess option) mAccess (cases: Choice<SynE
 /* Lower than "if a then b" */
 %left prec_then_before
 %nonassoc prec_then_if
+%nonassoc prec_atomtyp_null /* lower than BAR, so 'null | T' in a type shifts */
 %nonassoc BAR_JUST_BEFORE_NULL
 %left BAR
 
@@ -6604,9 +6605,12 @@ appTypeCanBeNullable:
   | appTypeWithoutNull BAR_JUST_BEFORE_NULL NULL
     { SynType.WithNull($1, false, lhs parseState, { BarRange = rhs parseState 2 }) }
 
-  | NULL_JUST_BEFORE_BAR BAR appTypeCanBeNullable
+  | NULL BAR appTypeCanBeNullable
     { let m = lhs parseState
-      errorR(Error(FSComp.SR.parsNullBeforeBarInType(), m))
+      if parseState.LexBuffer.SupportsFeature LanguageFeature.NullnessChecking then
+          errorR(Error(FSComp.SR.parsNullBeforeBarInType(), m))
+      else
+          parseState.LexBuffer.CheckLanguageFeatureAndRecover LanguageFeature.NullnessChecking m
       SynType.WithNull($3, false, m, { BarRange = rhs parseState 2 }) }
 
   | appTypeWithoutNull
@@ -6826,7 +6830,7 @@ atomType:
   | rawConstant
      { SynType.StaticConstant($1, rhs parseState 1) }
 
-  | NULL
+  | NULL %prec prec_atomtyp_null
      { let m = rhs parseState 1
        SynType.StaticConstantNull(m) }
 
