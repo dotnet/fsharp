@@ -52,6 +52,22 @@ a.Equals(b)  // Was: false, Now: true
 // New: if (node.NodeType == ExpressionType.ArrayIndex)
 ```
 
+### Nullary union cases use their static property
+
+```fsharp
+<@ Kind.Handle @>
+// Was: Call(null, Kind.get_Handle)
+// Now: MemberAccess(null, Kind.Handle)
+```
+
+Nullary cases of unions marked with `UseNullAsTrueValue`, including `None`, are still calls to the getter, and so are cases whose getter has no corresponding static property, which `[<DefaultAugmentation(false)>]` can cause.
+
+**Migration:**
+```csharp
+// Old: if (node is MethodCallExpression { Object: null, Method.Name: "get_Handle" })
+// New: if (node is MemberExpression { Expression: null, Member.Name: "Handle" })
+```
+
 ---
 
 ## IQueryable Type Preservation 🟡
@@ -65,6 +81,14 @@ query { for p in db.Products do select (p.Id, p.Name) }
 ```
 
 **Impact:** Code checking `is EnumerableQuery<_>` may need adjustment.
+
+When the last operator of a query selects a tuple or record, the provider now gets one `Select` that builds it directly:
+
+```fsharp
+query { for p in db.Products do select (p.Id, p.Name) }
+// Was: Products.Select(p => new AnonymousObject`2(Item1 = p.Id, Item2 = p.Name)).Select(after => new Tuple`2(after.Item1, after.Item2))
+// Now: Products.Select(p => new Tuple`2(p.Id, p.Name))
+```
 
 ---
 

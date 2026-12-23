@@ -111,7 +111,7 @@ type FsiServerHarness
             locateFsi (defaultArg fsiDirectory (fsiOutputDirectory ()))
 
         let serverSwitches =
-            defaultArg serverSwitches (fun pipeName -> [ $"--fsi-server-jsonrpc:{pipeName}" ])
+            defaultArg serverSwitches (fun pipeName -> [ $"{CommandLine.ServerOption}{pipeName}" ])
 
         let arguments =
             [
@@ -163,11 +163,23 @@ type FsiServerHarness
                 PipeOptions.Asynchronous ||| PipeOptions.CurrentUserOnly
             )
 
+        // Connect in short steps and stop when the session exits. A session that fails at startup
+        // then fails the test immediately, not after the full timeout.
+        let deadline = DateTime.UtcNow + TimeSpan.FromSeconds 60.0
+        let mutable connected = false
+
         try
-            pipe.Connect 60_000
+            while not connected do
+                try
+                    pipe.Connect 250
+                    connected <- true
+                with :? TimeoutException when not session.HasExited && DateTime.UtcNow < deadline ->
+                    ()
         with e ->
             let detail =
                 if session.HasExited then
+                    // Let the asynchronous readers collect the rest of the output.
+                    session.WaitForExit()
                     $"The session exited with code {session.ExitCode}."
                 else
                     "The session is still running."
@@ -229,7 +241,7 @@ type FsiServerHarness
         let deadline = DateTime.UtcNow + defaultArg timeout (TimeSpan.FromSeconds 30.0)
 
         let rec wait () =
-            if this.StandardOutput.Contains text then true
+            if this.StandardOutput.Contains(text, StringComparison.Ordinal) then true
             elif DateTime.UtcNow > deadline then false
             else
                 Thread.Sleep 50
@@ -331,10 +343,10 @@ let diagnostics (result: ExecutionResult) =
     | items -> items
 
 let errors result =
-    diagnostics result |> Array.filter (fun d -> d.severity = "error")
+    diagnostics result |> Array.filter (fun d -> String.Equals(d.severity, "error", StringComparison.Ordinal))
 
 let warnings result =
-    diagnostics result |> Array.filter (fun d -> d.severity = "warning")
+    diagnostics result |> Array.filter (fun d -> String.Equals(d.severity, "warning", StringComparison.Ordinal))
 
 let succeeded (result: ExecutionResult) = result.success
 
