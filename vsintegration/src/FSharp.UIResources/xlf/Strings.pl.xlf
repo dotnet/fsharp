@@ -197,24 +197,9 @@
         <target state="translated">Pokaż konspekt i węzły z możliwością zwijania dla kodu języka F#</target>
         <note />
       </trans-unit>
-      <trans-unit id="Time_until_stale_completion">
-        <source>Time until stale results are used (in milliseconds)</source>
-        <target state="translated">Czas do użycia nieodświeżonych wyników (w milisekundach)</target>
-        <note />
-      </trans-unit>
-      <trans-unit id="IntelliSense_Performance">
-        <source>IntelliSense Performance Options</source>
-        <target state="translated">Opcje wydajności IntelliSense</target>
-        <note />
-      </trans-unit>
       <trans-unit id="Project_Performance">
         <source>F# Project and Caching Performance Options</source>
         <target state="translated">Opcje wydajności buforowania i projektów F#</target>
-        <note />
-      </trans-unit>
-      <trans-unit id="Enable_Stale_IntelliSense_Results">
-        <source>Enable stale data for IntelliSense features</source>
-        <target state="translated">Włącz dane nieodświeżone na potrzeby funkcji IntelliSense</target>
         <note />
       </trans-unit>
       <trans-unit id="Tooltip_in_memory_cross_project_references">
