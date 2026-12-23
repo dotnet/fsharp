@@ -219,6 +219,13 @@ type Counter() =
     static member Next([<Struct>] ?step: int) = defaultValueArg step 1
 
 let next = Counter.Next(?step = ValueOption.ofOption (Some 1))""")>]
+[<InlineData("struct attribute over several lines",
+             """type Counter() =
+    static member Next([<
+                           Struct
+                       >] ?step: int) = defaultValueArg step 1""",
+             """type Counter() =
+    static member Next(?step: int) = defaultArg step 1""")>]
 let ``Optional arguments at call sites follow the conversion`` (_scenario: string, before: string, after: string) =
     assertRefactored "?" before after
 
@@ -308,6 +315,22 @@ type C() =
     static member M<'U>(a: 'T, b: 'U list, ?x: int) = defaultArg x 0
     static member M<'V>(a: 'T, b: 'V list, [<Struct>] ?x: int) = defaultValueArg x 1""",
              "?x: int) = defaultArg")>]
+[<InlineData("overload with the converted signature up to units of measure",
+             """[<Measure>]
+type m
+
+[<Measure>]
+type s
+
+type C() =
+    static member M(?x: int<m>) = 0
+    static member M([<Struct>] ?y: int<s>) = 1""",
+             "?x")>]
+[<InlineData("overload a call passing None could not choose",
+             """type C() =
+    static member M(?x: int) = 0
+    static member M([<Struct>] ?x: string) = 1""",
+             "?x: int")>]
 [<InlineData("parameter rebound by a match",
              """type C() =
     static member M(?x: int) =
@@ -371,6 +394,49 @@ let ``Value option is offered when the dependent projects have F# 10`` (dependen
     let document = solution.GetProject(declaringId).Documents |> Seq.exactlyOne
 
     Assert.Equal(expectedActions, (actionsOf document (caretAt counter "?x")).Count)
+
+[<Theory>]
+[<InlineData(false)>]
+[<InlineData(true)>]
+let ``No action when code in another language can call the member`` (throughFSharpProject: bool) =
+    let declaringId = ProjectId.CreateNewId()
+    let middleId = ProjectId.CreateNewId()
+    let csharpId = ProjectId.CreateNewId()
+
+    let declaring =
+        RoslynTestHelpers.CreateProjectInfo
+            declaringId
+            "C:\\declaring.fsproj"
+            [ RoslynTestHelpers.CreateDocumentInfo declaringId "C:\\declaring.fs" counter ]
+
+    let middle =
+        (RoslynTestHelpers.CreateProjectInfo
+            middleId
+            "C:\\middle.fsproj"
+            [
+                RoslynTestHelpers.CreateDocumentInfo middleId "C:\\middle.fs" "module Middle"
+            ])
+            .WithProjectReferences([ ProjectReference declaringId ])
+
+    let csharp =
+        ProjectInfo
+            .Create(csharpId, VersionStamp.Create(), "CSharp", "CSharp", LanguageNames.CSharp)
+            .WithProjectReferences([ ProjectReference(if throughFSharpProject then middleId else declaringId) ])
+
+    let solution = RoslynTestHelpers.CreateSolution [ declaring; middle; csharp ]
+    use _ = solution.Workspace
+
+    for projectId, path in [ declaringId, "C:\\declaring.fs"; middleId, "C:\\middle.fs" ] do
+        RoslynTestHelpers.SetProjectOptions
+            projectId
+            solution
+            { RoslynTestHelpers.DefaultProjectOptions with
+                SourceFiles = [| path |]
+            }
+
+    let document = solution.GetProject(declaringId).Documents |> Seq.exactlyOne
+
+    Assert.Empty(actionsOf document (caretAt counter "?x"))
 
 [<Fact>]
 let ``No action when the file has a signature`` () =

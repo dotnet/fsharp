@@ -351,7 +351,7 @@ module private OptionalParameterConversion =
         match list.Attributes with
         | [ _ ] ->
             let listSpan = spanOf sourceText list.Range
-            let line = sourceText.Lines.GetLineFromPosition listSpan.Start
+            let line = sourceText.Lines.GetLineFromPosition listSpan.End
             let after = sourceText.ToString(TextSpan.FromBounds(listSpan.End, line.End))
             TextSpan(listSpan.Start, listSpan.Length + after.Length - after.TrimStart().Length)
         | attributes ->
@@ -481,37 +481,82 @@ module private OptionalParameterConversion =
         else
             ty.GenericArguments |> Seq.collect typeParametersIn
 
-    let private hasConvertedSignature (parameter: Parameter) (mfv: FSharpMemberOrFunctionOrValue) (other: FSharpMemberOrFunctionOrValue) =
+    // Overloads are told apart as compiled, where a unit of measure is erased: `int<m>` and `int<s>` are one type.
+    let rec private isSameCompiledType (ty: FSharpType) (other: FSharpType) =
+        let ty = ty.ErasedType
+        let other = other.ErasedType
+
+        if ty.IsMeasureType || other.IsMeasureType then
+            ty.IsMeasureType && other.IsMeasureType
+        elif ty.HasTypeDefinition && other.HasTypeDefinition then
+            ty.TypeDefinition = other.TypeDefinition
+            && ty.GenericArguments.Count = other.GenericArguments.Count
+            && Seq.forall2 isSameCompiledType ty.GenericArguments other.GenericArguments
+        else
+            ty = other
+
+    /// The generic parameters of another overload, mapped to the ones of this member so that their types compare.
+    let private instantiationToOwnTypes (mfv: FSharpMemberOrFunctionOrValue) (other: FSharpMemberOrFunctionOrValue) =
         let typeParameters =
             mfv.CurriedParameterGroups
             |> Seq.concat
             |> Seq.collect (fun own -> typeParametersIn own.Type)
             |> Seq.toArray
 
-        let otherParametersToOwnTypes =
-            [
-                for ownParameter, otherParameter in Seq.zip mfv.GenericParameters other.GenericParameters do
-                    match typeParameters |> Array.tryFindV (fun ty -> ty.GenericParameter = ownParameter) with
-                    | ValueSome ty -> otherParameter, ty
-                    | ValueNone -> ()
-            ]
+        [
+            for ownParameter, otherParameter in Seq.zip mfv.GenericParameters other.GenericParameters do
+                match typeParameters |> Array.tryFindV (fun ty -> ty.GenericParameter = ownParameter) with
+                | ValueSome ty -> otherParameter, ty
+                | ValueNone -> ()
+        ]
+
+    let private isConverted (parameter: Parameter) (candidate: FSharpParameter) =
+        candidate.Name
+        |> Option.exists (fun name -> String.Equals(name, parameter.Ident.idText, StringComparison.Ordinal))
+
+    let private hasConvertedSignature (parameter: Parameter) (mfv: FSharpMemberOrFunctionOrValue) (other: FSharpMemberOrFunctionOrValue) =
+        let otherParametersToOwnTypes = instantiationToOwnTypes mfv other
 
         let becomes (own: FSharpParameter) (other: FSharpParameter) =
-            let ownType = own.Type.StripAbbreviations()
+            let ownType = own.Type.ErasedType
 
-            let otherType =
-                other.Type.Instantiate(otherParametersToOwnTypes).StripAbbreviations()
+            let otherType = other.Type.Instantiate(otherParametersToOwnTypes).ErasedType
 
-            match own.Name with
-            | Some name when String.Equals(name, parameter.Ident.idText, StringComparison.Ordinal) ->
+            if isConverted parameter own then
                 isOptionType (not parameter.IsStruct) otherType
-                && otherType.GenericArguments[0] = ownType.GenericArguments[0]
-            | _ -> otherType = ownType
+                && isSameCompiledType ownType.GenericArguments[0] otherType.GenericArguments[0]
+            else
+                isSameCompiledType ownType otherType
 
         other.GenericParameters.Count = mfv.GenericParameters.Count
         && other.CurriedParameterGroups.Count = mfv.CurriedParameterGroups.Count
         && (mfv.CurriedParameterGroups, other.CurriedParameterGroups)
            ||> Seq.forall2 (fun own others -> own.Count = others.Count && Seq.forall2 becomes own others)
+
+    // `M(?x = None)` names no type, so no overload with the same required parameters may take `?x` of the converted kind.
+    let private takesConvertedArgument (parameter: Parameter) (mfv: FSharpMemberOrFunctionOrValue) (other: FSharpMemberOrFunctionOrValue) =
+        let requiredParametersOf (mfv: FSharpMemberOrFunctionOrValue) =
+            mfv.CurriedParameterGroups
+            |> Seq.concat
+            |> Seq.filter (fun candidate -> not candidate.IsOptionalArg)
+            |> Seq.toArray
+
+        let own = requiredParametersOf mfv
+        let others = requiredParametersOf other
+        let otherParametersToOwnTypes = instantiationToOwnTypes mfv other
+
+        own.Length = others.Length
+        && Array.forall2
+            (fun (own: FSharpParameter) (other: FSharpParameter) ->
+                isSameCompiledType own.Type (other.Type.Instantiate otherParametersToOwnTypes))
+            own
+            others
+        && other.CurriedParameterGroups
+           |> Seq.concat
+           |> Seq.exists (fun candidate ->
+               candidate.IsOptionalArg
+               && isConverted parameter candidate
+               && isOptionType (not parameter.IsStruct) candidate.Type.ErasedType)
 
     let collidesWithOverload (parameter: Parameter) (mfv: FSharpMemberOrFunctionOrValue) =
         match mfv.DeclaringEntity with
@@ -528,7 +573,8 @@ module private OptionalParameterConversion =
                 overloads
                 |> Array.exists (fun other ->
                     not (obj.ReferenceEquals(other, ownAsListedByEntity))
-                    && hasConvertedSignature parameter ownAsListedByEntity other)
+                    && (hasConvertedSignature parameter ownAsListedByEntity other
+                        || takesConvertedArgument parameter ownAsListedByEntity other))
             | ValueNone -> false
         | None -> false
 
@@ -648,7 +694,11 @@ type internal FSharpConvertOptionalParameterStructRefactoring [<ImportingConstru
             OptionalParameterConversion.tryGetSymbolUse checkResults sourceText [ parameter.MemberName ],
             OptionalParameterConversion.tryGetSymbolUse checkResults sourceText [ parameter.Ident ]
         with
-        | Some memberUse, Some parameterUse when isConvertibleMember parameter memberUse.Symbol ->
+        | Some memberUse, Some parameterUse when
+            isConvertibleMember parameter memberUse.Symbol
+            // Calls from another language would keep passing the old kind of argument.
+            && not (SymbolHelpers.hasDependentsInOtherLanguages memberUse document)
+            ->
             let usesInBody =
                 checkResults.GetUsesOfSymbolInFile(parameterUse.Symbol, cancellationToken = cancellationToken)
                 |> Seq.filter isUseInMemberBody

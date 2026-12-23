@@ -129,6 +129,22 @@ module internal SymbolHelpers =
                 | ValueNone -> ()
         }
 
+    /// The projects that can see the symbols of a project: the ones that reference it, directly or through other references.
+    let private transitiveDependentsOf (project: Project) =
+        let solution = project.Solution
+
+        solution.GetProjectDependencyGraph().GetProjectsThatTransitivelyDependOnThisProject project.Id
+        |> Seq.map solution.GetProject
+
+    /// Whether a project of another language can use the symbol, where the search of its uses does not reach.
+    let hasDependentsInOtherLanguages (symbolUse: FSharpSymbolUse) (currentDocument: Document) =
+        match symbolUse.GetSymbolScope currentDocument with
+        | Some(SymbolScope.Projects(scopeProjects, false)) ->
+            scopeProjects
+            |> Seq.collect transitiveDependentsOf
+            |> Seq.exists (fun project -> not project.IsFSharp)
+        | _ -> false
+
     let findSymbolUses
         (symbolUse: FSharpSymbolUse)
         (currentDocument: Document)
@@ -179,7 +195,8 @@ module internal SymbolHelpers =
                         [
                             for scopeProject in scopeProjects do
                                 yield scopeProject
-                                yield! scopeProject.GetDependentProjects()
+                                // The search builds F# snapshots, which a project of another language has none of.
+                                yield! transitiveDependentsOf scopeProject |> Seq.filter _.IsFSharp
                         ]
                         |> List.distinct
                     | Some(SymbolScope.Projects(scopeProjects, true)) -> scopeProjects
