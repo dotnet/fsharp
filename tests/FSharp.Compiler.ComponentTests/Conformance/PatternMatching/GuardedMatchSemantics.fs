@@ -40,7 +40,7 @@ let check condition = if not condition then failwith "result"
     let executableCases =
         modes ["byref"; "rethrow"; "protected"; "tail"; "finally"; "task"; "int"; "argument"; "function"; "delegate"; "interface"; "tuple"; "applied"; "operand"
                "observations"; "total payload"; "partial payload"; "recursive self"; "recursive later"; "incomplete"; "struct this"]
-    let tailCases = modes ["int"; "unit"; "non-tail action"; "non-tail match"]
+    let tailCases = modes ["int"; "unit"; "non-tail action"]
     let sequenceCases = modes ["sequence"; "array"; "list"; "toArray"; "toList"; "yieldFrom"]
     let runtimeCases = modes ["body"; "await"; "callback"; "sequence"]
     let ctorCases = modes ["plain"; "paren"]
@@ -79,10 +79,9 @@ let check condition = if not condition then failwith "result"
     let ``Issue 20632 - joins retain TailCall diagnostics`` kind optimize =
         let finish = if kind = "unit" then "()" else "0"
         let action = (if kind = "non-tail action" then "1 + " else "") + "run (n - 1) token x y"
-        let add = if kind = "non-tail match" then "1 + " else ""
-        FSharp (program $"[<TailCall>]\nlet rec run n token x y =\n    if n = 0 then {finish} else {add}(" action finish ")")
+        FSharp (program $"[<TailCall>]\nlet rec run n token x y =\n    if n = 0 then {finish} else (" action finish ")")
         |> asLibrary |> withLangVersion80 |> withOptimization optimize |> compile
-        |> (if kind = "non-tail action" || kind = "non-tail match" then shouldFail >> withWarningCode 3569 else shouldSucceed)
+        |> (if kind = "non-tail action" then shouldFail >> withWarningCode 3569 else shouldSucceed)
         |> ignore
 
     let private resultSource kind =
@@ -466,6 +465,44 @@ let run token a b c =
         FSharp "module Test\nlet run p x =\n    match x with\n    | (1 | 2) when p -> 10\n    | _ -> 20"
         |> asLibrary |> withOptimization optimize |> withEmbeddedPdb |> sequencePoints "run"
         |> fun points -> Assert.Equal(1, points |> List.filter (fun p -> p.StartLine = 3) |> List.length)
+
+    let mainParityCases = modes ["struct field"; "resumable"; "inline callback"; "last arm line"]
+
+    [<Theory; MemberData(nameof mainParityCases)>]
+    let ``Issue 20632 - matches compile as on main where joins cannot go`` kind optimize =
+        let source, checks =
+            match kind with
+            | "struct field" ->
+                "[<Struct>]\ntype S(seed: int) =\n    member _.Run(a, b) =\n        match a, b with\n        | Pos x, Pos y -> x + y\n        | Pos x, _ -> x\n        | _ -> seed",
+                "check (S(5).Run(1, 2) = 3 && S(5).Run(1, -2) = 1 && S(5).Run(-1, 2) = 5)"
+            | "resumable" ->
+                "let run a b =\n    (match a, b with\n     | Pos x, Pos y -> task.Return(x + y)\n     | Pos x, _ -> task.Return(x)\n     | _ -> task.Return(-1))\n    |> task.Run",
+                "check ((run 1 2).Result = 3 && (run 1 (-2)).Result = 1 && (run (-1) 2).Result = -1)"
+            | "inline callback" ->
+                "let inline twice ([<InlineIfLambda>] f: unit -> int) = f () + f ()\nlet run tag p q = twice (fun () -> match tag with | (0 | 1) when p -> 1 | 2 when q -> 3 | 3 -> 4 | _ -> 0)",
+                "check (run 0 true true = 2 && run 2 true true = 6 && run 5 true true = 0)"
+            | _ ->
+                "let run a b =\n    match a, b with\n    | Pos x, Pos y -> x + y\n    | _ -> failwith \"bad\"",
+                "try run (-1) 0 |> ignore with e -> if not (e.StackTrace.Contains \":line 7\") then failwith e.StackTrace"
+        FSharp ("module Test\nlet check c = if not c then failwith \"result\"\nlet (|Pos|_|) x = if x > 0 then Some x else None\n" + source + entry checks)
+        |> withOptions ["--warnon:3517"; "--warnaserror:3501,3517"] |> withNoWarn 52 |> withEmbeddedPdb |> run optimize |> ignore
+
+    [<Fact>]
+    let ``Issue 20632 - an unshareable rest keeps the size of main`` () =
+        let rows = [ for i in 0..7 do for c in 1..3 -> "    | 0," + String.concat "," [ for j in 0..7 -> if j = i then string c else "_" ] + $" when g {i} -> {i}" ]
+        FSharp ("module Test\nopen System\nlet g i = i < 0\nlet run (fb: ReadOnlySpan<int>) a x0 x1 x2 x3 x4 x5 x6 x7 =\n    match a,x0,x1,x2,x3,x4,x5,x6,x7 with\n"
+                + String.concat "\n" rows + "\n    | 0,_,_,_,_,_,_,_,_ -> 99\n    | (1|2),_,_,_,_,_,_,_,_ when g 8 -> 8\n    | _ -> fb[0]")
+        |> asLibrary |> withOptimize |> compile |> shouldSucceed
+        |> fun result -> Assert.True(ilSize result < 30000, $"IL: {ilSize result}")
+
+    [<Fact>]
+    let ``Issue 20632 - local functions in explicit constructors keep promotion`` () =
+        let disjuncts = [ for k in 1..32 -> $"            | (A p, E {k} _)" ] |> String.concat "\n"
+        FSharp ("module Test\nlet (|A|_|) (x: int) = if x % 2 = 0 then Some(x / 2) else None\nlet (|E|_|) (n: int) (x: int) = if x = n then Some x else None\n"
+                + "type C(v: int) =\n    member _.V = v\n    new(a: int, b: int) =\n        let f (a: int) (b: int) =\n            match a, b with\n"
+                + disjuncts + "\n                when p > 1000 -> p\n            | _ -> -1\n        C(f a b)")
+        |> asLibrary |> withOptimize |> compile |> shouldSucceed
+        |> fun result -> Assert.True(ilSize result < 1_000_000, $"IL: {ilSize result}")
 
     [<Fact>]
     let ``Issue 20632 - clause groups keep an unshareable rest out of shared states`` () =

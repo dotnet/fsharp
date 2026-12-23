@@ -5079,7 +5079,8 @@ and OptimizeBinding cenv isRec env (TBind(vref, expr, spBind)) =
 
         let einfo =
             if vref.ShouldInline || vref.InlineIfLambda then
-                if HasDecisionTreeJoins exprOptimized then { einfo with Info = UnknownValue } else einfo
+                // A join is code of one method. An inline body prepared for export must not carry one; a callback copy gets fresh joins.
+                if (vref.ShouldInline || not cenv.optimizing) && HasDecisionTreeJoins exprOptimized then { einfo with Info = UnknownValue } else einfo
             else
                 { einfo with Info = cut einfo.Info }
 

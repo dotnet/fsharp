@@ -1978,32 +1978,36 @@ let CompilePattern g denv amap tcVal infoReader mExpr mMatch warnOnUnused preser
             | l, h :: t -> groupsWithAtMostOneProblematic ((l @ [h]) :: groups) t
 
         let groups, lastGroup = groupsWithAtMostOneProblematic [] clausesL
+        // As main: a shared state becomes a thunk after repeated hits, and the rest of the match stays one target.
+        let compileAsMain clauses =
+            CompilePatternBasic g denv amap tcVal infoReader mExpr mMatch false false true JoinPromotion.States actionOnFailure input clauses inputTy resultTy
+        let shareRest = not (joinPromotion.IsDisabled || preserveMatchShape)
         // Bound inner groups first: each group's joins may call those of the groups after it.
         let joins = ResizeArray()
         let collect (tree, targets, groupJoins) = joins.AddRange groupJoins; tree, targets
 
         let tree, targets =
-            (collect (compile false false joinPromotion lastGroup), groups)
+            (collect (if shareRest then compile false false joinPromotion lastGroup else compileAsMain lastGroup), groups)
             ||> List.fold (fun (decisionTree, targets) group ->
                 let restExpr = mkAndSimplifyMatch DebugPointAtBinding.NoneAtInvisible mExpr mMatch resultTy decisionTree targets
-                let compileGroup promotion restBody =
-                    compile false false promotion (group @ [MatchClause(TPat_wild mMatch, None, TTarget([], restBody, None), mMatch)])
+                let withRest restBody = group @ [MatchClause(TPat_wild mMatch, None, TTarget([], restBody, None), mMatch)]
 
                 // States shared at this level copy their targets; a join keeps the rest of the match out of those copies.
-                match if joinPromotion.IsDisabled || preserveMatchShape then ValueNone
-                      else tryShareableFreeLocals g amap mExpr true resultTy restExpr with
+                // A one-arm rest stays a target, as on main, so its code keeps its own frame and debug point.
+                match if shareRest && (match decisionTree with TDSuccess _ -> false | _ -> true)
+                      then tryShareableFreeLocals g amap mExpr true resultTy restExpr
+                      else ValueNone with
                 | ValueSome _ ->
                     let unitV, _ = mkCompGenLocal mMatch "unitArg" g.unit_ty
                     unitV.SetIsMatchJoinParameter()
                     let v, e, bind = mkCompGenLocalAndInvisibleBind g "matchJoin" mMatch (mkLambda mMatch unitV (restExpr, resultTy))
                     v.SetIsDecisionTreeJoin()
                     joins.Add bind
-                    collect (compileGroup joinPromotion (mkApps g ((e, v.Type), [], [mkUnit g mMatch], mMatch)))
+                    collect (compile false false joinPromotion (withRest (mkApps g ((e, v.Type), [], [mkUnit g mMatch], mMatch))))
                 | ValueNone ->
                     let restBody = mkLetsBind mMatch (List.ofSeq joins) restExpr
                     joins.Clear()
-                    // Without a join, shared states would copy the rest of the match.
-                    collect (compileGroup (if preserveMatchShape then joinPromotion else JoinPromotion.Disabled) restBody))
+                    collect (compileAsMain (withRest restBody)))
 
         tree, targets, List.ofSeq joins
 

@@ -107,9 +107,22 @@ let CompilePatternForMatch
                      | ValueSome tcref -> tyconRefEq g tcref g.tcref_System_Collections_Generic_IEnumerable
                      | ValueNone -> false
                  | _ -> false))
-            // Explicit constructor bodies are read back by shape after compilation.
+            // Explicit constructor bodies are read back by shape after compilation. A join cannot capture
+            // the 'this' of a struct, and resumable code must stay out of closures.
             (promoteJoins
-             && env.eCtorInfo |> Option.forall (fun ctorInfo -> ctorInfo.ctorIsImplicit))
+             && env.eCtorInfo |> Option.forall (fun ctorInfo -> ctorInfo.ctorIsImplicit)
+             && env.eFamilyType |> Option.forall (fun tcref -> not tcref.IsStructOrEnumTycon)
+             && not (
+                 // One abbreviation step at a time: the target library can lack a type of the full expansion.
+                 let rec isResumable ty =
+                     match stripTyparEqns ty with
+                     | TType_app(tcref, tinst, _) when tcref.CanDeref ->
+                         tyconRefEq g tcref g.ResumableCode_tcr
+                         || (tcref.IsTypeAbbrev && isResumable (reduceTyconRefAbbrev tcref tinst))
+                     | _ -> false
+
+                 isResumable resultTy
+             ))
             actionOnFailure
             (inputVal, generalizedTypars, inputExprOpt)
             clauses
