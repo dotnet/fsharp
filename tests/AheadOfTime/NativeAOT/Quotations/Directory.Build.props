@@ -1,0 +1,3 @@
+<Project>
+  <Import Project="$(MSBuildThisFileDirectory)..\PrintfInterpolation\Directory.Build.props" />
+</Project>
