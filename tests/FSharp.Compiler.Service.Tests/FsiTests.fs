@@ -727,60 +727,93 @@ module FsiTests =
     let private orphanLibraries =
         lazy
             let root = TestFramework.createTemporaryDirectory ()
-            let lib dirName name refs src =
+            let lib dirName name options src =
                 let compiled =
                     FSharp src
                     |> asLibrary
                     |> withName name
-                    |> withOptions [ for r in refs -> "-r:" + r ]
+                    |> withOptions options
                     |> withOutputDirectory (Some(root.CreateSubdirectory dirName))
                     |> compile
                     |> shouldSucceed
-                compiled.OutputPath.Value
+                "-r:" + compiled.OutputPath.Value
             let t3 = lib "dir3" "T3" [] "module T3\ntype S = { Y: int }"
             let t2 = lib "dir3" "T2" [ t3 ] "module T2\ntype R = { X: int; S: T3.S }"
             lib "dir1" "P1" [ t2; t3 ] "module P1\nlet make () : T2.R = { X = 1; S = { Y = 3 } }" |> ignore
             lib "dir1" "P2" [ t2; t3 ] "module P2\nlet make () : T2.R = { X = 2; S = { Y = 3 } }" |> ignore
             lib "dir2" "Q" [] "module Q\nlet y = 1" |> ignore
+            // Outer.dll carries the ccus of both Inner and Outer; Inner.dll is never on a search path.
+            let inner = lib "inner" "Inner" [] "module Inner\ntype S = { Y: int }"
+            let outer = lib "dir4" "Outer" [ inner; "--staticlink:Inner" ] "module Outer\ntype W = { S: Inner.S }\ntype V = { N: int }"
+            lib "dir1" "PInner" [ outer ] "module PInner\nlet make () : Inner.S = { Y = 3 }" |> ignore
+            lib "dir1" "POuter" [ outer ] "module POuter\nlet make () : Outer.V = { N = 4 }" |> ignore
             root.FullName
 
     let private directives dirName dlls =
         let dir = IO.Path.Combine(orphanLibraries.Value, dirName)
         String.concat "" ($"#I @\"{dir}\"\n" :: [ for dll in dlls -> $"#r \"{dll}.dll\"\n" ])
 
-    /// Interaction 1 references P1 and P2 while their dependency T2 (dir3) is not on the search path.
-    let private evalAfterOrphanReferences t2Visible (options: string list) =
-        let fsiConfig = FsiEvaluationSession.GetDefaultConfiguration()
-        let fsiSession = FsiEvaluationSession.Create(fsiConfig, [| "fsi.exe"; "--noninteractive"; yield! options |], stdin, stdout, stderr, collectible = true)
-        let eval step code =
-            let task = Threading.Tasks.Task.Run(fun () -> fsiSession.EvalInteractionNonThrowing code)
-            if not (task.Wait(TimeSpan.FromSeconds 60.)) then failwith $"interaction {step} did not finish in 60 s"
-            match task.Result with
-            | Choice1Of2 _, [||] -> ()
-            | result -> failwith $"interaction {step} failed: %A{result}"
-        eval 1 (directives "dir1" [ "P1"; "P2" ])
-        eval 2 ((if t2Visible then directives "dir3" [] else "") + directives "dir2" [ "Q" ])
-        fsiSession
+    /// A deadlock must fail the test, not hang the test run.
+    let private runFsiCli (args: string list) (input: string) =
+        let quote (arg: string) = "\"" + arg + "\""
+#if NETCOREAPP
+        let exe, args = TestFramework.initialConfig.DotNetExe, TestFramework.initialConfig.FSI :: args
+#else
+        let exe = TestFramework.initialConfig.FSI
+#endif
+        let psi =
+            Diagnostics.ProcessStartInfo(
+                exe,
+                args |> List.map quote |> String.concat " ",
+                UseShellExecute = false,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            )
+        psi.EnvironmentVariables["DOTNET_ROLL_FORWARD"] <- "LatestMajor"
+        psi.EnvironmentVariables["DOTNET_ROLL_FORWARD_TO_PRERELEASE"] <- "1"
+        use p = Diagnostics.Process.Start psi
+        let output = p.StandardOutput.ReadToEndAsync()
+        let errors = p.StandardError.ReadToEndAsync()
+        p.StandardInput.Write input
+        p.StandardInput.Close()
+        if not (p.WaitForExit 120_000) then
+            p.Kill()
+            failwith $"fsi did not finish in 120 s: {args}"
+        p.WaitForExit()
+        p.ExitCode, output.Result + errors.Result
 
+    let private runFsiScript options (script: string) =
+        let path = IO.Path.Combine(orphanLibraries.Value, $"{Guid.NewGuid():N}.fsx")
+        IO.File.WriteAllText(path, script)
+        runFsiCli [ "--nologo"; "--exec"; yield! options; path ] ""
+
+    let private assertSucceeds expectedOutput (exitCode, output: string) =
+        if exitCode <> 0 || not (output.Contains(expectedOutput: string)) then
+            failwith $"expected exit code 0 and '{expectedOutput}', got {exitCode}:\n{output}"
+
+    // Interaction 1 references libraries whose dependencies are not on the search path yet.
     [<Theory>]
     [<InlineData("--parallelreferenceresolution")>]
     [<InlineData("--parallelcompilation-")>]
     let ``issue 20966 - #r that makes an orphan reference resolvable does not deadlock`` (option: string) =
-        use fsiSession = evalAfterOrphanReferences true [ option ]
-        fsiSession.EvalInteraction "let a = Q.y + (P1.make ()).X + (P2.make ()).X + (P1.make ()).S.Y"
-        let a = fsiSession.GetBoundValues() |> List.find (fun v -> v.Name = "a")
-        Assert.shouldBe (box 7) a.Value.ReflectionValue
+        runFsiScript [ option ] (directives "dir1" [ "P1"; "P2" ] + ";;\n" + directives "dir3" [] + directives "dir2" [ "Q" ] + ";;\nprintfn \"a=%d\" (Q.y + (P1.make ()).X + (P2.make ()).X + (P1.make ()).S.Y)\n")
+        |> assertSucceeds "a=7"
 
     [<Fact>]
-    let ``issue 20966 - orphan reference that never becomes available is still reported`` () =
-        use fsiSession = evalAfterOrphanReferences false []
-        let _, diagnostics = fsiSession.EvalInteractionNonThrowing "let a = (P1.make ()).X"
-        Assert.shouldBe "The type referenced through 'T2.R' is defined in an assembly that is not referenced. You must add a reference to assembly 'T2'." diagnostics[0].Message
+    let ``issue 20966 - orphan reference resolved by a ccu that a nested import registers is fixed up`` () =
+        runFsiScript [] (directives "dir1" [ "PInner"; "POuter" ] + ";;\n" + directives "dir4" [] + directives "dir2" [ "Q" ] + ";;\nprintfn \"a=%d\" ((PInner.make ()).Y + (POuter.make ()).N)\n")
+        |> assertSucceeds "a=7"
+
+    [<Fact>]
+    let ``issue 20966 - orphan reference that is unavailable is reported until a later import makes it available`` () =
+        let _, output =
+            runFsiCli [ "--nologo" ] (directives "dir1" [ "P1" ] + ";;\n" + directives "dir2" [ "Q" ] + ";;\nlet a = (P1.make ()).X;;\n" + directives "dir3" [ "T3" ] + ";;\nprintfn \"b=%d\" (P1.make ()).X;;\n")
+        Assert.Contains("The type referenced through 'T2.R' is defined in an assembly that is not referenced. You must add a reference to assembly 'T2'.", output)
+        Assert.Contains("b=1", output)
 
     [<Fact>]
     let ``issue 20966 - typecheck-only script referencing a library with an orphan reference succeeds`` () =
-        Fsx (directives "dir1" [ "P1" ] + directives "dir3" [] + directives "dir2" [ "Q" ] + "let a = (P1.make ()).X + Q.y")
-        |> withOptions [ "--typecheck-only" ]
-        |> runFsi
-        |> shouldSucceed
-        |> ignore
+        runFsiScript [ "--typecheck-only" ] (directives "dir1" [ "P1" ] + ";;\n" + directives "dir3" [] + directives "dir2" [ "Q" ] + ";;\nlet a = (P1.make ()).X + Q.y\n")
+        |> assertSucceeds ""

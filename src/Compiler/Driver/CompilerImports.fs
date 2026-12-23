@@ -1444,6 +1444,7 @@ and [<Sealed>] TcImports
     let mutable ccuInfos: ImportedAssembly list = []
     let mutable ccuTable: NameMap<ImportedAssembly> = NameMap.empty
     let mutable ccuThunks = ResizeArray<CcuThunk * (unit -> unit)>()
+    let mutable ccuRegistrations = 0
     let disposeActions = ResizeArray()
     let disposeTypeProviderActions = ResizeArray()
 
@@ -1469,31 +1470,47 @@ and [<Sealed>] TcImports
         CheckDisposed()
         (disposal :> IDisposable).Dispose()
 
-    //   Get a snapshot of the current unFixedUp ccuThunks.
-    //   for each of those thunks, remove them from the dictionary, so any parallel threads can't do this work
-    //      If it successfully removed it from the dictionary then do the fixup
-    //          If the thunk remains unresolved add it back to the ccuThunks dictionary for further processing
-    //      If not then move on to the next thunk
-    //   The fixups run outside tciLock: they can import assemblies on pool threads that take the lock.
+    /// Returns the still unresolved entries to retry when a ccu was registered since `registrationsAtStart`,
+    /// as such a ccu may resolve them; otherwise puts them back into ccuThunks.
+    let requeueUnresolved retry registrationsAtStart (contents: (CcuThunk * (unit -> unit))[]) =
+        let unresolved =
+            contents |> Array.filter (fun (ccuThunk, _) -> ccuThunk.IsUnresolvedReference)
+
+        tciLock.AcquireLock(fun tcitok ->
+            RequireTcImportsLock(tcitok, ccuThunks)
+
+            if retry && unresolved.Length > 0 && ccuRegistrations <> registrationsAtStart then
+                ValueSome(unresolved, ccuRegistrations)
+            else
+                ccuThunks.AddRange unresolved
+                ValueNone)
+
+    // The fixups run outside tciLock: they can import assemblies on pool threads that take the lock.
+    // Concurrent and nested passes see an empty queue, so each pass retries its own entries after registrations.
     let fixupOrphanCcus () =
-        let contents =
-            tciLock.AcquireLock(fun tcitok ->
-                RequireTcImportsLock(tcitok, ccuThunks)
-                let contents = ccuThunks.ToArray()
-                ccuThunks <- ResizeArray()
-                contents)
+        let rec fixup (contents: (CcuThunk * (unit -> unit))[], registrationsAtStart) =
+            let mutable completed = false
 
-        try
-            for ccuThunk, func in contents do
-                if ccuThunk.IsUnresolvedReference then
-                    func ()
-        finally
-            tciLock.AcquireLock(fun tcitok ->
-                RequireTcImportsLock(tcitok, ccuThunks)
-
-                for ccuThunk, _ as entry in contents do
+            try
+                for ccuThunk, func in contents do
                     if ccuThunk.IsUnresolvedReference then
-                        ccuThunks.Add entry)
+                        func ()
+
+                completed <- true
+            finally
+                if not completed then
+                    requeueUnresolved false registrationsAtStart contents |> ignore
+
+            match requeueUnresolved true registrationsAtStart contents with
+            | ValueSome retry -> fixup retry
+            | ValueNone -> ()
+
+        tciLock.AcquireLock(fun tcitok ->
+            RequireTcImportsLock(tcitok, ccuThunks)
+            let contents = ccuThunks.ToArray()
+            ccuThunks <- ResizeArray()
+            contents, ccuRegistrations)
+        |> fixup
 
     let availableToOptionalCcu =
         function
@@ -1549,6 +1566,7 @@ and [<Sealed>] TcImports
             RequireTcImportsLock(tcitok, ccuInfos)
             RequireTcImportsLock(tcitok, ccuTable)
             ccuInfos <- ccuInfos ++ ccuInfo
+            ccuRegistrations <- ccuRegistrations + 1
             // Assembly Ref Resolution: remove this use of ccu.AssemblyName
             ccuTable <- NameMap.add ccuInfo.FSharpViewOfMetadata.AssemblyName ccuInfo ccuTable)
 
