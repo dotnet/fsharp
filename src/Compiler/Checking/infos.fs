@@ -93,9 +93,16 @@ let ReparentSlotSigToUseMethodTypars g ovByMethValRef slotsig =
         // Note: it appears PartitionValRefTypars should never return 'None'
         slotsig
 
+/// The IL [in]/[out] flags of an F# parameter: from its byref kind, or [<In>]/[<Out>] on a byref.
+let CrackParamInOutFlags g (ty: TType, argInfo: ArgReprInfo) =
+    let isInArg = (ArgReprInfoHasWellKnownAttribute g WellKnownValAttributes.InAttribute argInfo && isByrefTy g ty) || isInByrefTy g ty
+    let isOutArg = (ArgReprInfoHasWellKnownAttribute g WellKnownValAttributes.OutAttribute argInfo && isByrefTy g ty) || isOutByrefTy g ty
+    struct (isInArg, isOutArg)
+
 /// Construct the data representing a parameter in the signature of an abstract method slot
-let MakeSlotParam (ty, argInfo: ArgReprInfo) =
-    TSlotParam(Option.map textOfId argInfo.Name, ty, false, false, false, argInfo.Attribs.AsList())
+let MakeSlotParam g (ty, argInfo: ArgReprInfo) =
+    let struct (isInArg, isOutArg) = CrackParamInOutFlags g (ty, argInfo)
+    TSlotParam(Option.map textOfId argInfo.Name, ty, isInArg, isOutArg, false, argInfo.Attribs.AsList())
 
 /// Construct the data representing the signature of an abstract method slot
 let MakeSlotSig (nm, ty, ctps, mtps, paraml, retTy) =
@@ -285,8 +292,7 @@ let CrackParamAttribsInfo g (ty: TType, argInfo: ArgReprInfo) =
             ReflectedArgInfo.Quote false
         else
             ReflectedArgInfo.None
-    let isOutArg = (ArgReprInfoHasWellKnownAttribute g WellKnownValAttributes.OutAttribute argInfo && isByrefTy g ty) || isOutByrefTy g ty
-    let isInArg = (ArgReprInfoHasWellKnownAttribute g WellKnownValAttributes.InAttribute argInfo && isByrefTy g ty) || isInByrefTy g ty
+    let struct (isInArg, isOutArg) = CrackParamInOutFlags g (ty, argInfo)
     let isCalleeSideOptArg = ArgReprInfoHasWellKnownAttribute g WellKnownValAttributes.OptionalArgumentAttribute argInfo
     let isCallerSideOptArg = ArgReprInfoHasWellKnownAttribute g WellKnownValAttributes.OptionalAttribute argInfo
     let optArgInfo =
@@ -1458,7 +1464,7 @@ type MethInfo =
             let methodToParentRenaming, _ = mkTyparToTyparRenaming formalEnclosingTyparsFromMethod formalEnclosingTypars
             let formalParams =
                 GetArgInfosOfMember x.IsCSharpStyleExtensionMember g vref
-                |> List.mapSquared (map1Of2 (instType methodToParentRenaming) >> MakeSlotParam )
+                |> List.mapSquared (map1Of2 (instType methodToParentRenaming) >> MakeSlotParam g)
             let formalRetTy = Option.map (instType methodToParentRenaming) retTy
             MakeSlotSig(x.LogicalName, x.ApparentEnclosingType, formalEnclosingTypars, formalMethTypars, formalParams, formalRetTy)
         | MethInfoWithModifiedReturnType(mi,_) -> mi.GetSlotSig(amap, m)

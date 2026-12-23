@@ -1506,6 +1506,37 @@ type T =
         |> Seq.toList
         |> shouldEqual [ "M"; "a" ]
 
+    // https://github.com/dotnet/fsharp/issues/21080
+    [<Fact>]
+    let ``Override of F# slot reports In and Out abstract arguments`` () =
+        let _, checkResults = getParseAndCheckResults """
+module M
+open System.Runtime.InteropServices
+
+[<AbstractClass>]
+type AbsOut() =
+    abstract Fill: [<Out>] dst: byref<int> -> unit
+type SubOut() =
+    inherit AbsOut()
+    override _.Fill(dst: byref<int>) = dst <- 1
+
+[<AbstractClass>]
+type AbsInOut() =
+    abstract Fill: [<In>] dst: outref<int> -> unit
+type SubInOut() =
+    inherit AbsInOut()
+    override _.Fill(dst) = dst <- 0
+"""
+        checkResults.GetAllUsesOfAllSymbolsInFile()
+        |> Seq.choose (fun su ->
+            match su.Symbol with
+            | :? FSharpMemberOrFunctionOrValue as mfv when su.IsFromDefinition && mfv.IsOverrideOrExplicitInterfaceImplementation ->
+                let p = mfv.ImplementedAbstractSignatures[0].AbstractArguments[0][0]
+                Some(mfv.ApparentEnclosingEntity.Value.DisplayName, p.IsInArg, p.IsOutArg)
+            | _ -> None)
+        |> Seq.toList
+        |> shouldEqual [ "SubOut", false, true; "SubInOut", true, true ]
+
 module MetadataAsText =
     [<Fact>]
     let ``TryGetMetadataAsText returns metadata for external enum field`` () =
