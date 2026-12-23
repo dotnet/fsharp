@@ -13,6 +13,9 @@ module XmlDocWriter =
     /// The full format is described at https://learn.microsoft.com/dotnet/csharp/language-reference/language-specification/documentation-comments#id-string-format
     val ComputeXmlDocSigs: tcGlobals: TcGlobals * generatedCcu: CcuThunk -> unit
 
+    /// Resets the XmlDocSig of each element of the specified compilation unit to the empty string.
+    val ClearXmlDocSigs: generatedCcu: CcuThunk -> unit
+
     /// Writes the XmlDocSig property of each element (field, union case, etc)
     /// of the specified compilation unit to an XML document in a new text file.
     /// <inheritdoc> elements are written to the XML file as-is; resolution happens at tooling time.

@@ -2348,6 +2348,7 @@ type internal FsiDynamicCompiler
                     tcImports,
                     tcGlobals,
                     Some prefixPath,
+                    (fun _ -> TcResultsSink.NoSink),
                     tcState,
                     eagerFormat,
                     inputs
