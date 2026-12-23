@@ -168,7 +168,7 @@ type internal InlineRenameInfo
                 return
                     checkFileResults.GetUsesOfSymbolInFile(
                         symbolUse.Symbol,
-                        relatedSymbolKinds = RelatedSymbolUseKind.All,
+                        relatedSymbolKinds = RelatedSymbolUseKind.AllInCodeAndDocs,
                         cancellationToken = cancellationToken
                     )
                     |> Array.map _.Range

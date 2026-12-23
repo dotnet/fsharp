@@ -128,15 +128,22 @@ type Document with
         | ValueSome found -> ValueSome found
         | ValueNone -> find document.Project.Solution.Workspace.CurrentSolution
 
-    /// Every document with the file path, from whichever project includes it.
+    /// Every document with the file path, from whichever project includes it. A snapshot taken while the
+    /// solution was loading may hold only some of them, so the current solution adds the ones it lacks.
     member document.GetSolutionDocumentsWithFilePath(filePath: string) =
         let filePath = Path.GetFullPathSafe filePath
+        let snapshot = document.Project.Solution
+        let current = snapshot.Workspace.CurrentSolution
+        let own = snapshot.GetDocumentIdsWithFilePath filePath
 
-        document.TryFindInSolutions(fun solution ->
-            match solution.GetDocumentIdsWithFilePath filePath with
-            | ids when ids.IsEmpty -> ValueNone
-            | ids -> ValueSome [ for id in ids -> solution.GetDocument id ])
-        |> ValueOption.defaultValue []
+        [
+            for id in own do
+                snapshot.GetDocument id
+
+            for id in current.GetDocumentIdsWithFilePath filePath do
+                if not (own.Contains id) then
+                    current.GetDocument id
+        ]
 
     /// The document for the range's file, preferring this document's project or one it depends on.
     /// A snapshot that predates the project this one depends on can still hold the file in another instance

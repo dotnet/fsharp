@@ -181,7 +181,7 @@ module internal SymbolHelpers =
                                 yield scopeProject
                                 yield! scopeProject.GetDependentProjects()
                         ]
-                        |> List.distinct
+                        |> List.distinctBy _.Id
                     | Some(SymbolScope.Projects(scopeProjects, true)) -> scopeProjects
                     // The symbol is declared in .NET framework, an external assembly or in a C# project within the solution.
                     // Optimization: Only search projects that reference the specific assembly

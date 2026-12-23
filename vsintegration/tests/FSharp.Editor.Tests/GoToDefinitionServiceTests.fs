@@ -282,6 +282,21 @@ let f_IWSAM_flex_StaticProperty(x: #IStaticProperty<'T>) =
         | ValueNone -> failwith "the workspace's current solution has the library document"
 
     [<Fact>]
+    let ``every instance holding a file counts, whether or not a stale snapshot holds it`` () =
+        let document = appDocumentWithUnreferencedInstance StaleSnapshot.libraryPath
+
+        let referenced =
+            document.Project.Solution.Workspace.CurrentSolution.Projects
+            |> Seq.find (fun project -> project.Name = StaleSnapshot.library.Name)
+
+        let holders =
+            document.GetSolutionDocumentsWithFilePath StaleSnapshot.libraryPath
+            |> List.map _.Project.Id
+
+        Assert.Equal(2, holders.Length)
+        Assert.Contains(referenced.Id, holders)
+
+    [<Fact>]
     let ``goto definition keeps the document of a stale snapshot when the current solution has none`` () =
         let path = StaleSnapshot.libraryPath.Replace("Library.fs", "Other.fs")
         let document = appDocumentWithUnreferencedInstance path
@@ -359,6 +374,25 @@ let f_IWSAM_flex_StaticProperty(x: #IStaticProperty<'T>) =
             newSolution.GetDocument(document.Id).GetTextAsync(CancellationToken.None).Result.ToString()
 
         Assert.Equal(originText.Replace(useOfF, "ModuleLibrary.g"), renamedText)
+
+    [<Fact>]
+    let ``rename from a snapshot that predates the declaring document renames the names its doc tags hold`` () =
+        let document =
+            StaleSnapshot.appDocumentWith (fun saved -> $"{saved}\n/// <param name=\"xyz\">The input.</param>\nlet hh xyz = xyz + 1")
+
+        let originText = document.GetTextAsync(CancellationToken.None).Result.ToString()
+        let position = originText.IndexOf("xyz + 1", StringComparison.Ordinal)
+
+        let renameInfo =
+            InlineRenameService().GetRenameInfoAsync(document, position, CancellationToken.None).Result
+
+        let locations =
+            renameInfo.FindRenameLocationsAsync(false, false, CancellationToken.None).Result
+
+        let renamed =
+            locations.GetReplacementsAsync("abc", CancellationToken.None).Result.NewSolution.GetDocument(document.Id)
+
+        Assert.Equal(originText.Replace("xyz", "abc"), renamed.GetTextAsync(CancellationToken.None).Result.ToString())
 
     [<Fact>]
     let ``goto definition from a signature reaches the implementation its own target instance compiles`` () =
