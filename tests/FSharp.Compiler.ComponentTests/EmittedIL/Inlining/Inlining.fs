@@ -303,18 +303,27 @@ let inline write (v: string) = Volatile.Write(&value, v)
 let inline bump () = Interlocked.Increment(&counter)
 let readNI () = Volatile.Read(&value)
 let inline readPlain () = value
-
-let inline readAs< ^T when ^T: (static member Id: string -> string)> () =
-    (^T: (static member Id: string -> string) Volatile.Read(&value))
+let inline internal readIf flag = if flag then Volatile.Read(&value) else "no"
+let inline readNo () = readIf false
 
 module Inner =
     let mutable value = "inner"
     let inline read () = Volatile.Read(&value)
+
+module Srtp =
+    let mutable value = "srtp"
+    let inline get () = Volatile.Read(&value)
+
+    let inline readAs< ^T when ^T: (static member Id: string -> string)> () =
+        (^T: (static member Id: string -> string) get ())
 """
 
     let private issue20912App call =
         $"""
 module App
+
+type T =
+    static member Id(s: string) = s
 
 [<EntryPoint>]
 let main _ =
@@ -328,6 +337,8 @@ let main _ =
     [<InlineData("string (State.bump ())", "1", "--optimize+", false, "", "ldsflda")>]
     [<InlineData("State.readNI ()", "ok", "--optimize+", false, "", "ldsflda")>]
     [<InlineData("State.Inner.read ()", "inner", "--optimize+", false, "", "ldsflda")>]
+    [<InlineData("State.Srtp.readAs<T> ()", "srtp", "--optimize+", false, "call       string [Lib]State/Srtp::get()", "ldsflda")>]
+    [<InlineData("State.readNo ()", "no", "--optimize+", false, "", "readIf")>]
     [<InlineData("State.read ()", "ok", "--optimize+", true, "", "State::read()")>]
     [<InlineData("State.readPlain ()", "ok", "--optimize+", false, "call       string [Lib]State::get_value()", "State::readPlain")>]
     [<InlineData("State.read ()", "ok", "--optimize-", false, "", "")>]
@@ -365,29 +376,6 @@ let main _ =
 
             if ilAbsent <> "" then
                 result |> verifyILNotPresent [ ilAbsent ]
-
-    [<Fact>]
-    let ``Issue 20912 - SRTP inline taking address of module mutable compiles without diagnostics`` () =
-        let library = FSharp issue20912Library |> withName "Lib" |> withOptimize |> asLibrary
-
-        FSharp
-            """
-module App
-
-type T =
-    static member Id(s: string) = s
-
-[<EntryPoint>]
-let main _ =
-    printfn "%s" (State.readAs<T> ())
-    0
-"""
-        |> withReferences [ library ]
-        |> withOptimize
-        |> asExe
-        |> compile
-        |> shouldSucceed
-        |> withDiagnostics []
 
     // Test empty string pattern optimization in inlining
     [<Theory; FileInlineData("EmptyStringPattern.fs")>]

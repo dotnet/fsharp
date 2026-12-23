@@ -1528,9 +1528,9 @@ let usesMethodLocalConstructsOrProtectedField cenv (fvs: FreeVars) expr =
     fvs.UsesMethodLocalConstructs
     || (fvs.ContainsILFieldAccess && AccessibilityLogic.exprReferencesProtectedILField cenv.amap expr)
 
-/// True if the expression takes the address of a module-level mutable from another assembly,
-/// whose backing field is internal to that assembly.
-let takesAddressOfExternalStaticField g expr =
+/// True if the expression takes the address of a module-level mutable whose internal backing field is
+/// inaccessible where the expression may end up: another assembly's, or any when preparing an inline body for export.
+let takesAddressOfInaccessibleStaticField cenv expr =
     let mutable found = false
 
     let folder =
@@ -1542,7 +1542,9 @@ let takesAddressOfExternalStaticField g expr =
                     else
                         match e with
                         | Expr.Op(TOp.LValueOp(LAddrOf _, vref), _, _, _) when
-                            not vref.IsLocalRef && IsCompiledAsStaticPropertyWithField g vref.Deref ->
+                            (not vref.IsLocalRef || not cenv.optimizing)
+                            && IsCompiledAsStaticPropertyWithField cenv.g vref.Deref
+                            ->
                             found <- true
                             z
                         | _ -> noInterceptF z e }
@@ -2767,13 +2769,20 @@ let valHasTraitConstraints g (vref: ValRef) =
     let tps, _ = tryDestForallTy g vref.Type
     not (List.isEmpty (GetTraitConstraintInfosOfTypars g tps))
 
-/// An inline function from another assembly whose body takes the address of a module-level mutable there
-/// is called rather than inlined, unless it can only be inlined.
-let shouldCallExternalInlineInstead cenv env (vref: ValRef) body =
-    not vref.IsLocalRef
+/// When preparing an inline body for export, a call left in it must be callable by its consumers.
+let isCallableFromExportedInline cenv (vref: ValRef) =
+    cenv.optimizing
+    || (vref.Accessibility.IsPublic
+        && not (cenv.signatureHidingInfo.HiddenVals.Contains vref.Deref))
+
+/// An inline function whose body takes the address of a module-level mutable is called rather than inlined
+/// where that field is inaccessible, unless it can only be inlined.
+let shouldCallInlineTakingFieldAddress cenv env (vref: ValRef) body =
+    (not vref.IsLocalRef || not cenv.optimizing)
+    && isCallableFromExportedInline cenv vref
     && not (valHasTraitConstraints cenv.g vref)
     && not (shouldForceInlineInDebug cenv env vref)
-    && takesAddressOfExternalStaticField cenv.g body
+    && takesAddressOfInaccessibleStaticField cenv body
 
 /// `let p = f a b`, p an [<InlineIfLambda>] parameter binding whose right-hand side is an under-applied
 /// call to a known-arity value.
@@ -3702,7 +3711,7 @@ and OptimizeVal cenv env expr (v: ValRef, m) =
     let callInstead =
         v.ShouldInline
         && match stripValue valInfoForVal.ValExprInfo with
-           | CurriedLambdaValue (_, _, _, body, _) -> shouldCallExternalInlineInstead cenv env v body
+           | CurriedLambdaValue (_, _, _, body, _) -> shouldCallInlineTakingFieldAddress cenv env v body
            | _ -> false
 
     let inlined =
@@ -4075,10 +4084,9 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
         // only emit a direct call if the callee is publicly accessible. Non-public vals
         // (e.g. in internal modules, or hidden by .fsi) can't be called by consumers,
         // so route those through the specialization path which inlines the body.
-        let isHiddenBySignature = cenv.signatureHidingInfo.HiddenVals.Contains vref.Deref
         let canCallDirectly =
             not mustInlineRuntimeAsync &&
-            (cenv.optimizing || (vref.Accessibility.IsPublic && not isHiddenBySignature)) &&
+            isCallableFromExportedInline cenv vref &&
             (hasNoTraits || (allTyargsAreBareTypars && vref.ValReprInfo.IsSome))
 
         let argEnv =
@@ -4288,7 +4296,7 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
           // Not inlining lambda near, size too big:
           else false
             ) &&
-        not (takesAddressOfExternalStaticField g f2) &&
+        not (takesAddressOfInaccessibleStaticField cenv f2) &&
         // Inlining by size must not decide whether a suspension is legal. Last, because it searches the expressions.
         not (containsRuntimeAsyncCode f2) &&
         (env.noRuntimeAsyncCode || not (List.exists containsRuntimeAsyncCode args))) ->
