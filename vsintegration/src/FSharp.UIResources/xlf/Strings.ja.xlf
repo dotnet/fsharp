@@ -197,24 +197,9 @@
         <target state="translated">F# コードのアウトラインおよび折りたたみ可能なノードを表示する</target>
         <note />
       </trans-unit>
-      <trans-unit id="Time_until_stale_completion">
-        <source>Time until stale results are used (in milliseconds)</source>
-        <target state="translated">古い結果が使用されるまでの時間 (ミリ秒)</target>
-        <note />
-      </trans-unit>
-      <trans-unit id="IntelliSense_Performance">
-        <source>IntelliSense Performance Options</source>
-        <target state="translated">IntelliSense のパフォーマンス オプション</target>
-        <note />
-      </trans-unit>
       <trans-unit id="Project_Performance">
         <source>F# Project and Caching Performance Options</source>
         <target state="translated">F# プロジェクトとキャッシュのパフォーマンス オプション</target>
-        <note />
-      </trans-unit>
-      <trans-unit id="Enable_Stale_IntelliSense_Results">
-        <source>Enable stale data for IntelliSense features</source>
-        <target state="translated">IntelliSense 機能に対して古いデータを有効にする</target>
         <note />
       </trans-unit>
       <trans-unit id="Tooltip_in_memory_cross_project_references">
