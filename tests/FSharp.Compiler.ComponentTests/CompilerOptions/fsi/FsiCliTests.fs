@@ -355,7 +355,8 @@ printfn "RESULT_MARKER_18086_DEFAULT"
     // ============================================================================
 
     // Hosts a session whose input is `inputs`: "<Ctrl+C>" calls Interrupt() and returns null like the fsi console does,
-    // "<Ctrl+C in 2s>" calls Interrupt() 2s after the next line is read.
+    // "<Ctrl+C when evaluating>" calls Interrupt() once evaluated code runs `AppDomain.CurrentDomain.SetData("evaluating", true)`.
+    // The child exits with code 2 if the session has not ended after 60s.
     // `consoleReadLine` selects the console reader (the first line is read before Run) over stdin.
     let private runHostedSession (consoleReadLine: bool) (args: string list) (inputs: string list) =
         let fcsPath = Path.Combine(Path.GetDirectoryName(TestFramework.initialConfig.FSI), "FSharp.Compiler.Service.dll")
@@ -375,13 +376,17 @@ let sessionCreated = new ManualResetEventSlim()
 let firstLineRead = new ManualResetEventSlim()
 let mutable session = Unchecked.defaultof<FsiEvaluationSession>
 
+Thread((fun () -> Thread.Sleep 60000; eprintfn "TIMEOUT"; exit 2), IsBackground = true).Start()
+
 let readLine () : string =
     sessionCreated.Wait()
     let line =
         match inputs.TryDequeue() with
         | true, "<Ctrl+C>" -> session.Interrupt(); null
-        | true, "<Ctrl+C in 2s>" ->
-            Thread(fun () -> Thread.Sleep 2000; session.Interrupt()).Start()
+        | true, "<Ctrl+C when evaluating>" ->
+            Thread((fun () ->
+                SpinWait.SpinUntil(fun () -> AppDomain.CurrentDomain.GetData "evaluating" <> null)
+                session.Interrupt()), IsBackground = true).Start()
             inputs.TryDequeue() |> snd
         | true, line -> line
         | _ -> null
@@ -439,8 +444,8 @@ session.Run()
     let ``Issue 20590 - after interrupting an evaluation a syntax error recovers at the next double semicolon`` () =
         let result =
             runHostedSession false [ "--nologo"; "--readline-" ] [
-                "<Ctrl+C in 2s>"
-                "while true do ();;"
+                "<Ctrl+C when evaluating>"
+                "System.AppDomain.CurrentDomain.SetData(\"evaluating\", true); while true do ();;"
                 "let = 0;; printfn \"ok after syntax error\";;"
                 "#quit;;"
             ]
