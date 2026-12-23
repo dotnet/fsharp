@@ -339,7 +339,10 @@ let AddNonLocalCcu g amap scopem env assemblyName (ccu: CcuThunk, internalsVisib
     let modrefs = ccu.RootModulesAndNamespaces |> List.map (mkNonLocalCcuRootEntityRef ccu)
 
     // Compute the top-rooted type definitions
-    let tcrefs = ccu.RootTypeAndExceptionDefinitions |> List.map (mkNonLocalCcuRootEntityRef ccu)
+    let tcrefs =
+        ccu.RootTypeAndExceptionDefinitions
+        |> List.map (mkNonLocalCcuRootEntityRef ccu)
+        |> List.filter (IsEntityAccessible amap scopem env.eAccessRights)
     let env = AddRootModuleOrNamespaceRefs g amap scopem env modrefs
     let env =
         if isNil tcrefs then env else
