@@ -3,6 +3,7 @@ module FSharp.Editor.Tests.Refactors.ConvertActivePatternReturnTests
 open System
 open System.Threading
 
+open Microsoft.CodeAnalysis
 open Microsoft.CodeAnalysis.CodeActions
 open Microsoft.CodeAnalysis.CodeRefactorings
 open Microsoft.CodeAnalysis.Text
@@ -417,6 +418,13 @@ let (|P|_|) (x: int) : int option = Some x
 [<InlineData("""
 module M
 
+type voption<'T> = 'T list Microsoft.FSharp.Core.voption
+let (|P|_|) x : int option = Some x
+""",
+             "(|P")>]
+[<InlineData("""
+module M
+
 type option<'T> = 'T list Microsoft.FSharp.Core.option
 [<return: Struct>]
 let (|P|_|) (x: int) : int voption = ValueSome x
@@ -480,6 +488,12 @@ val (|Even|_|): int -> unit option
              false,
              TestDisplayName = "Pattern used as a function in another file")>]
 [<InlineData("module A\n\nlet (|Even|_|) x = if x % 2 = 0 then Some () else None\n",
+             "module B\n\nlet result: unit option = A.(| Even |_|) 2\n",
+             true,
+             "|Even",
+             false,
+             TestDisplayName = "Pattern used as a function with spaces in its name")>]
+[<InlineData("module A\n\nlet (|Even|_|) x = if x % 2 = 0 then Some () else None\n",
              "module B\n\nlet f v =\n    match v with\n    | A.Even -> 1\n    | _ -> 0\n",
              true,
              "|Even",
@@ -509,6 +523,36 @@ let ``Conversion follows the other files of the project``
 
     let refactoringContext =
         CodeRefactoringContext(document, TextSpan(source.IndexOf(marker, StringComparison.Ordinal), 1), actions.Add, CancellationToken.None)
+
+    (new FSharpConvertActivePatternReturnRefactoring()).ComputeRefactoringsAsync(refactoringContext).GetAwaiter().GetResult()
+
+    Assert.Equal((if isOffered then 1 else 0), actions.Count)
+
+// Its comment would reach the F# checker, and cancel the refactoring, if documents of every language were checked.
+[<Theory>]
+[<InlineData("", true)>]
+[<InlineData("[<CompiledName(\"EvenPattern\")>]\n", false)>]
+let ``A C# dependent stops only the conversion of a pattern it can call`` (attribute: string, isOffered: bool) =
+    let code =
+        "module M\n\n"
+        + attribute
+        + "let (|Even|_|) x = if x % 2 = 0 then Some () else None\n"
+
+    use context = TestContext.CreateWithCode code
+    let fsharp = context.Solution.Projects |> Seq.exactlyOne
+    let csharpId = ProjectId.CreateNewId()
+
+    let solution =
+        context.Solution
+            .AddProject(ProjectInfo.Create(csharpId, VersionStamp.Create(), "CSharp", "CSharp", LanguageNames.CSharp))
+            .AddProjectReference(csharpId, ProjectReference fsharp.Id)
+            .AddDocument(DocumentId.CreateNewId csharpId, "Use.cs", SourceText.From "// (|Even|_|) is M.EvenPattern here")
+
+    let document = solution.GetProject(fsharp.Id).Documents |> Seq.exactlyOne
+    let actions = ResizeArray<CodeAction>()
+
+    let refactoringContext =
+        CodeRefactoringContext(document, TextSpan(caretAt code "(|Even", 1), actions.Add, CancellationToken.None)
 
     (new FSharpConvertActivePatternReturnRefactoring()).ComputeRefactoringsAsync(refactoringContext).GetAwaiter().GetResult()
 
