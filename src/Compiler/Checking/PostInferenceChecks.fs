@@ -17,6 +17,7 @@ open FSharp.Compiler.DiagnosticsLogger
 open FSharp.Compiler.Features
 open FSharp.Compiler.Infos
 open FSharp.Compiler.InfoReader
+open FSharp.Compiler.IO
 open FSharp.Compiler.Syntax
 open FSharp.Compiler.Syntax.PrettyNaming
 open FSharp.Compiler.TcGlobals
@@ -948,6 +949,43 @@ let CheckMultipleInterfaceInstantiations cenv (ty:TType) (interfaces:TType list)
     | None -> ()
     | Some e -> errorR(e)
 
+/// A call of a member that System.Object declares, made on a byref-like struct that does not override it, needs the
+/// receiver boxed, and the runtime cannot box a byref-like value.
+let CheckObjectMemberCallOnByRefLike cenv (env: env) m (ilMethRef: ILMethodRef) (receiver: Expr) =
+    let g = cenv.g
+
+    let receiverTy =
+        let ty = tyOfExpr g receiver
+        if isByrefTy g ty then destByrefTy g ty else ty
+
+    match tryTcrefOfAppTy g receiverTy with
+    | ValueSome receiverTcref when
+        // A quoted call is not compiled to IL. This also skips the code in a splice, which is.
+        not env.quote
+        && isByrefLikeTyconRef g m receiverTcref
+        && tyconRefEq g (ImportILTypeRef cenv.amap m ilMethRef.DeclaringTypeRef) g.system_Object_tcref ->
+
+        let overrides () =
+            // In a struct, a virtual method that is not a new slot can only override a System.Object member.
+            // A C# interface implementation is a new slot, and F# explicit interface implementations are not listed.
+            GetImmediateIntrinsicMethInfosOfType (Some ilMethRef.Name, AccessibleFromSomewhere) g cenv.amap m receiverTy
+            |> List.exists (fun minfo -> minfo.IsVirtual && not minfo.IsNewSlot)
+
+        // A record or union that does not define ToString gets a generated override, which is not listed above.
+        let hasGeneratedToString () =
+            ilMethRef.Name = "ToString" && (receiverTcref.IsRecordTycon || receiverTcref.IsUnionTycon)
+
+        let tyText () = NicePrint.minimalStringOfType cenv.denv receiverTy
+
+        match ilMethRef.Name with
+        | "ToString" | "GetHashCode" | "Equals" when overrides () || hasGeneratedToString () -> ()
+        | "ToString" | "GetHashCode" | "Equals" when FileSystemUtils.checkSuffix receiverTcref.Range.FileName ".fsi" ->
+            // The type is seen through its signature file, which need not declare an override, so only warn.
+            warning(Error(FSComp.SR.chkByrefLikeObjectMemberNotInSignature(ilMethRef.Name, tyText ()), m))
+        | _ ->
+            errorR(Error(FSComp.SR.chkByrefLikeInheritedObjectMember(ilMethRef.Name, tyText ()), m))
+    | _ -> ()
+
 /// Check an expression, where the expression is in a position where byrefs can be generated
 let rec CheckExprNoByrefs cenv env expr =
     CheckExpr cenv env expr PermitByRefExpr.No |> ignore
@@ -1681,6 +1719,9 @@ and CheckExprOp cenv env (op, tyargs, args, m) ctxt expr =
         let hasReceiver =
             (ilMethRef.CallingConv.IsInstance || ilMethRef.CallingConv.IsInstanceExplicit) &&
             not args.IsEmpty
+
+        if hasReceiver && cenv.reportErrors then
+            CheckObjectMemberCallOnByRefLike cenv env m ilMethRef args.Head
 
         let returnTy = tyOfExpr g expr
 

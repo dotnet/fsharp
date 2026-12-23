@@ -219,3 +219,386 @@ let processRecord (recd:MyRecordFullOfWrongStuff<Span<Span<Uri>>>) =
                   Error 412, Line 13, Col 5, Line 13, Col 16, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL."
                   Error 412, Line 13, Col 5, Line 13, Col 9, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL."]
 
+    // https://github.com/dotnet/fsharp/issues/7114
+    [<FactForNETCOREAPP>]
+    let ``Object members an F# byref-like struct does not override cannot be called on it`` () =
+        FSharp """module Foo
+open System
+open System.Runtime.CompilerServices
+
+type IShow =
+    abstract ToString: unit -> string
+
+[<IsByRefLike; Struct>]
+type R =
+    val X: int
+    member this.OwnType() = this.GetType()
+
+[<IsByRefLike; Struct>]
+type G<'T> =
+    val X: 'T
+
+[<IsByRefLike; Struct>]
+type NonVirtualEquals =
+    val X: int
+    member _.Equals(_: int) = true
+
+[<IsByRefLike; Struct>]
+type ShowOnly =
+    val X: int
+    interface IShow with
+        member _.ToString() = "IShow"
+
+[<Struct>]
+type Plain =
+    val X: int
+
+let toString (r: R) = r.ToString()
+let hashCode (r: R) = r.GetHashCode()
+let equals (r: R) = r.Equals(null)
+let getType (r: R) = r.GetType()
+let generic (r: G<int>) = r.ToString()
+let nonVirtual (r: NonVirtualEquals) = r.Equals(null)
+let showOnly (r: ShowOnly) = r.ToString()
+let plain (p: Plain) = p.ToString(), p.GetType()
+let spanType (s: Span<int>) = s.GetType()
+let byrefReceiver (r: byref<R>) = r.GetType()
+let inrefReceiver (s: inref<Span<int>>) = s.GetType()
+let mutableLocal () =
+    let mutable s = Span<int>.Empty
+    s.GetType()
+let quoted () = <@ Span<int>.Empty.GetType() @>
+let ownMember (s: Span<int>) = s.Length + s.Slice(1).Length
+
+[<IsByRefLike; Struct>]
+type Record = { X: int }
+
+[<IsByRefLike; Struct>]
+type Union = U of int
+
+// The compiler generates an override of ToString for these.
+let recordToString (r: Record) = r.ToString()
+let unionToString (u: Union) = u.ToString()
+let recordHashCode (r: Record) = r.GetHashCode()
+let unionHashCode (u: Union) = u.GetHashCode()
+        """
+        |> typecheck
+        |> shouldFail
+        |> withDiagnostics
+                [ Warning 52, Line 46, Col 30, Line 46, Col 45, "The value has been copied to ensure the original is not mutated by this operation or because the copy is implicit when returning a struct from a member and another member is then accessed"
+                  Error 3930, Line 11, Col 29, Line 11, Col 43, "The member 'GetType' is inherited from 'System.Object' and cannot be called on a value of the byref-like type 'R', because the call would box the value. Byref-like values cannot be boxed."
+                  Error 3930, Line 32, Col 23, Line 32, Col 35, "The member 'ToString' is inherited from 'System.Object' and cannot be called on a value of the byref-like type 'R', because the call would box the value. Byref-like values cannot be boxed."
+                  Error 3930, Line 33, Col 23, Line 33, Col 38, "The member 'GetHashCode' is inherited from 'System.Object' and cannot be called on a value of the byref-like type 'R', because the call would box the value. Byref-like values cannot be boxed."
+                  Error 3930, Line 34, Col 21, Line 34, Col 35, "The member 'Equals' is inherited from 'System.Object' and cannot be called on a value of the byref-like type 'R', because the call would box the value. Byref-like values cannot be boxed."
+                  Error 3930, Line 35, Col 22, Line 35, Col 33, "The member 'GetType' is inherited from 'System.Object' and cannot be called on a value of the byref-like type 'R', because the call would box the value. Byref-like values cannot be boxed."
+                  Error 3930, Line 36, Col 27, Line 36, Col 39, "The member 'ToString' is inherited from 'System.Object' and cannot be called on a value of the byref-like type 'G<int>', because the call would box the value. Byref-like values cannot be boxed."
+                  Error 3930, Line 37, Col 40, Line 37, Col 54, "The member 'Equals' is inherited from 'System.Object' and cannot be called on a value of the byref-like type 'NonVirtualEquals', because the call would box the value. Byref-like values cannot be boxed."
+                  Error 3930, Line 38, Col 30, Line 38, Col 42, "The member 'ToString' is inherited from 'System.Object' and cannot be called on a value of the byref-like type 'ShowOnly', because the call would box the value. Byref-like values cannot be boxed."
+                  Error 3930, Line 40, Col 31, Line 40, Col 42, "The member 'GetType' is inherited from 'System.Object' and cannot be called on a value of the byref-like type 'Span<int>', because the call would box the value. Byref-like values cannot be boxed."
+                  Error 3930, Line 41, Col 35, Line 41, Col 46, "The member 'GetType' is inherited from 'System.Object' and cannot be called on a value of the byref-like type 'R', because the call would box the value. Byref-like values cannot be boxed."
+                  Error 3930, Line 42, Col 43, Line 42, Col 54, "The member 'GetType' is inherited from 'System.Object' and cannot be called on a value of the byref-like type 'Span<int>', because the call would box the value. Byref-like values cannot be boxed."
+                  Error 3930, Line 45, Col 5, Line 45, Col 16, "The member 'GetType' is inherited from 'System.Object' and cannot be called on a value of the byref-like type 'Span<int>', because the call would box the value. Byref-like values cannot be boxed."
+                  Error 3930, Line 58, Col 34, Line 58, Col 49, "The member 'GetHashCode' is inherited from 'System.Object' and cannot be called on a value of the byref-like type 'Record', because the call would box the value. Byref-like values cannot be boxed."
+                  Error 3930, Line 59, Col 32, Line 59, Col 47, "The member 'GetHashCode' is inherited from 'System.Object' and cannot be called on a value of the byref-like type 'Union', because the call would box the value. Byref-like values cannot be boxed." ]
+
+    // https://github.com/dotnet/fsharp/issues/7114
+    [<FactForNETCOREAPP>]
+    let ``Object members a C# ref struct does not override cannot be called on it`` () =
+        let csharpLib =
+            CSharp """
+namespace CsLib
+{
+    public ref struct NoOverride { public int X; }
+
+    public ref struct WithOverride
+    {
+        public int X;
+        public override string ToString() => "WithOverride";
+        public override int GetHashCode() => 42;
+        public override bool Equals(object o) => false;
+    }
+
+    // An implicit interface implementation is a new slot: it does not override Object.Equals.
+    public ref struct EquatableInt : System.IEquatable<int>
+    {
+        public int X;
+        public bool Equals(int other) => X == other;
+    }
+
+    public ref struct NonVirtualEquals
+    {
+        public int X;
+        public bool Equals(int other) => X == other;
+    }
+}"""
+            |> withName "csLib"
+            |> withCSharpLanguageVersion CSharpLanguageVersion.Preview
+
+        FSharp """module Foo
+open CsLib
+
+let noToString (r: NoOverride) = r.ToString()
+let noHashCode (r: NoOverride) = r.GetHashCode()
+let noEquals (r: NoOverride) = r.Equals(null)
+let noGetType (r: NoOverride) = r.GetType()
+let withToString (r: WithOverride) = r.ToString()
+let withHashCode (r: WithOverride) = r.GetHashCode()
+let withEquals (r: WithOverride) = r.Equals(null)
+let withGetType (r: WithOverride) = r.GetType()
+let equatable (r: EquatableInt) = r.Equals(null)
+let nonVirtual (r: NonVirtualEquals) = r.Equals(null)
+        """
+        |> withReferences [csharpLib]
+        |> compile
+        |> shouldFail
+        |> withDiagnostics
+                [ Error 3930, Line 4, Col 34, Line 4, Col 46, "The member 'ToString' is inherited from 'System.Object' and cannot be called on a value of the byref-like type 'NoOverride', because the call would box the value. Byref-like values cannot be boxed."
+                  Error 3930, Line 5, Col 34, Line 5, Col 49, "The member 'GetHashCode' is inherited from 'System.Object' and cannot be called on a value of the byref-like type 'NoOverride', because the call would box the value. Byref-like values cannot be boxed."
+                  Error 3930, Line 6, Col 32, Line 6, Col 46, "The member 'Equals' is inherited from 'System.Object' and cannot be called on a value of the byref-like type 'NoOverride', because the call would box the value. Byref-like values cannot be boxed."
+                  Error 3930, Line 7, Col 33, Line 7, Col 44, "The member 'GetType' is inherited from 'System.Object' and cannot be called on a value of the byref-like type 'NoOverride', because the call would box the value. Byref-like values cannot be boxed."
+                  Error 3930, Line 11, Col 37, Line 11, Col 48, "The member 'GetType' is inherited from 'System.Object' and cannot be called on a value of the byref-like type 'WithOverride', because the call would box the value. Byref-like values cannot be boxed."
+                  Error 3930, Line 12, Col 35, Line 12, Col 49, "The member 'Equals' is inherited from 'System.Object' and cannot be called on a value of the byref-like type 'EquatableInt', because the call would box the value. Byref-like values cannot be boxed."
+                  Error 3930, Line 13, Col 40, Line 13, Col 54, "The member 'Equals' is inherited from 'System.Object' and cannot be called on a value of the byref-like type 'NonVirtualEquals', because the call would box the value. Byref-like values cannot be boxed." ]
+
+    // https://github.com/dotnet/fsharp/issues/7114
+    [<FactForNETCOREAPP>]
+    let ``Object members a byref-like struct overrides can be called on it`` () =
+        FSharp """module Foo
+open System
+open System.Runtime.CompilerServices
+
+[<IsByRefLike; Struct; CustomEquality; NoComparison>]
+type R =
+    val X: int
+    override _.ToString() = "R"
+    override _.GetHashCode() = 42
+    override _.Equals(_: obj) = false
+
+[<EntryPoint>]
+let main _ =
+    let r = R()
+    if r.ToString() <> "R" || r.GetHashCode() <> 42 || r.Equals(null) then failwith "an override was not called"
+    let mutable s = "abc".AsSpan()
+    if s.ToString() <> "abc" then failwith "Span.ToString"
+    0
+        """
+        |> asExe
+        |> compile
+        |> shouldSucceed
+        |> withDiagnostics []
+        |> run
+        |> shouldSucceed
+
+    // https://github.com/dotnet/fsharp/issues/7114
+    // The signature file hides the override, so the call gets the warning, and it runs.
+    [<FactForNETCOREAPP>]
+    let ``Object member overridden behind a signature file in the same assembly gives a warning and runs`` () =
+        let implementation =
+            FsSource """module Lib
+open System.Runtime.CompilerServices
+
+[<IsByRefLike; Struct>]
+type R =
+    val X: int
+    override _.ToString() = "R"
+"""
+
+        let caller =
+            FsSourceWithFileName "Use.fs" """module Use
+
+[<EntryPoint>]
+let main _ =
+    let r = Lib.R()
+    if r.ToString() <> "R" then failwith "the override was not called"
+    0
+"""
+
+        Fsi """module Lib
+open System.Runtime.CompilerServices
+
+[<IsByRefLike; Struct>]
+type R =
+    val X: int
+        """
+        |> withAdditionalSourceFiles [ implementation; caller ]
+        |> asExe
+        |> ignoreWarnings
+        |> compile
+        |> shouldSucceed
+        |> withDiagnostics
+                [ Warning 3931, Line 6, Col 8, Line 6, Col 20, "No override of 'ToString' is declared in the signature file of the byref-like type 'Lib.R'. If the type does not override it, this call requires boxing the value and will fail at run time. If the type does override it, declare the override in the signature file." ]
+        |> run
+        |> shouldSucceed
+
+    // https://github.com/dotnet/fsharp/issues/7114
+    [<FactForNETCOREAPP>]
+    let ``Object member overridden behind a signature file in another assembly gives a warning and runs`` () =
+        let implementation =
+            FsSource """module Lib
+open System.Runtime.CompilerServices
+
+[<IsByRefLike; Struct>]
+type R =
+    val X: int
+    override _.ToString() = "R"
+"""
+
+        let fsLib =
+            Fsi """module Lib
+open System.Runtime.CompilerServices
+
+[<IsByRefLike; Struct>]
+type R =
+    val X: int
+            """
+            |> withAdditionalSourceFile implementation
+            |> withName "fsLib"
+
+        FSharp """module Use
+
+[<EntryPoint>]
+let main _ =
+    let r = Lib.R()
+    if r.ToString() <> "R" then failwith "the override was not called"
+    0
+        """
+        |> withReferences [fsLib]
+        |> asExe
+        |> ignoreWarnings
+        |> compile
+        |> shouldSucceed
+        |> withDiagnostics
+                [ Warning 3931, Line 6, Col 8, Line 6, Col 20, "No override of 'ToString' is declared in the signature file of the byref-like type 'Lib.R'. If the type does not override it, this call requires boxing the value and will fail at run time. If the type does override it, declare the override in the signature file." ]
+        |> run
+        |> shouldSucceed
+
+    // https://github.com/dotnet/fsharp/issues/7114
+    [<FactForNETCOREAPP>]
+    let ``Object member override declared in a signature file can be called`` () =
+        let implementation =
+            FsSource """module Lib
+open System.Runtime.CompilerServices
+
+[<IsByRefLike; Struct>]
+type R =
+    val X: int
+    override _.ToString() = "R"
+"""
+
+        let caller =
+            FsSourceWithFileName "Use.fs" """module Use
+
+[<EntryPoint>]
+let main _ =
+    let r = Lib.R()
+    if r.ToString() <> "R" then failwith "the override was not called"
+    0
+"""
+
+        Fsi """module Lib
+open System.Runtime.CompilerServices
+
+[<IsByRefLike; Struct>]
+type R =
+    val X: int
+    override ToString: unit -> string
+        """
+        |> withAdditionalSourceFiles [ implementation; caller ]
+        |> asExe
+        |> ignoreWarnings
+        |> compile
+        |> shouldSucceed
+        |> withDiagnostics []
+        |> run
+        |> shouldSucceed
+
+    // https://github.com/dotnet/fsharp/issues/7114
+    // The implementation file sees the whole type, and GetType cannot be overridden.
+    [<FactForNETCOREAPP>]
+    let ``Object member calls that must box are errors when the type has a signature file`` () =
+        let implementation =
+            FsSource """module Lib
+open System.Runtime.CompilerServices
+
+[<IsByRefLike; Struct>]
+type R =
+    val X: int
+
+let inImplementation (r: R) = r.ToString()
+"""
+
+        let caller =
+            FsSourceWithFileName "Use.fs" """module Use
+
+let getType (r: Lib.R) = r.GetType()
+"""
+
+        Fsi """module Lib
+open System.Runtime.CompilerServices
+
+[<IsByRefLike; Struct>]
+type R =
+    val X: int
+        """
+        |> withAdditionalSourceFiles [ implementation; caller ]
+        |> compile
+        |> shouldFail
+        |> withDiagnostics
+                [ Error 3930, Line 8, Col 31, Line 8, Col 43, "The member 'ToString' is inherited from 'System.Object' and cannot be called on a value of the byref-like type 'R', because the call would box the value. Byref-like values cannot be boxed."
+                  Error 3930, Line 3, Col 26, Line 3, Col 37, "The member 'GetType' is inherited from 'System.Object' and cannot be called on a value of the byref-like type 'Lib.R', because the call would box the value. Byref-like values cannot be boxed." ]
+
+    // https://github.com/dotnet/fsharp/issues/7114
+    [<FactForNETCOREAPP>]
+    let ``Object member an F# byref-like struct in another assembly does not override cannot be called on it`` () =
+        let fsLib =
+            FSharp """module Lib
+open System.Runtime.CompilerServices
+
+[<IsByRefLike; Struct>]
+type R =
+    val X: int
+
+[<IsByRefLike; Struct>]
+type WithOverride =
+    val X: int
+    override _.ToString() = "WithOverride"
+            """
+            |> withName "fsLib"
+
+        FSharp """module Use
+
+let noOverride (r: Lib.R) = r.ToString()
+let withOverride (r: Lib.WithOverride) = r.ToString()
+        """
+        |> withReferences [fsLib]
+        |> compile
+        |> shouldFail
+        |> withDiagnostics
+                [ Error 3930, Line 3, Col 29, Line 3, Col 41, "The member 'ToString' is inherited from 'System.Object' and cannot be called on a value of the byref-like type 'Lib.R', because the call would box the value. Byref-like values cannot be boxed." ]
+
+    // https://github.com/dotnet/fsharp/issues/7114
+    [<FactForNETCOREAPP>]
+    let ``The generated ToString of a byref-like record or union can be called with reflectionfree`` () =
+        FSharp """module Foo
+open System.Runtime.CompilerServices
+
+[<IsByRefLike; Struct>]
+type Record = { X: int }
+
+[<IsByRefLike; Struct>]
+type Union = U of int
+
+[<EntryPoint>]
+let main _ =
+    let r = { X = 1 }
+    let u = U 1
+    if r.ToString() <> "{ X = 1 }" || u.ToString() <> "U(1)" then failwith "unexpected ToString"
+    0
+        """
+        |> withOptions [ "--reflectionfree" ]
+        |> asExe
+        |> compile
+        |> shouldSucceed
+        |> withDiagnostics []
+        |> run
+        |> shouldSucceed
