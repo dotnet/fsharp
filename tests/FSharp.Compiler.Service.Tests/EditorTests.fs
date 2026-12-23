@@ -527,6 +527,21 @@ let _ = List.iter(printfn \"\"\"%-A
                      (7, 29, 7, 31, 1);
                      (7, 33, 7, 35,1 )|]
 
+// Issue #18402: the `# 10` target line must not be used to read the format string from the source text.
+[<Theory>]
+[<InlineData("FSharp.Core.ExtraTopLevelOperators.printfn \"%s\" \"ab\"", 44, 46)>]
+[<InlineData("printfn \"%s\" \"ab\"", 9, 11)>]
+[<InlineData("do printfn \"%s\" \"ab\"", 12, 14)>]
+let ``Printf specifiers after a line directive`` (line4: string, startColumn: int, endColumn: int) =
+    let input = $"open System\n\n# 10\n{line4}\n\n# 15\n\n\n\n// end\n"
+
+    let _, typeCheckResults = parseAndCheck input
+
+    typeCheckResults.Diagnostics |> shouldEqual [||]
+    typeCheckResults.GetFormatSpecifierLocationsAndArity()
+    |> Array.map (fun (range, numArgs) -> range.StartLine, range.StartColumn, range.EndLine, range.EndColumn, numArgs)
+    |> shouldEqual [| (4, startColumn, 4, endColumn, 1) |]
+
 [<Fact>]
 let ``Printf specifiers for user-defined functions`` () =
     let input =
