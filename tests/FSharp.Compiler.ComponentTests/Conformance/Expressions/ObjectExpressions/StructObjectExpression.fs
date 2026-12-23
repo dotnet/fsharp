@@ -147,3 +147,135 @@ if obj.ToString() <> "42" then failwith "Expected 42"
         |> withOptions [ "--nowarn:52" ]
         |> compileExeAndRun
         |> shouldSucceed
+
+    // https://github.com/dotnet/fsharp/issues/21093
+    let private mutableCaptureCases =
+        [
+            "struct instance member",
+            """
+[<Struct>]
+type S(k: int) =
+    member _.Run() =
+        let mutable n = k
+        let o = { new obj() with member _.ToString() = (n <- n + 1; string n) }
+        o.ToString() |> ignore
+        let seen = n
+        n <- 100
+        sprintf "%d %s" seen (o.ToString())
+let result = S(0).Run()
+let expected = "1 101"
+"""
+            "struct static member",
+            """
+[<Struct>]
+type S =
+    static member Run() =
+        let mutable n = 0
+        let o = { new obj() with member _.ToString() = (n <- n + 1; string n) }
+        o.ToString() |> ignore
+        let seen = n
+        n <- 100
+        sprintf "%d %s" seen (o.ToString())
+let result = S.Run()
+let expected = "1 101"
+"""
+            "extra interface",
+            """
+[<Struct>]
+type S(k: int) =
+    member _.Run() =
+        let mutable n = k
+        let o =
+            { new obj() with
+                member _.ToString() = string n
+              interface System.IDisposable with
+                member _.Dispose() = n <- n + 1 }
+        (box o :?> System.IDisposable).Dispose()
+        let seen = n
+        n <- 100
+        sprintf "%d %s" seen (o.ToString())
+let result = S(0).Run()
+let expected = "1 100"
+"""
+            "ctor parameter and mutable local",
+            """
+[<Struct>]
+type S(k: int) =
+    member _.Run() =
+        let mutable n = 0
+        let o = { new obj() with member _.ToString() = (n <- n + k; string n) }
+        o.ToString() |> ignore
+        let seen = n
+        n <- 100
+        sprintf "%d %s" seen (o.ToString())
+let result = S(5).Run()
+let expected = "5 105"
+"""
+            "generic struct",
+            """
+[<Struct>]
+type S<'T>(x: 'T) =
+    member _.Run() =
+        let mutable n = 0
+        let o = { new obj() with member _.ToString() = (n <- n + 1; string n + string x) }
+        o.ToString() |> ignore
+        let seen = n
+        n <- 100
+        sprintf "%d %s" seen (o.ToString())
+let result = S("x").Run()
+let expected = "1 101x"
+"""
+            "object expression inside lambda",
+            """
+[<Struct>]
+type S(k: int) =
+    member _.Run() =
+        let mutable n = k
+        let make () = { new obj() with member _.ToString() = (n <- n + 1; string n) }
+        let o = make ()
+        o.ToString() |> ignore
+        let seen = n
+        n <- 100
+        sprintf "%d %s" seen (o.ToString())
+let result = S(0).Run()
+let expected = "1 101"
+"""
+            "class member and struct lambda",
+            """
+type C(k: int) =
+    member _.Run() =
+        let mutable n = k
+        let o = { new obj() with member _.ToString() = (n <- n + 1; string n) }
+        o.ToString() |> ignore
+        let seen = n
+        n <- 100
+        sprintf "%d %s" seen (o.ToString())
+
+[<Struct>]
+type S(k: int) =
+    member _.Run() =
+        let mutable n = k
+        let f () = (n <- n + 1; string n)
+        f () |> ignore
+        let seen = n
+        n <- 100
+        sprintf "%d %s" seen (f ())
+let result = C(0).Run() + " " + S(0).Run()
+let expected = "1 101 1 101"
+"""
+        ]
+
+    let mutableCaptureData: obj array seq =
+        seq {
+            for name, _ in mutableCaptureCases do
+                for opt in [ "--optimize+"; "--optimize-" ] do
+                    yield [| box name; box opt |]
+        }
+
+    [<Theory; MemberData(nameof mutableCaptureData)>]
+    let ``Issue 21093 - object expression in struct shares captured mutable local`` (case: string, opt: string) =
+        let source = mutableCaptureCases |> List.find (fst >> (=) case) |> snd
+        Fsx(source + "\nif result <> expected then failwith result\n")
+        |> withOptions [ "--nowarn:52"; opt ]
+        |> compileExeAndRun
+        |> shouldSucceed

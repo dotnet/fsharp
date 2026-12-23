@@ -504,6 +504,11 @@ type IncrementalOptimizationEnv =
       /// Indicates that the expression being optimized is the body of a runtime-async marker.
       runtimeAsyncContext: bool
 
+      /// The expression being optimized is part of a call whose function and arguments have no runtime-async code.
+      /// The arguments of nested calls are parts of that code, so they are not searched again. The bodies of the
+      /// functions that nested calls inline are new code, so they are always searched.
+      noRuntimeAsyncCode: bool
+
     }
 
     static member Empty =
@@ -519,7 +524,8 @@ type IncrementalOptimizationEnv =
           methEnv = { pipelineCount = 0 }
           referencedCcus = []
           earlierImplFileSignatures = []
-          runtimeAsyncContext = false }
+          runtimeAsyncContext = false
+          noRuntimeAsyncCode = false }
 
     override x.ToString() = "<IncrementalOptimizationEnv>"
 
@@ -1699,8 +1705,11 @@ let IsDiscardableEffectExpr expr =
 /// Checks is a value binding is non-discardable
 let ValueIsUsedOrHasEffect cenv fvs (b: Binding, binfo) =
     let v = b.Var
-    // No discarding for debug code, except InlineIfLambda
-    (not cenv.settings.EliminateUnusedBindings && not v.InlineIfLambda) ||
+    // The closure of a local 'inline' function cannot contain a suspension, and all its calls are inlined.
+    let isRuntimeAsyncLocalInline =
+        v.ShouldInline && not v.IsCompiledAsTopLevel && (RuntimeAsyncAnalyzer cenv.g).ContainsRuntimeAsyncCode b.Expr
+    // No discarding for debug code, except InlineIfLambda and local 'inline' functions with runtime-async code
+    (not cenv.settings.EliminateUnusedBindings && not v.InlineIfLambda && not isRuntimeAsyncLocalInline) ||
     // No discarding for members
     Option.isSome v.MemberInfo ||
     // No discarding for bindings that have an effect
@@ -3548,7 +3557,11 @@ and OptimizeTraitCall cenv env (traitInfo, args, m) =
     // Resolve the static overloading early (during the compulsory rewrite phase) so we can inline.
     match ConstraintSolver.CodegenWitnessExprForTraitConstraint cenv.TcVal g cenv.amap m traitInfoForResolution args with
 
-    | OkResult (_, Some expr) -> OptimizeExpr cenv env expr
+    | OkResult (_, Some expr) ->
+        let res = OptimizeExpr cenv env expr
+        // Inlining the solution and solving its nested traits can determine its open type parameters, so finish after.
+        ConstraintSolver.FinishCodegenTraitSolution cenv.TcVal g cenv.amap m traitInfoForResolution |> RaiseOperationResult
+        res
 
     // Resolution fails when optimizing generic code, ignore the failure
     | _ ->
@@ -3974,16 +3987,8 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
         | CurriedLambdaValue (_, _, _, body, _) -> Some body
         | _ -> None
 
-    let runtimeAsyncAnalyzer =
-        if g.langVersion.SupportsFeature LanguageFeature.RuntimeAsync then
-            Some(RuntimeAsyncAnalyzer(g, getRuntimeAsyncLambdaBody))
-        else
-            None
-
-    let containsRuntimeAsyncCode expr =
-        match runtimeAsyncAnalyzer with
-        | Some analyzer -> analyzer.ContainsRuntimeAsyncCode expr
-        | None -> false
+    let runtimeAsyncAnalyzer = RuntimeAsyncAnalyzer(g, getRuntimeAsyncLambdaBody)
+    let containsRuntimeAsyncCode = runtimeAsyncAnalyzer.ContainsRuntimeAsyncCode
 
     let reoptimizeRuntimeAsync reduced =
         if containsRuntimeAsyncCode reduced then
@@ -3995,18 +4000,15 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
                             alwaysInline = true
                             localOptUser = Some true } }
             let result = fst (OptimizeExpr cenv { env with runtimeAsyncContext = true } reduced)
-            match runtimeAsyncAnalyzer with
-            | Some analyzer ->
-                let result = ReduceRuntimeAsyncReturnedClosureApplications g analyzer result
-                if preserveCallSite then PreserveRuntimeAsyncCallSiteDebugPoint g m result else result
-            | None -> result
+            let result = ReduceRuntimeAsyncReturnedClosureApplications g runtimeAsyncAnalyzer result
+            if preserveCallSite then PreserveRuntimeAsyncCallSiteDebugPoint g m result else result
         else
             reduced
 
     let mustInlineRuntimeAsync =
-        match runtimeAsyncAnalyzer, stripExpr valExpr with
-        | Some analyzer, Expr.Val(vref, _, _) ->
-            ShouldForceRuntimeAsyncApplication analyzer env.runtimeAsyncContext vref inlineBody args
+        match stripExpr valExpr with
+        | Expr.Val(vref, _, _) ->
+            ShouldForceRuntimeAsyncInlining runtimeAsyncAnalyzer env.runtimeAsyncContext vref inlineBody args
         | _ -> false
 
     match cenv.settings.alwaysInline, stripExpr valExpr with
@@ -4243,7 +4245,12 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
           if size <= cenv.settings.lambdaInlineThreshold + args.Length then true
           // Not inlining lambda near, size too big:
           else false
-            )) ->
+            ) &&
+        // Inlining by size must not decide whether a suspension is legal. Last, because it searches the expressions.
+        not (containsRuntimeAsyncCode f2) &&
+        (env.noRuntimeAsyncCode || not (List.exists containsRuntimeAsyncCode args))) ->
+
+        let env = { env with noRuntimeAsyncCode = true }
 
         let isBaseCall = not (List.isEmpty args) &&
                               match args[0] with
@@ -5008,6 +5015,9 @@ and OptimizeBinding cenv isRec env (TBind(vref, expr, spBind)) =
             | CurriedLambdaValue (_, arities, size, body, _) ->
                 if size > (cenv.settings.lambdaInlineThreshold + arities + 2) then
                     // Discarding lambda for large binding
+                    UnknownValue
+                elif vref.IsCompiledAsTopLevel && RuntimeAsyncAnalyzer(g).ContainsRuntimeAsyncCode body then
+                    // Discarding lambda because consumers without the runtime-async feature would inline it
                     UnknownValue
                 else
                     let fvs = freeInExpr CollectLocals body

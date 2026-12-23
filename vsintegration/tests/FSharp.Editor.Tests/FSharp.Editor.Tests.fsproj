@@ -17,6 +17,7 @@
     <Compile Include="Helpers\RoslynHelpers.fs" />
     <Compile Include="Helpers\ProjectOptionsBuilder.fs" />
     <Compile Include="Helpers\AssemblyResolver.fs" />
+    <Compile Include="CancellableTasksTests.fs" />
     <Compile Include="UnifiedSettingsTests.fs" />
     <Compile Include="AssemblyContentProviderTests.fs" />
     <Compile Include="BraceMatchingServiceTests.fs" />
@@ -34,12 +35,16 @@
     <Compile Include="InlineRenameTests.fs" />
     <Compile Include="GoToDefinitionServiceTests.fs" />
     <Compile Include="PathMapNavigationTests.fs" />
+    <Compile Include="PEReferenceVersionTests.fs" />
+    <Compile Include="PEReferenceCacheTests.fs" />
     <Compile Include="HelpContextServiceTests.fs" />
     <Compile Include="QuickInfoTests.fs" />
+    <Compile Include="XmlDocumentationTests.fs" />
     <Compile Include="TaskListServiceTests.fs" />
     <Compile Include="NavigateToSearchServiceTests.fs" />
     <Compile Include="CopilotContextProviderTests.fs" />
     <Compile Include="CrossLanguageSymbolNavigationTests.fs" />
+    <Compile Include="FocusedCaretTests.fs" />
     <Compile Include="CodeFixes\CodeFixTestFramework.fs" />
     <Compile Include="ActivePatternEditorTests.fs" />
     <Compile Include="CodeFixes\AddInstanceMemberParameterTests.fs" />
@@ -83,6 +88,7 @@
     <Compile Include="CodeFixes\AddMissingSeqTests.fs" />
     <Compile Include="Refactors\RefactorTestFramework.fs" />
     <Compile Include="Refactors\AddReturnTypeTests.fs" />
+    <Compile Include="Refactors\ExtractLetBindingTests.fs" />
     <Compile Include="Hints\HintTestFramework.fs" />
     <Compile Include="Hints\OptionParserTests.fs" />
     <Compile Include="Hints\InlayParameterNameHintTests.fs" />
@@ -99,6 +105,7 @@
     <Compile Include="DocumentHighlightsServiceTests.fs" />
     <Compile Include="InlineRenameServiceTests.fs" />
     <Compile Include="ProjectOptionsReactorTests.fs" />
+    <Compile Include="TokenizerCacheConcurrencyTests.fs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -112,6 +119,7 @@
   <ItemGroup>
 	<PackageReference Include="Microsoft.CodeAnalysis.Workspaces.Common" />
 	<PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+	<PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" />
     <PackageReference Include="Microsoft.CodeAnalysis.EditorFeatures" />
 
 	<PackageReference Include="Microsoft.VisualStudio.LanguageServices.ExternalAccess" />
