@@ -150,7 +150,15 @@ and [<Sealed>] FSharpExpr (cenv, f: (unit -> FSharpExpr) option, e: E, m: range,
     member x.Range = m
     member x.Type = FSharpType(cenv, ty)
     member x.cenv = cenv
-    member x.E = match box e with null -> e <- f.Value().E; e | _ -> e
+    member x.E =
+        match box e with
+        | null ->
+            lock f (fun () ->
+                match box e with
+                | null -> e <- f.Value().E
+                | _ -> ()
+                e)
+        | _ -> e
     override x.ToString() = sprintf "%+A" x.E
 
     member x.ImmediateSubExpressions =
@@ -499,9 +507,9 @@ module FSharpExprConvert =
                 let enclTyArgs, methTyArgs = List.splitAfter numEnclTypeArgs tyargs
                 let witnessArgsR = GetWitnessArgs cenv env vref m tps tyargs
                 // tailcall
-                ConvObjectModelCallLinear cenv env (isNewObj, FSharpMemberOrFunctionOrValue(cenv, vref), enclTyArgs, methTyArgs, witnessArgsR, callArgs) contf2
+                ConvObjectModelCallLinear cenv env (isNewObj, FSharpMemberOrFunctionOrValue.Shared(cenv, vref), enclTyArgs, methTyArgs, witnessArgsR, callArgs) contf2
             else
-                let v = FSharpMemberOrFunctionOrValue(cenv, vref)
+                let v = FSharpMemberOrFunctionOrValue.Shared(cenv, vref)
                 let witnessArgsR = GetWitnessArgs cenv env vref m vref.Typars tyargs
                 // tailcall
                 ConvObjectModelCallLinear cenv env (false, v, [], tyargs, witnessArgsR, List.concat untupledCurriedArgs) contf2
@@ -529,7 +537,7 @@ module FSharpExprConvert =
                 | TType_measure _ -> false
 
             let witnessExprs =
-                match ConstraintSolver.CodegenWitnessesForTyparInst cenv.tcValF g cenv.amap m tps tyargs with
+                match ConstraintSolver.CodegenWitnessesForTyparInstUsing cenv.infoReader cenv.tcValF g cenv.amap m tps tyargs with
                 // There is a case where optimized code makes expressions that do a shift-left on the 'char'
                 // type.  There is no witness for this case.  This is due to the code
                 //    let inline HashChar (x:char) = (# "or" (# "shl" x 16 : int #) x : int #)
@@ -892,7 +900,7 @@ module FSharpExprConvert =
                 E.AddressSet(ConvExpr cenv env (exprForValRef m vref), ConvExpr cenv env e)
 
             | TOp.LValueOp (LSet, vref), [], [e] ->
-                E.ValueSet(FSharpMemberOrFunctionOrValue(cenv, vref), ConvExpr cenv env e)
+                E.ValueSet(FSharpMemberOrFunctionOrValue.Shared(cenv, vref), ConvExpr cenv env e)
 
             | TOp.LValueOp (LByrefGet, vref), [], [] ->
                 ConvValRef cenv env m vref
@@ -1039,7 +1047,7 @@ module FSharpExprConvert =
                     let minfo = MethInfo.FSMeth(g, enclosingTy, vr, None)
                     FSharpMemberOrFunctionOrValue(cenv, minfo)
                 else
-                    FSharpMemberOrFunctionOrValue(cenv, vr)
+                    FSharpMemberOrFunctionOrValue.Shared(cenv, vr)
             makeCall memOrVal
 
         // takes a possibly fake ValRef and tries to resolve it to an F# expression
@@ -1272,11 +1280,11 @@ module FSharpExprConvert =
         elif v.IsBaseVal then
             E.BaseValue(ConvType cenv v.Type)
         else
-            E.Value(FSharpMemberOrFunctionOrValue(cenv, vref))
+            E.Value(FSharpMemberOrFunctionOrValue.Shared(cenv, vref))
 
     and ConvVal cenv (v: Val) : FSharpMemberOrFunctionOrValue =
         let vref = mkLocalValRef v
-        FSharpMemberOrFunctionOrValue(cenv, vref)
+        FSharpMemberOrFunctionOrValue.Shared(cenv, vref)
 
     and ConvConst cenv env m c ty =
         let g = cenv.g
@@ -1380,6 +1388,12 @@ module FSharpExprConvert =
     let ConvExprOnDemand cenv env expr =
         FSharpExpr(cenv, Some(fun () -> ConvExpr cenv env expr), E.Unused, expr.Range, tyOfExpr cenv.g expr)
 
+[<RequireQualifiedAccess; NoComparison; NoEquality>]
+type internal DeclarationsCache<'T when 'T: not struct> =
+    | Unread
+    | ReadOnce of System.WeakReference<'T>
+    | ReadTwice of 'T
+
 /// The contents of the F# assembly as provided through the compiler API
 type FSharpAssemblyContents(cenv: SymbolEnv, mimpls: CheckedImplFile list) =
 
@@ -1401,7 +1415,7 @@ and FSharpImplementationFileContents(cenv, mimpl) =
         assert v.IsCompiledAsTopLevel
         let valReprInfo = InferValReprInfoOfBinding g AllowTypeDirectedDetupling.Yes v bind.Expr
         let tps, _ctorThisValOpt, _baseValOpt, vsl, body, _bodyty = IteratedAdjustLambdaToMatchValReprInfo g cenv.amap valReprInfo bind.Expr
-        let v = FSharpMemberOrFunctionOrValue(cenv, mkLocalValRef v)
+        let v = FSharpMemberOrFunctionOrValue.Shared(cenv, mkLocalValRef v)
         let gps = v.GenericParameters
         let vslR = List.mapSquared (FSharpExprConvert.ConvVal cenv) vsl
         let env = ExprTranslationEnv.Empty(g).BindTypars (Seq.zip tps gps |> Seq.toList)
@@ -1432,11 +1446,29 @@ and FSharpImplementationFileContents(cenv, mimpl) =
         | TMDefs mdefs ->
             [ for mdef in mdefs do yield! getDeclarations mdef ]
 
+    let gate = obj ()
+    let mutable declarationsCache = DeclarationsCache.Unread
+
     member _.QualifiedName = qname.Text
 
     member _.FileName = qname.Range.FileName
 
-    member _.Declarations = getDeclarations contents
+    member _.Declarations =
+        lock gate (fun () ->
+            match declarationsCache with
+            | DeclarationsCache.ReadTwice declarations -> declarations
+            | DeclarationsCache.Unread ->
+                let declarations = getDeclarations contents
+                declarationsCache <- DeclarationsCache.ReadOnce(System.WeakReference<_>(declarations))
+                declarations
+            | DeclarationsCache.ReadOnce weak ->
+                let declarations =
+                    match weak.TryGetTarget() with
+                    | true, declarations -> declarations
+                    | _ -> getDeclarations contents
+
+                declarationsCache <- DeclarationsCache.ReadTwice declarations
+                declarations)
 
     member _.HasExplicitEntryPoint = hasExplicitEntryPoint
 
