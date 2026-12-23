@@ -59,13 +59,14 @@ build of repo X, branch B
 
 1. Wrong version → fix the input.
    - Read the build (`BarId`): branch and channels.
-   - Build in the wrong channel: remove it from the channel, then fix the default channel in maestro-configuration.
-   - Example: Roslyn `release/dev18.11` had no default channel. A `release/stable` 5.12 build went into "VS 18.11" and flowed into #20950.
-2. VS ceiling. Roslyn and MSBuild must not be newer than the target VS:
-   ```
-   roslyn:<branch>:eng/config/PublishData.json   branchInfo.vsBranch
-     <= dotnet/fsharp:<T>:azure-pipelines.yml    VSInsertionTargetBranchName
-   ```
+   - Edit only F#-owned Maestro data: `dotnet-fsharp.yml` files and dotnet/fsharp builds.
+   - Another repo's default channel or channel content is wrong → tell its owners. Do not edit it.
+2. VS ceiling. Roslyn and MSBuild must not be newer than the target VS.
+   - Roslyn in a VS branch = `RoslynVersion` in `src/ConfigData/Packages/roslyn.props` of devdiv `VS`, that branch.
+   - Roslyn inserts into VS with its own pipeline (`eng/config/PublishData.json` `vsBranch`), not with Maestro.
+   - So a Roslyn branch that inserts into a servicing VS branch can have no channel and no public feed.
+   - Then pin: `Pinned="true"` at the `roslyn.props` version, and `Enabled: false` on the subscription.
+   - Example: `release/dev18.11` pins Roslyn and MSBuild this way. See #20950.
 3. VS pins = closure of that Roslyn or MSBuild build.
    - Raise a pin only to the version that NU1109 names.
    - Never align pins to a newer VS.
@@ -87,7 +88,14 @@ m "subscriptions?targetRepository=https://github.com/dotnet/fsharp&"
 m "default-channels?repository=https://github.com/dotnet/roslyn&"
 m "builds/<barId>?"
 m "builds?repository=https://github.com/dotnet/roslyn&perPage=100&page=1&"   # branch= is ignored: filter on .gitHubBranch
-m "channels/<channelId>/builds/<barId>?" -X DELETE   # remove a misfiled build; POST adds it back
+m "channels/<channelId>/builds/<barId>?" -X DELETE   # dotnet/fsharp builds only; POST adds it back
+```
+
+Roslyn in a VS branch:
+
+```bash
+AZ=$(az account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798 --query accessToken -o tsv)
+curl -s -H "Authorization: Bearer $AZ" "https://dev.azure.com/devdiv/DevDiv/_apis/git/repositories/VS/items?path=/src/ConfigData/Packages/roslyn.props&versionDescriptor.version=rel/d18.11-ltsc&versionDescriptor.versionType=branch" | grep "<RoslynVersion>"
 ```
 
 VS closure check, on any OS:
