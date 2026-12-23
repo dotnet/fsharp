@@ -100,6 +100,43 @@ type SemanticClassificationPolicyTests() =
                 Assert.Single(events) |> ignore
         }
 
+    [<Theory>]
+    [<InlineData(false)>]
+    [<InlineData(true)>]
+    member _.``Issue 14840 - missing project options cancel only when caller cancels``(callerCancelled) =
+        task {
+            use workspace = new AdhocWorkspace(TestHostServices(), WorkspaceKind.Host)
+            let projectId = ProjectId.CreateNewId()
+            let source = "module Test\nlet x = 1"
+
+            let documentInfo =
+                RoslynTestHelpers.CreateDocumentInfo projectId "C:\\test.fs" source
+
+            workspace.AddProject(RoslynTestHelpers.CreateProjectInfo projectId "C:\\test.fsproj" [ documentInfo ])
+            |> ignore
+
+            let document = workspace.CurrentSolution.GetDocument documentInfo.Id
+            use options = new EditorOptions()
+
+            let service =
+                FSharpClassificationService("old", options, SemanticHighlightingTelemetry(ignore, isMicrosoftInternal = (fun () -> true)))
+                :> IFSharpClassificationService
+
+            let result = List<ClassifiedSpan>()
+            let ct = CancellationToken(callerCancelled)
+
+            let classify () =
+                service.AddSemanticClassificationsAsync(document, TextSpan(0, source.Length), result, ct)
+
+            if callerCancelled then
+                let! _ = Assert.ThrowsAnyAsync<OperationCanceledException>(classify)
+                ()
+            else
+                do! classify ()
+
+            Assert.Empty(result)
+        }
+
 type SemanticClassificationServiceTests() =
     let getRanges (source: string) : SemanticClassificationItem list =
         asyncMaybe {
