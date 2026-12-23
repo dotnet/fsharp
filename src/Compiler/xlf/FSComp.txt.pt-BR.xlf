@@ -47,6 +47,16 @@
         <target state="new">{0} should not be aliased.</target>
         <note />
       </trans-unit>
+      <trans-unit id="chkByrefLikeInheritedObjectMember">
+        <source>The member '{0}' is inherited from 'System.Object' and cannot be called on a value of the byref-like type '{1}', because the call would box the value. Byref-like values cannot be boxed.</source>
+        <target state="new">The member '{0}' is inherited from 'System.Object' and cannot be called on a value of the byref-like type '{1}', because the call would box the value. Byref-like values cannot be boxed.</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="chkByrefLikeObjectMemberNotInSignature">
+        <source>No override of '{0}' is declared in the signature file of the byref-like type '{1}'. If the type does not override it, this call requires boxing the value and will fail at run time. If the type does override it, declare the override in the signature file.</source>
+        <target state="new">No override of '{0}' is declared in the signature file of the byref-like type '{1}'. If the type does not override it, this call requires boxing the value and will fail at run time. If the type does override it, declare the override in the signature file.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="chkConstructorWithArgumentsOnStaticClasses">
         <source>If a type uses both [&lt;Sealed&gt;] and [&lt;AbstractClass&gt;] attributes, it means it is static. Constructor with arguments is not allowed.</source>
         <target state="translated">Se um tipo usa os atributos [&lt;Sealed&gt;] e [&lt;AbstractClass&gt;], significa que é estático. Construtor com argumentos não é permitido.</target>
