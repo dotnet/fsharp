@@ -44,8 +44,10 @@ type Duplicated2 = BasicProvider.GenerativeType
 module OtherModule =
     type Duplicated3 = BasicProvider.GenerativeType
 
+let duplicatedRoots = [ typeof<Duplicated1>; typeof<Duplicated2>; typeof<OtherModule.Duplicated3> ]
+
 let duplicatedTypes =
-    [ for t in [ typeof<Duplicated1>; typeof<Duplicated2>; typeof<OtherModule.Duplicated3> ] do
+    [ for t in duplicatedRoots do
         t, [| "MyProperty"; "MyStaticProperty" |], [| "MyEvent" |]
         for n in t.GetNestedTypes() do
             n, [| "InnerProperty" |], [||] ]
@@ -72,14 +74,15 @@ let ``Accessors of a duplicated generative type belong to that type`` (t: System
 
 [<Fact>]
 let ``Attribute arguments of a duplicated generative type name provided types that stay in place without their temporary assembly`` () =
-    for t, _, _ in duplicatedTypes do
-        if isNull t.DeclaringType then
-            Assert.Single(t.GetCustomAttributes(typeof<System.Diagnostics.DebuggerTypeProxyAttribute>, false)) |> ignore
+    for t in duplicatedRoots do
+        let proxy = Assert.Single(t.GetCustomAttributes(typeof<System.Diagnostics.DebuggerTypeProxyAttribute>, false)) :?> System.Diagnostics.DebuggerTypeProxyAttribute
+        Assert.Equal("BasicProvider.GenerativeTypeProxy", proxy.ProxyTypeName.Split(',').[0])
 
     // Test hosts resolve unknown assembly names leniently, so check the serialized type name itself.
     let image = System.Text.Encoding.UTF8.GetString(System.IO.File.ReadAllBytes typeof<Duplicated1>.Assembly.Location)
     Assert.Contains("BasicProvider.GenerativeTypeProxy", image, System.StringComparison.Ordinal)
     Assert.DoesNotContain("BasicProvider.GenerativeTypeProxy, ", image, System.StringComparison.Ordinal)
+
 [<Fact>]
 let ``Duplicated generative types are distinct and keep their behaviour`` () =
     Assert.Equal(6, duplicatedTypes |> List.map (fun (t, _, _) -> t) |> List.distinct |> List.length)
@@ -97,6 +100,8 @@ let ``Closures capturing this in duplicated generative types capture their own c
     Assert.Same(d2, d2.SelfViaClosure())
     Assert.Same(d3, d3.SelfViaClosure())
     Assert.NotNull(d1.MakeHelper())
+    Assert.NotNull(d2.MakeHelper())
+    Assert.NotNull(d3.MakeHelper())
 
 type MixedOther = BasicProvider.Mixed.BOther
 type MixedContainer = BasicProvider.Mixed.Container
