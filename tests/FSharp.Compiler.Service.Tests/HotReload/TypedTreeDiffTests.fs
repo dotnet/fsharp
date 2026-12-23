@@ -259,7 +259,9 @@ type TypedTreeDiffTests() =
     [<InlineData("let mutable total = 1", "[<System.ComponentModel.Description(\"a\")>]\nlet mutable total = 1", "SignatureChange")>]
     [<InlineData("let f () = 1", "[<ReflectedDefinition>]\nlet f () = 1", "SignatureChange")>]
     [<InlineData("let f () = 1", "[<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]\nlet f () = 1", "SignatureChange")>]
+#if NET5_0_OR_GREATER
     [<InlineData("let f () = 1", "[<System.Runtime.CompilerServices.SkipLocalsInit>]\nlet f () = 1", "SignatureChange")>]
+#endif
     [<InlineData("let inline f x = x + 1", "[<System.ComponentModel.Description(\"a\")>]\nlet inline f x = x + 1", "SignatureChange")>]
     [<InlineData("type C() =\n    member _.P = 1",
                  "type C() =\n    [<System.ComponentModel.Description(\"a\")>]\n    member _.P = 1",
