@@ -6,6 +6,7 @@ namespace FSharp.Core.UnitTests.Reflection
 
 open System
 open System.Reflection
+open System.Reflection.Emit
 
 open FSharp.Core.UnitTests.LibraryTestFx
 open Xunit
@@ -439,6 +440,26 @@ type FSharpValueTests() =
 
         // invalid value
         CheckThrowsArgumentException(fun () -> FSharpValue.MakeTuple([| box"invalid param"; box"invalid param"|], typeof<struct (int * string)>)  |> ignore)
+
+    [<Fact>]
+    member _.``Tuple constructor lookup failure reports the tuple type``() =
+        // Tuple types are recognized by namespace and name, so this generic interface passes as a tuple but has no constructor.
+        let typeWithoutConstructor =
+            let assembly = AssemblyBuilder.DefineDynamicAssembly(AssemblyName("TupleWithoutConstructor"), AssemblyBuilderAccess.Run)
+            let typeBuilder =
+                assembly
+                    .DefineDynamicModule("TupleWithoutConstructor")
+                    .DefineType("System.Tuple`1", TypeAttributes.Public ||| TypeAttributes.Interface ||| TypeAttributes.Abstract)
+            typeBuilder.DefineGenericParameters("T") |> ignore
+            typeBuilder.CreateTypeInfo().AsType().MakeGenericType(typeof<int>)
+
+        let check (action: unit -> unit) =
+            let error = Assert.Throws<ArgumentException>(fun () -> action ())
+            Assert.Contains("System.Tuple`1", error.Message)
+
+        check (fun () -> FSharpValue.MakeTuple([| box 1 |], typeWithoutConstructor) |> ignore)
+        check (fun () -> FSharpValue.PreComputeTupleConstructor(typeWithoutConstructor) |> ignore)
+        check (fun () -> FSharpValue.PreComputeTupleConstructorInfo(typeWithoutConstructor) |> ignore)
 
     [<Fact>]
     member _.MakeUnion() =

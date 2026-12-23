@@ -819,7 +819,9 @@ module internal Impl =
 
         match ctor with
         | null ->
-            let msg = String.Format(SR.GetString(SR.invalidTupleTypeConstructorNotDefined))
+            let msg =
+                String.Format(SR.GetString(SR.invalidTupleTypeConstructorNotDefined), typ.FullName)
+
             raise (ArgumentException(msg, typ.FullName))
         | _ -> ()
 
