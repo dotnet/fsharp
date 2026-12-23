@@ -101,6 +101,7 @@
     <Compile Include="SemanticClassificationServiceTests.fs" />
     <Compile Include="TelemetryTests.fs" />
     <Compile Include="SyntacticColorizationServiceTests.fs" />
+    <Compile Include="ProjectSnapshotCacheTests.fs" />
     <Compile Include="DocumentHighlightsServiceTests.fs" />
     <Compile Include="InlineRenameServiceTests.fs" />
     <Compile Include="ProjectOptionsReactorTests.fs" />
