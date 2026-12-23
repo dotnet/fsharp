@@ -62,7 +62,7 @@ module Commands =
 
     // Execute the process pathToExe passing the arguments: arguments with the working directory: workingDir timeout after timeout milliseconds -1 = wait forever
     // returns exit code, stdio and stderr as string arrays
-    let executeProcess pathToExe arguments workingDir =
+    let executeProcessWithStdin (stdin: string option) pathToExe arguments workingDir =
         let commandLine = ResizeArray()
 
         commandLine.Add $"cd {workingDir}"
@@ -73,6 +73,7 @@ module Commands =
         psi.WorkingDirectory <- workingDir
         psi.RedirectStandardOutput <- true
         psi.RedirectStandardError <- true
+        psi.RedirectStandardInput <- stdin.IsSome
         psi.Arguments <- arguments
         psi.CreateNoWindow <- true
 
@@ -92,9 +93,17 @@ module Commands =
         let readOutput = backgroundTask { return! p.StandardOutput.ReadToEndAsync() }
         let readErrors = backgroundTask { return! p.StandardError.ReadToEndAsync() }
 
+        stdin
+        |> Option.iter (fun input ->
+            p.StandardInput.Write(input: string)
+            p.StandardInput.Close())
+
         p.WaitForExit()
 
         p.ExitCode, readOutput.Result, readErrors.Result
+
+    let executeProcess pathToExe arguments workingDir =
+        executeProcessWithStdin None pathToExe arguments workingDir
 
     let getfullpath workDir (path:string) =
         let rooted =
