@@ -1486,6 +1486,14 @@ module ParsedInput =
                             | PartOfParameterList pos None args -> Some(CompletionContext.ParameterList args)
                             | _ -> defaultTraverse expr
 
+                        // A(x = 1, $) with nothing after the trailing comma
+                        | SynExpr.Paren(SynExpr.Tuple(false, elements, _, mTuple), _, _, _) when
+                            rangeBeforePos mTuple pos && (List.last elements).IsArbitraryAfterError
+                            ->
+                            match path with
+                            | SyntaxNode.SynExpr(NewObjectOrMethodCall args) :: _ -> Some(CompletionContext.ParameterList args)
+                            | _ -> defaultTraverse expr
+
                         // new (A$ = 1)
                         // new (A = 1, $)
                         | Setter id when id.idRange.End = pos || rangeBeforePos expr.Range pos ->
