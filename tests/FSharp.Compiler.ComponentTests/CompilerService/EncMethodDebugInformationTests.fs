@@ -825,6 +825,49 @@ let ``Synthetic module CustomDebugInformation row round-trips synthesized snapsh
         | None -> failwith "expected endpoints bucket"
     | None -> failwith "expected recorded synthesized-name snapshot"
 
+[<Theory>]
+[<InlineData(2)>]
+[<InlineData(3)>]
+let ``Definition token map omits duplicate method signatures`` duplicateCount =
+    let metadata = MetadataBuilder()
+    metadata.AddModule(0, metadata.GetOrAddString "Sample", metadata.GetOrAddGuid(Guid.NewGuid()), GuidHandle(), GuidHandle())
+    |> ignore
+
+    metadata.AddTypeDefinition(
+        TypeAttributes.Public,
+        metadata.GetOrAddString "Sample",
+        metadata.GetOrAddString "Host",
+        EntityHandle(),
+        MetadataTokens.FieldDefinitionHandle 1,
+        MetadataTokens.MethodDefinitionHandle 1
+    )
+    |> ignore
+
+    let addMethod (signature: byte[]) =
+        metadata.AddMethodDefinition(
+            MethodAttributes.Public ||| MethodAttributes.Static,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString "Method",
+            metadata.GetOrAddBlob signature,
+            0,
+            MetadataTokens.ParameterHandle 1
+        )
+
+    for _ in 1..duplicateCount do
+        addMethod [| 0uy; 1uy; 1uy; 8uy |] |> ignore
+
+    let unique = addMethod [| 0uy; 1uy; 1uy; 14uy |]
+    let blob = BlobBuilder()
+    MetadataRootBuilder(metadata).Serialize(blob, 0, 0)
+    use provider = MetadataReaderProvider.FromMetadataImage(blob.ToImmutableArray())
+    let reader = provider.GetMetadataReader()
+    let tokens = FSharp.Compiler.HotReloadMetadataIdentity.readDefinitionTokens reader
+    let key = FSharp.Compiler.HotReloadMetadataIdentity.methodDefinitionKey reader unique
+
+    let entry = Assert.Single tokens.Methods
+    Assert.Equal(key, entry.Key)
+    Assert.Equal(MetadataTokens.GetToken(MethodDefinitionHandle.op_Implicit unique: EntityHandle), entry.Value)
+
 [<Fact>]
 let ``Baseline reader populates token maps and uses reconstructed synthesized snapshot when no record exists`` () =
     let modul =
@@ -855,6 +898,29 @@ let ``Baseline reader populates token maps and uses reconstructed synthesized sn
     match Map.tryFind "endpoints" baseline.SynthesizedNameSnapshot with
     | Some names -> Assert.Contains("endpoints@hotreload#g0_o0", names)
     | None -> failwith "expected reconstructed endpoints bucket"
+
+[<Fact>]
+let ``A rebuilt method keeps its identity when an earlier type gains a method`` () =
+    let read firstTypeMethods =
+        let modul = Plumbing.buildModuleOfTypes [ "Left", firstTypeMethods; "Right", [ "Run" ] ]
+        let assembly, pdb = Plumbing.writeInMemory modul Map.empty
+        readFromAssemblyAndPdbBytes assembly (Some pdb)
+
+    let original = read [ "Run" ]
+    let rebuilt = read [ "Run"; "Extra" ]
+
+    let rightRunToken baseline =
+        baseline.TokenMaps.MethodTokens
+        |> Map.toSeq
+        |> Seq.find (fun (key, _) -> key.DeclaringType.Name = "Right" && key.Name = "Run")
+        |> snd
+
+    let originalToken = rightRunToken original
+    let rebuiltToken = rightRunToken rebuilt
+    Assert.NotEqual<int>(originalToken, rebuiltToken)
+
+    let key = original.Definitions.Methods |> Map.findKey (fun _ token -> token = originalToken)
+    Assert.Equal<int>(rebuiltToken, rebuilt.Definitions.Methods[key])
 
 [<Fact>]
 let ``Baseline reader does not trust a portable PDB from another assembly`` () =
