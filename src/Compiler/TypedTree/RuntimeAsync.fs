@@ -124,3 +124,23 @@ let ExistsExpr (predicate: Expr -> bool) expr =
         }
 
     FoldExpr folder false expr
+
+let ContainsSuspensionOutsideMarkers (g: TcGlobals) expr =
+    let folder =
+        { ExprFolder0 with
+            exprIntercept =
+                fun _ noInterceptF acc expr ->
+                    if acc then
+                        true
+                    elif
+                        (TryGetRuntimeAsyncReturn g expr).IsSome
+                        || (TryGetRuntimeAsyncSequence g expr).IsSome
+                    then
+                        false
+                    else
+                        match expr with
+                        | Expr.Quote _ -> false
+                        | _ -> IsRuntimeAsyncSuspensionExpr g expr || noInterceptF acc expr
+        }
+
+    FoldExpr folder false expr
