@@ -1360,7 +1360,7 @@ exception MyExAbbrev = MyEx
 let ``Theme completion - named union fields`` (call: string, expected: string, unexpected: string) =
     let info = Checker.getCompletionInfo (shapeSource + call)
     assertHasItemWithNames (List.ofArray (expected.Split ';')) info
-    assertHasNoItemsWithNames [ yield! unexpected.Split(';', System.StringSplitOptions.RemoveEmptyEntries); "Item"; "Item1"; "Data0" ] info
+    assertHasNoItemsWithNames [ yield! unexpected.Split([| ';' |], System.StringSplitOptions.RemoveEmptyEntries); "Item"; "Item1"; "Data0" ] info
 
 [<Fact>]
 let ``Theme completion - unnamed union fields`` () =
