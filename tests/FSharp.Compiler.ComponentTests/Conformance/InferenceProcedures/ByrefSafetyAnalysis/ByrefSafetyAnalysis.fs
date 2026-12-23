@@ -591,6 +591,23 @@ The type 'ByRefKinds.InOut' does not match the type 'ByRefKinds.In'")
 
 
 
+    // https://github.com/dotnet/fsharp/issues/7536
+    [<Theory>]
+    [<InlineData("member x.Addr : inref<_> = &x")>]
+    [<InlineData("member x.AgeAddr : inref<int> = &x.Age")>]
+    [<InlineData("member x.R : inref<_> = let r = &x in &r")>]
+    [<InlineData("member x.R : inref<int> = let r = &x in &r.Age")>]
+    let ``E_StructMemberReturnsAddressOfThis`` (memberDefn: string) =
+        FSharp $"""
+[<Struct>]
+type P =
+    {{ Age: int }}
+    {memberDefn}
+"""
+        |> typecheck
+        |> shouldFail
+        |> withErrorCode 3232
+
     [<Fact>]
     let ``E_WriteToInRef`` () =
         FSharp """let f1 (x: inref<int>) = x <- 1"""
