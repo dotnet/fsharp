@@ -2105,6 +2105,9 @@ type TypeDefBuilder(tdef: ILTypeDef, tdefDiscards) =
     let gproperties: Dictionary<PropKey, int * ILPropertyDef> =
         Dictionary<_, _>(3, HashIdentity.Structural)
 
+    let gpropertyInterfaces: Dictionary<PropKey, string> =
+        Dictionary<_, _>(HashIdentity.Structural)
+
     let gnested = TypeDefsBuilder()
 
     member _.Close(g: TcGlobals) =
@@ -2157,14 +2160,32 @@ type TypeDefBuilder(tdef: ILTypeDef, tdefDiscards) =
 
     /// Merge Get and Set property nodes, which we generate independently for F# code
     /// when we come across their corresponding methods.
-    member _.AddOrMergePropertyDef(pdef, m) =
+    /// A property from a static explicit interface implementation (implementedInterface = Some) never
+    /// merges accessors with a property the type declares itself, or with one implementing another interface.
+    member _.AddOrMergePropertyDef(pdef: ILPropertyDef, m, ?implementedInterface: string) =
         let discard =
             match tdefDiscards with
             | Some(_, pdefDiscard) -> pdefDiscard pdef
             | None -> false
 
         if not discard then
-            AddPropertyDefToHash m gproperties pdef
+            let key = PropKey(pdef.Name, pdef.Args, pdef.CallingConv)
+
+            let existingInterface =
+                match gpropertyInterfaces.TryGetValue key with
+                | true, intf -> Some intf
+                | _ -> None
+
+            match gproperties.TryGetValue key with
+            | true, (idx, _) when existingInterface.IsSome && implementedInterface.IsNone ->
+                gpropertyInterfaces.Remove key |> ignore
+                gproperties[key] <- (idx, pdef)
+            | true, _ when implementedInterface.IsSome && existingInterface <> implementedInterface -> ()
+            | _ ->
+                implementedInterface
+                |> Option.iter (fun intf -> gpropertyInterfaces[key] <- intf)
+
+                AddPropertyDefToHash m gproperties pdef
 
     member private this.UpdateOrAddCctor(cond, instrs, tag, imports, transform) =
         match ResizeArray.tryFindIndexi (fun _ (_, md) -> cond md) gmethods with
@@ -2674,8 +2695,8 @@ and AssemblyBuilder(cenv: cenv, anonTypeTable: AnonTypeGenerationTable) as mgbuf
     member _.AddFieldDef(tref, ilFieldDef) =
         gtdefs.FindNestedTypeDefBuilder(tref).AddFieldDef(ilFieldDef)
 
-    member _.AddOrMergePropertyDef(tref, pdef, m) =
-        gtdefs.FindNestedTypeDefBuilder(tref).AddOrMergePropertyDef(pdef, m)
+    member _.AddOrMergePropertyDef(tref, pdef, m, ?implementedInterface) =
+        gtdefs.FindNestedTypeDefBuilder(tref).AddOrMergePropertyDef(pdef, m, ?implementedInterface = implementedInterface)
 
     member _.Close() =
         // old implementation adds new element to the head of list so result was accumulated in reversed order
@@ -10749,7 +10770,13 @@ and GenMethodForBinding
                                     (mkILCustomAttrs ilAttrsThatGoOnPrimaryItem)
                                     compiledName
 
-                            mgbuf.AddOrMergePropertyDef(tref, ilPropDef, m)
+                            let implementedInterface =
+                                match List.tryLast v.ImplementedSlotSigs with
+                                | Some slotsig when not compileAsInstance ->
+                                    Some(qualifiedInterfaceImplementationName g slotsig.DeclaringType v.PropertyName)
+                                | _ -> None
+
+                            mgbuf.AddOrMergePropertyDef(tref, ilPropDef, m, ?implementedInterface = implementedInterface)
 
                         // Add the special name flag for all properties
                         let mdef =

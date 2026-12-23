@@ -109,6 +109,168 @@ let main _ =
         |> shouldSucceed
         |> ignore
 
+    // Each case: type definitions, expected "Name:getter/setter" of Value's public properties, and runtime checks.
+    let private issue20265Cases =
+        dict [
+            "ClassGetOnly_IwsamGetSet",
+            ("""
+type IValue =
+    static abstract Value: int with get, set
+
+type Value() =
+    static member Value = 1
+    interface IValue with
+        static member Value with get () = 2 and set (_: int) = ()
+
+let inline viaIwsam<'T when 'T :> IValue> () =
+    'T.Value <- 5
+    'T.Value
+""", "Value:get_Value/-", "Value.Value = 1 && viaIwsam<Value> () = 2")
+
+            "IwsamFirst_BothGetOnly",
+            ("""
+type IValue =
+    static abstract Value: int with get
+
+type Value() =
+    interface IValue with
+        static member Value = 2
+    static member Value = 1
+
+let inline viaIwsam<'T when 'T :> IValue> () = 'T.Value
+""", "Value:get_Value/-", "Value.Value = 1 && viaIwsam<Value> () = 2")
+
+            "ClassFirst_BothGetOnly",
+            ("""
+type IValue =
+    static abstract Value: int with get
+
+type Value() =
+    static member Value = 1
+    interface IValue with
+        static member Value = 2
+
+let inline viaIwsam<'T when 'T :> IValue> () = 'T.Value
+""", "Value:get_Value/-", "Value.Value = 1 && viaIwsam<Value> () = 2")
+
+            "ClassGetSet_IwsamGetOnly",
+            ("""
+type IValue =
+    static abstract Value: int with get
+
+type Value() =
+    interface IValue with
+        static member Value = 2
+    static member Value with get () = 1 and set (_: int) = ()
+
+let inline viaIwsam<'T when 'T :> IValue> () = 'T.Value
+""", "Value:get_Value/set_Value", "Value.Value = 1 && viaIwsam<Value> () = 2")
+
+            "IndexedClassProperty",
+            ("""
+type IValue =
+    static abstract Value: int with get
+
+type Value() =
+    static member Value with get (i: int) = i
+    interface IValue with
+        static member Value = 2
+
+let inline viaIwsam<'T when 'T :> IValue> () = 'T.Value
+""", "Value:Test.IValue.get_Value/-;Value:get_Value/-", "Value.Value(1) = 1 && viaIwsam<Value> () = 2")
+
+            "TwoInterfaces",
+            ("""
+type IA =
+    static abstract Value: int with get
+
+type IB =
+    static abstract Value: int with get, set
+
+type Value() =
+    interface IA with
+        static member Value = 1
+    interface IB with
+        static member Value with get () = 2 and set (_: int) = ()
+
+let inline viaIA<'T when 'T :> IA> () = 'T.Value
+let inline viaIB<'T when 'T :> IB> () = 'T.Value
+""", "Value:Test.IA.get_Value/-", "viaIA<Value> () = 1 && viaIB<Value> () = 2")
+
+            "IwsamOnly",
+            ("""
+type IValue =
+    static abstract Value: int with get, set
+
+type Value() =
+    interface IValue with
+        static member Value with get () = 2 and set (_: int) = ()
+
+let inline viaIwsam<'T when 'T :> IValue> () = 'T.Value
+""", "Value:Test.IValue.get_Value/Test.IValue.set_Value", "viaIwsam<Value> () = 2")
+
+            "InstanceInterface",
+            ("""
+type IValue =
+    abstract Value: int with get
+
+type Value() =
+    member _.Value = 1
+    interface IValue with
+        member _.Value = 2
+""", "Value:get_Value/-", "Value().Value = 1 && (Value() :> IValue).Value = 2")
+
+            "GenericIwsamTwoInstantiations",
+            ("""
+type IValue<'T> =
+    static abstract Value: 'T with get
+
+type Value() =
+    interface IValue<int> with
+        static member Value = 1
+    interface IValue<string> with
+        static member Value = "s"
+
+let inline viaIwsam<'V, 'T when 'V :> IValue<'T>> () = 'V.Value
+""", "Value:Test.IValue<System.Int32>.get_Value/-", "viaIwsam<Value, int> () = 1 && viaIwsam<Value, string> () = \"s\"")
+        ]
+
+    // https://github.com/dotnet/fsharp/issues/20265
+    [<TheoryForNETCOREAPP>]
+    [<InlineData("ClassGetOnly_IwsamGetSet")>]
+    [<InlineData("IwsamFirst_BothGetOnly")>]
+    [<InlineData("ClassFirst_BothGetOnly")>]
+    [<InlineData("ClassGetSet_IwsamGetOnly")>]
+    [<InlineData("IndexedClassProperty")>]
+    [<InlineData("TwoInterfaces")>]
+    [<InlineData("IwsamOnly")>]
+    [<InlineData("InstanceInterface")>]
+    [<InlineData("GenericIwsamTwoInstantiations")>]
+    let ``Issue_20265_StaticExplicitImplPropertyDoesNotMergeWithOtherProperty`` (case: string) =
+        let types, expectedProperties, runtimeCheck = issue20265Cases[case]
+
+        FSharp $"""
+module Test
+#nowarn "3535"
+{types}
+[<EntryPoint>]
+let main _ =
+    let flags = System.Reflection.BindingFlags.Public ||| System.Reflection.BindingFlags.Static ||| System.Reflection.BindingFlags.Instance
+    let name (m: System.Reflection.MethodInfo) = match m with null -> "-" | m -> m.Name
+    let actual =
+        typeof<Value>.GetProperties flags
+        |> Array.map (fun p -> p.Name + ":" + name p.GetMethod + "/" + name p.SetMethod)
+        |> Array.sort
+        |> String.concat ";"
+    if actual <> "{expectedProperties}" then failwithf "Expected {expectedProperties}, got %%s" actual
+    if not ({runtimeCheck}) then failwith "Unexpected runtime values"
+    0
+"""
+        |> asExe
+        |> compileAndRun
+        |> shouldSucceed
+        |> ignore
+
     // https://github.com/dotnet/fsharp/issues/5834
     [<Fact>]
     let ``Issue_5834_EventSpecialname`` () =
