@@ -292,6 +292,9 @@ type Parser() =
     static member Convert(p: Parser) : int = 0
     /// Checked convert.
     static member op_CheckedExplicit(p: Parser) : int = 0
+    /// Renamed convert.
+    [<CompiledName("ToFloat")>]
+    static member op_Explicit(p: Parser) : float = 0.0
 
 module Ext =
     type Parser with

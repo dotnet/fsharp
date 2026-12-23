@@ -31,8 +31,9 @@ module internal XmlDocSignatures =
 
     val XmlDocArgsEnc: TcGlobals -> Typars * Typars -> TType list -> string
 
-    /// Conversion operators, whose .NET doc IDs end with '~ReturnType'.
-    val IsConversionOpName: string -> bool
+    /// Compiled names of conversion operators, whose .NET doc IDs end with '~ReturnType'.
+    /// F# extension members are compiled as 'Type.op_Explicit.Static'.
+    val IsConversionOpCompiledName: string -> bool
 
     val XmlDocRetTyEnc: TcGlobals -> Typars * Typars -> TType option -> string
 

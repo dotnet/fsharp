@@ -247,6 +247,12 @@ type Money() =
     static member Convert(m: Money) : int = 0"""
           [ "M:Docs.Money.op_Explicit(Docs.Money)~System.Int32" ] |]
        [| """
+type Money() =
+    /// To int.
+    [<CompiledName("ToInt")>]
+    static member op_Explicit(m: Money) : int = 0"""
+          [ "M:Docs.Money.ToInt(Docs.Money)" ] |]
+       [| """
 type B() =
     /// Slot.
     abstract M: int -> int

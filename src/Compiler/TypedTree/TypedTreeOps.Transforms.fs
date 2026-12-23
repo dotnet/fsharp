@@ -127,8 +127,11 @@ module internal XmlDocSignatures =
             + String.concat "," (List.map (typeEnc g (gtpsType, gtpsMethod)) argTys)
             + ")"
 
-    let IsConversionOpName name =
+    let private IsConversionOpName name =
         name = "op_Explicit" || name = "op_Implicit" || name = "op_CheckedExplicit"
+
+    let IsConversionOpCompiledName (name: string) =
+        name.Split('.') |> Array.exists IsConversionOpName
 
     let XmlDocRetTyEnc g (gtpsType, gtpsMethod) retTy =
         match retTy with
@@ -244,7 +247,7 @@ module internal XmlDocSignatures =
 
         if full || prefix <> "M:" then
             baseSig
-        elif IsConversionOpName name || IsConversionOpName v.LogicalName then
+        elif IsConversionOpCompiledName name then
             baseSig + XmlDocRetTyEnc g typars retTy
         else
             // C# tools append the return type only to conversion operators, so other members get it only
