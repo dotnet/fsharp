@@ -1756,7 +1756,7 @@ type internal TransparentCompiler
         let fileName = projectSnapshot.SourceFiles |> Array.last |> (fun f -> f.FileName)
 
         caches.TcLastFile.Get(
-            projectSnapshot.FileKeyWithAllFileVersions fileName,
+            projectSnapshot.FileKey fileName,
             async {
                 let file = projectSnapshot.SourceFiles |> Array.last
 
