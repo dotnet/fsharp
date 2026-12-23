@@ -115,7 +115,16 @@ type BasicGenerativeProvider (config : TypeProviderConfig) as this =
         inner.AddMember(ProvidedConstructor([], invokeCode = fun _ -> <@@ () @@>))
         inner.AddMember(ProvidedProperty("InnerProperty", typeof<string>, getterCode = fun _ -> <@@ "inner" @@>))
         t.AddMember inner
-        asm.AddTypes [ t; proxy ]
+        // A non-public helper whose name is also the name of a nested type of the type it depends on
+        let helper = ProvidedTypeDefinition(asm, ns, "Helper", Some typeof<obj>, isErased=false)
+        helper.SetAttributes(TypeAttributes.NotPublic ||| TypeAttributes.Class)
+        let helperCtor = ProvidedConstructor([ ProvidedParameter("owner", t) ], invokeCode = fun _ -> <@@ () @@>)
+        helper.AddMember helperCtor
+        let helperNamesake = ProvidedTypeDefinition(ns + ".Helper", Some typeof<obj>, isErased=false)
+        helperNamesake.SetAttributes(TypeAttributes.NotPublic ||| TypeAttributes.Class)
+        t.AddMember helperNamesake
+        t.AddMember(ProvidedMethod("MakeHelper", [], typeof<obj>, invokeCode = fun args -> Expr.Coerce(Expr.NewObject(helperCtor, [ args.[0] ]), typeof<obj>)))
+        asm.AddTypes [ t; proxy; helper ]
         t
 
     do
@@ -165,6 +174,9 @@ type MixedAssemblyProvider (config : TypeProviderConfig) =
         let child = ProvidedTypeDefinition("BChild", Some typeof<obj>, isErased=false)
         child.AddMember(ProvidedConstructor([], invokeCode = fun _ -> <@@ () @@>))
         child.AddMember(ProvidedMethod("OtherValue", [], typeof<string>, invokeCode = fun _ -> Expr.PropertyGet(Expr.NewObject(otherCtor, []), otherValue)))
+        child.AddMember(ProvidedMethod("SelfViaClosure", [], typeof<obj>, invokeCode = fun args ->
+            let captureThis = Expr.Lambda(Var("i", typeof<int>), Expr.Coerce(args.[0], typeof<obj>))
+            <@@ List.head (List.map (%%captureThis : int -> obj) [ 0 ]) @@>))
         outer.AddMember child
         asmB.AddTypes [ outer; other ]
 

@@ -75,6 +75,7 @@ let ``Attribute arguments of a duplicated generative type name provided types th
     for t, _, _ in duplicatedTypes do
         if isNull t.DeclaringType then
             Assert.Single(t.GetCustomAttributes(typeof<System.Diagnostics.DebuggerTypeProxyAttribute>, false)) |> ignore
+
     // Test hosts resolve unknown assembly names leniently, so check the serialized type name itself.
     let image = System.Text.Encoding.UTF8.GetString(System.IO.File.ReadAllBytes typeof<Duplicated1>.Assembly.Location)
     Assert.Contains("BasicProvider.GenerativeTypeProxy", image, System.StringComparison.Ordinal)
@@ -95,11 +96,16 @@ let ``Closures capturing this in duplicated generative types capture their own c
     Assert.Same(d1, d1.SelfViaClosure())
     Assert.Same(d2, d2.SelfViaClosure())
     Assert.Same(d3, d3.SelfViaClosure())
+    Assert.NotNull(d1.MakeHelper())
 
 type MixedOther = BasicProvider.Mixed.BOther
 type MixedContainer = BasicProvider.Mixed.Container
+type MixedOuter = BasicProvider.Mixed.BOuter
 
 [<Fact>]
 let ``Child of a synthetic container from another provided assembly references relocated types of its own assembly`` () =
     Assert.Equal("other", MixedContainer.BChild().OtherValue())
     Assert.Equal("other", MixedOther().Value)
+    let viaContainer, viaOuter = MixedContainer.BChild(), MixedOuter.BChild()
+    Assert.Same(viaContainer, viaContainer.SelfViaClosure())
+    Assert.Same(viaOuter, viaOuter.SelfViaClosure())
