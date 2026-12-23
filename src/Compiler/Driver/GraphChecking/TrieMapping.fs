@@ -59,21 +59,17 @@ let rec mergeTrieNodes (accumulatorTrie: TrieNode) (currentTrie: TrieNode) : Tri
             TrieNodeInfo.Namespace(name, ImmutableHashSet.singleton file1 |> _.Add(file2), ImmutableHashSet.empty ())
         | _ -> accumulatorTrie.Current
 
-    let nextChildren =
-        (accumulatorTrie.Children, currentTrie.Children)
-        ||> Seq.fold (fun accChildren (KeyValue(k, v)) ->
-            match accChildren.TryGetValue k with
-            | false, _ -> accChildren.Add(k, v)
-            | true, kVal ->
-                let accNode = kVal
-                accChildren.SetItem(k, mergeTrieNodes accNode v))
-
     {
         Current = nextNodeInfo
-        Children = nextChildren
+        Children = Seq.fold addOrMergeChild accumulatorTrie.Children currentTrie.Children
     }
 
-let mkImmutableDictFromKeyValuePairs (items: KeyValuePair<'TKey, 'TValue> list) = ImmutableDictionary.CreateRange(items)
+/// Add a child node, merging it with an existing child of the same name.
+/// Two children can have the same name when a file declares the same nested module twice (FS0037).
+and addOrMergeChild (children: ImmutableDictionary<string, TrieNode>) (KeyValue(name, node)) =
+    match children.TryGetValue name with
+    | true, existing -> children.SetItem(name, mergeTrieNodes existing node)
+    | false, _ -> children.Add(name, node)
 
 let mkSingletonDict key value =
     ImmutableDictionary.Empty.Add(key, value)
@@ -121,7 +117,8 @@ let processSynModuleOrNamespace<'Decl>
                         TrieNodeInfo.Module(name, idx)
 
                 let children =
-                    List.choose (mkTrieForDeclaration idx) decls |> mkImmutableDictFromKeyValuePairs
+                    List.choose (mkTrieForDeclaration idx) decls
+                    |> List.fold addOrMergeChild ImmutableDictionary.Empty
 
                 mkSingletonDict
                     name
@@ -224,7 +221,7 @@ and mkTrieForSynModuleDecl (fileIndex: FileIndex) (decl: SynModuleDecl) : KeyVal
         let children =
             decls
             |> List.choose (mkTrieForSynModuleDecl fileIndex)
-            |> mkImmutableDictFromKeyValuePairs
+            |> List.fold addOrMergeChild ImmutableDictionary.Empty
 
         Some(
             KeyValuePair(
@@ -246,7 +243,7 @@ and mkTrieForSynModuleSigDecl (fileIndex: FileIndex) (decl: SynModuleSigDecl) : 
         let children =
             decls
             |> List.choose (mkTrieForSynModuleSigDecl fileIndex)
-            |> mkImmutableDictFromKeyValuePairs
+            |> List.fold addOrMergeChild ImmutableDictionary.Empty
 
         Some(
             KeyValuePair(
