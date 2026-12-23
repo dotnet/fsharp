@@ -3363,6 +3363,214 @@ let ``Test ProjectForWitnesses2`` () =
       |> shouldEqual expected
 
 //---------------------------------------------------------------------------------------------------------
+// Conversion of calls of generic functions with and without trait constraints
+
+module internal ProjectForWitnessesWithAndWithoutTraits =
+
+    let fileSource1 = """
+module M
+
+let ident (x: 'a) = x
+
+let callIdent() = ident 1
+
+let callAdd (a: int) (b: int) = a + b
+    """
+
+    let createOptions() = createProjectOptions [fileSource1] ["--langversion:8.0"]
+
+    let callCount = 300
+
+    let manyCallsSource =
+        let calls =
+            [ for i in 1 .. callCount -> $"let call{i}() = ident {i}" ]
+            |> String.concat "\n"
+
+        $"module M\n\nlet ident (x: 'a) = x\n\n{calls}\n"
+
+let private checkImplementationFile (options: FSharpProjectOptions) =
+    let exprChecker = FSharpChecker.Create(keepAssemblyContents=true, useTransparentCompiler=CompilerAssertHelpers.UseTransparentCompiler)
+    let wholeProjectResults = exprChecker.ParseAndCheckProject(options) |> Async.RunSynchronouslyImmediate
+    wholeProjectResults.Diagnostics.Length |> shouldEqual 0
+    wholeProjectResults.AssemblyContents.ImplementationFiles.Length |> shouldEqual 1
+    wholeProjectResults.AssemblyContents.ImplementationFiles[0]
+
+[<Fact>]
+let ``Calls of generic functions keep witness arguments only where trait constraints exist`` () =
+    let file1 = checkImplementationFile (ProjectForWitnessesWithAndWithoutTraits.createOptions())
+
+    let expected =
+        ["type M";
+         "let ident(x) = x @ (4,20--4,21)";
+         "let callIdent(unitVar0) = M.ident<Microsoft.FSharp.Core.int> (1) @ (6,18--6,25)";
+         "let callAdd(a) (b) = Operators.op_Addition<Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int> (fun arg0_0 -> fun arg1_0 -> LanguagePrimitives.AdditionDynamic<Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int> (arg0_0,arg1_0),a,b) @ (8,32--8,37)"]
+
+    let actual =
+        printDeclarations None (List.ofSeq file1.Declarations)
+        |> Seq.toList
+
+    actual |> shouldEqual expected
+
+#if NETCOREAPP
+[<Fact>]
+let ``Converting calls of a generic function without trait constraints does not allocate a solver state per call`` () =
+    let file1 = checkImplementationFile (createProjectOptions [ProjectForWitnessesWithAndWithoutTraits.manyCallsSource] ["--langversion:8.0"])
+    let warmup = checkImplementationFile (ProjectForWitnessesWithAndWithoutTraits.createOptions())
+    printDeclarations None (List.ofSeq warmup.Declarations) |> Seq.toList |> ignore
+
+    let before = GC.GetAllocatedBytesForCurrentThread()
+    let printed = printDeclarations None (List.ofSeq file1.Declarations) |> Seq.toList
+    let allocated = GC.GetAllocatedBytesForCurrentThread() - before
+    Assert.NotEmpty printed
+
+    let allocatedPerCall = allocated / int64 ProjectForWitnessesWithAndWithoutTraits.callCount
+    Assert.True(allocatedPerCall < 30000L, $"Converting the calls allocated {allocated} bytes, {allocatedPerCall} bytes per call.")
+#endif
+
+//---------------------------------------------------------------------------------------------------------
+// Repeated reads of the declarations of an implementation file
+
+[<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
+let private readDeclarationsWeakly (file: FSharpImplementationFileContents) =
+    let declarations = file.Declarations
+    Assert.NotEmpty declarations
+    WeakReference<_>(declarations)
+
+let private collectGarbage () =
+    GC.Collect()
+    GC.WaitForPendingFinalizers()
+    GC.Collect()
+
+[<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
+let private readDeclarationsTwiceWeakly (file: FSharpImplementationFileContents) =
+    let first = file.Declarations
+    let second = file.Declarations
+    Assert.True(obj.ReferenceEquals(first, second), "Two reads of Declarations returned different instances.")
+    WeakReference<_>(second)
+
+let private checkProject (source: string) =
+    let options = createProjectOptions [source] []
+    let exprChecker = FSharpChecker.Create(keepAssemblyContents=true, useTransparentCompiler=CompilerAssertHelpers.UseTransparentCompiler)
+    let wholeProjectResults = exprChecker.ParseAndCheckProject(options) |> Async.RunSynchronouslyImmediate
+
+    wholeProjectResults.Diagnostics.Length |> shouldEqual 0
+    wholeProjectResults
+
+let private checkUseAddProject () =
+    checkProject """
+module M
+
+let useAdd (a: int) (b: int) = a + b
+    """
+
+[<Fact>]
+let ``A single read of Declarations does not keep the declarations alive`` () =
+    let wholeProjectResults = checkUseAddProject ()
+    let file1 = wholeProjectResults.AssemblyContents.ImplementationFiles[0]
+
+    let weak = readDeclarationsWeakly file1
+    collectGarbage ()
+
+    let stillAlive, _ = weak.TryGetTarget()
+    Assert.False(stillAlive, "The declarations of a file that was read once stayed alive.")
+    GC.KeepAlive file1
+
+[<Fact>]
+let ``The second read of Declarations keeps the declarations alive for later reads`` () =
+    let wholeProjectResults = checkUseAddProject ()
+    let file1 = wholeProjectResults.AssemblyContents.ImplementationFiles[0]
+
+    let first = readDeclarationsWeakly file1
+    collectGarbage ()
+    Assert.False(fst (first.TryGetTarget()), "The declarations of the first read stayed alive.")
+
+    let second = readDeclarationsWeakly file1
+    collectGarbage ()
+
+    let secondAlive, secondDeclarations = second.TryGetTarget()
+    Assert.True(secondAlive, "The declarations of the second read did not stay alive.")
+    Assert.True(obj.ReferenceEquals(secondDeclarations, file1.Declarations), "A third read returned a different instance.")
+
+    let printedAfterRebuild = printDeclarations None secondDeclarations |> Seq.toList
+    let printedByFreshFile = printDeclarations None wholeProjectResults.AssemblyContents.ImplementationFiles[0].Declarations |> Seq.toList
+    printedAfterRebuild |> shouldEqual printedByFreshFile
+    Assert.Contains(printedAfterRebuild, fun line -> line.Contains "useAdd")
+    GC.KeepAlive file1
+
+[<Fact>]
+let ``The second read of Declarations keeps a list that is still alive`` () =
+    let wholeProjectResults = checkUseAddProject ()
+    let file1 = wholeProjectResults.AssemblyContents.ImplementationFiles[0]
+
+    let weak = readDeclarationsTwiceWeakly file1
+    collectGarbage ()
+
+    let alive, declarations = weak.TryGetTarget()
+    Assert.True(alive, "The declarations that two reads returned did not stay alive.")
+    Assert.True(obj.ReferenceEquals(declarations, file1.Declarations), "A third read returned a different instance.")
+    GC.KeepAlive file1
+
+[<Fact>]
+let ``Concurrent first reads of deferred expressions agree on one conversion`` () =
+    let functions = [ for i in 1 .. 200 -> sprintf "let f%d (a: int) (b: int) = a + b + %d" i i ]
+    let tupledLambdas = [ for i in 1 .. 100 -> sprintf "let h%d () = last" i ]
+    let last = "let last (name: string, values: string) = id (name, values)"
+    let source = String.Join("\n", "module M" :: "" :: last :: (functions @ tupledLambdas))
+
+    let wholeProjectResults = checkProject source
+    let file1 = wholeProjectResults.AssemblyContents.ImplementationFiles[0]
+
+    let rec collectBodies declaration =
+        [ match declaration with
+          | FSharpImplementationFileDeclaration.Entity (_, nested) -> yield! List.collect collectBodies nested
+          | FSharpImplementationFileDeclaration.MemberOrFunctionOrValue (_, _, body) -> body
+          | _ -> () ]
+
+    let bodies = file1.Declarations |> List.collect collectBodies |> Array.ofList
+    Assert.Equal(301, bodies.Length)
+
+    let tupledBinderIsUsed (body: FSharpExpr) =
+        match body with
+        | Lambda (binder, Let ((_, TupleGet (_, _, Value used), _), _)) -> Some (used.Equals binder)
+        | Lambda _ -> Some false
+        | _ -> None
+
+    let threadCount = 8
+    let timeout = TimeSpan.FromSeconds 60.0
+    use barrier = new System.Threading.Barrier(threadCount)
+    let firstSubExpressions = Array.init threadCount (fun _ -> Array.zeroCreate<obj> bodies.Length)
+    let failures = System.Collections.Concurrent.ConcurrentQueue<string>()
+
+    let readAll threadIndex () =
+        try
+            for i in 0 .. bodies.Length - 1 do
+                if not (barrier.SignalAndWait timeout) then
+                    failwith "The readers did not meet at the barrier in time."
+                if tupledBinderIsUsed bodies[i] = Some false then
+                    failures.Enqueue(sprintf "Reader %d read a tupled lambda whose body does not use its binder (body %d)." threadIndex i)
+                firstSubExpressions[threadIndex][i] <- box (List.head bodies[i].ImmediateSubExpressions)
+        with ex ->
+            failures.Enqueue(sprintf "Reader %d failed: %s" threadIndex (ex.ToString()))
+            try barrier.RemoveParticipant() with _ -> ()
+
+    let threads = [ for t in 0 .. threadCount - 1 -> System.Threading.Thread(readAll t, IsBackground = true) ]
+    let deadline = DateTime.UtcNow + timeout
+    threads |> List.iter (fun thread -> thread.Start())
+    let stuck =
+        threads
+        |> List.indexed
+        |> List.filter (fun (_, thread) -> not (thread.Join(max TimeSpan.Zero (deadline - DateTime.UtcNow))))
+        |> List.map fst
+    Assert.True(stuck.IsEmpty, sprintf "Readers %A did not finish in time." stuck)
+    Assert.True(failures.IsEmpty, String.Join("\n", failures))
+    Assert.Equal(100, bodies |> Array.filter (fun body -> (tupledBinderIsUsed body).IsSome) |> Array.length)
+
+    let disagreements =
+        [ for i in 0 .. bodies.Length - 1 do
+            for t in 1 .. threadCount - 1 do
+                if not (obj.ReferenceEquals(firstSubExpressions[0][i], firstSubExpressions[t][i])) then (i, t) ]
+    Assert.True(disagreements.IsEmpty, sprintf "%d reads saw a different conversion of the same expression." disagreements.Length)
+//---------------------------------------------------------------------------------------------------------
 // This project is for witness arguments, testing for https://github.com/dotnet/fsharp/issues/10364
 
 module internal ProjectForWitnesses3 =
@@ -4040,3 +4248,56 @@ let apply (r: R<'T>) = r.F 1
 
     List.forall2 (fun before after -> obj.ReferenceEquals(before, after)) typarsBefore typarsAfter
     |> shouldEqual true
+
+module internal ProjectForMutableValueReads =
+
+    let source = """
+module M
+
+let add3 a b c = a + b + c
+
+let partialOfMutable () =
+    let mutable m = 1
+    let g = add3 m
+    m <- 5
+    g 2 0
+
+let matchOfMutable () =
+    let mutable m = 1
+    match m with
+    | n when (m <- 5; n > 0) -> n
+    | _ -> m
+
+let typeTestOfMutable () =
+    let mutable o = box "a"
+    match o with
+    | :? string as s when (o <- box "b"; true) -> s
+    | _ -> ""
+
+let partialOfImmutable () =
+    let x = 1
+    let g = add3 x
+    g 2 0
+"""
+
+[<Fact>]
+let ``Compiler-generated values bound to a mutable value keep their binding`` () =
+    let options = createProjectOptions [ ProjectForMutableValueReads.source ] []
+    let exprChecker = FSharpChecker.Create(keepAssemblyContents=true, useTransparentCompiler=CompilerAssertHelpers.UseTransparentCompiler)
+    let wholeProjectResults = exprChecker.ParseAndCheckProject(options) |> Async.RunSynchronouslyImmediate
+    wholeProjectResults.Diagnostics |> shouldBeEmpty
+
+    let actual =
+        printDeclarations None (List.ofSeq wholeProjectResults.AssemblyContents.ImplementationFiles[0].Declarations)
+        |> Seq.toList
+    printfn "actual:\n\n%A" actual
+
+    let expected =
+        [ "type M"
+          "let add3(a) (b) (c) = Operators.op_Addition<Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int> (fun arg0_0 -> fun arg1_0 -> LanguagePrimitives.AdditionDynamic<Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int> (arg0_0,arg1_0),Operators.op_Addition<Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int> (fun arg0_0 -> fun arg1_0 -> LanguagePrimitives.AdditionDynamic<Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int> (arg0_0,arg1_0),a,b),c) @ (4,17--4,26)"
+          "let partialOfMutable(unitVar0) = let mutable m: Microsoft.FSharp.Core.int = 1 in let g: Microsoft.FSharp.Core.int -> Microsoft.FSharp.Core.int -> Microsoft.FSharp.Core.int = let a: Microsoft.FSharp.Core.int = m in fun b -> fun c -> M.add3 (a,b,c) in (m <- 5; g 2 0) @ (7,16--7,17)"
+          "let matchOfMutable(unitVar0) = let mutable m: Microsoft.FSharp.Core.int = 1 in let matchValue: Microsoft.FSharp.Core.int = m in (if let n: Microsoft.FSharp.Core.int = matchValue in (m <- 5; Operators.op_GreaterThan<Microsoft.FSharp.Core.int> (n,0)) then let n: Microsoft.FSharp.Core.int = matchValue in n else m) @ (13,16--13,17)"
+          "let typeTestOfMutable(unitVar0) = let mutable o: Microsoft.FSharp.Core.objnull = Operators.Box<Microsoft.FSharp.Core.string> (\"a\") in let matchValue: Microsoft.FSharp.Core.objnull = o in match (if matchValue :? Microsoft.FSharp.Core.string then (if let s: Microsoft.FSharp.Core.string = IntrinsicFunctions.UnboxGeneric<Microsoft.FSharp.Core.string> (matchValue) in (o <- Operators.Box<Microsoft.FSharp.Core.string> (\"b\"); True) then $0 else $1) else $1) targets ... @ (19,16--19,17)"
+          "let partialOfImmutable(unitVar0) = let x: Microsoft.FSharp.Core.int = 1 in let g: Microsoft.FSharp.Core.int -> Microsoft.FSharp.Core.int -> Microsoft.FSharp.Core.int = fun b -> fun c -> M.add3 (x,b,c) in g 2 0 @ (25,8--25,9)" ]
+
+    actual |> shouldEqual expected

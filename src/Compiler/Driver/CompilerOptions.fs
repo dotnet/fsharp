@@ -1457,6 +1457,7 @@ let testFlag tcConfigB =
                     { tcConfigB.optSettings with
                         processingMode = OptimizationProcessingMode.Parallel
                     }
+            | "HotReloadClassStateMachines" -> tcConfigB.emitHotReloadClassStateMachines <- true
 #if DEBUG
             | "ShowParserStackOnParseError" -> showParserStackOnParseError <- true
 #endif
