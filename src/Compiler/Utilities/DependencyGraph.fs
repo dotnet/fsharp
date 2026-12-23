@@ -294,10 +294,10 @@ type LockOperatedDependencyGraph<'Id, 'Val when 'Id: equality and 'Id: not null>
             lock lockObj (fun () -> graph.AddOrUpdateNode(id, dependsOn, compute))
 
         member _.GetDependenciesOf(id) =
-            lock lockObj (fun () -> graph.GetDependenciesOf(id))
+            lock lockObj (fun () -> graph.GetDependenciesOf(id) |> Seq.toArray :> _ seq)
 
         member _.GetDependentsOf(id) =
-            lock lockObj (fun () -> graph.GetDependentsOf(id))
+            lock lockObj (fun () -> graph.GetDependentsOf(id) |> Seq.toArray :> _ seq)
 
         member _.GetValue(id) =
             lock lockObj (fun () -> graph.GetValue(id))
@@ -317,7 +317,7 @@ type LockOperatedDependencyGraph<'Id, 'Val when 'Id: equality and 'Id: not null>
             lock lockObj (fun () -> graph.OnWarning f)
 
         member _.Debug_GetNodes(predicate) =
-            lock lockObj (fun () -> graph.Debug_GetNodes(predicate))
+            lock lockObj (fun () -> graph.Debug_GetNodes(predicate) |> Seq.toArray :> _ seq)
 
         member _.Debug_RenderMermaid(m) =
             lock lockObj (fun () -> graph.Debug_RenderMermaid(?mapping = m))

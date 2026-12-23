@@ -444,4 +444,32 @@ let ``Giraffe signature test`` () =
         Assert.Equal("The type 'IServiceCollection' does not define a field, constructor, or member named 'AddGiraffe'.", diag.Diagnostics[0].Message)
     }
 
+[<Fact>]
+let ``File queries tolerate a project being removed concurrently`` () =
+    use workspace = new TestingWorkspace("File queries tolerate a project being removed concurrently")
+    let fileUri = Uri("file:///shared.fs")
+    let compilerArgs = [| fileUri.LocalPath |]
+    workspace.Projects.AddOrUpdate("stable.fsproj", "stable.dll", compilerArgs) |> ignore
+
+    let addRemoved () =
+        workspace.Projects.AddOrUpdate("removed.fsproj", "removed.dll", compilerArgs)
+
+    let removed = addRemoved ()
+    use stopWriter = new Threading.CancellationTokenSource()
+
+    let writer =
+        Threading.Tasks.Task.Run(fun () ->
+            while not stopWriter.IsCancellationRequested do
+                workspace.Projects.Remove removed
+                addRemoved () |> ignore)
+
+    try
+        for _ in 1..2000 do
+            workspace.Query.GetProjectSnapshotsForFile fileUri |> ignore
+            workspace.Query.GetProjectSnapshotForFile fileUri |> ignore
+            workspace.Files.OfProject removed |> Seq.iter ignore
+    finally
+        stopWriter.Cancel()
+        writer.Wait()
+
 #endif
