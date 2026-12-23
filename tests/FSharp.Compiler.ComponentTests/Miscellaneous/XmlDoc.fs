@@ -191,6 +191,11 @@ type Money() =
     static member op_Implicit(m: Money) : float = 0.0"""
           [ "M:Docs.Money.op_Implicit(Docs.Money)~System.Int32"; "M:Docs.Money.op_Implicit(Docs.Money)~System.Double" ] |]
        [| """
+type Money() =
+    /// To int, checked.
+    static member op_CheckedExplicit(m: Money) : int = 0"""
+          [ "M:Docs.Money.op_CheckedExplicit(Docs.Money)~System.Int32" ] |]
+       [| """
 type Parser =
     /// Parses an int.
     [<AllowOverloadOnReturnType>]

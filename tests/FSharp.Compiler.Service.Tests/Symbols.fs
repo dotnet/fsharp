@@ -290,6 +290,13 @@ type Parser() =
     /// Convert.
     [<CompiledName("op_Explicit")>]
     static member Convert(p: Parser) : int = 0
+    /// Checked convert.
+    static member op_CheckedExplicit(p: Parser) : int = 0
+
+module Ext =
+    type Parser with
+        /// Extension convert.
+        static member op_Explicit(p: Parser) : float = 0.0
 """
             |> asLibrary
             |> withName "Docs"
@@ -309,15 +316,23 @@ type Parser() =
         let fileName, options = mkTestFileAndOptions [| $"-r:{dllPath}" |]
         let _, checkResults = parseAndCheckFile fileName "module M" options
 
-        let parser =
+        let entity path =
             checkResults.ProjectContext.GetReferencedAssemblies()
-            |> List.pick (fun asm -> asm.Contents.FindEntityByPath ["Docs"; "Parser"])
+            |> List.pick (fun asm -> asm.Contents.FindEntityByPath path)
 
-        parser.MembersFunctionsAndValues
-        |> Seq.filter (fun m -> not m.IsConstructor)
-        |> Seq.map _.XmlDocSig
-        |> set
-        |> shouldEqual generatedIds
+        let xmlDocSigs path =
+            (entity path).MembersFunctionsAndValues
+            |> Seq.filter (fun m -> not m.IsConstructor)
+            |> Seq.map _.XmlDocSig
+            |> set
+
+        xmlDocSigs ["Docs"; "Parser"]
+        |> shouldEqual (generatedIds |> Set.filter _.StartsWith("M:Docs.Parser.", System.StringComparison.Ordinal))
+
+        // The generated ID keeps the '.' of the compiled extension name; the IL path encodes it as '#'.
+        xmlDocSigs ["Docs"; "Ext"]
+        |> shouldEqual (set [ "M:Docs.Ext.Parser#op_Explicit#Static(Docs.Parser)~System.Double" ])
+        generatedIds |> Set.contains "M:Docs.Ext.Parser.op_Explicit.Static(Docs.Parser)~System.Double" |> shouldEqual true
 
 module Attributes =
     [<Fact>]

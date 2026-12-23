@@ -1289,7 +1289,8 @@ let rec GetXmlDocSigOfMethInfo (infoReader: InfoReader)  m (minfo: MethInfo) =
 
             // Must agree with XmlDocSigOfVal for F# libraries compiled without interface data.
             let retTyEnc =
-                if IsConversionOpName mdef.Name then
+                // F# extension members are compiled as 'Type.op_Explicit.Static'.
+                if mdef.Name.Split('.') |> Array.exists IsConversionOpName then
                     retTyEncOf mdef
                 else
                     let differsOnlyByReturnType (mdef2: ILMethodDef) =
