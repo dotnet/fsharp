@@ -282,7 +282,9 @@ type internal FSharpSignatureHelpProvider [<ImportingConstructor>] (serviceProvi
 
                         let positionalArgsFillRequiredOnly =
                             positionalArgCount
-                            <= (parameters |> Array.indexed |> Array.filter (fun (i, p) -> isRequired i p)).Length
+                            <= (parameters
+                                |> Array.indexed
+                                |> Array.sumBy (fun (i, p) -> if isRequired i p then 1 else 0))
 
                         if
                             (paramArrayIndex >= 0 || argumentCount <= parameters.Length)

@@ -297,6 +297,7 @@ System.Console.WriteLine(format="Hello, {0}",arg0="World")
     [<InlineData("this.Baz(1, 2, 3)", "this.Baz(1, 2, 3", "a rest")>]
     [<InlineData("this.Bar(0, zz = 1)", "this.Bar(0, zz", "")>]
     [<InlineData("this.Bar(0, true)", "this.Bar(0, true", "a c")>]
+    [<InlineData("this.Bar(0, ", "this.Bar(0, ", "a b c")>]
     [<InlineData("this.Qux(1, 2, rest = [||])", "this.Qux(1, 2, rest", "a b rest")>]
     [<InlineData("this.Quux(0, c = true)", "this.Quux(0, c", "a c d e")>]
     let ``Selected overload with named arguments`` (call: string, marker: string, expectedParameters: string) =
