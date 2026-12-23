@@ -675,6 +675,11 @@ match 4 with
         use bothMissed = new Barrier(2)
         use firstCached = new ManualResetEventSlim()
         let arrivals = ref 0
+        let failedWaits = ref 0
+
+        let require waitSucceeded =
+            if not waitSucceeded then
+                Interlocked.Increment failedWaits |> ignore
 
         let index =
             { new IVsXMLMemberIndex with
@@ -691,10 +696,10 @@ match 4 with
         let service =
             { new IVsXMLMemberIndexService with
                 member _.CreateXMLMemberIndex(_, idx) =
-                    bothMissed.SignalAndWait timeout |> ignore
+                    bothMissed.SignalAndWait timeout |> require
 
                     if Interlocked.Increment arrivals = 2 then
-                        firstCached.Wait timeout |> ignore
+                        firstCached.Wait timeout |> require
 
                     idx <- index
                     VSConstants.S_OK
@@ -754,3 +759,4 @@ match 4 with
             Task.Factory.StartNew(Action appendDocumentation, TaskCreationOptions.LongRunning)
 
         [| start (); start () |] |> Task.WaitAll
+        Assert.Equal(0, failedWaits.Value)
