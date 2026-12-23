@@ -69,6 +69,50 @@ type internal FSharpSignatureHelpProvider [<ImportingConstructor>] (serviceProvi
     static let oneColBefore (lp: LinePosition) =
         LinePosition(lp.Line, max 0 (lp.Character - 1))
 
+    static let unconvertibleTypeNames =
+        set [ "System.Boolean"; "System.Char"; "System.String" ]
+
+    static let primitiveTypeNames =
+        unconvertibleTypeNames
+        + set
+            [
+                "System.SByte"
+                "System.Byte"
+                "System.Int16"
+                "System.UInt16"
+                "System.Int32"
+                "System.UInt32"
+                "System.Int64"
+                "System.UInt64"
+                "System.IntPtr"
+                "System.UIntPtr"
+                "System.Single"
+                "System.Double"
+                "System.Decimal"
+            ]
+
+    /// False only when the argument is a primitive that no conversion turns into the primitive parameter type.
+    static let argumentTypeMayFit (argTy: FSharpType) (p: MethodGroupItemParameter) =
+        let argTy = argTy.StripAbbreviations()
+
+        let argTypeName =
+            if argTy.HasTypeDefinition then
+                argTy.TypeDefinition.TryFullName
+            else
+                None
+
+        match argTypeName with
+        | Some argTypeName when
+            argTypeName <> p.CanonicalTypeTextForSorting
+            && primitiveTypeNames.Contains argTypeName
+            && primitiveTypeNames.Contains p.CanonicalTypeTextForSorting
+            ->
+            not (
+                unconvertibleTypeNames.Contains argTypeName
+                || unconvertibleTypeNames.Contains p.CanonicalTypeTextForSorting
+            )
+        | _ -> true
+
     let mutable possibleCurrentSignatureHelpSessionKind = None
 
     static member internal ProvideMethodsAsyncAux
@@ -201,25 +245,62 @@ type internal FSharpSignatureHelpProvider [<ImportingConstructor>] (serviceProvi
                         None
 
                 let selectedItemIndex =
-                    let positionalArgCount =
-                        argumentCount
-                        - (paramLocations.NamedParamNames
-                           |> Array.sumBy (fun n -> if n.IsSome then 1 else 0))
+                    let namedArgs = paramLocations.NamedParamNames |> Array.choose id
 
-                    let accepts positionalArgsFillRequiredOnly (m: MethodGroupItem) =
+                    let positionalArgTypes =
+                        paramLocations.ArgumentLocations
+                        |> Array.filter (fun a -> not a.IsNamedArgument)
+                        |> Array.map (fun a -> checkFileResults.TryGetCapturedType a.ArgumentRange)
+
+                    let positionalArgCount = argumentCount - namedArgs.Length
+
+                    let score (m: MethodGroupItem) =
                         let parameters = parametersOf m
                         let paramNames = parameters |> Array.map _.ParameterName
+                        let isNamed name = Array.contains name namedArgs
 
-                        (m.HasParamArrayArg || argumentCount <= parameters.Length)
-                        && paramLocations.NamedParamNames
-                           |> Array.forall (Option.forall (fun name -> Array.contains name paramNames))
-                        && (not positionalArgsFillRequiredOnly
-                            || positionalArgCount
-                               <= (parameters |> Array.sumBy (fun p -> if p.IsOptional then 0 else 1)))
+                        let paramArrayIndex =
+                            match Array.tryLast paramNames with
+                            | Some last when m.HasParamArrayArg && not (isNamed last) -> parameters.Length - 1
+                            | _ -> -1
 
-                    methods
-                    |> Array.tryFindIndex (accepts true)
-                    |> Option.orElseWith (fun () -> methods |> Array.tryFindIndex (accepts false))
+                        let isRequired i (p: MethodGroupItemParameter) =
+                            not p.IsOptional && i <> paramArrayIndex
+
+                        let argTypesFit =
+                            positionalArgTypes
+                            |> Array.indexed
+                            |> Array.forall (fun (i, argTy) ->
+                                i >= parameters.Length
+                                || i = paramArrayIndex
+                                || argTy |> Option.forall (fun ty -> argumentTypeMayFit ty parameters[i]))
+
+                        let requiredParamsCovered =
+                            parameters
+                            |> Array.indexed
+                            |> Array.forall (fun (i, p) -> not (isRequired i p) || i < positionalArgCount || isNamed p.ParameterName)
+
+                        let positionalArgsFillRequiredOnly =
+                            positionalArgCount
+                            <= (parameters |> Array.indexed |> Array.filter (fun (i, p) -> isRequired i p)).Length
+
+                        if
+                            (paramArrayIndex >= 0 || argumentCount <= parameters.Length)
+                            && namedArgs |> Array.forall (fun name -> Array.contains name paramNames)
+                        then
+                            ValueSome(struct (argTypesFit, requiredParamsCovered, positionalArgsFillRequiredOnly))
+                        else
+                            ValueNone
+
+                    let candidates =
+                        methods
+                        |> Array.indexed
+                        |> Array.choose (fun (i, m) -> score m |> ValueOption.map (fun s -> i, s) |> ValueOption.toOption)
+
+                    if candidates.Length = 0 then
+                        None
+                    else
+                        candidates |> Array.maxBy snd |> fst |> Some
 
                 let results =
                     [|

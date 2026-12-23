@@ -296,6 +296,9 @@ System.Console.WriteLine(format="Hello, {0}",arg0="World")
     [<InlineData("this.Bar(0, c = true)", "this.Bar(0, c", "a c")>]
     [<InlineData("this.Baz(1, 2, 3)", "this.Baz(1, 2, 3", "a rest")>]
     [<InlineData("this.Bar(0, zz = 1)", "this.Bar(0, zz", "")>]
+    [<InlineData("this.Bar(0, true)", "this.Bar(0, true", "a c")>]
+    [<InlineData("this.Qux(1, 2, rest = [||])", "this.Qux(1, 2, rest", "a b rest")>]
+    [<InlineData("this.Quux(0, c = true)", "this.Quux(0, c", "a c d e")>]
     let ``Selected overload with named arguments`` (call: string, marker: string, expectedParameters: string) =
         let fileContents =
             $"""
@@ -304,6 +307,10 @@ type Foo() =
     member _.Bar(a: int, b: string, ?c: bool) = ()
     member _.Baz(a: int) = ()
     member _.Baz(a: int, [<System.ParamArray>] rest: int[]) = ()
+    member _.Qux(a: int, [<System.ParamArray>] rest: int[]) = ()
+    member _.Qux(a: int, b: int, rest: int[]) = ()
+    member _.Quux(a: int, b: int, c: bool) = ()
+    member _.Quux(a: int, ?c: bool, ?d: int, ?e: int) = ()
     member this.Test() =
         {call}
 """
