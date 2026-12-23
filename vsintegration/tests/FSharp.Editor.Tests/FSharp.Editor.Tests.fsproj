@@ -32,6 +32,7 @@
     <Compile Include="MultiTargetFindReferencesTests.fs" />
     <Compile Include="InlineRenameXmlDocTests.fs" />
     <Compile Include="InlineRenameTests.fs" />
+    <Compile Include="ClassifiedReferenceLineTests.fs" />
     <Compile Include="GoToDefinitionServiceTests.fs" />
     <Compile Include="PathMapNavigationTests.fs" />
     <Compile Include="PEReferenceVersionTests.fs" />
