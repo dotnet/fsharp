@@ -304,7 +304,8 @@ let inline bump () = Interlocked.Increment(&counter)
 let readNI () = Volatile.Read(&value)
 let inline readPlain () = value
 let inline internal readIf flag = if flag then Volatile.Read(&value) else "no"
-let inline readNo () = readIf false
+let inline update ([<InlineIfLambda>] f: string -> string) = Volatile.Write(&value, f (Volatile.Read(&value)))
+let inline bang () = update (fun x -> x + "!")
 
 module Inner =
     let mutable value = "inner"
@@ -316,6 +317,9 @@ module Srtp =
 
     let inline readAs< ^T when ^T: (static member Id: string -> string)> () =
         (^T: (static member Id: string -> string) get ())
+
+    let inline readNoAs< ^T when ^T: (static member Id: string -> string)> () =
+        (^T: (static member Id: string -> string) readIf false)
 """
 
     let private issue20912App call =
@@ -338,7 +342,8 @@ let main _ =
     [<InlineData("State.readNI ()", "ok", "--optimize+", false, "", "ldsflda")>]
     [<InlineData("State.Inner.read ()", "inner", "--optimize+", false, "", "ldsflda")>]
     [<InlineData("State.Srtp.readAs<T> ()", "srtp", "--optimize+", false, "call       string [Lib]State/Srtp::get()", "ldsflda")>]
-    [<InlineData("State.readNo ()", "no", "--optimize+", false, "", "readIf")>]
+    [<InlineData("State.Srtp.readNoAs<T> ()", "no", "--optimize+", false, "", "readIf")>]
+    [<InlineData("(State.bang (); State.value)", "ok!", "--optimize+", false, "call       void [Lib]State::bang()", "State::update")>]
     [<InlineData("State.read ()", "ok", "--optimize+", true, "", "State::read()")>]
     [<InlineData("State.readPlain ()", "ok", "--optimize+", false, "call       string [Lib]State::get_value()", "State::readPlain")>]
     [<InlineData("State.read ()", "ok", "--optimize-", false, "", "")>]

@@ -425,6 +425,10 @@ type cenv =
 
       inlineBaseCallsForExport: bool
 
+      /// Preparing the body of a trait-constrained inline function for export: consumers must inline it to
+      /// resolve its traits, so it cannot itself be called instead.
+      exportingTraitInline: bool
+
       scope: CcuThunk
 
       localInternalVals: Dictionary<Stamp, ValInfo>
@@ -1529,7 +1533,7 @@ let usesMethodLocalConstructsOrProtectedField cenv (fvs: FreeVars) expr =
     || (fvs.ContainsILFieldAccess && AccessibilityLogic.exprReferencesProtectedILField cenv.amap expr)
 
 /// True if the expression takes the address of a module-level mutable whose internal backing field is
-/// inaccessible where the expression may end up: another assembly's, or any when preparing an inline body for export.
+/// inaccessible where the expression may end up: another assembly's, or any in an exported trait-constrained inline body.
 let takesAddressOfInaccessibleStaticField cenv expr =
     let mutable found = false
 
@@ -1542,7 +1546,7 @@ let takesAddressOfInaccessibleStaticField cenv expr =
                     else
                         match e with
                         | Expr.Op(TOp.LValueOp(LAddrOf _, vref), _, _, _) when
-                            (not vref.IsLocalRef || not cenv.optimizing)
+                            (not vref.IsLocalRef || cenv.exportingTraitInline)
                             && IsCompiledAsStaticPropertyWithField cenv.g vref.Deref
                             ->
                             found <- true
@@ -2765,6 +2769,7 @@ let shouldForceInlineInDebug cenv env (vref: ValRef) : bool =
 
     HasForcedInlineBody cenv env vref
 
+/// A trait-constrained function cannot be called; it must be inlined to resolve its traits.
 let valHasTraitConstraints g (vref: ValRef) =
     let tps, _ = tryDestForallTy g vref.Type
     not (List.isEmpty (GetTraitConstraintInfosOfTypars g tps))
@@ -2778,7 +2783,7 @@ let isCallableFromExportedInline cenv (vref: ValRef) =
 /// An inline function whose body takes the address of a module-level mutable is called rather than inlined
 /// where that field is inaccessible, unless it can only be inlined.
 let shouldCallInlineTakingFieldAddress cenv env (vref: ValRef) body =
-    (not vref.IsLocalRef || not cenv.optimizing)
+    (not vref.IsLocalRef || cenv.exportingTraitInline)
     && isCallableFromExportedInline cenv vref
     && not (valHasTraitConstraints cenv.g vref)
     && not (shouldForceInlineInDebug cenv env vref)
@@ -5047,7 +5052,11 @@ and OptimizeBinding cenv isRec env (TBind(vref, expr, spBind)) =
             let env = if vref.IsCompilerGenerated && Option.isSome env.latestBoundId then env else {env with latestBoundId=Some vref.Id} 
             // Bodies of inline bindings are prepared for export (optimized later, at the expansion
             // site), which is why diagnostics depending on a complete environment are suppressed.
-            let cenv = if vref.InlineInfo.ShouldInline then { cenv with optimizing=false} else cenv
+            let cenv =
+                if vref.InlineInfo.ShouldInline then
+                    { cenv with optimizing = false; exportingTraitInline = valHasTraitConstraints g (mkLocalValRef vref) }
+                else
+                    cenv
             let arityInfo = InferValReprInfoOfBinding g AllowTypeDirectedDetupling.No vref expr
             let exprOptimized, einfo = OptimizeLambdas (Some vref) cenv env arityInfo expr vref.Type
             let size = localVarSize
@@ -5367,6 +5376,7 @@ let OptimizeImplFile (settings, ccu, tcGlobals: TcGlobals, tcVal, importMap, opt
           amap=importMap
           optimizing=true
           inlineBaseCallsForExport=false
+          exportingTraitInline=false
           localInternalVals=Dictionary<Stamp, ValInfo>(10000)
           pendingRecGroupVals=Dictionary<Stamp, unit -> unit>()
           emitTailcalls=emitTailcalls
