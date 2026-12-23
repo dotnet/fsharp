@@ -365,8 +365,22 @@ type internal ProjectSnapshotBase<'T when 'T :> IFileSnapshot>
     member this.FileKey(fileName: string) = this.UpTo(fileName).LastFileKey
     member this.FileKey(index: FileIndex) = this.UpTo(index).LastFileKey
 
+    /// Like FileKey, but also changes with the implementation files that have a signature file. These can change
+    /// the module names that files with the same name get, without changing any signature.
+    member this.FileKeyWithAllFileVersions(fileName: string) =
+        let snapshot = this.UpTo fileName
+        let fileKey = snapshot.LastFileKey
+
+        { new ICacheKey<_, _> with
+            member _.GetLabel() = fileKey.GetLabel()
+            member _.GetKey() = fileKey.GetKey()
+
+            member _.GetVersion() =
+                snapshot.FullVersion |> Md5Hasher.toString
+        }
+
     member this.FileKeyWithExtraFileSnapshotVersion(fileName: string) =
-        let fileKey = this.FileKey fileName
+        let fileKey = this.FileKeyWithAllFileVersions fileName
         let fileSnapshot = this.SourceFiles |> Array.find (fun f -> f.FileName = fileName)
 
         fileKey.WithExtraVersion(fileSnapshot.Version |> Md5Hasher.toString)

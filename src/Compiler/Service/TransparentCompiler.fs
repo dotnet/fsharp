@@ -1655,9 +1655,11 @@ type internal TransparentCompiler
             let input, moduleNamesDict =
                 DeduplicateParsedInputModuleName moduleNamesDict parsedFile.ParsedInput
 
+            // The assigned name is part of the version, so that the checks of a renumbered file are not reused.
             FSharpParsedFile(
                 parsedFile.FileName,
-                (parsedFile :> IFileSnapshot).Version,
+                (parsedFile :> IFileSnapshot).Version
+                |> Md5Hasher.addString input.QualifiedName.Text,
                 parsedFile.SourceText,
                 input,
                 parsedFile.ParseDiagnostics,
@@ -1754,7 +1756,7 @@ type internal TransparentCompiler
         let fileName = projectSnapshot.SourceFiles |> Array.last |> (fun f -> f.FileName)
 
         caches.TcLastFile.Get(
-            projectSnapshot.FileKey fileName,
+            projectSnapshot.FileKeyWithAllFileVersions fileName,
             async {
                 let file = projectSnapshot.SourceFiles |> Array.last
 
@@ -2278,7 +2280,7 @@ type internal TransparentCompiler
 
     let ComputeSemanticClassification (fileName: string, projectSnapshot: ProjectSnapshot) =
         caches.SemanticClassification.Get(
-            projectSnapshot.FileKey fileName,
+            projectSnapshot.FileKeyWithAllFileVersions fileName,
             async {
                 use _ =
                     Activity.start "ComputeSemanticClassification" [| Activity.Tags.fileName, fileName |> Path.GetFileName |> (!!) |]
@@ -2309,7 +2311,7 @@ type internal TransparentCompiler
 
     let ComputeItemKeyStore (fileName: string, projectSnapshot: ProjectSnapshot) =
         caches.ItemKeyStore.Get(
-            projectSnapshot.FileKey fileName,
+            projectSnapshot.FileKeyWithAllFileVersions fileName,
             async {
                 use _ =
                     Activity.start "ComputeItemKeyStore" [| Activity.Tags.fileName, fileName |> Path.GetFileName |> (!!) |]

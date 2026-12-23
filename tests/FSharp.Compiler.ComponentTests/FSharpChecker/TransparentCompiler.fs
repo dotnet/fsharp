@@ -586,7 +586,7 @@ let ``Changing impl files doesn't invalidate cache when they have signatures`` (
         checkFile "C" expectOk
     } |> ignore
 
-    Assert.Empty(getEvents())
+    Assert.DoesNotContain(Started, getEvents() |> List.map snd)
 
 [<Fact>]
 let ``Changing impl file doesn't invalidate an in-memory referenced project`` () =
@@ -1660,4 +1660,33 @@ let ``Same file name in different folders gets a numbered module name`` (row: in
                 writeProject checker (TestFramework.createTemporaryDirectory().FullName) [ "Use.fs", "module Use\nopen A\nopen B\nlet x : TA * TB = 1, \"\"" ] [ referencedOptions ]
             let! projectResults = checker.ParseAndCheckProject(options)
             Assert.Empty(projectResults.Diagnostics |> messages)
+    }
+
+[<Theory>]
+[<InlineData false>]
+[<InlineData true>]
+let ``After an edit of an implementation file that has a signature, same-named files are numbered as by a fresh checker`` (useTransparentCompiler: bool) =
+    task {
+        let createChecker () = FSharpChecker.Create(keepAssemblyContents = true, useTransparentCompiler = useTransparentCompiler)
+        let warmChecker = createChecker ()
+        let dir = TestFramework.createTemporaryDirectory().FullName
+
+        let namesOfLastFile (checker: FSharpChecker) (options: FSharpProjectOptions) =
+            task {
+                let fileB = Array.last options.SourceFiles
+                let! projectResults = checker.ParseAndCheckProject(options)
+                let implB = projectResults.AssemblyContents.ImplementationFiles |> List.find (fun f -> f.FileName = fileB)
+                let! _, answer = checker.ParseAndCheckFileInProject(fileB, 0, SourceText.ofString (File.ReadAllText fileB), options)
+                match answer with
+                | FSharpCheckFileAnswer.Succeeded results -> return implB.QualifiedName, results.ImplementationFile.Value.QualifiedName
+                | FSharpCheckFileAnswer.Aborted -> return failwith "the check was aborted"
+            }
+
+        for implFoo in [ "module A.Foo\nlet a = 1"; "namespace A\ntype TA = int" ] do
+            let options =
+                writeProject warmChecker dir [ "A/Foo.fsi", "module A.Foo\nval a: int"; "A/Foo.fs", implFoo; "B/Foo.fs", "namespace B\ntype TB = int" ] []
+
+            let! warmNames = namesOfLastFile warmChecker options
+            let! freshNames = namesOfLastFile (createChecker ()) options
+            Assert.Equal(freshNames, warmNames)
     }
