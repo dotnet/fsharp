@@ -137,6 +137,28 @@ let ``Close file in workspace`` () =
     Assert.Equal(contentOnDisk, fileSnapshot.GetSource().Result.ToString())
 
 [<Fact>]
+let ``Querying a file does not throw while its project is removed`` () =
+    use workspace = new TestingWorkspace("Querying a file does not throw while its project is removed")
+    let file = sourceFileOnDisk "let x = 1"
+    let config = ProjectConfig.Empty()
+    use stop = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds 1.)
+
+    let churn =
+        System.Threading.Tasks.Task.Run(fun () ->
+            while not stop.IsCancellationRequested do
+                workspace.Projects.AddOrUpdate(config, [ file.LocalPath ])
+                |> workspace.Projects.Remove)
+
+    try
+        while not stop.IsCancellationRequested do
+            workspace.Query.GetProjectSnapshotsForFile file |> ignore
+            workspace.Query.GetProjectSnapshotForFile file |> ignore
+            workspace.Files.OfProject config.Identifier |> Seq.toArray |> ignore
+    finally
+        stop.Cancel()
+        churn.Wait()
+
+[<Fact>]
 let ``Change file in workspace`` () =
     use workspace = new TestingWorkspace("Change file in workspace")
 

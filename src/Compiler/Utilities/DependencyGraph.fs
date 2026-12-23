@@ -126,12 +126,12 @@ module Internal =
 
         member this.GetDependenciesOf(identifier: 'Id) =
             match dependencies.TryGetValue identifier with
-            | true, set -> set |> Seq.map id
+            | true, set -> Seq.toArray set :> _ seq
             | false, _ -> Seq.empty
 
         member this.GetDependentsOf(identifier: 'Id) =
             match dependents.TryGetValue identifier with
-            | true, set -> set |> Seq.map id
+            | true, set -> Seq.toArray set :> _ seq
             | false, _ -> Seq.empty
 
         member this.AddDependency(node: 'Id, dependsOn: 'Id) =
