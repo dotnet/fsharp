@@ -52,9 +52,6 @@ type internal TcInfo =
         tcState: TcState
         tcEnvAtEndOfFile: TcEnv
 
-        /// Disambiguation table for module names
-        moduleNamesDict: ModuleNamesDict
-
         topAttribs: TopAttribs option
 
         latestCcuSigForFile: ModuleOrNamespaceType option
@@ -86,9 +83,6 @@ type internal TcIntermediate =
 
         finisher: Finisher<NodeToTypeCheck, TcState, PartialResult>
         //tcEnvAtEndOfFile: TcEnv
-
-        /// Disambiguation table for module names
-        moduleNamesDict: ModuleNamesDict
 
         /// Accumulated diagnostics, last file first
         tcDiagnosticsRev: PhasedDiagnostic[] list
@@ -796,7 +790,6 @@ type internal TransparentCompiler
                     topAttribs = None
                     latestCcuSigForFile = None
                     tcDiagnosticsRev = [ initialErrors ]
-                    moduleNamesDict = Map.empty
                     tcDependencyFiles = basicDependencies
                     sigNameOpt = None
                     graphNode = None
@@ -1550,9 +1543,6 @@ type internal TransparentCompiler
                     file.ParseDiagnostics
                     |> Array.exists (fun diagnostic -> diagnostic.Severity = FSharpDiagnosticSeverity.Error)
 
-                let input, moduleNamesDict =
-                    DeduplicateParsedInputModuleName prevTcInfo.moduleNamesDict input
-
                 //let! ct = NodeCode.CancellationToken
 
                 try
@@ -1580,7 +1570,6 @@ type internal TransparentCompiler
                         {
                             id = Interlocked.Increment &TcIntermediateIdCounter
                             finisher = finisher
-                            moduleNamesDict = moduleNamesDict
                             tcDiagnosticsRev = [ errHandler.CollectedPhasedDiagnostics ]
                             tcDependencyFiles = [ fileName ]
                             sink = sink
@@ -1620,7 +1609,6 @@ type internal TransparentCompiler
                             { tcInfo with
                                 tcState = tcState
                                 tcEnvAtEndOfFile = tcEnvAtEndOfFile
-                                moduleNamesDict = tcIntermediate.moduleNamesDict
                                 topAttribs = Some topAttribs
                                 tcDiagnosticsRev = tcIntermediate.tcDiagnosticsRev @ tcInfo.tcDiagnosticsRev
                                 tcDependencyFiles = tcIntermediate.tcDependencyFiles @ tcInfo.tcDependencyFiles
@@ -1676,6 +1664,26 @@ type internal TransparentCompiler
 
         }
 
+    /// Numbers the module names of files with the same name in different folders in project order, as fsc does.
+    let deduplicateModuleNames (parsedFiles: FSharpParsedFile[]) =
+        (Map.empty, parsedFiles)
+        ||> Array.mapFold (fun moduleNamesDict parsedFile ->
+            let input, moduleNamesDict =
+                DeduplicateParsedInputModuleName moduleNamesDict parsedFile.ParsedInput
+
+            // The assigned name is part of the version, so that the checks of a renumbered file are not reused.
+            FSharpParsedFile(
+                parsedFile.FileName,
+                (parsedFile :> IFileSnapshot).Version
+                |> Md5Hasher.addString input.QualifiedName.Text,
+                parsedFile.SourceText,
+                input,
+                parsedFile.ParseDiagnostics,
+                parsedFile.WarnScopes
+            ),
+            moduleNamesDict)
+        |> fst
+
     let parseSourceFiles (projectSnapshot: ProjectSnapshotWithSources) tcConfig =
         async {
             let! parsedInputs =
@@ -1683,7 +1691,12 @@ type internal TransparentCompiler
                 |> Seq.map (ComputeParseFile projectSnapshot tcConfig)
                 |> MultipleDiagnosticsLoggers.Parallel
 
-            return ProjectSnapshotBase<_>(projectSnapshot.ProjectConfig, projectSnapshot.ReferencedProjects, parsedInputs)
+            return
+                ProjectSnapshotBase<_>(
+                    projectSnapshot.ProjectConfig,
+                    projectSnapshot.ReferencedProjects,
+                    deduplicateModuleNames parsedInputs
+                )
         }
 
     /// Parse the files of a project, except the implementation files that have a signature file before them.
@@ -1746,7 +1759,12 @@ type internal TransparentCompiler
 
                         FSharpParsedFile(file.FileName, file.Version, file.Source, placeholder, [||], None))
 
-            return ProjectSnapshotBase<_>(projectSnapshot.ProjectConfig, projectSnapshot.ReferencedProjects, parsedFiles)
+            return
+                ProjectSnapshotBase<_>(
+                    projectSnapshot.ProjectConfig,
+                    projectSnapshot.ReferencedProjects,
+                    deduplicateModuleNames parsedFiles
+                )
         }
 
     /// An edit to a file the graph left out can still make it a dependency, so clients have to watch those files too.
@@ -2313,7 +2331,7 @@ type internal TransparentCompiler
 
     let ComputeSemanticClassification (fileName: string, projectSnapshot: ProjectSnapshot) =
         caches.SemanticClassification.Get(
-            projectSnapshot.FileKey fileName,
+            projectSnapshot.FileKeyWithAllFileVersions fileName,
             async {
                 use _ =
                     Activity.start "ComputeSemanticClassification" [| Activity.Tags.fileName, fileName |> Path.GetFileName |> (!!) |]
@@ -2344,7 +2362,7 @@ type internal TransparentCompiler
 
     let ComputeItemKeyStore (fileName: string, projectSnapshot: ProjectSnapshot) =
         caches.ItemKeyStore.Get(
-            projectSnapshot.FileKey fileName,
+            projectSnapshot.FileKeyWithAllFileVersions fileName,
             async {
                 use _ =
                     Activity.start "ComputeItemKeyStore" [| Activity.Tags.fileName, fileName |> Path.GetFileName |> (!!) |]
