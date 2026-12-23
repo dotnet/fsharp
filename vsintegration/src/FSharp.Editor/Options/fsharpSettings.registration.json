@@ -66,25 +66,20 @@
       "hideFromNavigation": true,
       "order": 0
     },
-    "languages.fsharp.performance.intelliSense": {
-      "title": "@Microsoft.VisualStudio.FSharp.UIResources.Strings:IntelliSense_Performance;FSharp.UIResources.dll",
-      "hideFromNavigation": true,
-      "order": 1
-    },
     "languages.fsharp.performance.parallelization": {
       "title": "@Microsoft.VisualStudio.FSharp.UIResources.Strings:Parallelization;FSharp.UIResources.dll",
       "hideFromNavigation": true,
-      "order": 2
+      "order": 1
     },
     "languages.fsharp.performance.findReferences": {
       "title": "@Microsoft.VisualStudio.FSharp.UIResources.Strings:Find_References_Performance;FSharp.UIResources.dll",
       "hideFromNavigation": true,
-      "order": 3
+      "order": 2
     },
     "languages.fsharp.performance.languageService": {
       "title": "@Microsoft.VisualStudio.FSharp.UIResources.Strings:Language_Service_Settings;FSharp.UIResources.dll",
       "hideFromNavigation": true,
-      "order": 4
+      "order": 3
     },
     "languages.fsharp.advanced.blockStructure": {
       "title": "@Microsoft.VisualStudio.FSharp.UIResources.Strings:Block_Structure;FSharp.UIResources.dll",
@@ -326,27 +321,6 @@
       "transientScopesSupported": false,
       "migration": { "roamingOnly": true },
       "order": 2
-    },
-    "languages.fsharp.performance.allowStaleCompletionResults": {
-      "type": "boolean",
-      "placements": [ { "category": "languages.fsharp.performance.intelliSense" } ],
-      "title": "@Microsoft.VisualStudio.FSharp.UIResources.Strings:Enable_Stale_IntelliSense_Results;FSharp.UIResources.dll",
-      "default": true,
-      "transientScopesSupported": false,
-      "migration": { "roamingOnly": true },
-      "order": 3
-    },
-    "languages.fsharp.performance.timeUntilStaleCompletion": {
-      "type": "integer",
-      "title": "@Microsoft.VisualStudio.FSharp.UIResources.Strings:Time_until_stale_completion;FSharp.UIResources.dll",
-      "description": "@FSharp.Editor:UnifiedSettingsStaleCompletionDescription;FSharp.Editor.dll",
-      "minimum": 0,
-      "maximum": 10000,
-      "enableWhen": "${config:languages.fsharp.performance.allowStaleCompletionResults} == 'true'",
-      "default": 2000,
-      "transientScopesSupported": false,
-      "migration": { "roamingOnly": true },
-      "order": 4
     },
     "languages.fsharp.performance.enableParallelReferenceResolution": {
       "type": "boolean",
