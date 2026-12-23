@@ -1162,6 +1162,10 @@ and ModuleStorage =
 
     override _.ToString() = "<ModuleStorage>"
 
+/// Indicate whether a call to the value can be implemented as
+/// a branch. At the moment these are only used for generating branch calls back to
+/// the entry label of the method currently being generated when a direct tailcall is
+/// made in the method itself.
 and BranchCallItem =
 
     | BranchCallClosure of ArityInfo
@@ -1273,10 +1277,9 @@ and IlxGenEnv =
         /// Suppress witnesses when not generating witness-passing code
         suppressWitnesses: bool
 
-        /// Entry label for direct self-recursion.
+        /// For optimizing direct tail recursion to a loop - mark says where to branch to.  Length is 0 or 1.
+        /// REVIEW: generalize to arbitrary nested local loops??
         innerVals: (ValRef * (BranchCallItem * Mark)) list
-
-        decisionJoins: ValMap<Val list * sequel * Mark>
 
         /// Full list of enclosing bound values. First non-compiler-generated element is used to help give nice names for closures and other expressions.
         letBoundVars: ValRef list
@@ -3115,7 +3118,6 @@ let CodeGenThen (cenv: cenv) mgbuf (entryPointInfo, methodName, eenv, alreadyUse
             insideFinallyOrFaultHandler = false
             liveLocals = IntMap.empty ()
             innerVals = innerVals
-            decisionJoins = ValMap.Empty
         }
 
     cgbuf.SetMarkToHere finish
@@ -3896,8 +3898,6 @@ and GenLinearExpr cenv cgbuf eenv expr sequel preSteps (contf: FakeUnit -> FakeU
 
                 contf Fake
 
-    | Expr.Let(bind, body, m, _) when bind.Var.IsDecisionTreeJoin -> GenDecisionTreeJoin cenv cgbuf eenv (bind, body, m) sequel contf
-
     | Expr.Let(bind, body, _, _) ->
 
         if preSteps && GenExprPreSteps cenv cgbuf eenv expr sequel then
@@ -4645,28 +4645,6 @@ and GenApp (cenv: cenv) cgbuf eenv (f, fty, tyargs, curriedArgs, m) sequel =
     let g = cenv.g
 
     match (stripDebugPoints f, tyargs, curriedArgs) with
-    // Decision-tree joins branch even when local optimizations are disabled.
-    | Expr.Val(v, _, _), _, _ when v.Deref.IsDecisionTreeJoin ->
-        match eenv.decisionJoins.TryFind v.Deref with
-        | Some(vs, expected, mark) when
-            not v.IsConstructor
-            && isNil tyargs
-            && vs.Length = curriedArgs.Length
-            && sequelIgnoreEndScopes expected = sequelIgnoreEndScopes sequel
-            ->
-            let stores =
-                List.zip vs curriedArgs
-                |> List.filter (fun (v, e) ->
-                    match stripDebugPoints e with
-                    | Expr.Const(Const.Unit, _, _) -> not v.IsMatchJoinParameter
-                    | _ -> true)
-
-            GenExprs cenv cgbuf eenv (List.map snd stores)
-            stores |> List.rev |> List.iter (fun (v, _) -> GenStoreVal cgbuf eenv v.Range v)
-            CG.EmitInstr cgbuf (pop 0) Push0 (I_br mark.CodeLabel)
-            GenSequelEndScopes cgbuf sequel
-        | _ -> error (InternalError("decision-tree join escaped its continuation", m))
-
     // Look for tailcall to turn into branch
     | Expr.Val(v, _, _), _, _ when
         cenv.options.localOptimizationsEnabled
@@ -8491,57 +8469,6 @@ and GenStaticOptimization cenv cgbuf eenv (staticConditions, e2, e3, m) sequel =
 //-------------------------------------------------------------------------
 // Generate discrimination trees
 //-------------------------------------------------------------------------
-
-and GenDecisionTreeJoin cenv cgbuf eenv (bind: Binding, body, m) sequel contf =
-    let args, joinBody, resultTy =
-        match bind.Expr with
-        | SharedMatchFunction(args, body, ty) -> args, body, ty
-        | _ -> error (InternalError("malformed decision-tree join", m))
-
-    let bodyTy = tyOfExpr cenv.g body
-
-    if not (typeEquiv cenv.g resultTy bodyTy) then
-        error (InternalError("decision-tree join changed its result continuation", m))
-
-    let stackBefore = cgbuf.GetCurrentStack()
-    let startMark, endMark as scopeMarks = StartDelayedLocalScope "decisionJoin" cgbuf
-
-    let eenv =
-        (eenv, args)
-        ||> List.fold (fun eenv v -> snd (AllocLocalVal cenv cgbuf v eenv None scopeMarks))
-
-    let entry = CG.GenerateDelayMark cgbuf "decisionJoin"
-
-    let branchSequel, afterJoin, stackAfterJoin, sequelAfterJoin =
-        GenJoinPoint cenv cgbuf "decision" eenv bodyTy m sequel
-
-    let branchSequel =
-        match branchSequel with
-        | Br mark when isInterfaceTy cenv.g resultTy -> CastThenBr(GenType cenv m eenv.tyenv resultTy, mark)
-        | _ -> branchSequel
-
-    let bodyEnv =
-        { eenv with
-            decisionJoins = eenv.decisionJoins.Add bind.Var (args, branchSequel, entry)
-        }
-
-    // The join follows the body: branches to it with a non-empty stack must go forward (ECMA-335 III.1.7.5).
-    GenLinearExpr cenv cgbuf bodyEnv body branchSequel true (fun Fake ->
-        CG.SetMarkToHere cgbuf entry
-        CG.SetStack cgbuf stackBefore
-
-        // Shared tests report the match line; shared arms mark their own lines, as targets do.
-        match joinBody with
-        | Expr.Match _ when isNil stackBefore -> CG.EmitDebugPoint cgbuf m
-        | _ -> cgbuf.EmitStartOfHiddenCode()
-
-        CG.SetMarkToHere cgbuf startMark
-        GenExpr cenv cgbuf eenv joinBody branchSequel
-        CG.SetMarkToHere cgbuf endMark
-        CG.SetMarkToHere cgbuf afterJoin
-        CG.SetStack cgbuf stackAfterJoin
-        GenSequel cenv eenv.cloc cgbuf sequelAfterJoin
-        contf Fake)
 
 and IsSequelImmediate sequel =
     match sequel with
@@ -13676,7 +13603,6 @@ let GetEmptyIlxGenEnv (g: TcGlobals) ccu =
         letBoundVars = []
         liveLocals = IntMap.empty ()
         innerVals = []
-        decisionJoins = ValMap.Empty
         sigToImplRemapInfo = [] (* "module remap info" *)
         withinSEH = false
         withinExnHandler = false

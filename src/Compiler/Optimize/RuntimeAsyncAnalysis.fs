@@ -140,43 +140,30 @@ let ReduceRuntimeAsyncReturnedClosureApplications (g: TcGlobals) (analyzer: Runt
         | Expr.App(funcExpr, _, _, [], _) -> effectFree funcExpr
         | _ -> false
 
-    let rec apply joins f fty tyargs args m =
-        stackGuard.Guard(fun () -> applyCore joins f fty tyargs args m)
+    let rec apply f fty tyargs args m =
+        stackGuard.Guard(fun () -> applyCore f fty tyargs args m)
 
-    and applyCore joins f fty tyargs args m =
-        // A join body gets its own copy of the arguments, as each match target after the first does.
-        let applyCopy joins body =
-            if List.forall effectFree args then
-                apply joins body (tyOfExpr g body) tyargs (List.map (copyExpr g CloneAll) args) m
-            else
-                None
-
-        let applyRest joins rest =
-            apply joins rest (tyOfExpr g rest) tyargs args m
-
+    and applyCore f fty tyargs args m =
         match f, args with
         | Expr.DebugPoint(_, inner), _ when
             match stripDebugPoints inner with
             | Expr.Lambda _ -> true
             | _ -> false
             ->
-            apply joins inner fty tyargs args m
-        | Expr.DebugPoint(_, inner), _ ->
-            apply joins inner fty tyargs args m
-            |> Option.map (RebuildRuntimeAsyncDebugWrapper f)
-        | RuntimeAsyncDecisionJoin g joins applyCopy applyRest result, _ -> result
-        | RuntimeAsyncConstructionPrefix(body, rebuild), _ -> apply joins body (tyOfExpr g body) tyargs args m |> Option.map rebuild
+            apply inner fty tyargs args m
+        | Expr.DebugPoint(_, inner), _ -> apply inner fty tyargs args m |> Option.map (RebuildRuntimeAsyncDebugWrapper f)
+        | RuntimeAsyncConstructionPrefix(body, rebuild), _ -> apply body (tyOfExpr g body) tyargs args m |> Option.map rebuild
         | Expr.LetRec(bindings, body, mLet, _), _ ->
-            apply joins body (tyOfExpr g body) tyargs args m
+            apply body (tyOfExpr g body) tyargs args m
             |> Option.map (mkLetRecBinds mLet bindings)
         | Expr.Match(point, matchRange, tree, targets, mMatch, _), _ when List.forall effectFree args ->
             // Each target after the first needs its own copy of any values bound by the arguments.
             TryMapRuntimeAsyncMatchTargets g (point, matchRange, tree, targets, mMatch) (fun i body ->
                 let args = if i = 0 then args else List.map (copyExpr g CloneAll) args
-                apply joins body (tyOfExpr g body) tyargs args m)
+                apply body (tyOfExpr g body) tyargs args m)
         | Expr.Lambda(_, _, _, [ _ ], _, _, _), first :: (_ :: _ as rest) when List.forall effectFree rest ->
             let reduced = MakeApplicationAndBetaReduce g (f, fty, [ tyargs ], [ first ], m)
-            apply joins reduced (tyOfExpr g reduced) [] rest m
+            apply reduced (tyOfExpr g reduced) [] rest m
         | Expr.Lambda _, _ :: _ -> Some(MakeApplicationAndBetaReduce g (f, fty, [ tyargs ], args, m))
         | _ when not (analyzer.ContainsSuspension f) && List.forall effectFree args -> Some(mkAppsAux g f fty [ tyargs ] args m)
         | _ -> None
@@ -192,7 +179,7 @@ let ReduceRuntimeAsyncReturnedClosureApplications (g: TcGlobals) (analyzer: Runt
                                fty,
                                tyargs,
                                args,
-                               m) when not args.IsEmpty && analyzer.ContainsSuspension expression -> apply ValMap.Empty f fty tyargs args m
+                               m) when not args.IsEmpty && analyzer.ContainsSuspension expression -> apply f fty tyargs args m
                     | _ -> None)
             RewriteQuotations = false
             StackGuard = stackGuard
@@ -271,7 +258,6 @@ let private TryGetRuntimeAsyncNonPreservableAlias (g: TcGlobals) expr =
 
 let private analyzeRuntimeAsyncExpr (g: TcGlobals) expr =
     let cache = Dictionary<Expr, RuntimeAsyncFlowSummary>(HashIdentity.Reference)
-    let joinBodies = Dictionary<Val, Val list * Expr>(HashIdentity.Reference)
     let stackGuard = StackGuard("AnalyzeRuntimeAsyncFlow")
 
     let rec analyzeExpr expr =
@@ -301,11 +287,6 @@ let private analyzeRuntimeAsyncExpr (g: TcGlobals) expr =
         | Expr.Sequential(expr1, expr2, _, _) -> sequenceRuntimeAsyncFlowSummaries (analyzeExpr expr1) (analyzeExpr expr2)
 
         | Expr.Let(TBind(v, rhs, _), body, _, _) ->
-            if v.IsDecisionTreeJoin then
-                match rhs with
-                | SharedMatchFunction(args, joinBody, _) -> joinBodies[v] <- (args, joinBody)
-                | _ -> error (InternalError("malformed decision-tree join", rhs.Range))
-
             let rhsSummary = analyzeExpr rhs
             let bodySummary = removeRuntimeAsyncBoundVals [ v ] (analyzeExpr body)
 
@@ -430,16 +411,8 @@ let private analyzeRuntimeAsyncExpr (g: TcGlobals) expr =
         | Expr.App(funcExpr, _, _, argGroups, _) ->
             let funcSummary = analyzeExpr funcExpr
 
-            let argsSummary =
-                (funcSummary, argGroups)
-                ||> List.fold (fun summary arg -> sequenceRuntimeAsyncFlowSummaries summary (analyzeExpr arg))
-
-            // A decision-tree join runs its body in place of the call.
-            match stripExpr funcExpr with
-            | Expr.Val(vref, _, _) when vref.IsLocalRef && joinBodies.ContainsKey vref.Deref ->
-                let args, joinBody = joinBodies[vref.Deref]
-                sequenceRuntimeAsyncFlowSummaries argsSummary (removeRuntimeAsyncBoundVals args (analyzeExpr joinBody))
-            | _ -> argsSummary
+            (funcSummary, argGroups)
+            ||> List.fold (fun summary arg -> sequenceRuntimeAsyncFlowSummaries summary (analyzeExpr arg))
 
         | Expr.Obj(_, _, _, ctorCall, _, _, _) -> analyzeExpr ctorCall
 

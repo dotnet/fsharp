@@ -1884,9 +1884,6 @@ let ExprMayHaveFrameLocalAllocation expr =
                     if found then true else
                     match expr with
                     | Expr.Op (TOp.ILAsm (instrs, _), _, _, _) when List.exists instrIsFrameLocal instrs -> true
-                    // A decision-tree join is code of the enclosing method, not a separate one.
-                    | Expr.Let (TBind (v, SharedMatchFunction (_, joinBody, _), _), body, _, _) when v.IsDecisionTreeJoin ->
-                        recurseF (recurseF false joinBody) body
                     | Expr.Lambda _
                     | Expr.TyLambda _ -> false
                     | Expr.Quote (_, dataCell, _, _, _) ->
@@ -1922,11 +1919,6 @@ let rec CallableExprMayHaveFrameLocalAllocation g expr exprTy =
         let _, _, body, _ = stripTopLambda (expr, exprTy)
         ExprMayHaveFrameLocalAllocation body
 
-let HasDecisionTreeJoins =
-    ExistsExpr (function
-        | Expr.Let(TBind(v, _, _), _, _, _) -> v.IsDecisionTreeJoin
-        | _ -> false)
-
 let TryEliminateBinding cenv env bind e2 _m =
     let g = cenv.g
 
@@ -1935,7 +1927,7 @@ let TryEliminateBinding cenv env bind e2 _m =
     if not (cenv.optimizing && cenv.settings.EliminateImmediatelyConsumedLocals()) &&
        not vspec1.IsCompilerGenerated then
        None
-    elif vspec1.IsFixed || vspec1.IsDecisionTreeJoin then None
+    elif vspec1.IsFixed then None
     elif vspec1.InlineInfo = ValInline.InlinedDefinition then None
     elif vspec1.LogicalName.StartsWithOrdinal stackVarPrefix ||
          vspec1.LogicalName.Contains suffixForVariablesThatMayNotBeEliminated then None
@@ -2287,7 +2279,7 @@ let ExpandStructuralBindingRaw cenv expr =
 // formal arguments in method calls.
 let rec RearrangeTupleBindings expr fin =
     match expr with
-    | Expr.Let (bind, body, m, _) when not bind.Var.IsDecisionTreeJoin ->
+    | Expr.Let (bind, body, m, _) ->
         match RearrangeTupleBindings body fin with
         | Some b -> Some (mkLetBind m bind b)
         | None -> None
@@ -4369,7 +4361,7 @@ and StripPreComputationsFromComputedFunction g f0 args mkApp =
     // There may be more than one because of multiple 'match' branches.
     let rec strip (f: Expr) : Expr list * (Expr list -> Expr) =
         match stripExpr f with
-        | Expr.Let (bind, bodyExpr, m, _) when not bind.Var.IsDecisionTreeJoin ->
+        | Expr.Let (bind, bodyExpr, m, _) ->
             let fs, remake = strip bodyExpr
             fs, (remake >> mkLetBind m bind)
 
@@ -4831,7 +4823,6 @@ and ComputeSplitToMethodCondition flag threshold cenv env (e: Expr, einfo) =
      fvs.FreeLocals |> Zset.forall (fun v ->
           // no direct-self-recursive references
           not (env.dontSplitVars.ContainsVal v) &&
-          not v.IsDecisionTreeJoin &&
           (v.ValReprInfo.IsSome ||
             // All the free variables (apart from things with an arity, i.e. compiled as methods) should be normal, i.e. not base/this etc.
             (v.BaseOrThisInfo = NormalVal &&
@@ -5006,17 +4997,8 @@ and OptimizeBinding cenv isRec env (TBind(vref, expr, spBind)) =
             // Bodies of inline bindings are prepared for export (optimized later, at the expansion
             // site), which is why diagnostics depending on a complete environment are suppressed.
             let cenv = if vref.InlineInfo.ShouldInline then { cenv with optimizing=false} else cenv
-            let exprOptimized, einfo =
-                if vref.IsDecisionTreeJoin then
-                    match expr with
-                    | SharedMatchFunction(args, body, bodyTy) ->
-                        let body, info = OptimizeExpr cenv (BindInternalValsToUnknown cenv args env) body
-                        mkLambdas g expr.Range [] args (body, bodyTy),
-                        { info with HasEffect = false; Info = UnknownValue }
-                    | _ -> error (InternalError("malformed decision-tree join", expr.Range))
-                else
-                    let arityInfo = InferValReprInfoOfBinding g AllowTypeDirectedDetupling.No vref expr
-                    OptimizeLambdas (Some vref) cenv env arityInfo expr vref.Type
+            let arityInfo = InferValReprInfoOfBinding g AllowTypeDirectedDetupling.No vref expr
+            let exprOptimized, einfo = OptimizeLambdas (Some vref) cenv env arityInfo expr vref.Type
             let size = localVarSize
             exprOptimized, {einfo with FunctionSize=einfo.FunctionSize+size; TotalSize = einfo.TotalSize+size}
 
@@ -5028,23 +5010,11 @@ and OptimizeBinding cenv isRec env (TBind(vref, expr, spBind)) =
 
         // Trim out optimization information for large lambdas we'll never inline
         // Trim out optimization information for expressions that call protected members
-        // A shared guard that suspends stays inlinable into its runtime-async method.
-        let keepsSuspension =
-            vref.IsCompilerGenerated
-            && (match expr with SharedMatchFunction _ -> true | _ -> false)
-            && ExistsExpr (IsRuntimeAsyncSuspensionExpr g) exprOptimized
-
-        if keepsSuspension && not vref.IsDecisionTreeJoin then
-            vref.SetInlineInfo ValInline.Always
         let rec cut ivalue =
             match ivalue with
             | CurriedLambdaValue (_, arities, size, body, _) ->
-                if keepsSuspension then
-                    ivalue
-                elif size > (cenv.settings.lambdaInlineThreshold + arities + 2)
-                   || HasDecisionTreeJoins body
-                   || (vref.IsCompilerGenerated && size > callSize + arities
-                       && (match expr with SharedMatchFunction _ -> true | _ -> false)) then
+                if size > (cenv.settings.lambdaInlineThreshold + arities + 2) then
+                    // Discarding lambda for large binding
                     UnknownValue
                 elif vref.IsCompiledAsTopLevel && RuntimeAsyncAnalyzer(g).ContainsRuntimeAsyncCode body then
                     // Discarding lambda because consumers without the runtime-async feature would inline it
@@ -5066,15 +5036,10 @@ and OptimizeBinding cenv isRec env (TBind(vref, expr, spBind)) =
             | UnknownValue | ConstValue _ | ConstExprValue _ -> ivalue
             | SizeValue(_, a) -> MakeSizedValueInfo (cut a)
 
-        let einfo =
-            if vref.ShouldInline || vref.InlineIfLambda then
-                // A join is code of one method. An inline body prepared for export must not carry one; a callback copy gets fresh joins.
-                if (vref.ShouldInline || not cenv.optimizing) && HasDecisionTreeJoins exprOptimized then { einfo with Info = UnknownValue } else einfo
-            else
-                { einfo with Info = cut einfo.Info }
+        let einfo = if vref.ShouldInline || vref.InlineIfLambda then einfo else {einfo with Info = cut einfo.Info }
 
         let einfo =
-            if (not keepsSuspension && not vref.ShouldInline && not vref.InlineIfLambda && not cenv.settings.KeepOptimizationValues) ||
+            if (not vref.ShouldInline && not vref.InlineIfLambda && not cenv.settings.KeepOptimizationValues) ||
 
                // Bug 4916: do not record inline data for initialization trigger expressions
                // Note: we can't eliminate these value infos at the file boundaries because that would change initialization

@@ -26,27 +26,8 @@ let RebuildRuntimeAsyncDebugWrapper wrapper body =
 let (|RuntimeAsyncConstructionPrefix|_|) expr =
     match expr with
     | RuntimeAsyncDebugWrapper body -> ValueSome(body, RebuildRuntimeAsyncDebugWrapper expr)
-    | Expr.Let(binding, body, m, _) when not binding.Var.IsDecisionTreeJoin -> ValueSome(body, mkLetBind m binding)
+    | Expr.Let(binding, body, m, _) -> ValueSome(body, mkLetBind m binding)
     | Expr.Sequential(first, body, NormalSeq, m) -> ValueSome(body, fun body -> Expr.Sequential(first, body, NormalSeq, m))
-    | _ -> ValueNone
-
-/// Rewrites a decision-tree join's result once in its body and redirects its calls to the rewritten join.
-/// Expanding the join at each call instead would copy shared states once per path.
-[<return: Struct>]
-let (|RuntimeAsyncDecisionJoin|_|) g (joins: ValMap<Expr>) mapBody mapRest expr =
-    match expr with
-    | Expr.Let(TBind(join, SharedMatchFunction(args, body, _), _), rest, m, _) when join.IsDecisionTreeJoin ->
-        mapBody joins body
-        |> Option.bind (fun body ->
-            let v, e, bind =
-                mkCompGenLocalAndInvisibleBind g join.LogicalName m (mkLambdas g m [] args (body, tyOfExpr g body))
-
-            v.SetIsDecisionTreeJoin()
-            mapRest (joins.Add join e) rest |> Option.map (mkLetBind m bind))
-        |> ValueSome
-    | Expr.App(Expr.Val(join, _, _), _, [], args, m) when join.IsLocalRef && joins.ContainsVal join.Deref ->
-        let e = joins[join.Deref]
-        ValueSome(Some(mkApps g ((e, tyOfExpr g e), [], args, m)))
     | _ -> ValueNone
 
 let TryMapRuntimeAsyncMatchTargets (g: TcGlobals) matchInfo mapTarget =

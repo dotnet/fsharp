@@ -520,8 +520,7 @@ let MakeInnerEnv addOpenToNameEnv env nm moduleKind =
     MakeInnerEnvWithAcc addOpenToNameEnv env nm moduleTyAcc moduleKind, moduleTyAcc
 
 /// Make an environment suitable for processing inside a type definition
-let MakeInnerEnvForTyconRef env (tcref: TyconRef) isExtrinsicExtension =
-    let env = if env.ePreserveMatchShape then env else env.WithReflectedDefinition(tcref.Deref)
+let MakeInnerEnvForTyconRef env tcref isExtrinsicExtension =
     if isExtrinsicExtension then
         // Extension members don't get access to protected stuff
         env
@@ -5648,16 +5647,11 @@ and TcExprFlex (cenv: cenv) flex compat (desiredTy: TType) (env: TcEnv) tpenv (s
         TcExprFlex2 cenv desiredTy env false tpenv synExpr
 
 and TcExprFlex2 (cenv: cenv) desiredTy env isMethodArg tpenv synExpr =
-    let env = if isMethodArg then env.WithPreservedMatchShape else env
     TcExpr cenv (MustConvertTo (isMethodArg, desiredTy)) env tpenv synExpr
 
-and TcExpr (cenv: cenv) (ty: OverallTy) (env: TcEnv) tpenv (synExpr: SynExpr) =
+and TcExpr (cenv: cenv) ty (env: TcEnv) tpenv (synExpr: SynExpr) =
 
     let g = cenv.g
-    let env =
-        if not env.ePreserveMatchShape && (isLinqExpressionTy g ty.Commit || isQuotedExprTy g ty.Commit) then
-            env.WithPreservedMatchShape
-        else env
 
     // Guard the stack for deeply nested expressions
     cenv.stackGuard.Guard(fun () ->
@@ -8737,7 +8731,7 @@ and TcForEachExpr cenv overallTy env tpenv (seqExprOnly, isFromSource, synPat, s
 
         let compileMatch () =
             CompilePatternForMatch
-                cenv env synEnumExpr.Range pat.Range false true IgnoreWithWarning (elemVar, [], None)
+                cenv env synEnumExpr.Range pat.Range false IgnoreWithWarning (elemVar, [], None)
                 [MatchClause(pat, None, TTarget(valsDefinedByMatching, bodyExpr, None), mIn)]
                 enumElemTy
                 overallTy.Commit
@@ -8809,7 +8803,7 @@ and TcQuotationExpr cenv overallTy env tpenv (_oper, raw, ast, isFromQueryExpres
     UnifyTypes cenv env m overallTy.Commit (if raw then mkRawQuotedExprTy g else mkQuotedExprTy g astTy)
 
     // Check the expression
-    let expr, tpenv = TcExpr cenv (MustEqual astTy) env.WithPreservedMatchShape tpenv ast
+    let expr, tpenv = TcExpr cenv (MustEqual astTy) env tpenv ast
 
     // Wrap the expression
     let expr = Expr.Quote (expr, ref None, isFromQueryExpression, m, overallTy.Commit)
@@ -9195,7 +9189,7 @@ and TcApplicationThen (cenv: cenv) (overallTy: OverallTy) env tpenv mExprAndArg 
 
             checkLanguageFeatureRuntimeAndRecover cenv.infoReader LanguageFeature.RuntimeAsync m
 
-            let arg, tpenv = TcExprFlex2 cenv bodyResultTy env.WithPreservedMatchShape false tpenv synArg
+            let arg, tpenv = TcExprFlex2 cenv bodyResultTy env false tpenv synArg
             let marker =
                 Expr.App(Expr.Val(vref, flags, m), vref.Type, markerTyargs, [ arg ], mExprAndArg)
 
@@ -11712,13 +11706,6 @@ and TcNormalizedBinding declKind (cenv: cenv) env tpenv overallTy safeThisValOpt
 
         let isVolatile = hasFlag valAttribFlags WellKnownValAttributes.VolatileFieldAttribute
         let inlineFlag = ComputeInlineFlag memberFlagsOpt isInline isMutable g valAttribs mBinding
-        let envinner =
-            if inlineFlag.ShouldInline
-               || hasFlag valAttribFlags (WellKnownValAttributes.ReflectedDefinitionAttribute_True
-                                          ||| WellKnownValAttributes.ReflectedDefinitionAttribute_False
-                                          ||| WellKnownValAttributes.InlineIfLambdaAttribute) then
-                envinner.WithPreservedMatchShape
-            else envinner
 
         let argAttribs =
             spatsL |> List.map (SynInfo.InferSynArgInfoFromSimplePats >> List.map (SynInfo.AttribsOfArgData >> TcAttrs AttributeTargets.Parameter false))
@@ -12465,7 +12452,7 @@ and TcLetBinding (cenv: cenv) isUse env containerInfo declKind tpenv (synBinds, 
         let mkPatBind (bodyExpr, bodyExprTy) =
             let valsDefinedByMatching = ListSet.remove valEq patternInputTmp allValsDefinedByPattern
             let clauses = [MatchClause(checkedPat2, None, TTarget(valsDefinedByMatching, bodyExpr, None), m)]
-            let matchExpr = CompilePatternForMatch cenv env m m true (not declKind.IsConvertToLinearBindings) ThrowIncompleteMatchException (patternInputTmp, generalizedTypars, Some rhsExpr) clauses tauTy bodyExprTy
+            let matchExpr = CompilePatternForMatch cenv env m m true ThrowIncompleteMatchException (patternInputTmp, generalizedTypars, Some rhsExpr) clauses tauTy bodyExprTy
 
             let matchExpr =
                 if declKind.IsConvertToLinearBindings then
@@ -13195,7 +13182,7 @@ and TcLetrecBinding
 
     let g = cenv.g
 
-    let (RecursiveBindingInfo(_, _, enclosingDeclaredTypars, _, vspec, explicitTyparInfo, PrelimValReprInfo(argInfos, _), _, baseValOpt, safeThisValOpt, safeInitInfo, _, tau, declKind)) = rbind.RecBindingInfo
+    let (RecursiveBindingInfo(_, _, enclosingDeclaredTypars, _, vspec, explicitTyparInfo, _, _, baseValOpt, safeThisValOpt, safeInitInfo, _, tau, declKind)) = rbind.RecBindingInfo
 
     let allDeclaredTypars = enclosingDeclaredTypars @ rbind.RecBindingInfo.DeclaredTypars
 
@@ -13227,7 +13214,6 @@ and TcLetrecBinding
 
     // Members can access protected members of parents of the type, and private members in the type
     let envRec = MakeInnerEnvForMember envRec vspec
-    let envRec = if isNil argInfos then envRec.WithPreservedMatchShape else envRec
 
     let checkedBind, tpenv =
         TcNormalizedBinding declKind cenv envRec tpenv tau safeThisValOpt safeInitInfo (enclosingDeclaredTypars, explicitTyparInfo) rbind.SyntacticBinding

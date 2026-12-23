@@ -1029,22 +1029,18 @@ type private MemoKey =
     { Frontiers: FrontierKey list
       Captured: Stamp list }
 
-[<RequireQualifiedAccess; NoEquality; NoComparison>]
-type private MemoJoin =
-    | Target of int
-    | Thunk of Expr * TType
-
+/// Hits counts visits to one state; the thunk is built only once it is visited past the threshold.
 [<NoEquality; NoComparison>]
 type private MemoEntry =
     { mutable Hits: int
-      Parameters: Lazy<Val list voption>
-      Join: Lazy<MemoJoin> }
+      IsPromotable: Lazy<bool>
+      JoinThunk: Lazy<Expr * TType> }
 
+/// Off for the throwaway diagnostics pass and for matches that cannot blow up in the first place.
 [<RequireQualifiedAccess>]
 type private JoinPromotion =
     | Disabled
-    | States
-    | StatesAndGuards
+    | Enabled
 
 /// Rethrow an exception from a position that is not a real .NET exception handler, such as the handler
 /// function a computation expression builder is given to simulate one. The IL 'rethrow' instruction is not
@@ -1084,28 +1080,10 @@ let mkThrowUsingEDICapture (infoReader: InfoReader) tcVal m resultTy exnExpr =
     | _ ->
         mkThrow m resultTy exnExpr
 
-let private isThunkableTy g m ty = not (isByrefLikeTy g m ty) && not (isByrefTy g ty)
-
-// The full body includes clause targets, which may contain constructs that cannot move into a lambda.
-let private tryShareableFreeLocals g amap m allowMutable returnTy body =
-    let fvs = freeInExpr (CollectLocalsWithStackGuard()) body
-    if not (fvs.UsesUnboundRethrow || fvs.UsesMethodLocalConstructs)
-       && not (fvs.ContainsILFieldAccess && exprReferencesProtectedILField amap body)
-       && isThunkableTy g m returnTy
-       && fvs.FreeLocals
-          |> Internal.Utilities.Collections.Zset.forall (fun v ->
-              v.ValReprInfo.IsSome
-              || (v.BaseOrThisInfo = NormalVal
-                  && isThunkableTy g m v.Type
-                  && not (IsGenericValWithGenericConstraints g v)
-                  && (allowMutable || not (v.IsMutable || v.IsDecisionTreeJoin)))) then ValueSome fvs.FreeLocals
-    else ValueNone
-
 let private CompilePatternBasic
         (g: TcGlobals) denv amap tcVal infoReader mExpr mMatch
         warnOnUnused
         warnOnIncomplete
-        preserveMatchShape
         (joinPromotion: JoinPromotion)
         actionOnFailure
         (origInputVal, origInputValTypars, _origInputExprOpt: Expr option)
@@ -1116,21 +1094,13 @@ let private CompilePatternBasic
     // Note the input expression has already been evaluated and saved into a variable,
     // hence no need for a new sequence point.
     let matchBuilder = MatchBuilder (DebugPointAtBinding.NoneAtInvisible, mExpr)
-    let localActions = ResizeArray<Val list * Expr ref * Expr>()
-    clauses |> List.iter (fun clause ->
-        let (TTarget(vs, body, flags)) = clause.Target
-        if not preserveMatchShape && not joinPromotion.IsDisabled then
-            let cell = ref body
-            localActions.Add(vs, cell, body)
-            matchBuilder.AddTarget(TTarget(vs, Expr.Link cell, flags)) |> ignore
-        else
-            matchBuilder.AddTarget clause.Target |> ignore)
+    clauses |> List.iter (fun clause -> matchBuilder.AddTarget clause.Target |> ignore)
 
     // Add the incomplete or rethrow match clause on demand,
     // printing a warning if necessary (only if it is ever exercised).
-    let mutable incompleteTarget = None
+    let mutable firstIncompleteMatchClauseWithThrowExpr = None
     let warningsGenerated = ResizeArray<CounterExampleType>(2)
-    let getIncompleteMatchTarget refuted =
+    let getIncompleteMatchClause refuted =
         // Emit the incomplete match warning.
         if warnOnIncomplete then
             match actionOnFailure with
@@ -1176,8 +1146,8 @@ let private CompilePatternBasic
             | IgnoreWithWarning ->
                 mkUnit g mMatch
 
-        match incompleteTarget with
-        | Some target -> target
+        match firstIncompleteMatchClauseWithThrowExpr with
+        | Some c -> c
         | None ->
             // We don't emit a sequence point at any of the above cases because they don't correspond to user code.
             //
@@ -1185,12 +1155,24 @@ let private CompilePatternBasic
             // the exception is filtered successfully then we will run the handler and hit the sequence point there.
             // That sequence point will have the pattern variables bound, which is exactly what we want.
             let tg = TTarget([], throwExpr(), None)
-            let targetIndex = matchBuilder.AddTarget tg
-            incompleteTarget <- Some targetIndex
-            targetIndex
+            let _ = matchBuilder.AddTarget tg
+            let clause = MatchClause(TPat_wild mMatch, None, tg, mMatch)
+            firstIncompleteMatchClauseWithThrowExpr <- Some clause
+            clause
 
+    // Helpers to get the variables bound at a target.
+    // We conceptually add a dummy clause that will always succeed with a "throw".
     let clausesA = Array.ofList clauses
     let nClauses = clausesA.Length
+    let GetClause i refuted =
+        if i < nClauses then
+            clausesA[i]
+        elif i = nClauses then getIncompleteMatchClause refuted
+        else failwith "GetClause"
+
+    let GetValsBoundByClause i refuted = (GetClause i refuted).BoundVals
+
+    let GetWhenGuardOfClause i refuted = (GetClause i refuted).GuardExpr
 
     // Different uses of parameterized active patterns have different identities as far as paths are concerned.
     // Here we generate unique numbers that are completely different to any stamp by using negative numbers.
@@ -1205,100 +1187,68 @@ let private CompilePatternBasic
 
     // The main recursive loop of the pattern match compiler.
 
+    // Repeated states stay inline until the threshold, preserving ordinary match output.
     let stackGuard = StackGuard("InvestigateFrontiers")
-    let joinPromotionThreshold = if preserveMatchShape then 32 else 1
-    let isThunkableTy = isThunkableTy g mExpr
+    let joinPromotionThreshold = 32
+    let isThunkableTy ty = not (isByrefLikeTy g mExpr ty) && not (isByrefTy g ty)
 
+    // Promoted states are let-bound thunks, not shared TTargets: re-entering a TTarget embeds a
+    // copy of the target array, so nested promotions compound (measured: 167MB vs 1.4MB at N=48).
     let joinBindings = ResizeArray<Binding>()
-    let guardBindings = ResizeArray<Binding>()
-    let memo =
-        if joinPromotion.IsDisabled then ValueNone
-        else ValueSome(struct (Dictionary<MemoKey, MemoEntry>(), Dictionary<obj, int>(HashIdentity.Reference)))
-    let guardMemo =
-        if not preserveMatchShape && joinPromotion.IsStatesAndGuards then ValueSome(Dictionary<int, Expr ref>())
-        else ValueNone
+    let frontierMemo = Dictionary<MemoKey, MemoEntry>()
 
-    let tryShareableFreeLocals = tryShareableFreeLocals g amap mExpr
-
-    let bindSharedFunction isLocal m vs (body, returnTy) =
-        let parameters, body =
-            if preserveMatchShape then
-                let parameters = vs |> List.map (fun (v: Val) -> fst (mkCompGenLocal m "joinCap" v.Type))
-                let remap =
-                    { Remap.Empty with
-                        valRemap = ValMap.OfList (List.map2 (fun v p -> v, mkLocalValRef p) vs parameters) }
-                parameters, remapExpr g CloneAll remap body
-            else
-                vs, body
-        let unitV, _ = mkCompGenLocal m "unitArg" g.unit_ty
-        if not preserveMatchShape then unitV.SetIsMatchJoinParameter()
-        let lambda = mkLambdas g m [] (parameters @ [unitV]) (body, returnTy)
-        let lambda = if preserveMatchShape then lambda else copyExprForExecutableSharing g lambda
-        let name = if preserveMatchShape then "joinThunk" elif isLocal then "matchJoin" else "guardJoin"
-        let v, e, bind = mkCompGenLocalAndInvisibleBind g name m lambda
-        if isLocal then v.SetIsDecisionTreeJoin()
-        (if isLocal then joinBindings else guardBindings).Add bind
-        e, v.Type
-
-    let callSharedFunction m vs (e, ty) =
-        let args = List.map (exprForVal m) vs @ [mkUnit g m]
-        mkApps g ((e, ty), [], args, m)
-
-    let sharedActions =
-        [| for vs, cell, body in localActions ->
-            struct (
-                lazy ((tryShareableFreeLocals true resultTy body).IsSome
-                      && List.forall (fun (v: Val) -> isThunkableTy v.Type && not v.IsMutable) vs),
-                lazy (cell.Value <- callSharedFunction mMatch vs (bindSharedFunction true mMatch vs (body, resultTy)))
-            ) |]
-
-    let shareGuard i (vs: Val list) (whenExpr: Expr) =
-        match guardMemo with
-        | ValueSome guardMemo ->
-            match guardMemo.TryGetValue i with
-            | false, _ ->
-                let cell = ref whenExpr
-                guardMemo.Add(i, cell)
-                Expr.Link cell
-            | true, cell ->
-                // A guard moves into a closure, which cannot suspend the enclosing runtime async method.
-                let shareable =
-                    obj.ReferenceEquals(cell.Value, whenExpr)
-                    && not (RuntimeAsync.ExistsExpr (RuntimeAsync.IsRuntimeAsyncSuspensionExpr g) whenExpr)
-                match if shareable then tryShareableFreeLocals false g.bool_ty whenExpr else ValueNone with
-                | ValueSome free ->
-                    let vs = vs |> List.filter (fun v -> free.Contains v)
-                    let guard = bindSharedFunction false whenExpr.Range vs (whenExpr, g.bool_ty)
-                    cell.Value <- mkDebugPoint whenExpr.Range (callSharedFunction whenExpr.Range vs guard)
-                | ValueNone -> ()
-                Expr.Link cell
-        | ValueNone -> whenExpr
+    // The full body includes clause targets, which may contain constructs that cannot move into a lambda.
+    let isLiftableJoinBody body =
+        let fvs = freeInExpr (CollectLocalsWithStackGuard()) body
+        not fvs.UsesUnboundRethrow
+        && not fvs.UsesMethodLocalConstructs
+        && not (fvs.ContainsILFieldAccess && exprReferencesProtectedILField amap body)
+        && isThunkableTy resultTy
+        && fvs.FreeLocals
+           |> Internal.Utilities.Collections.Zset.forall (fun v ->
+               v.ValReprInfo.IsSome
+               || (v.BaseOrThisInfo = NormalVal
+                   && isThunkableTy v.Type
+                   && not (IsGenericValWithGenericConstraints g v)
+                   && not v.IsMutable))
 
     // Reference identities make key collisions conservative: distinct nodes never fuse.
-    let nodeId (ids: Dictionary<obj, int>) (node: obj) =
-        match ids.TryGetValue node with
-        | true, v -> v
-        | _ ->
-            let v = ids.Count
-            ids[node] <- v
-            v
+    let patternNodeId =
+        let ids = System.Collections.Generic.Dictionary<Pattern, int>(HashIdentity.Reference)
+        fun (pat: Pattern) ->
+            match ids.TryGetValue pat with
+            | true, v -> v
+            | _ ->
+                let v = ids.Count
+                ids[pat] <- v
+                v
 
-    let rec boundExprKey ids (e: Expr) =
+    let boundExprNodeId =
+        let ids = System.Collections.Generic.Dictionary<Expr, int>(HashIdentity.Reference)
+        fun (e: Expr) ->
+            match ids.TryGetValue e with
+            | true, v -> v
+            | _ ->
+                let v = ids.Count
+                ids[e] <- v
+                v
+
+    let rec boundExprKey (e: Expr) =
         match stripDebugPoints e with
         | Expr.Val(vref, _, _) -> BoundExprKey.Local vref.Stamp
-        | Expr.Op(TOp.TupleFieldGet(_, j), _, [ arg ], _) -> BoundExprKey.TupleField(j, boundExprKey ids arg)
-        | Expr.Op(TOp.ValFieldGet(RecdFieldRef(tcref, nm)), _, [ arg ], _) -> BoundExprKey.RecdField(tcref.Stamp, nm, boundExprKey ids arg)
-        | Expr.Op(TOp.UnionCaseFieldGet(UnionCaseRef(tcref, nm), j), _, [ arg ], _) -> BoundExprKey.UnionField(tcref.Stamp, nm, j, boundExprKey ids arg)
-        | Expr.Op(TOp.Coerce, _, [ arg ], _) -> BoundExprKey.Coerce(boundExprKey ids arg)
-        | _ -> BoundExprKey.Opaque(nodeId ids (e :> obj))
+        | Expr.Op(TOp.TupleFieldGet(_, j), _, [ arg ], _) -> BoundExprKey.TupleField(j, boundExprKey arg)
+        | Expr.Op(TOp.ValFieldGet(RecdFieldRef(tcref, nm)), _, [ arg ], _) -> BoundExprKey.RecdField(tcref.Stamp, nm, boundExprKey arg)
+        | Expr.Op(TOp.UnionCaseFieldGet(UnionCaseRef(tcref, nm), j), _, [ arg ], _) -> BoundExprKey.UnionField(tcref.Stamp, nm, j, boundExprKey arg)
+        | Expr.Op(TOp.Coerce, _, [ arg ], _) -> BoundExprKey.Coerce(boundExprKey arg)
+        | _ -> BoundExprKey.Opaque(boundExprNodeId e)
 
-    let memoKeyOf nodeIds frontiers capturedVals =
+    let memoKeyOf frontiers capturedVals =
         { Frontiers =
             frontiers
             |> List.map (fun (Frontier(i, actives, valMap)) ->
                 { Clause = i
-                  Actives = actives |> List.map (fun (Active(path, _, pat)) -> pathKey path, nodeId nodeIds (pat :> obj))
-                  Bound = [ for KeyValue(stamp, e) in valMap.Contents -> stamp, boundExprKey nodeIds e ] })
+                  Actives = actives |> List.map (fun (Active(path, _, pat)) -> pathKey path, patternNodeId pat)
+                  Bound = [ for KeyValue(stamp, e) in valMap.Contents -> stamp, boundExprKey e ] })
           Captured = capturedVals |> List.map (fun (v: Val) -> v.Stamp) }
 
     // The match input stays in scope at the outer join binding; only tree-bound locals need parameters.
@@ -1306,7 +1256,7 @@ let private CompilePatternBasic
         let acc = System.Collections.Generic.Dictionary<Stamp, Val>()
         let addFreeLocals (e: Expr) =
             for v in Internal.Utilities.Collections.Zset.elements (freeInExpr CollectLocals e).FreeLocals do
-                if v.Stamp <> origInputVal.Stamp && (preserveMatchShape || not v.IsMutable) then acc[v.Stamp] <- v
+                if v.Stamp <> origInputVal.Stamp then acc[v.Stamp] <- v
         for Frontier(_, actives, valMap) in frontiers do
             for Active(_, subexpr, _) in actives do
                 addFreeLocals (GetSubExprOfInput subexpr)
@@ -1314,10 +1264,11 @@ let private CompilePatternBasic
                 addFreeLocals boundExpr
         acc.Values |> List.ofSeq |> List.sortBy (fun v -> v.Stamp)
 
-    let addJoinTarget join (caps: Val list) =
+    let callJoinThunk (joinE: Expr) (joinThunkTy: TType) (caps: Val list) =
         let targetParams = caps |> List.map (fun v -> fst (mkCompGenLocal mMatch "joinArg" v.Type))
-        let call = callSharedFunction mMatch targetParams join
-        matchBuilder.AddTarget(TTarget(targetParams, call, None))
+        let args = (targetParams |> List.map (exprForVal mMatch)) @ [mkUnit g mMatch]
+        let idx = matchBuilder.AddTarget(TTarget(targetParams, mkApps g ((joinE, joinThunkTy), [], args, mMatch), None))
+        TDSuccess(caps |> List.map (exprForVal mMatch), idx)
 
     let rec InvestigateFrontiers refuted frontiers =
         Cancellable.CheckAndThrow()
@@ -1330,7 +1281,6 @@ let private CompilePatternBasic
 
             // Check to see if we've got a succeeding clause. There may still be a 'when' condition for the clause.
             match active with
-            | [] when i = nClauses -> TDSuccess([], getIncompleteMatchTarget refuted)
             | [] -> CompileSuccessPointAndGuard i refuted valMap rest
 
             | _ ->
@@ -1364,77 +1314,58 @@ let private CompilePatternBasic
                     finalDecisionTree
 
     and CompileSuccessPointAndGuard i refuted valMap rest =
-        let clause = clausesA[i]
-        let vs2 = clause.BoundVals
+        let vs2 = GetValsBoundByClause i refuted
         let es2 =
             vs2 |> List.map (fun v ->
                 match valMap.TryFind v with
                 | None -> mkUnit g v.Range
                 | Some res -> res)
         let successTree = TDSuccess(es2, i)
-        match clause.GuardExpr with
+        match GetWhenGuardOfClause i refuted with
         | Some whenExpr ->
             let m = whenExpr.Range
-            let whenExprWithBindings = mkLetsFromBindings m (mkInvisibleBinds vs2 es2) (shareGuard i vs2 whenExpr)
+            let whenExprWithBindings = mkLetsFromBindings m (mkInvisibleBinds vs2 es2) whenExpr
             let failureTree = investigateMemoized (RefutedWhenClause :: refuted) rest
             mkBoolSwitch m whenExprWithBindings successTree failureTree
 
         | None -> successTree
 
     and investigateMemoized refuted frontiers =
-        match memo with
-        | ValueNone ->
+        if joinPromotion = JoinPromotion.Disabled then
             InvestigateFrontiers refuted frontiers
-        | ValueSome(struct (frontierMemo, nodeIds)) ->
+        else
             let capturedVals = capturedValsOfFrontiers frontiers
-            let key = memoKeyOf nodeIds frontiers capturedVals
+            let key = memoKeyOf frontiers capturedVals
             match frontierMemo.TryGetValue key with
             | true, state ->
                 state.Hits <- state.Hits + 1
-                match if state.Hits > joinPromotionThreshold then state.Parameters.Value else ValueNone with
-                | ValueSome parameters ->
-                    let target =
-                        match state.Join.Value with
-                        | MemoJoin.Target target -> target
-                        | MemoJoin.Thunk(e, ty) -> addJoinTarget (e, ty) parameters
-                    TDSuccess(parameters |> List.map (exprForVal mMatch), target)
-                | ValueNone ->
+                if state.Hits > joinPromotionThreshold && state.IsPromotable.Value then
+                    let joinE, joinThunkTy = state.JoinThunk.Value
+                    callJoinThunk joinE joinThunkTy capturedVals
+                else
                     InvestigateFrontiers refuted frontiers
             | _ ->
                 let subtree = InvestigateFrontiers refuted frontiers
-                let makeJoinBody () =
-                    mkAndSimplifyMatch DebugPointAtBinding.NoneAtInvisible mExpr mMatch resultTy subtree (matchBuilder.CloseTargets())
-                let joinBody = lazy (makeJoinBody())
-                let subtreeTargets = lazy (accTargetsOfDecisionTree subtree [] |> List.distinct)
-                let usedActions = lazy (subtreeTargets.Value |> List.filter (fun i -> i < sharedActions.Length))
-                // Each path to the incomplete target can show a different counterexample.
-                let keepsWarnings () =
-                    not warnOnIncomplete
-                    || incompleteTarget
-                       |> Option.forall (fun target -> not (List.contains target subtreeTargets.Value))
-                // Frontiers shadowed by an earlier clause can capture locals that the join body never reads.
-                let parameters =
+                let joinBody =
+                    lazy (mkAndSimplifyMatch DebugPointAtBinding.NoneAtInvisible mExpr mMatch resultTy subtree (matchBuilder.CloseTargets()))
+                let isPromotable =
                     lazy
-                    let free =
-                        match subtree with
-                        | TDSwitch _ | TDBind _ when keepsWarnings () -> tryShareableFreeLocals (not preserveMatchShape) resultTy joinBody.Value
-                        | _ -> ValueNone
-                    match free with
-                    | ValueSome free when preserveMatchShape || usedActions.Value |> List.forall (fun i -> let struct (isSafe, _) = sharedActions[i] in isSafe.Value) ->
-                        ValueSome(capturedVals |> List.filter free.Contains)
-                    | _ -> ValueNone
-                let join =
+                    (match subtree with TDSuccess _ -> false | TDSwitch _ | TDBind _ -> true)
+                    && isLiftableJoinBody joinBody.Value
+                let joinThunk =
                     lazy
-                    let body =
-                        if preserveMatchShape then joinBody.Value
-                        else
-                            for i in usedActions.Value do let struct (_, share) = sharedActions[i] in share.Force()
-                            makeJoinBody()
-                    let parameters = parameters.Value.Value
-                    let fn = bindSharedFunction (not preserveMatchShape) mMatch parameters (body, resultTy)
-                    if preserveMatchShape then MemoJoin.Thunk fn
-                    else MemoJoin.Target(addJoinTarget fn parameters)
-                frontierMemo[key] <- { Hits = 1; Parameters = parameters; Join = join }
+                    let paramVals = capturedVals |> List.map (fun v -> fst (mkCompGenLocal mMatch "joinCap" v.Type))
+                    let remap =
+                        { Remap.Empty with
+                            valRemap = ValMap.OfList (List.map2 (fun (c: Val) (p: Val) -> c, mkLocalValRef p) capturedVals paramVals) }
+                    let body = remapExpr g CloneAll remap joinBody.Value
+                    let unitV, _ = mkCompGenLocal mMatch "unitArg" g.unit_ty
+                    let joinThunkTy = List.foldBack (fun (p: Val) acc -> mkFunTy g p.Type acc) paramVals (mkFunTy g g.unit_ty resultTy)
+                    let joinLam = mkLambdas g mMatch [] (paramVals @ [unitV]) (body, resultTy)
+                    let joinV, joinE = mkCompGenLocal mMatch "joinThunk" joinThunkTy
+                    joinBindings.Add(mkInvisibleBind joinV joinLam)
+                    (joinE, joinThunkTy)
+                frontierMemo[key] <- { Hits = 1; IsPromotable = isPromotable; JoinThunk = joinThunk }
                 subtree
 
     /// Select the set of discriminators which we can handle in one test, or as a series of iterated tests,
@@ -1892,8 +1823,7 @@ let private CompilePatternBasic
     if warnOnUnused then
         ReportUnusedTargets clauses dtree
 
-    // Guards never call match joins, and a match join may call a guard shared after it.
-    dtree, matchBuilder.CloseTargets(), List.ofSeq (Seq.append guardBindings joinBindings)
+    dtree, matchBuilder.CloseTargets(), List.ofSeq joinBindings
 
 // Three pattern constructs can cause significant code expansion in various combinations
 //   - Partial active patterns
@@ -1957,62 +1887,41 @@ let isProblematicClause (clause: MatchClause) =
         let ips = investigationPoints clause.Pattern
         ips.Length > 0 && Span.exists id (ips.AsSpan (0, ips.Length - 1))
 
-let CompilePattern g denv amap tcVal infoReader mExpr mMatch warnOnUnused preserveMatchShape promoteJoins actionOnFailure input (clausesL: MatchClause list) inputTy resultTy =
-    let joinPromotion, statePromotion =
-        if promoteJoins then JoinPromotion.StatesAndGuards, JoinPromotion.States
-        else JoinPromotion.Disabled, JoinPromotion.Disabled
-    let compile warnOnUnused warnOnIncomplete promotion clauses =
-        CompilePatternBasic g denv amap tcVal infoReader mExpr mMatch warnOnUnused warnOnIncomplete preserveMatchShape promotion actionOnFailure input clauses inputTy resultTy
+let rec CompilePattern  g denv amap tcVal infoReader mExpr mMatch warnOnUnused actionOnFailure (origInputVal, origInputValTypars, origInputExprOpt) (clausesL: MatchClause list) inputTy resultTy =
     match clausesL with
     | _ when List.exists isProblematicClause clausesL ->
 
         // First make sure we generate at least some of the obvious incomplete match warnings.
+        let warnOnUnused = false // we can't turn this on since we're pretending all partials fail in order to control the complexity of this.
+        let warnOnIncomplete = true
         let clausesPretendAllPartialFail = clausesL |> List.collect (fun (MatchClause(p, whenOpt, tg, m)) -> [MatchClause(erasePartialPatterns p, whenOpt, tg, m)])
-        compile false true statePromotion clausesPretendAllPartialFail |> ignore
+        let _ = CompilePatternBasic g denv amap tcVal infoReader mExpr mMatch warnOnUnused warnOnIncomplete JoinPromotion.Disabled actionOnFailure (origInputVal, origInputValTypars, origInputExprOpt) clausesPretendAllPartialFail inputTy resultTy
+        let warnOnIncomplete = false
 
         // Partial and when clauses cause major code explosion if treated naively
         // Hence treat any pattern matches with any partial clauses clause-by-clause
-        let rec groupsWithAtMostOneProblematic groups clauses =
+        let rec atMostOneProblematicClauseAtATime clauses =
             match List.takeUntil isProblematicClause clauses with
-            | l, ([] | [ _ ] as last) -> groups, l @ last
-            | l, h :: t -> groupsWithAtMostOneProblematic ((l @ [h]) :: groups) t
+            | l, [] ->
+                CompilePatternBasic g denv amap tcVal infoReader mExpr mMatch warnOnUnused warnOnIncomplete JoinPromotion.Enabled actionOnFailure (origInputVal, origInputValTypars, origInputExprOpt) l inputTy resultTy
+            | l, h :: t ->
+                // Add the problematic clause.
+                doGroupWithAtMostOneProblematic (l @ [h]) t
 
-        let groups, lastGroup = groupsWithAtMostOneProblematic [] clausesL
-        // As main: a shared state becomes a thunk after repeated hits, and the rest of the match stays one target.
-        let compileAsMain clauses =
-            CompilePatternBasic g denv amap tcVal infoReader mExpr mMatch false false true JoinPromotion.States actionOnFailure input clauses inputTy resultTy
-        let shareRest = not (joinPromotion.IsDisabled || preserveMatchShape)
-        // Bound inner groups first: each group's joins may call those of the groups after it.
-        let joins = ResizeArray()
-        let collect (tree, targets, groupJoins) = joins.AddRange groupJoins; tree, targets
+        and doGroupWithAtMostOneProblematic group rest =
+            // Compile the remaining clauses.
+            let decisionTree, targets, joins = atMostOneProblematicClauseAtATime rest
 
-        let tree, targets =
-            (collect (if shareRest then compile false false joinPromotion lastGroup else compileAsMain lastGroup), groups)
-            ||> List.fold (fun (decisionTree, targets) group ->
-                let restExpr = mkAndSimplifyMatch DebugPointAtBinding.NoneAtInvisible mExpr mMatch resultTy decisionTree targets
-                let withRest restBody = group @ [MatchClause(TPat_wild mMatch, None, TTarget([], restBody, None), mMatch)]
+            // Make the expression that represents the remaining cases of the pattern match.
+            let expr = mkLetsBind mMatch joins (mkAndSimplifyMatch DebugPointAtBinding.NoneAtInvisible mExpr mMatch resultTy decisionTree targets)
 
-                // States shared at this level copy their targets; a join keeps the rest of the match out of those copies.
-                // A one-arm rest stays a target, as on main, so its code keeps its own frame and debug point.
-                match if shareRest && (match decisionTree with TDSuccess _ -> false | _ -> true)
-                      then tryShareableFreeLocals g amap mExpr true resultTy restExpr
-                      else ValueNone with
-                | ValueSome _ ->
-                    let unitV, _ = mkCompGenLocal mMatch "unitArg" g.unit_ty
-                    unitV.SetIsMatchJoinParameter()
-                    let v, e, bind = mkCompGenLocalAndInvisibleBind g "matchJoin" mMatch (mkLambda mMatch unitV (restExpr, resultTy))
-                    v.SetIsDecisionTreeJoin()
-                    joins.Add bind
-                    collect (compile false false joinPromotion (withRest (mkApps g ((e, v.Type), [], [mkUnit g mMatch], mMatch))))
-                | ValueNone ->
-                    let restBody = mkLetsBind mMatch (List.ofSeq joins) restExpr
-                    joins.Clear()
-                    collect (compileAsMain (withRest restBody)))
+            // Make the clause that represents the remaining cases of the pattern match
+            let clauseForRestOfMatch = MatchClause(TPat_wild mMatch, None, TTarget(List.empty, expr, None), mMatch)
 
-        tree, targets, List.ofSeq joins
+            CompilePatternBasic g denv amap tcVal infoReader mExpr mMatch warnOnUnused warnOnIncomplete JoinPromotion.Enabled actionOnFailure (origInputVal, origInputValTypars, origInputExprOpt) (group @ [clauseForRestOfMatch]) inputTy resultTy
+
+
+        atMostOneProblematicClauseAtATime clausesL
 
     | _ ->
-        let joinPromotion =
-            if not preserveMatchShape && clausesL |> List.exists (fun c -> c.GuardExpr.IsSome) then statePromotion
-            else JoinPromotion.Disabled
-        compile warnOnUnused true joinPromotion clausesL
+        CompilePatternBasic g denv amap tcVal infoReader mExpr mMatch warnOnUnused true JoinPromotion.Disabled actionOnFailure (origInputVal, origInputValTypars, origInputExprOpt) clausesL inputTy resultTy
