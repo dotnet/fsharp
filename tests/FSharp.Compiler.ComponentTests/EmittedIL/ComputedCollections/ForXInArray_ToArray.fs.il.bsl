@@ -306,9 +306,7 @@
              int32 V_2,
              int32 V_3,
              int32 V_4,
-             int32[] V_5,
-             int32 V_6,
-             int32[] V_7)
+             int32[] V_5)
     IL_0000:  ldarg.0
     IL_0001:  stloc.0
     IL_0002:  ldloc.0
@@ -330,10 +328,10 @@
     IL_0017:  stloc.s    V_5
     IL_0019:  ldloc.s    V_5
     IL_001b:  ldloc.s    V_4
-    IL_001d:  stloc.s    V_6
-    IL_001f:  stloc.s    V_7
-    IL_0021:  ldloc.s    V_7
-    IL_0023:  ldloc.s    V_6
+    IL_001d:  stloc.s    V_4
+    IL_001f:  stloc.s    V_5
+    IL_0021:  ldloc.s    V_5
+    IL_0023:  ldloc.s    V_4
     IL_0025:  ldloc.3
     IL_0026:  stelem.i4
     IL_0027:  ldloc.2
@@ -359,9 +357,7 @@
              int32 V_2,
              int32 V_3,
              int32 V_4,
-             int32[] V_5,
-             int32 V_6,
-             int32[] V_7)
+             int32[] V_5)
     IL_0000:  ldarg.0
     IL_0001:  stloc.0
     IL_0002:  ldloc.0
@@ -383,10 +379,10 @@
     IL_0017:  stloc.s    V_5
     IL_0019:  ldloc.s    V_5
     IL_001b:  ldloc.s    V_4
-    IL_001d:  stloc.s    V_6
-    IL_001f:  stloc.s    V_7
-    IL_0021:  ldloc.s    V_7
-    IL_0023:  ldloc.s    V_6
+    IL_001d:  stloc.s    V_4
+    IL_001f:  stloc.s    V_5
+    IL_0021:  ldloc.s    V_5
+    IL_0023:  ldloc.s    V_4
     IL_0025:  ldloc.3
     IL_0026:  stelem.i4
     IL_0027:  ldloc.2
@@ -418,10 +414,7 @@
              int32 V_4,
              int32 V_5,
              int32[] V_6,
-             int32 V_7,
-             int32[] V_8,
-             int32 V_9,
-             int32[] V_10)
+             int32 V_7)
     IL_0000:  ldarg.0
     IL_0001:  stloc.0
     IL_0002:  ldloc.0
@@ -447,22 +440,22 @@
     IL_001e:  ldarg.1
     IL_001f:  add
     IL_0020:  stloc.s    V_4
-    IL_0022:  stloc.s    V_7
-    IL_0024:  stloc.s    V_8
-    IL_0026:  ldloc.s    V_8
-    IL_0028:  ldloc.s    V_7
+    IL_0022:  stloc.s    V_5
+    IL_0024:  stloc.s    V_6
+    IL_0026:  ldloc.s    V_6
+    IL_0028:  ldloc.s    V_5
     IL_002a:  ldloc.3
     IL_002b:  ldarg.2
     IL_002c:  add
-    IL_002d:  stloc.s    V_5
-    IL_002f:  stloc.s    V_9
-    IL_0031:  stloc.s    V_10
-    IL_0033:  ldloc.s    V_10
-    IL_0035:  ldloc.s    V_9
+    IL_002d:  stloc.s    V_7
+    IL_002f:  stloc.s    V_5
+    IL_0031:  stloc.s    V_6
+    IL_0033:  ldloc.s    V_6
+    IL_0035:  ldloc.s    V_5
     IL_0037:  ldloc.3
     IL_0038:  ldloc.s    V_4
     IL_003a:  add
-    IL_003b:  ldloc.s    V_5
+    IL_003b:  ldloc.s    V_7
     IL_003d:  add
     IL_003e:  stelem.i4
     IL_003f:  ldloc.2
@@ -494,10 +487,7 @@
              int32 V_4,
              int32 V_5,
              int32[] V_6,
-             int32 V_7,
-             int32[] V_8,
-             int32 V_9,
-             int32[] V_10)
+             int32 V_7)
     IL_0000:  ldarg.0
     IL_0001:  stloc.0
     IL_0002:  ldloc.0
@@ -523,22 +513,22 @@
     IL_001e:  ldarg.1
     IL_001f:  add
     IL_0020:  stloc.s    V_4
-    IL_0022:  stloc.s    V_7
-    IL_0024:  stloc.s    V_8
-    IL_0026:  ldloc.s    V_8
-    IL_0028:  ldloc.s    V_7
+    IL_0022:  stloc.s    V_5
+    IL_0024:  stloc.s    V_6
+    IL_0026:  ldloc.s    V_6
+    IL_0028:  ldloc.s    V_5
     IL_002a:  ldloc.3
     IL_002b:  ldarg.2
     IL_002c:  add
-    IL_002d:  stloc.s    V_5
-    IL_002f:  stloc.s    V_9
-    IL_0031:  stloc.s    V_10
-    IL_0033:  ldloc.s    V_10
-    IL_0035:  ldloc.s    V_9
+    IL_002d:  stloc.s    V_7
+    IL_002f:  stloc.s    V_5
+    IL_0031:  stloc.s    V_6
+    IL_0033:  ldloc.s    V_6
+    IL_0035:  ldloc.s    V_5
     IL_0037:  ldloc.3
     IL_0038:  ldloc.s    V_4
     IL_003a:  add
-    IL_003b:  ldloc.s    V_5
+    IL_003b:  ldloc.s    V_7
     IL_003d:  add
     IL_003e:  stelem.i4
     IL_003f:  ldloc.2
@@ -571,11 +561,7 @@
              int32 V_4,
              int32[] V_5,
              int32 V_6,
-             int32[] V_7,
-             int32 V_8,
-             int32[] V_9,
-             int32 V_10,
-             int32[] V_11)
+             int32 V_7)
     IL_0000:  ldarg.0
     IL_0001:  stloc.0
     IL_0002:  ldloc.0
@@ -601,30 +587,30 @@
     IL_001e:  ldnull
     IL_001f:  callvirt   instance !1 class [FSharp.Core]Microsoft.FSharp.Core.FSharpFunc`2<class [FSharp.Core]Microsoft.FSharp.Core.Unit,class [FSharp.Core]Microsoft.FSharp.Core.Unit>::Invoke(!0)
     IL_0024:  pop
-    IL_0025:  stloc.s    V_6
-    IL_0027:  stloc.s    V_7
-    IL_0029:  ldloc.s    V_7
-    IL_002b:  ldloc.s    V_6
+    IL_0025:  stloc.s    V_4
+    IL_0027:  stloc.s    V_5
+    IL_0029:  ldloc.s    V_5
+    IL_002b:  ldloc.s    V_4
     IL_002d:  ldloc.3
     IL_002e:  ldarg.2
     IL_002f:  add
-    IL_0030:  stloc.s    V_4
-    IL_0032:  stloc.s    V_8
-    IL_0034:  stloc.s    V_9
-    IL_0036:  ldloc.s    V_9
-    IL_0038:  ldloc.s    V_8
+    IL_0030:  stloc.s    V_6
+    IL_0032:  stloc.s    V_4
+    IL_0034:  stloc.s    V_5
+    IL_0036:  ldloc.s    V_5
+    IL_0038:  ldloc.s    V_4
     IL_003a:  ldloc.3
     IL_003b:  ldarg.3
     IL_003c:  add
-    IL_003d:  stloc.s    V_6
-    IL_003f:  stloc.s    V_10
-    IL_0041:  stloc.s    V_11
-    IL_0043:  ldloc.s    V_11
-    IL_0045:  ldloc.s    V_10
+    IL_003d:  stloc.s    V_7
+    IL_003f:  stloc.s    V_4
+    IL_0041:  stloc.s    V_5
+    IL_0043:  ldloc.s    V_5
+    IL_0045:  ldloc.s    V_4
     IL_0047:  ldloc.3
-    IL_0048:  ldloc.s    V_4
+    IL_0048:  ldloc.s    V_6
     IL_004a:  add
-    IL_004b:  ldloc.s    V_6
+    IL_004b:  ldloc.s    V_7
     IL_004d:  add
     IL_004e:  stelem.i4
     IL_004f:  ldloc.2
@@ -657,12 +643,7 @@
              int32 V_4,
              int32 V_5,
              int32[] V_6,
-             int32 V_7,
-             int32[] V_8,
-             int32 V_9,
-             int32[] V_10,
-             int32 V_11,
-             int32[] V_12)
+             int32 V_7)
     IL_0000:  ldarg.0
     IL_0001:  stloc.0
     IL_0002:  ldloc.0
@@ -688,30 +669,30 @@
     IL_001e:  ldarg.2
     IL_001f:  add
     IL_0020:  stloc.s    V_4
-    IL_0022:  stloc.s    V_7
-    IL_0024:  stloc.s    V_8
-    IL_0026:  ldloc.s    V_8
-    IL_0028:  ldloc.s    V_7
+    IL_0022:  stloc.s    V_5
+    IL_0024:  stloc.s    V_6
+    IL_0026:  ldloc.s    V_6
+    IL_0028:  ldloc.s    V_5
     IL_002a:  ldarg.1
     IL_002b:  ldnull
     IL_002c:  callvirt   instance !1 class [FSharp.Core]Microsoft.FSharp.Core.FSharpFunc`2<class [FSharp.Core]Microsoft.FSharp.Core.Unit,class [FSharp.Core]Microsoft.FSharp.Core.Unit>::Invoke(!0)
     IL_0031:  pop
-    IL_0032:  stloc.s    V_9
-    IL_0034:  stloc.s    V_10
-    IL_0036:  ldloc.s    V_10
-    IL_0038:  ldloc.s    V_9
+    IL_0032:  stloc.s    V_5
+    IL_0034:  stloc.s    V_6
+    IL_0036:  ldloc.s    V_6
+    IL_0038:  ldloc.s    V_5
     IL_003a:  ldloc.3
     IL_003b:  ldarg.3
     IL_003c:  add
-    IL_003d:  stloc.s    V_5
-    IL_003f:  stloc.s    V_11
-    IL_0041:  stloc.s    V_12
-    IL_0043:  ldloc.s    V_12
-    IL_0045:  ldloc.s    V_11
+    IL_003d:  stloc.s    V_7
+    IL_003f:  stloc.s    V_5
+    IL_0041:  stloc.s    V_6
+    IL_0043:  ldloc.s    V_6
+    IL_0045:  ldloc.s    V_5
     IL_0047:  ldloc.3
     IL_0048:  ldloc.s    V_4
     IL_004a:  add
-    IL_004b:  ldloc.s    V_5
+    IL_004b:  ldloc.s    V_7
     IL_004d:  add
     IL_004e:  stelem.i4
     IL_004f:  ldloc.2
@@ -744,12 +725,7 @@
              int32 V_4,
              int32 V_5,
              int32[] V_6,
-             int32 V_7,
-             int32[] V_8,
-             int32 V_9,
-             int32[] V_10,
-             int32 V_11,
-             int32[] V_12)
+             int32 V_7)
     IL_0000:  ldarg.0
     IL_0001:  stloc.0
     IL_0002:  ldloc.0
@@ -775,30 +751,30 @@
     IL_001e:  ldarg.2
     IL_001f:  add
     IL_0020:  stloc.s    V_4
-    IL_0022:  stloc.s    V_7
-    IL_0024:  stloc.s    V_8
-    IL_0026:  ldloc.s    V_8
-    IL_0028:  ldloc.s    V_7
+    IL_0022:  stloc.s    V_5
+    IL_0024:  stloc.s    V_6
+    IL_0026:  ldloc.s    V_6
+    IL_0028:  ldloc.s    V_5
     IL_002a:  ldloc.3
     IL_002b:  ldarg.3
     IL_002c:  add
-    IL_002d:  stloc.s    V_5
-    IL_002f:  stloc.s    V_9
-    IL_0031:  stloc.s    V_10
-    IL_0033:  ldloc.s    V_10
-    IL_0035:  ldloc.s    V_9
+    IL_002d:  stloc.s    V_7
+    IL_002f:  stloc.s    V_5
+    IL_0031:  stloc.s    V_6
+    IL_0033:  ldloc.s    V_6
+    IL_0035:  ldloc.s    V_5
     IL_0037:  ldarg.1
     IL_0038:  ldnull
     IL_0039:  callvirt   instance !1 class [FSharp.Core]Microsoft.FSharp.Core.FSharpFunc`2<class [FSharp.Core]Microsoft.FSharp.Core.Unit,class [FSharp.Core]Microsoft.FSharp.Core.Unit>::Invoke(!0)
     IL_003e:  pop
-    IL_003f:  stloc.s    V_11
-    IL_0041:  stloc.s    V_12
-    IL_0043:  ldloc.s    V_12
-    IL_0045:  ldloc.s    V_11
+    IL_003f:  stloc.s    V_5
+    IL_0041:  stloc.s    V_6
+    IL_0043:  ldloc.s    V_6
+    IL_0045:  ldloc.s    V_5
     IL_0047:  ldloc.3
     IL_0048:  ldloc.s    V_4
     IL_004a:  add
-    IL_004b:  ldloc.s    V_5
+    IL_004b:  ldloc.s    V_7
     IL_004d:  add
     IL_004e:  stelem.i4
     IL_004f:  ldloc.2
@@ -830,8 +806,7 @@
              int32 V_3,
              int32 V_4,
              valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ArrayCollector`1<int32>& V_5,
-             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ArrayCollector`1<int32>& V_6,
-             class [runtime]System.IDisposable V_7)
+             class [runtime]System.IDisposable V_6)
     IL_0000:  nop
     IL_0001:  ldarg.0
     IL_0002:  callvirt   instance class [runtime]System.Collections.Generic.IEnumerator`1<!0> class [runtime]System.Collections.Generic.IEnumerable`1<int32>::GetEnumerator()
@@ -860,8 +835,8 @@
       IL_0027:  call       instance void valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ArrayCollector`1<int32>::Add(!0)
       IL_002c:  nop
       IL_002d:  ldloca.s   V_0
-      IL_002f:  stloc.s    V_6
-      IL_0031:  ldloc.s    V_6
+      IL_002f:  stloc.s    V_5
+      IL_0031:  ldloc.s    V_5
       IL_0033:  ldloc.2
       IL_0034:  ldloc.3
       IL_0035:  add
@@ -880,11 +855,11 @@
     {
       IL_0049:  ldloc.1
       IL_004a:  isinst     [runtime]System.IDisposable
-      IL_004f:  stloc.s    V_7
-      IL_0051:  ldloc.s    V_7
+      IL_004f:  stloc.s    V_6
+      IL_0051:  ldloc.s    V_6
       IL_0053:  brfalse.s  IL_005d
 
-      IL_0055:  ldloc.s    V_7
+      IL_0055:  ldloc.s    V_6
       IL_0057:  callvirt   instance void [runtime]System.IDisposable::Dispose()
       IL_005c:  endfinally
       IL_005d:  endfinally
@@ -1003,9 +978,7 @@
              int32 V_2,
              int32 V_3,
              int32 V_4,
-             int32[] V_5,
-             int32 V_6,
-             int32[] V_7)
+             int32[] V_5)
     IL_0000:  ldarg.1
     IL_0001:  stloc.0
     IL_0002:  ldloc.0
@@ -1031,10 +1004,10 @@
     IL_001e:  ldnull
     IL_001f:  callvirt   instance !1 class [FSharp.Core]Microsoft.FSharp.Core.FSharpFunc`2<class [FSharp.Core]Microsoft.FSharp.Core.Unit,class [FSharp.Core]Microsoft.FSharp.Core.Unit>::Invoke(!0)
     IL_0024:  pop
-    IL_0025:  stloc.s    V_6
-    IL_0027:  stloc.s    V_7
-    IL_0029:  ldloc.s    V_7
-    IL_002b:  ldloc.s    V_6
+    IL_0025:  stloc.s    V_4
+    IL_0027:  stloc.s    V_5
+    IL_0029:  ldloc.s    V_5
+    IL_002b:  ldloc.s    V_4
     IL_002d:  ldloc.3
     IL_002e:  stelem.i4
     IL_002f:  ldloc.2
@@ -1064,11 +1037,7 @@
              int32 V_2,
              int32 V_3,
              int32 V_4,
-             int32[] V_5,
-             int32 V_6,
-             int32[] V_7,
-             int32 V_8,
-             int32[] V_9)
+             int32[] V_5)
     IL_0000:  ldarg.2
     IL_0001:  stloc.0
     IL_0002:  ldloc.0
@@ -1094,18 +1063,18 @@
     IL_001e:  ldnull
     IL_001f:  callvirt   instance !1 class [FSharp.Core]Microsoft.FSharp.Core.FSharpFunc`2<class [FSharp.Core]Microsoft.FSharp.Core.Unit,class [FSharp.Core]Microsoft.FSharp.Core.Unit>::Invoke(!0)
     IL_0024:  pop
-    IL_0025:  stloc.s    V_6
-    IL_0027:  stloc.s    V_7
-    IL_0029:  ldloc.s    V_7
-    IL_002b:  ldloc.s    V_6
+    IL_0025:  stloc.s    V_4
+    IL_0027:  stloc.s    V_5
+    IL_0029:  ldloc.s    V_5
+    IL_002b:  ldloc.s    V_4
     IL_002d:  ldarg.1
     IL_002e:  ldnull
     IL_002f:  callvirt   instance !1 class [FSharp.Core]Microsoft.FSharp.Core.FSharpFunc`2<class [FSharp.Core]Microsoft.FSharp.Core.Unit,class [FSharp.Core]Microsoft.FSharp.Core.Unit>::Invoke(!0)
     IL_0034:  pop
-    IL_0035:  stloc.s    V_8
-    IL_0037:  stloc.s    V_9
-    IL_0039:  ldloc.s    V_9
-    IL_003b:  ldloc.s    V_8
+    IL_0035:  stloc.s    V_4
+    IL_0037:  stloc.s    V_5
+    IL_0039:  ldloc.s    V_5
+    IL_003b:  ldloc.s    V_4
     IL_003d:  ldloc.3
     IL_003e:  stelem.i4
     IL_003f:  ldloc.2
@@ -1180,9 +1149,7 @@
              int32 V_2,
              int32 V_3,
              int32 V_4,
-             int32[] V_5,
-             int32 V_6,
-             int32[] V_7)
+             int32[] V_5)
     IL_0000:  ldarg.1
     IL_0001:  stloc.0
     IL_0002:  ldloc.0
@@ -1208,10 +1175,10 @@
     IL_001e:  ldnull
     IL_001f:  callvirt   instance !1 class [FSharp.Core]Microsoft.FSharp.Core.FSharpFunc`2<class [FSharp.Core]Microsoft.FSharp.Core.Unit,class [FSharp.Core]Microsoft.FSharp.Core.Unit>::Invoke(!0)
     IL_0024:  pop
-    IL_0025:  stloc.s    V_6
-    IL_0027:  stloc.s    V_7
-    IL_0029:  ldloc.s    V_7
-    IL_002b:  ldloc.s    V_6
+    IL_0025:  stloc.s    V_4
+    IL_0027:  stloc.s    V_5
+    IL_0029:  ldloc.s    V_5
+    IL_002b:  ldloc.s    V_4
     IL_002d:  ldloc.3
     IL_002e:  stelem.i4
     IL_002f:  ldloc.2
@@ -1241,11 +1208,7 @@
              int32 V_2,
              int32 V_3,
              int32 V_4,
-             int32[] V_5,
-             int32 V_6,
-             int32[] V_7,
-             int32 V_8,
-             int32[] V_9)
+             int32[] V_5)
     IL_0000:  ldarg.2
     IL_0001:  stloc.0
     IL_0002:  ldloc.0
@@ -1271,18 +1234,18 @@
     IL_001e:  ldnull
     IL_001f:  callvirt   instance !1 class [FSharp.Core]Microsoft.FSharp.Core.FSharpFunc`2<class [FSharp.Core]Microsoft.FSharp.Core.Unit,class [FSharp.Core]Microsoft.FSharp.Core.Unit>::Invoke(!0)
     IL_0024:  pop
-    IL_0025:  stloc.s    V_6
-    IL_0027:  stloc.s    V_7
-    IL_0029:  ldloc.s    V_7
-    IL_002b:  ldloc.s    V_6
+    IL_0025:  stloc.s    V_4
+    IL_0027:  stloc.s    V_5
+    IL_0029:  ldloc.s    V_5
+    IL_002b:  ldloc.s    V_4
     IL_002d:  ldarg.1
     IL_002e:  ldnull
     IL_002f:  callvirt   instance !1 class [FSharp.Core]Microsoft.FSharp.Core.FSharpFunc`2<class [FSharp.Core]Microsoft.FSharp.Core.Unit,class [FSharp.Core]Microsoft.FSharp.Core.Unit>::Invoke(!0)
     IL_0034:  pop
-    IL_0035:  stloc.s    V_8
-    IL_0037:  stloc.s    V_9
-    IL_0039:  ldloc.s    V_9
-    IL_003b:  ldloc.s    V_8
+    IL_0035:  stloc.s    V_4
+    IL_0037:  stloc.s    V_5
+    IL_0039:  ldloc.s    V_5
+    IL_003b:  ldloc.s    V_4
     IL_003d:  ldloc.3
     IL_003e:  stelem.i4
     IL_003f:  ldloc.2

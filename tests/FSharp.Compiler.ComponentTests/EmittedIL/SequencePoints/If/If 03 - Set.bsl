@@ -30,28 +30,28 @@ Module::g
     IL_000e:  bne.un.s IL_0018
 
   <hidden>
-    IL_0010:  stloc.2
-    IL_0011:  stloc.3
+    IL_0010:  stloc.0
+    IL_0011:  stloc.1
 
   (7,32-7,33)  0
-    IL_0012:  ldloc.3
-    IL_0013:  ldloc.2
+    IL_0012:  ldloc.1
+    IL_0013:  ldloc.0
     IL_0014:  ldc.i4.0
 
   <hidden>
     IL_0015:  nop
-    IL_0016:  br.s IL_0022
+    IL_0016:  br.s IL_001e
 
   <hidden>
-    IL_0018:  stloc.s 4
-    IL_001a:  stloc.s 5
+    IL_0018:  stloc.0
+    IL_0019:  stloc.1
 
   (7,39-7,40)  1
-    IL_001c:  ldloc.s 5
-    IL_001e:  ldloc.s 4
-    IL_0020:  ldc.i4.1
+    IL_001a:  ldloc.1
+    IL_001b:  ldloc.0
+    IL_001c:  ldc.i4.1
 
   <hidden>
-    IL_0021:  nop
-    IL_0022:  stelem.i4
-    IL_0023:  ret
+    IL_001d:  nop
+    IL_001e:  stelem.i4
+    IL_001f:  ret

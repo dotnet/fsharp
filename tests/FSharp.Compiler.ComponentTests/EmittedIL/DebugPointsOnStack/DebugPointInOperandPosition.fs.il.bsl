@@ -38,14 +38,13 @@
   {
     
     .maxstack  4
-    .locals init (int32 V_0,
-             int32 V_1)
+    .locals init (int32 V_0)
     IL_0000:  ldarg.0
     IL_0001:  stloc.0
     IL_0002:  ldloc.0
     IL_0003:  call       void [runtime]System.Console::WriteLine()
-    IL_0008:  stloc.1
-    IL_0009:  ldloc.1
+    IL_0008:  stloc.0
+    IL_0009:  ldloc.0
     IL_000a:  ldarg.0
     IL_000b:  add
     IL_000c:  ret
