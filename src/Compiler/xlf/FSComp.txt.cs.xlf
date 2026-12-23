@@ -327,6 +327,11 @@
         <target state="translated">Vyvolá upozornění, pokud je atribut TailCall použit u nerekurzivních funkcí.</target>
         <note />
       </trans-unit>
+      <trans-unit id="featureConditionalAutoOpen">
+        <source>conditional assembly auto-opens</source>
+        <target state="new">conditional assembly auto-opens</target>
+        <note />
+      </trans-unit>
       <trans-unit id="featureConstantInterpolatedStrings">
         <source>interpolated strings in constant expressions</source>
         <target state="new">interpolated strings in constant expressions</target>
@@ -590,6 +595,11 @@
       <trans-unit id="ilCustomAttrInvalidArrayElemType">
         <source>The type '{0}' is not a valid custom attribute argument type. Custom attribute arrays must have elements of primitive types, enums, string, System.Type, or System.Object.</source>
         <target state="new">The type '{0}' is not a valid custom attribute argument type. Custom attribute arrays must have elements of primitive types, enums, string, System.Type, or System.Object.</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="ilRuntimeAsyncByrefTryResult">
+        <source>The result of a 'try' expression whose handler or 'finally' block suspends cannot be a byref or byref-like type.</source>
+        <target state="new">The result of a 'try' expression whose handler or 'finally' block suspends cannot be a byref or byref-like type.</target>
         <note />
       </trans-unit>
       <trans-unit id="ilRuntimeAsyncLocalUsedAfterSuspension">
@@ -875,6 +885,11 @@
       <trans-unit id="optsDisableLanguageFeature">
         <source>Disable a specific language feature by name.</source>
         <target state="new">Disable a specific language feature by name.</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="optsFeatures">
+        <source>Enable an opt-in feature of referenced assemblies</source>
+        <target state="new">Enable an opt-in feature of referenced assemblies</target>
         <note />
       </trans-unit>
       <trans-unit id="optsGetLangVersions">

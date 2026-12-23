@@ -41,5 +41,5 @@ val IsRuntimeAsyncBoundary: g: TcGlobals -> expr: Expr -> bool
 
 val ExistsExpr: predicate: (Expr -> bool) -> expr: Expr -> bool
 
-/// A suspension that does not run inside the body or recipe of a marker in the same expression.
-val ContainsSuspensionOutsideMarkers: g: TcGlobals -> expr: Expr -> bool
+/// A suspension that does not run in a runtime-async method: outside every marker, or in a closure inside a return marker.
+val ContainsUnloweredSuspension: g: TcGlobals -> inMarker: bool -> expr: Expr -> bool

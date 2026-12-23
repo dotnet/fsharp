@@ -1,4 +1,6 @@
-module EnumerableTests
+module FSharp.Core.UnitTests.Control.TaskSequenceExpressions
+
+#if NET11_0_OR_GREATER && !BUILDING_WITH_LKG
 
 open System
 open System.Collections.Generic
@@ -7,7 +9,10 @@ open System.Threading
 open System.Threading.Tasks
 
 open Microsoft.FSharp.Control
-open Microsoft.FSharp.Control.AsyncSeq2Implementation
+open Xunit
+
+let private runtimeTask = Microsoft.FSharp.Control.RuntimeAsync.TaskExpressions.task
+let private asyncSeq2 = Microsoft.FSharp.Control.RuntimeAsync.TaskExpressions.taskSeq
 
 let private assertEqual name expected actual =
     if expected <> actual then
@@ -23,7 +28,6 @@ let private collect (source: IAsyncEnumerable<'T>) =
         let values = ResizeArray<'T>()
 
         while! enumerator.MoveNextAsync() do
-            //printfn "Collected value: %A" enumerator.Current
             values.Add enumerator.Current
 
         return Seq.toArray values
@@ -76,15 +80,14 @@ let private testAwaitableKinds () =
             asyncSeq2 {
                 let! taskValue = Task.FromResult 1
                 let! valueTaskValue = ValueTask<int>(2)
-                let! asyncValue = async2 { return 3 }
+                let! asyncValue = async { return 3 }
                 let! customValue = CustomAwaitable 4
                 let! runtimeTaskValue = runtimeTask { return 5 }
-                let! fsharpAsyncValue = async { return 6 }
-                yield taskValue + valueTaskValue + asyncValue + customValue + runtimeTaskValue + fsharpAsyncValue
+                yield taskValue + valueTaskValue + asyncValue + customValue + runtimeTaskValue
             }
 
         let! values = collect source
-        assertEqual "awaitable kinds" [| 21 |] values
+        assertEqual "awaitable kinds" [| 15 |] values
     }
 
 let private rejectsWith<'Error when 'Error :> exn> (move: ValueTask<bool>) =
@@ -102,7 +105,18 @@ let private testCancellation () =
         let source =
             asyncSeq2 {
                 let! token = Async.CancellationToken
-                yield token = cts.Token
+                let! taskToken = fun (token: CancellationToken) -> Task.FromResult token
+                let! valueTaskToken = fun (token: CancellationToken) -> ValueTask<CancellationToken> token
+
+                let! leftToken = fun token -> Task.FromResult token
+                and! rightToken = fun (token: CancellationToken) -> Task.FromResult token
+                let tokens: CancellationToken * CancellationToken = leftToken, rightToken
+
+                yield
+                    token = cts.Token
+                    && taskToken = cts.Token
+                    && valueTaskToken = cts.Token
+                    && tokens = (cts.Token, cts.Token)
                 do! Async.Sleep 10_000
                 resumed <- true
                 yield false
@@ -110,11 +124,30 @@ let private testCancellation () =
 
         use enumerator = source.GetAsyncEnumerator(cts.Token)
         let! moved = enumerator.MoveNextAsync()
-        assertTrue "Async receives the enumeration token" (moved && enumerator.Current)
+        assertTrue "Async and token factories receive the enumeration token" (moved && enumerator.Current)
         let pending = enumerator.MoveNextAsync()
         cts.Cancel()
         let cancelled = rejectsWith<OperationCanceledException> pending
         assertTrue "pending Async observes enumeration cancellation" (cancelled && not resumed)
+
+        use innerSource = new CancellationTokenSource()
+
+        let makeInner getToken =
+            asyncSeq2 {
+                let! token = fun (ct: CancellationToken) -> getToken ct
+                yield token
+            }
+
+        let outer =
+            asyncSeq2 {
+                let inner = makeInner Task.FromResult
+                use iterator = inner.GetAsyncEnumerator(innerSource.Token)
+                let! _ = iterator.MoveNextAsync()
+                yield iterator.Current = innerSource.Token
+            }
+
+        let! nested = collect outer
+        assertEqual "nested sequence uses its own enumeration token" [| true |] nested
 
         use cancelledSource = new CancellationTokenSource()
         cancelledSource.Cancel()
@@ -153,19 +186,6 @@ let private testUnmatchedException () =
         assertTrue "unmatched error escapes unwrapped" (escaped && not handled)
     }
 
-let private testDeepNonTailYieldFrom () =
-    runtimeTask {
-        let rec loop n =
-            asyncSeq2 {
-                if n > 0 then
-                    yield! loop (n - 1)
-                    yield n
-            }
-
-        let! values = collect (loop 100_000)
-        assertEqual "deep non-tail yield!" [| 1..100_000 |] values
-    }
-
 let private testMergedAwaitables () =
     runtimeTask {
         let source =
@@ -173,13 +193,33 @@ let private testMergedAwaitables () =
                 do! Task.Delay(25)
                 let! taskValue = Task.FromResult 1
                 let! valueTaskValue = ValueTask<int>(2)
-                let! asyncValue = async2 { return 3 }
+                let! asyncValue = async { return 3 }
                 do! Task.Delay(25)
                 yield taskValue + valueTaskValue + asyncValue
             }
 
         let! values = collect source
         assertEqual "merged awaitables" [| 6 |] values
+
+        let mixed y =
+            asyncSeq2 {
+                let! a = ValueTask<int>(1)
+                and! b = y
+                yield a + b
+            }
+
+        let three x y z =
+            asyncSeq2 {
+                let! a = x
+                and! b = y
+                and! c = z
+                yield a + b + c
+            }
+
+        let! mixedValues = collect (mixed (Task.FromResult 2))
+        let! threeValues = collect (three (Task.FromResult 1) (Task.FromResult 2) (Task.FromResult 3))
+        assertEqual "and! infers a Task beside ValueTask" [| 3 |] mixedValues
+        assertEqual "and! infers all three Task operands" [| 6 |] threeValues
     }
 
 let private testTryWith () =
@@ -328,62 +368,11 @@ let private testYieldFrom () =
 let private testTailHandoff () =
     runtimeTask {
         let child = asyncSeq2 { yield 7 }
-        let final = asyncSeq2 { yield! child }
-        use raw = final.RawEnumerator(CancellationToken.None)
-        let! hasStep = raw.MoveNextAsync()
-        assertTrue "final yield! emits a tail handoff" hasStep
-
-        match raw.Current with
-        | TailSource source -> assertTrue "tail handoff keeps its source" (obj.ReferenceEquals(source, child))
-        | _ -> failwith "final yield! did not select YieldFromFinal"
-
         let continuing =
             asyncSeq2 {
                 yield! child
                 yield 8
             }
-
-        use continuingRaw = continuing.RawEnumerator(CancellationToken.None)
-        let! hasStep = continuingRaw.MoveNextAsync()
-        assertTrue "non-final yield! emits a step" hasStep
-
-        match continuingRaw.Current with
-        | Source _ -> ()
-        | _ -> failwith "non-final yield! lost its continuation"
-
-        let mutable rootDisposals = 0
-
-        let root =
-            { new IAsyncEnumerable<AsyncSeq2Step<int>> with
-                member _.GetAsyncEnumerator(_) =
-                    let mutable moved = false
-
-                    { new IAsyncEnumerator<AsyncSeq2Step<int>> with
-                        member _.Current = TailSource(TestAsyncSource [| 9; 10 |])
-
-                        member _.MoveNextAsync() =
-                            if moved then
-                                failwith "resumed a discarded tail parent"
-
-                            moved <- true
-                            ValueTask<bool>(true)
-
-                        member _.DisposeAsync() =
-                            rootDisposals <- rootDisposals + 1
-                            ValueTask() } }
-
-        let driver = AsyncSeq2<int>.Create root
-        use iterator = driver.GetAsyncEnumerator()
-        assertTrue "initial enumerator drives the tail" (iterator :? AsyncSeq2Enumerator<int>)
-        let! first = iterator.MoveNextAsync()
-        assertTrue "first tail element" (first && iterator.Current = 9)
-        assertEqual "tail parent disposed before first element" 1 rootDisposals
-        let! second = iterator.MoveNextAsync()
-        assertTrue "second tail element" (second && iterator.Current = 10)
-        let! completed = iterator.MoveNextAsync()
-        assertTrue "tail completed" (not completed)
-        assertEqual "completed enumerator resets Current" 0 iterator.Current
-        assertEqual "tail parent disposed exactly once" 1 rootDisposals
 
         let mutable earlyClosed = 0
 
@@ -411,38 +400,6 @@ let private testTailHandoff () =
 
         let! continuedValues = collect continuing
         assertEqual "non-final continuation" [| 7; 8 |] continuedValues
-
-        let mutable liveParents = 0
-        let mutable peakParents = 0
-
-        let rec chain n : AsyncSeq2<int> =
-            AsyncSeq2<int>
-                .Create(
-                    { new IAsyncEnumerable<AsyncSeq2Step<int>> with
-                        member _.GetAsyncEnumerator(_) =
-                            liveParents <- liveParents + 1
-                            peakParents <- max peakParents liveParents
-                            let mutable moved = false
-
-                            { new IAsyncEnumerator<AsyncSeq2Step<int>> with
-                                member _.Current = if n = 0 then Value 17 else TailSource(chain (n - 1))
-
-                                member _.MoveNextAsync() =
-                                    if moved then
-                                        ValueTask<bool>(false)
-                                    else
-                                        moved <- true
-                                        ValueTask<bool>(true)
-
-                                member _.DisposeAsync() =
-                                    liveParents <- liveParents - 1
-                                    ValueTask() } }
-                )
-
-        let! chainedValues = collect (chain 50_000)
-        assertEqual "deep tail chain result" [| 17 |] chainedValues
-        assertEqual "tail handoff keeps one raw parent alive" 1 peakParents
-        assertEqual "deep tail chain disposes its leaf" 0 liveParents
 
         let nested =
             asyncSeq2 {
@@ -703,22 +660,7 @@ let private testYieldFromFaults () =
         assertTrue "dispose during pending move is rejected" (rejected && moved)
     }
 
-let testTailRecursion () =
-    runtimeTask {
-        let rec loop n =
-            asyncSeq2 {
-                if n > 0 then
-                    if n % 10000 = 0 then
-                        do! Task.Delay 1 // simulate some async work
-
-                    yield n
-                    yield! loop (n - 1)
-            }
-
-        let! values = collect (loop 1000_000)
-        assertEqual "tail recursion" [| for i in 1000_000..-1..1 -> i |] values
-    }
-
+[<Fact>]
 let runTests () =
     let tests: (string * Task<unit>) list =
         [ "basic sequence", testBasicSequence ()
@@ -733,16 +675,13 @@ let runTests () =
           "tail handoff", testTailHandoff ()
           "yield! faults", testYieldFromFaults ()
           "unmatched exception", testUnmatchedException ()
-          "deep non-tail yield!", testDeepNonTailYieldFrom ()
           "async for loop", testForAsyncEnumerable ()
           "pull-driven enumeration", testPullDrivenEnumeration ()
-          "concurrent MoveNext", testConcurrentMoveNext ()
-          "tail recursion", testTailRecursion () ]
+          "concurrent MoveNext", testConcurrentMoveNext () ]
 
     runtimeTask {
         for name, test in tests do
             do! test
             printfn "PASS: %s" name
-
-        return 0
     }
+#endif

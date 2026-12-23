@@ -338,6 +338,10 @@ module ExtraTopLevelOperators =
     [<assembly: AutoOpen("Microsoft.FSharp.Core")>]
     [<assembly: AutoOpen("Microsoft.FSharp.Collections")>]
     [<assembly: AutoOpen("Microsoft.FSharp.Control")>]
+#if NET && !BUILDING_WITH_LKG
+    [<assembly: ConditionalAutoOpen("Microsoft.FSharp.Control.RuntimeAsync.TaskExpressions", "--features:runtime-async=on")>]
+    [<assembly: AutoOpen("Microsoft.FSharp.Control.RuntimeAsync.BuilderExtensions")>]
+#endif
     [<assembly: AutoOpen("Microsoft.FSharp.Control.TaskBuilderExtensions.LowPriority")>]
     [<assembly: AutoOpen("Microsoft.FSharp.Control.TaskBuilderExtensions.LowPlusPriority")>]
     [<assembly: AutoOpen("Microsoft.FSharp.Control.TaskBuilderExtensions.MediumPriority")>]

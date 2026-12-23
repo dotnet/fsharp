@@ -4156,7 +4156,7 @@ type FsiInteractiveChecker
 
             let applyCompilerOptions tcConfigB =
                 let fsiCompilerOptions = CompilerOptions.GetCoreFsiCompilerOptions tcConfigB
-                CompilerOptions.ParseCompilerOptions(ignore, fsiCompilerOptions, [])
+                CompilerOptions.ParseCompilerOptions(ignore, fsiCompilerOptions, [], tcConfigB)
 
             let loadClosure =
                 LoadClosure.ComputeClosureOfScriptText(

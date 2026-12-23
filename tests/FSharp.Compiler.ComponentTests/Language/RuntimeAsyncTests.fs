@@ -303,6 +303,50 @@ let run (data: byte[]) (gate: Task<unit>) =
         |> shouldFail
         |> withErrorCode 3919
 
+    [<Fact>]
+    let ``Byref-like result of a suspending try finally is rejected once`` () =
+        FSharp """
+module RuntimeAsyncSpanFinally
+open System
+open System.Threading.Tasks
+open System.Runtime.CompilerServices
+open Microsoft.FSharp.Core.CompilerServices
+let values () =
+    StateMachineHelpers.__runtimeAsyncReturn (
+        let s =
+            try ReadOnlySpan<int>([| 10; 20 |])
+            finally AsyncHelpers.Await(Task.Delay 1)
+        s[1])
+"""
+        |> withLangVersionPreview
+        |> withFSharpCoreShippedNet
+        |> compile
+        |> shouldFail
+        |> withSingleDiagnostic (Error 3926, Line 10, Col 13, Line 11, Col 53, "The result of a 'try' expression whose handler or 'finally' block suspends cannot be a byref or byref-like type.")
+
+    [<Fact>]
+    let ``Byref-like result of a suspending try finally is rejected in sequences`` () =
+        FSharp """
+module RuntimeAsyncSpanFinally
+open System
+open System.Threading.Tasks
+open System.Runtime.CompilerServices
+open Microsoft.FSharp.Core.CompilerServices
+let values () =
+    StateMachineHelpers.__runtimeAsyncSequence (fun () ->
+        seq {
+            let s =
+                try ReadOnlySpan<int>([| 10; 20 |])
+                finally AsyncHelpers.Await(Task.Delay 1)
+            yield s[1]
+        })
+"""
+        |> withLangVersionPreview
+        |> withFSharpCoreShippedNet
+        |> compile
+        |> shouldFail
+        |> withErrorCode 3926
+
     [<InlineData(false)>]
     [<InlineData(true)>]
     [<Theory>]
@@ -584,6 +628,17 @@ type B() =
         let started = StateMachineHelpers.__runtimeAsyncReturn (AsyncHelpers.Await t + 1)
         started
     member inline _.Quoted(t: Task<int>) = <@ AsyncHelpers.Await t @>
+    member inline _.Spliced(t: Task<int>) = <@ %(let x = AsyncHelpers.Await t in <@ x @>) @>
+    member inline _.RunWith(t: Task<int>, [<InlineIfLambda>] k: (unit -> int) -> int) : Task<int> =
+        StateMachineHelpers.__runtimeAsyncReturn (k (fun () -> AsyncHelpers.Await t))
+    member inline _.RunAsyncClosure(t: Task<int>) : Task<int> =
+        let inner = Func<Task<int>>(fun () -> StateMachineHelpers.__runtimeAsyncReturn (AsyncHelpers.Await t))
+        StateMachineHelpers.__runtimeAsyncReturn (AsyncHelpers.Await(Task.Run<int> inner))
+    member inline _.RunTry(t: Task<int>) : Task<int> =
+        StateMachineHelpers.__runtimeAsyncReturn (
+            let mutable i = 0
+            while i < 1 do i <- i + 1
+            try AsyncHelpers.Await t + i finally GC.KeepAlive t)
 
 let invoke name (tyargs: Type[]) (args: obj[]) =
     let m = typeof<B>.GetMethod(name)
@@ -594,18 +649,79 @@ match invoke "Bind" [| typeof<int>; typeof<int> |] [| box (Task.FromResult 1); b
 | Error t when t = typeof<NotSupportedException> -> ()
 | r -> failwith $"Bind: %A{r}"
 
-match invoke "Started" [||] [| box (Task.FromResult 41) |] with
-| Ok(:? Task<int> as t) when t.Result = 42 -> ()
-| r -> failwith $"Started: %A{r}"
-
 match invoke "Quoted" [||] [| box (Task.FromResult 1) |] with
 | Ok(:? Quotations.Expr) -> ()
 | r -> failwith $"Quoted: %A{r}"
+
+match invoke "Spliced" [||] [| box (Task.FromResult 1) |] with
+| Error t when t = typeof<NotSupportedException> -> ()
+| r -> failwith $"Spliced: %A{r}"
+
+match invoke "RunWith" [||] [| box (Task.FromResult 1); box (fun (f: unit -> int) -> f ()) |] with
+| Error t when t = typeof<NotSupportedException> -> ()
+| r -> failwith $"RunWith: %A{r}"
+
+match invoke "RunAsyncClosure" [||] [| box (Task.FromResult 42) |] with
+| Ok(:? Task<int> as t) when t.Result = 42 -> ()
+| r -> failwith $"RunAsyncClosure: %A{r}"
+
+match invoke "RunTry" [||] [| box (Task.FromResult 41) |] with
+| Ok(:? Task<int> as t) when t.Result = 42 -> ()
+| r -> failwith $"RunTry: %A{r}"
+
+match invoke "Started" [||] [| box (Task.FromResult 41) |] with
+| Ok(:? Task<int> as t) when t.Result = 42 -> ()
+| r -> failwith $"Started: %A{r}"
 """
         |> withLangVersionPreview
         |> withFSharpCoreShippedNet
         |> withOptimization optimize
         |> asExe
+        |> compileExeAndRun
+        |> shouldSucceed
+
+    [<Fact>]
+    let ``Runtime async closures are rejected below the preview language version`` () =
+        FSharp """
+module RuntimeAsyncClosureConsumer
+open System.Threading.Tasks
+module R = Microsoft.FSharp.Control.RuntimeAsync.TaskExpressions
+let closures (xs: int list) =
+    let f = if xs.IsEmpty then Task.FromResult else fun x -> R.task { let! y = Task.FromResult x in return y + 1 }
+    List.map f xs
+"""
+        |> withLangVersion11
+        |> withFSharpCoreShippedNet
+        |> withOptimize
+        |> compile
+        |> shouldFail
+        |> withErrorCode 3350
+
+    [<Fact>]
+    let ``Library functions with nested runtime async code are not inlined into an FSharp 11.0 consumer`` () =
+        let library =
+            FSharp """
+module RuntimeAsyncWrapperLibrary
+let run (before: unit -> unit) =
+    before ()
+    task { return 1 }
+"""
+            |> asLibrary
+            |> withName "RuntimeAsyncWrapperLibrary"
+            |> withLangVersionPreview
+            |> withFSharpCoreShippedNet
+            |> withOptimize
+            |> withOptions [ "--features:runtime-async=on" ]
+
+        FSharp """
+module RuntimeAsyncWrapperConsumer
+[<EntryPoint>]
+let main _ = if (RuntimeAsyncWrapperLibrary.run ignore).Result = 1 then 0 else 1
+"""
+        |> withLangVersion11
+        |> withFSharpCoreShippedNet
+        |> withOptimize
+        |> withReferences [ library ]
         |> compileExeAndRun
         |> shouldSucceed
 
@@ -643,6 +759,19 @@ let f : string =
         |> compile
         |> shouldFail
         |> withErrorCode 1
+
+    [<Fact>]
+    let ``taskSeq rejects return!`` () =
+        FSharp """
+module RuntimeAsyncTaskSeqReturnFrom
+let f () = taskSeq { return! System.Threading.Tasks.Task.FromResult 1 }
+"""
+        |> withLangVersionPreview
+        |> withFSharpCoreShippedNet
+        |> withOptions [ "--features:runtime-async=on" ]
+        |> compile
+        |> shouldFail
+        |> withSingleDiagnostic (Error 708, Line 3, Col 22, Line 3, Col 29, "This control construct may only be used if the computation expression builder defines a 'ReturnFrom' method")
 
     [<Fact>]
     let ``runtime async intrinsic does not capture user-defined same-named values`` () =
@@ -1202,30 +1331,39 @@ let f () : Task<int> =
     let runtimeAsyncFixture name =
         Path.Combine(__SOURCE_DIRECTORY__, "RuntimeAsync", name)
 
-    let withSampleBuilders sources =
-        FsFromPath (runtimeAsyncFixture "Async2Builder.fs")
-        |> withAdditionalSourceFiles (
-            [ "RuntimeTaskBuilder.fs"; "AsyncSeq2Builder.fs" ] @ sources
-            |> List.map (runtimeAsyncFixture >> SourceFromPath)
-        )
-        |> withLangVersionPreview
-        |> withFSharpCoreShippedNet
-
-    [<InlineData(false)>]
-    [<InlineData(true)>]
-    [<Theory>]
-    let ``runtime task builder fixture executes through runtime async`` (optimize: bool) =
-        withSampleBuilders [ "RuntimeTasks.fs" ]
-        |> withAdditionalSourceFile (FsSource "RuntimeTasks.runAllTests () |> exit")
-        |> withOptimization optimize
-        |> compileExeAndRun
-        |> shouldSucceed
-
     [<Fact>]
     let ``runtime task AsyncLocal values propagate through runtime async`` () =
-        withSampleBuilders [ "RuntimeAsyncAsyncLocal.fs" ]
+        FsFromPath (runtimeAsyncFixture "Async2Builder.fs")
+        |> withAdditionalSourceFile (SourceFromPath (runtimeAsyncFixture "RuntimeAsyncAsyncLocal.fs"))
+        |> withLangVersionPreview
+        |> withFSharpCoreShippedNet
         |> compileExeAndRun
         |> shouldSucceed
+
+    [<Theory>]
+    [<InlineData("on", "helper work Invoke")>]
+    [<InlineData("off", "")>]
+    let ``FSharp.Core task is runtime managed only with the runtime-async feature`` (mode: string, runtimeAsyncMethods: string) =
+        FSharp """
+module Consumer
+let helper (value: int) = task { let! value = System.Threading.Tasks.Task.FromResult value in return value + 2 }
+let work () = task { let! value = helper 40 in return value }
+let background () = backgroundTask { return 1 }
+[<EntryPoint>]
+let main _ = if work().Result + background().Result = 43 then 0 else 1
+"""
+        |> withLangVersionPreview
+        |> withFSharpCoreShippedNet
+        |> withOptimize
+        |> withOptions [ $"--features:runtime-async={mode}" ]
+        |> compileExeAndRun
+        |> shouldSucceed
+        |> withMetadataReader (fun md ->
+            [ for h in md.MethodDefinitions do
+                let m = md.GetMethodDefinition h
+                if int m.ImplAttributes &&& 0x2000 <> 0 then md.GetString m.Name ]
+            |> String.concat " "
+            |> fun names -> Assert.Equal(runtimeAsyncMethods, names))
 
     [<Fact>]
     let ``runtime async direct intrinsic fixture executes`` () =
@@ -1244,25 +1382,6 @@ let f () : Task<int> =
         |> FsFromPath
         |> withLangVersionPreview
         |> withFSharpCoreShippedNet
-        |> withOptimization optimize
-        |> compileExeAndRun
-        |> shouldSucceed
-
-    [<InlineData(false)>]
-    [<InlineData(true)>]
-    [<Theory>]
-    let ``runtime async sequence builder fixture executes`` (optimize: bool) =
-        withSampleBuilders [ "EnumerableTests.fs" ]
-        |> withAdditionalSourceFile (FsSource "EnumerableTests.runTests().Result |> exit")
-        |> withOptimization optimize
-        |> compileExeAndRun
-        |> shouldSucceed
-
-    [<InlineData(false)>]
-    [<InlineData(true)>]
-    [<Theory>]
-    let ``runtime async enumerable builder fixture executes`` (optimize: bool) =
-        withSampleBuilders [ "RuntimeAsyncEnumerableTests.fs" ]
         |> withOptimization optimize
         |> compileExeAndRun
         |> shouldSucceed
@@ -1987,11 +2106,11 @@ module RuntimeAsyncConditionalFoldTest
 
 open System.Collections.Generic
 open System.Threading.Tasks
-open Microsoft.FSharp.Control.AsyncSeq2Implementation
+open Microsoft.FSharp.Control.RuntimeAsync.TaskExpressions
 
 [<NoCompilerInlining>]
 let run deduplicate (ready: Task<int>) =
-    runtimeTask {{
+    task {{
         let! initial = ready
         return
             {if useList then "List.fold" else "Array.fold"}
@@ -2019,16 +2138,7 @@ let main _ =
     0
 """
 
-        let library =
-            FsFromPath (Path.Combine(__SOURCE_DIRECTORY__, "RuntimeAsync", "RuntimeTaskBuilder.fs"))
-            |> asLibrary
-            |> withName "RuntimeTaskLibrary"
-            |> withLangVersionPreview
-            |> withFSharpCoreShippedNet
-            |> withOptimization optimize
-
         FSharp source
-        |> withReferences [ library ]
         |> withLangVersionPreview
         |> withFSharpCoreShippedNet
         |> withOptimization optimize
@@ -3219,23 +3329,24 @@ module RuntimeAsyncDebugTests =
         let source =
             """module RuntimeAsyncSequenceDebug
 open System.Threading.Tasks
-open Microsoft.FSharp.Control
+open Microsoft.FSharp.Control.RuntimeAsync.TaskExpressions
 
 let first () =
-    asyncSeq2 {
+    taskSeq {
         do! Task.Delay 1
         yield 1
     }
 
 let second () =
-    asyncSeq2 {
+    taskSeq {
         do! Task.Delay 1
         yield 2
     }
 """
 
-        RuntimeAsyncTests.withSampleBuilders []
-        |> withAdditionalSourceFile (FsSourceWithFileName "RuntimeAsyncSequenceDebug.fs" source)
+        FSharpWithFileName "RuntimeAsyncSequenceDebug.fs" source
+        |> withLangVersionPreview
+        |> withFSharpCoreShippedNet
         |> withPortablePdb
         |> withNoOptimize
         |> compile

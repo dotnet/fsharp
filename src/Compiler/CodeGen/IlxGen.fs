@@ -7608,6 +7608,7 @@ and GenClosureBody cenv (cgbuf: CodeGenBuffer) eenv (cloinfo: IlxClosureInfo) en
         GetRuntimeAsyncMethodBody cenv.g body
 
     if isRuntimeAsync then
+        checkLanguageFeatureError cenv.g.langVersion LanguageFeature.RuntimeAsync m
         CheckRuntimeAsyncFreeVars cenv.g m cloinfo
 
     let sequel = if isRuntimeAsyncUnit then discardAndReturnVoid else Return
@@ -10449,6 +10450,20 @@ and GenMethodForBinding
         elif isCtor then ReturnVoid
         else Return
 
+    let throwsWhenCalledDirectly =
+        let hasNoDynInvocTrue =
+            ValHasWellKnownAttribute cenv.g WellKnownValAttributes.NoDynamicInvocationAttribute_True v
+
+        let hasNoDynInvocFalse =
+            ValHasWellKnownAttribute cenv.g WellKnownValAttributes.NoDynamicInvocationAttribute_False v
+
+        (not generateWitnessArgs && (hasNoDynInvocTrue || hasNoDynInvocFalse))
+        || (generateWitnessArgs && hasNoDynInvocFalse)
+        || (eenvForMeth.inInlineMethod && ContainsUnloweredSuspension g isRuntimeAsync body)
+
+    // A throwing stub is an ordinary method, so runtimes without runtime async can load its type.
+    let isRuntimeAsync = isRuntimeAsync && not throwsWhenCalledDirectly
+
     // Now generate the code.
     let hasPreserveSigNamedArg, ilMethodBody, hasDllImport =
         match tryFindValAttribByFlag g WellKnownValAttributes.DllImportAttribute v.Attribs with
@@ -10470,22 +10485,7 @@ and GenMethodForBinding
             // An inline template that suspends outside a runtime-async body would run the suspension
             // in an ordinary method when called directly, so it throws as well.
             let bodyExpr =
-                let hasNoDynInvocTrue =
-                    ValHasWellKnownAttribute cenv.g WellKnownValAttributes.NoDynamicInvocationAttribute_True v
-
-                let hasNoDynInvocFalse =
-                    ValHasWellKnownAttribute cenv.g WellKnownValAttributes.NoDynamicInvocationAttribute_False v
-
-                let isSuspendingInlineTemplate =
-                    eenvForMeth.inInlineMethod
-                    && not isRuntimeAsync
-                    && ContainsSuspensionOutsideMarkers g body
-
-                if
-                    (not generateWitnessArgs && (hasNoDynInvocTrue || hasNoDynInvocFalse))
-                    || (generateWitnessArgs && hasNoDynInvocFalse)
-                    || isSuspendingInlineTemplate
-                then
+                if throwsWhenCalledDirectly then
                     let exnArg =
                         mkString cenv.g m (FSComp.SR.ilDynamicInvocationNotSupported (v.CompiledName g.CompilerGlobalState))
 
