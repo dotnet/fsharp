@@ -1959,12 +1959,26 @@ let BuildFieldMap (cenv: cenv) env isPartial ty (flds: (Ident * ExplicitOrSpread
                     Ok None
             fldId, path, fldExpr, res)
 
+    let resolvesToRecord (tcref: TyconRef) qualifier (id: Ident) =
+        suppressErrorReporting (fun () ->
+            try
+                ResolveField TcResultsSink.NoSink cenv.nameResolver env.eNameResEnv ad ty (ExplicitOrSpread.Explicit (qualifier, id)) allFields
+                |> Option.exists (List.exists (fun (FieldResolution(rfinfo, _)) -> tyconRefEq g rfinfo.TyconRef tcref))
+            with RecoverableException _ ->
+                false)
+
     // A sibling written as 'Path.Label' tells which record an unresolved bare label belongs to.
     let suggestQualifiedLabel (id: Ident) (addToBuffer: string -> unit) =
         for _, path, _, res in resolutions do
             match res with
-            | Ok (Some frefSet) when not path.IsEmpty && frefSet |> List.exists (fun (FieldResolution(rfinfo, _)) -> (rfinfo.TyconRef.GetFieldByName id.idText).IsSome) ->
-                addToBuffer (textOfLid path + "." + id.idText)
+            | Ok (Some frefSet) when not path.IsEmpty ->
+                for FieldResolution(rfinfo, _) in frefSet do
+                    let tcref = rfinfo.TyconRef
+                    if (tcref.GetFieldByName id.idText).IsSome then
+                        [ path; path @ [ ident (tcref.DisplayNameCore, id.idRange) ] ]
+                        |> List.tryFind (fun qualifier -> resolvesToRecord tcref qualifier id)
+                        |> Option.iter (fun qualifier ->
+                            addToBuffer ((qualifier @ [ id ]) |> List.map (fun i -> ConvertLogicalNameToDisplayName i.idText) |> String.concat "."))
             | _ -> ()
 
     let fldResolutions =

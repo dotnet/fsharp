@@ -186,6 +186,11 @@ type MyRecord = { Label1: string; Label2: string }
 namespace Test2
 module M =
     type R = { Alpha: int; Beta: int }
+module N =
+    type Other = { Beta: int }
+    type R = { Alpha: int; Beta: int }
+module ``My Module`` =
+    type R = { ``First Label``: int; ``Second Label``: int }
 module Program =
     """ + code)
 
@@ -195,12 +200,14 @@ module Program =
     [<InlineData("let f () = { Label1 = \"\"; Test1.Label2 = \"\" }", 18, 24, "Label1", "Test1.Label1")>]
     [<InlineData("let f () = { Test1.MyRecord.Label1 = \"\"; Label2 = \"\" }", 46, 52, "Label2", "Test1.MyRecord.Label2")>]
     [<InlineData("let f () = { M.Alpha = 1; Beta = 2 }", 31, 35, "Beta", "M.Beta")>]
+    [<InlineData("let f () = { N.Alpha = 1; Beta = 2 }", 31, 35, "Beta", "N.R.Beta")>]
+    [<InlineData("let f () = { ``My Module``.``First Label`` = 1; ``Second Label`` = 2 }", 53, 69, "Second Label", "``My Module``.``Second Label``")>]
     [<InlineData("let p r = match r with { Test1.Label1 = a; Label2 = b } -> a + b", 48, 54, "Label2", "Test1.Label2")>]
     [<InlineData("let f () = { Test1.Label1 = \"\"; Label2 = \"\"; Label3 = \"\" }", 37, 43, "Label2", "Test1.Label2")>]
     let ``Suggest qualified record label`` (code: string, startCol: int, endCol: int, label: string, suggestion: string) =
         let result = qualifiedRecordLabelSource code |> typecheck |> shouldFail
         let expected =
-            Error 39, 9, startCol, endCol, $"The record label '{label}' is not defined. Maybe you want one of the following:{Environment.NewLine}   {suggestion}"
+            Error 39, 14, startCol, endCol, $"The record label '{label}' is not defined. Maybe you want one of the following:{Environment.NewLine}   {suggestion}"
         let actual =
             [ for d in result.Output.Diagnostics -> d.Error, d.Range.StartLine, d.Range.StartColumn + 1, d.Range.EndColumn + 1, d.Message ]
         Assert.Contains(expected, actual)
