@@ -1396,24 +1396,26 @@ type internal TransparentCompiler
             return nodeGraph, graph
         }
 
+    let getImplFilesThatHaveSignatures (projectSnapshot: ProjectSnapshotBase<_>) : Set<FileIndex> =
+        projectSnapshot.SourceFileNames
+        |> Seq.mapi pair
+        |> Seq.groupBy (
+            snd
+            >> (fun fileName ->
+                if fileName.EndsWith(".fsi", StringComparison.Ordinal) then
+                    fileName.Substring(0, fileName.Length - 1)
+                else
+                    fileName)
+        )
+        |> Seq.map (snd >> Seq.toList)
+        |> Seq.choose (function
+            | [ idx1, _; idx2, _ ] -> max idx1 idx2 |> Some
+            | _ -> None)
+        |> Set
+
     let removeImplFilesThatHaveSignatures keepLastFile (projectSnapshot: ProjectSnapshotBase<_>) (graph: Graph<FileIndex>) =
 
-        let removeIndexes =
-            projectSnapshot.SourceFileNames
-            |> Seq.mapi pair
-            |> Seq.groupBy (
-                snd
-                >> (fun fileName ->
-                    if fileName.EndsWith(".fsi") then
-                        fileName.Substring(0, fileName.Length - 1)
-                    else
-                        fileName)
-            )
-            |> Seq.map (snd >> Seq.toList)
-            |> Seq.choose (function
-                | [ idx1, _; idx2, _ ] -> max idx1 idx2 |> Some
-                | _ -> None)
-            |> Set
+        let removeIndexes = getImplFilesThatHaveSignatures projectSnapshot
 
         let removeIndexes =
             if keepLastFile then
@@ -1733,6 +1735,25 @@ type internal TransparentCompiler
             return ProjectSnapshotBase<_>(projectSnapshot.ProjectConfig, projectSnapshot.ReferencedProjects, parsedFiles)
         }
 
+    /// An edit to a file the graph left out can still make it a dependency, so clients have to watch those files too.
+    let addUncheckedDependencyFiles
+        (projectSnapshot: ProjectSnapshotBase<FSharpParsedFile>)
+        (checkedFiles: Graph<FileIndex>)
+        (tcInfo: TcInfo)
+        =
+        let implFilesThatHaveSignatures = getImplFilesThatHaveSignatures projectSnapshot
+
+        let uncheckedFiles =
+            [
+                for index, file in Seq.indexed projectSnapshot.SourceFiles do
+                    if not (implFilesThatHaveSignatures.Contains index || checkedFiles.ContainsKey index) then
+                        file.FileName
+            ]
+
+        { tcInfo with
+            tcDependencyFiles = [ yield! uncheckedFiles; yield! tcInfo.tcDependencyFiles ]
+        }
+
     // Type check file and all its dependencies
     let ComputeTcLastFile (scope: FileCheckScope) (bootstrapInfo: BootstrapInfo) (projectSnapshot: ProjectSnapshotWithSources) =
         let fileName = projectSnapshot.SourceFiles |> Array.last |> (fun f -> f.FileName)
@@ -1747,6 +1768,12 @@ type internal TransparentCompiler
 
                 let! projectSnapshot = parseSourceFiles projectSnapshot bootstrapInfo.TcConfig
 
+                // Before F# 10, a top-level #nowarn in a script applies to all files, even when the graph leaves that script out.
+                if scope.IsDependenciesOnly then
+                    for file in projectSnapshot.SourceFiles do
+                        file.WarnScopes
+                        |> Option.iter (WarnScopes.MergeFileWarnScopes bootstrapInfo.TcConfig.diagnosticsOptions)
+
                 let! graph, dependencyFiles = ComputeDependencyGraphForFile scope bootstrapInfo.TcConfig projectSnapshot
 
                 let! results, tcInfo =
@@ -1757,6 +1784,11 @@ type internal TransparentCompiler
                         false
 
                 let lastResult = results |> List.head |> snd
+
+                let tcInfo =
+                    match scope with
+                    | FileCheckScope.AllPriorFiles -> tcInfo
+                    | FileCheckScope.DependenciesOnly -> addUncheckedDependencyFiles projectSnapshot dependencyFiles tcInfo
 
                 return lastResult, tcInfo
             }

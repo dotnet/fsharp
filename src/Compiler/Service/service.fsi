@@ -209,8 +209,8 @@ type public FSharpChecker =
     /// <param name="userOpName">An optional string used for tracing compiler operations associated with this request.</param>
     /// <param name="checkDependenciesOnly">
     /// Type check only the files this file depends on, instead of every file before it. Only the Transparent Compiler uses it.
-    /// The typed tree of the file is the same. The partial assembly signature and the dependency files
-    /// only hold this file and its dependencies, and the results are not cached for later requests.
+    /// The typed tree and the dependency files are the same. The partial assembly signature
+    /// only holds this file and its dependencies, and the results are not cached for later requests.
     /// When compiling FSharp.Core, every file before this file is still checked.
     /// </param>
     [<Experimental("This FCS API is experimental and subject to change.")>]
