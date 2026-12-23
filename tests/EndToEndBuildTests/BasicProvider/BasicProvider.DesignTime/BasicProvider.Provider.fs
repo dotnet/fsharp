@@ -97,6 +97,9 @@ type BasicGenerativeProvider (config : TypeProviderConfig) as this =
         t.AddMember(ProvidedProperty("MyStaticProperty", typeof<string>, isStatic = true, getterCode = fun _ -> <@@ "static" @@>))
         t.AddMember(ProvidedMethod("MyMethod", [], typeof<string>, invokeCode = fun _ -> <@@ "meth" @@>))
         t.AddMember(ProvidedMethod("Self", [], t, invokeCode = fun args -> args.[0]))
+        t.AddMember(ProvidedMethod("SelfViaClosure", [], typeof<obj>, invokeCode = fun args ->
+            let captureThis = Expr.Lambda(Var("i", typeof<int>), Expr.Coerce(args.[0], typeof<obj>))
+            <@@ List.head (List.map (%%captureThis : int -> obj) [ 0 ]) @@>))
         t.AddMember(ProvidedEvent("MyEvent", typeof<System.EventHandler>, adderCode = (fun _ -> <@@ () @@>), removerCode = (fun _ -> <@@ () @@>)))
         let inner = ProvidedTypeDefinition("Inner", Some typeof<obj>, isErased=false)
         inner.AddMember(ProvidedConstructor([], invokeCode = fun _ -> <@@ () @@>))
@@ -107,4 +110,85 @@ type BasicGenerativeProvider (config : TypeProviderConfig) as this =
 
     do
         this.AddNamespace(ns, [myParamType; generativeType])
+
+/// A generative type that is in none of the provided assemblies, whose nested type comes from another provided assembly.
+type SyntheticContainerType(ns: string, name: string, asm: Assembly, baseType: System.Type, nested: System.Type[]) =
+    inherit System.Reflection.TypeDelegator(baseType)
+    override _.Name = name
+    override _.Namespace = ns
+    override _.FullName = ns + "." + name
+    override _.Assembly = asm
+    override _.BaseType = baseType
+    override this.UnderlyingSystemType = this :> System.Type
+    override _.GetAttributeFlagsImpl() = TypeAttributes.Public ||| TypeAttributes.Class
+    override _.GetNestedTypes(_: BindingFlags) = nested
+    override _.GetNestedType(n: string, _: BindingFlags) = nested |> Array.tryFind (fun t -> t.Name = n) |> Option.toObj
+    override _.GetConstructors(_: BindingFlags) = [||]
+    override _.GetMethods(_: BindingFlags) = [||]
+    override _.GetProperties(_: BindingFlags) = [||]
+    override _.GetEvents(_: BindingFlags) = [||]
+    override _.GetFields(_: BindingFlags) = [||]
+    override _.GetMembers(_: BindingFlags) = [||]
+    override _.GetInterfaces() = [||]
+    override _.GetCustomAttributesData() = [||] :> System.Collections.Generic.IList<_>
+    override this.Equals(o: obj) = obj.ReferenceEquals(this, o)
+    override this.Equals(o: System.Type) = obj.ReferenceEquals(this, o)
+    override _.GetHashCode() = hash (ns, name)
+
+[<TypeProvider>]
+type MixedAssemblyProvider (config : TypeProviderConfig) =
+    let ns = "BasicProvider.Mixed"
+    let inner = new TypeProviderForNamespaces(config, assemblyReplacementMap=[("BasicProvider.DesignTime", "BasicProvider")])
+
+    do
+        let asmA = ProvidedAssembly()
+        let marker = ProvidedTypeDefinition(asmA, ns, "Marker", Some typeof<obj>, isErased=false)
+        asmA.AddTypes [ marker ]
+
+        let asmB = ProvidedAssembly()
+        let other = ProvidedTypeDefinition(asmB, ns, "BOther", Some typeof<obj>, isErased=false)
+        let otherCtor = ProvidedConstructor([], invokeCode = fun _ -> <@@ () @@>)
+        other.AddMember otherCtor
+        let otherValue = ProvidedProperty("Value", typeof<string>, getterCode = fun _ -> <@@ "other" @@>)
+        other.AddMember otherValue
+        let outer = ProvidedTypeDefinition(asmB, ns, "BOuter", Some typeof<obj>, isErased=false)
+        let child = ProvidedTypeDefinition("BChild", Some typeof<obj>, isErased=false)
+        child.AddMember(ProvidedConstructor([], invokeCode = fun _ -> <@@ () @@>))
+        child.AddMember(ProvidedMethod("OtherValue", [], typeof<string>, invokeCode = fun _ -> Expr.PropertyGet(Expr.NewObject(otherCtor, []), otherValue)))
+        outer.AddMember child
+        asmB.AddTypes [ outer; other ]
+
+        inner.AddNamespace(ns, [ marker; outer; other ])
+
+    let invalidate = Event<System.EventHandler, System.EventArgs>()
+
+    let providedNamespace =
+        lazy
+            let innerTypes =
+                (inner :> ITypeProvider).GetNamespaces()
+                |> Array.collect (fun n -> n.GetTypes())
+
+            let innerType name = innerTypes |> Array.find (fun t -> t.Name = name)
+            let child = (innerType "BOuter").GetNestedType("BChild", BindingFlags.Public ||| BindingFlags.NonPublic)
+            let marker = innerType "Marker"
+            let container = SyntheticContainerType(ns, "Container", marker.Assembly, marker.BaseType, [| child |]) :> System.Type
+            let types = Array.append innerTypes [| container |]
+
+            { new IProvidedNamespace with
+                member _.NamespaceName = ns
+                member _.GetNestedNamespaces() = [||]
+                member _.GetTypes() = types
+                member _.ResolveTypeName name = types |> Array.tryFind (fun t -> t.Name = name) |> Option.toObj }
+
+    interface ITypeProvider with
+        [<CLIEvent>]
+        member _.Invalidate = invalidate.Publish
+        member _.GetNamespaces() = [| providedNamespace.Value |]
+        member _.GetStaticParameters t = (inner :> ITypeProvider).GetStaticParameters t
+        member _.ApplyStaticArguments(t, names, args) = (inner :> ITypeProvider).ApplyStaticArguments(t, names, args)
+        member _.GetInvokerExpression(m, args) = (inner :> ITypeProvider).GetInvokerExpression(m, args)
+        member _.GetGeneratedAssemblyContents asm = (inner :> ITypeProvider).GetGeneratedAssemblyContents asm
+
+    interface System.IDisposable with
+        member _.Dispose() = (inner :> System.IDisposable).Dispose()
 
