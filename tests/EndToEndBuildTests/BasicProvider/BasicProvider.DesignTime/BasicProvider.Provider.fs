@@ -55,7 +55,7 @@ type BasicErasingProvider (config : TypeProviderConfig) as this =
 
 [<TypeProvider>]
 type BasicGenerativeProvider (config : TypeProviderConfig) as this =
-    inherit TypeProviderForNamespaces (config, assemblyReplacementMap=[("BasicGenerativeProvider.DesignTime", "BasicProvider")])
+    inherit TypeProviderForNamespaces (config, assemblyReplacementMap=[("BasicProvider.DesignTime", "BasicProvider")])
 
     let ns = "BasicProvider"
     let asm = Assembly.GetExecutingAssembly()
@@ -95,6 +95,17 @@ type BasicGenerativeProvider (config : TypeProviderConfig) as this =
         let t = ProvidedTypeDefinition(asm, ns, "GenerativeProvider", Some typeof<obj>, isErased=false)
         t.DefineStaticParameters( [ProvidedStaticParameter("Count", typeof<int>)], fun typeName args -> createType typeName (unbox<int> args.[0]))
         t
+
+    // Shares the latest-application state with the generative types above
+    let erasedParamType =
+        let t = ProvidedTypeDefinition(asm, ns, "ErasedProvider", Some typeof<obj>)
+        t.DefineStaticParameters( [ProvidedStaticParameter("Count", typeof<int>)], fun typeName args ->
+            lastAppliedTypeName <- typeName
+            let count = unbox<int> args.[0]
+            let erasedType = ProvidedTypeDefinition(asm, ns, typeName, Some typeof<obj>)
+            erasedType.AddMember(ProvidedProperty("Count", typeof<int>, isStatic=true, getterCode = fun _ -> <@@ count @@>))
+            erasedType)
+        t
     do
-        this.AddNamespace(ns, [myParamType])
+        this.AddNamespace(ns, [myParamType; erasedParamType])
 
