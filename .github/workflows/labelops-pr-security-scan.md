@@ -27,11 +27,11 @@ on:
             const { data } = await github.rest.repos.getContent({ owner, repo, path: shard, ref: 'memory/labelops-pr-security-scan' });
             memory = JSON.parse(Buffer.from(data.content, 'base64').toString());
           } catch (e) { if (e.status !== 404) throw e; }
-          const record = memory?.[p.number], names = live.labels.map(label => label.name), normalize = name => name.replace(/^⚠️\s*/, '').trim();
+          const record = memory?.[p.number], names = live.labels.map(label => label.name), normalize = name => name.replace(/^⚠️\s*/, '').trim(), normalized = names.map(normalize);
           fs.writeFileSync(baselinePath, JSON.stringify(record?.c ?? names));
-          // A recorded head counts as scanned only while its labels are on the PR; metadata edits always rescan.
-          const labelled = (record?.c ?? []).length ? record.c.every(c => names.map(normalize).includes(normalize(c))) : names.some(name => /^AI-Tooling-Check-(Scanned-Clean|Bypassed)$/.test(name));
-          const metadataEdited = context.payload.action === 'edited' && !!(context.payload.changes?.title || context.payload.changes?.body);
+          // A recorded head counts as scanned only while its labels are on the PR; fork title/body edits always rescan.
+          const labelled = (record?.c ?? []).length ? record.c.every(c => normalized.includes(normalize(c))) : names.some(name => /^AI-Tooling-Check-(Scanned-Clean|Bypassed)$/.test(name));
+          const metadataEdited = context.payload.action === 'edited' && p.head.repo?.fork !== false && !!(context.payload.changes?.title || context.payload.changes?.body);
           core.setOutput('proceed', String(metadataEdited || record?.s !== p.head.sha || !labelled));
     - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
       with:
