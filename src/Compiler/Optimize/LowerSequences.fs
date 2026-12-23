@@ -412,6 +412,7 @@ let ConvertSequenceExprToObject g amap (runtimeAsync: RuntimeAsyncUnwind option)
                                 targets
                                 |> Array.map (fun (TTarget(vs, target, flags) as tg) ->
                                     match target with
+                                    // Handlers inlined from assemblies built by compilers that predate #20040 fall back to 0.
                                     | Expr.Const(Const.Int32 0, _, _) ->
                                         TTarget(vs, rethrow, flags)
                                     | Expr.Sequential(

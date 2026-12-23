@@ -14,7 +14,9 @@ module TASTCollecting =
 
     open FSharp.Compiler.Symbols.FSharpExprPatterns
 
-    type Handler = NewUnionCaseHandler of (string -> unit)
+    type Handler =
+        | NewUnionCaseHandler of (string -> unit)
+        | CallHandler of (FSharpMemberOrFunctionOrValue -> FSharpExpr list -> unit)
 
     let rec visitExpr (handler: Handler) (e: FSharpExpr) =
         match e with
@@ -25,7 +27,11 @@ module TASTCollecting =
         | Application (funcExpr, _typeArgs, argExprs) ->
             visitExpr handler funcExpr
             visitExprs handler argExprs
-        | Call (objExprOpt, _memberOrFunc, _typeArgs1, _typeArgs2, argExprs) ->
+        | Call (objExprOpt, memberOrFunc, _typeArgs1, _typeArgs2, argExprs) ->
+            match handler with
+            | CallHandler h -> h memberOrFunc argExprs
+            | NewUnionCaseHandler _ -> ()
+
             visitObjArg handler objExprOpt
             visitExprs handler argExprs
         | Coerce (_targetType, inpExpr) -> visitExpr handler inpExpr
@@ -58,6 +64,7 @@ module TASTCollecting =
         | NewUnionCase (_unionType, unionCase, argExprs) ->
             match handler with
             | NewUnionCaseHandler h -> h unionCase.Name
+            | CallHandler _ -> ()
 
             visitExprs handler argExprs
         | Quote quotedExpr -> visitExpr handler quotedExpr
@@ -173,3 +180,44 @@ let x = Case1 "bla"
 
     testPatterns handler implSource // check this doesn't throw
     Assert.Contains("Case1", lst)
+
+[<Theory>]
+[<InlineData("let s = seq { try failwith \"boom\" with :? System.ArgumentException -> yield 0 }")>]
+[<InlineData("let s = seq { try failwith \"boom\" with e when e.Message = \"x\" -> yield 1 }")>]
+[<InlineData("let s = seq { try failwith \"boom\" with :? System.ArgumentException -> yield 1 | :? System.FormatException -> yield 2 }")>]
+[<InlineData("let s = seq { try failwith \"boom\" with :? System.ArgumentException as e when e.ParamName = \"p\" -> yield 1 }")>]
+[<InlineData("let s = seq { try failwith \"boom\" with :? System.ArgumentException -> yield 1 | _ -> yield reraise () }")>]
+[<InlineData("let s = seq { for _ in 1 .. 2 do try failwith \"boom\" with :? System.ArgumentException -> yield 0 }")>]
+[<InlineData("let l = [ try failwith \"boom\" with :? System.ArgumentException -> yield 0 ]")>]
+[<InlineData("let f<'T> (x: 'T) = seq { try yield x with :? System.ArgumentException -> yield x }")>]
+[<InlineData("let s = seq { try failwith \"boom\" with e -> yield 0 }")>]
+let ``EnumerateTryWith filter returns int and handler returns the sequence - issue 20040`` (declaration: string) =
+    let calls = ResizeArray()
+
+    let handler =
+        TASTCollecting.CallHandler(fun mfv args -> if mfv.CompiledName = "EnumerateTryWith" then calls.Add args)
+
+    testPatterns handler $"module M\n{declaration}"
+
+    let format (ty: FSharpType) = ty.Format(FSharpDisplayContext.Empty.WithShortTypeNames true)
+
+    let rec handlerLeaves expr =
+        match expr with
+        | FSharpExprPatterns.Let(_, body)
+        | FSharpExprPatterns.DebugPoint(_, body) -> handlerLeaves body
+        | FSharpExprPatterns.IfThenElse(_, thenExpr, elseExpr) -> handlerLeaves thenExpr @ handlerLeaves elseExpr
+        | FSharpExprPatterns.DecisionTree(decision, targets) -> handlerLeaves decision @ List.collect (snd >> handlerLeaves) targets
+        | FSharpExprPatterns.DecisionTreeSuccess _ -> []
+        | _ -> [ expr ]
+
+    Assert.NotEmpty calls
+
+    for args in calls do
+        match args with
+        | [ _; filter; FSharpExprPatterns.Lambda(_, handlerBody) as handlerLambda ] ->
+            Assert.Equal("exn -> int", format filter.Type)
+            let seqTy = format handlerLambda.Type.GenericArguments[1]
+
+            for leaf in handlerLeaves handlerBody do
+                Assert.Equal(seqTy, format leaf.Type)
+        | _ -> failwith $"unexpected EnumerateTryWith arguments: %A{args}"
