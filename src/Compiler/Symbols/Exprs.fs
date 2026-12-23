@@ -150,7 +150,15 @@ and [<Sealed>] FSharpExpr (cenv, f: (unit -> FSharpExpr) option, e: E, m: range,
     member x.Range = m
     member x.Type = FSharpType(cenv, ty)
     member x.cenv = cenv
-    member x.E = match box e with null -> e <- f.Value().E; e | _ -> e
+    member x.E =
+        match box e with
+        | null ->
+            lock f (fun () ->
+                match box e with
+                | null -> e <- f.Value().E
+                | _ -> ()
+                e)
+        | _ -> e
     override x.ToString() = sprintf "%+A" x.E
 
     member x.ImmediateSubExpressions =
@@ -529,7 +537,7 @@ module FSharpExprConvert =
                 | TType_measure _ -> false
 
             let witnessExprs =
-                match ConstraintSolver.CodegenWitnessesForTyparInst cenv.tcValF g cenv.amap m tps tyargs with
+                match ConstraintSolver.CodegenWitnessesForTyparInstUsing cenv.infoReader cenv.tcValF g cenv.amap m tps tyargs with
                 // There is a case where optimized code makes expressions that do a shift-left on the 'char'
                 // type.  There is no witness for this case.  This is due to the code
                 //    let inline HashChar (x:char) = (# "or" (# "shl" x 16 : int #) x : int #)
@@ -1380,6 +1388,12 @@ module FSharpExprConvert =
     let ConvExprOnDemand cenv env expr =
         FSharpExpr(cenv, Some(fun () -> ConvExpr cenv env expr), E.Unused, expr.Range, tyOfExpr cenv.g expr)
 
+[<RequireQualifiedAccess; NoComparison; NoEquality>]
+type internal DeclarationsCache<'T when 'T: not struct> =
+    | Unread
+    | ReadOnce of System.WeakReference<'T>
+    | ReadTwice of 'T
+
 /// The contents of the F# assembly as provided through the compiler API
 type FSharpAssemblyContents(cenv: SymbolEnv, mimpls: CheckedImplFile list) =
 
@@ -1432,11 +1446,29 @@ and FSharpImplementationFileContents(cenv, mimpl) =
         | TMDefs mdefs ->
             [ for mdef in mdefs do yield! getDeclarations mdef ]
 
+    let gate = obj ()
+    let mutable declarationsCache = DeclarationsCache.Unread
+
     member _.QualifiedName = qname.Text
 
     member _.FileName = qname.Range.FileName
 
-    member _.Declarations = getDeclarations contents
+    member _.Declarations =
+        lock gate (fun () ->
+            match declarationsCache with
+            | DeclarationsCache.ReadTwice declarations -> declarations
+            | DeclarationsCache.Unread ->
+                let declarations = getDeclarations contents
+                declarationsCache <- DeclarationsCache.ReadOnce(System.WeakReference<_>(declarations))
+                declarations
+            | DeclarationsCache.ReadOnce weak ->
+                let declarations =
+                    match weak.TryGetTarget() with
+                    | true, declarations -> declarations
+                    | _ -> getDeclarations contents
+
+                declarationsCache <- DeclarationsCache.ReadTwice declarations
+                declarations)
 
     member _.HasExplicitEntryPoint = hasExplicitEntryPoint
 
