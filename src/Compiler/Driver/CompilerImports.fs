@@ -1264,6 +1264,7 @@ let private tcGlobalsOptionsOf (tcConfig: TcConfig) : TcGlobalsOptions =
         pathMap = tcConfig.pathMap
         langVersion = tcConfig.langVersion
         realsig = tcConfig.realsig
+        emitHotReloadClassStateMachines = tcConfig.emitHotReloadClassStateMachines
         compilationMode = tcConfig.compilationMode
     }
 

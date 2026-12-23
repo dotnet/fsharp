@@ -194,6 +194,7 @@ type TcGlobalsOptions =
         pathMap: PathMap
         langVersion: LanguageVersion
         realsig: bool
+        emitHotReloadClassStateMachines: bool
         compilationMode: CompilationMode
     }
 
@@ -1189,6 +1190,8 @@ type TcGlobals(
 
   member _.realsig = options.realsig
 
+  member _.emitHotReloadClassStateMachines = options.emitHotReloadClassStateMachines
+
   member _.unionCaseRefEq x y = primUnionCaseRefEq compilingFSharpCore fslibCcu x y
 
   member _.valRefEq x y = primValRefEq compilingFSharpCore fslibCcu x y
@@ -1347,6 +1350,8 @@ type TcGlobals(
   member val IResumableStateMachine_tcr = mk_MFCompilerServices_tcref fslibCcu "IResumableStateMachine`1"
 
   member g.mk_IResumableStateMachine_ty dataTy = TType_app(g.IResumableStateMachine_tcr,[dataTy], v_knownWithoutNull)
+
+  member val TaskStateMachineData_tcr = mk_MFControl_tcref fslibCcu "TaskStateMachineData`1"
 
   member g.mk_ListCollector_ty seqElemTy = TType_app(g.ListCollector_tcr,[seqElemTy], v_knownWithoutNull)
 
