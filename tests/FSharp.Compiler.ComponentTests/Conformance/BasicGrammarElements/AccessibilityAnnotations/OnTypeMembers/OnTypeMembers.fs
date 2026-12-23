@@ -255,10 +255,10 @@ type Holder() =
     // a public field reached through a protected nested type obtained before the lambda.
     [<Theory>]
     [<InlineData("member x.M() = System.Func<int>(fun () -> x.ProtectedProp).Invoke()")>]
-    [<InlineData("member x.M() = System.Action(fun () -> x.ProtectedProp <- 1)")>]
-    [<InlineData("member x.M() = System.Action(fun () -> x.MixedProp <- 1)")>]
+    [<InlineData("member x.M() = System.Func<unit>(fun () -> x.ProtectedProp <- 1)")>]
+    [<InlineData("member x.M() = System.Func<unit>(fun () -> x.MixedProp <- 1)")>]
     [<InlineData("member x.M() = let f () = x.ProtectedProp in f ()")>]
-    [<InlineData("member x.M() = System.Action(fun () -> x.add_ProtectedEvent(System.EventHandler(fun _ _ -> ())))")>]
+    [<InlineData("member x.M() = System.Func<unit>(fun () -> x.add_ProtectedEvent(System.EventHandler(fun _ _ -> ())))")>]
     [<InlineData("member x.M() = System.Func<obj>(fun () -> box (BaseClass.ProtectedNested())).Invoke()")>]
     [<InlineData("member x.M() = let n = BaseClass.ProtectedNested() in System.Func<int>(fun () -> n.PublicField).Invoke()")>]
     let ``Protected property, event or nested type from a delegate lambda is not accessible (issue 20990)`` (body: string) =
