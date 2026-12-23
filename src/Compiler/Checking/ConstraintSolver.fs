@@ -4236,22 +4236,21 @@ let AddCxTypeEqualsType contextInfo denv css m expected actual =
         ErrorD
     |> RaiseOperationResult
 
-let UndoIfFailed f =
-    let trace = Trace.New()
+let private SolvedReportingWarnings f trace =
     let res =
         try
             f trace
             |> CheckNoErrorsAndGetWarnings
         with e -> None
     match res with
-    | None ->
-        // Don't report warnings if we failed
-        trace.Undo()
-        false
+    | None -> false
     | Some (warns, _) ->
-        // Report warnings if we succeeded
         ReportWarnings warns
         true
+
+let UndoIfFailed f =
+    let trace = Trace.New()
+    SolvedReportingWarnings f trace || (trace.Undo(); false)
 
 let UndoIfFailedOrWarnings f =
     let trace = Trace.New()
@@ -4290,6 +4289,12 @@ let AddCxTypeEqualsTypeMatchingOnlyUndoIfFailed denv css m ty1 ty2 =
 
 let AddCxTypeMustSubsumeTypeUndoIfFailed denv css m ty1 ty2 =
     UndoIfFailed (fun trace ->
+        let csenv = MakeConstraintSolverEnv ContextInfo.NoContext css m denv
+        let csenv = { csenv with ErrorOnFailedMemberConstraintResolution = true }
+        SolveTypeSubsumesTypeKeepAbbrevs csenv 0 m (WithTrace trace) None ty1 ty2)
+
+let AddCxTypeMustSubsumeTypeOrFail denv css m trace ty1 ty2 =
+    trace |> SolvedReportingWarnings (fun trace ->
         let csenv = MakeConstraintSolverEnv ContextInfo.NoContext css m denv
         let csenv = { csenv with ErrorOnFailedMemberConstraintResolution = true }
         SolveTypeSubsumesTypeKeepAbbrevs csenv 0 m (WithTrace trace) None ty1 ty2)

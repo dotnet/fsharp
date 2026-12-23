@@ -143,3 +143,20 @@ for f in SeqBox([ "abc" ]) do if f.Length <> 3 then failwith "seq fallback"
         |> asExe
         |> compileExeAndRun
         |> shouldSucceed
+
+    // https://github.com/dotnet/fsharp/issues/6803
+    [<Fact>]
+    let ``Issue6803_Failed extension enumerator pattern does not constrain the seq fallback`` () =
+        FSharp(
+            issue6803Prelude
+            + """
+[<Extension>]
+type SeqBoxExt =
+    [<Extension>]
+    static member GetEnumerator(_this: SeqBox<int>) = 0
+
+for x in SeqBox([]) do printfn "%s" x
+"""
+        )
+        |> typecheck
+        |> shouldSucceed
