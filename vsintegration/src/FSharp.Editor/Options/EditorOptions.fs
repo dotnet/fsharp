@@ -83,8 +83,6 @@ type LanguageServicePerformanceOptions =
     {
         EnableInMemoryCrossProjectReferences: bool
         TransparentCompilerCacheFactor: int
-        AllowStaleCompletionResults: bool
-        TimeUntilStaleCompletion: int
         EnableParallelReferenceResolution: bool
         EnableFastFindReferencesAndRename: bool
         EnablePartialTypeChecking: bool
@@ -97,8 +95,6 @@ type LanguageServicePerformanceOptions =
         {
             EnableInMemoryCrossProjectReferences = true
             TransparentCompilerCacheFactor = 100
-            AllowStaleCompletionResults = true
-            TimeUntilStaleCompletion = 2000 // In ms, so this is 2 seconds
             EnableParallelReferenceResolution = false
             EnableFastFindReferencesAndRename = true
             EnablePartialTypeChecking = true
@@ -203,8 +199,6 @@ type EditorOptions private (reader: ISettingsReader option) =
             {
                 EnableInMemoryCrossProjectReferences = boolean "performance.enableInMemoryCrossProjectReferences"
                 TransparentCompilerCacheFactor = integer "performance.transparentCompilerCacheFactor"
-                AllowStaleCompletionResults = boolean "performance.allowStaleCompletionResults"
-                TimeUntilStaleCompletion = integer "performance.timeUntilStaleCompletion"
                 EnableParallelReferenceResolution = boolean "performance.enableParallelReferenceResolution"
                 EnableFastFindReferencesAndRename = boolean "performance.enableFastFindReferencesAndRename"
                 EnablePartialTypeChecking = boolean "performance.enablePartialTypeChecking"
@@ -302,12 +296,6 @@ module EditorOptionsExtensions =
 
         member this.IsFSharpCodeFixesUnusedDeclarationsEnabled =
             this.EditorOptions.CodeFixes.UnusedDeclarations
-
-        member this.IsFSharpStaleCompletionResultsEnabled =
-            this.EditorOptions.LanguageServicePerformance.AllowStaleCompletionResults
-
-        member this.FSharpTimeUntilStaleCompletion =
-            this.EditorOptions.LanguageServicePerformance.TimeUntilStaleCompletion
 
         member this.IsFSharpCodeFixesSimplifyNameEnabled =
             this.EditorOptions.CodeFixes.SimplifyName
