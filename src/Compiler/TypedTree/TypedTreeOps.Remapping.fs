@@ -600,7 +600,16 @@ module internal SignatureOps =
             let tab2 = mty2.AllEntitiesByLogicalMangledName
 
             // Clashing modules and namespaces are merged. A clashing type is kept unchanged and wins over a module
-            // or namespace, because union cases, fields, members and values refer to it by stamp.
+            // or namespace, because union cases, fields, members and values refer to it by stamp. The losing module
+            // or namespace is kept last, so lookups still find the type but its contents remain in the signature.
+            let isShadowedByType (mty: ModuleOrNamespaceType) (tab: NameMap<Entity>) (e: Entity) =
+                e.IsModuleOrNamespace
+                && tab.ContainsKey e.LogicalName
+                && not (
+                    mty.AllEntities
+                    |> Seq.exists (fun other -> other.IsModuleOrNamespace && other.LogicalName = e.LogicalName)
+                )
+
             let entities =
                 [
                     for e1 in mty1.AllEntities do
@@ -619,6 +628,14 @@ module internal SignatureOps =
                         match tab1.TryGetValue e2.LogicalName with
                         | true, _ when e2.IsModuleOrNamespace -> ()
                         | _ -> yield e2
+
+                    for e1 in mty1.AllEntities do
+                        if isShadowedByType mty2 tab2 e1 then
+                            yield e1
+
+                    for e2 in mty2.AllEntities do
+                        if isShadowedByType mty1 tab1 e2 then
+                            yield e2
                 ]
 
             let vals = QueueList.append mty1.AllValsAndMembers mty2.AllValsAndMembers
