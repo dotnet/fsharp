@@ -556,6 +556,7 @@ type C() =
     [<InlineData("rec group", "module Lib\nopen System.Runtime.CompilerServices\n[<System.Diagnostics.DebuggerTypeProxy(typeof<B>)>]\ntype A =\n    new: unit -> A\nand [<Struct>] B =\n    val X: int\n    [<Extension>]\n    static member PlusOne: a: int -> int", "module Lib\nopen System.Runtime.CompilerServices\n[<System.Diagnostics.DebuggerTypeProxy(typeof<B>)>]\ntype A() = class end\nand [<Struct>] B =\n    val X: int\n    [<Extension>]\n    static member PlusOne(a: int) : int = a + 1", "preview", false, 0, "")>]
     [<InlineData("struct consumer", structSig, structImpl, "preview", true, 0, "")>]
     [<InlineData("class consumer", classSig, classImpl, "preview", true, 0, "")>]
+    [<InlineData("explicit on impl, inferred in sig", classSig, "module Lib\nopen System.Runtime.CompilerServices\n[<Extension>]\ntype C() =\n    [<Extension>]\n    static member PlusOne(a: int) : int = a + 1", "preview", false, 0, "")>]
     [<InlineData("member-only mismatch", "module Lib\n[<Struct>]\ntype S =\n    val X: int\n    static member PlusOne: a: int -> int", structImpl, "preview", false, 3888, "on 'PlusOne'")>]
     [<InlineData("user-written on class", "module Lib\n[<Sealed; AbstractClass>]\ntype C =\n    static member M: unit -> int", "module Lib\nopen System.Runtime.CompilerServices\n[<Extension; Sealed; AbstractClass>]\ntype C =\n    static member M() = 1", "preview", false, 3888, "on 'C'")>]
     [<InlineData("user-written on struct sig", "module Lib\nopen System.Runtime.CompilerServices\n[<Struct; Extension>]\ntype S =\n    val X: int\n    [<Extension>]\n    static member PlusOne: a: int -> int", structImpl, "preview", false, 842, "")>]
@@ -565,15 +566,18 @@ type C() =
             |> FS
             |> withAdditionalSourceFile (fs implSrc)
             |> withLangVersion langVersion
+            |> asLibrary
 
         if consume then
-            cUnit
-            |> withAdditionalSourceFile (SourceCodeFileKind.Create("Program.fs", "module Program\nopen Lib\n[<EntryPoint>]\nlet main _ = if (41).PlusOne() = 42 then 0 else 1"))
+            FSharp "module Program\nopen Lib\n[<EntryPoint>]\nlet main _ = if (41).PlusOne() = 42 then 0 else 1"
+            |> withLangVersion langVersion
+            |> withReferences [ cUnit |> withName "Lib" ]
+            |> asExe
             |> compileExeAndRun
             |> shouldSucceed
             |> ignore
         else
-            let result = cUnit |> asLibrary |> compile
+            let result = cUnit |> compile
             let diagnostics =
                 match result with
                 | CompilationResult.Success r
