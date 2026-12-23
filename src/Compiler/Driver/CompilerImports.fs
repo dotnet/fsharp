@@ -2285,8 +2285,8 @@ and [<Sealed>] TcImports
     //
     // Retargetable assembly refs are required for binaries that must run
     // against DLLs supported by multiple publishers. For example
-    // Compact Framework binaries must use this. However it is not
-    // clear when else it is required.
+    // Compact Framework binaries must use this. However, it is not
+    // clear where else it is required.
 
     member tcImports.PrepareToImportReferencedILAssembly
         (ctok, m, fileName, dllinfo: ImportedBinary, ?shared: SharedImportedCcus.SharedImport)
