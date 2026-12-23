@@ -54,3 +54,20 @@ let ``GotoDefinition.Simple.Datatype`` () =
           "| Suc of Nat (*loc-20*)"
           "| Suc m -> (*loc-25*)"
           "let rec plus m n = (*loc-23*)" ]
+
+// https://github.com/dotnet/fsharp/issues/7948
+[<Fact>]
+let ``GotoDefinition on a type member shadowed by a value fails`` () =
+    assertGoToDefinitionFails
+        """module X =
+
+    type Testing =
+        | Testing of string
+        static member create x = Testing x
+
+    let Testing (_: 'a): 'a = failwith "wrong!"
+
+module Y =
+    let tryMe =
+        let y = X.Testing.cre{caret}ate "foo"
+        y"""

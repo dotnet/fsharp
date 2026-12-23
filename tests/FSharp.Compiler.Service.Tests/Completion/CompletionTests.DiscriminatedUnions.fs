@@ -172,6 +172,64 @@ let ``Identifier.InDiscUnion.WithoutDef`` () =
 
     Assert.Equal(0, info.Items.Length)
 
+// https://github.com/dotnet/fsharp/issues/8875
+[<Theory>]
+[<InlineData("", "| WindowDelimiter", "Dom.WindowDelimiter.", false)>]
+[<InlineData("", "| WindowDelimiter of WindowDelimiter", "Dom.WindowDelimiter.", false)>]
+[<InlineData("    let WindowDelimiter = 1", "| Other", "Dom.WindowDelimiter.", false)>]
+[<InlineData("    [<RequireQualifiedAccess>]", "| WindowDelimiter", "Dom.WindowDelimiter.", true)>]
+[<InlineData("", "| Other", "Dom.WindowDelimiter.", true)>]
+[<InlineData("", "| WindowDelimiter", "open Dom\nlet b = WindowDelimiter.", true)>]
+let ``Type member completion follows the compiler's lookup order in a module``
+    (beforeTree: string)
+    (case: string)
+    (access: string)
+    (isListed: bool)
+    =
+    let info =
+        Checker.getCompletionInfo
+            $"""
+module Dom =
+    type WindowDelimiter =
+        static member FromCs = ()
+{beforeTree}
+    type Tree =
+        {case}
+{access}{{caret}}"""
+
+    assertItemsWithNames isListed [ "FromCs" ] info
+
+[<Theory>]
+[<InlineData("let x : Dom.{caret}")>]
+[<InlineData("open type Dom.{caret}")>]
+let ``Type positions in a module still list a type shadowed by a union case`` (tail: string) =
+    let info =
+        Checker.getCompletionInfo
+            $"""
+module Dom =
+    type WindowDelimiter =
+        static member FromCs = ()
+    type Tree =
+        | WindowDelimiter
+{tail}"""
+
+    assertHasItemWithNames [ "WindowDelimiter" ] info
+
+[<Theory>]
+[<InlineData("    let C = 0")>]
+[<InlineData("    type U = | C")>]
+let ``Inherit in a module lists nested types of a type shadowed in expressions`` (shadow: string) =
+    let info =
+        Checker.getCompletionInfo
+            $"""
+module M =
+    type C = System.ComponentModel.TypeConverter
+{shadow}
+type D() =
+    inherit M.C.{{caret}}"""
+
+    assertHasItemWithNames [ "StandardValuesCollection" ] info
+
 [<Fact(Skip = "disabled upstream; membership assertion preserved")>]
 let ``VariableIdentifier.AsParameter`` () =
     let info =
