@@ -2,7 +2,7 @@
 
 /// Functions associated with signing il assemblies which
 /// vary between supported implementations of the CLI Common Language
-/// Runtime, e.g. between the SSCLI, Mono and the Microsoft CLR.
+/// Runtime.
 ///
 
 module internal FSharp.Compiler.AbstractIL.StrongNameSign

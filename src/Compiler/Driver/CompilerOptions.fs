@@ -129,11 +129,7 @@ let getCompilerOption (CompilerOption(_s, _tag, _spec, _, help) as compilerOptio
                 defaultLineWidth
         | Some w -> w
 
-    let lineWidth =
-        if lineWidth = 0 then
-            defaultLineWidth
-        else
-            lineWidth (* Have seen BufferWidth=0 on Linux/Mono Coreclr for sure *)
+    let lineWidth = if lineWidth = 0 then defaultLineWidth else lineWidth
 
     // Lines have this form: <flagWidth><space><description>
     //   flagWidth chars - for flags description or padding on continuation lines.
@@ -1262,7 +1258,7 @@ let cliRootFlag (_tcConfigB: TcConfigBuilder) =
 let SetTargetProfile (tcConfigB: TcConfigBuilder) v =
     let primaryAssembly =
         match v with
-        // Indicates we assume "mscorlib.dll", i.e .NET Framework, Mono and Profile 47
+        // Indicates we assume "mscorlib.dll", i.e .NET Framework and Profile 47
         | "mscorlib" -> PrimaryAssembly.Mscorlib
         // Indicates we assume "System.Runtime.dll", i.e .NET Standard 1.x, .NET Core App 1.x and above, and Profile 7/78/259
         | "netcore" -> PrimaryAssembly.System_Runtime
@@ -1734,7 +1730,7 @@ let internalFlags (tcConfigB: TcConfigBuilder) =
             None
         )
 
-        // "Resolve assembly references using MSBuild resolution rules rather than directory based (Default=true except when running fsc.exe under mono)")
+        // Resolve assembly references using MSBuild resolution rules rather than directory based
         CompilerOption(
             "msbuildresolution",
             tagNone,
@@ -2424,12 +2420,6 @@ let ReportTime =
         else
             nPrev <- None
 
-let ignoreFailureOnMono1_1_16 f =
-    try
-        f ()
-    with _ ->
-        ()
-
 let foreBackColor () =
     try
         let c = Console.ForegroundColor // may fail, perhaps on Mac, and maybe ForegroundColor is Black
@@ -2446,10 +2436,10 @@ let DoWithColor newColor f =
         f ()
     | true, Some(c, _) ->
         try
-            ignoreFailureOnMono1_1_16 (fun () -> Console.ForegroundColor <- newColor)
+            Console.ForegroundColor <- newColor
             f ()
         finally
-            ignoreFailureOnMono1_1_16 (fun () -> Console.ForegroundColor <- c)
+            Console.ForegroundColor <- c
 
 let DoWithDiagnosticColor severity f =
     match foreBackColor () with

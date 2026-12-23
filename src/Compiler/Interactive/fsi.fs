@@ -3545,7 +3545,7 @@ type internal MagicAssemblyResolution() =
 
                             match res with
                             | Choice1Of2 assemblyName ->
-                                if simpleAssemName <> "Mono.Posix" && progress then
+                                if progress then
                                     fsiConsoleOutput.uprintfn "%s" (FSIstrings.SR.fsiBindingSessionTo assemblyName)
 
                                 if isRunningOnCoreClr then

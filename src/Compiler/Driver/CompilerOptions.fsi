@@ -83,8 +83,6 @@ val PrintOptionInfo: TcConfigBuilder -> unit
 val SetTargetProfile: TcConfigBuilder -> string -> unit
 
 // Miscellany
-val ignoreFailureOnMono1_1_16: (unit -> unit) -> unit
-
 val mutable enableConsoleColoring: bool
 
 val formatOptionSwitch: bool -> string

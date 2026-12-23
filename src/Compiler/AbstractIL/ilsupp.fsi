@@ -2,7 +2,7 @@
 
 /// Functions associated with writing binaries which
 /// vary between supported implementations of the CLI Common Language
-/// Runtime, e.g. between the SSCLI, Mono and the Microsoft CLR.
+/// Runtime.
 ///
 /// The implementation of the functions can be found in ilsupp-*.fs
 module internal FSharp.Compiler.AbstractIL.Support
