@@ -53,6 +53,10 @@ module private NamespaceModuleConversion =
         let position = (spanOf sourceText m).End
         isBlank sourceText position (sourceText.Lines.GetLineFromPosition position).End
 
+    let startOfLineIsBlank (sourceText: SourceText) (m: range) =
+        let position = (spanOf sourceText m).Start
+        isBlank sourceText (sourceText.Lines.GetLineFromPosition position).Start position
+
     let restOfLineIsBlankOrLineComment (sourceText: SourceText) (m: range) =
         let position = (spanOf sourceText m).End
 
@@ -76,9 +80,43 @@ module private NamespaceModuleConversion =
                 | _ -> false)
             ->
             match nestedModule with
-            | SynModuleDecl.NestedModule _ -> Some(reversedOpens |> List.rev |> List.map _.Range, nestedModule)
+            | SynModuleDecl.NestedModule _ -> Some(List.rev reversedOpens, nestedModule)
             | _ -> None
         | _ -> None
+
+    let private openHead (decl: SynModuleDecl) =
+        match decl with
+        | SynModuleDecl.Open(target = SynOpenDeclTarget.ModuleOrNamespace(longId = SynLongIdent(id = head :: _)))
+        | SynModuleDecl.Open(target = SynOpenDeclTarget.Type(typeName = SynType.LongIdent(SynLongIdent(id = head :: _))))
+        | SynModuleDecl.Open(
+            target = SynOpenDeclTarget.Type(typeName = SynType.App(typeName = SynType.LongIdent(SynLongIdent(id = head :: _))))) ->
+            ValueSome head.idText
+        | _ -> ValueNone
+
+    let private declaredNames (decls: SynModuleDecl list) =
+        HashSet<string>(
+            seq {
+                for decl in decls do
+                    match decl with
+                    | SynModuleDecl.NestedModule(moduleInfo = info) -> (List.last info.LongIdent).idText
+                    | SynModuleDecl.ModuleAbbrev(ident = ident) -> ident.idText
+                    | SynModuleDecl.Types(typeDefns = typeDefns) ->
+                        for SynTypeDefn(typeInfo = info) in typeDefns do
+                            (List.last info.LongIdent).idText
+                    | _ -> ()
+            },
+            StringComparer.Ordinal
+        )
+
+    // In a recursive module the opens see what the module declares, so a declaration can capture an open's path.
+    let private opensStayResolved (opens: SynModuleDecl list) (declarations: SynModuleDecl list) =
+        let names = declaredNames declarations
+
+        opens
+        |> List.forall (fun decl ->
+            match openHead decl with
+            | ValueSome head -> not (names.Contains head)
+            | ValueNone -> true)
 
     let tryShape (sourceText: SourceText) (parseTree: ParsedInput) =
         match parseTree with
@@ -107,7 +145,12 @@ module private NamespaceModuleConversion =
                     && Position.posEq moduleRange.End (List.last declarations).Range.End
                     && (List.last namespacePath).idRange.EndLine = namespaceKeyword.StartLine
                     && restOfLineIsBlank sourceText (List.last namespacePath).idRange
-                    && List.forall (restOfLineIsBlankOrLineComment sourceText) opens
+                    && opens
+                       |> List.forall (fun decl ->
+                           startOfLineIsBlank sourceText decl.Range
+                           && restOfLineIsBlankOrLineComment sourceText decl.Range)
+                    && (not (namespaceIsRecursive || moduleIsRecursive)
+                        || opensStayResolved opens declarations)
                     && not (hasIfDirectiveOnOrAbove equals.EndLine fileTrivia.ConditionalDirectives)
                     ->
                     ValueSome(
@@ -115,7 +158,7 @@ module private NamespaceModuleConversion =
                             namespacePath,
                             namespaceIsRecursive,
                             namespaceKeyword,
-                            opens,
+                            (opens |> List.map _.Range),
                             moduleAttributes,
                             moduleIdent,
                             moduleIsRecursive,
@@ -133,12 +176,14 @@ module private NamespaceModuleConversion =
                              kind = SynModuleOrNamespaceKind.NamedModule
                              decls = firstDeclaration :: _
                              range = moduleRange
-                             trivia = moduleTrivia) ])) ->
+                             trivia = moduleTrivia) ]
+            trivia = fileTrivia)) ->
             match moduleTrivia.LeadingKeyword with
             | SynModuleOrNamespaceLeadingKeyword.Module keyword when
                 keyword.StartColumn = 0
                 && (List.last path).idRange.EndLine = keyword.StartLine
                 && firstDeclaration.Range.StartLine > keyword.StartLine
+                && not (hasIfDirectiveOnOrAbove keyword.StartLine fileTrivia.ConditionalDirectives)
                 ->
                 ValueSome(Root(path, keyword, moduleRange))
             | _ -> ValueNone
@@ -243,18 +288,27 @@ module private NamespaceModuleConversion =
     let private scanLine (tokenizer: FSharpSourceTokenizer) (line: string) (state: FSharpTokenizerLexState) =
         let lineTokenizer = tokenizer.CreateLineTokenizer line
 
-        let rec loop state =
+        let rec loop hasCode state =
             match lineTokenizer.ScanToken state with
-            | Some _, next -> loop next
-            | None, next -> next
+            | Some token, next ->
+                let isTrivia =
+                    match token.CharClass with
+                    | FSharpTokenCharKind.WhiteSpace
+                    | FSharpTokenCharKind.LineComment
+                    | FSharpTokenCharKind.Comment -> true
+                    | _ -> false
 
-        loop state
+                loop (hasCode || not isTrivia) next
+            | None, next -> struct (next, hasCode)
 
-    // Only the tokenizer sees every literal: the syntax tree walk skips attribute and type provider arguments, and inactive branches.
-    let linesInsideLiterals (sourceText: SourceText) (defines: string list) (langVersion: string) =
+        loop false state
+
+    // Only the tokenizer sees every literal and every inactive branch: the syntax tree walk skips them.
+    let scanLines (sourceText: SourceText) (defines: string list) (langVersion: string) =
         let tokenizerWithDefines = FSharpSourceTokenizer(defines, None, Some langVersion)
         let tokenizerAsIfBranchTaken = FSharpSourceTokenizer([], None, Some langVersion)
-        let lines = HashSet<int>()
+        let literalLines = HashSet<int>()
+        let inactiveCodeLines = HashSet<int>()
         let mutable stateWithDefines = FSharpTokenizerLexState.Initial
         let mutable stateAsIfBranchTaken = FSharpTokenizerLexState.Initial
 
@@ -262,7 +316,7 @@ module private NamespaceModuleConversion =
             let text = line.ToString()
 
             if startsInsideString (FSharpLineTokenizer.ColorStateOfLexState stateWithDefines) then
-                lines.Add line.LineNumber |> ignore
+                literalLines.Add line.LineNumber |> ignore
 
             let isInInactiveString =
                 startsInsideString (FSharpLineTokenizer.ColorStateOfLexState stateAsIfBranchTaken)
@@ -271,16 +325,22 @@ module private NamespaceModuleConversion =
                 isSkipped stateWithDefines
                 && (isInInactiveString || not (isDirectiveRecognizedWhileSkipping text))
             then
-                if isInInactiveString then
-                    lines.Add line.LineNumber |> ignore
+                let struct (next, hasCode) =
+                    scanLine tokenizerAsIfBranchTaken text stateAsIfBranchTaken
 
-                stateAsIfBranchTaken <- scanLine tokenizerAsIfBranchTaken text stateAsIfBranchTaken
+                if isInInactiveString then
+                    literalLines.Add line.LineNumber |> ignore
+                elif hasCode then
+                    inactiveCodeLines.Add line.LineNumber |> ignore
+
+                stateAsIfBranchTaken <- next
             else
                 stateAsIfBranchTaken <- FSharpTokenizerLexState.Initial
 
-            stateWithDefines <- scanLine tokenizerWithDefines text stateWithDefines
+            let struct (next, _) = scanLine tokenizerWithDefines text stateWithDefines
+            stateWithDefines <- next
 
-        lines
+        struct (literalLines, inactiveCodeLines)
 
     let leadingSpaces (sourceText: SourceText) (line: TextLine) =
         let mutable position = line.Start
@@ -289,6 +349,11 @@ module private NamespaceModuleConversion =
             position <- position + 1
 
         position - line.Start
+
+    // Inactive code left of the module body is a sibling of the module, which the root module would take in.
+    let hasInactiveSiblings (sourceText: SourceText) (inactiveCodeLines: HashSet<int>) (headerLine: int) (bodyColumn: int) =
+        inactiveCodeLines
+        |> Seq.exists (fun i -> i > headerLine && leadingSpaces sourceText sourceText.Lines[i] < bodyColumn)
 
     let lineBreakOf (sourceText: SourceText) (line: TextLine) =
         match line.EndIncludingLineBreak - line.End with
@@ -450,7 +515,28 @@ type internal FSharpConvertNamespaceModuleRefactoring [<ImportingConstructor>] (
                             }
                         | _ -> CancellableTask.singleton true
 
-                    if attributesKeepTheirMeaning then
+                    let! hasInactiveSiblings =
+                        match shape, parseResults.ParseTree with
+                        | NamespaceModuleConversion.Nested(equals = equals; bodyColumn = bodyColumn), ParsedInput.ImplFile file when
+                            not file.Trivia.ConditionalDirectives.IsEmpty
+                            ->
+                            cancellableTask {
+                                let! defines, langVersion =
+                                    document.GetFsharpParsingOptionsAsync(nameof FSharpConvertNamespaceModuleRefactoring)
+
+                                let struct (_, inactiveCodeLines) =
+                                    NamespaceModuleConversion.scanLines sourceText defines langVersion
+
+                                return
+                                    NamespaceModuleConversion.hasInactiveSiblings
+                                        sourceText
+                                        inactiveCodeLines
+                                        (Line.toZ equals.EndLine)
+                                        bodyColumn
+                            }
+                        | _ -> CancellableTask.singleton false
+
+                    if attributesKeepTheirMeaning && not hasInactiveSiblings then
                         let title = NamespaceModuleConversion.title shape
 
                         let changedDocument () =
@@ -469,8 +555,8 @@ type internal FSharpConvertNamespaceModuleRefactoring [<ImportingConstructor>] (
                                 let! defines, langVersion =
                                     document.GetFsharpParsingOptionsAsync(nameof FSharpConvertNamespaceModuleRefactoring)
 
-                                let literalLines =
-                                    NamespaceModuleConversion.linesInsideLiterals sourceText defines langVersion
+                                let struct (literalLines, _) =
+                                    NamespaceModuleConversion.scanLines sourceText defines langVersion
 
                                 let changes =
                                     NamespaceModuleConversion.changes sourceText literalLines indentSize shape

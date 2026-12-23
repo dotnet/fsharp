@@ -281,6 +281,8 @@ open System
 
 let x = 1
 """)>]
+[<InlineData("namespace A.B\n\nopen System\n\nmodule C =\n    module System =\n        let y = 2\n\n    let x = 1\n",
+             "module A.B.C\n\nopen System\n\nmodule System =\n    let y = 2\n\nlet x = 1\n")>]
 let ``Nested module converts to a root module`` (before: string, after: string) =
     Assert.Equal(after, refactored before "namespace")
 
@@ -491,6 +493,13 @@ module C =
     let x = 1
 """,
              "namespace")>]
+[<InlineData("namespace A.B\n\nopen System\n(* explanation\n*) open System.Text\n\nmodule C =\n    let x = 1\n", "namespace")>]
+[<InlineData("namespace A.B\n\nmodule C =\n    let x = 1\n#if ALT\ntype T = int\n#endif\n", "namespace")>]
+[<InlineData("namespace A.B\n\nmodule C =\n    let x = 1\n#if ALT\nmodule D =\n    let y = 2\n#endif\n", "namespace")>]
+[<InlineData("#if ALT\n[<AutoOpen>]\n#endif\nmodule A.B.C\n\nlet x = 1\n", "module")>]
+[<InlineData("namespace A.B\n\nopen System\n\nmodule rec C =\n    [<RequireQualifiedAccess>]\n    module System =\n        let y = 2\n\n    let x = 1\n",
+             "namespace")>]
+[<InlineData("namespace rec A.B\n\nopen System\n\nmodule C =\n    type System =\n        { Y: int }\n\n    let x = 1\n", "namespace")>]
 let ``No action`` (code: string, marker: string) = Assert.Empty(actionsAt code marker)
 
 [<Fact>]
