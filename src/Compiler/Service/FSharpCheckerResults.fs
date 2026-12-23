@@ -750,6 +750,7 @@ type internal TypeCheckInfo
                     ResolvePartialLongIdent
                         ncenv
                         nenv
+                        (LookupKind.Expr LookupIsInstance.Ambivalent)
                         (ConstraintSolver.IsApplicableMethApprox g amap m)
                         m
                         ad
@@ -900,10 +901,17 @@ type internal TypeCheckInfo
                 else
                     ExprTypingsResult.None
 
+    let lookupKindOfCompletionContext completionContext =
+        match completionContext with
+        | Some(CompletionContext.Inherit _ | CompletionContext.AttributeApplication | CompletionContext.OpenDeclaration _ | CompletionContext.Type | CompletionContext.UnionCaseFieldsDeclaration | CompletionContext.TypeAbbreviationOrSingleCaseUnion | CompletionContext.RecordField(RecordContext.Declaration _)) ->
+            LookupKind.Type
+        | Some(CompletionContext.Pattern _) -> LookupKind.Pattern
+        | _ -> LookupKind.Expr LookupIsInstance.Ambivalent
+
     /// Find items in the best naming environment.
-    let GetEnvironmentLookupResolutions (nenv, ad, m, plid, filterCtors, allowUnseen) =
+    let GetEnvironmentLookupResolutions (nenv, ad, m, plid, lookupKind, filterCtors, allowUnseen) =
         let items =
-            ResolvePartialLongIdent ncenv nenv (ConstraintSolver.IsApplicableMethApprox g amap m) m ad plid allowUnseen
+            ResolvePartialLongIdent ncenv nenv lookupKind (ConstraintSolver.IsApplicableMethApprox g amap m) m ad plid allowUnseen
 
         let items = items |> List.map ItemWithNoInst
         let items = items |> RemoveDuplicateItems g
@@ -912,9 +920,9 @@ type internal TypeCheckInfo
         (items, nenv.DisplayEnv, m)
 
     /// Find items in the best naming environment.
-    let GetEnvironmentLookupResolutionsAtPosition (cursorPos, plid, filterCtors, allowUnseen) =
+    let GetEnvironmentLookupResolutionsAtPosition (cursorPos, plid, lookupKind, filterCtors, allowUnseen) =
         let (nenv, ad), m = GetBestEnvForPos cursorPos
-        GetEnvironmentLookupResolutions(nenv, ad, m, plid, filterCtors, allowUnseen)
+        GetEnvironmentLookupResolutions(nenv, ad, m, plid, lookupKind, filterCtors, allowUnseen)
 
     /// Find record fields in the best naming environment.
     let GetClassOrRecordFieldsEnvironmentLookupResolutions (cursorPos, plid, fieldsOnly, allowUnseen) =
@@ -1751,7 +1759,15 @@ type internal TypeCheckInfo
                     | _ ->
                         // Use an environment lookup as the last resort
                         let envItems, denv, m =
-                            GetEnvironmentLookupResolutions(nenv, ad, m, plid, filterCtors, options.AllowUnseen)
+                            GetEnvironmentLookupResolutions(
+                                nenv,
+                                ad,
+                                m,
+                                plid,
+                                lookupKindOfCompletionContext completionContext,
+                                filterCtors,
+                                options.AllowUnseen
+                            )
 
                         let envResult =
                             match nameResItems, (envItems, denv, m), qualItems with
@@ -1893,19 +1909,19 @@ type internal TypeCheckInfo
 
             // Completion at 'inherit C(...)"
             | Some(CompletionContext.Inherit(InheritanceContext.Class, (plid, _))) ->
-                GetEnvironmentLookupResolutionsAtPosition(mkPos line loc, plid, filterCtors, UnseenItems.None)
+                GetEnvironmentLookupResolutionsAtPosition(mkPos line loc, plid, LookupKind.Type, filterCtors, UnseenItems.None)
                 |> FilterRelevantItemsBy getItem None (getItem >> IsInheritsCompletionCandidate)
                 |> Option.map toCompletionItems
 
             // Completion at 'interface ..."
             | Some(CompletionContext.Inherit(InheritanceContext.Interface, (plid, _))) ->
-                GetEnvironmentLookupResolutionsAtPosition(mkPos line loc, plid, filterCtors, UnseenItems.None)
+                GetEnvironmentLookupResolutionsAtPosition(mkPos line loc, plid, LookupKind.Type, filterCtors, UnseenItems.None)
                 |> FilterRelevantItemsBy getItem None (getItem >> IsInterfaceCompletionCandidate)
                 |> Option.map toCompletionItems
 
             // Completion at 'implement ..."
             | Some(CompletionContext.Inherit(InheritanceContext.Unknown, (plid, _))) ->
-                GetEnvironmentLookupResolutionsAtPosition(mkPos line loc, plid, filterCtors, UnseenItems.None)
+                GetEnvironmentLookupResolutionsAtPosition(mkPos line loc, plid, LookupKind.Type, filterCtors, UnseenItems.None)
                 |> FilterRelevantItemsBy
                     getItem
                     None

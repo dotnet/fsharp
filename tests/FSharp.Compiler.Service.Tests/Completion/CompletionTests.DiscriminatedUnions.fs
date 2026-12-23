@@ -215,6 +215,21 @@ module Dom =
 
     assertHasItemWithNames [ "WindowDelimiter" ] info
 
+[<Theory>]
+[<InlineData("    let C = 0")>]
+[<InlineData("    type U = | C")>]
+let ``Inherit in a module lists nested types of a type shadowed in expressions`` (shadow: string) =
+    let info =
+        Checker.getCompletionInfo
+            $"""
+module M =
+    type C = System.ComponentModel.TypeConverter
+{shadow}
+type D() =
+    inherit M.C.{{caret}}"""
+
+    assertHasItemWithNames [ "StandardValuesCollection" ] info
+
 [<Fact(Skip = "disabled upstream; membership assertion preserved")>]
 let ``VariableIdentifier.AsParameter`` () =
     let info =

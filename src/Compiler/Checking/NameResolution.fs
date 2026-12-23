@@ -5197,7 +5197,7 @@ let GetAccessibleSubModules g (ncenv: NameResolver) (modref: ModuleOrNamespaceRe
             EntityRefContainsSomethingAccessible ncenv m ad allowUnseen tyref)
         |> List.map ItemForModuleOrNamespaceRef
 
-let rec ResolvePartialLongIdentInModuleOrNamespace (ncenv: NameResolver) nenv isApplicableMeth m ad (modref: ModuleOrNamespaceRef) plid allowUnseen =
+let rec ResolvePartialLongIdentInModuleOrNamespace (ncenv: NameResolver) nenv lookupKind isApplicableMeth m ad (modref: ModuleOrNamespaceRef) plid allowUnseen =
     let g = ncenv.g
     let mty = modref.ModuleOrNamespaceType
 
@@ -5249,17 +5249,19 @@ let rec ResolvePartialLongIdentInModuleOrNamespace (ncenv: NameResolver) nenv is
          | true, mspec ->
              let nested = modref.NestedTyconRef mspec
              if IsTyconUnseenObsoleteSpec ad g ncenv.amap m nested UnseenItems.All then [] else
-             ResolvePartialLongIdentInModuleOrNamespace ncenv nenv isApplicableMeth m ad nested rest allowUnseen
+             ResolvePartialLongIdentInModuleOrNamespace ncenv nenv lookupKind isApplicableMeth m ad nested rest allowUnseen
 
          | _ -> [])
 
-      // Follow the expression lookup order of ResolveExprLongIdentInModuleOrNamespace: values and union cases shadow types
-      @ (match mty.AllValsByLogicalName.TryGetValue id with
-         | true, vspec when IsValAccessible ad (mkNestedValRef modref vspec) ->
+      // In expressions, follow the lookup order of ResolveExprLongIdentInModuleOrNamespace: values and union cases shadow types
+      @ (let isExpr = match lookupKind with LookupKind.Expr _ -> true | _ -> false
+
+         match mty.AllValsByLogicalName.TryGetValue id with
+         | true, vspec when isExpr && IsValAccessible ad (mkNestedValRef modref vspec) ->
              ResolvePartialLongIdentInType ncenv nenv isApplicableMeth m ad false rest vspec.Type allowUnseen
          | _ ->
 
-         match TryFindTypeWithUnionCase modref (Ident(id, m)) with
+         match (if isExpr then TryFindTypeWithUnionCase modref (Ident(id, m)) else None) with
          | Some tycon when
              IsTyconReprAccessible ncenv.amap m ad (modref.NestedTyconRef tycon)
              && not (EntityHasWellKnownAttribute g WellKnownEntityAttributes.RequireQualifiedAccessAttribute tycon)
@@ -5309,13 +5311,13 @@ let TryToResolveLongIdentAsType (ncenv: NameResolver) (nenv: NameResolutionEnv) 
 
 /// allowUnseen - which attribute-hidden types, modules and values to return
 ///   as (no other obsolete items are returned)
-let rec ResolvePartialLongIdentPrim (ncenv: NameResolver) (nenv: NameResolutionEnv) isApplicableMeth fullyQualified m ad plid (allowUnseen: UnseenItems): Item list =
+let rec ResolvePartialLongIdentPrim (ncenv: NameResolver) (nenv: NameResolutionEnv) lookupKind isApplicableMeth fullyQualified m ad plid (allowUnseen: UnseenItems): Item list =
     let g = ncenv.g
 
     match plid with
     |  id :: plid when id = "global" -> // this is deliberately not the mangled name
 
-       ResolvePartialLongIdentPrim ncenv nenv isApplicableMeth FullyQualified m ad plid allowUnseen
+       ResolvePartialLongIdentPrim ncenv nenv lookupKind isApplicableMeth FullyQualified m ad plid allowUnseen
 
     |  [] ->
 
@@ -5376,7 +5378,7 @@ let rec ResolvePartialLongIdentPrim (ncenv: NameResolver) (nenv: NameResolutionE
         let namespaces =
             PartialResolveLongIdentAsModuleOrNamespaceThen nenv [id] (fun modref ->
               if EntityRefContainsSomethingAccessible ncenv m ad (if rest <> [] then UnseenItems.All else allowUnseen) modref then
-                ResolvePartialLongIdentInModuleOrNamespace ncenv nenv isApplicableMeth m ad modref rest allowUnseen
+                ResolvePartialLongIdentInModuleOrNamespace ncenv nenv lookupKind isApplicableMeth m ad modref rest allowUnseen
               else
                 [])
 
@@ -5412,8 +5414,8 @@ let rec ResolvePartialLongIdentPrim (ncenv: NameResolver) (nenv: NameResolutionE
         namespaces @ values @ staticSomethingInType
 
 /// Resolve a (possibly incomplete) long identifier to a set of possible resolutions.
-let ResolvePartialLongIdent ncenv nenv isApplicableMeth m ad plid allowUnseen =
-    ResolvePartialLongIdentPrim ncenv nenv (ResolveCompletionTargets.All isApplicableMeth) OpenQualified m ad plid allowUnseen
+let ResolvePartialLongIdent ncenv nenv lookupKind isApplicableMeth m ad plid allowUnseen =
+    ResolvePartialLongIdentPrim ncenv nenv lookupKind (ResolveCompletionTargets.All isApplicableMeth) OpenQualified m ad plid allowUnseen
 
 // REVIEW: has much in common with ResolvePartialLongIdentInModuleOrNamespace - probably they should be united
 let rec ResolvePartialLongIdentInModuleOrNamespaceForRecordFields (ncenv: NameResolver) nenv m ad (modref: ModuleOrNamespaceRef) plid allowUnseen =
