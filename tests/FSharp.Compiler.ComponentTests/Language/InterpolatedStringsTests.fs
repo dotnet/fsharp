@@ -373,6 +373,25 @@ type Foo () =
         |> compile
         |> shouldSucceed
 
+    // https://github.com/dotnet/fsharp/issues/20595
+    [<Theory>]
+    [<InlineData("module M =\n    let s = $\"\"\"# Summary\n{[1;2;3] |> List.map (sprintf \"| %d |\") |> String.concat \"\\n\"}\nThe end.\"\"\"\n    if not (s.Contains \"| 1 |\") then failwith s", 0)>]
+    [<InlineData("module M =\n    let s = $\"\"\"a\n{(1 + 2)}\"\"\"\n    if s <> \"a\\n3\" then failwith s", 0)>]
+    [<InlineData("module M =\n    let s = $\"\"\"a\n{[1] |> List.map (fun x ->\n x) |> List.head}\"\"\"\n    if s <> \"a\\n1\" then failwith s", 0)>]
+    [<InlineData("module M =\n    let s = $\"\"\"a\n{[| 1; 2 |].Length}\"\"\"\n    if s <> \"a\\n2\" then failwith s", 0)>]
+    [<InlineData("module M =\n    let s = $\"\"\"a\n{ {| A = 1 |}.A }\"\"\"\n    if s <> \"a\\n1\" then failwith s", 0)>]
+    [<InlineData("module M =\n    let s = $\"\"\"a{1} text\n{[2; 3].Length}\"\"\"\n    if s <> \"a1 text\\n2\" then failwith s", 0)>]
+    [<InlineData("module M =\n    let s = $$\"\"\"a\n{{[1; 2].Length}}\"\"\"\n    if s <> \"a\\n2\" then failwith s", 0)>]
+    [<InlineData("module M =\n    type Foo() =\n        member _.Bar() =\n            let x = $\"\"\"a\n{[1].Length}\"\"\"\n            x\n    if Foo().Bar() <> \"a\\n1\" then failwith \"Bar\"", 0)>]
+    [<InlineData("let f () =\n    let x = $\"hello {[\n        1\n    ]}\"\n    x\nif f () <> \"hello [1]\" then failwith (f ())", 0)>]
+    [<InlineData("module M =\n    let x = $\"hello {[\n1\n]}\"", 58)>]
+    [<InlineData("module M =\n    let x = $\"\"\"\n{[\n1\n]}\"\"\"", 58)>]
+    let ``Interpolation fill with bracket can be offside`` (source: string, expectedError: int) =
+        if expectedError = 0 then
+            Fsx source |> compileExeAndRun |> shouldSucceed |> withDiagnostics []
+        else
+            Fsx source |> compile |> shouldFail |> withErrorCode expectedError
+
     [<Fact>]
     let ``Percent signs and format specifiers with string expression`` () =
         Fsx """
