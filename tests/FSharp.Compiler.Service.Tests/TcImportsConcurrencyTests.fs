@@ -68,15 +68,6 @@ let private buildTcImportsWith implicitlyResolveAssemblies (configure: TcConfigB
 let private buildTcImports implicitlyResolveAssemblies =
     buildTcImportsWith implicitlyResolveAssemblies ignore
 
-/// Another project's imports over the same framework base
-let private buildSiblingTcImports (tcImports: TcImports) =
-    let builder = getArbitraryTcConfigBuilder ()
-    builder.legacyReferenceResolver <- SimulatedMSBuildReferenceResolver.getResolver ()
-    let tcConfigP = TcConfigProvider.Constant(TcConfig.Create(builder, validate = false))
-
-    TcImports.BuildNonFrameworkTcImports(tcConfigP, tcImports.Base.Value, [], [], new DependencyProvider())
-    |> Async.RunSynchronously
-
 let private importCount (tcImports: TcImports) name =
     tcImports.GetImportedAssemblies()
     |> List.filter (fun a -> a.FSharpViewOfMetadata.AssemblyName = name)
@@ -174,16 +165,6 @@ let ``Concurrent implicit loads through a project and its framework base import 
     Assert.Equal(1, importCount tcImports name)
     Assert.Equal(1, reads[name])
     Assert.Equal(1, distinctCount ccus)
-
-[<Fact>]
-let ``An implicit load the framework base owns is not imported by a sibling project`` () =
-    let name = unloadedNames.Head
-    let tcImports = buildTcImports true
-    resolvedCcu (findCcu tcImports name) |> ignore
-    let sibling = buildSiblingTcImports tcImports
-
-    Assert.Equal(1, importCount tcImports name)
-    Assert.Equal(0, importCount sibling name)
 
 [<Fact>]
 let ``Looking up an assembly while another is read for an implicit load reads that one once`` () =

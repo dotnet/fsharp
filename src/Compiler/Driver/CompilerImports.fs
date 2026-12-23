@@ -1451,10 +1451,6 @@ and [<Sealed>] TcImports
 
     let implicitLoadGates = ConcurrentDictionary<string, obj>(StringComparer.Ordinal)
 
-    let implicitlyLoaded = ConcurrentDictionary<string, unit>(StringComparer.Ordinal)
-
-    let loadedThroughBase = ConcurrentDictionary<string, unit>(StringComparer.Ordinal)
-
     /// Shared so that an assembly's identity, read while scanning resolutions, and its import read it once
     let binaryReads =
         ConcurrentDictionary<string, Lazy<ILModuleDef * ILAssemblyRef list>>(StringComparer.Ordinal)
@@ -1638,19 +1634,8 @@ and [<Sealed>] TcImports
             RequireTcImportsLock(tcitok, ccuInfos)
 
             match importsBase with
-            | Some importsBase when importsBase.HasImplicitLoads ->
-                // The base is shared: another project's implicit load through it is not an import of this one
-                let isImportedHere (a: ImportedAssembly) =
-                    let name = a.FSharpViewOfMetadata.AssemblyName
-                    not (importsBase.IsImplicitlyLoaded name) || loadedThroughBase.ContainsKey name
-
-                List.append (List.filter isImportedHere (importsBase.GetImportedAssemblies())) ccuInfos
             | Some importsBase -> List.append (importsBase.GetImportedAssemblies()) ccuInfos
             | None -> ccuInfos)
-
-    member _.HasImplicitLoads = not implicitlyLoaded.IsEmpty
-
-    member _.IsImplicitlyLoaded name = implicitlyLoaded.ContainsKey name
 
 #if !NO_TYPEPROVIDERS
     member _.GetTypeProviderCcusExcludingBase() =
@@ -2883,7 +2868,6 @@ and [<Sealed>] TcImports
                     let loadedByBase =
                         match importsBase with
                         | Some b when sharesImportsThroughBase ctok tcConfig && List.forall _.sysdir res ->
-                            loadedThroughBase[assemblyName] <- ()
                             b.ImplicitLoadIfAllowed(ctok, m, assemblyName, lookupOnly)
                             b.IsAlreadyRegistered assemblyName
                         | _ -> false
@@ -2891,8 +2875,6 @@ and [<Sealed>] TcImports
                     if loadedByBase then
                         fixupOrphanCcus ()
                     else
-                        implicitlyLoaded[assemblyName] <- ()
-
                         tcImports.RegisterAndImportReferencedAssemblies(ctok, res)
                         |> Async.RunSynchronously
                         |> ignore
