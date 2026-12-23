@@ -755,6 +755,7 @@ module FsiTests =
 
     /// A deadlock must fail the test, not hang the test run.
     let private runFsiCli (args: string list) (input: string) =
+        let args = "--nologo" :: "--preferreduilang:en-US" :: args
         let quote (arg: string) = "\"" + arg + "\""
 #if NETCOREAPP
         let exe, args = TestFramework.initialConfig.DotNetExe, TestFramework.initialConfig.FSI :: args
@@ -788,7 +789,7 @@ module FsiTests =
     let private runFsiScript options (script: string) =
         let path = IO.Path.Combine(orphanLibraries.Value, $"{Guid.NewGuid():N}.fsx")
         IO.File.WriteAllText(path, script)
-        runFsiCli [ "--nologo"; "--exec"; yield! options; path ] ""
+        runFsiCli [ "--exec"; yield! options; path ] ""
 
     let private outputOfSuccess (exitCode, output: string) =
         if exitCode <> 0 then
@@ -813,7 +814,7 @@ module FsiTests =
     [<Fact>]
     let ``issue 20966 - orphan reference that is unavailable is reported until a later import makes it available`` () =
         let _, output =
-            runFsiCli [ "--nologo" ] (directives "dir1" [ "P1" ] + ";;\n" + directives "dir2" [ "Q" ] + ";;\nlet a = (P1.make ()).X;;\n" + directives "dir3" [ "T3" ] + ";;\nprintfn \"b=%d\" (P1.make ()).X;;\n")
+            runFsiCli [] (directives "dir1" [ "P1" ] + ";;\n" + directives "dir2" [ "Q" ] + ";;\nlet a = (P1.make ()).X;;\n" + directives "dir3" [ "T3" ] + ";;\nprintfn \"b=%d\" (P1.make ()).X;;\n")
         Assert.Contains("The type referenced through 'T2.R' is defined in an assembly that is not referenced. You must add a reference to assembly 'T2'.", output)
         Assert.Contains("b=1", output)
 
