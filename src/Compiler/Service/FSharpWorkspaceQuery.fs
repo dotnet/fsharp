@@ -55,7 +55,8 @@ type FSharpWorkspaceQuery internal (depGraph: IThreadSafeDependencyGraph<_, _>, 
         use _ =
             Activity.start "GetProjectSnapshotForFile" [ Activity.Tags.fileName, file.LocalPath ]
 
-        let candidates = depGraph.GetProjectsContaining file.LocalPath
+        let candidates =
+            depGraph.Transact(fun depGraph -> depGraph.GetProjectsContaining file.LocalPath |> Seq.toArray)
 
         match context with
         | Some ctx ->
@@ -70,7 +71,7 @@ type FSharpWorkspaceQuery internal (depGraph: IThreadSafeDependencyGraph<_, _>, 
         use _ =
             Activity.start "GetProjectSnapshotsForFile" [ Activity.Tags.fileName, file.LocalPath ]
 
-        depGraph.GetProjectsContaining file.LocalPath |> Seq.toArray
+        depGraph.Transact(fun depGraph -> depGraph.GetProjectsContaining file.LocalPath |> Seq.toArray)
 
     member this.GetParseAndCheckResultsForFile(file: Uri, ?context: ProjectSnapshot.FSharpProjectIdentifier) =
         async {
