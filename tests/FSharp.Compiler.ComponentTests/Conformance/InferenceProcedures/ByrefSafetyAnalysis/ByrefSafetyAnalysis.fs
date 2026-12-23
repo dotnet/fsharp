@@ -1138,7 +1138,18 @@ let read (input: byref<Span<int>>) =
     let mutable n = 0
     tryRead &input &n
     n
-"""             [ 8, 5, 8, 30; 11, 5, 11, 37; 21, 5, 21, 6 ]
+let cmp (a: inref<Span<int>>) (b: Span<int>) = a.Length + b.Length
+let compare (a: inref<Span<int>>) =
+    let mutable x = 1
+    cmp &a (Span<int>(&x))
+[<Struct; System.Runtime.CompilerServices.IsByRefLike>]
+type Holder =
+    val mutable S: Span<int>
+    member this.Set(s) = this.S <- s
+let leakReceiver (h: byref<Holder>) =
+    let mutable x = 1
+    h.Set(Span<int>(&x))
+"""             [ 8, 5, 8, 30; 11, 5, 11, 37; 21, 5, 21, 6; 39, 5, 39, 25 ]
             case "preview" """
 module M
 open System

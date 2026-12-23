@@ -361,14 +361,17 @@ let MayCaptureLocal cenv m returnTy argMayCaptureLocal (args: struct (int * Expr
     args |> List.exists (fun struct (i, _, limit) -> argMayCaptureLocal i limit)
 
 /// Check a call that may store a Span-like argument referring to the address of a local, such as 'copy &dst (Span<int>(&x))',
-/// into a Span-like value passed by reference. The receiver is not such a destination.
-let CheckLocalStoredThroughArgs cenv env m hasReceiver argMayCaptureLocal (args: struct (int * Expr * Limit) list) =
+/// into a Span-like value passed by mutable reference. The receiver of an IL method is not treated as one.
+let CheckLocalStoredThroughArgs cenv env m isReadonlyReceiver argMayCaptureLocal (args: struct (int * Expr * Limit) list) =
     if cenv.g.langVersion.SupportsFeature LanguageFeature.WarnOnSpanOverLocalEscape then
         let args = List.indexed args
         let isSource (_, struct (i, _, limit)) = MayReferToLocal limit && argMayCaptureLocal i limit
         let mutable reported = false
-        for pos, struct (i, arg, limit) in args do
-            let isDestination = not (hasReceiver && i = 0) && HasLimitFlag LimitFlags.ByRefOfSpanLike limit
+        for pos, struct (_, arg, limit) in args do
+            let isDestination =
+                not (isReadonlyReceiver && pos = 0) &&
+                HasLimitFlag LimitFlags.ByRefOfSpanLike limit &&
+                not (isInByrefTy cenv.g (tyOfExpr cenv.g arg))
             if isDestination && args |> List.exists (fun src -> fst src <> pos && isSource src) then
                 match TryLocalTarget env arg with
                 | ValueSome v -> MarkLocalReferring cenv v
@@ -1229,7 +1232,7 @@ and CheckCall cenv env m returnTy args ctxts argMayCaptureLocal ctxt =
     CheckCallLimitArgs cenv env m returnTy (CombineLimits argLimits) (MayCaptureLocal cenv m returnTy argMayCaptureLocal flatArgs) ctxt
 
 /// Check call arguments, including the return argument. The receiver argument is handled differently.
-and CheckCallWithReceiver cenv env m returnTy args ctxts argMayCaptureLocal ctxt =
+and CheckCallWithReceiver cenv env m returnTy args ctxts isReadonlyReceiver argMayCaptureLocal ctxt =
     match args with
     | [] -> failwith "CheckCallWithReceiver: Argument list is empty."
     | receiverArg :: args ->
@@ -1250,7 +1253,7 @@ and CheckCallWithReceiver cenv env m returnTy args ctxts argMayCaptureLocal ctxt
             else
                 limitArgs
         let flatArgs = struct (0, receiverArg, receiverLimit) :: flatArgs
-        CheckLocalStoredThroughArgs cenv env m true argMayCaptureLocal flatArgs
+        CheckLocalStoredThroughArgs cenv env m isReadonlyReceiver argMayCaptureLocal flatArgs
         CheckCallLimitArgs cenv env m returnTy limitArgs (MayCaptureLocal cenv m returnTy argMayCaptureLocal flatArgs) ctxt
 
 /// Check call arguments. Returns the limit of each argument, and the limit of each argument or element of a tuple
@@ -1301,11 +1304,11 @@ and CheckExprLinear (cenv: cenv) (env: env) expr (ctxt: PermitByRefExpr) (contf 
 
     | LinearOpExpr (_op, tyargs, argsHead, argLast, m) ->
         CheckTypeInstNoByrefs cenv env m tyargs
-        let headLimits = argsHead |> List.map (fun arg -> CheckExpr cenv env arg PermitByRefExpr.No)
+        let headMayReferToLocal =
+            (false, argsHead) ||> List.fold (fun acc arg -> HasLimitFlag LimitFlags.LocalReferringSpanLike (CheckExpr cenv env arg PermitByRefExpr.No) || acc)
         // tailcall
         CheckExprLinear cenv env argLast PermitByRefExpr.No (fun lastLimit ->
-            let fieldMayReferToLocal =
-                HasLimitFlag LimitFlags.LocalReferringSpanLike lastLimit || List.exists (HasLimitFlag LimitFlags.LocalReferringSpanLike) headLimits
+            let fieldMayReferToLocal = headMayReferToLocal || HasLimitFlag LimitFlags.LocalReferringSpanLike lastLimit
             // A struct union case of a Span-like type keeps the warning-only marker of its fields.
             if fieldMayReferToLocal && isSpanLikeTy cenv.g m (tyOfExpr cenv.g expr) then
                 let limit = { NoLimit with flags = LimitFlags.SpanLike ||| LimitFlags.LocalReferringSpanLike }
@@ -1680,7 +1683,7 @@ and CheckApplication cenv env expr (f, tyargs, argsl, m) ctxt =
     // An F# struct member may return a Span-like value over a field of its receiver, so the receiver is an ordinary argument.
     let argMayCaptureLocal _ limit = ArgMayCaptureLocal limit
     if hasReceiver then
-        CheckCallWithReceiver cenv env m returnTy argsl ctxts argMayCaptureLocal ctxt
+        CheckCallWithReceiver cenv env m returnTy argsl ctxts false argMayCaptureLocal ctxt
     else
         CheckCall cenv env m returnTy argsl ctxts argMayCaptureLocal ctxt
 
@@ -1857,12 +1860,12 @@ and CheckExprOp cenv env (op, tyargs, args, m) ctxt expr =
         match retTypes with
         | [ty] when ctxt.PermitOnlyReturnable && isByrefLikeTy g m ty ->
             if hasReceiver then
-                CheckCallWithReceiver cenv env m returnTy args argContexts argMayCaptureLocal ctxt
+                CheckCallWithReceiver cenv env m returnTy args argContexts true argMayCaptureLocal ctxt
             else
                 CheckCall cenv env m returnTy args argContexts argMayCaptureLocal ctxt
         | _ ->
             if hasReceiver then
-                CheckCallWithReceiver cenv env m returnTy args argContexts argMayCaptureLocal PermitByRefExpr.Yes
+                CheckCallWithReceiver cenv env m returnTy args argContexts true argMayCaptureLocal PermitByRefExpr.Yes
             else
                 CheckCall cenv env m returnTy args argContexts argMayCaptureLocal PermitByRefExpr.Yes
 
