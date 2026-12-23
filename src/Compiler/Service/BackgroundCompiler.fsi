@@ -134,7 +134,7 @@ type internal IBackgroundCompiler =
     abstract SetReferenceStampProvider: getReferenceStamp: (string -> System.DateTime) -> unit
 
     abstract ParseAndCheckFileInProject:
-        fileName: string * projectSnapshot: FSharpProjectSnapshot * userOpName: string ->
+        fileName: string * projectSnapshot: FSharpProjectSnapshot * userOpName: string * checkDependenciesOnly: bool ->
             Async<FSharpParseFileResults * FSharpCheckFileAnswer>
 
     /// Parses and checks the source file and returns untyped AST and check results.
@@ -237,7 +237,8 @@ type internal BackgroundCompiler =
         shareImportedAssemblies: bool *
         captureIdentifiersWhenParsing: bool *
         getSource: (string -> Async<ISourceText option>) option *
-        useChangeNotifications: bool ->
+        useChangeNotifications: bool *
+        fsharpBinariesDirOverride: string option ->
             BackgroundCompiler
 
     static member ActualCheckFileCount: int

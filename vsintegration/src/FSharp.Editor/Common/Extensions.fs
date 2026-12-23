@@ -4,17 +4,12 @@
 module internal Microsoft.VisualStudio.FSharp.Editor.Extensions
 
 open System
+open System.Buffers
 open System.IO
 open System.Collections.Immutable
 open System.Collections.Generic
-open System.Runtime.InteropServices
 open System.Threading
 open System.Threading.Tasks
-
-open Microsoft.VisualStudio
-open Microsoft.VisualStudio.Shell
-open Microsoft.VisualStudio.Shell.Interop
-open Microsoft.VisualStudio.TextManager.Interop
 
 open Microsoft.CodeAnalysis
 open Microsoft.CodeAnalysis.Text
@@ -25,10 +20,6 @@ open FSharp.Compiler.Syntax
 open FSharp.Compiler.Text
 
 open Microsoft.VisualStudio.FSharp.Editor
-open Microsoft.VisualStudio.Editor
-open Microsoft.VisualStudio.Text.Editor
-open Microsoft.VisualStudio
-open Microsoft.VisualStudio.OLE.Interop
 
 type private FSharpGlyph = FSharp.Compiler.EditorServices.FSharpGlyph
 type private FSharpRoslynGlyph = Microsoft.CodeAnalysis.ExternalAccess.FSharp.FSharpGlyph
@@ -69,56 +60,6 @@ type Project with
 
     member this.IsFSharp = this.Language = LanguageNames.FSharp
 
-type TextViewEventsHandler
-    (
-        onChangeCaretHandler: (IVsTextView * int * int -> unit) voption,
-        onKillFocus: (IVsTextView -> unit) voption,
-        onSetFocus: (IVsTextView -> unit) voption
-    ) =
-    interface IVsTextViewEvents with
-        member this.OnChangeCaretLine(view: IVsTextView, newline: int, oldline: int) =
-            onChangeCaretHandler
-            |> ValueOption.iter (fun handler -> handler (view, newline, oldline))
-
-        member this.OnChangeScrollInfo
-            (_view: IVsTextView, _iBar: int, _iMinUnit: int, _iMaxUnits: int, _iVisibleUnits: int, _iFirstVisibleUnit: int)
-            =
-            ()
-
-        member this.OnKillFocus(view: IVsTextView) =
-            onKillFocus |> ValueOption.iter (fun handler -> handler (view))
-
-        member this.OnSetBuffer(_view: IVsTextView, _buffer: IVsTextLines) = ()
-
-        member this.OnSetFocus(view: IVsTextView) =
-            onSetFocus |> ValueOption.iter (fun handler -> handler (view))
-
-type ConnectionPointSubscription = System.IDisposable voption
-
-// Usage example:
-//  If a handler is ValueNone, to not handle that event
-//  let subscription = subscribeToTextViewEvents (textView, onChangeCaretHandler, onKillFocus, onSetFocus)
-//  Unsubscribe using subscription.Dispose()
-let subscribeToTextViewEvents (textView: IVsTextView, onChangeCaretHandler, onKillFocus, onSetFocus) : ConnectionPointSubscription =
-    let handler = TextViewEventsHandler(onChangeCaretHandler, onKillFocus, onSetFocus)
-
-    match textView with
-    | :? IConnectionPointContainer as cpContainer ->
-        let riid = typeof<IVsTextViewEvents>.GUID
-        let mutable cookie = 0u
-
-        match cpContainer.FindConnectionPoint(ref riid) with
-        | null -> ValueNone
-        | cp ->
-            ValueSome(
-                cp.Advise(handler, &cookie)
-
-                { new IDisposable with
-                    member _.Dispose() = cp.Unadvise(cookie)
-                }
-            )
-    | _ -> ValueNone
-
 type Document with
 
     member this.TryGetLanguageService<'T when 'T :> ILanguageService>() =
@@ -128,32 +69,6 @@ type Document with
             match project.LanguageServices with
             | null -> None
             | languageServices -> languageServices.GetService<'T>() |> Some
-
-    member this.TryGetIVsTextView() : IVsTextView voption =
-        match ServiceProvider.GlobalProvider.GetService(typeof<SVsTextManager>) with
-        | :? IVsTextManager as textManager ->
-            // Grab IVsRunningDocumentTable
-            match ServiceProvider.GlobalProvider.GetService(typeof<SVsRunningDocumentTable>) with
-            | :? IVsRunningDocumentTable as rdt ->
-                match rdt.FindAndLockDocument(uint32 _VSRDTFLAGS.RDT_NoLock, this.FilePath) with
-                | hr, _, _, docData, _ when ErrorHandler.Succeeded(hr) && docData <> IntPtr.Zero ->
-                    match Marshal.GetObjectForIUnknown docData with
-                    | :? IVsTextBuffer as ivsTextBuffer ->
-                        match textManager.GetActiveView(0, ivsTextBuffer) with
-                        | hr, vsTextView when ErrorHandler.Succeeded(hr) -> ValueSome vsTextView
-                        | _ -> ValueNone
-                    | _ -> ValueNone
-                | _ -> ValueNone
-            | _ -> ValueNone
-        | _ -> ValueNone
-
-    member this.TryGetTextViewAndCaretPos() : (IVsTextView * Position) voption =
-        match this.TryGetIVsTextView() with
-        | ValueSome textView ->
-            match textView.GetCaretPos() with
-            | hr, line, column when ErrorHandler.Succeeded(hr) -> ValueSome(textView, Position.fromZ line column)
-            | _ -> ValueNone
-        | ValueNone -> ValueNone
 
     member this.IsFSharpScript = isScriptFile this.FilePath
 
@@ -295,6 +210,22 @@ type SourceText with
 
     member this.ToFSharpSourceText() =
         SourceText.weakTable.GetValue(this, Runtime.CompilerServices.ConditionalWeakTable<_, _>.CreateValueCallback(SourceText.create))
+
+    /// The slices point into a pooled copy of the text and are valid only until the callback returns.
+    member this.WithLinesAsMemory(f: ReadOnlyMemory<char>[] -> 'T) =
+        let buffer = ArrayPool<char>.Shared.Rent this.Length
+
+        try
+            this.CopyTo(0, buffer, 0, this.Length)
+
+            let lines =
+                Array.init this.Lines.Count (fun i ->
+                    let line = this.Lines[i]
+                    ReadOnlyMemory<char>(buffer, line.Start, line.End - line.Start))
+
+            f lines
+        finally
+            ArrayPool<char>.Shared.Return buffer
 
 type NavigationItem with
 
@@ -614,6 +545,12 @@ module List =
         match list with
         | [] -> ValueNone
         | h :: t -> if predicate h then ValueSome h else tryFindV predicate t
+
+    let rec tryLastV list =
+        match list with
+        | [] -> ValueNone
+        | [ last ] -> ValueSome last
+        | _ :: rest -> tryLastV rest
 
 [<RequireQualifiedAccess>]
 module Exception =

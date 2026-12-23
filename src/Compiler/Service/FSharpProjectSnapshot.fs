@@ -148,8 +148,14 @@ type internal FSharpFileSnapshotWithSource
 
 /// A source file snapshot with parsed syntax tree
 type internal FSharpParsedFile
-    (FileName: string, SyntaxTreeHash: byte array, SourceText: ISourceText, ParsedInput: ParsedInput, ParseDiagnostics: PhasedDiagnostic[])
-    =
+    (
+        FileName: string,
+        SyntaxTreeHash: byte array,
+        SourceText: ISourceText,
+        ParsedInput: ParsedInput,
+        ParseDiagnostics: PhasedDiagnostic[],
+        WarnScopes: FSharp.Compiler.WarnScopes.FileWarnScopes option
+    ) =
 
     let fileContent =
         lazy (FSharp.Compiler.GraphChecking.FileContentMapping.mkFileContent ParsedInput)
@@ -162,6 +168,9 @@ type internal FSharpParsedFile
     /// What the dependency graph needs of the file. A parsed file is cached while its source does not change, so the
     /// content is computed once, not for every graph the file is part of.
     member _.FileContent = fileContent.Value
+
+    /// The warn scopes of the #nowarn and #warnon directives of the file, or None if the parse stored none.
+    member _.WarnScopes = WarnScopes
 
     member val IsSignatureFile = FileName |> isSignatureFile
 
@@ -650,9 +659,13 @@ and [<Experimental("This FCS API is experimental and subject to change.")>] FSha
         ProjectSnapshotBase(projectConfig, referencedProjects, sourceFiles)
         |> FSharpProjectSnapshot
 
-    static member FromOptions(options: FSharpProjectOptions, getFileSnapshot, ?snapshotAccumulator) =
-        let snapshotAccumulator = defaultArg snapshotAccumulator (Dictionary())
-
+    static member private SnapshotOfOptions
+        (
+            options: FSharpProjectOptions,
+            getFileSnapshot,
+            snapshotAccumulator: Dictionary<FSharpProjectOptions, FSharpProjectSnapshot>,
+            getReferenceStamp: string -> DateTime
+        ) =
         async {
 
             // TODO: check if options is a good key here
@@ -668,7 +681,13 @@ and [<Experimental("This FCS API is experimental and subject to change.")>] FSha
                     |> Seq.map (function
                         | FSharpReferencedProject.FSharpReference(outputName, options) ->
                             async {
-                                let! snapshot = FSharpProjectSnapshot.FromOptions(options, getFileSnapshot, snapshotAccumulator)
+                                let! snapshot =
+                                    FSharpProjectSnapshot.SnapshotOfOptions(
+                                        options,
+                                        getFileSnapshot,
+                                        snapshotAccumulator,
+                                        getReferenceStamp
+                                    )
 
                                 return FSharpReferencedProjectSnapshot.FSharpReference(outputName, snapshot)
                             }
@@ -689,7 +708,7 @@ and [<Experimental("This FCS API is experimental and subject to change.")>] FSha
 
                             {
                                 Path = path
-                                LastModified = FileSystem.GetLastWriteTimeShim(path)
+                                LastModified = getReferenceStamp path
                             })
                     )
 
@@ -714,6 +733,19 @@ and [<Experimental("This FCS API is experimental and subject to change.")>] FSha
 
             return snapshotAccumulator[options]
         }
+
+    static member FromOptions(options: FSharpProjectOptions, getFileSnapshot, ?snapshotAccumulator) =
+        FSharpProjectSnapshot.SnapshotOfOptions(
+            options,
+            getFileSnapshot,
+            defaultArg snapshotAccumulator (Dictionary()),
+            fun path -> FileSystem.GetLastWriteTimeShim path
+        )
+
+    static member internal FromOptionsWithReferenceStamps
+        (options: FSharpProjectOptions, getFileSnapshot, getReferenceStamp: string -> DateTime, ?snapshotAccumulator)
+        =
+        FSharpProjectSnapshot.SnapshotOfOptions(options, getFileSnapshot, defaultArg snapshotAccumulator (Dictionary()), getReferenceStamp)
 
     static member FromOptions(options: FSharpProjectOptions, documentSource: DocumentSource) =
         FSharpProjectSnapshot.FromOptions(options, fun _ fileName -> FSharpFileSnapshot.CreateFromDocumentSource(fileName, documentSource))
