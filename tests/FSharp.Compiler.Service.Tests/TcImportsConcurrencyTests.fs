@@ -20,6 +20,7 @@ open FSharp.Compiler.IO
 open FSharp.Compiler.Service.Tests.Common
 open FSharp.Compiler.Text.Range
 open FSharp.Compiler.TypedTree
+open FSharp.Compiler.Xml
 open TestDoubles
 
 let private unloadedNames =
@@ -67,6 +68,31 @@ let private buildTcImportsWith implicitlyResolveAssemblies (configure: TcConfigB
 
 let private buildTcImports implicitlyResolveAssemblies =
     buildTcImportsWith implicitlyResolveAssemblies ignore
+
+/// Another project's imports over the same framework base
+let private buildSiblingTcImports (tcImports: TcImports) =
+    let builder = getArbitraryTcConfigBuilder ()
+    builder.legacyReferenceResolver <- SimulatedMSBuildReferenceResolver.getResolver ()
+    builder.implicitlyResolveAssemblies <- true
+    let tcConfigP = TcConfigProvider.Constant(TcConfig.Create(builder, validate = false))
+
+    TcImports.BuildNonFrameworkTcImports(tcConfigP, tcImports.Base.Value, [], [], new DependencyProvider())
+    |> Async.RunSynchronously
+
+/// Holds the first import of `name` for 3 s after its binary is registered and before its ccu is
+let private holdingImportOf name (held: ManualResetEventSlim) =
+    let holds = ref 1
+
+    { new IXmlDocumentationInfoLoader with
+        member _.TryLoad assemblyFileName =
+            if
+                Path.GetFileNameWithoutExtension assemblyFileName = name
+                && Interlocked.Exchange(&holds.contents, 0) = 1
+            then
+                held.Set()
+                Thread.Sleep(TimeSpan.FromSeconds 3.)
+
+            None }
 
 let private importCount (tcImports: TcImports) name =
     tcImports.GetImportedAssemblies()
@@ -164,6 +190,26 @@ let ``Concurrent implicit loads through a project and its framework base import 
 
     Assert.Equal(1, importCount tcImports name)
     Assert.Equal(1, reads[name])
+    Assert.Equal(1, distinctCount ccus)
+
+[<Fact>]
+let ``A sibling project looking up an assembly the framework base is importing waits for its ccu`` () =
+    let name = unloadedNames.Head
+    let held = new ManualResetEventSlim()
+    let tcImports = buildTcImportsWith true (fun builder -> builder.xmlDocInfoLoader <- Some(holdingImportOf name held))
+    let sibling = buildSiblingTcImports tcImports
+    let ccus = ConcurrentBag<CcuThunk>()
+
+    runWithReadBarrier
+        (ReadRun([], 1))
+        [
+            fun () -> ccus.Add(resolvedCcu (findCcu tcImports name))
+            fun () ->
+                Assert.True(held.Wait(TimeSpan.FromSeconds 30.), $"{name} was not imported")
+                ccus.Add(resolvedCcu (findCcu sibling name))
+        ]
+    |> ignore
+
     Assert.Equal(1, distinctCount ccus)
 
 [<Fact>]

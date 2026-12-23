@@ -1500,11 +1500,6 @@ and [<Sealed>] TcImports
                     if ccuThunk.IsUnresolvedReference then
                         ccuThunks.Add(ccuThunk, func))
 
-    let availableToOptionalCcu =
-        function
-        | ResolvedCcu ccu -> Some ccu
-        | UnresolvedCcu _ -> None
-
     static let ccuHasType (ccu: CcuThunk) (nsname: string list) (tname: string) (publicOnly: bool) =
         let matchNameSpace (entityOpt: Entity option) n =
             match entityOpt with
@@ -1687,6 +1682,18 @@ and [<Sealed>] TcImports
         match tcImports.FindCcuInfo(ctok, m, assemblyRef.Name, lookupOnly = false) with
         | ResolvedImportedAssembly(importedAssembly, _) -> ResolvedCcu(importedAssembly.FSharpViewOfMetadata)
         | UnresolvedImportedAssembly _ -> UnresolvedCcu(assemblyRef.QualifiedName)
+
+    /// The lookup runs unlocked as it can wait for a load gate; tciLock makes each check-and-fixup atomic,
+    /// since fixups of one ccu's thunks can run on several threads
+    member tcImports.FixupUnresolvedThunks(ctok, m, thunks: CcuThunk[]) =
+        for thunk in thunks do
+            if thunk.IsUnresolvedReference then
+                match tcImports.FindCcu(ctok, m, thunk.AssemblyName, lookupOnly = false) with
+                | ResolvedCcu loaded ->
+                    tciLock.AcquireLock(fun _ ->
+                        if thunk.IsUnresolvedReference then
+                            thunk.Fixup loaded)
+                | UnresolvedCcu _ -> ()
 
     member tcImports.TryFindXmlDocumentationInfo(assemblyName: string) =
         CheckDisposed()
@@ -2490,7 +2497,8 @@ and [<Sealed>] TcImports
                                 GetOptimizationData(fileName, ilScopeRef, ilModule.TryGetILModuleDef(), readerA, readerB)
 
                             let fixupThunk () =
-                                data.OptionalFixup(fun nm -> availableToOptionalCcu (tcImports.FindCcu(ctok, m, nm, lookupOnly = false)))
+                                tcImports.FixupUnresolvedThunks(ctok, m, data.FixupThunks)
+                                data.RawData
 
                             // Make a note of all ccuThunks that may still need to be fixed up when other dlls are loaded
                             tciLock.AcquireLock(fun tcitok ->
@@ -2552,8 +2560,7 @@ and [<Sealed>] TcImports
                 | Some data ->
 
                     let fixupThunk () =
-                        data.OptionalFixup(fun nm -> availableToOptionalCcu (tcImports.FindCcu(ctok, m, nm, lookupOnly = false)))
-                        |> ignore
+                        tcImports.FixupUnresolvedThunks(ctok, m, data.FixupThunks)
 
                     fixupThunk ()
 
@@ -2893,8 +2900,10 @@ and [<Sealed>] TcImports
                     tryFile (assemblyName + ".exe") |> ignore
 
             lock (implicitLoadGates.GetOrAdd(assemblyName, fun _ -> obj ())) (fun () ->
-                if not (tcImports.IsAlreadyRegistered assemblyName) then
-                    load ())
+                // Its binary can be registered while its ccu is still being imported, in another layer's gate
+                match tcImports.FindCcu(ctok, m, assemblyName, lookupOnly = true) with
+                | ResolvedCcu _ -> ()
+                | UnresolvedCcu _ -> load ())
 
 #if !NO_TYPEPROVIDERS
     member tcImports.TryFindProviderGeneratedAssemblyByName(ctok, assemblyName: string) : Assembly option =
