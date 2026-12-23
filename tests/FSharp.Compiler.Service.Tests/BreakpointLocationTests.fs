@@ -53,3 +53,20 @@ let ``Dot lambda 02`` () =
     assertBreakpointRange """
 [""] |> List.map {selstart}_.ToString().Length{selend} 
 """
+
+[<Fact>]
+let ``Let - MatchLambda 01`` () =
+    let context, parseResults =
+        Checker.getParseResultsWithContext """
+let f = function{caret}
+    | Some x -> x + 1
+    | None -> 0
+"""
+
+    parseResults.ValidateBreakpointLocation(context.CaretPos) |> shouldEqual None
+
+    assertBreakpointRange """
+let f = function
+    | Some x -> {selstart}x + 1{selend}
+    | None -> 0
+"""
