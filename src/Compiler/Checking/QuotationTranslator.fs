@@ -1223,9 +1223,11 @@ and ConvILType cenv env m ty =
     | ILType.Void ->
         ConvVoidType cenv m
 
+    | ILType.Modified (_, _, ty) ->
+        ConvILType cenv env m ty
+
     | ILType.Ptr _
     | ILType.Byref _
-    | ILType.Modified _
     | ILType.FunctionPointer _ ->
         wfail(Error(FSComp.SR.crefQuotationsCantContainThisType(), m))
 
