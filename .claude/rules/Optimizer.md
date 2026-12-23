@@ -3,4 +3,4 @@ paths:
   - "src/Compiler/Optimize/**/*.{fs,fsi}"
 ---
 
-Read `.github/instructions/Optimizer.instructions.md`.
+Read [Optimizer.instructions.md](../../.github/instructions/Optimizer.instructions.md).

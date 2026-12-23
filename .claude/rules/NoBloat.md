@@ -7,4 +7,4 @@ paths:
   - "vsintegration/tests/**/*.fs"
 ---
 
-Read `.github/instructions/NoBloat.instructions.md`.
+Read [NoBloat.instructions.md](../../.github/instructions/NoBloat.instructions.md).
