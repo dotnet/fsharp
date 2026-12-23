@@ -1825,6 +1825,34 @@ type K<'T>() =
 
 printfn "%d" (K<int>().R())
 """, "3";
+          // Byref-like parameters and byref return with a private callee
+          """
+type K<'T>() =
+    static member private Zero() = 0
+    static member inline private P (x: byref<int>, y: ^U) = x <- x + int y; x + K<'T>.Zero()
+    member _.R() =
+        let mutable v = 2
+        K<'T>.P(&v, 1)
+
+printfn "%d" (K<int>().R())
+""", "3";
+          """
+type K<'T>() =
+    static member private Zero() = 0
+    static member inline private P (s: System.Span<int>, y: ^U) = s[0] + int y + K<'T>.Zero()
+    member _.R() = K<'T>.P(System.Span<int>([| 3 |]), 1)
+
+printfn "%d" (K<int>().R())
+""", "4";
+          """
+type K<'T>() =
+    static let arr = [| 5 |]
+    static member private Zero() = 0
+    static member inline private P (y: ^U) : byref<int> = &arr[K<'T>.Zero() + int y]
+    member _.R() = K<'T>.P 0
+
+printfn "%d" (K<int>().R())
+""", "5";
           // Protected members of an IL base class
           """
 type D<'U>() =

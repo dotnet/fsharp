@@ -4180,28 +4180,29 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
                 freeTyparsNeedWitnesses
                 || (not mustInlineRuntimeAsync && g.realsig && BodyReferencesTypeScopedPrivate specLambdaR)
 
-            // The closure form wraps tupled args in a reference Tuple<> and cannot hold byrefs.
-            // When byrefs appear in the specialized call shape and the closure path is our only
-            // option, skip specialization entirely and let the outer pass
-            // emit a regular call - IlxGen handles $W witness rewriting inside inline callers.
-            let specArgsHaveByref =
+            // The closure form is an FSharpFunc<_, _> over reference Tuple<> args, so it cannot carry
+            // byref-like arguments or results. If witnesses force the closure, skip specialization
+            // and let the outer pass emit a regular call - IlxGen handles $W witness rewriting inside
+            // inline callers. If only type-scoped privates force it, inline the body in place.
+            let specTyHasByrefLike =
+                let isByrefLike ty =
+                    isByrefLikeTy g m ty
+                    || (isRefTupleTy g ty && destRefTupleTy g ty |> List.exists (isByrefLikeTy g m))
+
                 let rec check ty =
                     match tryDestFunTy g ty with
-                    | ValueSome(argTy, retTy) ->
-                        let argHasByref =
-                            if isRefTupleTy g argTy then
-                                destRefTupleTy g argTy |> List.exists (isByrefTy g)
-                            else
-                                isByrefTy g argTy
-                        argHasByref || check retTy
-                    | ValueNone -> false
+                    | ValueSome(argTy, retTy) -> isByrefLike argTy || check retTy
+                    | ValueNone -> isByrefLike ty
 
                 check specLambdaTy
 
-            if mustCompileAsClosure && specArgsHaveByref then
-                if mustInlineRuntimeAsync then
-                    errorR(Error(FSComp.SR.optFailedToInlineValue(RichText.mkText vref.LogicalName), m))
-                None
+            if mustCompileAsClosure && specTyHasByrefLike then
+                if freeTyparsNeedWitnesses then
+                    if mustInlineRuntimeAsync then
+                        errorR(Error(FSComp.SR.optFailedToInlineValue(RichText.mkText vref.LogicalName), m))
+                    None
+                else
+                    reduceRuntimeAsyncApplication specLambdaR specLambdaTy
             else
                 if mustInlineRuntimeAsync then
                     reduceRuntimeAsyncApplication specLambdaR specLambdaTy
