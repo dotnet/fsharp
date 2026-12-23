@@ -159,6 +159,19 @@ let f x =
 
     Assert.Equal(expected, actual)
 
+let private prelude =
+    """
+type E =
+    | A = 1
+    | B = 2
+
+let [<Literal>] L = 1
+
+module M =
+    let [<Literal>] L = 1
+
+"""
+
 [<Theory>]
 [<InlineData("let f x = match x with | E.A x -> () | _ -> ()", "let f x = match x with | E.A -> () | _ -> ()")>]
 [<InlineData("let f x = match x with | E.A _ -> () | _ -> ()", "let f x = match x with | E.A -> () | _ -> ()")>]
@@ -178,19 +191,6 @@ let f x =
 [<InlineData("let f x = match x with | None<'a> x -> () | _ -> ()", "let f x = match x with | None<'a> -> () | _ -> ()")>]
 [<InlineData("let f x y = match x, y with | E.A, L -> () | _ -> ()", null)>]
 let ``Removes arguments of literal and case patterns that take none`` (input: string, expected: string) =
-    let prelude =
-        """
-type E =
-    | A = 1
-    | B = 2
-
-let [<Literal>] L = 1
-
-module M =
-    let [<Literal>] L = 1
-
-"""
-
     let expected =
         expected
         |> Option.ofObj
@@ -201,5 +201,42 @@ module M =
             })
 
     let actual = codeFix |> tryFix (prelude + input) Auto
+
+    Assert.Equal(expected, actual)
+
+[<Fact>]
+let ``Fix All removes only the outermost of nested literal patterns`` () =
+    let input = "let f x = match x with | E.A (E.B x) -> () | E.B y -> () | _ -> ()"
+
+    let expected = "let f x = match x with | E.A -> () | E.B -> () | _ -> ()"
+
+    Assert.Equal(prelude + expected, fixAll (prelude + input) Auto codeFix)
+
+[<Fact>]
+let ``Fixes FS0725 inside exception members`` () =
+    let code =
+        """
+exception E of int with
+    member _.M(x: int option) =
+        match x with
+        | None n -> ()
+        | _ -> ()
+"""
+
+    let expected =
+        Some
+            {
+                Message = "Remove unused binding"
+                FixedCode =
+                    """
+exception E of int with
+    member _.M(x: int option) =
+        match x with
+        | None -> ()
+        | _ -> ()
+"""
+            }
+
+    let actual = codeFix |> tryFix code Auto
 
     Assert.Equal(expected, actual)

@@ -155,6 +155,51 @@ let multiFix (code: string) mode (fixProvider: 'T when 'T :> IFSharpMultiCodeFix
     }
     |> CancellableTask.runSynchronouslyWithoutCancellation
 
+/// Applies the provider's Fix All to every fixable diagnostic in the document and returns the resulting code.
+let fixAll (code: string) mode (fixProvider: CodeFixProvider) =
+    cancellableTask {
+        let document = Document.create mode code
+        let sourceText = SourceText.From code
+        let! fsharpDiagnostics = FSharpDiagnostics.generate mode document
+
+        let diagnostics =
+            fsharpDiagnostics
+            |> Seq.map (Diagnostic.ofFSharpDiagnostic sourceText document.FilePath)
+            |> Seq.filter fixProvider.CanFix
+            |> Seq.toArray
+
+        let diagnostics =
+            System.Threading.Tasks.Task.FromResult(diagnostics :> seq<Diagnostic>)
+
+        let diagnosticProvider =
+            { new FixAllContext.DiagnosticProvider() with
+                member _.GetDocumentDiagnosticsAsync(_, _) = diagnostics
+
+                member _.GetProjectDiagnosticsAsync(_, _) =
+                    System.Threading.Tasks.Task.FromResult Seq.empty
+
+                member _.GetAllDiagnosticsAsync(_, _) = diagnostics
+            }
+
+        let! ct = CancellableTask.getCancellationToken ()
+
+        let context =
+            FixAllContext(document, fixProvider, FixAllScope.Document, null, fixProvider.FixableDiagnosticIds, diagnosticProvider, ct)
+
+        let! action = fixProvider.GetFixAllProvider().GetFixAsync context
+        let! operations = action.GetOperationsAsync ct
+
+        let solution =
+            operations
+            |> Seq.pick (function
+                | :? CodeActions.ApplyChangesOperation as op -> Some op.ChangedSolution
+                | _ -> None)
+
+        let! fixedText = solution.GetDocument(document.Id).GetTextAsync ct
+        return string fixedText
+    }
+    |> CancellableTask.runSynchronouslyWithoutCancellation
+
 /// Contains types and functions for conveniently making code fix assertions using xUnit.
 [<AutoOpen>]
 module Xunit =

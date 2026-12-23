@@ -28,7 +28,16 @@ type internal RemoveSuperfluousCaptureForUnionCaseWithNoDataCodeFixProvider [<Im
         else
             Task.CompletedTask
 
-    override this.GetFixAllProvider() = this.RegisterFsharpFixAll()
+    override this.GetFixAllProvider() =
+        this.RegisterFsharpFixAll(fun diagnostics ->
+            // Nested literal patterns (E.A (E.B x)) each get a diagnostic; fixing the outermost removes the inner ones.
+            let spans = diagnostics |> Seq.map _.Location.SourceSpan |> Seq.toArray
+
+            diagnostics
+            |> Seq.filter (fun d ->
+                let span = d.Location.SourceSpan
+                spans |> Array.exists (fun outer -> outer <> span && outer.Contains span) |> not)
+            |> Seq.toImmutableArray)
 
     interface IFSharpCodeFixProvider with
         member _.GetCodeFixIfAppliesAsync context =

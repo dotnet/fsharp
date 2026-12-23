@@ -354,7 +354,11 @@ module SyntaxTraversal =
                     synTypeDefnList
                     |> List.map (fun x -> dive x x.Range (traverseSynTypeDefn path))
                     |> pick decl
-                | SynModuleDecl.Exception(_synExceptionDefn, _range) -> None
+                | SynModuleDecl.Exception(SynExceptionDefn(members = members), _range) ->
+                    members
+                    |> normalizeMembersToDealWithPeculiaritiesOfGettersAndSetters path (fun _ -> None)
+                    |> List.ofSeq
+                    |> pick decl
                 | SynModuleDecl.Open(_target, _range) -> None
                 | SynModuleDecl.Attributes(attributes, _) -> attributeApplicationDives path attributes |> pick decl
                 | SynModuleDecl.HashDirective(parsedHashDirective, range) -> visitor.VisitHashDirective(path, parsedHashDirective, range)
