@@ -300,8 +300,16 @@ neg20.fs(271,5,271,15): typecheck error FS0842: This attribute cannot be applied
 neg20.fs(271,5,271,15): typecheck error FS0842: This attribute cannot be applied to property, field, return value. Valid targets are: assembly, class, struct
 
 neg20.fs(278,14,278,95): typecheck error FS0507: No accessible member or object constructor named 'ProcessStartInfo' takes 0 arguments. Note the call to this member also provides 2 named arguments.
+Candidates:
+ - System.Diagnostics.ProcessStartInfo() : System.Diagnostics.ProcessStartInfo
+ - System.Diagnostics.ProcessStartInfo(fileName: string) : System.Diagnostics.ProcessStartInfo
+ - System.Diagnostics.ProcessStartInfo(fileName: string, arguments: string) : System.Diagnostics.ProcessStartInfo
 
 neg20.fs(280,14,280,94): typecheck error FS0508: No accessible member or object constructor named 'ProcessStartInfo' takes 0 arguments. The named argument 'Argument' doesn't correspond to any argument or settable return property for any overload.
+Candidates:
+ - System.Diagnostics.ProcessStartInfo() : System.Diagnostics.ProcessStartInfo
+ - System.Diagnostics.ProcessStartInfo(fileName: string) : System.Diagnostics.ProcessStartInfo
+ - System.Diagnostics.ProcessStartInfo(fileName: string, arguments: string) : System.Diagnostics.ProcessStartInfo
 
 neg20.fs(285,12,285,13): typecheck error FS0038: 'x' is bound twice in this pattern
 

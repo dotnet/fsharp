@@ -282,6 +282,12 @@ exception UnresolvedOverloading of displayEnv: DisplayEnv * callerArgs: CallerAr
 
 exception UnresolvedConversionOperator of displayEnv: DisplayEnv * TType * TType * range
 
+let formatCandidateList (signatures: RichText list) =
+    signatures
+    |> List.sortBy _.Text
+    |> List.map FSComp.SR.formatDashItem
+    |> RichText.concatWith (RichText.mkText System.Environment.NewLine)
+
 type TcValF = ValRef -> ValUseFlag -> TType list -> range -> Expr * TType
 
 type ConstraintSolverState =
@@ -3573,16 +3579,29 @@ and ReportNoCandidatesError (csenv: ConstraintSolverEnv) (nUnnamedCallerArgs, nN
     let m    = csenv.m
     let denv = csenv.DisplayEnv
     let infoReader = csenv.InfoReader
+    let accessibleMeths = calledMethGroup |> List.filter (CalledMeth.GetMethod >> IsMethInfoAccessible amap m ad)
 
-    match (calledMethGroup |> List.partition (CalledMeth.GetMethod >> IsMethInfoAccessible amap m ad)),
+    let withCandidates (msgNum, msgText) =
+        let candidates = accessibleMeths |> List.map (fun cmeth -> NicePrint.richTextOfMethInfo infoReader m denv cmeth.Method)
+        msgNum, RichText.concat [ msgText; RichText.mkText System.Environment.NewLine; FSComp.SR.csCandidates (formatCandidateList candidates) ]
+
+    let namedArgUnassignedByAll =
+        if nNamedCallerArgs = 0 || isNil calledMethGroup then None
+        else
+            calledMethGroup
+            |> List.map (fun cmeth -> cmeth.UnassignedNamedArgs |> List.map _.Name |> Set.ofList)
+            |> Set.intersectMany
+            |> Seq.tryHead
+
+    match accessibleMeths,
           (calledMethGroup |> List.partition (fun cmeth -> cmeth.HasCorrectObjArgs(m))),
           (calledMethGroup |> List.partition (fun cmeth -> cmeth.HasCorrectArity)),
           (calledMethGroup |> List.partition (fun cmeth -> cmeth.HasCorrectGenericArity)),
           (calledMethGroup |> List.partition (fun cmeth -> cmeth.AssignsAllNamedArgs)) with
 
     // No version accessible
-    | ([], others), _, _, _, _ ->
-        if isNil others then
+    | [], _, _, _, _ ->
+        if isNil calledMethGroup then
             Error(FSComp.SR.csMemberIsNotAccessible(RichText.mkMethod methodName, RichText.mkText (ShowAccessDomain ad)), m)
         else
             Error(FSComp.SR.csMemberIsNotAccessible2(RichText.mkMethod methodName, RichText.mkText (ShowAccessDomain ad)), m)
@@ -3657,28 +3676,24 @@ and ReportNoCandidatesError (csenv: ConstraintSolverEnv) (nUnnamedCallerArgs, nN
                     Error (FSComp.SR.csMemberSignatureMismatchArityNamed(RichText.mkMethod methodName, (nReqd+nReqdNamed), nActual, nReqdNamed, signature), m)
 
     // One or more accessible, all the same arity, none correct
-    | (cmeth :: cmeths2, _), _, _, _, _ when not cmeth.HasCorrectArity && cmeths2 |> List.forall (fun cmeth2 -> cmeth.TotalNumUnnamedCalledArgs = cmeth2.TotalNumUnnamedCalledArgs) ->
+    | cmeth :: cmeths2, _, _, (_ :: _, _), _ when not cmeth.HasCorrectArity && cmeths2 |> List.forall (fun cmeth2 -> cmeth.TotalNumUnnamedCalledArgs = cmeth2.TotalNumUnnamedCalledArgs) ->
         Error (FSComp.SR.csMemberNotAccessible(RichText.mkMethod methodName, nUnnamedCallerArgs, RichText.mkMethod methodName, cmeth.TotalNumUnnamedCalledArgs), m)
     // Many methods, all with incorrect number of generic arguments
     | _, _, _, ([], cmeth :: _), _ ->
         let msg = FSComp.SR.csIncorrectGenericInstantiation(RichText.mkText (ShowAccessDomain ad), RichText.mkMethod methodName, cmeth.NumCallerTyArgs)
-        Error (msg, m)
+        Error (withCandidates msg, m)
     // Many methods of different arities, all incorrect
-    | _, _, ([], cmeth :: _), _, _ ->
+    | _, _, ([], cmeth :: _), _, _ when namedArgUnassignedByAll.IsNone ->
         let minfo = cmeth.Method
         Error (FSComp.SR.csMemberOverloadArityMismatch(RichText.mkMethod methodName, cmeth.TotalNumUnnamedCallerArgs, (List.sum minfo.NumArgs)), m)
     | _ ->
+        let accessDomain = RichText.mkText (ShowAccessDomain ad)
         let msg =
-            if nNamedCallerArgs = 0 then
-                FSComp.SR.csNoMemberTakesTheseArguments(RichText.mkText (ShowAccessDomain ad), RichText.mkMethod methodName, nUnnamedCallerArgs)
-            else
-                let s = calledMethGroup |> List.map (fun cmeth -> cmeth.UnassignedNamedArgs |> List.map (fun na -> na.Name)|> Set.ofList) |> Set.intersectMany
-                if s.IsEmpty then
-                    FSComp.SR.csNoMemberTakesTheseArguments2(RichText.mkText (ShowAccessDomain ad), RichText.mkMethod methodName, nUnnamedCallerArgs, nNamedCallerArgs)
-                else
-                    let sample = s.MinimumElement
-                    FSComp.SR.csNoMemberTakesTheseArguments3(RichText.mkText (ShowAccessDomain ad), RichText.mkMethod methodName, nUnnamedCallerArgs, RichText.mkParameter sample)
-        Error (msg, m)
+            match namedArgUnassignedByAll with
+            | Some name -> FSComp.SR.csNoMemberTakesTheseArguments3(accessDomain, RichText.mkMethod methodName, nUnnamedCallerArgs, RichText.mkParameter name)
+            | None when nNamedCallerArgs = 0 -> FSComp.SR.csNoMemberTakesTheseArguments(accessDomain, RichText.mkMethod methodName, nUnnamedCallerArgs)
+            | None -> FSComp.SR.csNoMemberTakesTheseArguments2(accessDomain, RichText.mkMethod methodName, nUnnamedCallerArgs, nNamedCallerArgs)
+        Error (withCandidates msg, m)
     |> ErrorD
 
 and ReportNoCandidatesErrorExpr csenv callerArgCounts methodName ad calledMethGroup =
