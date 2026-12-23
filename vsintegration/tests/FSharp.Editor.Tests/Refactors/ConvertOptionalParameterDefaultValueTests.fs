@@ -230,7 +230,7 @@ let ``Shadowing default converts both ways`` (_scenario: string, fsharpForm: str
         step + 1""",
              """type C() =
     static member M(?step: int) =
-        let step = defaultArg step Unchecked.defaultof<_>
+        let step = defaultArg step Microsoft.FSharp.Core.Operators.Unchecked.defaultof<_>
         step + 1""",
              "step:")>]
 [<InlineData("optional without a default value, comment before the body",
@@ -238,7 +238,7 @@ let ``Shadowing default converts both ways`` (_scenario: string, fsharpForm: str
     static member M([<Optional>] step: int) = (* keep this *) step + 1""",
              """type C() =
     static member M(?step: int) = (* keep this *)
-        let step = defaultArg step Unchecked.defaultof<_>
+        let step = defaultArg step Microsoft.FSharp.Core.Operators.Unchecked.defaultof<_>
         step + 1""",
              "step:")>]
 [<InlineData("mutable shadowing keeps its binding",
@@ -272,6 +272,18 @@ let ``Shadowing default converts both ways`` (_scenario: string, fsharpForm: str
            second *) let x = defaultArg x 7
                      x + 1""",
              "x:")>]
+[<InlineData("conditional code after the member",
+             """type C() =
+    static member M(?x: int) = defaultArg x 0
+#if FOO
+    static member N() = 1
+#endif""",
+             """type C() =
+    static member M([<Optional; DefaultParameterValue(0)>] x: int) = x
+#if FOO
+    static member N() = 1
+#endif""",
+             "?x")>]
 let ``Optional parameter converts between the F# and the .NET form`` (_scenario: string, before: string, after: string, marker: string) =
     assertRefactored moduleMWithInterop marker before after
 
@@ -342,7 +354,7 @@ let ``Title names the target form`` () =
         step + 1""",
              """type C() =
     static member M([<Struct>] ?step: int) =
-        let step = defaultValueArg step Unchecked.defaultof<_>
+        let step = defaultValueArg step Microsoft.FSharp.Core.Operators.Unchecked.defaultof<_>
         step + 1""")>]
 [<InlineData("shadowed defaultValueArg",
              """let defaultValueArg (_: int voption) (fallback: int) = fallback + 1
@@ -557,6 +569,56 @@ open System.Runtime.InteropServices
 type C() =
     static member M([<ParamArray>] [<Optional>] x: int[]) = x.Length""",
              "x:")>]
+[<InlineData("member constraint naming the member",
+             """open System.Runtime.InteropServices
+
+type C =
+    static member M([<Optional; DefaultParameterValue(7)>] x: int) = x
+
+let inline call (t: ^T) =
+    ((^T) : (static member M : int -> int) 2)""",
+             "x:")>]
+[<InlineData("member constraint naming a member with '?'",
+             """type C =
+    static member M(?x: int) = defaultArg x 7
+
+let inline call (t: ^T) =
+    ((^T) : (static member M : int -> int) 2)""",
+             "?x")>]
+[<InlineData("nullable '?' parameter",
+             """type C() =
+    static member M(?x: System.Nullable<int>) = 1""",
+             "?x")>]
+[<InlineData("nullable optional parameter",
+             """open System.Runtime.InteropServices
+
+type C() =
+    static member M([<Optional>] x: System.Nullable<int>) = x""",
+             "x:")>]
+[<InlineData("overload with the unwrapped type",
+             """type C() =
+    static member M(x: int) = x
+    static member M(?x: int) = defaultArg x 0""",
+             "?x")>]
+[<InlineData("conditional code after the body",
+             """type C() =
+    static member M(?x: int) =
+        defaultArg x 0
+#if FOO
+        + defaultArg x 0
+#endif""",
+             "?x")>]
+[<InlineData("conditional body",
+             """open System.Runtime.InteropServices
+
+type C() =
+    static member M([<Optional; DefaultParameterValue(7)>] x: int) =
+#if FOO
+        x + 1
+#else
+        x
+#endif""",
+             "x:")>]
 let ``No action`` (_scenario: string, code: string, marker: string) =
     Assert.Empty(actionsAt (moduleM code) marker)
 
@@ -578,6 +640,74 @@ let ``Escaped parameter name keeps its backticks`` () =
 
     assertRefactored moduleMWithInterop "?``type``" fsharpForm dotNetForm
     assertRefactored moduleMWithInterop "``type``:" dotNetForm shadowingForm
+
+[<Theory>]
+[<InlineData("static member M(y: int option) = 1", false, true)>]
+[<InlineData("static member M(y: int voption) = 1", true, false)>]
+[<InlineData("static member M(?y: int) = 1", false, true)>]
+[<InlineData("static member M<'T>(y: int option) = 1", true, true)>]
+[<InlineData("static member M(y: string) = 1", true, true)>]
+let ``A conversion that duplicates an overload is not offered`` (overload: string, isFSharpOffered: bool, isStructOffered: bool) =
+    let code =
+        moduleMWithInterop
+            $"""type C() =
+    static member M([<Optional; DefaultParameterValue(0)>] x: int) = x
+    {overload}"""
+
+    Assert.Equal<string list>(
+        [
+            if isFSharpOffered then
+                fsharpTitle
+            if isStructOffered then
+                structTitle
+        ],
+        titlesOf (actionsAt code "x: int")
+    )
+
+[<Theory>]
+[<InlineData false>]
+[<InlineData true>]
+let ``No action when code in another language can call the member`` (throughFSharpProject: bool) =
+    let declaringId = ProjectId.CreateNewId()
+    let middleId = ProjectId.CreateNewId()
+    let csharpId = ProjectId.CreateNewId()
+
+    let declaring =
+        RoslynTestHelpers.CreateProjectInfo
+            declaringId
+            "C:\\declaring.fsproj"
+            [
+                RoslynTestHelpers.CreateDocumentInfo declaringId "C:\\declaring.fs" dotNetForm
+            ]
+
+    let middle =
+        (RoslynTestHelpers.CreateProjectInfo
+            middleId
+            "C:\\middle.fsproj"
+            [
+                RoslynTestHelpers.CreateDocumentInfo middleId "C:\\middle.fs" "module Middle"
+            ])
+            .WithProjectReferences([ ProjectReference declaringId ])
+
+    let csharp =
+        ProjectInfo
+            .Create(csharpId, VersionStamp.Create(), "CSharp", "CSharp", LanguageNames.CSharp)
+            .WithProjectReferences([ ProjectReference(if throughFSharpProject then middleId else declaringId) ])
+
+    let solution = RoslynTestHelpers.CreateSolution [ declaring; middle; csharp ]
+    use _ = solution.Workspace
+
+    for projectId, path in [ declaringId, "C:\\declaring.fs"; middleId, "C:\\middle.fs" ] do
+        RoslynTestHelpers.SetProjectOptions
+            projectId
+            solution
+            { RoslynTestHelpers.DefaultProjectOptions with
+                SourceFiles = [| path |]
+            }
+
+    let document = solution.GetProject(declaringId).Documents |> Seq.exactlyOne
+
+    Assert.Empty(actionsIn document "x:")
 
 [<Fact>]
 let ``No action when the file has a signature`` () =
@@ -669,6 +799,45 @@ let b = Definition.Counter.Next(?step = ValueSome 2)
     )
 
     assertCompilesAsProject definition callers
+
+[<Fact>]
+let ``Converting to a struct optional parameter converts optional arguments at the end of a chain of projects`` () =
+    let create (name: string) (file: SyntheticSourceFile) (dependencies: SyntheticProject list) =
+        { SyntheticProject.Create(name, file) with
+            AutoAddModules = false
+            DependsOn = dependencies
+        }
+
+    // The design-time build passes a transitive reference to the compiler too, so VS wires it as a project reference.
+    let chain (definition: string) (callers: string) =
+        let library = create "Library" (fileOf "Definition" definition) []
+        let bridge = create "Bridge" (fileOf "Bridge" "module Bridge\n") [ library ]
+        let app = create "App" (fileOf "Callers" callers) [ bridge; library ]
+        struct (library, app)
+
+    let struct (library, app) = chain counterDefinition counterCallers
+    let struct (solution, _) = RoslynTestHelpers.CreateMultiProjectSolution app
+    use _ = new TestContext(solution)
+
+    let operation =
+        (actionsIn (documentOf solution library "Definition") "step:"
+         |> Seq.find (hasTitle structTitle))
+            .GetOperationsAsync(CancellationToken.None)
+        |> GetTaskResult
+        |> Seq.exactlyOne
+
+    let changed = (operation :?> ApplyChangesOperation).ChangedSolution
+    let definition = textOf (documentOf changed library "Definition")
+    let callers = textOf (documentOf changed app "Callers")
+
+    Assert.Contains("Definition.Counter.Next(?step = ValueSome 2)", callers)
+
+    let struct (converted, convertedApp) = chain definition callers
+    let struct (compiled, _) = RoslynTestHelpers.CreateMultiProjectSolution convertedApp
+    use _ = new TestContext(compiled)
+
+    assertNoErrors (documentOf compiled converted "Definition")
+    assertNoErrors (documentOf compiled convertedApp "Callers")
 
 [<Theory>]
 [<InlineData("--langversion:9.0", false)>]

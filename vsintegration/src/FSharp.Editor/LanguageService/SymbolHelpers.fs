@@ -7,6 +7,7 @@ open System.Collections.Concurrent
 open System.Collections.Generic
 open System.Collections.Immutable
 open System.IO
+open System.Text.RegularExpressions
 open System.Threading.Tasks
 
 open Microsoft.CodeAnalysis
@@ -129,6 +130,43 @@ module internal SymbolHelpers =
                 | ValueNone -> ()
         }
 
+    /// The projects that can see the symbols of a project: the ones that reference it, directly or through other references.
+    let private transitiveDependentsOf (project: Project) =
+        let solution = project.Solution
+
+        solution.GetProjectDependencyGraph().GetProjectsThatTransitivelyDependOnThisProject project.Id
+        |> Seq.map solution.GetProject
+
+    /// Whether a project of another language can use the symbol, where the search of its uses does not reach.
+    let hasDependentsInOtherLanguages (symbolUse: FSharpSymbolUse) (currentDocument: Document) =
+        match symbolUse.GetSymbolScope currentDocument with
+        | Some(SymbolScope.Projects(scopeProjects, false)) ->
+            scopeProjects
+            |> Seq.collect transitiveDependentsOf
+            |> Seq.exists (fun project -> not project.IsFSharp)
+        | _ -> false
+
+    /// Whether a member constraint in the solution names the member. A caller such as `(^T: (static member M: int -> int) 2)`
+    /// states the signature of the member, and no use of the member leads to it.
+    let isNamedByMemberConstraint (memberName: string) (solution: Solution) =
+        cancellableTask {
+            let! cancellationToken = CancellableTask.getCancellationToken ()
+
+            // A member constraint is written in parentheses, which a member definition never is.
+            let memberConstraint =
+                Regex($@"\(\s*(static\s+)?member\s+(``)?{Regex.Escape memberName}(``)?\s*:")
+
+            let mutable isNamed = false
+
+            for project in solution.Projects |> Seq.filter _.IsFSharp do
+                for document in project.Documents do
+                    if not isNamed then
+                        let! text = document.GetTextAsync cancellationToken
+                        isNamed <- memberConstraint.IsMatch(text.ToString())
+
+            return isNamed
+        }
+
     let findSymbolUses
         (symbolUse: FSharpSymbolUse)
         (currentDocument: Document)
@@ -179,7 +217,8 @@ module internal SymbolHelpers =
                         [
                             for scopeProject in scopeProjects do
                                 yield scopeProject
-                                yield! scopeProject.GetDependentProjects()
+                                // The search builds F# snapshots, which a project of another language has none of.
+                                yield! transitiveDependentsOf scopeProject |> Seq.filter _.IsFSharp
                         ]
                         |> List.distinct
                     | Some(SymbolScope.Projects(scopeProjects, true)) -> scopeProjects

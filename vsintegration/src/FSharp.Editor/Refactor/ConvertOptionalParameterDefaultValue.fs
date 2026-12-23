@@ -263,6 +263,33 @@ module private OptionalParameterDefaultValueConversion =
             ValueSome(struct (application, defaultValue, rest))
         | _ -> ValueNone
 
+    /// Whether a conditional directive splits the member: a conversion rewrites the active branch only.
+    let hasConditionalDirective (sourceText: SourceText) (binding: SynBinding) =
+        let (SynBinding(trivia = trivia)) = binding
+        let firstLine = Line.toZ trivia.LeadingKeyword.Range.StartLine
+        let rangeEndLine = Line.toZ binding.RangeOfBindingWithRhs.EndLine
+        let lineAt (number: int) = sourceText.Lines[number].ToString()
+        let indentOf (line: string) = line.Length - line.TrimStart().Length
+        let memberIndent = indentOf (lineAt firstLine)
+
+        let startsWith (prefix: string) (line: string) =
+            line.TrimStart().StartsWith(prefix, StringComparison.Ordinal)
+
+        let isDirective (line: string) =
+            startsWith "#if" line || startsWith "#el" line || startsWith "#endif" line
+
+        let isCode (line: string) =
+            not (String.IsNullOrWhiteSpace line || startsWith "//" line || isDirective line)
+
+        // An inactive branch is not in the parse tree: past its range the member lasts while the code stays indented.
+        let endLine =
+            seq { rangeEndLine + 1 .. sourceText.Lines.Count - 1 }
+            |> Seq.takeWhile (fun number -> not (isCode (lineAt number)) || indentOf (lineAt number) > memberIndent)
+            |> Seq.filter (lineAt >> isCode)
+            |> Seq.fold (fun _ number -> number) rangeEndLine
+
+        seq { firstLine..endLine } |> Seq.exists (lineAt >> isDirective)
+
     let private tryShadowingLineSpan (sourceText: SourceText) (name: string) (application: SynExpr) (path: SyntaxVisitorPath) =
         match path with
         | SyntaxNode.SynBinding(SynBinding(
@@ -298,6 +325,8 @@ module private OptionalParameterDefaultValueConversion =
         | _ -> false
 
     let private interopServices = [ "System"; "Runtime"; "InteropServices" ]
+
+    let nullableTypeName = "System.Nullable`1"
 
     let rec private tryContainerRange (path: SyntaxVisitorPath) =
         match path with
@@ -362,8 +391,12 @@ module private OptionalParameterDefaultValueConversion =
                 ValueSome [ "Optional"; $"DefaultParameterValue({textOf defaultValue})" ]
             | _ -> ValueNone
 
+        // A caller passes `?x = Some 1` as `int option` to a .NET optional `Nullable<int>`, not as `Nullable<int> option`.
         match found, attributes with
-        | ValueSome found, ValueSome attributes when not (hasOptionalValBefore optionalValRange.Start headPat) ->
+        | ValueSome found, ValueSome attributes when
+            parameterTypeName <> Some nullableTypeName
+            && not (hasOptionalValBefore optionalValRange.Start headPat)
+            ->
             let qualifier =
                 if
                     hasInteropServicesOpenAt parameter.MemberName.idRange.Start parseTree
@@ -440,7 +473,8 @@ module private OptionalParameterDefaultValueConversion =
         let defaultText =
             match defaultValue with
             | ValueSome value -> sourceText.ToString(spanOf sourceText value.Range)
-            | ValueNone -> "Unchecked.defaultof<_>"
+            // In full: a user's `Unchecked` module shadows the short name.
+            | ValueNone -> "Microsoft.FSharp.Core.Operators.Unchecked.defaultof<_>"
 
         let struct (prefix, defaultFunction) =
             if asStruct then
@@ -579,6 +613,84 @@ module private OptionalParameterDefaultValueConversion =
             |> List.collect (valueOptionChanges checkResults sourceText)
         | None -> []
 
+    let rec private typeParametersIn (ty: FSharpType) : FSharpType seq =
+        if ty.IsGenericParameter then
+            Seq.singleton ty
+        else
+            ty.GenericArguments |> Seq.collect typeParametersIn
+
+    // Overloads are told apart as compiled, where a unit of measure is erased: `int<m>` and `int<s>` are one type.
+    let rec private isSameCompiledType (ty: FSharpType) (other: FSharpType) =
+        let ty = ty.ErasedType
+        let other = other.ErasedType
+
+        if ty.IsMeasureType || other.IsMeasureType then
+            ty.IsMeasureType && other.IsMeasureType
+        elif ty.HasTypeDefinition && other.HasTypeDefinition then
+            ty.TypeDefinition = other.TypeDefinition
+            && ty.GenericArguments.Count = other.GenericArguments.Count
+            && Seq.forall2 isSameCompiledType ty.GenericArguments other.GenericArguments
+        else
+            ty = other
+
+    /// Whether `?x`, of the type `own`, turns into a parameter of the type `other`.
+    let isUnwrapped (own: FSharpType) (other: FSharpType) =
+        isSameCompiledType own.ErasedType.GenericArguments[0] other
+
+    /// Whether `x`, of the type `own`, turns into a parameter of the type `other` as an optional one.
+    let isWrappedIn (optionTypeName: string) (own: FSharpType) (other: FSharpType) =
+        let other = other.ErasedType
+
+        other.HasTypeDefinition
+        && (match other.TypeDefinition.TryFullName with
+            | Some name -> String.Equals(name, optionTypeName, StringComparison.Ordinal)
+            | None -> false)
+        && isSameCompiledType own other.GenericArguments[0]
+
+    /// Whether an overload already has the signature that the conversion gives the member, which is FS0438.
+    let duplicatesOverload (parameterName: string) (becomes: FSharpType -> FSharpType -> bool) (mfv: FSharpMemberOrFunctionOrValue) =
+        let hasConvertedSignature (own: FSharpMemberOrFunctionOrValue) (other: FSharpMemberOrFunctionOrValue) =
+            let typeParameters =
+                own.CurriedParameterGroups
+                |> Seq.concat
+                |> Seq.collect (fun parameter -> typeParametersIn parameter.Type)
+                |> Seq.toArray
+
+            // The generic parameters of the other overload, mapped to the ones of this member so that their types compare.
+            let instantiation =
+                [
+                    for ownParameter, otherParameter in Seq.zip own.GenericParameters other.GenericParameters do
+                        match typeParameters |> Array.tryFindV (fun ty -> ty.GenericParameter = ownParameter) with
+                        | ValueSome ty -> otherParameter, ty
+                        | ValueNone -> ()
+                ]
+
+            let matches (ownParameter: FSharpParameter) (otherParameter: FSharpParameter) =
+                let otherType = otherParameter.Type.Instantiate instantiation
+
+                match ownParameter.Name with
+                | Some name when String.Equals(name, parameterName, StringComparison.Ordinal) -> becomes ownParameter.Type otherType
+                | _ -> isSameCompiledType ownParameter.Type otherType
+
+            other.GenericParameters.Count = own.GenericParameters.Count
+            && other.CurriedParameterGroups.Count = own.CurriedParameterGroups.Count
+            && (own.CurriedParameterGroups, other.CurriedParameterGroups)
+               ||> Seq.forall2 (fun owns others -> owns.Count = others.Count && Seq.forall2 matches owns others)
+
+        match mfv.DeclaringEntity with
+        | Some entity ->
+            let overloads =
+                entity.MembersFunctionsAndValues
+                |> Seq.filter (fun other -> String.Equals(other.LogicalName, mfv.LogicalName, StringComparison.Ordinal))
+                |> Seq.toArray
+
+            overloads
+            |> Array.tryFindV _.IsEffectivelySameAs(mfv)
+            |> ValueOption.exists (fun own ->
+                overloads
+                |> Array.exists (fun other -> not (obj.ReferenceEquals(other, own)) && hasConvertedSignature own other))
+        | None -> false
+
 [<ExportCodeRefactoringProvider(FSharpConstants.FSharpLanguageName, Name = "ConvertOptionalParameterDefaultValue"); Shared>]
 type internal FSharpConvertOptionalParameterDefaultValueRefactoring [<ImportingConstructor>] () =
     inherit CodeRefactoringProvider()
@@ -658,6 +770,8 @@ type internal FSharpConvertOptionalParameterDefaultValueRefactoring [<ImportingC
            |> Seq.forall (fun attribute -> isInteropOptional attribute || isInteropDefaultParameterValue attribute)
         && match tryTypeDefinition parameter.Type, defaultValue with
            | ValueSome definition, _ when isByRefLike definition -> false
+           // As in the other direction, `?x = Some 1` would need a `Nullable<int> option` after the conversion.
+           | ValueSome definition, _ when hasFullName OptionalParameterDefaultValueConversion.nullableTypeName definition -> false
            | ValueSome definition, ValueNone -> not (passesMissingValueWhenOmitted definition)
            | ValueSome definition, ValueSome(SynExpr.Const(constant, _)) ->
                OptionalParameterDefaultValueConversion.isConstantOfType definition.TryFullName constant
@@ -699,6 +813,16 @@ type internal FSharpConvertOptionalParameterDefaultValueRefactoring [<ImportingC
 
             return isSupported
         }
+
+    static let duplicatesOverload
+        (memberUse: FSharpSymbolUse)
+        (parameter: OptionalParameterDefaultValueConversion.Parameter)
+        (becomes: FSharpType -> FSharpType -> bool)
+        =
+        match memberUse.Symbol with
+        | :? FSharpMemberOrFunctionOrValue as mfv ->
+            OptionalParameterDefaultValueConversion.duplicatesOverload parameter.Ident.idText becomes mfv
+        | _ -> false
 
     static let documentAction (document: Document) (sourceText: SourceText) (title: string) (changes: TextChange list) =
         CodeAction.Create(title, cancellableTask { return document.WithText(sourceText.WithChanges changes) }, title)
@@ -766,6 +890,10 @@ type internal FSharpConvertOptionalParameterDefaultValueRefactoring [<ImportingC
             let! cancellationToken = CancellableTask.getCancellationToken ()
 
             match parameter.Form with
+            | OptionalParameterDefaultValueConversion.Form.FSharpOptional _ when
+                duplicatesOverload memberUse parameter OptionalParameterDefaultValueConversion.isUnwrapped
+                ->
+                return []
             | OptionalParameterDefaultValueConversion.Form.FSharpOptional optionalValRange ->
                 match OptionalParameterDefaultValueConversion.tryGetSymbolUse checkResults sourceText [ parameter.Ident ] with
                 | Some parameterUse ->
@@ -813,14 +941,18 @@ type internal FSharpConvertOptionalParameterDefaultValueRefactoring [<ImportingC
                         defaultValue
                         asStruct
 
+                let isTaken (optionTypeName: string) =
+                    duplicatesOverload memberUse parameter (OptionalParameterDefaultValueConversion.isWrappedIn optionTypeName)
+
                 return
                     [
                         match tryChanges false with
-                        | ValueSome changes -> yield documentAction document sourceText (SR.UseFSharpOptionalParameter()) changes
-                        | ValueNone -> ()
+                        | ValueSome changes when not (isTaken "Microsoft.FSharp.Core.FSharpOption`1") ->
+                            yield documentAction document sourceText (SR.UseFSharpOptionalParameter()) changes
+                        | _ -> ()
 
                         match tryChanges true with
-                        | ValueSome definitionChanges when isStructSupported ->
+                        | ValueSome definitionChanges when isStructSupported && not (isTaken "Microsoft.FSharp.Core.FSharpValueOption`1") ->
                             let title = SR.UseFSharpStructOptionalParameter()
 
                             // A state machine is reused by every call of one cancellable task, so preview and apply each get their own.
@@ -849,15 +981,27 @@ type internal FSharpConvertOptionalParameterDefaultValueRefactoring [<ImportingC
                     Position.mkPos (Line.fromZ linePosition.Line) linePosition.Character
 
                 match OptionalParameterDefaultValueConversion.tryParameter caret parseResults.ParseTree with
-                | ValueNone -> ()
-                | ValueSome parameter ->
+                | ValueSome parameter when
+                    not (OptionalParameterDefaultValueConversion.hasConditionalDirective sourceText parameter.MemberBinding)
+                    ->
                     let! _, checkResults =
                         document.GetFSharpParseAndCheckResultsAsync(nameof FSharpConvertOptionalParameterDefaultValueRefactoring)
 
                     match OptionalParameterDefaultValueConversion.tryGetSymbolUse checkResults sourceText [ parameter.MemberName ] with
                     | Some memberUse when isConvertibleMember memberUse.Symbol ->
                         let! actions = actionsFor document sourceText parseResults.ParseTree checkResults memberUse parameter
-                        List.iter context.RegisterRefactoring actions
+
+                        // Callers that no search of symbol uses reaches: other languages, and member constraints.
+                        if
+                            not actions.IsEmpty
+                            && not (SymbolHelpers.hasDependentsInOtherLanguages memberUse document)
+                        then
+                            let! isConstrained =
+                                SymbolHelpers.isNamedByMemberConstraint parameter.MemberName.idText document.Project.Solution
+
+                            if not isConstrained then
+                                List.iter context.RegisterRefactoring actions
                     | _ -> ()
+                | _ -> ()
         }
         |> CancellableTask.startAsTask context.CancellationToken
