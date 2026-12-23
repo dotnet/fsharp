@@ -834,7 +834,7 @@ let ImportILAssemblyTypeForwarders (amap, m, exportedTypes: ILExportedTypesAndFo
         (tree, nets.AsList())
         ||> List.fold(fun tree net ->
             let tcref = lazy ImportILTypeRefUncached (amap ()) m (ILTypeRef.Create(exportedType.ScopeRef, enc, net.Name))
-            addToTree tree enc exportedType.Name tcref
+            addToTree tree enc net.Name tcref
             |> addNested exportedType net.Nested [yield! enc; yield net.Name])
 
     match exportedTypes.AsList() with
