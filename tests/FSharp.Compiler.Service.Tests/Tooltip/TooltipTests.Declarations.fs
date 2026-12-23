@@ -6,6 +6,7 @@ open FSharp.Test
 open FSharp.Compiler.CodeAnalysis
 open FSharp.Compiler.EditorServices
 open FSharp.Compiler.Symbols
+open FSharp.Compiler.Text
 open FSharp.Compiler.Tokenization
 
 [<Fact>]
@@ -114,9 +115,22 @@ module XmlComment =
     assertTooltipContainsInFsFile "Full name: TestQuickinfo.XmlComment.func" marked
     assertTooltipDoesNotContainInFsFile "XmlComment K" marked
 
+// #r tooltips read the script load closure from the checker's small MRU cache, which parallel tests sharing one checker can evict.
 let private referenceTooltipAtCaret (markedSource: string) =
     let context = SourceContext.fromMarkedSource markedSource
-    let _, checkResults = getParseAndCheckResultsUniqueName context.Source
+    let isolatedChecker = FSharpChecker.Create(useTransparentCompiler = CompilerAssertHelpers.UseTransparentCompiler)
+    let fileName = Guid.NewGuid().ToString("N") + ".fsx"
+    let sourceText = SourceText.ofString context.Source
+
+    let options, _ =
+        isolatedChecker.GetProjectOptionsFromScript(fileName, sourceText)
+        |> Async.RunSynchronously
+
+    let checkResults =
+        match isolatedChecker.ParseAndCheckFileInProject(fileName, 0, sourceText, options) |> Async.RunSynchronously with
+        | _, FSharpCheckFileAnswer.Succeeded results -> results
+        | _, answer -> failwithf "Checking did not finish: %A" answer
+
     checkResults.GetToolTip(context.CaretPos.Line, context.CaretPos.Column, context.LineText, ([]: string list), FSharpTokenTag.String)
     |> foldToolTip
 
