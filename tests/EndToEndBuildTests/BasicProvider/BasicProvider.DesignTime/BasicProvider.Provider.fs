@@ -55,7 +55,7 @@ type BasicErasingProvider (config : TypeProviderConfig) as this =
 
 [<TypeProvider>]
 type BasicGenerativeProvider (config : TypeProviderConfig) as this =
-    inherit TypeProviderForNamespaces (config, assemblyReplacementMap=[("BasicGenerativeProvider.DesignTime", "BasicProvider")])
+    inherit TypeProviderForNamespaces (config, assemblyReplacementMap=[("BasicProvider.DesignTime", "BasicProvider")])
 
     let ns = "BasicProvider"
     let asm = Assembly.GetExecutingAssembly()
@@ -63,11 +63,19 @@ type BasicGenerativeProvider (config : TypeProviderConfig) as this =
     // check we contain a copy of runtime files, and are not referencing the runtime DLL
     do assert (typeof<BasicProvider.Helpers.SomeRuntimeHelper>.Assembly.GetName().Name = asm.GetName().Name)
 
+    let mutable lastAppliedTypeName = ""
+
     let createType typeName (count:int) =
+        lastAppliedTypeName <- typeName
         let asm = ProvidedAssembly()
         let myType = ProvidedTypeDefinition(asm, ns, typeName, Some typeof<obj>, isErased=false)
 
-        let ctor = ProvidedConstructor([], invokeCode = fun args -> <@@ "My internal state" :> obj @@>)
+        // Generated code is built later, in GetGeneratedAssemblyContents. Like older Type Provider SDKs, which bind
+        // generated types by name to their latest ApplyStaticArguments result, this needs no other declaration in between.
+        let ctor = ProvidedConstructor([], invokeCode = fun args ->
+            if lastAppliedTypeName <> typeName then
+                failwithf "'%s' was generated after ApplyStaticArguments for '%s'" typeName lastAppliedTypeName
+            <@@ "My internal state" :> obj @@>)
         myType.AddMember(ctor)
 
         let ctor2 = ProvidedConstructor([ProvidedParameter("InnerState", typeof<string>)], invokeCode = fun args -> <@@ (%%(args.[1]):string) :> obj @@>)
@@ -87,6 +95,17 @@ type BasicGenerativeProvider (config : TypeProviderConfig) as this =
         let t = ProvidedTypeDefinition(asm, ns, "GenerativeProvider", Some typeof<obj>, isErased=false)
         t.DefineStaticParameters( [ProvidedStaticParameter("Count", typeof<int>)], fun typeName args -> createType typeName (unbox<int> args.[0]))
         t
+
+    // Shares the latest-application state with the generative types above
+    let erasedParamType =
+        let t = ProvidedTypeDefinition(asm, ns, "ErasedProvider", Some typeof<obj>)
+        t.DefineStaticParameters( [ProvidedStaticParameter("Count", typeof<int>)], fun typeName args ->
+            lastAppliedTypeName <- typeName
+            let count = unbox<int> args.[0]
+            let erasedType = ProvidedTypeDefinition(asm, ns, typeName, Some typeof<obj>)
+            erasedType.AddMember(ProvidedProperty("Count", typeof<int>, isStatic=true, getterCode = fun _ -> <@@ count @@>))
+            erasedType)
+        t
     do
-        this.AddNamespace(ns, [myParamType])
+        this.AddNamespace(ns, [myParamType; erasedParamType])
 

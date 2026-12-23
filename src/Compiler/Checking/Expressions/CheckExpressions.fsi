@@ -790,16 +790,23 @@ val TcNewExpr:
 val TcNameOfExpr: cenv: TcFileState -> env: TcEnv -> tpenv: UnscopedTyparEnv -> synArg: SynExpr -> Expr
 
 #if !NO_TYPEPROVIDERS
-/// Check the application of a provided type to static args
-val TcProvidedTypeAppToStaticConstantArgs:
+/// Check the static args of a provided type, returning the type before arguments and the args in static parameter order
+val TcProvidedTypeStaticConstantArgs:
     cenv: TcFileState ->
     env: TcEnv ->
-    generatedTypePathOpt: string list option ->
     tpenv: UnscopedTyparEnv ->
     tcref: TyconRef ->
     args: SynType list ->
     m: range ->
-        bool * Tainted<ProvidedType> * (unit -> unit)
+        Tainted<ProvidedType> * objnull array
+
+/// Apply a provided type to static args checked by TcProvidedTypeStaticConstantArgs
+val ApplyProvidedTypeStaticConstantArgs:
+    typeBeforeArguments: Tainted<ProvidedType> ->
+    generatedTypePathOpt: string list option ->
+    staticArgs: objnull array ->
+    m: range ->
+        Tainted<ProvidedType> * (unit -> unit)
 #endif
 
 /// Check a set of explicitly declared constraints on type parameters
