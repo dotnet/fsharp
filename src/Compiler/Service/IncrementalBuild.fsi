@@ -277,6 +277,7 @@ type internal IncrementalBuilder =
     static member TryCreateIncrementalBuilderForProjectOptions:
         legacyReferenceResolver: LegacyReferenceResolver *
         defaultFSharpBinariesDir: string *
+        fsharpBinariesDirOverride: string option *
         frameworkTcImportsCache: FrameworkImportsCache *
         loadClosureOpt: LoadClosure option *
         sourceFiles: string list *

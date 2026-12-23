@@ -94,6 +94,11 @@ module internal Array =
 
     val inline tryPick: [<InlineIfLambda>] chooser: ('T -> 'U option) -> arr: 'T[] -> 'U option
 
+    val inline tryFindIndexV: [<InlineIfLambda>] predicate: ('T -> bool) -> arr: 'T[] -> int voption
+
+    /// Not inline: a test project cannot use an inline value of an internal module when it is optimized (FS1118).
+    val tryPickV: chooser: ('T -> 'U voption) -> arr: 'T[] -> 'U voption
+
     val lengthsEqAndForall2: p: ('a -> 'b -> bool) -> l1: 'a[] -> l2: 'b[] -> bool
 
     val order: eltOrder: IComparer<'T> -> IComparer<'T array>
@@ -165,6 +170,8 @@ module internal List =
     val splitAfter: n: int -> l: 'a list -> 'a list * 'a list
 
     val existsi: f: (int -> 'a -> bool) -> xs: 'a list -> bool
+
+    val inline tryPickV: [<InlineIfLambda>] chooser: ('T -> 'U voption) -> l: 'T list -> 'U voption
 
     val inline lengthsEqAndForall2: [<InlineIfLambda>] p: ('a -> 'b -> bool) -> l1: 'a list -> l2: 'b list -> bool
 
