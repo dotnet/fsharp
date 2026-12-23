@@ -3157,14 +3157,57 @@ let CodeGenThen (cenv: cenv) mgbuf (entryPointInfo, methodName, eenv, alreadyUse
 
     (ilLocals, maxStack, lab2pc, code, exnSpecs, localDebugSpecs, hasDebugPoints)
 
-/// Folds the non-byref values whose address is taken into a set (see IlxGenEnv.addressTakenLocals).
+let (|AddrOfLocal|_|) g expr =
+    match expr with
+    | Expr.Op(TOp.LValueOp(LAddrOf _, vref), _, _, _) when not (isByrefTy g vref.Type) -> ValueSome vref
+    | _ -> ValueNone
+
+let canHoldAddress g m ty =
+    let ty = stripTyEqnsAndMeasureEqns g ty
+
+    isByrefLikeTy g m ty
+    || isTyparTy g ty
+    || typeEquiv g ty g.unativeint_ty
+    || (match tryTcrefOfAppTy g ty with
+        | ValueSome tcref ->
+            [ g.nativeptr_tcr; g.voidptr_tcr; g.ilsigptr_tcr; g.nativeint_tcr ]
+            |> List.exists (tyconRefEq g tcref)
+        | ValueNone -> false)
+
+/// A call whose result and arguments cannot hold an address, so a local address passed to it does not outlive the call.
+let isAddressConfiningCall g m expr args =
+    not (canHoldAddress g m (tyOfExpr g expr))
+    && args
+       |> List.forall (fun arg ->
+           match arg with
+           | AddrOfLocal g vref -> not (canHoldAddress g m vref.Type)
+           | _ -> not (canHoldAddress g m (tyOfExpr g arg)))
+
+/// Folds the non-byref values whose address may outlive its use into a set (see IlxGenEnv.addressTakenLocals).
 let AddressTakenLocalsFolder g =
     { ExprFolder0 with
         exprIntercept =
-            fun _ noInterceptF z expr ->
+            fun recurseF noInterceptF z expr ->
+                let foldArgs z args =
+                    args
+                    |> List.fold
+                        (fun z arg ->
+                            match arg with
+                            | AddrOfLocal g _ -> z
+                            | _ -> recurseF z arg)
+                        z
+
                 match expr with
-                | Expr.Op(TOp.LValueOp(LAddrOf _, vref), _, _, _) when not (isByrefTy g vref.Type) -> Zset.add vref.Deref z
+                | AddrOfLocal g vref -> Zset.add vref.Deref z
+                | Expr.Op(TOp.ILCall _, _, args, m) when isAddressConfiningCall g m expr args -> foldArgs z args
+                | Expr.App(f, _, _, args, m) when isAddressConfiningCall g m expr args -> foldArgs (recurseF z f) args
                 | _ -> noInterceptF z expr
+    }
+
+/// Lowerings during code generation clone bodies into fresh locals, which must be added before allocating their slots.
+let AddAddressTakenLocals g eenv exprs =
+    { eenv with
+        addressTakenLocals = List.fold (FoldExpr(AddressTakenLocalsFolder g)) eenv.addressTakenLocals exprs
     }
 
 /// Each method states whether it is runtime-async, so the flag never leaks from an enclosing method's env.
@@ -3314,7 +3357,7 @@ and GenExprPreSteps (cenv: cenv) (cgbuf: CodeGenBuffer) eenv expr sequel =
 
         match lowering with
         | Some altExpr ->
-            GenExpr cenv cgbuf eenv altExpr sequel
+            GenExpr cenv cgbuf (AddAddressTakenLocals g eenv [ altExpr ]) altExpr sequel
             true
         | None ->
 
@@ -3341,7 +3384,7 @@ and GenExprPreSteps (cenv: cenv) (cgbuf: CodeGenBuffer) eenv expr sequel =
                     // When prepping to generate a state machine, we can remove any trace of the template struct
                     // type for the internal state of any enclosing state machine, as they do not interact. This
                     // is important if the nested state machine generates dynamic code (LoweredStateMachineResult.UseAlternative).
-                    let eenv = RemoveTemplateReplacement eenv
+                    let eenv = AddAddressTakenLocals g (RemoveTemplateReplacement eenv) [ altExpr ]
                     warning (Error(FSComp.SR.reprStateMachineNotCompilable (RichText.mkText msg), expr.Range))
                     GenExpr cenv cgbuf eenv altExpr sequel
                     true
@@ -3535,7 +3578,7 @@ and GenRuntimeAsyncSequenceExpr cenv cgbuf eenv expr sequel =
 
     match LowerAsyncSeq.TryConvert g cenv.amap expr with
     | Some(LowerAsyncSeq.Evaluate expr) ->
-        GenExpr cenv cgbuf eenv expr sequel
+        GenExpr cenv cgbuf (AddAddressTakenLocals g eenv [ expr ]) expr sequel
         true
     | Some(LowerAsyncSeq.Sequence(info, cancellationTokenValRef)) ->
         GenSequenceExpr cenv cgbuf eenv true info cancellationTokenValRef sequel
@@ -6707,6 +6750,9 @@ and GenStructStateMachine cenv cgbuf eenvouter (res: LoweredStateMachine) sequel
                              (afterCodeThisVar, afterCodeBody))) =
         res
 
+    let eenvouter =
+        AddAddressTakenLocals cenv.g eenvouter [ moveNextBody; setStateMachineBody; afterCodeBody ]
+
     let m = moveNextBody.Range
     let g = cenv.g
     let amap = cenv.amap
@@ -7220,6 +7266,9 @@ and GenSequenceExpr
     =
 
     let g = cenv.g
+
+    let eenvouter =
+        AddAddressTakenLocals g eenvouter [ generateNextExpr; closeExpr; checkCloseExpr ]
 
     let stateVars = [ pcvref; currvref ] @ stateVars
 
@@ -9618,10 +9667,7 @@ and GenBindingAfterDebugPoint cenv cgbuf eenv bind isStateVar startMarkOpt =
         if hasWitnessEntry then
             let copyOfLambdaBody = copyExpr cenv.g CloneAll methLambdaBody
 
-            let eenv =
-                { eenv with
-                    addressTakenLocals = FoldExpr (AddressTakenLocalsFolder cenv.g) eenv.addressTakenLocals copyOfLambdaBody
-                }
+            let eenv = AddAddressTakenLocals cenv.g eenv [ copyOfLambdaBody ]
 
             GenMethodForBinding
                 cenv

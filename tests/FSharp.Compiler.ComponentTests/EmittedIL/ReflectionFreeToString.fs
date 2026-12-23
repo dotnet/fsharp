@@ -25,8 +25,7 @@ type Point = { X: int; Y: int }
 .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 )
 
 .maxstack  8
-.locals init (int32 V_0,
-int32 V_1)
+.locals init (int32 V_0)
 IL_0000:  ldc.i4.7
 IL_0001:  newarr     [runtime]System.String
 IL_0006:  dup
@@ -60,8 +59,8 @@ IL_0051:  dup
 IL_0052:  ldc.i4.5
 IL_0053:  ldarg.0
 IL_0054:  ldfld      int32 ReflectionFreeToString/Point::Y@
-IL_0059:  stloc.1
-IL_005a:  ldloca.s   V_1
+IL_0059:  stloc.0
+IL_005a:  ldloca.s   V_0
 IL_005c:  ldnull
 IL_005d:  call       class [netstandard]System.Globalization.CultureInfo [netstandard]System.Globalization.CultureInfo::get_InvariantCulture()
 IL_0062:  call       instance string [netstandard]System.Int32::ToString(string,
@@ -133,8 +132,7 @@ module ReflectionFreeToString
 .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 )
 
 .maxstack  8
-.locals init (int32 V_0,
-int32 V_1)
+.locals init (int32 V_0)
 IL_0000:  ldc.i4.7
 IL_0001:  newarr     [runtime]System.String
 IL_0006:  dup
@@ -168,8 +166,8 @@ IL_0051:  dup
 IL_0052:  ldc.i4.5
 IL_0053:  ldarg.0
 IL_0054:  ldfld      int32 ReflectionFreeToString/SPoint::SY@
-IL_0059:  stloc.1
-IL_005a:  ldloca.s   V_1
+IL_0059:  stloc.0
+IL_005a:  ldloca.s   V_0
 IL_005c:  ldnull
 IL_005d:  call       class [netstandard]System.Globalization.CultureInfo [netstandard]System.Globalization.CultureInfo::get_InvariantCulture()
 IL_0062:  call       instance string [netstandard]System.Int32::ToString(string,

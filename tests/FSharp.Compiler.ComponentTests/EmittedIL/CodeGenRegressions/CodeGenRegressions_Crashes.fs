@@ -516,6 +516,22 @@ let main _ =
         let mutable w = 99
         keep &w
         s.[0] * 1000 + w) ()""", 48099)>]
+    [<InlineData("sequence finally", """
+    let r = ref 0
+    for _ in seq { try yield 1 finally (
+                     let p = (let mutable y = 48 in &&y)
+                     let mutable w = 99
+                     keep &w
+                     r.Value <- NativePtr.read p * 1000 + w) } do ()
+    r.Value""", 48099)>]
+    [<InlineData("int64 array comprehension", """
+    let arr =
+        [| for _ in int64 n .. int64 n ->
+             let s = (let mutable y = 48 in Span<int>(&y))
+             let mutable w = 99
+             keep &w
+             s.[0] * 1000 + w |]
+    arr.[0]""", 48099)>]
     let ``Issue_21077_AddressTakenLocalSlotReuse`` (_case: string, body: string, expected: int) =
         let source = $"""
 module Test
@@ -573,6 +589,8 @@ let byrefLocals (arr: int[]) =
     let a = (let r = &arr.[0] in r <- r + 1; r)
     let b = (let r2 = &arr.[1] in r2 <- r2 + 2; r2)
     a + b
+
+let receiverTemps () = string 1 + string 2 + string 3 + string 4 + string 5
 """
         |> withOptimize
         |> asLibrary
@@ -608,6 +626,12 @@ let byrefLocals (arr: int[]) =
     
     .maxstack  6
     .locals init (int32& V_0)"""
+            """
+  .method public static string  receiverTemps() cil managed
+  {
+    
+    .maxstack  8
+    .locals init (int32 V_0)"""
             """
   .method public static int32  witnessCopy$W<T>(class [FSharp.Core]Microsoft.FSharp.Core.FSharpFunc`2<!!T,int32> op_Explicit,
                                                 !!T x) cil managed
