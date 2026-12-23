@@ -3420,7 +3420,7 @@ let AnalyzeArbitraryExprAsEnumerable (cenv: cenv) (env: TcEnv) localAlloc m expr
         let extensionAppliesTo (minfo: MethInfo) minst objTy =
             not minfo.IsExtensionMember ||
             match minfo.GetObjArgTypes(cenv.amap, m, minst) with
-            | [ thisTy ] -> AddCxTypeMustSubsumeTypeOrFail env.DisplayEnv cenv.css m trace thisTy objTy
+            | [ thisTy ] -> AddCxTypeMustSubsumeTypeWithTrace env.DisplayEnv cenv.css m trace thisTy objTy
             | _ -> true
 
         match findMethInfo true m "GetEnumerator" tyToSearchForGetEnumeratorAndItem with
