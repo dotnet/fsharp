@@ -73,9 +73,23 @@ module Commands =
         psi.WorkingDirectory <- workingDir
         psi.RedirectStandardOutput <- true
         psi.RedirectStandardError <- true
-        psi.RedirectStandardInput <- stdin.IsSome
         psi.Arguments <- arguments
         psi.CreateNoWindow <- true
+
+#if NETCOREAPP
+        psi.RedirectStandardInput <- stdin.IsSome
+        let stdinFile: string option = None
+#else
+        // .NET Framework's StandardInput writes a BOM when the console code page is UTF-8, so redirect from a BOM-less file.
+        let stdinFile =
+            stdin
+            |> Option.map (fun input ->
+                let file = Path.GetTempFileName()
+                File.WriteAllText(file, input)
+                psi.FileName <- Environment.GetEnvironmentVariable "ComSpec"
+                psi.Arguments <- $"/s /c \"\"{pathToExe}\" {arguments} < \"{file}\"\""
+                file)
+#endif
 
         // When running tests, we want to roll forward to minor versions (including previews).
         psi.EnvironmentVariables["DOTNET_ROLL_FORWARD"] <- "LatestMajor"
@@ -93,12 +107,12 @@ module Commands =
         let readOutput = backgroundTask { return! p.StandardOutput.ReadToEndAsync() }
         let readErrors = backgroundTask { return! p.StandardError.ReadToEndAsync() }
 
-        stdin
-        |> Option.iter (fun input ->
-            p.StandardInput.Write(input: string)
-            p.StandardInput.Close())
+        if psi.RedirectStandardInput then
+            p.StandardInput.Write(stdin.Value: string)
+            p.StandardInput.Close()
 
         p.WaitForExit()
+        stdinFile |> Option.iter File.Delete
 
         p.ExitCode, readOutput.Result, readErrors.Result
 
