@@ -90,8 +90,10 @@ let private builderOperation (checker: FSharpChecker) options (fileName: string)
     | _ -> checker.ParseAndCheckProject options |> Async.Ignore
 #warnon "57"
 
+let private timeout = TimeSpan.FromSeconds 30.0
+
 let private shouldCompleteWithin30s (computation: Async<unit>) =
-    (Async.StartAsTask computation).Wait(TimeSpan.FromSeconds 30.0) |> shouldBeTrue
+    (Async.StartAsTask computation).Wait timeout |> shouldBeTrue
 
 let private startCancelled (computation: Async<unit>) (cts: CancellationTokenSource) =
     Async.StartAsTask(computation, cancellationToken = cts.Token).ContinueWith(fun (t: Task) ->
@@ -107,7 +109,8 @@ let private startCancelled (computation: Async<unit>) (cts: CancellationTokenSou
 let ``Cancelled requests do not leave the incremental builder locked`` (operation: string) =
     withTempProject <| fun checker options fileNames ->
         let run = builderOperation checker options fileNames[0] operation
-        checker.ParseAndCheckProject options |> Async.RunSynchronouslyImmediate |> ignore
+        let warmUp = checker.ParseAndCheckProject options |> Async.RunSynchronouslyImmediate
+        warmUp.HasCriticalErrors |> shouldBeFalse
         let rnd = Random 21111
 
         // Overlapping requests make the semaphore grant a waiter on another thread while its cancellation lands.
@@ -119,7 +122,7 @@ let ``Cancelled requests do not leave the incremental builder locked`` (operatio
                 Thread.SpinWait(rnd.Next 5000)
                 cts.Cancel()
 
-            Task.WaitAll requests
+            Task.WaitAll(requests, timeout) |> shouldBeTrue
             tokenSources |> Array.iter _.Dispose()
 
         [ for i in 1 .. 50 -> async {
@@ -131,3 +134,20 @@ let ``Cancelled requests do not leave the incremental builder locked`` (operatio
         |> shouldCompleteWithin30s
 
         shouldCompleteWithin30s run
+
+// https://github.com/dotnet/fsharp/issues/21111
+[<Fact>]
+let ``The builder lock is released when cancellation lands right after it is taken`` () =
+    use semaphore = new SemaphoreSlim(1, 1)
+    use cts = new CancellationTokenSource()
+    let release () = semaphore.Release() |> ignore
+
+    let enterThenCancel (ct: CancellationToken) =
+        let entered = semaphore.WaitAsync ct
+        cts.Cancel()
+        entered
+
+    let cancelled = IncrementalBuild.withLock enterThenCancel release (async { failwith "Ran under a cancelled token" })
+    Assert.ThrowsAny<OperationCanceledException>(fun () -> Async.RunSynchronously(cancelled, cancellationToken = cts.Token)) |> ignore
+
+    IncrementalBuild.withLock semaphore.WaitAsync release (async { return () }) |> shouldCompleteWithin30s
