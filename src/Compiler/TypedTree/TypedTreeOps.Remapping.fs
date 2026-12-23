@@ -603,12 +603,13 @@ module internal SignatureOps =
             // or namespace, because union cases, fields, members and values refer to it by stamp. The losing module
             // or namespace is kept last, so lookups still find the type but its contents remain in the signature.
             let isShadowedByType (mty: ModuleOrNamespaceType) (tab: NameMap<Entity>) (e: Entity) =
-                e.IsModuleOrNamespace
-                && tab.ContainsKey e.LogicalName
-                && not (
-                    mty.AllEntities
-                    |> Seq.exists (fun other -> other.IsModuleOrNamespace && other.LogicalName = e.LogicalName)
-                )
+                match tab.TryGetValue e.LogicalName with
+                | true, other when e.IsModuleOrNamespace && not other.IsModuleOrNamespace ->
+                    not (
+                        mty.AllEntities
+                        |> Seq.exists (fun o -> o.IsModuleOrNamespace && o.LogicalName = e.LogicalName)
+                    )
+                | _ -> false
 
             let entities =
                 [
