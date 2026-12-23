@@ -70,6 +70,9 @@ type internal TcInfo =
 
         stateContainsNodes: Set<NodeToTypeCheck>
 
+        /// Ids of the TcIntermediate results that were used to build this state
+        tcIntermediateIds: Set<int>
+
         sink: TcResultsSinkImpl list
     }
 
@@ -78,6 +81,9 @@ type internal TcInfo =
 [<NoEquality; NoComparison>]
 type internal TcIntermediate =
     {
+        /// Unique for each computation, so results computed from different upstream results can be told apart
+        id: int
+
         finisher: Finisher<NodeToTypeCheck, TcState, PartialResult>
         //tcEnvAtEndOfFile: TcEnv
 
@@ -119,10 +125,20 @@ type internal BootstrapInfo =
 
 type internal TcIntermediateResult = TcInfo * TcResultsSinkImpl * CheckedImplFile option * string
 
+/// Which files before a file are type checked when that file is checked.
+[<RequireQualifiedAccess>]
+type internal FileCheckScope =
+    | AllPriorFiles
+    /// The file's own typed tree is the same, but the project-wide state in the results only holds its dependencies.
+    | DependenciesOnly
+
 [<RequireQualifiedAccess>]
 type internal DependencyGraphType =
-    /// A dependency graph for a single file - it will be missing files which this file does not depend on
+    /// A dependency graph for a single file - it will contain this file and all files before it,
+    /// except the other implementation files backed by a signature
     | File
+    /// A dependency graph for a single file - it will be missing files which this file does not depend on
+    | FileDependencies
     /// A dependency graph for a project - it will contain all files in the project
     | Project
     /// A dependency graph for a project without the implementation files that have a signature file
@@ -153,7 +169,7 @@ type internal Extensions =
                 $"%d{fileSnapshots.Length} files ending with {lastFile}"
 
             member _.GetKey() =
-                // A project has a File graph for every checked file, built from the files up to it: the last file tells them apart
+                // A project has a File and a FileDependencies graph for every checked file, built from the files up to it: the last file tells them apart
                 projectSnapshot.Identifier, graphType, lastFileName
 
             member _.GetVersion() =
@@ -786,6 +802,7 @@ type internal TransparentCompiler
                     sigNameOpt = None
                     graphNode = None
                     stateContainsNodes = Set.empty
+                    tcIntermediateIds = Set.empty
                     sink = []
                 }
 
@@ -997,6 +1014,8 @@ type internal TransparentCompiler
         }
 
     let mutable BootstrapInfoIdCounter = 0
+
+    let mutable TcIntermediateIdCounter = 0
 
     /// Bootstrap info that does not depend source files
     let ComputeBootstrapInfoStatic (projectSnapshot: ProjectSnapshotBase<_>, tcConfig: TcConfig, assemblyName: string, loadClosureOpt) =
@@ -1387,24 +1406,26 @@ type internal TransparentCompiler
             return nodeGraph, graph
         }
 
+    let getImplFilesThatHaveSignatures (projectSnapshot: ProjectSnapshotBase<_>) : Set<FileIndex> =
+        projectSnapshot.SourceFileNames
+        |> Seq.mapi pair
+        |> Seq.groupBy (
+            snd
+            >> (fun fileName ->
+                if fileName.EndsWith(".fsi", StringComparison.Ordinal) then
+                    fileName.Substring(0, fileName.Length - 1)
+                else
+                    fileName)
+        )
+        |> Seq.map (snd >> Seq.toList)
+        |> Seq.choose (function
+            | [ idx1, _; idx2, _ ] -> max idx1 idx2 |> Some
+            | _ -> None)
+        |> Set
+
     let removeImplFilesThatHaveSignatures keepLastFile (projectSnapshot: ProjectSnapshotBase<_>) (graph: Graph<FileIndex>) =
 
-        let removeIndexes =
-            projectSnapshot.SourceFileNames
-            |> Seq.mapi pair
-            |> Seq.groupBy (
-                snd
-                >> (fun fileName ->
-                    if fileName.EndsWith(".fsi") then
-                        fileName.Substring(0, fileName.Length - 1)
-                    else
-                        fileName)
-            )
-            |> Seq.map (snd >> Seq.toList)
-            |> Seq.choose (function
-                | [ idx1, _; idx2, _ ] -> max idx1 idx2 |> Some
-                | _ -> None)
-            |> Set
+        let removeIndexes = getImplFilesThatHaveSignatures projectSnapshot
 
         let removeIndexes =
             if keepLastFile then
@@ -1417,16 +1438,20 @@ type internal TransparentCompiler
         |> Seq.map (fun x -> x.Key, x.Value |> Array.filter (fun node -> not (removeIndexes.Contains node)))
         |> Graph.make
 
-    let ComputeDependencyGraphForFile (tcConfig: TcConfig) (priorSnapshot: ProjectSnapshotBase<FSharpParsedFile>) =
-        let key = priorSnapshot.DependencyGraphKey(DependencyGraphType.File)
-        //let lastFileIndex = (parsedInputs |> Array.length) - 1
-        //caches.DependencyGraph.Get(key, computeDependencyGraph parsedInputs (Graph.subGraphFor lastFileIndex))
+    let ComputeDependencyGraphForFile (scope: FileCheckScope) (tcConfig: TcConfig) (priorSnapshot: ProjectSnapshotBase<FSharpParsedFile>) =
+        let graphType, processGraph =
+            match scope with
+            | FileCheckScope.AllPriorFiles -> DependencyGraphType.File, removeImplFilesThatHaveSignatures true priorSnapshot
+            | FileCheckScope.DependenciesOnly ->
+                let lastFileIndex = priorSnapshot.SourceFiles.Length - 1
+
+                DependencyGraphType.FileDependencies,
+                removeImplFilesThatHaveSignatures true priorSnapshot
+                >> Graph.subGraphFor lastFileIndex
+
         caches.DependencyGraph.Get(
-            key,
-            computeDependencyGraph
-                tcConfig
-                (priorSnapshot.SourceFiles |> Seq.map (fun f -> f.ParsedInput))
-                (removeImplFilesThatHaveSignatures true priorSnapshot)
+            priorSnapshot.DependencyGraphKey(graphType),
+            computeDependencyGraph tcConfig (priorSnapshot.SourceFiles |> Seq.map (fun f -> f.ParsedInput)) processGraph
         )
 
     let ComputeDependencyGraphForProjectSignatures (tcConfig: TcConfig) (projectSnapshot: ProjectSnapshotBase<FSharpParsedFile>) =
@@ -1461,7 +1486,10 @@ type internal TransparentCompiler
 
         ignore dependencyGraph
 
-        let key = projectSnapshot.FileKey(index).WithExtraVersion(bootstrapInfo.Id)
+        // The upstream results are part of the key. If one of them is collected and recomputed, it declares new
+        // entities, and a result computed from the old one must not be combined with it.
+        let key =
+            projectSnapshot.FileKey(index).WithExtraVersion((bootstrapInfo.Id, prevTcInfo.tcIntermediateIds))
 
         let _label, _k, _version = key.GetLabel(), key.GetKey(), key.GetVersion()
 
@@ -1551,6 +1579,7 @@ type internal TransparentCompiler
 
                     return
                         {
+                            id = Interlocked.Increment &TcIntermediateIdCounter
                             finisher = finisher
                             moduleNamesDict = moduleNamesDict
                             tcDiagnosticsRev = [ errHandler.CollectedPhasedDiagnostics ]
@@ -1599,6 +1628,7 @@ type internal TransparentCompiler
                                 latestCcuSigForFile = Some ccuSigForFile
                                 graphNode = Some node
                                 stateContainsNodes = tcInfo.stateContainsNodes |> Set.add node
+                                tcIntermediateIds = tcInfo.tcIntermediateIds |> Set.add tcIntermediate.id
                                 sink =
                                     if collectSinks then
                                         tcIntermediate.sink :: tcInfo.sink
@@ -1720,12 +1750,31 @@ type internal TransparentCompiler
             return ProjectSnapshotBase<_>(projectSnapshot.ProjectConfig, projectSnapshot.ReferencedProjects, parsedFiles)
         }
 
+    /// An edit to a file the graph left out can still make it a dependency, so clients have to watch those files too.
+    let addUncheckedDependencyFiles
+        (projectSnapshot: ProjectSnapshotBase<FSharpParsedFile>)
+        (checkedFiles: Graph<FileIndex>)
+        (tcInfo: TcInfo)
+        =
+        let implFilesThatHaveSignatures = getImplFilesThatHaveSignatures projectSnapshot
+
+        let uncheckedFiles =
+            [
+                for index, file in Seq.indexed projectSnapshot.SourceFiles do
+                    if not (implFilesThatHaveSignatures.Contains index || checkedFiles.ContainsKey index) then
+                        file.FileName
+            ]
+
+        { tcInfo with
+            tcDependencyFiles = [ yield! uncheckedFiles; yield! tcInfo.tcDependencyFiles ]
+        }
+
     // Type check file and all its dependencies
-    let ComputeTcLastFile (bootstrapInfo: BootstrapInfo) (projectSnapshot: ProjectSnapshotWithSources) =
+    let ComputeTcLastFile (scope: FileCheckScope) (bootstrapInfo: BootstrapInfo) (projectSnapshot: ProjectSnapshotWithSources) =
         let fileName = projectSnapshot.SourceFiles |> Array.last |> (fun f -> f.FileName)
 
         caches.TcLastFile.Get(
-            projectSnapshot.FileKey fileName,
+            projectSnapshot.FileKey(fileName).WithExtraVersion scope,
             async {
                 let file = projectSnapshot.SourceFiles |> Array.last
 
@@ -1734,7 +1783,13 @@ type internal TransparentCompiler
 
                 let! projectSnapshot = parseSourceFiles projectSnapshot bootstrapInfo.TcConfig
 
-                let! graph, dependencyFiles = ComputeDependencyGraphForFile bootstrapInfo.TcConfig projectSnapshot
+                // Before F# 10, a top-level #nowarn in a script applies to all files, even when the graph leaves that script out.
+                if scope.IsDependenciesOnly then
+                    for file in projectSnapshot.SourceFiles do
+                        file.WarnScopes
+                        |> Option.iter (WarnScopes.MergeFileWarnScopes bootstrapInfo.TcConfig.diagnosticsOptions)
+
+                let! graph, dependencyFiles = ComputeDependencyGraphForFile scope bootstrapInfo.TcConfig projectSnapshot
 
                 let! results, tcInfo =
                     processTypeCheckingGraph
@@ -1744,6 +1799,11 @@ type internal TransparentCompiler
                         false
 
                 let lastResult = results |> List.head |> snd
+
+                let tcInfo =
+                    match scope with
+                    | FileCheckScope.AllPriorFiles -> tcInfo
+                    | FileCheckScope.DependenciesOnly -> addUncheckedDependencyFiles projectSnapshot dependencyFiles tcInfo
 
                 return lastResult, tcInfo
             }
@@ -1783,9 +1843,8 @@ type internal TransparentCompiler
         let parseTree = EmptyParsedInput(fileName, (false, false))
         FSharpParseFileResults(diagnostics, parseTree, true, [||])
 
-    let ComputeParseAndCheckFileInProject (fileName: string) (projectSnapshot: ProjectSnapshot) =
-        caches.ParseAndCheckFileInProject.Get(
-            projectSnapshot.FileKeyWithExtraFileSnapshotVersion fileName,
+    let ComputeParseAndCheckFileInProject (scope: FileCheckScope) (fileName: string) (projectSnapshot: ProjectSnapshot) =
+        let computation =
             async {
                 use! _holder = Cancellable.UseToken()
 
@@ -1803,7 +1862,7 @@ type internal TransparentCompiler
 
                     let! parseResults = getParseResult projectSnapshot Seq.empty file bootstrapInfo.TcConfig
 
-                    let! result, tcInfo = ComputeTcLastFile bootstrapInfo snapshotWithSources
+                    let! result, tcInfo = ComputeTcLastFile scope bootstrapInfo snapshotWithSources
 
                     let tcEnv, _topAttribs, checkedImplFileOpt, ccuSigForFile, ownSigForFile = result
 
@@ -1894,7 +1953,13 @@ type internal TransparentCompiler
 
                     return (parseResults, FSharpCheckFileAnswer.Succeeded typedResults)
             }
-        )
+
+        // Not cached: a later full ParseAndCheckFileInProject and TryGetRecentCheckResultsForFile share this cache key
+        // and must not be handed results that only hold the dependencies.
+        match scope with
+        | FileCheckScope.AllPriorFiles ->
+            caches.ParseAndCheckFileInProject.Get(projectSnapshot.FileKeyWithExtraFileSnapshotVersion fileName, computation)
+        | FileCheckScope.DependenciesOnly -> computation
 
     let ComputeParseAndCheckAllFilesInProject (bootstrapInfo: BootstrapInfo) (projectSnapshot: ProjectSnapshotWithSources) =
         caches.ParseAndCheckAllFilesInProject.Get(
@@ -2242,7 +2307,7 @@ type internal TransparentCompiler
 
                 let! snapshotWithSources = projectSnapshot.UpTo fileName |> LoadSources bootstrapInfo
 
-                let! _, tcInfo = ComputeTcLastFile bootstrapInfo snapshotWithSources
+                let! _, tcInfo = ComputeTcLastFile FileCheckScope.AllPriorFiles bootstrapInfo snapshotWithSources
 
                 return tcInfo.sink |> List.tryHead |> Option.map (fun sink -> sink, bootstrapInfo)
         }
@@ -2398,7 +2463,7 @@ type internal TransparentCompiler
 
     member _.ParseAndCheckFileInProject(fileName: string, projectSnapshot: ProjectSnapshot, userOpName: string) =
         ignore userOpName
-        ComputeParseAndCheckFileInProject fileName projectSnapshot
+        ComputeParseAndCheckFileInProject FileCheckScope.AllPriorFiles fileName projectSnapshot
 
     member _.FindReferencesInFile(fileName: string, projectSnapshot: ProjectSnapshot, symbol: FSharpSymbol, userOpName: string) =
         ignore userOpName
@@ -2777,8 +2842,18 @@ type internal TransparentCompiler
                 return! this.ParseAndCheckFileInProject(fileName, snapshot.ProjectSnapshot, userOpName)
             }
 
-        member this.ParseAndCheckFileInProject(fileName: string, projectSnapshot: FSharpProjectSnapshot, userOpName: string) =
-            this.ParseAndCheckFileInProject(fileName, projectSnapshot.ProjectSnapshot, userOpName)
+        member _.ParseAndCheckFileInProject
+            (fileName: string, projectSnapshot: FSharpProjectSnapshot, userOpName: string, checkDependenciesOnly: bool)
+            =
+            ignore userOpName
+
+            let scope =
+                if checkDependenciesOnly then
+                    FileCheckScope.DependenciesOnly
+                else
+                    FileCheckScope.AllPriorFiles
+
+            ComputeParseAndCheckFileInProject scope fileName projectSnapshot.ProjectSnapshot
 
         member this.ParseAndCheckProject(options: FSharpProjectOptions, userOpName: string) : Async<FSharpCheckProjectResults> =
             async {
