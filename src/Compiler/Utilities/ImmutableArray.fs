@@ -120,6 +120,14 @@ module ImmutableArray =
 
         loop 0
 
+    let tryFindV predicate (arr: ImmutableArray<'T>) =
+        let rec loop i =
+            if i >= arr.Length then ValueNone
+            elif predicate arr[i] then ValueSome arr[i]
+            else loop (i + 1)
+
+        loop 0
+
     let tryFindIndex predicate (arr: ImmutableArray<'T>) =
         let len = arr.Length
 
@@ -137,6 +145,17 @@ module ImmutableArray =
             else
                 match chooser arr[i] with
                 | None -> loop (i + 1)
+                | res -> res
+
+        loop 0
+
+    let tryPickV chooser (arr: ImmutableArray<'T>) =
+        let rec loop i =
+            if i >= arr.Length then
+                ValueNone
+            else
+                match chooser arr[i] with
+                | ValueNone -> loop (i + 1)
                 | res -> res
 
         loop 0

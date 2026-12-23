@@ -93,7 +93,7 @@ let private selectDefaultInheritedContent (sourceXml: string) : string =
         ""
 
 let rec private expandInheritedDoc
-    (resolveCref: string -> string option)
+    (resolveCref: string -> string voption)
     (implicitTargetCrefOpt: string option)
     (visited: Set<string>)
     (cref: string)
@@ -106,7 +106,7 @@ let rec private expandInheritedDoc
         expandInheritDocFromXmlText resolveCref implicitTargetCrefOpt newVisited xmlText
 
 and expandInheritDocFromXmlText
-    (resolveCref: string -> string option)
+    (resolveCref: string -> string voption)
     (implicitTargetCrefOpt: string option)
     (visited: Set<string>)
     (xmlText: string)
@@ -128,7 +128,7 @@ and expandInheritDocFromXmlText
                         directive.Element.Remove()
                     else
                         match resolveCref cref with
-                        | Some inheritedXml ->
+                        | ValueSome inheritedXml ->
                             // Recurse with no implicit target: a bare <inheritdoc/> nested inside a
                             // resolved doc must inherit from THAT doc's own base (not knowable here,
                             // and not the caller's), so it is dropped rather than resolved against the
@@ -146,7 +146,7 @@ and expandInheritDocFromXmlText
                                 directive.Element.ReplaceWith(newContent.Nodes())
                             with :? System.Xml.XmlException ->
                                 directive.Element.Remove()
-                        | None -> directive.Element.Remove()
+                        | ValueNone -> directive.Element.Remove()
 
                 for directive in directives do
                     match directive.Cref with

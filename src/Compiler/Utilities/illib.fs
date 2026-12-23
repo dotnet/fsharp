@@ -430,6 +430,15 @@ module Option =
         with _ ->
             None
 
+module Seq =
+    let chooseV (chooser: 'T -> 'U voption) (source: seq<'T>) =
+        seq {
+            for x in source do
+                match chooser x with
+                | ValueSome y -> yield y
+                | ValueNone -> ()
+        }
+
 module internal ValueTuple =
     let inline map1Of2 ([<InlineIfLambda>] f) struct (a1, a2) = struct (f a1, a2)
 
@@ -1377,6 +1386,11 @@ module NameMap =
     let find v (m: NameMap<'T>) = Map.find v m
 
     let tryFind v (m: NameMap<'T>) = Map.tryFind v m
+
+    let tryFindV v (m: NameMap<'T>) =
+        match m.TryGetValue v with
+        | true, res -> ValueSome res
+        | _ -> ValueNone
 
     let add v x (m: NameMap<'T>) = Map.add v x m
 

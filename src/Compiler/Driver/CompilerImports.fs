@@ -7,6 +7,7 @@ module internal FSharp.Compiler.CompilerImports
 open System
 open System.Collections.Concurrent
 open System.Collections.Generic
+open System.Collections.Immutable
 open System.Diagnostics
 open System.IO
 open System.IO.Compression
@@ -618,8 +619,8 @@ type ImportedAssembly =
     {
         ILScopeRef: ILScopeRef
         FSharpViewOfMetadata: CcuThunk
-        AssemblyAutoOpenAttributes: string list
-        AssemblyInternalsVisibleToAttributes: string list
+        AssemblyAutoOpenAttributes: string[]
+        AssemblyInternalsVisibleToAttributes: string[]
 #if !NO_TYPEPROVIDERS
         IsProviderGenerated: bool
         mutable TypeProviders: Tainted<ITypeProvider> list
@@ -1134,12 +1135,16 @@ let GetCustomAttributesOfILModule (ilModule: ILModuleDef) =
     attrs.AsList()
 
 let GetAutoOpenAttributes ilModule =
-    ilModule |> GetCustomAttributesOfILModule |> List.choose TryFindAutoOpenAttr
+    ilModule
+    |> GetCustomAttributesOfILModule
+    |> Seq.chooseV TryFindAutoOpenAttr
+    |> Seq.toArray
 
 let GetInternalsVisibleToAttributes ilModule =
     ilModule
     |> GetCustomAttributesOfILModule
-    |> List.choose TryFindInternalsVisibleToAttr
+    |> Seq.chooseV TryFindInternalsVisibleToAttr
+    |> Seq.toArray
 
 type RawFSharpAssemblyDataBackedByFileOnDisk(ilModule: ILModuleDef, ilAssemblyRefs) =
     let externalSigAndOptData = [ "FSharp.Core" ]
@@ -1442,6 +1447,18 @@ and [<Sealed>] TcImports
     let mutable dllInfos: ImportedBinary list = []
     let mutable dllTable: NameMap<ImportedBinary> = NameMap.empty
     let mutable ccuInfos: ImportedAssembly list = []
+
+    // The assemblies of the base layers followed by ccuInfos, built on demand. RegisterCcu drops the array,
+    // and a different array from the base means the base has registered an assembly since.
+    // So default means stale, not empty.
+    let mutable importedAssemblies: ImmutableArray<ImportedAssembly> =
+        Unchecked.defaultof<_>
+
+    let mutable importedAssembliesBase: ImmutableArray<ImportedAssembly> =
+        Unchecked.defaultof<_>
+
+    let mutable importedCcus: ImmutableArray<CcuThunk> = Unchecked.defaultof<_>
+
     let mutable ccuTable: NameMap<ImportedAssembly> = NameMap.empty
     let mutable ccuThunks = ResizeArray<CcuThunk * (unit -> unit)>()
     let disposeActions = ResizeArray()
@@ -1545,6 +1562,7 @@ and [<Sealed>] TcImports
             RequireTcImportsLock(tcitok, ccuInfos)
             RequireTcImportsLock(tcitok, ccuTable)
             ccuInfos <- ccuInfos ++ ccuInfo
+            importedAssemblies <- Unchecked.defaultof<_>
             // Assembly Ref Resolution: remove this use of ccu.AssemblyName
             ccuTable <- NameMap.add ccuInfo.FSharpViewOfMetadata.AssemblyName ccuInfo ccuTable)
 
@@ -1591,32 +1609,43 @@ and [<Sealed>] TcImports
         CheckDisposed()
 
         let rec look (t: TcImports) =
-            match NameMap.tryFind assemblyName t.DllTable with
-            | Some res -> Some res
-            | None ->
+            match NameMap.tryFindV assemblyName t.DllTable with
+            | ValueSome _ as res -> res
+            | ValueNone ->
                 match t.Base with
                 | Some t2 -> look t2
-                | None -> None
+                | None -> ValueNone
 
         match look tcImports with
-        | Some res -> Some res
-        | None ->
+        | ValueSome res -> Some res
+        | ValueNone ->
             tcImports.ImplicitLoadIfAllowed(ctok, m, assemblyName, lookupOnly)
-            look tcImports
+            look tcImports |> ValueOption.toOption
 
     member tcImports.FindDllInfo(ctok, m, assemblyName) =
         match tcImports.TryFindDllInfo(ctok, m, assemblyName, lookupOnly = false) with
         | Some res -> res
         | None -> error (Error(FSComp.SR.buildCouldNotResolveAssembly assemblyName, m))
 
-    member _.GetImportedAssemblies() =
+    member _.GetImportedAssemblies() : ImmutableArray<ImportedAssembly> =
         tciLock.AcquireLock(fun tcitok ->
             CheckDisposed()
             RequireTcImportsLock(tcitok, ccuInfos)
 
-            match importsBase with
-            | Some importsBase -> List.append (importsBase.GetImportedAssemblies()) ccuInfos
-            | None -> ccuInfos)
+            let baseAssemblies =
+                match importsBase with
+                | Some importsBase -> importsBase.GetImportedAssemblies()
+                | None -> ImmutableArray.Empty
+
+            if
+                importedAssemblies.IsDefault
+                || not (importedAssembliesBase.Equals baseAssemblies)
+            then
+                importedAssemblies <- baseAssemblies.AddRange(ccuInfos)
+                importedAssembliesBase <- baseAssemblies
+                importedCcus <- importedAssemblies |> ImmutableArray.map _.FSharpViewOfMetadata
+
+            importedAssemblies)
 
 #if !NO_TYPEPROVIDERS
     member _.GetTypeProviderCcusExcludingBase() =
@@ -1631,29 +1660,30 @@ and [<Sealed>] TcImports
 #endif
 
     member tcImports.GetCcusInDeclOrder() =
-        CheckDisposed()
-        List.map _.FSharpViewOfMetadata (tcImports.GetImportedAssemblies())
+        tciLock.AcquireLock(fun _ ->
+            tcImports.GetImportedAssemblies() |> ignore
+            importedCcus)
 
     // This is the main "assembly reference --> assembly" resolution routine.
     member tcImports.FindCcuInfo(ctok, m, assemblyName, lookupOnly) =
         CheckDisposed()
 
         let rec look (t: TcImports) =
-            match NameMap.tryFind assemblyName t.CcuTable with
-            | Some res -> Some res
-            | None ->
+            match NameMap.tryFindV assemblyName t.CcuTable with
+            | ValueSome _ as res -> res
+            | ValueNone ->
                 match t.Base with
                 | Some t2 -> look t2
-                | None -> None
+                | None -> ValueNone
 
         match look tcImports with
-        | Some res -> ResolvedImportedAssembly(res, m)
-        | None ->
+        | ValueSome res -> ResolvedImportedAssembly(res, m)
+        | ValueNone ->
             tcImports.ImplicitLoadIfAllowed(ctok, m, assemblyName, lookupOnly)
 
             match look tcImports with
-            | Some res -> ResolvedImportedAssembly(res, m)
-            | None -> UnresolvedImportedAssembly(assemblyName, m)
+            | ValueSome res -> ResolvedImportedAssembly(res, m)
+            | ValueNone -> UnresolvedImportedAssembly(assemblyName, m)
 
     member tcImports.FindCcu(ctok, m, assemblyName, lookupOnly) =
         CheckDisposed()
@@ -1673,16 +1703,16 @@ and [<Sealed>] TcImports
         CheckDisposed()
 
         let rec look (t: TcImports) =
-            match NameMap.tryFind assemblyName t.CcuTable with
-            | Some res -> Some res
-            | None ->
+            match NameMap.tryFindV assemblyName t.CcuTable with
+            | ValueSome _ as res -> res
+            | ValueNone ->
                 match t.Base with
                 | Some t2 -> look t2
-                | None -> None
+                | None -> ValueNone
 
         match look tcImports with
-        | Some res -> res.FSharpViewOfMetadata.Deref.XmlDocumentationInfo
-        | _ -> None
+        | ValueSome res -> res.FSharpViewOfMetadata.Deref.XmlDocumentationInfo
+        | ValueNone -> None
 
 #if !NO_TYPEPROVIDERS
     member tcImports.GetProvidedAssemblyInfo(ctok, m, assembly: Tainted<(ProvidedAssembly | null)>) =
@@ -1775,8 +1805,8 @@ and [<Sealed>] TcImports
                     {
                         FSharpViewOfMetadata = ccu
                         ILScopeRef = ilScopeRef
-                        AssemblyAutoOpenAttributes = []
-                        AssemblyInternalsVisibleToAttributes = []
+                        AssemblyAutoOpenAttributes = [||]
+                        AssemblyInternalsVisibleToAttributes = [||]
                         IsProviderGenerated = true
                         TypeProviders = []
                         FSharpOptimizationData = notlazy None

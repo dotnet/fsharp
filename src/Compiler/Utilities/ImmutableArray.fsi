@@ -36,9 +36,13 @@ module ImmutableArray =
 
     val tryFind: predicate: ('T -> bool) -> ImmutableArray<'T> -> 'T option
 
+    val tryFindV: predicate: ('T -> bool) -> ImmutableArray<'T> -> 'T voption
+
     val tryFindIndex: predicate: ('T -> bool) -> ImmutableArray<'T> -> int option
 
     val tryPick: chooser: ('T1 -> 'T2 option) -> ImmutableArray<'T1> -> 'T2 option
+
+    val tryPickV: chooser: ('T1 -> 'T2 voption) -> ImmutableArray<'T1> -> 'T2 voption
 
     val ofSeq: seq<'T> -> ImmutableArray<'T>
 

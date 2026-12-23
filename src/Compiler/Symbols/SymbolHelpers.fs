@@ -496,12 +496,12 @@ module internal SymbolHelpers =
                     | Some(baseCref, baseXmlText) ->
                         let resolve cref =
                             if System.String.Equals(cref, baseCref, System.StringComparison.Ordinal) then
-                                Some baseXmlText
+                                ValueSome baseXmlText
                             else
-                                None
+                                ValueNone
 
                         Some baseCref, resolve
-                    | None -> None, (fun _ -> None)
+                    | None -> None, (fun _ -> ValueNone)
 
                 let expandedText =
                     expandInheritDocFromXmlText resolveCref implicitTargetCrefOpt Set.empty xmlText

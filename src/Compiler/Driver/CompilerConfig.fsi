@@ -28,11 +28,11 @@ exception LoadedSourceNotFoundIgnoring of fileName: string * range: range
 /// reference in FSharp.Compiler.Service.
 type IRawFSharpAssemblyData =
 
-    /// The raw list AutoOpenAttribute attributes in the assembly
-    abstract GetAutoOpenAttributes: unit -> string list
+    /// The raw AutoOpenAttribute attributes in the assembly
+    abstract GetAutoOpenAttributes: unit -> string[]
 
-    /// The raw list InternalsVisibleToAttribute attributes in the assembly
-    abstract GetInternalsVisibleToAttributes: unit -> string list
+    /// The raw InternalsVisibleToAttribute attributes in the assembly
+    abstract GetInternalsVisibleToAttributes: unit -> string[]
 
     /// The raw IL module definition in the assembly, if any. This is not present for cross-project references
     /// in the language service

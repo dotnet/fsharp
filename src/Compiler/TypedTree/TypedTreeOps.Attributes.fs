@@ -1269,13 +1269,13 @@ module internal AttributeHelpers =
             <> WellKnownILAttributes.None
         then
             match decodeILAttribData cattr with
-            | [ ILAttribElem.String s ], _ -> s
-            | [], _ -> None
+            | [ ILAttribElem.String s ], _ -> ValueOption.ofOption s
+            | [], _ -> ValueNone
             | _ ->
                 warning (Failure(FSComp.SR.tastUnexpectedDecodeOfAutoOpenAttribute ()))
-                None
+                ValueNone
         else
-            None
+            ValueNone
 
     let TryFindInternalsVisibleToAttr (cattr: ILAttribute) =
         if
@@ -1283,13 +1283,13 @@ module internal AttributeHelpers =
             <> WellKnownILAttributes.None
         then
             match decodeILAttribData cattr with
-            | [ ILAttribElem.String s ], _ -> s
-            | [], _ -> None
+            | [ ILAttribElem.String s ], _ -> ValueOption.ofOption s
+            | [], _ -> ValueNone
             | _ ->
                 warning (Failure(FSComp.SR.tastUnexpectedDecodeOfInternalsVisibleToAttribute ()))
-                None
+                ValueNone
         else
-            None
+            ValueNone
 
     let IsMatchingSignatureDataVersionAttr (version: ILVersionInfo) cattr =
         IsSignatureDataVersionAttr cattr

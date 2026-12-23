@@ -143,6 +143,11 @@ module internal Option =
 
     val attempt: f: (unit -> 'T) -> 'T option
 
+module internal Seq =
+
+    /// The voption counterpart of Seq.choose: keeps the values the chooser returns and skips the ValueNone results.
+    val chooseV: chooser: ('T -> 'U voption) -> source: seq<'T> -> seq<'U>
+
 module internal ListInline =
     /// List.exists, but inline so the predicate is inlined (InlineIfLambda) rather than allocated as a closure.
     val inline exists: [<InlineIfLambda>] predicate: ('T -> bool) -> list: 'T list -> bool
@@ -548,6 +553,8 @@ module internal NameMap =
     val find: v: string -> m: NameMap<'T> -> 'T
 
     val tryFind: v: string -> m: NameMap<'T> -> 'T option
+
+    val tryFindV: v: string -> m: NameMap<'T> -> 'T voption
 
     val add: v: string -> x: 'T -> m: NameMap<'T> -> Map<string, 'T>
 

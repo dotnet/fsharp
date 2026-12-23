@@ -1868,7 +1868,7 @@ let rec AddBindingsForLocalModuleOrNamespaceType allocVal cloc eenv (mty: Module
 
 /// Record how all the top level F#-declared values, functions and members are represented, for a set of referenced assemblies.
 let AddExternalCcusToIlxGenEnv cenv eenv ccus =
-    List.fold (AddStorageForExternalCcu cenv) eenv ccus
+    Seq.fold (AddStorageForExternalCcu cenv) eenv ccus
 
 /// Record how all the unrealized abstract slots are represented, for a type definition.
 let AddBindingsForTycon allocVal (cloc: CompileLocation) (tycon: Tycon) eenv =
