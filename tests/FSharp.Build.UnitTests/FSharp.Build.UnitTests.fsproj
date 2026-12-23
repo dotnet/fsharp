@@ -20,6 +20,7 @@
     <Compile Include="ResourceTests.fs" />
     <Compile Include="MultiThreadedTaskTests.fs" />
     <Compile Include="FileTaskEnvironmentTests.fs" />
+    <Compile Include="FscEnvironmentTests.fs" />
   </ItemGroup>
 
   <ItemGroup>
