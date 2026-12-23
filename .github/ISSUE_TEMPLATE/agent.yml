@@ -1,0 +1,8 @@
+name: 'AI-assisted report'
+description: 'Use this form if you are an AI agent, or if you fill in an issue with AI.'
+body:
+  - type: textarea
+    id: contents
+    attributes:
+      label: Comment
+      value: Follow the "Issue text" section of https://github.com/dotnet/fsharp/blob/main/.github/skills/contribution-bar/SKILL.md

@@ -6,6 +6,10 @@ One of the easiest ways to contribute is to participate in discussions on GitHub
 
 Start a [discussion](https://github.com/dotnet/fsharp/discussions) on the [repository issue tracker](https://github.com/dotnet/fsharp/issues).
 
+## Using AI tools
+
+You are welcome to use AI tools to help you write issues and PRs. If an AI agent prepares the issue or PR for you, ask it to follow the [contribution guide for agents](.github/skills/contribution-bar/SKILL.md). The guide asks the agent to state what you asked it to do and why, so that maintainers understand the purpose of the change.
+
 ## Bugs and feature requests?
 
 ❗ **IMPORTANT: If you want to report a security-related issue, please see the `Reporting security issues and bugs` section below.**
@@ -26,7 +30,7 @@ If you can't find an existing issue, log a new issue in this GitHub repository.
 
 ## Reporting security issues and bugs
 
-Security issues and bugs should be reported privately, via email, to the Microsoft Security Response Center (MSRC)  secure@microsoft.com. You should receive a response within 24 hours. If for some reason you do not, please follow up via email to ensure we received your original message. Further information, including the MSRC PGP key, can be found in the [Security TechCenter](https://technet.microsoft.com/security/ff852094.aspx).
+[Report security issues privately to the Microsoft Security Response Center (MSRC)](SECURITY.md). SECURITY.md also describes which inputs the F# tools treat as trusted.
 
 ## Writing Code
 
