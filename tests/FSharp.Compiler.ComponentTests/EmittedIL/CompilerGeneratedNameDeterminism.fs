@@ -205,17 +205,51 @@ let classify x y =
     | Odd, _ -> 3
     | _ -> 4
 
-let quotedName =
-    match <@ match 3 with Even -> 1 | Odd -> 2 @> with
+let quotedName q =
+    match q with
     | Let(_, _, Let(v, _, _)) -> v.Name
     | e -> failwithf "unexpected quotation %A" e
+
+let quotedNames =
+    [ quotedName <@ match 3 with Even -> 1 | Odd -> 2 @>
+      quotedName <@ match 4 with Even -> 3 | Odd -> 4 @> ]
 
 [<EntryPoint>]
 let main _ =
     if (a, b) <> (6, 8) then failwithf "module bindings: %d %d" a b
     if [ classify 4 2; classify 2 4; classify 2 3; classify 3 0 ] <> [ 1; 4; 2; 3 ] then failwith "classify"
-    if not (Regex.IsMatch(quotedName, "^activePatternResult\\d+$")) then failwithf "quoted name %s" quotedName
+    for name in quotedNames do
+        if not (Regex.IsMatch(name, "^activePatternResult\\d+$")) then failwithf "quoted name %s" name
+    if List.distinct quotedNames <> quotedNames then failwithf "quoted names not distinct %A" quotedNames
     0
 """
+        |> compileExeAndRun
+        |> shouldSucceed
+
+    [<Fact>]
+    let ``Issue 21137 - active pattern matches inlined from two files of a referenced assembly`` () =
+        let library =
+            FSharp "module Root"
+            |> withName "ActivePatternInlineLibrary"
+            |> withAdditionalSourceFiles
+                [ FsSourceWithFileName "M1.fs" "module M1\n\nlet (|Even|Odd|) n = if n % 2 = 0 then Even else Odd\n\nlet inline describe n = match n with Even -> 0 | Odd -> 1\n"
+                  FsSourceWithFileName "M2.fs" "module M2\n\nlet (|DivBy|_|) d n = if n % d = 0 then Some () else None\n\nlet inline describe n = match n with DivBy 3 -> 3 | _ -> 0\n" ]
+            |> withOptions [ "--optimize+"; "--nowarn:75" ]
+            |> asLibrary
+
+        FSharp
+            """
+module Program
+
+let combine n = M1.describe n * 10 + M2.describe n
+
+[<EntryPoint>]
+let main _ =
+    let results = [ combine 3; combine 4; combine 6; combine 7 ]
+    if results <> [ 13; 0; 3; 10 ] then failwithf "combine: %A" results
+    0
+"""
+        |> withReferences [ library ]
+        |> withOptions [ "--optimize+" ]
         |> compileExeAndRun
         |> shouldSucceed
