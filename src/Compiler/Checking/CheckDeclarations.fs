@@ -3126,9 +3126,11 @@ module EstablishTypeDefinitionCores =
                         | _ -> failwith "unreachable"
 
                     if IsGeneratedTypeDirectReference (typeBeforeArguments, m) then
+                        let generatedTypePath = tcref.CompilationPath.MangledPath @ [ tcref.LogicalName ]
+                        let _, staticArgs = TcProvidedTypeStaticConstantArgs cenv envinner tpenv tcrefBeforeStaticArguments args m
+                        // Static args are checked before taking the lock, as they may apply other providers' types
                         typeBeforeArguments.SerializeGenerativeDeclaration (fun () ->
-                            let generatedTypePath = tcref.CompilationPath.MangledPath @ [ tcref.LogicalName ]
-                            let _hasNoArgs, providedTypeAfterStaticArguments, checkTypeName = TcProvidedTypeAppToStaticConstantArgs cenv envinner (Some generatedTypePath) tpenv tcrefBeforeStaticArguments args m
+                            let providedTypeAfterStaticArguments, checkTypeName = ApplyProvidedTypeStaticConstantArgs typeBeforeArguments (Some generatedTypePath) staticArgs m
                             // The provided type (after ApplyStaticArguments) must also be marked 'IsErased=false'
                             let isGenerated = providedTypeAfterStaticArguments.PUntaint((fun st -> not st.IsErased), m)
                             if isGenerated then

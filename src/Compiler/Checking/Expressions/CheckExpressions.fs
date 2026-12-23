@@ -5252,7 +5252,7 @@ and CrackStaticConstantArgs (cenv: cenv) env tpenv (staticParameters: Tainted<Pr
 
     argsInStaticParameterOrderIncludingDefaults
 
-and TcProvidedTypeAppToStaticConstantArgs (cenv: cenv) env generatedTypePathOpt tpenv (tcref: TyconRef) (args: SynType list) m =
+and TcProvidedTypeStaticConstantArgs (cenv: cenv) env tpenv (tcref: TyconRef) (args: SynType list) m =
     // Static argument expressions should not get debug points
     let env = { env with eIsControlFlow = false }
 
@@ -5264,15 +5264,17 @@ and TcProvidedTypeAppToStaticConstantArgs (cenv: cenv) env generatedTypePathOpt 
     let staticParameters = typeBeforeArguments.PApplyWithProvider((fun (typeBeforeArguments, provider) -> typeBeforeArguments.GetStaticParameters provider), range=m)
     let staticParameters = staticParameters.PApplyArray(id, "GetStaticParameters", m)
 
-    let argsInStaticParameterOrderIncludingDefaults = CrackStaticConstantArgs cenv env tpenv (staticParameters, args, ArgumentContainer.Type tcref, tcref.DisplayName, m)
+    typeBeforeArguments, CrackStaticConstantArgs cenv env tpenv (staticParameters, args, ArgumentContainer.Type tcref, tcref.DisplayName, m)
 
-    // Take the static arguments (as SynType's) and convert them to objects of the appropriate type, based on the expected kind.
-    let providedTypeAfterStaticArguments, checkTypeName =
-        match TryApplyProvidedType(typeBeforeArguments, generatedTypePathOpt, argsInStaticParameterOrderIncludingDefaults, m) with
-        | None -> error(Error(FSComp.SR.etErrorApplyingStaticArgumentsToType(), m))
-        | Some (ty, checkTypeName) -> (ty, checkTypeName)
+and ApplyProvidedTypeStaticConstantArgs (typeBeforeArguments: Tainted<ProvidedType>) generatedTypePathOpt staticArgs m =
+    match TryApplyProvidedType(typeBeforeArguments, generatedTypePathOpt, staticArgs, m) with
+    | None -> error(Error(FSComp.SR.etErrorApplyingStaticArgumentsToType(), m))
+    | Some (ty, checkTypeName) -> (ty, checkTypeName)
 
-    let hasNoArgs = (argsInStaticParameterOrderIncludingDefaults.Length = 0)
+and TcProvidedTypeAppToStaticConstantArgs (cenv: cenv) env tpenv (tcref: TyconRef) (args: SynType list) m =
+    let typeBeforeArguments, staticArgs = TcProvidedTypeStaticConstantArgs cenv env tpenv tcref args m
+    let providedTypeAfterStaticArguments, checkTypeName = ApplyProvidedTypeStaticConstantArgs typeBeforeArguments None staticArgs m
+    let hasNoArgs = (staticArgs.Length = 0)
     hasNoArgs, providedTypeAfterStaticArguments, checkTypeName
 
 and TryTcMethodAppToStaticConstantArgs (cenv: cenv) env tpenv (minfos: MethInfo list, argsOpt, mExprAndArg, mItem) =
@@ -5298,7 +5300,7 @@ and TcProvidedMethodAppToStaticConstantArgs (cenv: cenv) env tpenv (minfo, methB
     providedMethAfterStaticArguments
 
 and TcProvidedTypeApp (cenv: cenv) env tpenv tcref args m =
-    let hasNoArgs, providedTypeAfterStaticArguments, checkTypeName = TcProvidedTypeAppToStaticConstantArgs cenv env None tpenv tcref args m
+    let hasNoArgs, providedTypeAfterStaticArguments, checkTypeName = TcProvidedTypeAppToStaticConstantArgs cenv env tpenv tcref args m
 
     let isGenerated = providedTypeAfterStaticArguments.PUntaint((fun st -> not st.IsErased), m)
 
