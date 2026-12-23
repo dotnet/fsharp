@@ -1342,7 +1342,7 @@ let MethInfoChecks g amap isInstance tyargsOpt objArgs ad m (minfo: MethInfo)  =
     // Eliminate the 'protected' portion of the accessibility domain for instance accesses
     let ad =
         match objArgs, ad with
-        | [objArg], AccessibleFrom(paths, Some tcref) ->
+        | [objArg], AccessibleFrom(paths, Some tcref, _) ->
             let objArgTy = tyOfExpr g objArg
             let ty = generalizedTyconRef g tcref
             // We get to keep our rights if the type we're in subsumes the object argument type
@@ -1352,7 +1352,7 @@ let MethInfoChecks g amap isInstance tyargsOpt objArgs ad m (minfo: MethInfo)  =
             elif IsBaseCall objArgs then
                 ad
             else
-                AccessibleFrom(paths, None)
+                AccessibleFrom(paths, None, false)
         | _ -> ad
 
     if not (minfo.IsProtectedAccessibility && minfo.LogicalName.StartsWithOrdinal("set_")) && not(IsTypeAndMethInfoAccessible amap m adOriginal ad minfo) then

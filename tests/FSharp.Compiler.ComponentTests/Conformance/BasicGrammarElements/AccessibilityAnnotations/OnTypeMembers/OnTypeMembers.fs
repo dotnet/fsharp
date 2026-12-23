@@ -232,13 +232,77 @@ type Holder() =
         |> verifyILPresent ["Test::f@"]
 
     // Fields only: a protected *method* call, and a closure inside an object expression, stay rejected even
-    // with the feature on (methods could escape their object scope; objexpr closures are emitted beside the
-    // object-expression class, not within it, so they cannot keep family access).
+    // with the feature on (protected methods are not accessible from closures; objexpr closures are emitted beside
+    // the object-expression class, not within it, so they cannot keep family access).
     [<Theory>]
-    [<InlineData("member x.M() = let f () = x.ProtectedInstance() in f ()", "could escape their object scope")>]
+    [<InlineData("member x.M() = let f () = x.ProtectedInstance() in f ()", "is not accessible")>]
     [<InlineData("member x.M() = { new System.IComparable with member _.CompareTo(o) = x.ProtectedField.Length }", "field 'ProtectedField' is not accessible")>]
     let ``Protected method or object-expression closure stays rejected with the feature (issue 5302)`` (body: string) (diag: string) =
         derivedMember body |> rejectedPreview diag
+
+    // The closure family rights cover protected IL fields only; protected methods stay inaccessible as in F# 10.
+    [<Theory>]
+    [<InlineData("member x.M() = System.Func<int>(fun () -> x.ProtectedInstance()).Invoke()")>]
+    [<InlineData("member x.M() = x.Take(fun () -> x.ProtectedInstance())\n    member _.Take(f: System.Func<int>) = f.Invoke()")>]
+    [<InlineData("member x.M() = System.Action(fun () -> x.ProtectedInstance() |> ignore)")>]
+    [<InlineData("member x.M() = System.Func<int>(fun () -> BaseClass.ProtectedStatic()).Invoke()")>]
+    [<InlineData("member x.M() = System.Func<int>(fun () -> (fun () -> x.ProtectedInstance()) ()).Invoke()")>]
+    let ``Protected method from a closure is not accessible (issue 20990)`` (body: string) =
+        for setLang in [ withLangVersion10; withLangVersion11; withLangVersionPreview ] do
+            derivedMember body |> rejectedAt setLang "is not accessible" |> ignore
+
+    // Protected properties, events and nested types are likewise inaccessible from a delegate lambda, including
+    // a public field reached through a protected nested type obtained before the lambda.
+    [<Theory>]
+    [<InlineData("member x.M() = System.Func<int>(fun () -> x.ProtectedProp).Invoke()")>]
+    [<InlineData("member x.M() = System.Func<unit>(fun () -> x.ProtectedProp <- 1)")>]
+    [<InlineData("member x.M() = System.Func<unit>(fun () -> x.MixedProp <- 1)")>]
+    [<InlineData("member x.M() = let f () = x.ProtectedProp in f ()")>]
+    [<InlineData("member x.M() = System.Func<unit>(fun () -> x.add_ProtectedEvent(System.EventHandler(fun _ _ -> ())))")>]
+    [<InlineData("member x.M() = System.Func<obj>(fun () -> box (BaseClass.ProtectedNested())).Invoke()")>]
+    [<InlineData("member x.M() = let n = BaseClass.ProtectedNested() in System.Func<int>(fun () -> n.PublicField).Invoke()")>]
+    let ``Protected property, event or nested type from a delegate lambda is not accessible (issue 20990)`` (body: string) =
+        for setLang in [ withLangVersion10; withLangVersion11; withLangVersionPreview ] do
+            derivedMember body |> rejectedAt setLang "is not accessible" |> ignore
+
+    // Positive controls: direct access from the derived member, and public accessors from a delegate lambda.
+    // --optimize- keeps Run from being inlined into main, outside the family of the protected nested type.
+    [<Theory>]
+    [<InlineData("string x.ProtectedProp", "5")>]
+    [<InlineData("x.ProtectedProp <- 8; string x.ProtectedProp", "8")>]
+    [<InlineData("x.MixedProp <- 9; string x.MixedProp", "9")>]
+    [<InlineData("string (System.Func<int>(fun () -> x.MixedProp).Invoke())", "6")>]
+    [<InlineData("let n = ref 0 in x.add_ProtectedEvent(System.EventHandler(fun _ _ -> n.Value <- n.Value + 1)); x.RaiseProtectedEvent(); string n.Value", "1")>]
+    [<InlineData("string (BaseClass.ProtectedNested().PublicField)", "7")>]
+    let ``Protected property, event or nested type from the derived member runs (issue 20990)`` (expr: string) (expected: string) =
+        derivedReturning expr expected |> runsTuned (withOptimization false)
+
+    [<Theory>]
+    [<InlineData("System.Func<string>(fun () -> x.Deactivate()).Invoke()", "extension")>]
+    [<InlineData("let f () = x.Deactivate() in f ()", "extension")>]
+    [<InlineData("(lazy (x.Deactivate())).Value", "extension")>]
+    [<InlineData("(task { return x.Deactivate() }).Result", "extension")>]
+    [<InlineData("x.Deactivate()", "protected")>]
+    let ``Closure calling a name shared by a protected method and an extension picks the extension (issue 20990)`` (expr: string) (expected: string) =
+        let grainLib =
+            CSharp """
+namespace OverloadBase {
+  public class Grain { protected string Deactivate() => "protected"; }
+  public static class GrainExt { public static string Deactivate(this Grain g) => "extension"; }
+}"""
+            |> withName "GrainLib"
+
+        $"""
+module Test
+open OverloadBase
+type G() =
+    inherit Grain()
+    member x.Run() = {expr}
+[<EntryPoint>]
+let main _ = if G().Run() = "{expected}" then 0 else 1
+"""
+        |> runsTuned (withReferences [ grainLib ])
+        |> withExitCode 0
 
     // Regression for the object-expression soundness hole: an object expression deriving from BaseClass can
     // read its own protected base field directly, but reading it from a surviving closure (here `lazy`) must

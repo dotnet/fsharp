@@ -561,7 +561,7 @@ type internal TypeCheckInfo
                 // patch accessibility domain to remove protected members if accessing NormalVal
                 let ad =
                     match vref.BaseOrThisInfo, ad with
-                    | ValBaseOrThisInfo.NormalVal, AccessibleFrom(paths, Some tcref) ->
+                    | ValBaseOrThisInfo.NormalVal, AccessibleFrom(paths, Some tcref, _) ->
                         let thisTy = generalizedTyconRef g tcref
                         // check that type of value is the same or subtype of tcref
                         // yes - allow access to protected members
@@ -569,7 +569,7 @@ type internal TypeCheckInfo
                         if TypeRelations.TypeFeasiblySubsumesType 0 g amap m thisTy TypeRelations.CanCoerce ty then
                             ad
                         else
-                            AccessibleFrom(paths, None)
+                            AccessibleFrom(paths, None, false)
                     | _ -> ad
 
                 let targets =
