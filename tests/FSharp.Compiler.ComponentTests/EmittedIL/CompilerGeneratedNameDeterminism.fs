@@ -234,7 +234,7 @@ let main _ =
             |> withAdditionalSourceFiles
                 [ FsSourceWithFileName "M1.fs" "module M1\n\nlet (|Even|Odd|) n = if n % 2 = 0 then Even else Odd\n\nlet inline describe n = match n with Even -> 0 | Odd -> 1\n"
                   FsSourceWithFileName "M2.fs" "module M2\n\nlet (|DivBy|_|) d n = if n % d = 0 then Some () else None\n\nlet inline describe n = match n with DivBy 3 -> 3 | _ -> 0\n" ]
-            |> withOptions [ "--optimize+"; "--nowarn:75" ]
+            |> withOptions [ "--optimize+" ]
             |> asLibrary
 
         FSharp
