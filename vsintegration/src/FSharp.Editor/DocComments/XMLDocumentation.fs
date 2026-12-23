@@ -91,7 +91,12 @@ type internal TextSanitizingCollector(collector, ?lineLimit: int) =
                     startXmlDoc <- false
                     addTaggedTextEntry taggedText
                 | _ when taggedText.Tag = TextTag.Text -> reportTextLines taggedText.Text
-                | _ -> addTaggedTextEntry taggedText
+                | _ ->
+                    // a keyword or a name that opens the doc is its first visible token, so the text after it keeps its space
+                    if taggedText.Tag <> TextTag.LineBreak then
+                        startXmlDoc <- false
+
+                    addTaggedTextEntry taggedText
 
         member _.IsEmpty = isEmpty
         member _.EndsWithLineBreak = isEmpty || endsWithLineBreak
@@ -200,10 +205,10 @@ module internal XmlDocumentation =
     and WriteText (collector: ITaggedTextCollector) (n: XText) = collector.Add(tagText n.Value)
 
     and WriteAttribute (collector: ITaggedTextCollector) (attr: XAttribute) (taggedName: string) tagger =
-        if attr.Name.LocalName = taggedName then
-            tagger attr.Value
-        else
-            collector.Add(tagText attr.Value)
+        match attr.Name.LocalName with
+        | name when name = taggedName -> tagger attr.Value
+        | "langword" -> collector.Add(tagKeyword attr.Value)
+        | _ -> collector.Add(tagText attr.Value)
 
     and WriteTypeName (collector: ITaggedTextCollector) (typeName: string) =
         let typeName =
