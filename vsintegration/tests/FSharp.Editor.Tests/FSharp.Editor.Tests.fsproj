@@ -103,6 +103,7 @@
     <Compile Include="DocumentHighlightsServiceTests.fs" />
     <Compile Include="InlineRenameServiceTests.fs" />
     <Compile Include="ProjectOptionsReactorTests.fs" />
+    <Compile Include="TokenizerCacheConcurrencyTests.fs" />
   </ItemGroup>
 
   <ItemGroup>
