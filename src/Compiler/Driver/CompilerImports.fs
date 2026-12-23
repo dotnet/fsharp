@@ -1434,7 +1434,7 @@ and [<Sealed>] TcImports
     let mutable dllTable: NameMap<ImportedBinary> = NameMap.empty
     let mutable ccuInfos: ImportedAssembly list = []
     let mutable ccuTable: NameMap<ImportedAssembly> = NameMap.empty
-    let mutable ccuThunks = ResizeArray<CcuThunk * (unit -> unit)>()
+    let ccuThunks = ResizeArray<CcuThunk * (unit -> unit)>()
     let disposeActions = ResizeArray()
     let disposeTypeProviderActions = ResizeArray()
 
@@ -1451,11 +1451,15 @@ and [<Sealed>] TcImports
 
     let implicitLoadGates = ConcurrentDictionary<string, obj>(StringComparer.Ordinal)
 
+    let implicitlyLoaded = ConcurrentDictionary<string, unit>(StringComparer.Ordinal)
+
+    let loadedThroughBase = ConcurrentDictionary<string, unit>(StringComparer.Ordinal)
+
     /// Shared so that an assembly's identity, read while scanning resolutions, and its import read it once
     let binaryReads =
         ConcurrentDictionary<string, Lazy<ILModuleDef * ILAssemblyRef list>>(StringComparer.Ordinal)
 
-    // Shared ccus resolve through the base, which cannot see an assembly this layer loads
+    /// Shared ccus resolve through the base, which cannot see an assembly this layer loads
     let sharesImportsThroughBase ctok (tcConfig: TcConfig) =
         tcConfig.shareImportedAssemblies
         && tcConfig.reduceMemoryUsage = ReduceMemoryFlag.Yes
@@ -1634,8 +1638,19 @@ and [<Sealed>] TcImports
             RequireTcImportsLock(tcitok, ccuInfos)
 
             match importsBase with
+            | Some importsBase when importsBase.HasImplicitLoads ->
+                // The base is shared: another project's implicit load through it is not an import of this one
+                let isImportedHere (a: ImportedAssembly) =
+                    let name = a.FSharpViewOfMetadata.AssemblyName
+                    not (importsBase.IsImplicitlyLoaded name) || loadedThroughBase.ContainsKey name
+
+                List.append (List.filter isImportedHere (importsBase.GetImportedAssemblies())) ccuInfos
             | Some importsBase -> List.append (importsBase.GetImportedAssemblies()) ccuInfos
             | None -> ccuInfos)
+
+    member _.HasImplicitLoads = not implicitlyLoaded.IsEmpty
+
+    member _.IsImplicitlyLoaded name = implicitlyLoaded.ContainsKey name
 
 #if !NO_TYPEPROVIDERS
     member _.GetTypeProviderCcusExcludingBase() =
@@ -1888,6 +1903,7 @@ and [<Sealed>] TcImports
         with e ->
             error (Error(FSComp.SR.buildErrorOpeningBinaryFile (fileName, e.Message), m))
 
+    /// Shares the read with one in flight for the same file; a failed read is retried by the next caller
     member tcImports.ReadILBinaryModule(ctok, fileName, m) =
         let read =
             binaryReads.GetOrAdd(fileName, (fun _ -> lazy tcImports.OpenILBinaryModule(ctok, fileName, m)))
@@ -1895,9 +1911,10 @@ and [<Sealed>] TcImports
         try
             read.Value
         with _ ->
-            // A failed read is retried by the next caller, as the file may have appeared or changed since
             (binaryReads :> ICollection<_>).Remove(KeyValuePair(fileName, read)) |> ignore
             reraise ()
+
+    member _.HasReadILBinaryModule fileName = binaryReads.ContainsKey fileName
 
     (* auxModTable is used for multi-module assemblies *)
     member tcImports.MkLoaderForMultiModuleILAssemblies ctok m =
@@ -2866,11 +2883,16 @@ and [<Sealed>] TcImports
                     let loadedByBase =
                         match importsBase with
                         | Some b when sharesImportsThroughBase ctok tcConfig && List.forall _.sysdir res ->
+                            loadedThroughBase[assemblyName] <- ()
                             b.ImplicitLoadIfAllowed(ctok, m, assemblyName, lookupOnly)
                             b.IsAlreadyRegistered assemblyName
                         | _ -> false
 
-                    if not loadedByBase then
+                    if loadedByBase then
+                        fixupOrphanCcus ()
+                    else
+                        implicitlyLoaded[assemblyName] <- ()
+
                         tcImports.RegisterAndImportReferencedAssemblies(ctok, res)
                         |> Async.RunSynchronously
                         |> ignore
@@ -2914,10 +2936,15 @@ and [<Sealed>] TcImports
         let identity (r: AssemblyResolution) =
             match r.ilAssemblyRef, r.ProjectReference with
             | None, None ->
-                // The layer that would import a system assembly also reads it, so both share one read
+                // Reuse a read already made, else read where a system assembly would be imported
                 let reader =
                     match importsBase with
-                    | Some b when r.sysdir && sharesImportsThroughBase ctok tcConfig -> b
+                    | Some b when
+                        r.sysdir
+                        && not (tcImports.HasReadILBinaryModule r.resolvedPath)
+                        && sharesImportsThroughBase ctok tcConfig
+                        ->
+                        b
                     | _ -> tcImports
 
                 let ilModule, _ =
