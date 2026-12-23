@@ -251,6 +251,30 @@ type Holder() =
         for setLang in [ withLangVersion10; withLangVersion11; withLangVersionPreview ] do
             derivedMember body |> rejectedAt setLang "is not accessible" |> ignore
 
+    // Protected properties, events and nested types are likewise inaccessible from a delegate lambda, including
+    // a public field reached through a protected nested type obtained before the lambda.
+    [<Theory>]
+    [<InlineData("member x.M() = System.Func<int>(fun () -> x.ProtectedProp).Invoke()")>]
+    [<InlineData("member x.M() = System.Action(fun () -> x.ProtectedProp <- 1)")>]
+    [<InlineData("member x.M() = System.Action(fun () -> x.MixedProp <- 1)")>]
+    [<InlineData("member x.M() = System.Action(fun () -> x.ProtectedEvent.Add(ignore))")>]
+    [<InlineData("member x.M() = System.Func<obj>(fun () -> box (BaseClass.ProtectedNested())).Invoke()")>]
+    [<InlineData("member x.M() = let n = BaseClass.ProtectedNested() in System.Func<int>(fun () -> n.PublicField).Invoke()")>]
+    let ``Protected property, event or nested type from a delegate lambda is not accessible (issue 20990)`` (body: string) =
+        derivedMember body |> rejectedPreview "not accessible|protected member is called"
+
+    // Positive controls: direct access from the derived member, and public accessors from a delegate lambda.
+    // --optimize- keeps Run from being inlined into main, outside the family of the protected nested type.
+    [<Theory>]
+    [<InlineData("string x.ProtectedProp", "5")>]
+    [<InlineData("x.ProtectedProp <- 8; string x.ProtectedProp", "8")>]
+    [<InlineData("x.MixedProp <- 9; string x.MixedProp", "9")>]
+    [<InlineData("string (System.Func<int>(fun () -> x.MixedProp).Invoke())", "6")>]
+    [<InlineData("let n = ref 0 in x.add_ProtectedEvent(System.EventHandler(fun _ _ -> n.Value <- n.Value + 1)); x.RaiseProtectedEvent(); string n.Value", "1")>]
+    [<InlineData("string (BaseClass.ProtectedNested().PublicField)", "7")>]
+    let ``Protected property, event or nested type from the derived member runs (issue 20990)`` (expr: string) (expected: string) =
+        derivedReturning expr expected |> runsTuned (withOptimization false)
+
     [<Theory>]
     [<InlineData("System.Func<string>(fun () -> x.Deactivate()).Invoke()", "extension")>]
     [<InlineData("let f () = x.Deactivate() in f ()", "extension")>]

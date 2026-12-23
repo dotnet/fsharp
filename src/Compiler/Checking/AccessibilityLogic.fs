@@ -211,16 +211,19 @@ and IsTypeInstAccessible g amap m ad tinst =
     | [] -> true
     | _ -> List.forall (IsTypeAccessible g amap m ad) tinst
 
-/// Indicate if a provided member is accessible
-let IsProvidedMemberAccessible (amap:Import.ImportMap) m ad ty access =
+let private IsProvidedTypeAndMemberAccessible (amap:Import.ImportMap) m adType ad ty access =
     let g = amap.g
-    if IsTypeAccessible g amap m ad ty then
+    if IsTypeAccessible g amap m adType ty then
         match tryTcrefOfAppTy g ty with
         | ValueNone -> true
         | ValueSome tcrefOfViewedItem ->
             IsILMemberAccessible g amap m tcrefOfViewedItem ad access
     else
         false
+
+/// Indicate if a provided member is accessible
+let IsProvidedMemberAccessible amap m ad ty access =
+    IsProvidedTypeAndMemberAccessible amap m ad ad ty access
 
 /// Compute the accessibility of a provided member
 let ComputeILAccess isPublic isFamily isFamilyOrAssembly isFamilyAndAssembly =
@@ -230,17 +233,18 @@ let ComputeILAccess isPublic isFamily isFamilyOrAssembly isFamilyAndAssembly =
     elif isFamilyAndAssembly then ILMemberAccess.FamilyAndAssembly
     else ILMemberAccess.Private
 
+/// The closure relaxation applies to the field member only; its declaring type keeps the original domain.
 let IsILFieldInfoAccessible g amap m ad x =
-    let ad =
+    let adField =
         match ad with
         | AccessibleFrom(cpaths, tcrefOpt, true) -> AccessibleFrom(cpaths, tcrefOpt, false)
         | _ -> ad
     match x with
-    | ILFieldInfo (tinfo, fd) -> IsILTypeAndMemberAccessible g amap m ad ad tinfo fd.Access
+    | ILFieldInfo (tinfo, fd) -> IsILTypeAndMemberAccessible g amap m ad adField tinfo fd.Access
 #if !NO_TYPEPROVIDERS
     | ProvidedField (amap, tpfi, m) ->
         let access = tpfi.PUntaint((fun fi -> ComputeILAccess fi.IsPublic fi.IsFamily fi.IsFamilyOrAssembly fi.IsFamilyAndAssembly), m)
-        IsProvidedMemberAccessible amap m ad x.ApparentEnclosingType access
+        IsProvidedTypeAndMemberAccessible amap m ad adField x.ApparentEnclosingType access
 #endif
 
 /// True if the IL field has protected (family) accessibility.
