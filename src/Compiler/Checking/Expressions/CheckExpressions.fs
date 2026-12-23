@@ -58,7 +58,12 @@ exception BakedInMemberConstraintName of string * range
 
 exception FunctionExpected of DisplayEnv * TType * range
 
-exception NotAFunction of DisplayEnv * TType * range * range
+[<RequireQualifiedAccess>]
+type NotAFunctionHint =
+    | ArgNeedsParens of funcName: string
+    | NegativeArg of argText: string
+
+exception NotAFunction of DisplayEnv * TType * range * range * NotAFunctionHint voption
 
 exception NotAFunctionButIndexer of DisplayEnv * TType * string option * range * range
 
@@ -645,7 +650,7 @@ let UnifyFunctionType extraInfo (cenv: cenv) denv mFunExpr ty =
     | ValueSome res -> res
     | ValueNone ->
         match extraInfo with
-        | Some argm -> error (NotAFunction(denv, ty, mFunExpr, argm))
+        | Some argm -> error (NotAFunction(denv, ty, mFunExpr, argm, ValueNone))
         | None -> error (FunctionExpected(denv, ty, mFunExpr))
 
 let UnifyFunctionTypeAndRecover extraInfo (cenv: cenv) denv mFunExpr ty =
@@ -653,13 +658,47 @@ let UnifyFunctionTypeAndRecover extraInfo (cenv: cenv) denv mFunExpr ty =
     | ValueSome res -> res
     | ValueNone ->
         match extraInfo with
-        | Some argm -> errorR (NotAFunction(denv, ty, mFunExpr, argm))
+        | Some argm -> errorR (NotAFunction(denv, ty, mFunExpr, argm, ValueNone))
         | None -> errorR (FunctionExpected(denv, ty, mFunExpr))
 
         let g = cenv.g
         let domainTy = NewInferenceType g
         let resultTy = NewInferenceType g
         domainTy, resultTy
+
+/// The source text of a negative numeric literal, e.g. '-1L' or '-1.0'.
+[<return: Struct>]
+let (|NegativeNumber|_|) synConst =
+    let floatText (text: string) = if text.IndexOfAny [| '.'; 'E' |] >= 0 then text else text + ".0"
+    let invariant = System.Globalization.CultureInfo.InvariantCulture
+
+    match synConst with
+    | SynConst.SByte n when n < 0y -> ValueSome(string n + "y")
+    | SynConst.Int16 n when n < 0s -> ValueSome(string n + "s")
+    | SynConst.Int32 n when n < 0 -> ValueSome(string n)
+    | SynConst.Int64 n when n < 0L -> ValueSome(string n + "L")
+    | SynConst.IntPtr n when n < 0L -> ValueSome(string n + "n")
+    | SynConst.Single n when n < 0.0f -> ValueSome(floatText (n.ToString("R", invariant)) + "f")
+    | SynConst.Double n when n < 0.0 -> ValueSome(floatText (n.ToString("R", invariant)))
+    | SynConst.Decimal n when n < 0M -> ValueSome(string n + "M")
+    | SynConst.UserNum(value, suffix) when value.StartsWithOrdinal "-" -> ValueSome(value + suffix)
+    | _ -> ValueNone
+
+/// Explains a syntactic shape behind applying 'synArg' to a non-function.
+/// 'argDomainTy' is the parameter type that received the last argument of 'synLeftExpr', if known.
+let NotAFunctionHintOfSyntax g (env: TcEnv) argDomainTy synLeftExprOpt synArg =
+    match synLeftExprOpt, synArg with
+    | _, SynExpr.Const(NegativeNumber argText, _) -> ValueSome(NotAFunctionHint.NegativeArg argText)
+    | _, SynExpr.App(_, false, SingleIdent opId, (LongOrSingleIdent(false, SynLongIdent(id = lid), None, _) as operand), _)
+        when opId.idText = "op_UnaryNegation" && posEq opId.idRange.End operand.Range.Start ->
+        ValueSome(NotAFunctionHint.NegativeArg("-" + textOfLid lid))
+    | Some(SynExpr.App(argExpr = SynExpr.Ident id)), _ ->
+        match argDomainTy, env.NameEnv.eUnqualifiedItems |> Map.tryFind id.idText with
+        | ValueSome domainTy, Some(Item.Value vref) when
+            isForallFunctionTy g vref.Type && not (isFunTy g domainTy || isTyparTy g domainTy) ->
+            ValueSome(NotAFunctionHint.ArgNeedsParens id.idText)
+        | _ -> ValueNone
+    | _ -> ValueNone
 
 /// Extract the localized warning message from a WarnOnWithoutNullArgumentAttribute, if present.
 let tryGetWarnOnWithoutNullMessage (g: TcGlobals) (attribs: Attrib list) =
@@ -8827,7 +8866,7 @@ and Propagate (cenv: cenv) (overallTy: OverallTy) (env: TcEnv) tpenv (expr: Appl
 
     let g = cenv.g
 
-    let rec propagate isAddrOf delayedList mExpr exprTy =
+    let rec propagate isAddrOf argDomainTy delayedList mExpr exprTy =
         match delayedList with
         | [] ->
 
@@ -8854,7 +8893,7 @@ and Propagate (cenv: cenv) (overallTy: OverallTy) (env: TcEnv) tpenv (expr: Appl
         | DelayedDotLookup _ :: _ -> ()
         | DelayedTypeApp (_, _mTypeArgs, mExprAndTypeArgs) :: delayedList' ->
             // Note this case should not occur: would eventually give an "Unexpected type application" error in TcDelayed
-            propagate isAddrOf delayedList' mExprAndTypeArgs exprTy
+            propagate isAddrOf argDomainTy delayedList' mExprAndTypeArgs exprTy
 
         | DelayedApp (atomicFlag, isSugar, synLeftExprOpt, synArg, mExprAndArg) :: delayedList' ->
             let denv = env.DisplayEnv
@@ -8876,7 +8915,7 @@ and Propagate (cenv: cenv) (overallTy: OverallTy) (env: TcEnv) tpenv (expr: Appl
             | _ ->
 
             match UnifyFunctionTypeUndoIfFailed cenv denv mExpr exprTy with
-            | ValueSome (_, resultTy) ->
+            | ValueSome (domainTy, resultTy) ->
 
                 // We add tag parameter to the return type for "&x" and 'NativePtr.toByRef'
                 // See RFC FS-1053.md
@@ -8887,7 +8926,7 @@ and Propagate (cenv: cenv) (overallTy: OverallTy) (env: TcEnv) tpenv (expr: Appl
                               valRefEq g vref g.nativeptr_tobyref_vref) -> true
                     | _ -> false
 
-                propagate isAddrOf delayedList' mExprAndArg resultTy
+                propagate isAddrOf (ValueSome domainTy) delayedList' mExprAndArg resultTy
 
             | _ ->
                 let mArg = synArg.Range
@@ -8922,15 +8961,15 @@ and Propagate (cenv: cenv) (overallTy: OverallTy) (env: TcEnv) tpenv (expr: Appl
                             error (NotAFunctionButIndexer(denv, overallTy.Commit, vName, mExpr, mArg))
                         else
                             // NotAFunction uses exprTy (actual type) to show "has type X, which does not accept arguments".
-                            error (NotAFunction(denv, exprTy, mExpr, mArg))
+                            error (NotAFunction(denv, exprTy, mExpr, mArg, ValueNone))
 
                 // f x  (where 'f' is not a function)
                 | _ ->
                     // 'delayed' is about to be dropped on the floor, first do rudimentary checking to get name resolutions in its body
                     RecordNameAndTypeResolutionsDelayed cenv env tpenv delayed
-                    error (NotAFunction(denv, exprTy, mExpr, mArg))
+                    error (NotAFunction(denv, exprTy, mExpr, mArg, NotAFunctionHintOfSyntax g env argDomainTy synLeftExprOpt synArg))
 
-    propagate false delayed expr.Range exprTy
+    propagate false ValueNone delayed expr.Range exprTy
 
 and PropagateThenTcDelayed cenv (overallTy: OverallTy) env tpenv mExpr expr exprTy (atomicFlag: ExprAtomicFlag) delayed =
     Propagate cenv overallTy env tpenv expr exprTy delayed
@@ -9306,7 +9345,7 @@ and TcApplicationThen (cenv: cenv) (overallTy: OverallTy) env tpenv mExprAndArg 
             TcDelayed cenv overallTy env tpenv mExprAndArg (MakeApplicableExprNoFlex cenv bodyOfCompExpr) (tyOfExpr g bodyOfCompExpr) ExprAtomicFlag.NonAtomic delayed
 
         | _ ->
-            error (NotAFunction(denv, exprTy, mLeftExpr, mArg))
+            error (NotAFunction(denv, exprTy, mLeftExpr, mArg, NotAFunctionHintOfSyntax g env ValueNone synLeftExprOpt synArg))
 
 //-------------------------------------------------------------------------
 // TcLongIdentThen: Typecheck "A.B.C<D>.E.F ... " constructs

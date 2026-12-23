@@ -176,7 +176,7 @@ type Exception with
         | ConstraintSolverTypesNotInSubsumptionRelation(_, _, _, m, _)
         | SelfRefObjCtor(_, m) -> Some m
 
-        | NotAFunction(_, _, mfun, _) -> Some mfun
+        | NotAFunction(_, _, mfun, _, _) -> Some mfun
 
         | NotAFunctionButIndexer(_, _, _, mfun, _) -> Some mfun
 
@@ -683,6 +683,13 @@ type Exception with
 
         let typeEquationMessage g ty2 normalE tupleE = if isAnyTupleTy g ty2 then tupleE else normalE
 
+        let isFunctionMissingArgs g expectedTy actualTy =
+            isFunTy g actualTy && not (isFunTy g expectedTy) && not (isTyparTy g expectedTy)
+
+        let appendFunctionMissingArgsHint (funTyText: RichText) =
+            os.Append(Environment.NewLine)
+            os.Append(FSComp.SR.typeMismatchFunctionMayNeedArgs funTyText)
+
         match exn with
         // TODO: this is now unused...?
         | ConstraintSolverTupleDiffLengths(_, _, tl1, tl2, m, m2) ->
@@ -785,7 +792,12 @@ type Exception with
             | TType_measure _, TType_measure _ -> os.Append(ConstraintSolverTypesNotInEqualityRelation1E(), ty1Text, ty2Text)
             | _ ->
                 OutputTypesNotInEqualityRelationContextInfo contextInfo ty1Text ty2Text m os (fun _ ->
-                    os.Append(ConstraintSolverTypesNotInEqualityRelation2E(), ty1Text, ty2Text))
+                    os.Append(ConstraintSolverTypesNotInEqualityRelation2E(), ty1Text, ty2Text)
+
+                    if isFunctionMissingArgs denv.g ty1 ty2 then
+                        appendFunctionMissingArgsHint ty2Text
+                    elif isFunctionMissingArgs denv.g ty2 ty1 then
+                        appendFunctionMissingArgsHint ty1Text)
 
             if m.StartLine <> m2.StartLine then
                 os.Append(SeeAlsoE().Format(stringOfRange m))
@@ -810,6 +822,7 @@ type Exception with
             let typeEquation1E =
                 typeEquationMessage g ty2 ErrorFromAddingTypeEquation1E ErrorFromAddingTypeEquation1TupleE
 
+            let actualIsFunctionMissingArgs = isFunctionMissingArgs g ty1 ty2
             let ty1, ty2, tpcs = NicePrint.minimalRichTextsOfTwoTypes denv ty1 ty2
 
             OutputTypesNotInEqualityRelationContextInfo contextInfo ty1 ty2 m os (fun contextInfo ->
@@ -820,7 +833,11 @@ type Exception with
                 | _ when ty2.Text = "bool" && ty1.Text.EndsWithOrdinal(" ref") ->
                     os.Append(typeEquation1E (), ty2, ty1, tpcs)
                     os.Append(Environment.NewLine + FSComp.SR.derefInsteadOfNot ())
-                | _ -> os.Append(typeEquation1E (), ty2, ty1, tpcs))
+                | _ ->
+                    os.Append(typeEquation1E (), ty2, ty1, tpcs)
+
+                    if actualIsFunctionMissingArgs then
+                        appendFunctionMissingArgsHint ty2)
 
         | ErrorFromAddingTypeEquation(_, _, _, _, (ConstraintSolverTypesNotInEqualityRelation(_, _, _, _, _, contextInfo) as e), _) when
             (match contextInfo with
@@ -1074,7 +1091,11 @@ type Exception with
             let ty1, ty2, _tpcs = NicePrint.minimalRichTextsOfTwoTypes denv fromTy toTy
             os.Append(FSComp.SR.csTypeDoesNotSupportConversion (ty1, ty2))
 
-        | FunctionExpected _ -> os.Append(FunctionExpectedE().Format)
+        | FunctionExpected(denv, ty, _) ->
+            if isTyparTy denv.g ty then
+                os.Append(FunctionExpectedE().Format)
+            else
+                os.Append(FSComp.SR.functionExpectedWithType (NicePrint.prettyRichTextOfTy denv ty))
 
         | BakedInMemberConstraintName(nm, _) -> os.Append(BakedInMemberConstraintNameE(), RichText.mkMember nm)
 
@@ -1091,13 +1112,24 @@ type Exception with
             | Some name -> os.Append(FSComp.SR.notAFunctionButMaybeIndexerWithName2 (RichText.mkLocal name))
             | _ -> os.Append(FSComp.SR.notAFunctionButMaybeIndexer2 ())
 
-        | NotAFunction(denv, ty, _, marg) ->
+        | NotAFunction(denv, ty, _, marg, hint) ->
             if marg.StartColumn = 0 then
                 os.Append(FSComp.SR.notAFunctionButMaybeDeclaration ())
             elif isTyparTy denv.g ty then
                 os.Append(FSComp.SR.notAFunction ())
             else
                 os.Append(FSComp.SR.notAFunctionWithType (NicePrint.prettyRichTextOfTy denv ty))
+
+            match hint with
+            | ValueSome hint ->
+                os.Append(" ")
+
+                os.Append(
+                    match hint with
+                    | NotAFunctionHint.ArgNeedsParens funcName -> FSComp.SR.notAFunctionArgNeedsParens (RichText.mkLocal funcName)
+                    | NotAFunctionHint.NegativeArg argText -> FSComp.SR.notAFunctionNegativeArgHint (RichText.mkText argText)
+                )
+            | ValueNone -> ()
 
         | TyconBadArgs(_, tcref, d, _) ->
             let exp = tcref.Typars.Length
