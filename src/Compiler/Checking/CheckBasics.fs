@@ -340,6 +340,9 @@ type TcFileState =
       /// Used to generate names
       niceNameGen: NiceNameGenerator
 
+      /// Numbers the 'activePatternResult' locals of this file, so the names do not depend on other files
+      activePatternResultCount: int ref
+
       /// Used to read and cache information about types and members
       infoReader: InfoReader
 
@@ -404,6 +407,7 @@ type TcFileState =
           tcSink = tcSink
           nameResolver = nameResolver
           niceNameGen = niceNameGen
+          activePatternResultCount = ref 0
           synArgNameGenerator = SynArgNameGenerator()
           isSig = isSig
           haveSig = haveSig
