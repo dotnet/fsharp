@@ -103,3 +103,22 @@ let ``Compile misordered scenario using sequential type-checking fails`` () =
     |> shouldFail
     |> withErrorCodes [238; 248]
     |> ignore
+
+[<Fact>]
+let ``Two nested modules with the same name and different content report a duplicate definition using graph-based type-checking`` () =
+    FSharp """
+module Top
+
+module M =
+    module K =
+        let x = 1
+
+module M =
+    let y = 2
+"""
+    |> withAdditionalSourceFile (SourceCodeFileKind.Create("Other.fs", "module Other\nlet z = 0\n"))
+    |> withMethod Method.Graph
+    |> compile
+    |> shouldFail
+    |> withErrorCode 37
+    |> ignore
