@@ -415,6 +415,29 @@ let isAtomicExprEndToken token =
     | NULL | FALSE | TRUE | UNDERSCORE -> true
     | _ -> false
 
+/// Tokens that start an expression and never a type definition element
+let isExprOnlyStartToken token =
+    match token with
+    | MATCH | MATCH_BANG | IF | TRY | FOR | WHILE | WHILE_BANG | FUN | FUNCTION | LAZY | ASSERT
+    | LBRACK | LBRACK_BAR -> true
+    | _ -> false
+
+/// Matches the declaration block of a module or namespace body
+[<return: Struct>]
+let (|DeclBlock|_|) stack =
+    match stack with
+    | CtxtSeqBlock(_, pos, _) :: ((CtxtModuleBody _ | CtxtNamespaceBody _) :: _ | []) -> ValueSome pos
+    | _ -> ValueNone
+
+/// The column of the innermost module or namespace declaration block, when contexts other than parens lie above it
+let rec tryDeclBlockColumnBelowExprContexts stack =
+    match stack with
+    | DeclBlock _
+    | CtxtParen _ :: _
+    | [] -> ValueNone
+    | _ :: DeclBlock pos -> ValueSome pos.Column
+    | _ :: rest -> tryDeclBlockColumnBelowExprContexts rest
+
 //----------------------------------------------------------------------------
 // give a 'begin' token, does an 'end' token match?
 //--------------------------------------------------------------------------
@@ -1895,6 +1918,22 @@ type LexFilterImpl (
             replaceCtxt tokenTup (CtxtSeqBlock (NotFirstInSeqBlock, offsidePos, addBlockEnd))
             reprocessWithoutBlockRule()
 
+        // type X =
+        //     | A
+        //     [1] |> ...   <-- an expression cannot continue a type definition, so it ends here
+        | _, (CtxtSeqBlock (NotFirstInSeqBlock, offsidePos, _) as ctxt) :: CtxtTypeDefns _ :: _
+                when useBlockRule
+                    && isExprOnlyStartToken token
+                    && tokenStartCol = offsidePos.Column
+                    && tokenStartPos.Line <> offsidePos.Line ->
+            error tokenTup (FSComp.SR.lexfltExpressionInTypeDefinition())
+            popCtxt()
+            popCtxt()
+            delayToken tokenTup
+            delayTokenNoProcessing (pool.UseLocation(tokenTup, OBLOCKSEP))
+            endTokenForACtxt ctxt |> Option.iter (fun tok -> delayTokenNoProcessing (pool.UseLocation(tokenTup, tok)))
+            hwTokenFetch useBlockRule
+
         //  Offside rule for SeqBlock - inserting OBLOCKSEP on subsequent items in a block when they are precisely aligned
         //
         // let f1 () =
@@ -2116,6 +2155,21 @@ type LexFilterImpl (
             popCtxt()
             insertToken OEND
 
+        // 'module' or 'type' starting a line at or left of the enclosing declaration block ends the unfinished
+        // expression contexts that the offside rules keep open, e.g. after 'expr |>' or 'match expr with'
+        | (MODULE | TYPE), ctxt :: _ when
+                not compilingFSharpCore
+                && tokenTup.LastTokenPos.Line < tokenStartPos.Line
+                && (match tryDeclBlockColumnBelowExprContexts offsideStack with
+                    | ValueSome col -> tokenStartCol <= col
+                    | ValueNone -> false) ->
+            if debug then dprintf "%+A at %a terminates context at position %a\n" token outputPos tokenStartPos outputPos ctxt.StartPos
+            popCtxt()
+            match endTokenForACtxt ctxt with
+            | Some tok -> insertToken tok
+            | None ->
+                delayToken tokenTup
+                hwTokenFetch true
 
         //  namespace ... ~~~> CtxtNamespaceHead
         | NAMESPACE, _ :: _ ->

@@ -1006,6 +1006,7 @@ lexfltInvalidNestedModule,"Modules cannot be nested inside types. Define modules
 lexfltInvalidNestedExceptionDefinition,"Exceptions must be defined at module level, not inside types."
 lexfltInvalidNestedOpenDeclaration,"'open' declarations must appear at module level, not inside types."
 lexfltInvalidNestedConstruct,"'%s' must be defined at module level, not inside a type."
+lexfltExpressionInTypeDefinition,"Unexpected expression in type definition. Expressions must be at module level or inside a member or binding."
 1123,nrInvalidModuleExprType,"Invalid module/expression/type"
 1124,nrTypeInstantiationNeededToDisambiguateTypesWithSameName,"Multiple types exist called '%s', taking different numbers of generic parameters. Provide a type instantiation to disambiguate the type resolution, e.g. '%s'."
 1125,nrTypeInstantiationIsMissingAndCouldNotBeInferred,"The instantiation of the generic type '%s' is missing and can't be inferred from the arguments or return type of this member. Consider providing a type instantiation when accessing this type, e.g. '%s'."

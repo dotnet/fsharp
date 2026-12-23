@@ -770,3 +770,62 @@ let ``Outlining ranges do not read the line slices once the call has returned``(
             match r.Scope with
             | Scope.Open | Scope.Comment | Scope.HashDirective -> yield r.Scope, r.Range.StartLine, r.Range.EndLine
             | _ -> () |])
+
+let private assertOutlinedLines (source: string) (expected: (Scope * Line * Line) list) =
+    let ast = parseSourceCode(fileName, source)
+    let actual =
+        getOutliningRanges (source.Split '\n') ast
+        |> Seq.map (fun sr -> sr.Scope, sr.Range.StartLine, sr.Range.EndLine)
+        |> Set.ofSeq
+    let missing = Set.difference (Set.ofList expected) actual
+    Assert.True(missing.IsEmpty, $"Missing %A{missing} in %A{actual}")
+    actual
+
+[<Theory>]
+[<InlineData("match x with")>]
+[<InlineData("[1] |>")>]
+let ``Declarations after an unfinished top-level expression keep their ranges`` (unfinished: string) =
+    assertOutlinedLines $"module M\n\n{unfinished}\n\nmodule After =\n    let foo = 1\n\ntype T = | A\n" [ Scope.Module, 5, 6 ]
+    |> ignore
+
+[<Fact>]
+let ``Binding with an unfinished match keeps its ranges``() =
+    assertOutlinedLines
+        "module M\nlet main argv =\n    match 1 with\n    | 1 -> ()\n    | 2 -> ()\n    | 3 -> ()\n\n    match\n    0\n\nmodule After =\n    let foo = 1\n"
+        [ Scope.LetOrUse, 2, 9; Scope.Match, 3, 6; Scope.Module, 11, 12 ]
+    |> ignore
+
+[<Theory>]
+[<InlineData("    [1;2;3] |>")>]
+[<InlineData("        [1;2;3] |>")>]
+[<InlineData("    match x with")>]
+[<InlineData("        match x with")>]
+let ``Nested declarations after an unfinished expression keep their ranges`` (line14: string) =
+    let source =
+        $"""namespace OutliningTest
+
+module File1 =
+
+    module BeforeModule =
+        let foo = "bar"
+
+    // Before
+    // comment
+    type BeforeType =
+        | Hello
+        | World of int
+
+{line14}
+
+
+    module AfterModule =
+        let foo = "bar"
+
+    // After
+    // comment
+    type AfterType =
+        | Hello
+        | World of int
+"""
+    let actual = assertOutlinedLines source [ Scope.Module, 3, 24; Scope.Module, 17, 18; Scope.Type, 22, 24 ]
+    Assert.True(actual |> Set.exists (fun (scope, startLine, endLine) -> scope = Scope.Type && startLine = 10 && endLine <= 14), $"BeforeType range missing or too long in %A{actual}")
