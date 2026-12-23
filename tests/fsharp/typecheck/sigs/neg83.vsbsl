@@ -12,15 +12,19 @@ neg83.fsx(8,12,8,39): typecheck error FS0001: Type mismatch. Expecting a
 but given a
     ''c list -> 'd list'    
 The type ''a list' does not match the type ''b -> 'b'
+The type ''b -> 'b' is a function type. A function call may be missing arguments.
 
 neg83.fsx(8,12,8,39): typecheck error FS0001: Type mismatch. Expecting a
     '('a -> 'a) -> string -> 'b'    
 but given a
     ''c list -> 'd list'    
 The type ''a list' does not match the type ''c -> 'c'
+The type ''c -> 'c' is a function type. A function call may be missing arguments.
 
 neg83.fsx(10,15,10,17): typecheck error FS3217: This expression is not a function and cannot be applied. Did you intend to access the indexer via 'expr[index]'?
 
 neg83.fsx(15,4,15,31): typecheck error FS0001: The type ''a list' does not match the type ''b -> 'b'
+The type ''b -> 'b' is a function type. A function call may be missing arguments.
 
 neg83.fsx(15,4,15,31): typecheck error FS0001: The type ''a list' does not match the type ''c -> 'c'
+The type ''c -> 'c' is a function type. A function call may be missing arguments.
