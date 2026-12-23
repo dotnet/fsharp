@@ -506,7 +506,7 @@ rule token (args: LexArgs) (skip: bool) = parse
 
  | (int | xint | float) ident_char+
        { let s = lexeme lexbuf
-         let integerDotMember = Regex.Match(s, @"^(\d[\d_]*)\.(?![eE]\d)(\p{L}\w*)$")
+         let integerDotMember = Regex.Match(s, @"^(\d[\d_]*)\.(?![eE]\d)(\p{L}[\w']*)$")
          let msg =
              if integerDotMember.Success then
                  let n, memberName = integerDotMember.Groups[1].Value, integerDotMember.Groups[2].Value
