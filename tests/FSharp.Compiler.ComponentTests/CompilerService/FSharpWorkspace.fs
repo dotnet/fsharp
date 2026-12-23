@@ -140,17 +140,19 @@ let ``Close file in workspace`` () =
 let ``Querying a file does not throw while its project is removed`` () =
     use workspace = new TestingWorkspace("Querying a file does not throw while its project is removed")
     let file = sourceFileOnDisk "let x = 1"
+    let config = ProjectConfig.Empty()
     use stop = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds 1.)
 
     let churn =
         System.Threading.Tasks.Task.Run(fun () ->
             while not stop.IsCancellationRequested do
-                workspace.Projects.AddOrUpdate(ProjectConfig.Empty(), [ file.LocalPath ])
+                workspace.Projects.AddOrUpdate(config, [ file.LocalPath ])
                 |> workspace.Projects.Remove)
 
     while not stop.IsCancellationRequested do
         workspace.Query.GetProjectSnapshotsForFile file |> ignore
         workspace.Query.GetProjectSnapshotForFile file |> ignore
+        workspace.Files.OfProject config.Identifier |> Seq.toArray |> ignore
 
     churn.Wait()
 
