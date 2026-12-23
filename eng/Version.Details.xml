@@ -21,37 +21,40 @@
       <Uri>https://github.com/dotnet/msbuild</Uri>
       <Sha>9033290c83712e18ce95aad2e238eaddcfe96529</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.CodeAnalysis" Version="5.10.0-1.26365.3">
+    <!-- Pinned to the Roslyn that VS rel/d18.11-ltsc ships (src/ConfigData/Packages/roslyn.props).
+         Roslyn inserts into VS 18.11 LTSC through its own pipeline; its builds go to no Maestro channel.
+         Bump by hand when that VS branch takes a new Roslyn. -->
+    <Dependency Name="Microsoft.CodeAnalysis" Version="5.11.0-1.26424.5" Pinned="true">
       <Uri>https://github.com/dotnet/roslyn</Uri>
-      <Sha>3d32d464e2949f054086fbb5346e4beea0c6df56</Sha>
+      <Sha>fcacacf82e2055472a6ec4060a4be88ebc0e1acf</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.CodeAnalysis.Features" Version="5.10.0-1.26365.3">
+    <Dependency Name="Microsoft.CodeAnalysis.Features" Version="5.11.0-1.26424.5" Pinned="true">
       <Uri>https://github.com/dotnet/roslyn</Uri>
-      <Sha>3d32d464e2949f054086fbb5346e4beea0c6df56</Sha>
+      <Sha>fcacacf82e2055472a6ec4060a4be88ebc0e1acf</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.CodeAnalysis.EditorFeatures" Version="5.10.0-1.26365.3">
+    <Dependency Name="Microsoft.CodeAnalysis.EditorFeatures" Version="5.11.0-1.26424.5" Pinned="true">
       <Uri>https://github.com/dotnet/roslyn</Uri>
-      <Sha>3d32d464e2949f054086fbb5346e4beea0c6df56</Sha>
+      <Sha>fcacacf82e2055472a6ec4060a4be88ebc0e1acf</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.CodeAnalysis.EditorFeatures.Text" Version="5.10.0-1.26365.3">
+    <Dependency Name="Microsoft.CodeAnalysis.EditorFeatures.Text" Version="5.11.0-1.26424.5" Pinned="true">
       <Uri>https://github.com/dotnet/roslyn</Uri>
-      <Sha>3d32d464e2949f054086fbb5346e4beea0c6df56</Sha>
+      <Sha>fcacacf82e2055472a6ec4060a4be88ebc0e1acf</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.CodeAnalysis.CSharp" Version="5.10.0-1.26365.3">
+    <Dependency Name="Microsoft.CodeAnalysis.CSharp" Version="5.11.0-1.26424.5" Pinned="true">
       <Uri>https://github.com/dotnet/roslyn</Uri>
-      <Sha>3d32d464e2949f054086fbb5346e4beea0c6df56</Sha>
+      <Sha>fcacacf82e2055472a6ec4060a4be88ebc0e1acf</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.CodeAnalysis.Compilers" Version="5.10.0-1.26365.3">
+    <Dependency Name="Microsoft.CodeAnalysis.Compilers" Version="5.11.0-1.26424.5" Pinned="true">
       <Uri>https://github.com/dotnet/roslyn</Uri>
-      <Sha>3d32d464e2949f054086fbb5346e4beea0c6df56</Sha>
+      <Sha>fcacacf82e2055472a6ec4060a4be88ebc0e1acf</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.VisualStudio.LanguageServices" Version="5.10.0-1.26365.3">
+    <Dependency Name="Microsoft.VisualStudio.LanguageServices" Version="5.11.0-1.26424.5" Pinned="true">
       <Uri>https://github.com/dotnet/roslyn</Uri>
-      <Sha>3d32d464e2949f054086fbb5346e4beea0c6df56</Sha>
+      <Sha>fcacacf82e2055472a6ec4060a4be88ebc0e1acf</Sha>
     </Dependency>
-    <Dependency Name="Microsoft.VisualStudio.LanguageServices.ExternalAccess" Version="5.10.0-1.26365.3">
+    <Dependency Name="Microsoft.VisualStudio.LanguageServices.ExternalAccess" Version="5.11.0-1.26424.5" Pinned="true">
       <Uri>https://github.com/dotnet/roslyn</Uri>
-      <Sha>3d32d464e2949f054086fbb5346e4beea0c6df56</Sha>
+      <Sha>fcacacf82e2055472a6ec4060a4be88ebc0e1acf</Sha>
     </Dependency>
     <!-- Necessary for source-build. This allows the live version of the package to be used by source-build. -->
     <Dependency Name="System.Collections.Immutable" Version="10.0.8">
