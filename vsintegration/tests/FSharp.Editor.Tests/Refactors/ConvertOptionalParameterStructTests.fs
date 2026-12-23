@@ -343,6 +343,13 @@ type C() =
 type C() =
     static member M(?x: int) = x |> Option.defaultValue 0""",
              "?x")>]
+[<InlineData("member constraint naming the member",
+             """type C =
+    static member M(?x: int) = defaultArg x 7
+
+let inline call (t: ^T) =
+    ((^T) : (static member M : int -> int) 2)""",
+             "?x")>]
 let ``No action`` (_scenario: string, code: string, marker: string) =
     Assert.Empty(actionsAt (moduleM code) marker)
 

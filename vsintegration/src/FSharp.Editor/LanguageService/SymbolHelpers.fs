@@ -7,6 +7,7 @@ open System.Collections.Concurrent
 open System.Collections.Generic
 open System.Collections.Immutable
 open System.IO
+open System.Text.RegularExpressions
 open System.Threading.Tasks
 
 open Microsoft.CodeAnalysis
@@ -144,6 +145,27 @@ module internal SymbolHelpers =
             |> Seq.collect transitiveDependentsOf
             |> Seq.exists (fun project -> not project.IsFSharp)
         | _ -> false
+
+    /// Whether a member constraint in the solution names the member. A caller such as `(^T: (static member M: int -> int) 2)`
+    /// states the signature of the member, and no use of the member leads to it.
+    let isNamedByMemberConstraint (memberName: string) (solution: Solution) =
+        cancellableTask {
+            let! cancellationToken = CancellableTask.getCancellationToken ()
+
+            // A member constraint is written in parentheses, which a member definition never is.
+            let memberConstraint =
+                Regex($@"\(\s*(static\s+)?member\s+(``)?{Regex.Escape memberName}(``)?\s*:")
+
+            let mutable isNamed = false
+
+            for project in solution.Projects |> Seq.filter _.IsFSharp do
+                for document in project.Documents do
+                    if not isNamed then
+                        let! text = document.GetTextAsync cancellationToken
+                        isNamed <- memberConstraint.IsMatch(text.ToString())
+
+            return isNamed
+        }
 
     let findSymbolUses
         (symbolUse: FSharpSymbolUse)

@@ -749,7 +749,13 @@ type internal FSharpConvertOptionalParameterStructRefactoring [<ImportingConstru
                         let! _, checkResults =
                             document.GetFSharpParseAndCheckResultsAsync(nameof FSharpConvertOptionalParameterStructRefactoring)
 
-                        tryCreateAction document sourceText parseResults.ParseTree checkResults parameter cancellationToken
-                        |> ValueOption.iter context.RegisterRefactoring
+                        match tryCreateAction document sourceText parseResults.ParseTree checkResults parameter cancellationToken with
+                        | ValueSome action ->
+                            let! isConstrained =
+                                SymbolHelpers.isNamedByMemberConstraint parameter.MemberName.idText document.Project.Solution
+
+                            if not isConstrained then
+                                context.RegisterRefactoring action
+                        | ValueNone -> ()
         }
         |> CancellableTask.startAsTask context.CancellationToken
