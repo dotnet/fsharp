@@ -3157,11 +3157,13 @@ let CodeGenThen (cenv: cenv) mgbuf (entryPointInfo, methodName, eenv, alreadyUse
 
     (ilLocals, maxStack, lab2pc, code, exnSpecs, localDebugSpecs, hasDebugPoints)
 
+[<return: Struct>]
 let (|AddrOfLocal|_|) g expr =
     match expr with
     | Expr.Op(TOp.LValueOp(LAddrOf _, vref), _, _, _) when not (isByrefTy g vref.Type) -> ValueSome vref
     | _ -> ValueNone
 
+/// Whether a value of this type may carry an address (a byref, byref-like value or pointer).
 let canHoldAddress g m ty =
     let ty = stripTyEqnsAndMeasureEqns g ty
 
@@ -6231,7 +6233,7 @@ and GenTraitCall (cenv: cenv) cgbuf eenv (traitInfo: TraitConstraintInfo, argExp
             ConstraintSolver.FinishCodegenTraitSolution cenv.tcVal g cenv.amap m traitInfo
             |> CommitOperationResult
 
-            GenExpr cenv cgbuf eenv expr sequel
+            GenExpr cenv cgbuf (AddAddressTakenLocals g eenv [ expr ]) expr sequel
 
 //--------------------------------------------------------------------------
 // Generate byref-related operations
