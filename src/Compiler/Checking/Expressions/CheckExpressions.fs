@@ -7535,7 +7535,7 @@ and ComputeObjectExprOverrides (cenv: cenv) (env: TcEnv) tpenv impls =
             let binds = binds |> List.choose (fun bind ->
                 try
                     Some(BindingNormalization.NormalizeBinding ObjExprBinding cenv env bind)
-                with RecoverableException _ ->
+                with RecoverableException exn ->
                     errorRecovery exn bind.RangeOfBindingWithoutRhs
                     None)
             m, ty, binds, implTySet)
