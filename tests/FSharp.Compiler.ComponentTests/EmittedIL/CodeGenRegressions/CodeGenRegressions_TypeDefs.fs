@@ -226,9 +226,9 @@ type Abstract2() =
     [<InlineData("type U = Wrapper of item: string", "U", "U.get_item", true)>]
     [<InlineData("[<Struct>] type U = A | B of x: int * y: string", "U", "U.get_x;U.get_y;U.get_Tag;U.get_IsA;U.get_IsB", true)>]
     [<InlineData("type G<'T> = Box of 'T | Other of value: 'T\ntype U = G<int>", "G`1", "Box.get_Item;Other.get_value;Other@DebugTypeProxy.get_value;G`1.get_Tag", true)>]
-    [<InlineData("type U = Result<int, string>", "FSharpResult`2",
-                 "FSharpResult`2.get_Tag;FSharpResult`2.get_IsOk;FSharpResult`2.get_IsError;FSharpResult`2.get_ResultValue;FSharpResult`2.get_ErrorValue", true)>]
-    [<InlineData("type U = Choice<int, string>", "FSharpChoice`2", "Choice1Of2.get_Item;Choice2Of2.get_Item;FSharpChoice`2.get_Tag;FSharpChoice`2.get_IsChoice1Of2", true)>]
+    [<InlineData("[<Struct>] type R<'T, 'E> = Ok of ResultValue: 'T | Error of ErrorValue: 'E\ntype U = R<int, string>", "R`2",
+                 "R`2.get_Tag;R`2.get_IsOk;R`2.get_IsError;R`2.get_ResultValue;R`2.get_ErrorValue", true)>]
+    [<InlineData("type C<'T1, 'T2> = Choice1Of2 of 'T1 | Choice2Of2 of 'T2\ntype U = C<int, string>", "C`2", "Choice1Of2.get_Item;Choice2Of2.get_Item;C`2.get_Tag;C`2.get_IsChoice1Of2", true)>]
     [<InlineData("type U = | Empty | Single of value: int | Pair of int * string", "U", "U.NewSingle;U.NewPair", false)>]
     [<InlineData("[<CompilationRepresentation(CompilationRepresentationFlags.UseNullAsTrueValue)>] type U = | Empty | Single of value: int", "U", "U.GetTag", false)>]
     [<InlineData("[<DefaultAugmentation(false)>] type U = | Empty | Single of value: int", "U", "U.get_Empty", false)>]
