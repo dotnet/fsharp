@@ -149,12 +149,14 @@ let ``Querying a file does not throw while its project is removed`` () =
                 workspace.Projects.AddOrUpdate(config, [ file.LocalPath ])
                 |> workspace.Projects.Remove)
 
-    while not stop.IsCancellationRequested do
-        workspace.Query.GetProjectSnapshotsForFile file |> ignore
-        workspace.Query.GetProjectSnapshotForFile file |> ignore
-        workspace.Files.OfProject config.Identifier |> Seq.toArray |> ignore
-
-    churn.Wait()
+    try
+        while not stop.IsCancellationRequested do
+            workspace.Query.GetProjectSnapshotsForFile file |> ignore
+            workspace.Query.GetProjectSnapshotForFile file |> ignore
+            workspace.Files.OfProject config.Identifier |> Seq.toArray |> ignore
+    finally
+        stop.Cancel()
+        churn.Wait()
 
 [<Fact>]
 let ``Change file in workspace`` () =
