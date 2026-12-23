@@ -778,7 +778,9 @@ module FsiTests =
         use p = Diagnostics.Process.Start psi
         let output = p.StandardOutput.ReadToEndAsync()
         let errors = p.StandardError.ReadToEndAsync()
-        p.StandardInput.Write input
+        // On .NET Framework under a UTF-8 console code page, Process.Start writes a BOM to stdin;
+        // the leading empty interaction absorbs the parse error it causes.
+        p.StandardInput.Write(";;\n" + input)
         p.StandardInput.Close()
         if not (p.WaitForExit 120_000) then
             p.Kill()
