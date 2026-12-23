@@ -3988,13 +3988,10 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
         | _ -> None
 
     let runtimeAsyncAnalyzer = RuntimeAsyncAnalyzer(g, getRuntimeAsyncLambdaBody)
-
-    let containsRuntimeAsyncCode expr =
-        g.langVersion.SupportsFeature LanguageFeature.RuntimeAsync
-        && runtimeAsyncAnalyzer.ContainsRuntimeAsyncCode expr
+    let containsRuntimeAsyncCode = runtimeAsyncAnalyzer.ContainsRuntimeAsyncCode
 
     let reoptimizeRuntimeAsync reduced =
-        if runtimeAsyncAnalyzer.ContainsRuntimeAsyncCode reduced then
+        if containsRuntimeAsyncCode reduced then
             let preserveCallSite = not cenv.settings.LocalOptimizationsEnabled
             let cenv =
                 { cenv with
