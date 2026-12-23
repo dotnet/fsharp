@@ -220,16 +220,18 @@ let empty<'T> = Seq.empty<'T>
 """
         ]
 
-    [<Fact>]
-    let ``Sparse union case tests do not emit a full jump table`` () =
+    [<Theory>]
+    [<InlineData("C3 _ -> 1 | C38 _ -> 2", "(f (C3 0), f (C38 0), f (C5 0), f (C39 0)) = (1, 2, 0, 0)", 0)>]
+    [<InlineData("C0 _ -> 1 | C2 _ -> 2 | C5 _ -> 3 | C7 _ -> 4 | C9 _ -> 5", "(f (C2 0), f (C9 0), f (C3 0), f (C39 0)) = (2, 5, 0, 0)", 10)>]
+    let ``Union case tests emit a jump table only up to the highest tested case`` (arms: string) (check: string) (tableLength: int) =
         let cases = [ for i in 0..39 -> $"C{i} of int" ] |> String.concat " | "
         FSharp $"""
 module Test
 type U = {cases}
-let f u = match u with C3 _ -> 1 | C38 _ -> 2 | _ -> 0
+let f u = match u with {arms} | _ -> 0
 [<EntryPoint>]
 let main _ =
-    if (f (C3 0), f (C38 0), f (C5 0), f (C39 0)) <> (1, 2, 0, 0) then failwith "f"
+    if not ({check}) then failwith "f"
     0
 """
         |> withOptimize
@@ -238,5 +240,6 @@ let main _ =
         |> withPeReader (fun pe ->
             let md = pe.GetMetadataReader()
             let f = md.MethodDefinitions |> Seq.map md.GetMethodDefinition |> Seq.find (fun m -> md.GetString m.Name = "f")
-            let size = pe.GetMethodBody(f.RelativeVirtualAddress).Size
-            Assert.True(size < 100, $"f has {size} IL bytes"))
+            let il = pe.GetMethodBody(f.RelativeVirtualAddress).GetILBytes()
+            let switchLength = il |> Array.tryFindIndex ((=) 0x45uy) |> Option.map (fun i -> System.BitConverter.ToInt32(il, i + 1))
+            Assert.Equal(tableLength, defaultArg switchLength 0))
