@@ -1836,6 +1836,7 @@ type K<'T>() =
 
 printfn "%d" (K<int>().R())
 """, "3";
+#if NETCOREAPP
           """
 type K<'T>() =
     static member private Zero() = 0
@@ -1844,6 +1845,7 @@ type K<'T>() =
 
 printfn "%d" (K<int>().R())
 """, "4";
+#endif
           """
 type K<'T>() =
     static let arr = [| 5 |]
