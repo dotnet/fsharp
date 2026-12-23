@@ -70,10 +70,11 @@ let private buildTcImports implicitlyResolveAssemblies =
     buildTcImportsWith implicitlyResolveAssemblies ignore
 
 /// Another project's imports over the same framework base
-let private buildSiblingTcImports (tcImports: TcImports) =
+let private buildSiblingTcImportsWith (tcImports: TcImports) (configure: TcConfigBuilder -> unit) =
     let builder = getArbitraryTcConfigBuilder ()
     builder.legacyReferenceResolver <- SimulatedMSBuildReferenceResolver.getResolver ()
     builder.implicitlyResolveAssemblies <- true
+    configure builder
     let tcConfigP = TcConfigProvider.Constant(TcConfig.Create(builder, validate = false))
 
     TcImports.BuildNonFrameworkTcImports(tcConfigP, tcImports.Base.Value, [], [], new DependencyProvider())
@@ -197,7 +198,7 @@ let ``A sibling project looking up an assembly the framework base is importing w
     let name = unloadedNames.Head
     let held = new ManualResetEventSlim()
     let tcImports = buildTcImportsWith true (fun builder -> builder.xmlDocInfoLoader <- Some(holdingImportOf name held))
-    let sibling = buildSiblingTcImports tcImports
+    let sibling = buildSiblingTcImportsWith tcImports ignore
     let ccus = ConcurrentBag<CcuThunk>()
 
     runWithReadBarrier
@@ -211,6 +212,31 @@ let ``A sibling project looking up an assembly the framework base is importing w
     |> ignore
 
     Assert.Equal(1, distinctCount ccus)
+
+[<Fact>]
+let ``A project's own copy of a system assembly is not replaced by the framework base's`` () =
+    let name = unloadedNames.Head
+    let tcImports = buildTcImports true
+    let frameworkCopy = (resolvedCcu (findCcu tcImports name)).FileName.Value
+    let dir = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName())
+    Directory.CreateDirectory dir |> ignore
+
+    try
+        let ownCopy = Path.Combine(dir, Path.GetFileName frameworkCopy)
+        File.Copy(frameworkCopy, ownCopy)
+
+        let sibling = buildSiblingTcImportsWith (buildTcImports true) ignore
+
+        // Resolved but not yet loaded, as a lookup by simple name finds it
+        sibling.TryResolveAssemblyReference(CompilationThreadToken(), AssemblyReference(range0, ownCopy, None), ResolveAssemblyReferenceMode.Speculative)
+        |> ignore
+
+        Assert.Equal(Some ownCopy, (resolvedCcu (findCcu sibling name)).FileName)
+    finally
+        try
+            Directory.Delete(dir, true)
+        with _ ->
+            ()
 
 [<Fact>]
 let ``Looking up an assembly while another is read for an implicit load reads that one once`` () =

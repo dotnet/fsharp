@@ -52,20 +52,6 @@ type PickledDataWithReferences<'rawData> =
         x.FixupThunks |> Array.iter (fun reqd -> reqd.Fixup(loader reqd.AssemblyName))
         x.RawData
 
-    /// Like Fixup but loader may return None, in which case there is no fixup.
-    member x.OptionalFixup loader =
-        x.FixupThunks
-        |> Array.iter (fun reqd ->
-            // Only fixup what needs fixing up
-            if reqd.IsUnresolvedReference then
-                match loader reqd.AssemblyName with
-                | Some loaded ->
-                    if reqd.IsUnresolvedReference then
-                        reqd.Fixup loaded
-                | _ -> ())
-
-        x.RawData
-
 //---------------------------------------------------------------------------
 // Basic pickle/unpickle state
 //---------------------------------------------------------------------------

@@ -2871,10 +2871,26 @@ and [<Sealed>] TcImports
                 | OkResult(warns, res) ->
                     ReportWarnings warns
 
-                    // The base owns a system assembly it can load, so its shared ccus and this layer get one ccu
+                    // The base owns a system assembly it loads from the same file, so its shared ccus and this layer
+                    // get one ccu. System is judged by name, so a project's own copy elsewhere stays its own.
+                    let baseResolvesSameFiles (b: TcImports) =
+                        match
+                            b.TryResolveAssemblyReference(
+                                ctok,
+                                AssemblyReference(m, assemblyName + ".dll", None),
+                                ResolveAssemblyReferenceMode.Speculative
+                            )
+                        with
+                        | OkResult(_, baseRes) -> List.map _.resolvedPath baseRes = List.map _.resolvedPath res
+                        | ErrorResult _ -> false
+
                     let loadedByBase =
                         match importsBase with
-                        | Some b when sharesImportsThroughBase ctok tcConfig && List.forall _.sysdir res ->
+                        | Some b when
+                            sharesImportsThroughBase ctok tcConfig
+                            && List.forall _.sysdir res
+                            && baseResolvesSameFiles b
+                            ->
                             b.ImplicitLoadIfAllowed(ctok, m, assemblyName, lookupOnly)
                             b.IsAlreadyRegistered assemblyName
                         | _ -> false
