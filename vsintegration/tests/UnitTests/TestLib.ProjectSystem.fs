@@ -108,6 +108,12 @@ type TheTests() =
     static member internal CreateProject(filename : string, forceUTF8 : string, configChangeNotifier, serviceProvider) =
         UIStuff.SetupSynchronizationContext()
         let buildEngine = Utilities.InitializeMsBuildEngine(null)
+        // The test host runs its own (older) Microsoft.Build in-proc but imports targets from the installed VS.
+        // Newer VS ships .NET SDK build-extension tasks that implement MSBuild APIs missing from that older
+        // Microsoft.Build (e.g. IMultiThreadableTask), so they fail to load. They run before
+        // ResolveAssemblyReferences, which then never resolves any reference. They are irrelevant here, so skip them.
+        buildEngine.SetGlobalProperty("DisableHandlePackageFileConflicts", "true")
+        buildEngine.SetGlobalProperty("ImplicitlyExpandNETStandardFacades", "false")
         let buildProject = Utilities.InitializeMsBuildProject(buildEngine, filename, null)
         let package = new FSharpProjectPackage()
         let project = new UnitTestingFSharpProjectNode(package)
