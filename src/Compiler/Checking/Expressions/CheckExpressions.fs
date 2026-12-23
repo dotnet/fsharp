@@ -187,7 +187,10 @@ let GetRecdInfo env = match env.eCtorInfo with None -> RecdExpr | Some ctorInfo 
 
 let AdjustCtorShapeCounter f env = {env with eCtorInfo = Option.map (fun ctorInfo -> { ctorInfo with ctorShapeCounter = f ctorInfo.ctorShapeCounter }) env.eCtorInfo }
 
-let ExitCtorShapeRegion env = AdjustCtorShapeCounter (fun _ -> 0) env
+let ExitCtorShapeRegion env =
+    match env.eCtorInfo with
+    | None -> env
+    | Some _ -> { env with eCtorInfo = None }
 
 /// Add a type to the TcEnv, i.e. register it as ungeneralizable.
 let addFreeItemOfTy ty eUngeneralizableItems =
@@ -5714,12 +5717,12 @@ and TcExprThatCanBeCtorBody (cenv: cenv) overallTy env tpenv synExpr =
 
 /// This is used to typecheck legitimate 'non-main body of object constructor' expressions
 and TcExprThatCantBeCtorBody (cenv: cenv) overallTy env tpenv synExpr =
-    let env = if AreWithinCtorShape env then ExitCtorShapeRegion env else env
+    let env = ExitCtorShapeRegion env
     TcExpr cenv overallTy env tpenv synExpr
 
 /// This is used to typecheck legitimate 'non-main body of object constructor' expressions
 and TcStmtThatCantBeCtorBody (cenv: cenv) env tpenv synExpr =
-    let env = if AreWithinCtorShape env then ExitCtorShapeRegion env else env
+    let env = ExitCtorShapeRegion env
     TcStmt cenv env tpenv synExpr
 
 and TcStmt (cenv: cenv) env tpenv synExpr =

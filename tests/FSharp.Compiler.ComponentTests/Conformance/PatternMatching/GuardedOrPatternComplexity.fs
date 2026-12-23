@@ -121,3 +121,38 @@ let f (buffer: byref<int>) x =
     | _ -> 0
 """
         |> compiles
+
+    // https://github.com/dotnet/fsharp/issues/21180
+    let private constructorSource n body =
+        let alternatives = [ for k in 1..n -> $"E {k} _" ] |> String.concat " | "
+
+        $"""module Test
+let (|E|_|) (n: int) (x: int) = if x = n then Some x else None
+type C(x: int) =
+    member _.X = x
+    new(b: int, y: int) =
+        {body alternatives}
+[<EntryPoint>]
+let main _ =
+    printfn "%%d %%d %%d" (C(3, 5).X) (C(3, 1).X) (C(99, 5).X)
+    0
+"""
+
+    [<Theory>]
+    [<InlineData("", "")>]
+    [<InlineData("(", ")")>]
+    let ``Issue 21180 - guarded or-pattern as the body of an explicit constructor`` (before: string, after: string) =
+        constructorSource 7 (fun alternatives -> $"{before}match b with {alternatives} when y > 2 -> C(1) | _ -> C(0){after}")
+        |> runsWith "1 0 0"
+
+    [<Theory>]
+    [<InlineData("C(", " -> 1 | _ -> 0)")>]
+    [<InlineData("let c = (", " -> C(1) | _ -> C(0)) in C(c.X)")>]
+    let ``Issue 21180 - guarded or-pattern elsewhere in an explicit constructor is still shared`` (before: string, after: string) =
+        constructorSource 14 (fun alternatives -> $"{before}match b with {alternatives} when y > 2{after}")
+        |> FSharp
+        |> asExe
+        |> compile
+        |> shouldSucceed
+        |> withPeReader (fun pe -> pe.GetEntireImage().Length)
+        |> fun emitted -> Assert.True(emitted < 200_000, $"emitted assembly is {emitted} bytes")

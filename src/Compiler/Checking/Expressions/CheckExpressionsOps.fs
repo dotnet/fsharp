@@ -86,6 +86,16 @@ let CompilePatternForMatch
     =
     let g = cenv.g
 
+    // CheckAndRewriteObjectCtor rejects a call to a join function in place of a construction expression.
+    // It looks through parentheses, where ctorShapeCounter is already 0, so compare types instead.
+    let mayBeCtorBody =
+        match env.eCtorInfo, env.eFamilyType with
+        | Some ctorInfo, Some tcref when not ctorInfo.ctorIsImplicit ->
+            match tryTcrefOfAppTy g resultTy with
+            | ValueSome resultTcref -> tyconRefEq g tcref resultTcref
+            | ValueNone -> false
+        | _ -> false
+
     let dtree, targets, joins =
         CompilePattern
             g
@@ -96,6 +106,7 @@ let CompilePatternForMatch
             mExpr
             mMatch
             warnOnUnused
+            (not mayBeCtorBody)
             actionOnFailure
             (inputVal, generalizedTypars, inputExprOpt)
             clauses
