@@ -454,6 +454,7 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
 
                         let declarationDocument (range: range) =
                             originDocument.Project.Solution.TryGetDocumentFromFSharpRange(range, declaringAssembly = declaringAssembly)
+                            |> Option.filter _.CanDeclare(range, lexerSymbol.Ident.idText)
 
                         let externalDeclaration =
                             let metadataReferences = originDocument.Project.MetadataReferences
@@ -730,11 +731,11 @@ type internal FSharpNavigation(metadataAsSource: FSharpMetadataAsSourceService, 
     let workspace = initialDoc.Project.Solution.Workspace
     let solution = workspace.CurrentSolution
 
-    member _.IsTargetValid(range: range) =
+    member _.IsTargetValid(range: range, name: string) =
         range <> rangeStartup
         && range <> thisSymbolUseRange
-        && solution.TryGetDocumentIdFromFSharpRange(range, initialDoc.Project.Id)
-           |> Option.isSome
+        && solution.TryGetDocumentFromFSharpRange(range, initialDoc.Project.Id)
+           |> Option.exists _.CanDeclare(range, name)
 
     member _.NavigateTo(range: range) =
         try

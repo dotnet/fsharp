@@ -77,8 +77,9 @@ module FSharpFindUsagesService =
                                 let! sourceText = doc.GetTextAsync(cancellationToken)
 
                                 match Tokenizer.TryFSharpRangeToTextSpanForEditor(sourceText, range, symbolName) with
-                                | ValueSome fixedSpan -> return Some(FSharpDocumentSpan(doc, fixedSpan))
-                                | ValueNone -> return None
+                                | ValueSome fixedSpan when doc.CanDeclare(range, symbolName) ->
+                                    return Some(FSharpDocumentSpan(doc, fixedSpan))
+                                | _ -> return None
                             }
                     }
                     |> CancellableTask.whenAll

@@ -220,7 +220,8 @@ let private reachedByReader (projects: string) (name: string) =
 let ``a mapped name a reader meets reaches the source of a binary it takes only`` (projects: string) (name: string) (expected: string) =
     Assert.Equal<string>(expected.Split([| ';' |], StringSplitOptions.RemoveEmptyEntries), reachedByReader projects name)
 
-let private declarations = "type Kind =\n    | A\n    | B\n"
+let private declarations =
+    "type Kind =\n    | A\n    | B\n\ntype Shape =\n    /// <param name=\"radius\">The radius.</param>\n    | Circle of radius: float\n"
 
 /// Compiled from its own directory with the path map DeterministicSourcePaths gives: its files are named
 /// `.\FileLibrary.fsi` and `.\FileLibrary.fs`.
@@ -242,7 +243,8 @@ let private consumer =
           "Consumer",
           { sourceFile "App" [] with
               SignatureFile = Custom $"val result: int\nval kind: {mappedLibrary.Name}.ModuleLibrary.Kind"
-              Source = $"let result = {mappedLibrary.Name}.ModuleLibrary.value\nlet kind = {mappedLibrary.Name}.ModuleLibrary.Kind.A"
+              Source =
+                  $"let result = {mappedLibrary.Name}.ModuleLibrary.value\nlet kind = {mappedLibrary.Name}.ModuleLibrary.Kind.A\nlet private circle = {mappedLibrary.Name}.ModuleLibrary.Circle(radius = 1.0)"
           }
       ) with
         OtherOptions = [ $"-r:{mappedAssembly}" ]
@@ -256,6 +258,19 @@ let private unrelated =
             Source = $"{declarations}\nlet value = 99"
         }
     )
+
+/// Another build of an assembly named as the library is: it declares other names at the library's places.
+let private otherBuild =
+    let otherDeclarations = declarations.Replace("Kind", "Mode")
+
+    { SyntheticProject.Create(
+          "Other",
+          { sourceFile "Library" [] with
+              Source = $"{otherDeclarations}\nlet other = 42"
+          }
+      ) with
+        Name = mappedLibrary.Name
+    }
 
 let private buildMappedAssembly =
     lazy
@@ -291,6 +306,7 @@ let private createSolutionWith (projects: SyntheticProject list) =
 
 let private withSource = lazy (createSolutionWith [ mappedLibrary ])
 let private withoutSource = lazy (createSolutionWith [ unrelated ])
+let private withOtherBuild = lazy (createSolutionWith [ otherBuild ])
 
 let private mappedSolution (sourceLoaded: bool) =
     (if sourceLoaded then withSource else withoutSource).Value
@@ -355,6 +371,7 @@ let private declarationSpans (solution: Solution) =
 [<Fact>]
 let ``find all references reports a mapped declaration only in the source of its own assembly`` () =
     Assert.Empty(declarationSpans withoutSource.Value)
+    Assert.Empty(declarationSpans withOtherBuild.Value)
 
     let span = declarationSpans withSource.Value |> Array.exactlyOne
     Assert.Equal(mappedLibrary.GetFilePath "Library", span.Document.FilePath)
@@ -380,10 +397,41 @@ let ``find all references on a mapped symbol reports`` (sourceLoaded: bool) (def
 let ``a quick info link reaches the mapped source of an assembly the project reads`` () =
     let isLink (solution: Solution) =
         let struct (range, _) = declarationOf solution
-        FSharpNavigation(FSharpMetadataAsSourceService(), consumerIn solution, Range.rangeStartup).IsTargetValid range
+        FSharpNavigation(FSharpMetadataAsSourceService(), consumerIn solution, Range.rangeStartup).IsTargetValid(range, "value")
 
     Assert.True(isLink withSource.Value)
     Assert.False(isLink withoutSource.Value)
+    Assert.False(isLink withOtherBuild.Value)
+
+[<Fact>]
+let ``goto definition into a mapped assembly stays external where another build of it declares other names there`` () =
+    match definitionAt (consumerIn withOtherBuild.Value) "ModuleLibrary.value" with
+    | ValueSome(FSharpGoToDefinitionResult.ExternalAssembly _, _) -> ()
+    | result -> failwith $"expected the external assembly, got %A{result}"
+
+[<Fact>]
+let ``renaming a named field through a mapped assembly renames the library's param tag`` () =
+    let document = consumerIn withSource.Value
+
+    let info =
+        InlineRenameService().GetRenameInfoAsync(document, lastCharacterOf document "radius", CancellationToken.None).Result
+
+    let locations =
+        info.FindRenameLocationsAsync(false, false, CancellationToken.None).Result
+
+    let renamed =
+        locations.GetReplacementsAsync("size", CancellationToken.None).Result.NewSolution
+
+    for path in
+        [
+            mappedLibrary.GetSignatureFilePath "Library"
+            mappedLibrary.GetFilePath "Library"
+        ] do
+        let text =
+            (documentAt renamed path).GetTextAsync(CancellationToken.None).Result.ToString()
+
+        Assert.Contains("<param name=\"size\">", text)
+        Assert.Contains("Circle of size: float", text)
 
 [<Fact>]
 let ``find all references on a mapped symbol leaves out a C# project that reads the same assembly`` () =

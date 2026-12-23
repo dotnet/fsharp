@@ -105,31 +105,76 @@ module internal SymbolHelpers =
                 TelemetryReporter.ReportSingleEvent(TelemetryEvents.GetSymbolUsesInProjectsFinished, props)
             }
 
+    /// The symbol `declaring` itself declares at `location`. An imported symbol matches its source by range, which a
+    /// path map leaves relative, so it finds nothing there.
+    let private sourceSymbolAt (declaring: Document) (location: range) (symbol: FSharpSymbol) =
+        cancellableTask {
+            match location.FileName with
+            | RootedFileName -> return symbol
+            | MappedFileName ->
+                let! cancellationToken = CancellableTask.getCancellationToken ()
+                let! sourceText = declaring.GetTextAsync cancellationToken
+                let! _, checkFileResults = declaring.GetFSharpParseAndCheckResultsAsync("findXmlDocUsesInDeclaringFiles")
+                let line = sourceText.Lines[location.StartLine - 1].ToString()
+
+                return
+                    checkFileResults.GetSymbolUseAtLocation(location.StartLine, location.EndColumn, line, [ symbol.DisplayName ])
+                    |> Option.map _.Symbol
+                    |> Option.defaultValue symbol
+        }
+
     let private findXmlDocUsesInDeclaringFiles
         (symbol: FSharpSymbol)
         (currentDocument: Document)
         (onFound: Document -> range -> CancellableTask<unit>)
         =
         cancellableTask {
-            let declaringFiles =
-                [| symbol.DeclarationLocation; symbol.SignatureLocation |]
-                |> Seq.choose (Option.map _.FileName)
-                |> Seq.distinct
+            let solution = currentDocument.Project.Solution
 
-            for file in declaringFiles do
-                match currentDocument.Project.Solution.TryGetDocumentFromPath file with
-                | ValueSome doc ->
-                    let! _, checkFileResults = doc.GetFSharpParseAndCheckResultsAsync("findXmlDocUsesInDeclaringFiles")
-                    let codeRanges = checkFileResults.GetUsesOfSymbolInFile(symbol) |> Seq.map _.Range
+            let declarations =
+                [
+                    for location in List.choose id [ symbol.DeclarationLocation; symbol.SignatureLocation ] do
+                        match solution.GetDocumentIdsWithFSharpFileName(location.FileName, symbol.Assembly.SimpleName) with
+                        | documentId :: _ ->
+                            let document = solution.GetDocument documentId
+
+                            if document.CanDeclare(location, symbol.DisplayName) then
+                                struct (location, document)
+                        | [] -> ()
+                ]
+
+            match declarations with
+            | [] -> ()
+            | struct (location, declaring) :: _ ->
+                let! declared = sourceSymbolAt declaring location symbol
+
+                let documents =
+                    [
+                        for struct (_, document) in declarations do
+                            document
+
+                            // An imported field keeps only its signature's range: search the implementation beside it.
+                            if isSignatureFile document.FilePath then
+                                match
+                                    solution.GetDocumentIdsWithFilePath(getOtherFile document.FilePath)
+                                    |> Seq.tryFindV (fun id -> id.ProjectId = document.Project.Id)
+                                with
+                                | ValueSome id -> solution.GetDocument id
+                                | ValueNone -> ()
+                    ]
+                    |> List.distinctBy _.Id
+
+                for document in documents do
+                    let! _, checkFileResults = document.GetFSharpParseAndCheckResultsAsync("findXmlDocUsesInDeclaringFiles")
+                    let codeRanges = checkFileResults.GetUsesOfSymbolInFile(declared) |> Seq.map _.Range
 
                     let docRanges =
-                        checkFileResults.GetUsesOfSymbolInFile(symbol, relatedSymbolKinds = RelatedSymbolUseKind.XmlDocParameter)
+                        checkFileResults.GetUsesOfSymbolInFile(declared, relatedSymbolKinds = RelatedSymbolUseKind.XmlDocParameter)
                         |> Seq.map _.Range
                         |> Seq.except codeRanges
 
                     for docRange in docRanges do
-                        do! onFound doc docRange
-                | ValueNone -> ()
+                        do! onFound document docRange
         }
 
     let findSymbolUses

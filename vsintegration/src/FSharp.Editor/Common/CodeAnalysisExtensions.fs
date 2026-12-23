@@ -226,3 +226,32 @@ type Solution with
     member self.TryGetDocumentFromFSharpRange(range: range, ?projectId: ProjectId, ?declaringAssembly: string) =
         self.TryGetDocumentIdFromFSharpRange(range, ?projectId = projectId, ?declaringAssembly = declaringAssembly)
         |> Option.map self.GetDocument
+
+type Document with
+
+    /// Whether this document can hold the declaration of `name` at `range`. A rooted range names its file; a mapped
+    /// one also reaches the source of another build of an assembly of the same simple name, with other names there.
+    member document.CanDeclare(range: range, name: string) =
+        match range.FileName with
+        | RootedFileName -> true
+        | MappedFileName ->
+            let text =
+                match document.TryGetText() with
+                | true, text -> text
+                | _ -> document.GetTextAsync().GetAwaiter().GetResult()
+
+            // A tooltip writes a typar with its tick and an attribute without its suffix.
+            let bare (identifier: string) =
+                identifier.Replace("``", "").Trim([| ' '; '('; ')'; '\''; '^' |])
+
+            match RoslynHelpers.TryFSharpRangeToTextSpan(text, range) with
+            | ValueSome span when span.End <= text.Length ->
+                let name = bare name
+                let declared = bare (text.ToString span)
+
+                // A constructor is declared as `new`; a module's or an active pattern's range can hold several names.
+                declared = name
+                || declared.Split([| '.'; '|' |], StringSplitOptions.RemoveEmptyEntries)
+                   |> Seq.map bare
+                   |> Seq.exists (fun part -> part = name || part = $"{name}Attribute" || part = "new")
+            | _ -> false

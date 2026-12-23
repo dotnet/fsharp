@@ -76,7 +76,7 @@ module internal QuickInfoViewProvider =
                 // smaller paragraph spacing instead of huge double line break
                 | LineBreak :: rest when runs |> List.isEmpty -> loop rest [] (Paragraph :: stack)
                 | LineBreak :: rest -> loop rest [] (encloseRuns runs :: stack)
-                | :? NavigableTaggedText as item :: rest when navigation.IsTargetValid item.Range ->
+                | :? NavigableTaggedText as item :: rest when navigation.IsTargetValid(item.Range, item.Text) ->
                     let classificationTag = layoutTagToClassificationTag item.Tag
                     let action = fun () -> navigation.NavigateTo(item.Range)
 
