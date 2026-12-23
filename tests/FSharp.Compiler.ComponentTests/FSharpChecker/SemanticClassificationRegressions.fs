@@ -866,6 +866,7 @@ module Usage =
 [<Theory>]
 [<InlineData("17629 static extension member", "open type T", false)>]
 [<InlineData("17629 instance extension member only", "open type T", true)>]
+[<InlineData("17629 static extension definition only", "open type System.Int32", true)>]
 [<InlineData("18389 AutoOpen type member", "open Lib.Router", false)>]
 [<InlineData("18389 AutoOpen type unused", "open Lib.Router", true)>]
 let ``Unused opens false positive`` (case: string, openText: string, expectedUnused: bool) : Task =
@@ -874,6 +875,8 @@ let ``Unused opens false positive`` (case: string, openText: string, expectedUnu
             match case with
             | "17629 static extension member" -> extensionOfOpenedTypeSource "static member Lol = 3" "let lol = Lol"
             | "17629 instance extension member only" -> extensionOfOpenedTypeSource "member _.Ext = 3" "let ext = make().Ext"
+            | "17629 static extension definition only" ->
+                "module Test\nopen type System.Int32\n\nmodule Ext =\n    type System.Int32 with\n        static member Zero = 0\n"
             | "18389 AutoOpen type member" -> autoOpenTypeInNamespaceSource "useNavigate ()"
             | "18389 AutoOpen type unused" -> autoOpenTypeInNamespaceSource "\"nav\""
             | _ -> failwith $"unknown case {case}"

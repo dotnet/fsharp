@@ -312,7 +312,7 @@ module UnusedOpens =
 
                 // `open type T` also brings static extension members of `T` into scope
                 match symbolUse.Symbol with
-                | :? FSharpMemberOrFunctionOrValue as f when f.IsExtensionMember && not f.IsInstanceMember ->
+                | :? FSharpMemberOrFunctionOrValue as f when f.IsExtensionMember && not f.IsInstanceMember && not symbolUse.IsFromDefinition ->
                     f.ApparentEnclosingEntity
                     |> Option.iter (fun entity -> symbolUsesRangesByDeclaringEntity.BagAdd(entity, symbolUse.Range))
                 | _ -> ()
