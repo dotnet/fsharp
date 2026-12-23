@@ -22,7 +22,8 @@ type CapabilitiesManager(config: FSharpLanguageServerConfig, scOverrides: IServe
     let defaultCapabilities (_clientCapabilities: ClientCapabilities) =
         // TODO: don't register if dynamic registraion is supported
         ServerCapabilities(
-            TextDocumentSync = TextDocumentSyncOptions(OpenClose = true, Change = TextDocumentSyncKind.Full),
+            TextDocumentSync =
+                TextDocumentSyncOptions(OpenClose = true, Change = TextDocumentSyncKind.Full, Save = SumType<bool, SaveOptions>(true)),
             DiagnosticOptions =
                 addIf
                     config.EnabledFeatures.Diagnostics
@@ -32,20 +33,16 @@ type CapabilitiesManager(config: FSharpLanguageServerConfig, scOverrides: IServe
                         Identifier = "potato",
                         WorkspaceDiagnostics = true
                     )),
-            //CompletionProvider = CompletionOptions(TriggerCharacters = [| "."; " " |], ResolveProvider = true, WorkDoneProgress = true),
-            //HoverProvider = SumType<bool, HoverOptions>(HoverOptions(WorkDoneProgress = true))
             SemanticTokensOptions =
                 addIf
-                    config.EnabledFeatures.SemanticHighlighting
-
+                    config.EnabledFeatures.SemanticTokens
                     (SemanticTokensOptions(
-                        Legend =
-                            SemanticTokensLegend(
-                                TokenTypes = (SemanticTokenTypes.AllTypes |> Seq.toArray), // XXX should be extended
-                                TokenModifiers = (SemanticTokenModifiers.AllModifiers |> Seq.toArray)
-                            ),
-                        Range = false
+                        Legend = LspSemanticTokens.legend (),
+                        Full = System.Nullable(SumType<bool, SemanticTokensFullOptions>(SemanticTokensFullOptions(Delta = true))),
+                        Range = System.Nullable(SumType<bool, obj>(true))
                     ))
+        //CompletionProvider = CompletionOptions(TriggerCharacters = [| "."; " " |], ResolveProvider = true, WorkDoneProgress = true),
+        //HoverProvider = SumType<bool, HoverOptions>(HoverOptions(WorkDoneProgress = true))
         )
 
     interface IInitializeManager<InitializeParams, InitializeResult> with

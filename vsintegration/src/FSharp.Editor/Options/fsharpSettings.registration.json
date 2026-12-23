@@ -555,6 +555,16 @@
       "order": 0,
       "migration": { "roamingOnly": true }
     },
+    "languages.fsharp.interactive.useInteractiveWindow": {
+      "type": "boolean",
+      "placements": [ { "category": "languages.fsharp.interactive.fsiPreview" } ],
+      "title": "@Properties:FSharpInteractiveUseInteractiveWindow;FSharp.VS.FSI.dll",
+      "description": "@Properties:FSharpInteractiveUseInteractiveWindowDescr;FSharp.VS.FSI.dll",
+      "default": false,
+      "transientScopesSupported": false,
+      "order": 1,
+      "migration": { "roamingOnly": true }
+    },
     "languages.fsharp.compiler.settings": {
       "type": "external",
       "title": "@Properties:FSharpCompilerMisc;FSharp.VS.FSI.dll",
