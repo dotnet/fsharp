@@ -1062,7 +1062,169 @@ let deref () : Span<int> =
     let mutable s = Span<int>(&x)
     let r = &s
     r
-"""             [ 10, 5, 10, 25; 14, 5, 14, 23; 20, 5, 20, 6 ]
+let reassignEscapes () : Span<int> =
+    let mutable s = Span<int>()
+    let mutable x = 1
+    s <- Span<int>(&x)
+    s
+"""             [ 10, 5, 10, 25; 20, 5, 20, 6; 25, 5, 25, 6 ]
+            case "preview" """
+module M
+open System
+open System.Runtime.CompilerServices
+[<Struct; IsByRefLike>]
+type Holder =
+    val mutable S: Span<int>
+    val mutable N: int
+    new (s) = { S = s; N = 0 }
+let fieldOfValue () : Span<int> =
+    let mutable x = 1
+    let h = Holder(Span<int>(&x))
+    h.S
+let fieldOfAddress () : Span<int> =
+    let mutable x = 1
+    let mutable h = Holder(Span<int>(&x))
+    h.S
+let intFieldOfValue (arr: int[]) : Span<int> =
+    let mutable x = 1
+    let h = Holder(Span<int>(&x))
+    Span<int>(arr, 0, h.N)
+let intFieldOfAddress (arr: int[]) : Span<int> =
+    let mutable x = 1
+    let mutable h = Holder(Span<int>(&x))
+    Span<int>(arr, 0, h.N)
+let localField () =
+    let mutable x = 1
+    let mutable h = Holder()
+    h.S <- Span<int>(&x)
+    h.S.Length
+"""             [ 13, 5, 13, 8; 17, 5, 17, 8 ]
+            case "preview" """
+module M
+open System
+let chained () : Span<int> =
+    let mutable x = 1
+    Span<int>(&x).Slice(0)
+let chainedLocal () : Span<int> =
+    let mutable x = 1
+    let s = Span<int>(&x)
+    s.Slice(0).Slice(1)
+"""             [ 6, 5, 6, 27; 10, 5, 10, 24 ]
+            case "preview" """
+module M
+open System
+let copy (dst: byref<Span<int>>) (src: Span<int>) = dst <- src
+let copyTupled (dst: byref<Span<int>>, src: Span<int>) = dst <- src
+let leak (dst: byref<Span<int>>) =
+    let mutable x = 1
+    copy &dst (Span<int>(&x))
+let leakTupled (dst: byref<Span<int>>) =
+    let mutable x = 1
+    copyTupled (&dst, Span<int>(&x))
+let localDst () =
+    let mutable x = 1
+    let mutable s = Span<int>()
+    copy &s (Span<int>(&x))
+    s.Length
+let localDstEscapes () : Span<int> =
+    let mutable x = 1
+    let mutable s = Span<int>()
+    copy &s (Span<int>(&x))
+    s
+let heapSrc (dst: byref<Span<int>>) (arr: int[]) =
+    copy &dst (Span<int>(arr))
+let tryRead (input: byref<Span<int>>) (n: byref<int>) = n <- input.Length
+let read (input: byref<Span<int>>) =
+    let mutable n = 0
+    tryRead &input &n
+    n
+"""             [ 8, 5, 8, 30; 11, 5, 11, 37; 21, 5, 21, 6 ]
+            case "preview" """
+module M
+open System
+let pass (s: byref<Span<int>>) : byref<Span<int>> = &s
+let viaByrefResult () : Span<int> =
+    let mutable x = 1
+    let mutable s = Span<int>(&x)
+    let r = &pass &s
+    r
+let view (r: byref<int>, s: byref<Span<int>>) = Span<int>(&r)
+let tupled (heap: int[]) : Span<int> =
+    let mutable x = 1
+    let mutable hs = Span<int>(heap)
+    view (&x, &hs)
+"""             [ 9, 5, 9, 6; 14, 5, 14, 19 ]
+            case "preview" """
+module M
+open System
+open System.Runtime.CompilerServices
+[<Struct>]
+type S =
+    val mutable F: int
+    member this.AsSpan() : Span<int> = Span<int>(&this.F)
+let structReceiver () : Span<int> =
+    let mutable s = S()
+    s.AsSpan()
+[<Struct; IsByRefLike>]
+type R = { Sp: Span<int> }
+let recordDirect () : R =
+    let mutable x = 1
+    { Sp = Span<int>(&x) }
+let recordHeap (arr: int[]) : R =
+    { Sp = Span<int>(arr) }
+[<Struct; IsByRefLike>]
+type U = U of Span<int>
+let unionBound () : U =
+    let mutable x = 1
+    let u = U (Span<int>(&x))
+    u
+let unionDirect () : U =
+    let mutable x = 1
+    U (Span<int>(&x))
+let unionField () : Span<int> =
+    let mutable x = 1
+    let u = U (Span<int>(&x))
+    match u with U s -> s
+"""             [ 11, 5, 11, 15; 16, 5, 16, 27; 24, 5, 24, 6; 27, 5, 27, 22; 31, 25, 31, 26 ]
+            case "preview" """
+module M
+open System
+let inOut () : Span<int> =
+    let mutable x = 1
+    Lib.InOut(&x)
+let unscopedOut () : Span<int> =
+    let mutable x = 1
+    Lib.UnscopedOut(&x)
+let copyScoped () : Span<int> =
+    let mutable x = 1
+    let mutable s = Span<int>(&x)
+    Lib.Copy(&s)
+let scopedAddr () : Span<int> =
+    let mutable x = 1
+    Lib.ScopedAddr(&x)
+let instOut (o: Inst) : Span<int> =
+    let mutable x = 1
+    o.Out(&x)
+let instScoped (o: Inst) : Span<int> =
+    let mutable x = 1
+    o.Scoped(&x)
+let instRef (o: Inst) : Span<int> =
+    let mutable x = 1
+    o.Ref(&x)
+let csField (h: byref<CsHolder>) =
+    let mutable x = 1
+    h.S <- Span<int>(&x)
+let csFieldLocal () =
+    let mutable x = 1
+    let mutable h = CsHolder()
+    h.S <- Span<int>(&x)
+    h.S.Length
+let csFieldRead () : Span<int> =
+    let mutable x = 1
+    let mutable h = CsHolder()
+    h.S <- Span<int>(&x)
+    h.S
+"""             [ 6, 5, 6, 18; 9, 5, 9, 24; 13, 5, 13, 17; 25, 5, 25, 14; 28, 5, 28, 25; 38, 5, 38, 8 ]
             case "preview" """
 module M
 open System
@@ -1102,8 +1264,26 @@ let direct () : Span<int> =
     [<Theory; MemberData(nameof spanOverLocalEscapeCases)>]
     let ``SpanOverLocalEscape`` (langVersion: string) (source: string) (ranges: (int * int * int * int) list) =
         let csLib =
-            CSharp "public static class Lib { public static System.ReadOnlySpan<int> Take(System.ReadOnlySpan<int> input, out int n) { n = input.Length; return input; } }"
+            CSharp """
+using System;
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.InteropServices;
+public static class Lib {
+    public static ReadOnlySpan<int> Take(ReadOnlySpan<int> input, out int n) { n = input.Length; return input; }
+    public static Span<int> InOut([In, Out] ref int x) => new Span<int>(ref x);
+    public static Span<int> UnscopedOut([UnscopedRef] out int x) { x = 0; return new Span<int>(ref x); }
+    public static Span<int> Copy(scoped ref Span<int> s) => s;
+    public static Span<int> ScopedAddr(scoped ref int x) => default;
+}
+public class Inst {
+    public Span<int> Out(out int x) { x = 0; return default; }
+    public Span<int> Scoped(scoped ref int x) => default;
+    public Span<int> Ref(ref int x) => new Span<int>(ref x);
+}
+public ref struct CsHolder { public Span<int> S; }
+"""
             |> withName "SpanOverLocalEscapeLib"
+            |> withCSharpLanguageVersionPreview
 
         FSharp source
         |> asLibrary
