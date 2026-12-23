@@ -28,7 +28,7 @@ No approved suggestion → ask user before coding:
 
 ## Compatibility
 
-- New error on compiling code, diagnostic number/severity change (e.g. warning→error), behavior change (inference, output, exceptions, compiled metadata, defaults, FSharp.Core API removal) → maintainer decision in issue first. Not needed for: bug fix, opt-in warning, preview feature, perf-only, tooltip/signature text.
+- New error on compiling code, diagnostic number/severity change (e.g. warning→error), behavior change (inference, output, exceptions, compiled metadata, defaults, FSharp.Core API removal) → maintainer decision in issue first. Not needed for: bug fix, opt-in warning, unreleased/preview feature, perf-only, tooltip/signature text.
 - Language change, new warning/error on compiling code → `LanguageFeature` check/opt-in warning.
 - Changed public compiler service signature → prefer new overload.
 - Same rule across analogous constructs (records/unions/classes; `List`/`Array`/`Seq`); works in `fsc`, F# Interactive, all editors; general case, not one shape.
