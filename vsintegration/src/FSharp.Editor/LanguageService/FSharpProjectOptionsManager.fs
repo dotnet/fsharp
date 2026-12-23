@@ -836,6 +836,11 @@ type private FSharpProjectOptionsReactor(checker: FSharpChecker, fileChangeWatch
         | true, result -> Some(result)
         | _ -> None
 
+    member _.TryGetCommandLineOptions(projectId) =
+        match commandLineOptions.TryGetValue projectId with
+        | true, struct (_, options) -> ValueSome options
+        | _ -> ValueNone
+
     member _.ClearAllCaches() =
         publication.Bump(fun () ->
             commandLineOptions.Clear()
@@ -924,9 +929,23 @@ type internal FSharpProjectOptionsManager(checker: FSharpChecker, workspace: Wor
         match reactor.TryGetCachedOptionsByProjectId(documentId.ProjectId) with
         | Some(_, parsingOptions, _) -> parsingOptions
         | _ ->
-            { FSharpParsingOptions.Default with
-                IsInteractive = CompilerEnvironment.IsScriptFile path
-            }
+            let isInteractive = CompilerEnvironment.IsScriptFile path
+
+            // The project system's arguments outlive a reload, so its defines still apply.
+            match reactor.TryGetCommandLineOptions documentId.ProjectId with
+            | ValueSome arguments ->
+                let parsingOptions, _ =
+                    checker.GetParsingOptionsFromCommandLineArgs([ path ], List.ofArray arguments, isInteractive)
+
+                { parsingOptions with
+                    ApplyLineDirectives = false
+                }
+            | ValueNone ->
+                // ParseFile takes the last entry of SourceFiles as the last compiland; with none it throws.
+                { FSharpParsingOptions.Default with
+                    SourceFiles = [| path |]
+                    IsInteractive = isInteractive
+                }
 
     member _.SetCommandLineOptions(projectId, sourcePaths, options: ImmutableArray<string>) =
         reactor.SetCommandLineOptions(projectId, sourcePaths, options.ToArray())
