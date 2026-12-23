@@ -2,6 +2,7 @@ module FSharp.Compiler.Service.Tests.CompletionModulesTests
 
 open FSharp.Compiler.CodeAnalysis
 open FSharp.Compiler.EditorServices
+open FSharp.Compiler.Text
 open Xunit
 
 [<Fact>]
@@ -100,3 +101,34 @@ let ``Verify no completion after module definition`` () =
                 let bar = 1"""
 
     Assert.Equal(0, info.Items.Length)
+
+let private questionsFile ns =
+    $"namespace {ns}\n\nmodule Questions =\n    let singleton = 1\n    let count = 2\n"
+
+let danglingDotCases: obj array seq =
+    seq {
+        for useTransparentCompiler in [ false; true ] do
+            for libNamespace, useHeader, qualifier, expected in
+                [ "Demo", "namespace Demo", "Questions.", "singleton;count"
+                  "Demo", "namespace Demo", "Demo.Questions.", "singleton;count"
+                  "Lib", "namespace App\n\nopen Lib", "Questions.", "singleton;count"
+                  "Demo", "namespace Demo", "String.", "length;concat" ] do
+                [| box useTransparentCompiler; libNamespace; useHeader; qualifier; expected |]
+    }
+
+[<Theory>]
+[<MemberData(nameof danglingDotCases)>]
+let ``Issue 20660 - Dangling dot after module from earlier file`` (useTransparentCompiler: bool, libNamespace: string, useHeader: string, qualifier: string, expected: string) =
+    let checker = FSharpChecker.Create(useTransparentCompiler = useTransparentCompiler)
+    let context = Checker.getCompletionContext $"{useHeader}\n\nmodule Use =\n    let f () =\n        {qualifier}{{caret}}\n        ()\n"
+    let options = createProjectOptions [ questionsFile libNamespace; context.Source ] []
+
+    let parseResults, answer =
+        checker.ParseAndCheckFileInProject(options.SourceFiles[1], 0, SourceText.ofString context.Source, options)
+        |> Async.RunSynchronously
+
+    match answer with
+    | FSharpCheckFileAnswer.Succeeded checkResults ->
+        checkResults.GetCodeCompletionSuggestions(context, parseResults, FSharpCodeCompletionOptions.Default)
+        |> assertHasItemWithNames (List.ofArray (expected.Split ';'))
+    | FSharpCheckFileAnswer.Aborted -> failwith "aborted"
