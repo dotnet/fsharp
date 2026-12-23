@@ -2986,28 +2986,37 @@ and [<Sealed>] TcImports
                     tryGetMetadataSnapshot = tcConfig.tryGetMetadataSnapshot
                 }
 
-            let tryFindEquivPrimaryAssembly (resolvedAssembly: AssemblyResolution) =
-                if primaryAssemblyResolvedPath = resolvedAssembly.resolvedPath then
-                    None
-                else
-                    let reader = OpenILModuleReader resolvedAssembly.resolvedPath readerSettings
-                    let mdef = reader.ILModuleDef
+            let findEquivPrimaryAssemblies (resolvedAssembly: AssemblyResolution) =
+                let isPrimary = primaryAssemblyResolvedPath = resolvedAssembly.resolvedPath
+                let reader = OpenILModuleReader resolvedAssembly.resolvedPath readerSettings
+                let mdef = reader.ILModuleDef
 
-                    // We check the exported types of all assemblies, since many may forward System.Object,
-                    // but only check the actual type definitions for specific assemblies that we know
-                    // might actually declare System.Object.
-                    match mdef.Manifest with
-                    | Some manifest when
-                        manifest.ExportedTypes.TryFindByName "System.Object" |> Option.isSome
-                        || PrimaryAssembly.IsPossiblePrimaryAssembly resolvedAssembly.resolvedPath
-                           && mdef.TypeDefs.ExistsByName "System.Object"
+                // We check the exported types of all assemblies, since many may forward System.Object, and
+                // System.Object also resolves through the forwarding target, whatever its file name. We only check
+                // the actual type definitions for specific assemblies that we know might actually declare System.Object.
+                match mdef.Manifest with
+                | None -> []
+                | Some manifest ->
+                    match manifest.ExportedTypes.TryFindByName "System.Object" with
+                    | Some forwarder ->
+                        [
+                            if not isPrimary then
+                                mkRefToILAssembly manifest
+                            match forwarder.ScopeRef with
+                            | ILScopeRef.Assembly coreLibRef -> coreLibRef
+                            | _ -> ()
+                        ]
+                    | None when
+                        not isPrimary
+                        && PrimaryAssembly.IsPossiblePrimaryAssembly resolvedAssembly.resolvedPath
+                        && mdef.TypeDefs.ExistsByName "System.Object"
                         ->
-                        mkRefToILAssembly manifest |> Some
-                    | _ -> None
+                        [ mkRefToILAssembly manifest ]
+                    | None -> []
 
-            // Find assemblies which also declare System.Object
+            // Find assemblies through which System.Object resolves
             let equivPrimaryAssemblyRefs =
-                resolvedAssemblies |> List.choose tryFindEquivPrimaryAssembly
+                resolvedAssemblies |> List.collect findEquivPrimaryAssemblies
 
             let! fslibCcu, fsharpCoreAssemblyScopeRef =
                 async {
