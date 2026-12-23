@@ -8,6 +8,7 @@ open FSharp.Compiler.EditorServices
 open FSharp.Compiler.Symbols
 open FSharp.Compiler.Text
 open FSharp.Compiler.Tokenization
+open TestFramework
 
 [<Fact>]
 let ``Regression.ImportedEvent.138110`` () =
@@ -145,6 +146,15 @@ let ``Fsx.Bug5073`` () =
 let ``Fsx.HashR_QuickInfo.BugDefaultReferenceFileIsAlsoResolved`` () =
     assertReferenceTooltipContains "System.dll" (markAtEndOfMarker "#r \"System\" " "#r \"Syst")
 
+let private firstLineReferenceTooltip (checker: FSharpChecker) options fileName source =
+    let _, result =
+        checker.ParseAndCheckFileInProject(fileName, 0, SourceText.ofString source, options)
+        |> Async.RunSynchronously
+
+    match result with
+    | FSharpCheckFileAnswer.Aborted -> failwith "Script checking was aborted"
+    | FSharpCheckFileAnswer.Succeeded results -> results.GetToolTip(1, 8, "", [], FSharpTokenTag.String) |> foldToolTip
+
 [<Theory>]
 [<InlineData(0, false)>]
 [<InlineData(4, true)>]
@@ -153,8 +163,8 @@ let ``Reference tooltip survives script closure collection and eviction`` (other
     let checker = FSharpChecker.Create(projectCacheSize = 1)
     let fileName () = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".fsx")
     let file = fileName ()
-    let source = SourceText.ofString "#r \"System\"\nlet value = 1"
-    let options, _ = checker.GetProjectOptionsFromScript(file, source) |> Async.RunSynchronously
+    let source = "#r \"System\"\nlet value = 1"
+    let options, _ = checker.GetProjectOptionsFromScript(file, SourceText.ofString source) |> Async.RunSynchronously
     let options =
         { options with
             SourceFiles = Array.copy options.SourceFiles
@@ -171,16 +181,25 @@ let ``Reference tooltip survives script closure collection and eviction`` (other
         GC.Collect()
 
     let checkTooltip () =
-        let _, result = checker.ParseAndCheckFileInProject(file, 0, source, options) |> Async.RunSynchronously
-        match result with
-        | FSharpCheckFileAnswer.Aborted -> failwith "Script checking was aborted"
-        | FSharpCheckFileAnswer.Succeeded results ->
-            let tooltip = results.GetToolTip(1, 8, "#r \"System\"", [], FSharpTokenTag.String) |> foldToolTip
-            Assert.Contains("System.dll", tooltip)
+        Assert.Contains("System.dll", firstLineReferenceTooltip checker options file source)
 
     checkTooltip ()
     checker.ClearLanguageServiceRootCachesAndCollectAndFinalizeAllTransients()
     checkTooltip ()
+
+[<Fact>]
+let ``Reference tooltip ignores the directives of other scripts`` () =
+    let checker = FSharpChecker.Create()
+    let directory = createTemporaryDirectory().FullName
+    let script = System.IO.Path.Combine(directory, "script.fsx")
+    let loadedScript = System.IO.Path.Combine(directory, "loaded.fsx")
+    let source = "#load \"loaded.fsx\""
+    let loadedSource = "#r \"nuget: System.Json, 4.6.0\""
+    System.IO.File.WriteAllText(loadedScript, loadedSource)
+    let options, _ = checker.GetProjectOptionsFromScript(script, SourceText.ofString source) |> Async.RunSynchronously
+
+    Assert.Contains("System.Json.dll", firstLineReferenceTooltip checker options loadedScript loadedSource)
+    Assert.Equal("", firstLineReferenceTooltip checker options script source)
 
 [<FactForDESKTOP>]
 let ``Fsx.HashR_QuickInfo.DoubleReference`` () =
