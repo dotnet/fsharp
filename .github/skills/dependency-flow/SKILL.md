@@ -65,7 +65,7 @@ build of repo X, branch B
    - Roslyn in a VS branch = `RoslynVersion` in `src/ConfigData/Packages/roslyn.props` of devdiv `VS`, that branch.
    - Roslyn inserts into VS with its own pipeline (`eng/config/PublishData.json` `vsBranch`), not with Maestro.
    - So a Roslyn branch that inserts into a servicing VS branch can have no channel and no public feed.
-   - Then pin: `Pinned="true"` at the `roslyn.props` version, and `Enabled: false` on the subscription.
+   - Then pin: `Pinned="true"` at the `roslyn.props` version. Maestro skips pinned deps, so keep the subscription.
    - Example: `release/dev18.11` pins Roslyn and MSBuild this way. See #20950.
 3. VS pins = closure of that Roslyn or MSBuild build.
    - Raise a pin only to the version that NU1109 names.
