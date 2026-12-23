@@ -773,6 +773,7 @@ module FsiTests =
             )
         psi.EnvironmentVariables["DOTNET_ROLL_FORWARD"] <- "LatestMajor"
         psi.EnvironmentVariables["DOTNET_ROLL_FORWARD_TO_PRERELEASE"] <- "1"
+        psi.EnvironmentVariables.Remove "MSBuildSDKsPath"
         use p = Diagnostics.Process.Start psi
         let output = p.StandardOutput.ReadToEndAsync()
         let errors = p.StandardError.ReadToEndAsync()
@@ -789,9 +790,10 @@ module FsiTests =
         IO.File.WriteAllText(path, script)
         runFsiCli [ "--nologo"; "--exec"; yield! options; path ] ""
 
-    let private assertSucceeds expectedOutput (exitCode, output: string) =
-        if exitCode <> 0 || not (output.Contains(expectedOutput: string)) then
-            failwith $"expected exit code 0 and '{expectedOutput}', got {exitCode}:\n{output}"
+    let private outputOfSuccess (exitCode, output: string) =
+        if exitCode <> 0 then
+            failwith $"expected exit code 0, got {exitCode}:\n{output}"
+        output
 
     // Interaction 1 references libraries whose dependencies are not on the search path yet.
     [<Theory>]
@@ -799,12 +801,14 @@ module FsiTests =
     [<InlineData("--parallelcompilation-")>]
     let ``issue 20966 - #r that makes an orphan reference resolvable does not deadlock`` (option: string) =
         runFsiScript [ option ] (directives "dir1" [ "P1"; "P2" ] + ";;\n" + directives "dir3" [] + directives "dir2" [ "Q" ] + ";;\nprintfn \"a=%d\" (Q.y + (P1.make ()).X + (P2.make ()).X + (P1.make ()).S.Y)\n")
-        |> assertSucceeds "a=7"
+        |> outputOfSuccess
+        |> fun output -> Assert.Contains("a=7", output)
 
     [<Fact>]
     let ``issue 20966 - orphan reference resolved by a ccu that a nested import registers is fixed up`` () =
         runFsiScript [] (directives "dir1" [ "PInner"; "POuter" ] + ";;\n" + directives "dir4" [] + directives "dir2" [ "Q" ] + ";;\nprintfn \"a=%d\" ((PInner.make ()).Y + (POuter.make ()).N)\n")
-        |> assertSucceeds "a=7"
+        |> outputOfSuccess
+        |> fun output -> Assert.Contains("a=7", output)
 
     [<Fact>]
     let ``issue 20966 - orphan reference that is unavailable is reported until a later import makes it available`` () =
@@ -816,4 +820,5 @@ module FsiTests =
     [<Fact>]
     let ``issue 20966 - typecheck-only script referencing a library with an orphan reference succeeds`` () =
         runFsiScript [ "--typecheck-only" ] (directives "dir1" [ "P1" ] + ";;\n" + directives "dir3" [] + directives "dir2" [ "Q" ] + ";;\nlet a = (P1.make ()).X + Q.y\n")
-        |> assertSucceeds ""
+        |> outputOfSuccess
+        |> ignore

@@ -1470,8 +1470,8 @@ and [<Sealed>] TcImports
         CheckDisposed()
         (disposal :> IDisposable).Dispose()
 
-    /// Returns the still unresolved entries to retry when a ccu was registered since `registrationsAtStart`,
-    /// as such a ccu may resolve them; otherwise puts them back into ccuThunks.
+    /// Puts the still unresolved entries back into ccuThunks. With `retry`, it returns them instead when a ccu
+    /// was registered since `registrationsAtStart`, as that ccu may resolve them.
     let requeueUnresolved retry registrationsAtStart (contents: (CcuThunk * (unit -> unit))[]) =
         let unresolved =
             contents |> Array.filter (fun (ccuThunk, _) -> ccuThunk.IsUnresolvedReference)
