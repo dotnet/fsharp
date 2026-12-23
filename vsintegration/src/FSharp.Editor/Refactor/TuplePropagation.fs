@@ -127,33 +127,6 @@ let rec private tryLambdaOwner (lambda: SynExpr) (path: SyntaxVisitorPath) =
     | SyntaxNode.SynBinding(SynBinding(headPat = headPat; expr = body)) :: _ when isSame body lambda -> tryPatternIdent headPat
     | _ -> ValueNone
 
-let rec private tryParameterPosition (pat: SynPat) (path: SyntaxVisitorPath) =
-    let containsPat (outer: SynPat) =
-        Range.rangeContainsRange outer.Range pat.Range
-
-    let tupleElementIndex (arg: SynPat) =
-        match stripParenPats arg with
-        | SynPat.Tuple(elementPats = elements) -> elements |> Seq.tryFindIndexV containsPat
-        | _ -> ValueNone
-
-    let positionIn (args: SynPat list) (name: Ident) =
-        args
-        |> List.indexed
-        |> List.tryFindV (fun (_, arg) -> containsPat arg)
-        |> ValueOption.map (fun (group, arg) -> struct (name, group, tupleElementIndex arg))
-
-    match path with
-    | SyntaxNode.SynPat(SynPat.LongIdent(longDotId = SynLongIdent(id = ids); argPats = SynArgPats.Pats args)) :: SyntaxNode.SynBinding _ :: _ ->
-        match List.tryLast ids with
-        | Some name -> positionIn args name
-        | None -> ValueNone
-    | SyntaxNode.SynExpr(SynExpr.Lambda(parsedData = Some(args, _)) as lambda) :: rest ->
-        match tryLambdaOwner lambda rest with
-        | ValueSome name -> positionIn args name
-        | ValueNone -> ValueNone
-    | _ :: rest -> tryParameterPosition pat rest
-    | [] -> ValueNone
-
 let rec private tryMatchedExpression (pat: SynPat) (path: SyntaxVisitorPath) =
     match path with
     | SyntaxNode.SynPat(SynPat.Paren _ | SynPat.Typed _ | SynPat.As _ as wrapper) :: rest -> tryMatchedExpression wrapper rest
@@ -171,7 +144,8 @@ let rec private annotationsOn (pat: SynPat) (path: SyntaxVisitorPath) =
         annotation :: annotationsOn typed rest
     | _ -> []
 
-let private tryWholeArgument (pat: SynPat) (path: SyntaxVisitorPath) =
+/// The parameter that the pattern is: an argument of a function or a lambda, or an element of a tupled argument.
+let private tryParameterOf (pat: SynPat) (path: SyntaxVisitorPath) =
     let rec outermost (pat: SynPat) (path: SyntaxVisitorPath) =
         match path with
         | SyntaxNode.SynPat(SynPat.Paren(pat = inner) | SynPat.Typed(pat = inner) as wrapper) :: rest when isSame inner pat ->
@@ -179,18 +153,30 @@ let private tryWholeArgument (pat: SynPat) (path: SyntaxVisitorPath) =
         | SyntaxNode.SynPat(SynPat.As _ as wrapper) :: rest -> outermost wrapper rest
         | _ -> struct (pat, path)
 
+    let tryArgument (argument: SynPat) (headPath: SyntaxVisitorPath) =
+        match headPath with
+        | SyntaxNode.SynPat(SynPat.LongIdent(longDotId = SynLongIdent(id = ids); argPats = SynArgPats.Pats args)) :: SyntaxNode.SynBinding _ :: _ ->
+            match List.tryFindIndex (isSame argument) args, List.tryLast ids with
+            | Some group, Some name -> ValueSome(struct (name, group))
+            | _ -> ValueNone
+        | SyntaxNode.SynExpr(SynExpr.Lambda(parsedData = Some(args, _)) as lambda) :: rest ->
+            match List.tryFindIndex (isSame argument) args, tryLambdaOwner lambda rest with
+            | Some group, ValueSome name -> ValueSome(struct (name, group))
+            | _ -> ValueNone
+        | _ -> ValueNone
+
     let struct (argument, headPath) = outermost pat path
 
     match headPath with
-    | SyntaxNode.SynPat(SynPat.LongIdent(longDotId = SynLongIdent(id = ids); argPats = SynArgPats.Pats args)) :: SyntaxNode.SynBinding _ :: _ ->
-        match List.tryFindIndex (isSame argument) args, List.tryLast ids with
-        | Some group, Some name -> ValueSome(struct (name, group))
+    | SyntaxNode.SynPat(SynPat.Tuple(elementPats = elements) as tuple) :: rest ->
+        let struct (whole, wholeHeadPath) = outermost tuple rest
+
+        match tryArgument whole wholeHeadPath, List.tryFindIndex (isSame argument) elements with
+        | ValueSome(struct (name, group)), Some index -> ValueSome(struct (name, group, ValueSome index))
         | _ -> ValueNone
-    | SyntaxNode.SynExpr(SynExpr.Lambda(parsedData = Some(args, _)) as lambda) :: rest ->
-        match List.tryFindIndex (isSame argument) args, tryLambdaOwner lambda rest with
-        | Some group, ValueSome name -> ValueSome(struct (name, group))
-        | _ -> ValueNone
-    | _ -> ValueNone
+    | _ ->
+        tryArgument argument headPath
+        |> ValueOption.map (fun struct (name, group) -> struct (name, group, ValueNone))
 
 let private tryUseNode (tree: ParsedInput) (useRange: range) =
     let isUse (ident: Ident) =
@@ -351,17 +337,49 @@ let private tryPartiallyAppliedFunction (source: Source) (body: SynExpr) =
 
     tryForwardedFunction body |> ValueOption.filter isPartiallyApplied
 
-let private errorCount (checkResults: FSharpCheckFileResults) =
+/// Whether the parameter is generic: it takes a tuple of either kind, and every call keeps its own.
+let private isGenericParameter (mfv: FSharpMemberOrFunctionOrValue) (group: int) (index: int voption) =
+    if group >= mfv.CurriedParameterGroups.Count then
+        false
+    else
+        let parameters = mfv.CurriedParameterGroups[group]
+
+        match index with
+        | ValueSome index when index < parameters.Count -> parameters[index].Type.IsGenericParameter
+        | ValueNone when parameters.Count = 1 -> parameters[0].Type.IsGenericParameter
+        | _ -> false
+
+let private hasErrors (checkResults: FSharpCheckFileResults) =
     checkResults.Diagnostics
-    |> Seq.filter (fun d -> d.Severity = FSharpDiagnosticSeverity.Error)
-    |> Seq.length
+    |> Array.exists (fun d -> d.Severity = FSharpDiagnosticSeverity.Error)
+
+/// Whether the conversion leaves what other files see of the document as it was.
+let private keepsSignature (original: FSharpCheckFileResults) (converted: FSharpCheckFileResults) =
+    match original.GenerateSignature(), converted.GenerateSignature() with
+    | Some before, Some after -> String.Equals(before.ToString(), after.ToString(), StringComparison.Ordinal)
+    | _ -> false
+
+/// Whether no other file sees the declarations of the document: it compiles last, and no project depends on its project.
+let private isSeenByNoOtherFile (document: Document) =
+    cancellableTask {
+        let project = document.Project
+        let! _, _, _, options = project.GetFSharpCompilationOptionsAsync()
+
+        return
+            Array.tryLast options.SourceFiles
+            |> Option.exists (fun last -> String.Equals(last, document.FilePath, StringComparison.OrdinalIgnoreCase))
+            && project.Solution.GetProjectDependencyGraph().GetProjectsThatDirectlyDependOnThisProject(project.Id).Count = 0
+    }
 
 type private Engine(solution: Solution, toStruct: bool, userOpName: string) =
     let sources = Dictionary<DocumentId, Source>()
     let changes = Dictionary<DocumentId, ResizeArray<TextChange>>()
     let visited = HashSet<string>(StringComparer.Ordinal)
     let pending = Queue<Slot>()
+    let useDocuments = HashSet<DocumentId>()
     let mutable failed = false
+    // A converted value went where the propagation does not follow it.
+    let mutable unfollowed = false
 
     let isDeclaration (useRange: range) (declaration: range) =
         String.Equals(useRange.FileName, declaration.FileName, StringComparison.OrdinalIgnoreCase)
@@ -437,6 +455,8 @@ type private Engine(solution: Solution, toStruct: bool, userOpName: string) =
         else
             this.Add source (annotationChanges source.Text toStruct annotation)
 
+    member _.LoseTrack() = unfollowed <- true
+
     member _.Enqueue (key: string option) (slot: Slot) =
         match key with
         | Some key when visited.Add key -> pending.Enqueue slot
@@ -449,25 +469,32 @@ type private Engine(solution: Solution, toStruct: bool, userOpName: string) =
             && isValueSymbol symbolUse.Symbol
             ->
             this.Enqueue (keyOf "S" symbolUse.Symbol) (Slot.Value(symbolUse, source))
-        | _ -> ()
+        | _ -> this.LoseTrack()
 
     member this.EnqueueResult (source: Source) (name: Ident) =
-        match tryFunctionUse source name with
-        | ValueSome functionUse -> this.Enqueue (keyOf "R" functionUse.Symbol) (Slot.Result(functionUse, source))
-        | ValueNone -> ()
+        match symbolUseAt source name |> Option.map _.Symbol with
+        // A generic result takes either kind, as that of `failwith` does.
+        | Some(:? FSharpMemberOrFunctionOrValue as mfv) when mfv.ReturnParameter.Type.IsGenericParameter -> ()
+        | _ ->
+            match tryFunctionUse source name with
+            | ValueSome functionUse -> this.Enqueue (keyOf "R" functionUse.Symbol) (Slot.Result(functionUse, source))
+            | ValueNone -> this.LoseTrack()
 
     member this.EnqueueParameter (source: Source) (functionName: Ident) (group: int) (index: int voption) =
         match tryFunctionUse source functionName with
         | ValueSome functionUse ->
-            let position =
-                match index with
-                | ValueSome index -> $"{group}|{index}"
-                | ValueNone -> $"{group}"
+            match functionUse.Symbol with
+            | :? FSharpMemberOrFunctionOrValue as mfv when isGenericParameter mfv group index -> this.LoseTrack()
+            | _ ->
+                let position =
+                    match index with
+                    | ValueSome index -> $"{group}|{index}"
+                    | ValueNone -> $"{group}"
 
-            this.Enqueue
-                (keyOf "P" functionUse.Symbol |> Option.map (fun key -> $"{key}|{position}"))
-                (Slot.Parameter(functionUse, source, group, index))
-        | ValueNone -> ()
+                this.Enqueue
+                    (keyOf "P" functionUse.Symbol |> Option.map (fun key -> $"{key}|{position}"))
+                    (Slot.Parameter(functionUse, source, group, index))
+        | ValueNone -> this.LoseTrack()
 
     member this.EnqueueNamedParameter (source: Source) (methodName: Ident) (group: int) (parameterName: Ident) =
         match symbolUseAt source methodName |> Option.map _.Symbol with
@@ -477,8 +504,8 @@ type private Engine(solution: Solution, toStruct: bool, userOpName: string) =
             match parameters |> Seq.tryFindIndexV (hasName parameterName.idText) with
             | ValueSome _ when parameters.Count = 1 -> this.EnqueueParameter source methodName group ValueNone
             | ValueSome index -> this.EnqueueParameter source methodName group (ValueSome index)
-            | ValueNone -> ()
-        | _ -> ()
+            | ValueNone -> this.LoseTrack()
+        | _ -> this.LoseTrack()
 
     member this.IntoPattern (source: Source) (pat: SynPat) (path: SyntaxVisitorPath) =
         match pat with
@@ -492,7 +519,8 @@ type private Engine(solution: Solution, toStruct: bool, userOpName: string) =
         | SynPat.As(lhsPat = lhs; rhsPat = rhs) ->
             this.IntoPattern source lhs (SyntaxNode.SynPat pat :: path)
             this.IntoPattern source rhs (SyntaxNode.SynPat pat :: path)
-        | _ -> ()
+        | SynPat.Wild _ -> ()
+        | _ -> this.LoseTrack()
 
     member this.FlowOut (source: Source) (node: SynExpr) (path: SyntaxVisitorPath) =
         match path with
@@ -521,22 +549,25 @@ type private Engine(solution: Solution, toStruct: bool, userOpName: string) =
             ->
             this.FlowOutOfBranch source container rest
         | SyntaxNode.SynExpr(SynExpr.Lambda(parsedData = Some(_, body)) as lambda) :: rest when isSame body node ->
-            tryLambdaOwner lambda rest |> ValueOption.iter (this.EnqueueResult source)
+            match tryLambdaOwner lambda rest with
+            | ValueSome name -> this.EnqueueResult source name
+            | ValueNone -> this.LoseTrack()
         | SyntaxNode.SynExpr(NameEqualsValue(struct (parameterName, value))) :: rest when isSame value node ->
             this.FlowOutOfNamedArgument source parameterName rest
         | SyntaxNode.SynExpr(SynExpr.App(isInfix = false; funcExpr = funcExpr; argExpr = argument)) :: _ when isSame argument node ->
-            tryCallee funcExpr 0
-            |> ValueOption.iter (fun struct (name, group) -> this.EnqueueParameter source name group ValueNone)
+            match tryCallee funcExpr 0 with
+            | ValueSome(struct (name, group)) -> this.EnqueueParameter source name group ValueNone
+            | ValueNone -> this.LoseTrack()
         | SyntaxNode.SynExpr(SynExpr.Tuple(exprs = exprs)) :: SyntaxNode.SynExpr(SynExpr.Paren _ as paren) :: SyntaxNode.SynExpr(SynExpr.App(
             isInfix = false; funcExpr = funcExpr; argExpr = argument)) :: _ when isSame argument paren ->
             match tryCallee funcExpr 0, List.tryFindIndex (isSame node) exprs with
             | ValueSome(struct (name, group)), Some index -> this.EnqueueParameter source name group (ValueSome index)
-            | _ -> ()
+            | _ -> this.LoseTrack()
         | SyntaxNode.SynExpr(SynExpr.Record(recordFields = fields)) :: _ -> this.FlowOutOfRecordField source node fields
         | SyntaxNode.SynExpr(SynExpr.Match(expr = scrutinee; clauses = clauses) as matchExpr) :: rest when isSame scrutinee node ->
             for SynMatchClause(pat = pat) as clause in clauses do
                 this.IntoPattern source pat (SyntaxNode.SynMatchClause clause :: SyntaxNode.SynExpr matchExpr :: rest)
-        | _ -> ()
+        | _ -> this.LoseTrack()
 
     member this.FlowOutOfBranch (source: Source) (container: SynExpr) (path: SyntaxVisitorPath) =
         this.Retarget source container path
@@ -548,18 +579,24 @@ type private Engine(solution: Solution, toStruct: bool, userOpName: string) =
             isInfix = false; funcExpr = funcExpr; argExpr = argument)) :: _
         | SyntaxNode.SynExpr(SynExpr.Paren _ as paren) :: SyntaxNode.SynExpr(SynExpr.App(
             isInfix = false; funcExpr = funcExpr; argExpr = argument)) :: _ when isSame argument paren ->
-            tryCallee funcExpr 0
-            |> ValueOption.iter (fun struct (methodName, group) -> this.EnqueueNamedParameter source methodName group parameterName)
-        | _ -> ()
+            match tryCallee funcExpr 0 with
+            | ValueSome(struct (methodName, group)) -> this.EnqueueNamedParameter source methodName group parameterName
+            | ValueNone -> this.LoseTrack()
+        | _ -> this.LoseTrack()
 
     member this.FlowOutOfRecordField (source: Source) (node: SynExpr) (fields: SynExprRecordFieldOrSpread list) =
-        for field in fields do
-            match field with
-            | SynExprRecordFieldOrSpread.Field(field = SynExprRecordField(fieldName = (SynLongIdent(id = ids), _); expr = Some value)) when
-                isSame value node
-                ->
-                List.tryLast ids |> Option.iter (this.EnqueueValue source)
-            | _ -> ()
+        let field =
+            fields
+            |> List.tryPick (function
+                | SynExprRecordFieldOrSpread.Field(field = SynExprRecordField(fieldName = (SynLongIdent(id = ids), _); expr = Some value)) when
+                    isSame value node
+                    ->
+                    List.tryLast ids
+                | _ -> None)
+
+        match field with
+        | Some field -> this.EnqueueValue source field
+        | None -> this.LoseTrack()
 
     member this.Retarget (source: Source) (expr: SynExpr) (path: SyntaxVisitorPath) =
         let childPath = SyntaxNode.SynExpr expr :: path
@@ -575,8 +612,9 @@ type private Engine(solution: Solution, toStruct: bool, userOpName: string) =
         | SynExpr.LongIdent(longDotId = SynLongIdent(id = ids))
         | SynExpr.DotGet(longDotId = SynLongIdent(id = ids)) -> List.tryLast ids |> Option.iter (this.EnqueueValue source)
         | SynExpr.App(isInfix = false) ->
-            tryCallee expr 0
-            |> ValueOption.iter (fun struct (name, _) -> this.EnqueueResult source name)
+            match tryCallee expr 0 with
+            | ValueSome(struct (name, _)) -> this.EnqueueResult source name
+            | ValueNone -> this.LoseTrack()
         | SynExpr.IfThenElse(thenExpr = thenExpr; elseExpr = Some elseExpr) ->
             this.Retarget source thenExpr childPath
             this.Retarget source elseExpr childPath
@@ -587,7 +625,9 @@ type private Engine(solution: Solution, toStruct: bool, userOpName: string) =
             this.RetargetResults source handlers childPath
         | SynExpr.Sequential(expr2 = last) -> this.Retarget source last childPath
         | SynExpr.LetOrUse letOrUse -> this.Retarget source letOrUse.Body childPath
-        | _ -> ()
+        // A tuple that this has already converted, or one that is an argument list, produces no other value.
+        | SynExpr.Tuple _ -> ()
+        | _ -> this.LoseTrack()
 
     member this.RetargetValue (source: Source) (struct (value, path): struct (SynExpr * SyntaxVisitorPath)) =
         this.Retarget source value path
@@ -603,54 +643,82 @@ type private Engine(solution: Solution, toStruct: bool, userOpName: string) =
     member this.Define (source: Source) (declaration: range) =
         let isDeclared = startsAt declaration.Start
 
-        ((), source.Tree)
-        ||> ParsedInput.fold (fun () path node -> this.DefineAt source isDeclared path node)
+        let isDefined =
+            (false, source.Tree)
+            ||> ParsedInput.fold (fun isDefined path node -> this.DefineAt source isDeclared path node || isDefined)
 
-    member this.DefineAt (source: Source) (isDeclared: Ident -> bool) (path: SyntaxVisitorPath) (node: SyntaxNode) =
+        if not isDefined then
+            this.LoseTrack()
+
+    /// Converts what gives the declared name its value, and tells whether the node is what does.
+    member this.DefineAt (source: Source) (isDeclared: Ident -> bool) (path: SyntaxVisitorPath) (node: SyntaxNode) : bool =
         match node with
         | SyntaxNode.SynBinding(SynBinding(headPat = headPat; expr = body)) when tryPatternIdent headPat |> ValueOption.exists isDeclared ->
             this.Retarget source body (node :: path)
+            true
         | SyntaxNode.SynExpr(SynExpr.Match(expr = scrutinee; clauses = clauses)) when
             clauses
             |> List.exists (fun (SynMatchClause(pat = pat)) -> tryPatternIdent pat |> ValueOption.exists isDeclared)
             ->
             this.Retarget source scrutinee (node :: path)
+            true
         | SyntaxNode.SynPat(SynPat.As(lhsPat = lhs; rhsPat = rhs) as pat) when
             tryPatternIdent lhs |> ValueOption.exists isDeclared
             || tryPatternIdent rhs |> ValueOption.exists isDeclared
             ->
-            tryMatchedExpression pat path |> ValueOption.iter (this.FromMatched source)
+            let matched = tryMatchedExpression pat path
+            matched |> ValueOption.iter (this.FromMatched source)
+            matched.IsSome
         | SyntaxNode.SynPat(SynPat.Typed(pat = inner; targetType = annotation)) when tryPatternIdent inner |> ValueOption.exists isDeclared ->
             this.AddAnnotation source annotation
+            false
+        // A parameter gets its value from the calls of the function.
+        | SyntaxNode.SynPat((SynPat.Named(ident = SynIdent(ident, _)) | SynPat.OptionalVal(ident, _)) as pat) when isDeclared ident ->
+            match tryParameterOf pat path with
+            | ValueSome(struct (name, group, index)) ->
+                this.EnqueueParameter source name group index
+                true
+            | ValueNone -> false
+        // A field gets its value where the record is built, which the uses of the field include.
         | SyntaxNode.SynTypeDefn(SynTypeDefn(
             typeRepr = SynTypeDefnRepr.Simple(SynTypeDefnSimpleRepr.Record(recordFieldsAndSpreads = fields), _))) ->
+            let mutable isField = false
+
             for field in fields do
                 match field with
                 | SynFieldOrSpread.Field(SynField(idOpt = Some ident; fieldType = annotation)) when isDeclared ident ->
                     this.AddAnnotation source annotation
+                    isField <- true
                 | _ -> ()
-        | _ -> ()
+
+            isField
+        | _ -> false
 
     member this.DefineResult (source: Source) (declaration: range) =
-        ((), source.Tree)
-        ||> ParsedInput.fold (fun () path node ->
-            match node with
-            | SyntaxNode.SynBinding(SynBinding(headPat = SynPat.LongIdent(longDotId = SynLongIdent(id = ids)); expr = body)) when
-                List.tryLast ids |> Option.exists (startsAt declaration.Start)
-                ->
-                this.Retarget source body (node :: path)
-            | _ -> ())
+        let isDefined =
+            (false, source.Tree)
+            ||> ParsedInput.fold (fun isDefined path node ->
+                match node with
+                | SyntaxNode.SynBinding(SynBinding(headPat = SynPat.LongIdent(longDotId = SynLongIdent(id = ids)); expr = body)) when
+                    List.tryLast ids |> Option.exists (startsAt declaration.Start)
+                    ->
+                    this.Retarget source body (node :: path)
+                    true
+                | _ -> isDefined)
 
         match tryNamedBinding source.Tree declaration with
         | ValueSome(struct (body, bodyPath)) -> this.DefineNamedResult source body bodyPath
-        | ValueNone -> ()
+        | ValueNone ->
+            if not isDefined then
+                this.LoseTrack()
 
     member this.DefineNamedResult (source: Source) (body: SynExpr) (bodyPath: SyntaxVisitorPath) =
         match tryLambda body bodyPath with
         | ValueSome(struct (_, result, resultPath)) -> this.Retarget source result resultPath
         | ValueNone ->
-            tryPartiallyAppliedFunction source body
-            |> ValueOption.iter (fun struct (callee, _) -> this.EnqueueResult source callee)
+            match tryPartiallyAppliedFunction source body with
+            | ValueSome(struct (callee, _)) -> this.EnqueueResult source callee
+            | ValueNone -> this.LoseTrack()
 
     member this.ForEachUse (symbolUse: FSharpSymbolUse) (source: Source) (declaration: range) (visit: Source -> range -> unit) =
         cancellableTask {
@@ -658,6 +726,7 @@ type private Engine(solution: Solution, toStruct: bool, userOpName: string) =
 
             for useDocument, useRange in uses do
                 if not (isDeclaration useRange declaration) then
+                    useDocuments.Add useDocument.Id |> ignore
                     let! useSource = this.Load useDocument
                     visit useSource useRange
         }
@@ -676,8 +745,9 @@ type private Engine(solution: Solution, toStruct: bool, userOpName: string) =
         match tryRecordFieldValue useSource.Tree useRange with
         | Some(value, path) -> this.Retarget useSource value path
         | None ->
-            tryUseNode useSource.Tree useRange
-            |> Option.iter (fun (node, path) -> this.FlowOut useSource node path)
+            match tryUseNode useSource.Tree useRange with
+            | Some(node, path) -> this.FlowOut useSource node path
+            | None -> this.LoseTrack()
 
     member this.ProcessResult (functionUse: FSharpSymbolUse) (source: Source) =
         cancellableTask {
@@ -698,8 +768,8 @@ type private Engine(solution: Solution, toStruct: bool, userOpName: string) =
             | ValueNone ->
                 match tryForwardingBinding node path 0 with
                 | ValueSome(struct (name, applied)) when applied < groups -> this.EnqueueResult useSource name
-                | _ -> ()
-        | None -> ()
+                | _ -> this.LoseTrack()
+        | None -> this.LoseTrack()
 
     member this.ProcessParameter (functionUse: FSharpSymbolUse) (source: Source) (group: int) (index: int voption) =
         cancellableTask {
@@ -715,13 +785,19 @@ type private Engine(solution: Solution, toStruct: bool, userOpName: string) =
 
     member this.DefineParameter (definition: Source) (declaration: range) (group: int) (index: int voption) =
         match tryParameterPattern definition.Tree declaration group index with
-        | ValueSome(struct (SynPat.Tuple _ as parameter, parameterPath)) when isParameterList parameter parameterPath -> false
+        | ValueSome(struct (SynPat.Tuple _ as parameter, parameterPath)) when isParameterList parameter parameterPath ->
+            this.LoseTrack()
+            false
         | ValueSome(struct (parameter, parameterPath)) ->
             match parameter with
             | SynPat.Typed _
             | SynPat.As _ -> this.IntoPattern definition parameter parameterPath
             | SynPat.Tuple _ -> this.AddOrFail definition (tryPatChanges definition.Text toStruct parameter parameterPath)
-            | _ -> ()
+            | SynPat.Named _
+            | SynPat.OptionalVal _
+            | SynPat.Attrib _
+            | SynPat.Wild _ -> ()
+            | _ -> this.LoseTrack()
 
             tryPatternIdent parameter |> ValueOption.iter (this.EnqueueValue definition)
             true
@@ -736,7 +812,9 @@ type private Engine(solution: Solution, toStruct: bool, userOpName: string) =
         | ValueSome(struct (callee, applied)) ->
             this.EnqueueParameter definition callee (group + applied) index
             true
-        | ValueNone -> false
+        | ValueNone ->
+            this.LoseTrack()
+            false
 
     member this.FlowOutOfParameterUse
         (parameterName: string option)
@@ -749,13 +827,14 @@ type private Engine(solution: Solution, toStruct: bool, userOpName: string) =
         | Some(node, path) ->
             match tryArgumentInGroup node path group with
             | ValueSome(struct (argument, argumentPath)) ->
-                tryArgumentValue parameterName index argument argumentPath
-                |> ValueOption.iter (this.RetargetValue useSource)
+                match tryArgumentValue parameterName index argument argumentPath with
+                | ValueSome value -> this.RetargetValue useSource value
+                | ValueNone -> this.LoseTrack()
             | ValueNone ->
                 match tryForwardingBinding node path 0 with
                 | ValueSome(struct (name, applied)) when applied <= group -> this.EnqueueParameter useSource name (group - applied) index
-                | _ -> ()
-        | None -> ()
+                | _ -> this.LoseTrack()
+        | None -> this.LoseTrack()
 
     member this.Seed (source: Source) (caretNode: CaretNode) =
         match caretNode with
@@ -768,41 +847,53 @@ type private Engine(solution: Solution, toStruct: bool, userOpName: string) =
             for annotation in annotationsOn tuple path do
                 this.AddAnnotation source annotation
 
-            match tryMatchedExpression tuple path, tryWholeArgument tuple path with
+            match tryMatchedExpression tuple path, tryParameterOf tuple path with
             | ValueSome matched, _ -> this.FromMatched source matched
-            | ValueNone, ValueSome(struct (name, group)) -> this.EnqueueParameter source name group ValueNone
-            | ValueNone, ValueNone -> ()
+            | ValueNone, ValueSome(struct (name, group, index)) -> this.EnqueueParameter source name group index
+            | ValueNone, ValueNone -> this.LoseTrack()
         | CaretNode.Type(tuple, annotated, isWholeAnnotation) ->
             this.Add source (typeChanges source.Text toStruct isWholeAnnotation tuple)
 
             if isWholeAnnotation then
                 this.SeedAnnotated source annotated
+            else
+                this.LoseTrack()
 
     member this.SeedAnnotated (source: Source) (annotated: Annotated) =
         match annotated with
         | Annotated.Pattern(SynPat.Typed(pat = inner) as pat, path) -> this.SeedTypedPattern source pat inner path
-        | Annotated.Pattern _ -> ()
+        | Annotated.Pattern _ -> this.LoseTrack()
         | Annotated.Expression(expr, path) ->
             this.Retarget source expr path
             this.FlowOut source expr path
         | Annotated.Return(SynBinding(headPat = FunctionHead name)) -> this.EnqueueResult source name
-        | Annotated.Return(SynBinding(headPat = headPat)) -> tryPatternIdent headPat |> ValueOption.iter (this.EnqueueValue source)
+        | Annotated.Return(SynBinding(headPat = headPat)) ->
+            match tryPatternIdent headPat with
+            | ValueSome ident -> this.EnqueueValue source ident
+            | ValueNone -> this.LoseTrack()
         | Annotated.Field(SynField(idOpt = Some ident)) -> this.EnqueueValue source ident
-        | Annotated.Field _ -> ()
+        | Annotated.Field _ -> this.LoseTrack()
 
     member this.SeedTypedPattern (source: Source) (pat: SynPat) (inner: SynPat) (path: SyntaxVisitorPath) =
+        let parameter = tryParameterOf pat path
+
         match tryPatternIdent inner with
         | ValueSome ident -> this.EnqueueValue source ident
         | ValueNone ->
             this.IntoPattern source inner (SyntaxNode.SynPat pat :: path)
-            tryMatchedExpression pat path |> ValueOption.iter (this.RetargetValue source)
 
-        tryParameterPosition pat path
+            match tryMatchedExpression pat path with
+            | ValueSome matched -> this.RetargetValue source matched
+            | ValueNone ->
+                if parameter.IsNone then
+                    this.LoseTrack()
+
+        parameter
         |> ValueOption.iter (fun struct (name, group, index) -> this.EnqueueParameter source name group index)
 
-    // A use the propagation cannot follow shows up as an error. The checker reads the other files from disk,
-    // so only a conversion that stays in one document can be checked.
-    member _.StillCompiles(converted: Solution) =
+    // A use the propagation cannot follow shows up as an error in the converted file. Another file is read from disk,
+    // so what was lost must not be visible there.
+    member _.IsSafe(converted: Solution) =
         cancellableTask {
             let changed =
                 [
@@ -814,8 +905,18 @@ type private Engine(solution: Solution, toStruct: bool, userOpName: string) =
             match changed with
             | [ documentId ] ->
                 let! _, checkResults = converted.GetDocument(documentId).GetFSharpParseAndCheckResultsAsync userOpName
-                return errorCount checkResults <= errorCount sources[documentId].Check
-            | _ -> return true
+
+                if hasErrors checkResults then
+                    return false
+                elif not unfollowed then
+                    return true
+                elif useDocuments |> Seq.exists (fun useDocument -> useDocument <> documentId) then
+                    return false
+                elif keepsSignature sources[documentId].Check checkResults then
+                    return true
+                else
+                    return! isSeenByNoOtherFile sources[documentId].Document
+            | _ -> return not unfollowed
         }
 
     member this.Run(document: Document, caretNode: CaretNode) =
@@ -846,8 +947,8 @@ type private Engine(solution: Solution, toStruct: bool, userOpName: string) =
 
             match result with
             | ValueSome converted when not failed ->
-                let! compiles = this.StillCompiles converted
-                return if compiles then result else ValueNone
+                let! isSafe = this.IsSafe converted
+                return if isSafe then result else ValueNone
             | _ -> return ValueNone
         }
 

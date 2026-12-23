@@ -1,5 +1,10 @@
 module FSharp.Editor.Tests.Refactors.ConvertTupleTests
 
+open System.Collections.Generic
+
+open Microsoft.CodeAnalysis.CodeActions
+open Microsoft.CodeAnalysis.CodeRefactorings
+open Microsoft.CodeAnalysis.Text
 open Microsoft.VisualStudio.FSharp.Editor
 
 open Xunit
@@ -82,7 +87,7 @@ let pair = struct (3, 4)
 let total = sum pair + sum struct (1, 2)
 """
 
-    convertsBothWays [ "int * int" ] reference structs
+    convertsBothWays [ "int * int"; "a, b" ] reference structs
 
 [<Theory>]
 [<InlineData("""
@@ -203,15 +208,95 @@ let pair = struct (1, 2)
         definitionAfter
     )
 
+[<Theory>]
+[<InlineData("""
+let pair = (1, 2)
+let first = fst pair
+""",
+             "1, 2")>]
+[<InlineData("""
+let pair: int * int = struct (1, 2)
+let first = fst pair
+""",
+             "int * int")>]
+let ``No action when a use cannot be followed`` (code: string, marker: string) = Assert.Empty(actionsAt code marker)
+
 [<Fact>]
-let ``No action when a use cannot be followed`` () =
+let ``Function with a failing branch converts across files`` () =
+    let definition =
+        """
+module A
+
+let parse flag = if flag then (1, 2) else failwith "no"
+"""
+
     let code =
         """
+module B
+
+let (a, b) = A.parse true
+"""
+
+    let struct (codeAfter, definitionAfter) =
+        refactoredAcrossFiles (new FSharpConvertTupleRefactoring()) definition code "a, b"
+
+    Assert.Contains("let struct (a, b) = A.parse true", codeAfter)
+    Assert.Contains("then struct (1, 2) else failwith \"no\"", definitionAfter)
+
+// Another file that uses the value keeps its own reference tuple uses, which the check of one file does not see.
+[<Fact>]
+let ``No action when a use in another file cannot be followed`` () =
+    let declaring =
+        """
+module A
+
+let pair = (1, 2)
+"""
+
+    let using =
+        """
+module B
+
+let first = fst A.pair
+"""
+
+    use context = TestContext.CreateWithCodeAndDependency using declaring
+    let document = (context.Solution.Projects |> Seq.head).Documents |> Seq.head
+    let actions = List<CodeAction>()
+
+    let refactoringContext =
+        CodeRefactoringContext(
+            document,
+            TextSpan(positionOf declaring "1, 2", 1),
+            (fun action -> actions.Add action),
+            context.CancellationToken
+        )
+
+    (new FSharpConvertTupleRefactoring()).ComputeRefactoringsAsync(refactoringContext)
+    |> fun task -> task.GetAwaiter().GetResult()
+
+    Assert.Empty actions
+
+[<Fact>]
+let ``No action when a use in the declaring file cannot be followed`` () =
+    let declaring =
+        """
+module A
+
 let pair = (1, 2)
 let first = fst pair
 """
 
-    Assert.Empty(actionsAt code "1, 2")
+    let code =
+        """
+module B
+
+let (a, b) = A.pair
+"""
+
+    use context = TestContext.CreateWithCodeAndDependency code declaring
+
+    Assert.Empty(tryGetRefactoringActions code (positionOf code "a, b") context (new FSharpConvertTupleRefactoring()))
 
 [<Theory>]
 [<InlineData("int * int")>]
@@ -405,6 +490,75 @@ let total = sum struct (1, 2)
 """)>]
 let ``Annotated tuple pattern converts with its annotation and the value it takes apart`` (reference: string, structs: string) =
     convertsBothWays [ "a, b"; "int * int"; "1, 2" ] reference structs
+
+[<Theory>]
+[<InlineData("""
+let sum (p: int * int) =
+    let (a, b) = p in a + b
+
+let pair = (3, 4)
+let total = sum pair + sum (1, 2)
+""",
+             """
+let sum (p: struct (int * int)) =
+    let struct (a, b) = p in a + b
+
+let pair = struct (3, 4)
+let total = sum pair + sum struct (1, 2)
+""")>]
+[<InlineData("""
+type Calc() =
+    member _.Sum(p) =
+        let (a, b) = p in a + b
+
+let total = Calc().Sum(p = (1, 2))
+""",
+             """
+type Calc() =
+    member _.Sum(p) =
+        let struct (a, b) = p in a + b
+
+let total = Calc().Sum(p = struct (1, 2))
+""")>]
+let ``Pattern taking a parameter apart converts the arguments of every call`` (reference: string, structs: string) =
+    convertsBothWays [ "a, b" ] reference structs
+
+[<Theory>]
+[<InlineData("""
+let relay x = x
+let first = relay (1, 2)
+let second = relay ("x", "y")
+""",
+             "1, 2",
+             """
+let relay x = x
+let first = relay struct (1, 2)
+let second = relay ("x", "y")
+""")>]
+let ``Generic parameter keeps the arguments of the other calls`` (reference: string, marker: string, structs: string) =
+    convertsBothWays [ marker ] reference structs
+
+[<Theory>]
+[<InlineData("""
+let sum ((a, b), c) = a + b + c
+let total = sum ((1, 2), 3)
+""",
+             """
+let sum (struct (a, b), c) = a + b + c
+let total = sum (struct (1, 2), 3)
+""")>]
+[<InlineData("""
+let sum ((a, b) as p, c) = a + b + c
+let pair = (1, 2)
+let total = sum (pair, 3)
+""",
+             """
+let sum (struct (a, b) as p, c) = a + b + c
+let pair = struct (1, 2)
+let total = sum (pair, 3)
+""")>]
+let ``Tuple pattern nested in a parameter converts the matching argument of every call`` (reference: string, structs: string) =
+    convertsBothWays [ "a, b" ] reference structs
 
 [<Theory>]
 [<InlineData("""
