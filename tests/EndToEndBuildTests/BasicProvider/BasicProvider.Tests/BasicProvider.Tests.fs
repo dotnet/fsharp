@@ -46,29 +46,42 @@ module OtherModule =
 
 let duplicatedTypes =
     [ for t in [ typeof<Duplicated1>; typeof<Duplicated2>; typeof<OtherModule.Duplicated3> ] do
-        t, [| "MyProperty"; "MyStaticProperty" |]
+        t, [| "MyProperty"; "MyStaticProperty" |], [| "MyEvent" |]
         for n in t.GetNestedTypes() do
-            n, [| "InnerProperty" |] ]
+            n, [| "InnerProperty" |], [||] ]
 
-let duplicatedTypeData = TheoryData<System.Type, string[]>(duplicatedTypes |> List.map (fun (t, properties) -> struct (t, properties)))
+let duplicatedTypeData =
+    TheoryData<System.Type, string[], string[]>(duplicatedTypes |> List.map (fun (t, properties, events) -> struct (t, properties, events)))
 
 [<Theory; MemberData(nameof duplicatedTypeData)>]
-let ``Accessors of a duplicated generative type belong to that type`` (t: System.Type, properties: string[]) =
+let ``Accessors of a duplicated generative type belong to that type`` (t: System.Type, properties: string[], events: string[]) =
     let flags =
         System.Reflection.BindingFlags.Public ||| System.Reflection.BindingFlags.NonPublic
         ||| System.Reflection.BindingFlags.Instance ||| System.Reflection.BindingFlags.Static
         ||| System.Reflection.BindingFlags.DeclaredOnly
     for name in properties do
-        let getter = t.GetProperty(name, flags).GetMethod
-        Assert.NotNull getter
-        Assert.Equal(t, getter.DeclaringType)
-    for e in t.GetEvents flags do
-        Assert.Equal(t, e.AddMethod.DeclaringType)
-        Assert.Equal(t, e.RemoveMethod.DeclaringType)
+        let property = t.GetProperty(name, flags)
+        Assert.NotNull property
+        Assert.NotNull property.GetMethod
+        Assert.Equal(t, property.GetMethod.DeclaringType)
+    for name in events do
+        let event = t.GetEvent(name, flags)
+        Assert.NotNull event
+        Assert.Equal(t, event.AddMethod.DeclaringType)
+        Assert.Equal(t, event.RemoveMethod.DeclaringType)
 
 [<Fact>]
+let ``Attribute arguments of a duplicated generative type name provided types that stay in place without their temporary assembly`` () =
+    for t, _, _ in duplicatedTypes do
+        if isNull t.DeclaringType then
+            Assert.Single(t.GetCustomAttributes(typeof<System.Diagnostics.DebuggerTypeProxyAttribute>, false)) |> ignore
+    // Test hosts resolve unknown assembly names leniently, so check the serialized type name itself.
+    let image = System.Text.Encoding.UTF8.GetString(System.IO.File.ReadAllBytes typeof<Duplicated1>.Assembly.Location)
+    Assert.Contains("BasicProvider.GenerativeTypeProxy", image, System.StringComparison.Ordinal)
+    Assert.DoesNotContain("BasicProvider.GenerativeTypeProxy, ", image, System.StringComparison.Ordinal)
+[<Fact>]
 let ``Duplicated generative types are distinct and keep their behaviour`` () =
-    Assert.Equal(6, duplicatedTypes |> List.map fst |> List.distinct |> List.length)
+    Assert.Equal(6, duplicatedTypes |> List.map (fun (t, _, _) -> t) |> List.distinct |> List.length)
     Assert.Equal("inst", Duplicated1().MyProperty)
     Assert.Equal("static", Duplicated2.MyStaticProperty)
     Assert.Equal("meth", OtherModule.Duplicated3().MyMethod())

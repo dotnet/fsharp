@@ -92,6 +92,16 @@ type BasicGenerativeProvider (config : TypeProviderConfig) as this =
     let generativeType =
         let asm = ProvidedAssembly()
         let t = ProvidedTypeDefinition(asm, ns, "GenerativeType", Some typeof<obj>, isErased=false)
+        let proxy = ProvidedTypeDefinition(asm, ns, "GenerativeTypeProxy", Some typeof<obj>, isErased=false)
+        proxy.AddMember(ProvidedConstructor([ ProvidedParameter("value", typeof<obj>) ], invokeCode = fun _ -> <@@ () @@>))
+        let typeT = this.TargetContext.ConvertSourceTypeToTarget typeof<System.Type>
+        let proxyAttributeCtorT =
+            this.TargetContext.ConvertSourceTypeToTarget(typeof<System.Diagnostics.DebuggerTypeProxyAttribute>).GetConstructor([| typeT |])
+        t.AddCustomAttribute {
+            new CustomAttributeData() with
+                member _.Constructor = proxyAttributeCtorT
+                member _.ConstructorArguments = [| CustomAttributeTypedArgument(typeT, proxy) |] :> _
+                member _.NamedArguments = [||] :> _ }
         t.AddMember(ProvidedConstructor([], invokeCode = fun _ -> <@@ () @@>))
         t.AddMember(ProvidedProperty("MyProperty", typeof<string>, getterCode = fun _ -> <@@ "inst" @@>))
         t.AddMember(ProvidedProperty("MyStaticProperty", typeof<string>, isStatic = true, getterCode = fun _ -> <@@ "static" @@>))
@@ -105,7 +115,7 @@ type BasicGenerativeProvider (config : TypeProviderConfig) as this =
         inner.AddMember(ProvidedConstructor([], invokeCode = fun _ -> <@@ () @@>))
         inner.AddMember(ProvidedProperty("InnerProperty", typeof<string>, getterCode = fun _ -> <@@ "inner" @@>))
         t.AddMember inner
-        asm.AddTypes [ t ]
+        asm.AddTypes [ t; proxy ]
         t
 
     do

@@ -574,22 +574,35 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                                 (k, v)
                     ]
 
-            // Qualify the references each provider-generated assembly makes to its own types: definitions relocated out of
-            // different provided assemblies end up side by side, so a local reference no longer identifies its target.
-            let providerGeneratedILModules =
-                providerGeneratedILModules
-                |> List.map (fun ((ccu, ilOrigScopeRef, ilModule), _) ->
-                    let qualifyLocalScopeRef (scoref: ILScopeRef) =
-                        if scoref.IsLocalRef then ilOrigScopeRef else scoref
+            let providerGeneratedAssemblyNames =
+                Collections.Generic.HashSet<string>(
+                    seq {
+                        for _, (ilAssemName, _) in providerGeneratedILModules do
+                            ilAssemName
+                    },
+                    StringComparer.Ordinal
+                )
 
-                    let ilModule =
-                        Morphs.morphILScopeRefsInILModuleMemoized TcGlobals.IsInEmbeddableKnownSet qualifyLocalScopeRef ilModule
+            let providerGeneratedILModules = providerGeneratedILModules |> List.map fst
 
-                    (ccu, ilOrigScopeRef, ilModule))
+            let qualifyLocalTypeRef (ilOrigScopeRef: ILScopeRef) (tref: ILTypeRef) =
+                if tref.Scope.IsLocalRef then
+                    ILTypeRef.Create(ilOrigScopeRef, tref.Enclosing, tref.Name)
+                else
+                    tref
 
-            let rewriteTypeRef (overrides: Collections.Generic.IDictionary<ILTypeRef, ILTypeRef>) (tref: ILTypeRef) =
+            // Definitions relocated out of different provided assemblies end up side by side, so a local reference is first
+            // resolved in the assembly of the definition holding it. References to types that stay in place become local,
+            // as all provider-generated modules get merged.
+            let rewriteTypeRef
+                (ilOrigScopeRef: ILScopeRef)
+                (overrides: Collections.Generic.IDictionary<ILTypeRef, ILTypeRef>)
+                (tref: ILTypeRef)
+                =
                 if debugStaticLinking then
                     printfn "deciding whether to rewrite type ref %A" tref.QualifiedName
+
+                let tref = qualifyLocalTypeRef ilOrigScopeRef tref
 
                 match overrides.TryGetValue tref with
                 | true, v -> v
@@ -600,6 +613,8 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                             printfn "rewriting type ref %A to %A" tref.QualifiedName v.QualifiedName
 
                         v
+                    | _ when providerGeneratedAssemblyNames.Contains(getNameOfScopeRef tref.Scope) ->
+                        ILTypeRef.Create(ILScopeRef.Local, tref.Enclosing, tref.Name)
                     | _ -> tref
 
             // Relocate provider generated type definitions into the expected shape for the [<Generate>] declarations in an assembly
@@ -648,8 +663,15 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                             | access -> access
                         )
 
-                    let rec buildRelocatedGeneratedType (ProviderGeneratedType(ilOrigTyRef, ilTgtTyRef, ch)) =
+                    let morphTypeDef (ilOrigTyRef: ILTypeRef) overrides tdef =
+                        Morphs.morphILTypeRefsInILTypeDefMemoized
+                            TcGlobals.IsInEmbeddableKnownSet
+                            (rewriteTypeRef ilOrigTyRef.Scope overrides)
+                            tdef
+
+                    let rec buildRelocatedGeneratedType overrides (ProviderGeneratedType(ilOrigTyRef, ilTgtTyRef, ch)) =
                         let isNested = not (isNil ilTgtTyRef.Enclosing)
+                        let nestedTypes = mkILTypeDefs (List.map (buildRelocatedGeneratedType overrides) ch)
 
                         match allTypeDefsInProviderGeneratedAssemblies.TryGetValue ilOrigTyRef with
                         | true, ilOrigTypeDef ->
@@ -662,10 +684,10 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                                 else
                                     ilOrigTypeDef
 
-                            ilOrigTypeDef.With(
-                                name = ilTgtTyRef.Name,
-                                nestedTypes = mkILTypeDefs (List.map buildRelocatedGeneratedType ch)
-                            )
+                            let ilTypeDef =
+                                morphTypeDef ilOrigTyRef overrides (ilOrigTypeDef.With(nestedTypes = emptyILTypeDefs))
+
+                            ilTypeDef.With(name = ilTgtTyRef.Name, nestedTypes = nestedTypes)
                         | _ ->
                             // If there is no matching IL type definition, then make a simple container class
                             if debugStaticLinking then
@@ -680,26 +702,24 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                                  else
                                      ILTypeDefAccess.Public)
 
-                            let tdefs = mkILTypeDefs (List.map buildRelocatedGeneratedType ch)
-
                             mkILSimpleClass
                                 ilGlobals
                                 (ilTgtTyRef.Name,
                                  access,
                                  emptyILMethods,
                                  emptyILFields,
-                                 tdefs,
+                                 nestedTypes,
                                  emptyILProperties,
                                  emptyILEvents,
                                  emptyILCustomAttrs,
                                  ILTypeInit.OnAny)
 
-                    let typeRefsOf (tdef: ILTypeDef) =
+                    let typeRefsOf (ilOrigTyRef: ILTypeRef) (tdef: ILTypeDef) =
                         let trefs = Collections.Generic.HashSet<ILTypeRef>(HashIdentity.Structural)
 
                         tdef
                         |> Morphs.morphILTypeRefsInILTypeDefMemoized TcGlobals.IsInEmbeddableKnownSet (fun tref ->
-                            trefs.Add tref |> ignore
+                            trefs.Add(qualifyLocalTypeRef ilOrigTyRef.Scope tref) |> ignore
                             tref)
                         |> ignore
 
@@ -734,14 +754,14 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                                 if not (helpers.ContainsKey helper) then
                                     match tryFindHelperTypeDef helper with
                                     | ValueSome tdef ->
-                                        let refs = typeRefsOf tdef
+                                        let refs = typeRefsOf helper tdef
                                         helpers[helper] <- struct (tdef, refs)
                                         visit refs
                                     | ValueNone -> ()
 
                         for tref in subtreeOrigTyRefs do
                             match allTypeDefsInProviderGeneratedAssemblies.TryGetValue tref with
-                            | true, tdef -> visit (typeRefsOf tdef)
+                            | true, tdef -> visit (typeRefsOf tref tdef)
                             | _ -> ()
 
                         let dependents =
@@ -806,20 +826,17 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                                     ]
 
                             let ilTypeDef =
-                                let tdef = buildRelocatedGeneratedType node
+                                let tdef = buildRelocatedGeneratedType rootStaticLinkMap node
 
                                 tdef.With(
                                     nestedTypes =
                                         mkILTypeDefs
                                             [
                                                 yield! tdef.NestedTypes.AsList()
-                                                for _, helperTypeDef in helpers do
-                                                    asNestedTypeDef helperTypeDef
+                                                for helper, helperTypeDef in helpers do
+                                                    morphTypeDef helper rootStaticLinkMap (asNestedTypeDef helperTypeDef)
                                             ]
                                 )
-                                |> Morphs.morphILTypeRefsInILTypeDefMemoized
-                                    TcGlobals.IsInEmbeddableKnownSet
-                                    (rewriteTypeRef rootStaticLinkMap)
 
                             (ilTgtTyRef, ilTypeDef)
                     ]
@@ -865,7 +882,9 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                          { ilModule with
                              TypeDefs = ilTypeDefsAfterRemovingRelocatedTypes
                          }
-                         |> Morphs.morphILTypeRefsInILModuleMemoized TcGlobals.IsInEmbeddableKnownSet (rewriteTypeRef (dict []))))
+                         |> Morphs.morphILTypeRefsInILModuleMemoized
+                             TcGlobals.IsInEmbeddableKnownSet
+                             (rewriteTypeRef ilOrigScopeRef (dict []))))
 
                 providerGeneratedILModules, ilxMainModule
 
