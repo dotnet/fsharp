@@ -74,6 +74,9 @@ val IsILFieldInfoAccessible: g: TcGlobals -> amap: ImportMap -> m: range -> ad: 
 /// closure or lifted helper that references one must not be relocated outside the declaring type (#19963, #5302).
 val exprReferencesProtectedILField: amap: ImportMap -> expr: Expr -> bool
 
+/// Like exprReferencesProtectedILField, but also true for a call to a protected IL method or property accessor.
+val exprReferencesProtectedILMember: amap: ImportMap -> expr: Expr -> bool
+
 val GetILAccessOfILEventInfo: ILEventInfo -> ILMemberAccess
 
 val IsILEventInfoAccessible:

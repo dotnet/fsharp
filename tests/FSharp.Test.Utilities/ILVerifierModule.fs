@@ -67,3 +67,6 @@ module ILVerifierModule =
 
     let verifyPEFileWithSystemDlls compilationResult =
         verifyPEFileAux compilationResult systemDllReferences
+
+    let verifyPEFileWithSystemDllsAndReferences (paths: string list) compilationResult =
+        verifyPEFileAux compilationResult (systemDllReferences @ [ for path in paths -> $"--reference \"{path}\"" ])

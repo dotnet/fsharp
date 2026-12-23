@@ -9436,24 +9436,26 @@ and GenLetRecBindings cenv (cgbuf: CodeGenBuffer) eenv (allBinds: Bindings, m) (
         ||> List.fold (fun forwardReferenceSet (binds: Binding list) ->
             let binds = reorderBindingsLambdasFirst binds
 
-            match dict, cenv.g.realsig, binds with
-            | _, false, _
-            | None, _, _
-            | _, _, [] ->
+            let genBindingsInPlace () =
                 (forwardReferenceSet, binds)
                 ||> List.fold (fun forwardReferenceSet (bind: Binding) ->
                     GenBinding cenv cgbuf eenv bind false
                     updateForwardReferenceSet bind forwardReferenceSet)
-            | Some dict, true, _ ->
-                let (TBind(v, _, _)) = binds |> List.head
 
+            match dict, binds with
+            | None, _
+            | _, [] -> genBindingsInPlace ()
+            | Some dict, TBind(v, _, _) :: _ ->
                 match dict.TryGetValue(getStampForVal v) with
-                | false, _ ->
-                    (forwardReferenceSet, binds)
-                    ||> List.fold (fun forwardReferenceSet (bind: Binding) ->
-                        GenBinding cenv cgbuf eenv bind false
-                        updateForwardReferenceSet bind forwardReferenceSet)
-                | true, tref ->
+                // Under --realsig-, class static init code runs from the <StartupCode$...> class, which has
+                // no family access, so only a class whose static init uses a protected IL member gets its own init method.
+                | true, tref when
+                    cenv.g.realsig
+                    || binds
+                       |> List.exists (fun (TBind(v, e, _)) ->
+                           v.IsClassConstructor
+                           && AccessibilityLogic.exprReferencesProtectedILMember cenv.amap e)
+                    ->
                     CodeGenInitMethod
                         cenv
                         cgbuf
@@ -9466,7 +9468,8 @@ and GenLetRecBindings cenv (cgbuf: CodeGenBuffer) eenv (allBinds: Bindings, m) (
                         m
 
                     (forwardReferenceSet, binds)
-                    ||> List.fold (fun forwardReferenceSet (bind: Binding) -> updateForwardReferenceSet bind forwardReferenceSet))
+                    ||> List.fold (fun forwardReferenceSet (bind: Binding) -> updateForwardReferenceSet bind forwardReferenceSet)
+                | _ -> genBindingsInPlace ())
 
     ()
 
@@ -11538,10 +11541,10 @@ and CodeGenInitMethod cenv (cgbuf: CodeGenBuffer) eenv tref (codeGenInitFunc: Co
 
         let ilDebugRange = GenPossibleILDebugRange cenv m
 
-        // Call global file initializer
+        // Call global file initializer; under --realsig- GenTypeDef already adds it to the class .cctor.
         match eenv.initClassFieldSpec with
-        | Some fs -> cgbuf.mgbuf.AddExplicitInitToCctor(tref, fs.Force(), ilDebugRange, eenv.imports, feefee, seqpt)
-        | None -> ()
+        | Some fs when eenv.realsig -> cgbuf.mgbuf.AddExplicitInitToCctor(tref, fs.Force(), ilDebugRange, eenv.imports, feefee, seqpt)
+        | _ -> ()
 
         // Add code to invoke envinner's class static initializer
         let access = ComputeMemberAccess true taccessInternal eenv.realsig
