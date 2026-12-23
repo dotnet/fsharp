@@ -552,7 +552,7 @@ let anchorsOf (expr: SynExpr) (path: SyntaxVisitorPath) =
 
     loop (SyntaxNode.SynExpr expr) path
 
-let rec private hasInferredTypeVariable (ty: FSharpType) =
+let rec hasInferredTypeVariable (ty: FSharpType) =
     if ty.IsGenericParameter then
         ty.GenericParameter.IsCompilerGenerated
     else

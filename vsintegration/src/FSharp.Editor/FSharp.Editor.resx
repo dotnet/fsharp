@@ -314,6 +314,9 @@
   <data name="ExtractToPrivateMember" xml:space="preserve">
     <value>Extract to private member</value>
   </data>
+  <data name="ExtractionNotApplied" xml:space="preserve">
+    <value>The function was not extracted, because the result would not compile.</value>
+  </data>
   <data name="UnifiedSettingsIntelliSenseTitle" xml:space="preserve">
     <value>IntelliSense</value>
   </data>

@@ -293,6 +293,7 @@
     },
     "languages.fsharp.codeFixes.extractFunctionParameterAnnotations": {
       "type": "string",
+      "placements": [ { "category": "languages.fsharp.codeFixes.fixes" } ],
       "title": "@FSharp.Editor:UnifiedSettingsExtractFunctionParameterAnnotationsTitle;FSharp.Editor.dll",
       "enum": [ "Always", "WhenNeeded", "Never" ],
       "enumItemLabels": [

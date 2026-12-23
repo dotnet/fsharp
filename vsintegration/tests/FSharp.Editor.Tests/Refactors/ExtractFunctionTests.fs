@@ -1,5 +1,6 @@
 module FSharp.Editor.Tests.Refactors.ExtractFunctionTests
 
+open Microsoft.CodeAnalysis.CodeActions
 open Microsoft.VisualStudio.FSharp.Editor
 open Microsoft.VisualStudio.FSharp.Editor.CancellableTasks
 
@@ -193,6 +194,50 @@ let f () =
              "module M\n\nlet combine (n: int) (xs: string list) = n\n\nlet r = combine 1 [\n            #if ALT\n            \"\"\"first\n    preserved\n            last\"\"\"\n            #else\n            \"\"\n            #endif\n            ]\n",
              "1",
              "module M\n\nlet combine (n: int) (xs: string list) = n\n\nlet r =\n    let extractedFunction () = 1\n    combine (extractedFunction ()) [\n        #if ALT\n        \"\"\"first\n    preserved\n            last\"\"\"\n        #else\n        \"\"\n        #endif\n        ]\n")>]
+[<InlineData("Private member of a type written on one line stays in the type",
+             extractToPrivateMember,
+             """
+type T() = member this.M() = 1 + 2
+""",
+             "1 + 2",
+             """
+type T() = member this.M() = this.ExtractedMethod()
+           member private this.ExtractedMethod() = 1 + 2
+""")>]
+[<InlineData("Result type the expression would not infer is annotated",
+             extractToLocalFunction,
+             """
+type A = { X: int }
+type B = { X: int }
+
+let make () : A = { X = 1 }
+""",
+             "{ X = 1 }",
+             """
+type A = { X: int }
+type B = { X: int }
+
+let make () : A =
+    let extractedFunction () : A = { X = 1 }
+    extractedFunction ()
+""")>]
+[<InlineData("Result type of a union case is annotated in a module function",
+             extractToModuleFunction,
+             """
+type A = | Item of int
+type B = | Item of int
+
+let make () : A = Item 1
+""",
+             "Item 1",
+             """
+type A = | Item of int
+type B = | Item of int
+
+let private extractedFunction () : A = Item 1
+
+let make () : A = extractedFunction ()
+""")>]
 let ``Selection is extracted`` (_scenario: string, title: string, code: string, selected: string, expected: string) =
     let code = fileOf code
 
@@ -252,6 +297,42 @@ let f (xs: string list) =
 let f (xs: string list) =
     let extractedFunction () : string -> int = fun x -> x.Length
     xs |> List.map (extractedFunction ())
+""")>]
+[<InlineData("WhenNeeded",
+             """
+let f (x: int64) = System.Math.Abs (id x)
+""",
+             "System.Math.Abs (id x)",
+             """
+let f (x: int64) =
+    let extractedFunction (x: int64) = System.Math.Abs (id x)
+    extractedFunction x
+""")>]
+[<InlineData("WhenNeeded",
+             """
+let f (s: string) = (s).Length + 1
+""",
+             "(s).Length + 1",
+             """
+let f (s: string) =
+    let extractedFunction (s: string) = (s).Length + 1
+    extractedFunction s
+""")>]
+[<InlineData("Never",
+             """
+type A = { X: int }
+type B = { X: int }
+
+let make () : A = { X = 1 }
+""",
+             "{ X = 1 }",
+             """
+type A = { X: int }
+type B = { X: int }
+
+let make () : A =
+    let extractedFunction () : A = { X = 1 }
+    extractedFunction ()
 """)>]
 let ``Parameter annotations follow the option`` (setting: string, code: string, selected: string, expected: string) =
     let code = fileOf code
@@ -403,9 +484,108 @@ type C() =
 """,
              "this.Length + 1",
              extractToLocalFunction)>]
+[<InlineData("Mutable local of a type parameter the selection calls a member on",
+             """
+type IInc =
+    abstract Inc: unit -> unit
+
+let f<'T when 'T :> IInc> (x: 'T) =
+    let mutable v = x
+    v.Inc()
+    v
+""",
+             "v.Inc()",
+             "")>]
+[<InlineData("Mutable local of a type parameter bound to a class",
+             """
+let f<'T when 'T :> System.Text.StringBuilder> (x: 'T) =
+    let mutable v = x
+    v.Append("a") |> ignore
+    v
+""",
+             "v.Append(\"a\") |> ignore",
+             localAndModule)>]
+[<InlineData("Mutable struct local behind parentheses",
+             """
+[<Struct>]
+type S =
+    val mutable X: int
+    new(x) = { X = x }
+    member self.Inc() = self.X <- self.X + 1
+
+let f () =
+    let mutable s = S(1)
+    (s).Inc()
+    s.X
+""",
+             "(s).Inc()",
+             "")>]
+[<InlineData("Address of a parenthesized mutable local",
+             """
+let f (d: System.Collections.Generic.Dictionary<int, string>) =
+    let mutable r = null
+    let ok = d.TryGetValue(1, &(r))
+    (ok, r)
+""",
+             "d.TryGetValue(1, &(r))",
+             "")>]
+[<InlineData("Mutable struct local the selection sets an element of",
+             """
+let f (flag: bool) =
+    let mutable bits = System.Collections.Specialized.BitVector32(0)
+    if flag then bits[1] <- true
+    bits.Data
+""",
+             "if flag then bits[1] <- true",
+             "")>]
+[<InlineData("Rethrow outside its handler",
+             """
+let f () =
+    try
+        failwith "x"
+    with _ ->
+        reraise ()
+""",
+             "reraise ()",
+             "")>]
+[<InlineData("Rethrow together with its handler",
+             """
+let f () =
+    try
+        failwith "x"
+    with _ ->
+        reraise ()
+""",
+             """try
+        failwith "x"
+    with _ ->
+        reraise ()""",
+             localAndModule)>]
 let ``Actions offered for a selection`` (_scenario: string, code: string, selected: string, titles: string) =
     let code = fileOf code
     Assert.Equal(titles, titlesAt code (selectionOf code selected))
+
+[<Fact>]
+let ``Extraction that would not compile is not applied`` () =
+    // A closure cannot reach a protected member.
+    let code =
+        fileOf
+            """
+type Numbers() =
+    inherit System.Collections.ObjectModel.Collection<int>()
+    member this.Total = this.Items.Count + 1
+"""
+
+    use context = contextFor ParameterAnnotationSetting.Always code
+
+    let action =
+        tryGetRefactoringActionsForSpan code (selectionOf code "this.Items.Count + 1") context (new FSharpExtractFunctionRefactoring())
+        |> Seq.find (fun action -> action.Title = extractToLocalFunction)
+
+    let operations =
+        action.GetOperationsAsync context.CancellationToken |> GetTaskResult
+
+    Assert.DoesNotContain(operations, fun operation -> operation :? ApplyChangesOperation)
 
 [<Theory>]
 [<InlineData("let inline f (x: int) = x + 1", "Extract to module function", false)>]

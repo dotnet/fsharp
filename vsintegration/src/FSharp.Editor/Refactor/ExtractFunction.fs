@@ -6,11 +6,18 @@ open System
 open System.Collections.Generic
 open System.Composition
 open System.Threading
+open System.Threading.Tasks
 
+open Microsoft.CodeAnalysis
+open Microsoft.CodeAnalysis.CodeActions
 open Microsoft.CodeAnalysis.CodeRefactorings
 open Microsoft.CodeAnalysis.Text
+open Microsoft.VisualStudio.FSharp.Editor.Telemetry
+open Microsoft.VisualStudio.Shell
+open Microsoft.VisualStudio.Shell.Interop
 
 open FSharp.Compiler.CodeAnalysis
+open FSharp.Compiler.Diagnostics
 open FSharp.Compiler.Symbols
 open FSharp.Compiler.Syntax
 open FSharp.Compiler.Text
@@ -74,6 +81,30 @@ module private FunctionExtraction =
     let private isStruct (fullType: FSharpType) =
         tryEntityOf fullType
         |> ValueOption.exists (fun entity -> entity.IsByRef || entity.IsValueType)
+
+    // A class other than these three is a reference type, and so is every subtype of it.
+    let private isReferenceBound (fullType: FSharpType) =
+        tryEntityOf fullType
+        |> ValueOption.exists (fun entity ->
+            entity.IsClass
+            && (match entity.TryFullName with
+                | Some("System.Object" | "System.ValueType" | "System.Enum") -> false
+                | _ -> true))
+
+    // A type parameter may be a struct unless a constraint excludes it.
+    let private mayBeStruct (fullType: FSharpType) =
+        let stripped = fullType.StripAbbreviations()
+
+        if stripped.IsGenericParameter then
+            stripped.GenericParameter.Constraints
+            |> Seq.exists (fun parameterConstraint ->
+                parameterConstraint.IsReferenceTypeConstraint
+                || parameterConstraint.IsSupportsNullConstraint
+                || (parameterConstraint.IsCoercesToConstraint
+                    && isReferenceBound parameterConstraint.CoercesToTarget))
+            |> not
+        else
+            isStruct fullType
 
     let private (|CapturedLocal|_|) (selection: range) (scope: range) (symbol: FSharpSymbol) =
         match symbol with
@@ -203,6 +234,21 @@ module private FunctionExtraction =
         parameters
         |> List.exists (fun parameter -> parameter.Uses |> List.exists (fun m -> assigned.Contains m.Start))
 
+    let rec private withoutParentheses (expr: SynExpr) =
+        match expr with
+        | SynExpr.Paren(expr = inner) -> withoutParentheses inner
+        | _ -> expr
+
+    // The local whose member, field or element the expression reaches.
+    let rec private tryReceiver (expr: SynExpr) =
+        match withoutParentheses expr with
+        | SynExpr.Ident ident
+        | SynExpr.LongIdent(longDotId = SynLongIdent(id = ident :: _)) -> ValueSome ident
+        | SynExpr.DotGet(expr = inner)
+        | SynExpr.DotIndexedGet(objectExpr = inner)
+        | SynExpr.App(flag = ExprAtomicFlag.Atomic; funcExpr = inner; argExpr = SynExpr.ArrayOrListComputed _) -> tryReceiver inner
+        | _ -> ValueNone
+
     // A parameter is a copy: the address of a mutable local cannot be taken through it, and a struct member writes to the copy.
     let mutatesParameterCopy (expr: SynExpr) (parameters: Parameter list) =
         let addressed = HashSet<pos>()
@@ -211,13 +257,22 @@ module private FunctionExtraction =
         ((), [ SyntaxNode.SynExpr expr ])
         ||> SyntaxNodes.fold (fun () _ node ->
             match node with
-            | SyntaxNode.SynExpr(SynExpr.AddressOf(expr = SynExpr.Ident head)) -> addressed.Add head.idRange.Start |> ignore
+            | SyntaxNode.SynExpr(SynExpr.AddressOf(expr = operand)) ->
+                match withoutParentheses operand with
+                | SynExpr.Ident head -> addressed.Add head.idRange.Start |> ignore
+                | _ -> ()
             | SyntaxNode.SynExpr(SynExpr.LongIdent(longDotId = SynLongIdent(id = head :: _ :: _)))
             | SyntaxNode.SynExpr(SynExpr.LongIdentSet(longDotId = SynLongIdent(id = head :: _ :: _)))
-            | SyntaxNode.SynExpr(SynExpr.DotGet(expr = SynExpr.Ident head))
-            | SyntaxNode.SynExpr(SynExpr.DotSet(targetExpr = SynExpr.Ident head))
-            | SyntaxNode.SynExpr(SynExpr.DotIndexedGet(objectExpr = SynExpr.Ident head))
-            | SyntaxNode.SynExpr(SynExpr.DotIndexedSet(objectExpr = SynExpr.Ident head)) -> receivers.Add head.idRange.Start |> ignore
+            | SyntaxNode.SynExpr(SynExpr.NamedIndexedPropertySet(longDotId = SynLongIdent(id = head :: _ :: _))) ->
+                receivers.Add head.idRange.Start |> ignore
+            | SyntaxNode.SynExpr(SynExpr.DotGet(expr = receiver))
+            | SyntaxNode.SynExpr(SynExpr.DotSet(targetExpr = receiver))
+            | SyntaxNode.SynExpr(SynExpr.DotIndexedGet(objectExpr = receiver))
+            | SyntaxNode.SynExpr(SynExpr.DotIndexedSet(objectExpr = receiver))
+            | SyntaxNode.SynExpr(SynExpr.DotNamedIndexedPropertySet(targetExpr = receiver))
+            | SyntaxNode.SynExpr(SynExpr.App(flag = ExprAtomicFlag.Atomic; funcExpr = receiver; argExpr = SynExpr.ArrayOrListComputed _)) ->
+                tryReceiver receiver
+                |> ValueOption.iter (fun head -> receivers.Add head.idRange.Start |> ignore)
             | _ -> ())
 
         let isUsedIn (positions: HashSet<pos>) (parameter: Parameter) =
@@ -227,30 +282,51 @@ module private FunctionExtraction =
         |> List.exists (fun parameter ->
             parameter.Value.IsMutable
             && (isUsedIn addressed parameter
-                || (parameter.Value.FullTypeSafe |> Option.exists isStruct
+                || (parameter.Value.FullTypeSafe |> Option.exists mayBeStruct
                     && isUsedIn receivers parameter)))
 
-    let rec private identifierArguments (argument: SynExpr) =
-        match argument with
-        | SynExpr.Ident ident -> [ ident ]
-        | SynExpr.Paren(expr = inner) -> identifierArguments inner
-        | SynExpr.Tuple(exprs = arguments) -> arguments |> List.collect identifierArguments
-        | _ -> []
+    // `reraise ()` compiles only inside its handler.
+    let rethrowsOutsideHandler (expr: SynExpr) =
+        let handlers = ResizeArray<range>()
+        let rethrows = ResizeArray<range>()
+
+        ((), [ SyntaxNode.SynExpr expr ])
+        ||> SyntaxNodes.fold (fun () _ node ->
+            match node with
+            | SyntaxNode.SynExpr(SynExpr.TryWith(withCases = clauses)) -> handlers.AddRange(clauses |> List.map _.Range)
+            | SyntaxNode.SynExpr(SynExpr.Ident ident) when String.Equals(ident.idText, "reraise", StringComparison.Ordinal) ->
+                rethrows.Add ident.idRange
+            | _ -> ())
+
+        rethrows
+        |> Seq.exists (fun rethrow -> not (handlers |> Seq.exists (fun handler -> Range.rangeContainsRange handler rethrow)))
+
+    let private identifiersIn (argument: SynExpr) =
+        (ResizeArray<pos>(), [ SyntaxNode.SynExpr argument ])
+        ||> SyntaxNodes.fold (fun positions _ node ->
+            match node with
+            | SyntaxNode.SynExpr(SynExpr.Ident ident) -> positions.Add ident.idRange.Start
+            | _ -> ()
+
+            positions)
 
     let positionsNeedingType (expr: SynExpr) (methodNameEnds: HashSet<pos>) =
         (HashSet<pos>(), [ SyntaxNode.SynExpr expr ])
         ||> SyntaxNodes.fold (fun positions _ node ->
             match node with
+            // Method resolution needs the types of everything in its arguments.
             | SyntaxNode.SynExpr(SynExpr.App(funcExpr = method; argExpr = argument)) when methodNameEnds.Contains method.Range.End ->
-                positions.UnionWith(identifierArguments argument |> Seq.map _.idRange.Start)
-            | SyntaxNode.SynExpr(SynExpr.LongIdent(longDotId = SynLongIdent(id = head :: _ :: _)))
-            | SyntaxNode.SynExpr(SynExpr.DotGet(expr = SynExpr.Ident head))
-            | SyntaxNode.SynExpr(SynExpr.DotIndexedGet(objectExpr = SynExpr.Ident head))
-            | SyntaxNode.SynExpr(SynExpr.App(
-                flag = ExprAtomicFlag.Atomic; funcExpr = SynExpr.Ident head; argExpr = SynExpr.ArrayOrListComputed _))
-            | SyntaxNode.SynExpr(SynExpr.App(isInfix = false; funcExpr = SynExpr.App(isInfix = true; argExpr = SynExpr.Ident head)))
-            | SyntaxNode.SynExpr(SynExpr.App(isInfix = false; funcExpr = SynExpr.App(isInfix = true); argExpr = SynExpr.Ident head)) ->
+                positions.UnionWith(identifiersIn argument)
+            | SyntaxNode.SynExpr(SynExpr.LongIdent(longDotId = SynLongIdent(id = head :: _ :: _))) ->
                 positions.Add head.idRange.Start |> ignore
+            | SyntaxNode.SynExpr(SynExpr.DotGet(expr = receiver))
+            | SyntaxNode.SynExpr(SynExpr.DotIndexedGet(objectExpr = receiver))
+            | SyntaxNode.SynExpr(SynExpr.App(flag = ExprAtomicFlag.Atomic; funcExpr = receiver; argExpr = SynExpr.ArrayOrListComputed _))
+            | SyntaxNode.SynExpr(SynExpr.App(isInfix = false; funcExpr = SynExpr.App(isInfix = true; argExpr = receiver)))
+            | SyntaxNode.SynExpr(SynExpr.App(isInfix = false; funcExpr = SynExpr.App(isInfix = true); argExpr = receiver)) ->
+                match withoutParentheses receiver with
+                | SynExpr.Ident head -> positions.Add head.idRange.Start |> ignore
+                | _ -> ()
             | _ -> ()
 
             positions)
@@ -353,8 +429,8 @@ module private FunctionExtraction =
         let sourceText = extraction.SourceText
         let lastLine = sourceText.Lines[Line.toZ memberRange.EndLine]
 
-        let indent =
-            leadingSpaces sourceText sourceText.Lines[Line.toZ memberRange.StartLine]
+        // A type written on one line has its member to the right of the line's indentation.
+        let indent = memberRange.StartColumn
 
         tryDeclaration extraction header (indent + extraction.IndentSize)
         |> ValueOption.map (fun declaration ->
@@ -374,12 +450,12 @@ module private FunctionExtraction =
         | ValueSome functionType -> $" : {functionType}"
         | ValueNone -> ""
 
-    let private curriedFunction (extraction: Extraction) (captures: Captures) (annotate: Parameter -> bool) =
+    let private curriedFunction (extraction: Extraction) (captures: Captures) (annotate: Parameter -> bool) (returnType: string) =
         let name = uniqueName "extractedFunction" extraction.Names
         let application = $"{name} {curriedParameters never captures.Parameters}"
 
         struct {|
-            Header = $"{name} {curriedParameters annotate captures.Parameters}{returnTypeOf extraction}"
+            Header = $"{name} {curriedParameters annotate captures.Parameters}{returnType}"
             Call =
                 if callNeedsParentheses extraction.Target then
                     $"({application})"
@@ -387,14 +463,14 @@ module private FunctionExtraction =
                     application
         |}
 
-    let private localFunctionChanges (extraction: Extraction) (captures: Captures) (annotate: Parameter -> bool) =
+    let private localFunctionChanges (extraction: Extraction) (captures: Captures) (annotate: Parameter -> bool) (returnType: string) =
         match anchorsOf extraction.Target.Expr extraction.Target.Path with
         | anchor :: _ when not (closureCannotCapture captures) ->
-            let newFunction = curriedFunction extraction captures annotate
+            let newFunction = curriedFunction extraction captures annotate returnType
             tryDeclareInFront extraction anchor $"let {newFunction.Header}" newFunction.Call
         | _ -> ValueNone
 
-    let private moduleFunctionChanges (extraction: Extraction) (captures: Captures) (annotate: Parameter -> bool) =
+    let private moduleFunctionChanges (extraction: Extraction) (captures: Captures) (annotate: Parameter -> bool) (returnType: string) =
         let path = extraction.Target.Path
 
         if
@@ -406,10 +482,10 @@ module private FunctionExtraction =
         then
             ValueNone
         else
-            let newFunction = curriedFunction extraction captures annotate
+            let newFunction = curriedFunction extraction captures annotate returnType
             tryDeclareInFrontOfModuleLet extraction [] $"let private {newFunction.Header}" newFunction.Call
 
-    let private privateMemberChanges (extraction: Extraction) (captures: Captures) (annotate: Parameter -> bool) =
+    let private privateMemberChanges (extraction: Extraction) (captures: Captures) (annotate: Parameter -> bool) (returnType: string) =
         let declaresNoneOf (memberRange: range) =
             captures.TypeParameterDeclarations
             |> List.forall (fun declaration -> not (Range.rangeContainsRange memberRange declaration))
@@ -421,7 +497,7 @@ module private FunctionExtraction =
                 let name = uniqueName "ExtractedMethod" extraction.Names
 
                 let header =
-                    $"{callee.Declaration}{name}{tupledParameters annotate captures.Parameters}{returnTypeOf extraction}"
+                    $"{callee.Declaration}{name}{tupledParameters annotate captures.Parameters}{returnType}"
 
                 let call = $"{callee.Receiver}.{name}{tupledParameters never captures.Parameters}"
                 tryDeclareAfterMember extraction memberRange header call)
@@ -432,6 +508,139 @@ module private FunctionExtraction =
         | ParameterAnnotationSetting.Always -> true
         | ParameterAnnotationSetting.WhenNeeded -> parameter.Uses |> List.exists (fun m -> needingType.Contains m.Start)
         | ParameterAnnotationSetting.Never -> false
+
+    let private errorsOf (document: Document) (userOpName: string) =
+        cancellableTask {
+            let! parseResults, checkResults = document.GetFSharpParseAndCheckResultsAsync userOpName
+
+            return
+                Seq.append parseResults.Diagnostics checkResults.Diagnostics
+                |> Seq.filter (fun diagnostic -> diagnostic.Severity = FSharpDiagnosticSeverity.Error)
+                |> Seq.countBy _.ErrorNumber
+                |> dict
+        }
+
+    let private addsNoErrors (original: IDictionary<int, int>) (converted: IDictionary<int, int>) =
+        converted
+        |> Seq.forall (fun (KeyValue(number, count)) ->
+            match original.TryGetValue number with
+            | true, originalCount -> count <= originalCount
+            | _ -> false)
+
+    // A `let rec` inside a task would not compile to a static state machine.
+    let rec private tryFirstAsync (predicate: 'T -> CancellableTask<bool>) (items: 'T list) : CancellableTask<'T voption> =
+        cancellableTask {
+            match items with
+            | [] -> return ValueNone
+            | item :: rest ->
+                let! found = predicate item
+
+                if found then
+                    return ValueSome item
+                else
+                    return! tryFirstAsync predicate rest
+        }
+
+    type private ReportFailureOperation(message: string) =
+        inherit CodeActionOperation()
+
+        override _.Title = message
+
+        override _.Apply(_: Workspace, _: CancellationToken) =
+            VsShellUtilities.ShowMessageBox(
+                ServiceProvider.GlobalProvider,
+                message,
+                null,
+                OLEMSGICON.OLEMSGICON_WARNING,
+                OLEMSGBUTTON.OLEMSGBUTTON_OK,
+                OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST
+            )
+            |> ignore
+
+    /// Applies the first of the candidates that type checks. Only this document changes, so the checker can tell.
+    type private ExtractionAction
+        (
+            extraction: Extraction,
+            title: string,
+            kind: string,
+            preferred: TextChange list,
+            alternatives: Lazy<TextChange list list>,
+            unverified: TextChange list voption
+        ) =
+        inherit CodeAction()
+
+        override _.Title = title
+
+        override _.EquivalenceKey = title
+
+        override _.ComputeOperationsAsync(cancellationToken: CancellationToken) : Task<IEnumerable<CodeActionOperation>> =
+            cancellableTask {
+                TelemetryReporter.ReportSingleEvent(
+                    TelemetryEvents.RefactoringActivated,
+                    [| "name", box extraction.Provider; "kind", box kind |]
+                )
+
+                let document = extraction.Context.Document
+
+                let changedBy (changes: TextChange list) =
+                    document.WithText(extraction.SourceText.WithChanges changes)
+
+                let! originalErrors = errorsOf document extraction.Provider
+
+                let typeChecks (changes: TextChange list) =
+                    cancellableTask {
+                        let! errors = errorsOf (changedBy changes) extraction.Provider
+                        return addsNoErrors originalErrors errors
+                    }
+
+                let! preferredChecks = typeChecks preferred
+
+                let! checkedChanges =
+                    if preferredChecks then
+                        CancellableTask.singleton (ValueSome preferred)
+                    else
+                        tryFirstAsync typeChecks alternatives.Value
+
+                let operation: CodeActionOperation =
+                    match checkedChanges |> ValueOption.orElse unverified with
+                    | ValueSome changes -> ApplyChangesOperation((changedBy changes).Project.Solution)
+                    | ValueNone -> ReportFailureOperation(SR.ExtractionNotApplied())
+
+                return Seq.singleton operation
+            }
+            |> CancellableTask.start cancellationToken
+
+    // The type the selection has where it is, which the new function may not infer on its own.
+    // The checker may record there the function the selection is the body of, so its results are candidates too.
+    let private resultTypesOf (extraction: Extraction) =
+        let m = extraction.Target.Expr.Range
+
+        // Applications are recorded at synthetic ranges, which have no display context of their own.
+        let displayContext () =
+            extraction.CheckResults.TryGetCapturedDisplayContext m
+            |> Option.orElseWith (fun () ->
+                extraction.CheckResults.GetAllUsesOfAllSymbolsInFile extraction.Context.CancellationToken
+                |> Seq.tryFind (fun symbolUse -> Range.rangeContainsRange m symbolUse.Range)
+                |> Option.map _.DisplayContext)
+            |> Option.defaultValue FSharpDisplayContext.Empty
+
+        let rec resultsOf (ty: FSharpType) =
+            [
+                ty
+                let stripped = ty.StripAbbreviations()
+
+                if stripped.IsFunctionType then
+                    yield! resultsOf stripped.GenericArguments[1]
+            ]
+
+        match extraction.CheckResults.TryGetCapturedType m with
+        | Some ty ->
+            let context = displayContext ()
+
+            resultsOf ty
+            |> List.filter (hasInferredTypeVariable >> not)
+            |> List.map (fun result -> $" : {result.Format context}")
+        | None -> []
 
     let offer (extraction: Extraction) (declaration: SyntaxNode) (setting: ParameterAnnotationSetting) =
         let target = extraction.Target
@@ -444,14 +653,43 @@ module private FunctionExtraction =
             not (assignsCapturedValue target.Expr captures.Parameters)
             && not (mutableCapturedByClosure extraction.CheckResults declaration captures.Parameters)
             && not (mutatesParameterCopy target.Expr captures.Parameters)
+            && not (rethrowsOutsideHandler target.Expr)
             ->
             let annotate =
                 annotationOf setting (positionsNeedingType target.Expr captures.MethodNameEnds)
 
-            let register = registerRefactoring extraction
-            register (SR.ExtractToLocalFunction()) "local" (localFunctionChanges extraction captures annotate)
-            register (SR.ExtractToModuleFunction()) "module" (moduleFunctionChanges extraction captures annotate)
-            register (SR.ExtractToPrivateMember()) "member" (privateMemberChanges extraction captures annotate)
+            // Under Never the parameters are left to inference, even where that does not type check.
+            let annotateForFallback: Parameter -> bool =
+                match setting with
+                | ParameterAnnotationSetting.Never -> never
+                | _ -> fun _ -> true
+
+            let returnType = returnTypeOf extraction
+            let resultTypes = lazy (resultTypesOf extraction)
+
+            let register (title: string) (kind: string) (changes: (Parameter -> bool) -> string -> TextChange list voption) =
+                match changes annotate returnType with
+                | ValueSome preferred ->
+                    let unverified =
+                        match setting with
+                        | ParameterAnnotationSetting.Never -> ValueSome preferred
+                        | _ -> ValueNone
+
+                    let alternatives =
+                        lazy
+                            ([
+                                for candidate in returnType :: resultTypes.Value do
+                                    yield! changes annotateForFallback candidate |> ValueOption.toList
+                             ]
+                             |> List.distinct
+                             |> List.filter ((<>) preferred))
+
+                    extraction.Context.RegisterRefactoring(ExtractionAction(extraction, title, kind, preferred, alternatives, unverified))
+                | ValueNone -> ()
+
+            register (SR.ExtractToLocalFunction()) "local" (localFunctionChanges extraction captures)
+            register (SR.ExtractToModuleFunction()) "module" (moduleFunctionChanges extraction captures)
+            register (SR.ExtractToPrivateMember()) "member" (privateMemberChanges extraction captures)
         | _ -> ()
 
 [<ExportCodeRefactoringProvider(FSharpConstants.FSharpLanguageName, Name = "ExtractFunction"); Shared>]

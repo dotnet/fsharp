@@ -99,6 +99,11 @@
         <target state="new">Extract to private member</target>
         <note />
       </trans-unit>
+      <trans-unit id="ExtractionNotApplied">
+        <source>The function was not extracted, because the result would not compile.</source>
+        <target state="new">The function was not extracted, because the result would not compile.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="FSharpDisposableLocalValuesClassificationType">
         <source>F# Disposable Values (locals)</source>
         <target state="translated">Valores de F# descartables (locales)</target>
