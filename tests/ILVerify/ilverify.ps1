@@ -218,7 +218,7 @@ foreach ($project in $projects.Keys) {
 
                 if (-not $cmpSoft) {
                     Write-Host "ILverify output matches baseline (IL offsets differ, errors are the same)."
-                    Write-Host "  Consider updating baselines: run with TEST_UPDATE_BSL=1 or use '/run ilverify' PR comment."
+                    Write-Host "  Consider updating baselines: run with TEST_UPDATE_BSL=1."
                 } else {
                     Write-Host "ILverify output does not match baseline, differences:"
 
