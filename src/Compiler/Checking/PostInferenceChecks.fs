@@ -2232,8 +2232,7 @@ and CheckInlineValueIsSufficientlyAccessible cenv env (v: Val) bindRhs =
         let visited = HashSet<Stamp>()
         let rec tryFindEscaping expr =
             (freeInExpr CollectLocals expr).FreeLocals
-            |> Zset.elements
-            |> List.tryPick (fun w ->
+            |> Zset.tryPick (fun w ->
                 if (w.IsMemberOrModuleBinding || w.IsMember) && isLessAccessibleWithVisibility cenv w.Accessibility inlineAcc then
                     if not w.ShouldInline then Some w
                     elif not (visited.Add w.Stamp) then None

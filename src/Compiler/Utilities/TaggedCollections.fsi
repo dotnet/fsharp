@@ -51,6 +51,10 @@ namespace Internal.Utilities.Collections.Tagged
         /// p i0 or ... or p iN.
         member Exists: predicate:('T -> bool) -> bool
 
+        /// Returns the first 'Some' produced by 'chooser' over the elements in ascending order,
+        /// stopping at the first match.
+        member TryPick: chooser:('T -> 'U option) -> 'U option
+
         /// Test if all elements of the collection satisfy the given predicate.
         /// If the input function is f and the elements are i0...iN and j0...jN then
         /// computes p i0 && ... && p iN.
