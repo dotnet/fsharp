@@ -4180,6 +4180,32 @@ module EstablishTypeDefinitionCores =
             tycon.entity_tycon_repr <- TNoRepr
             errorR(Error(FSComp.SR.tcTypeDefinitionIsCyclic(), tycon.Range)))
 
+    /// Check that no measure-annotated abbreviation reaches itself through the heads of the representations,
+    /// which are only known once the representations are established
+    let private TcTyconDefnCore_CheckForCyclicMeasureableReprs tycons =
+        let rec headTycon ty =
+            match stripTyparEqns ty with
+            | TType_app (tcref, tinst, _) when tcref.IsTypeAbbrev -> headTycon (reduceTyconRefAbbrev tcref tinst)
+            | TType_app (tcref, _, _) -> ValueSome tcref.Deref
+            | _ -> ValueNone
+
+        let edges =
+            [
+                for tycon: Tycon in tycons do
+                    match tycon.TypeReprInfo with
+                    | TMeasureableRepr reprTy ->
+                        match headTycon reprTy with
+                        | ValueSome tycon2 when ListSet.contains (===) tycon2 tycons -> tycon, tycon2
+                        | _ -> ()
+                    | _ -> ()
+            ]
+
+        let graph = Graph<Tycon, Stamp> (_.Stamp, tycons, edges)
+        graph.IterateCycles (fun path ->
+            let tycon = path.Head
+            tycon.entity_tycon_repr <- TNoRepr
+            errorR(Error(FSComp.SR.tcTypeDefinitionIsCyclic(), tycon.Range)))
+
 
     /// Check that a set of type definitions is free of inheritance cycles
     let TcTyconDefnCore_CheckForCyclicStructsAndInheritance (cenv: cenv) tycons =
@@ -4586,6 +4612,8 @@ module EstablishTypeDefinitionCores =
 
             passOne |> MutRecShapes.mapTycons (fun (origInfo, tyconOpt, fixupFinalAttrs, (v, safeInit, _)) ->
                 (origInfo, tyconOpt, fixupFinalAttrs, (v, safeInit)))
+
+        TcTyconDefnCore_CheckForCyclicMeasureableReprs tycons
 
         // Now check for cyclic structs and inheritance. It's possible these should be checked as separate conditions.
         // REVIEW: checking for cyclic inheritance is happening too late. See note above.

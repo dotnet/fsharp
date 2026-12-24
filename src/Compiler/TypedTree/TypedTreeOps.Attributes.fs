@@ -1451,7 +1451,9 @@ module internal ByrefAndSpanHelpers =
                let res =
                    match tcref.TypeReprInfo with
                    | TMeasureableRepr reprTy when g.langVersion.SupportsFeature LanguageFeature.ByrefLikeMeasureAnnotatedAbbreviations ->
-                       isByrefLikeMeasureableRepr g m [ tcref ] reprTy
+                       match stripTyEqns g reprTy with
+                       | TType_app(reprTcref, _, _) -> isByrefLikeTyconRef g m reprTcref
+                       | _ -> false
                    | _ ->
                        isByrefTyconRef g tcref
                        || (isStructTyconRef tcref
@@ -1464,16 +1466,6 @@ module internal ByrefAndSpanHelpers =
                | _ -> tcref.SetIsByRefLike res
 
                res
-
-    // Measure-annotated abbreviations are not covered by the cyclic abbreviation check, so track the visited ones.
-    and isByrefLikeMeasureableRepr g m visited reprTy =
-        match stripTyEqns g reprTy with
-        | TType_app(tcref, _, _) ->
-            match tcref.TypeReprInfo with
-            | _ when List.exists (tyconRefEq g tcref) visited -> false
-            | TMeasureableRepr reprTy -> isByrefLikeMeasureableRepr g m (tcref :: visited) reprTy
-            | _ -> isByrefLikeTyconRef g m tcref
-        | _ -> false
 
     let isSpanLikeTyconRef g m tcref =
         isByrefLikeTyconRef g m tcref && not (isByrefTyconRef g tcref)

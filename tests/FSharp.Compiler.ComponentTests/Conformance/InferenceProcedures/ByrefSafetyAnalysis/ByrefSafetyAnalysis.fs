@@ -1101,6 +1101,48 @@ let main args =
         |> compileExeAndRun
         |> shouldSucceed
 
+    let private measureTaggedLib =
+        FSharp """
+module TaggedLib
+open System
+[<Measure>] type m
+[<MeasureAnnotatedAbbreviation>] type TaggedSpan<[<Measure>] 'u> = Span<int>
+let size (s: TaggedSpan<'u>) = 0
+"""
+        |> asLibrary
+        |> withName "TaggedLib"
+
+    [<Theory>]
+    [<InlineData("let g (s: TaggedSpan<m>) = let t = s in fun () -> size t", 406)>]
+    [<InlineData("let g (s: TaggedSpan<m>) = id s", 412)>]
+    let ``Issue20907 - invalid use of imported measure-annotated Span abbreviation`` (code: string, error: int) =
+        FSharp ("module Consumer\nopen TaggedLib\n" + code)
+        |> asLibrary
+        |> withReferences [ measureTaggedLib ]
+        |> compile
+        |> shouldFail
+        |> withErrorCodes [ error ]
+
+    [<Fact>]
+    let ``Issue20907 - valid use of imported measure-annotated Span abbreviation`` () =
+        FSharp "module Consumer\nopen TaggedLib\nlet n (s: TaggedSpan<m>) = size s\nlet r (s: TaggedSpan<m>) : TaggedSpan<m> = s"
+        |> asLibrary
+        |> withReferences [ measureTaggedLib ]
+        |> compile
+        |> shouldSucceed
+
+    [<Theory>]
+    [<InlineData("[<MeasureAnnotatedAbbreviation>] type CycA<[<Measure>] 'u> = CycB<'u>\nand [<MeasureAnnotatedAbbreviation>] CycB<[<Measure>] 'u> = CycA<'u>")>]
+    [<InlineData("[<MeasureAnnotatedAbbreviation>] type CycA<[<Measure>] 'u> = CycB<1>\nand [<MeasureAnnotatedAbbreviation>] CycB<[<Measure>] 'u> = CycA<'u>")>]
+    [<InlineData("[<MeasureAnnotatedAbbreviation>] type CycA<[<Measure>] 'u> = CycB<'u>\nand CycB<[<Measure>] 'u> = CycA<'u>")>]
+    [<InlineData("[<MeasureAnnotatedAbbreviation>] type CycA<[<Measure>] 'u> = CycA<'u>")>]
+    let ``Issue20907 - cyclic measure-annotated abbreviations are rejected`` (types: string) =
+        FSharp (measureTaggedPrelude + types + "\nlet g (s: CycA<m>) = let t = s in fun () -> id t\nlet h (s: CycA<1>) = id s")
+        |> asLibrary
+        |> typecheck
+        |> shouldFail
+        |> withErrorCode 953
+
     [<Fact>]
     let ``Issue20907 - measure-annotated Span abbreviation is not byref-like before F# 11.2`` () =
         FSharp (measureTaggedPrelude + "let f (s: TaggedSpan<m>) = ignore s; 42\nif f Unchecked.defaultof<TaggedSpan<m>> <> 42 then failwith \"unexpected\"")
