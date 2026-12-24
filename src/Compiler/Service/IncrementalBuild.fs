@@ -57,14 +57,16 @@ module internal IncrementalBuild =
                 return! computation
             finally
                 // Cancellation can skip the code after a successful enter, so release whenever the lock was taken.
-                let taken =
-                    try
-                        entered.Wait()
-                        true
-                    with :? AggregateException ->
-                        false
+                // A still-pending acquisition is released when it completes, never blocking this thread.
+                let releaseIfTaken (t: Tasks.Task) =
+                    if t.Status = Tasks.TaskStatus.RanToCompletion then
+                        release ()
 
-                if taken then release ()
+                if entered.IsCompleted then
+                    releaseIfTaken entered
+                else
+                    entered.ContinueWith(releaseIfTaken, Tasks.TaskContinuationOptions.ExecuteSynchronously)
+                    |> ignore
         }
 
 // Record the most recent IncrementalBuilder events, so we can more easily unit test/debug the

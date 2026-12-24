@@ -151,3 +151,46 @@ let ``The builder lock is released when cancellation lands right after it is tak
     Assert.ThrowsAny<OperationCanceledException>(fun () -> Async.RunSynchronously(cancelled, cancellationToken = cts.Token)) |> ignore
 
     IncrementalBuild.withLock semaphore.WaitAsync release (async { return () }) |> shouldCompleteWithin30s
+
+// https://github.com/dotnet/fsharp/issues/21111
+[<Fact>]
+let ``A cancelled queued waiter leaves the lock with its holder`` () =
+    use semaphore = new SemaphoreSlim(0, 1)
+    use cts = new CancellationTokenSource()
+
+    // The semaphore starts held, so the acquisition queues before it is cancelled.
+    let queueThenCancel (ct: CancellationToken) =
+        let entered = semaphore.WaitAsync ct
+        cts.Cancel()
+        entered
+
+    let waiting = IncrementalBuild.withLock queueThenCancel (fun () -> semaphore.Release() |> ignore) (async { failwith "Ran without the lock" })
+    let task = Async.StartAsTask(waiting, cancellationToken = cts.Token)
+
+    (task :> Task).ContinueWith(ignore).Wait timeout |> shouldBeTrue
+    task.IsCanceled |> shouldBeTrue
+    semaphore.CurrentCount |> shouldEqual 0
+
+// https://github.com/dotnet/fsharp/issues/21111
+[<Fact>]
+let ``Cancellation does not block on an acquisition that is still pending`` () =
+    use semaphore = new SemaphoreSlim(0, 1)
+    use cts = new CancellationTokenSource()
+    use released = new SemaphoreSlim(0)
+
+    // The acquisition ignores the token, so it stays queued after cancellation lands.
+    let enterThenCancel (_: CancellationToken) =
+        let entered = semaphore.WaitAsync()
+        cts.Cancel()
+        entered
+
+    let cancelled = IncrementalBuild.withLock enterThenCancel (fun () -> released.Release() |> ignore) (async { failwith "Ran under a cancelled token" })
+    let task = Async.StartAsTask(cancelled, cancellationToken = cts.Token)
+
+    try
+        (task :> Task).ContinueWith(ignore).Wait timeout |> shouldBeTrue
+        task.IsCanceled |> shouldBeTrue
+    finally
+        semaphore.Release() |> ignore
+
+    released.Wait timeout |> shouldBeTrue
