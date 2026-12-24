@@ -1066,7 +1066,19 @@ let head (s: System.Span<int>) : byref<int> = &s.[0]
 type R =
     val P: System.Span<int>
     static member Id(x: inref<R>) : inref<R> = &x
-    member this.First : byref<int> = &head (R.Id(&this)).P""", 0)>]
+    member this.First : byref<int> = &head (R.Id(&this)).P
+    member this.Second : byref<int> = let r = &R.Id(&this) in &head r.P""", 0)>]
+    [<InlineData("preview", """
+let head (s: System.Span<int>) : byref<int> = &s.[0]
+[<Struct; IsByRefLike>]
+type R =
+    val P: System.Span<int>
+    new(p) = { P = p }
+    static member Pick(x: inref<R>, y: inref<R>) : inref<R> = &y
+    member this.First : byref<int> =
+        let mutable x = 1
+        let local = R(System.Span<int>(&x))
+        &head (R.Pick(&this, &local)).P""", 3228)>]
     [<InlineData("preview", """
 let head (s: System.Span<int>) : byref<int> = &s.[0]
 [<Struct; IsByRefLike>]
