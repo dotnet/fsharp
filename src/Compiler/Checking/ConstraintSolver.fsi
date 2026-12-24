@@ -336,6 +336,11 @@ val AddCxTypeMustSubsumeType:
 
 val AddCxTypeMustSubsumeTypeUndoIfFailed: DisplayEnv -> ConstraintSolverState -> range -> TType -> TType -> bool
 
+/// Records the solution in the trace without undoing it on failure; the caller owns the trace and undoes it.
+/// Returns None on failure, or the unreported warnings on success, so the caller can drop them if it undoes the trace.
+val AddCxTypeMustSubsumeTypeWithTrace:
+    DisplayEnv -> ConstraintSolverState -> range -> Trace -> TType -> TType -> exn list option
+
 val AddCxTypeMustSubsumeTypeMatchingOnlyUndoIfFailed:
     DisplayEnv -> ConstraintSolverState -> range -> extraRigidTypars: FreeTypars -> TType -> TType -> bool
 
