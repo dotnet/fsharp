@@ -979,6 +979,187 @@ type outref<'T> with
         |> compileExeAndRun
         |> shouldSucceed
 
+    // https://github.com/dotnet/fsharp/issues/21106
+    [<Theory>]
+    [<InlineData("preview", "    member this.GetX() : byref<int> = &(W.Id(&this)).X", 3228)>]
+    [<InlineData("preview", "    member this.GetX() : byref<int> = let r = &W.Id(&this) in &r.X", 3209)>]
+#if NETCOREAPP
+    [<InlineData("preview", """
+[<Struct; IsReadOnly>]
+type R =
+    val X: int
+    static member IdIn(x: inref<R>) : inref<R> = &x
+    member this.GetX() : inref<int> = &(R.IdIn(&this)).X""", 3228)>]
+#endif
+    [<InlineData("preview", "    member this.GetX() : byref<int> = &(W.Id(&(W.Id(&this)))).X", 3228)>]
+    [<InlineData("preview", "    static member GetX(x: byref<W>) : byref<int> = &(W.Id(&x)).X", 0)>]
+    [<InlineData("preview", """
+[<Extension>]
+type WExt =
+    [<Extension>]
+    static member GetX(x: byref<W>) : byref<int> = &(W.Id(&x)).X""", 0)>]
+    [<InlineData("preview", """
+    member this.Read() = (W.Id(&this)).X
+    member this.Get() : byref<int> = &this.Arr.[0]""", 0)>]
+#if NETCOREAPP
+    [<InlineData("preview", """
+[<Struct; IsByRefLike>]
+type ElementRef<'T> =
+    { Values: 'T[]; Index: int }
+    member this.GetPinnableReference() : byref<'T> = &this.Values[this.Index]""", 0)>]
+#endif
+    [<InlineData("preview", "    member this.GetX() : byref<int> = &W.Elem(this.Arr)", 0)>]
+    [<InlineData("preview", """
+[<Struct>]
+type D =
+    val Data: struct {| Arr: int[] |}
+    member this.Get() : byref<int> = &W.Elem(this.Data.Arr)""", 0)>]
+#if NETCOREAPP
+    [<InlineData("preview", """
+[<Struct; IsByRefLike>]
+type Inner =
+    val P: int[]
+[<Struct; IsByRefLike>]
+type Outer =
+    val In: Inner
+    static member Head(i: Inner) : byref<int> = &i.P.[0]
+    member this.First : byref<int> = &Outer.Head(this.In)""", 0)>]
+    [<InlineData("preview", """
+let head (s: System.Span<int>) : byref<int> = &s.[0]
+[<Struct; IsByRefLike>]
+type Inner =
+    val P: System.Span<int>
+    new(p) = { P = p }
+[<Struct; IsByRefLike>]
+type Outer =
+    val In: Inner
+    new(i) = { In = i }
+    member this.First : byref<int> = &head this.In.P
+let f () : byref<int> =
+    let mutable x = 1
+    let o = Outer(Inner(System.Span<int>(&x)))
+    &head o.In.P""", 3228)>]
+    [<InlineData("preview", """
+let head (s: System.Span<int>) : byref<int> = &s.[0]
+[<Struct; IsByRefLike>]
+type Inner =
+    val P: System.Span<int>
+[<Struct; IsByRefLike>]
+type Outer =
+    val In: Inner
+    member this.First : byref<int> = &head this.In.P""", 0)>]
+    [<InlineData("preview", """
+[<Struct; IsByRefLike>]
+type Inner =
+    val Span: System.Span<int>
+[<Struct; IsByRefLike>]
+type Outer =
+    val In: Inner
+    static member Id(x: inref<Outer>) : inref<Outer> = &x
+    static member Head(s: System.Span<int>) : byref<int> = &s.[0]
+    static member HeadIn(i: Inner) : byref<int> = &i.Span.[0]
+    member this.First : byref<int> = &Outer.Head(this.In.Span)
+    member this.Second : byref<int> = &Outer.HeadIn((Outer.Id(&this)).In)""", 0)>]
+    [<InlineData("preview", """
+let head (s: System.Span<int>) : byref<int> = &s.[0]
+[<Struct; IsByRefLike>]
+type R =
+    val P: System.Span<int>
+    static member Id(x: inref<R>) : inref<R> = &x
+    member this.First : byref<int> = &head (R.Id(&this)).P
+    member this.Second : byref<int> = let r = &R.Id(&this) in &head r.P""", 0)>]
+    [<InlineData("preview", """
+let head (s: System.Span<int>) : byref<int> = &s.[0]
+[<Struct; IsByRefLike>]
+type R =
+    val P: System.Span<int>
+    new(p) = { P = p }
+    static member Pick(x: inref<R>, y: inref<R>) : inref<R> = &y
+    member this.First : byref<int> =
+        let mutable x = 1
+        let local = R(System.Span<int>(&x))
+        &head (R.Pick(&this, &local)).P""", 3228)>]
+    [<InlineData("preview", """
+let head (s: System.Span<int>) : byref<int> = &s.[0]
+[<Struct; IsByRefLike>]
+type R =
+    val P: System.Span<int>
+    static member Pick(x: inref<R>, y: inref<R>) : inref<R> = &y
+    member this.First(other: inref<R>) : byref<int> = &head (R.Pick(&this, &other)).P""", 0)>]
+    [<InlineData("preview", """
+let head (s: System.Span<int>) : byref<int> = &s.[0]
+[<Struct; IsByRefLike>]
+type R =
+    val P: System.Span<int>
+    member this.First : byref<int> = let self = &this in &head self.P""", 3232)>]
+    [<InlineData("preview", """
+[<Struct; IsByRefLike>]
+type S =
+    val mutable X: int
+    static member Id(x: byref<S>) : byref<S> = &x
+    member this.GetX() : byref<int> = &(S.Id(&this)).X""", 3228)>]
+#endif
+    [<InlineData("preview", """
+[<Struct>]
+type U =
+    | U of int[]
+    member this.Get() : byref<int> = match this with U a -> &W.Elem(a)""", 0)>]
+    [<InlineData("preview", "    member this.Self() : byref<W> = &this", 3232)>]
+    [<InlineData("preview", """
+let f () : byref<int> =
+    let mutable w = W()
+    &W.Elem(w.Arr)""", 0)>]
+    [<InlineData("11.0", "    member this.GetX() : byref<int> = &(W.Id(&this)).X", 0)>]
+    [<InlineData("11.0", "    member this.GetX() : byref<int> = let r = &W.Id(&this) in &r.X", 0)>]
+    [<InlineData("default", "    member this.GetX() : byref<int> = &(W.Id(&this)).X", 0)>]
+    [<InlineData("default", "    member this.GetX() : byref<int> = let r = &W.Id(&this) in &r.X", 0)>]
+    let ``Issue 21106 - struct member cannot return a byref into its receiver`` (langVersion: string, decl: string, expectedError: int) =
+        FSharp $"""
+module Repro
+open System.Runtime.CompilerServices
+
+[<Struct>]
+type W =
+    val mutable X: int
+    val mutable Arr: int[]
+    static member Id(x: byref<W>) : byref<W> = &x
+    static member Elem(a: int[]) : byref<int> = &a.[0]
+{decl}
+"""
+        |> asLibrary
+        |> withLangVersion langVersion
+        |> typecheck
+        |> fun result ->
+            if expectedError = 0 then
+                shouldSucceed result |> ignore
+            else
+                let errorCodes =
+                    (shouldFail result).Output.Diagnostics
+                    |> List.choose (fun d -> match d.Error with Error code -> Some code | _ -> None)
+                    |> List.distinct
+                Assert.Equal<int list>([ expectedError ], errorCodes)
+
+    [<Fact>]
+    let ``Issue 21106 - static member returning a field address of a heap struct runs`` () =
+        FSharp """
+[<Struct>]
+type W =
+    val mutable X: int
+    static member Id(x: byref<W>) : byref<W> = &x
+    static member GetX(x: byref<W>) : byref<int> = &(W.Id(&x)).X
+
+[<EntryPoint>]
+let main _ =
+    let arr = [| W() |]
+    arr.[0].X <- 5
+    let r = &W.GetX(&arr.[0])
+    if r <> 5 then failwith $"expected 5, got {r}"
+    0
+"""
+        |> withLangVersionPreview
+        |> compileExeAndRun
+        |> shouldSucceed
+
 #if NET7_0_OR_GREATER
 // This constructor added in .NET 7: https://learn.microsoft.com/en-us/dotnet/api/system.span-1.-ctor?view=net-7.0#system-span-1-ctor(-0@)
     [<Theory; FileInlineData("ReturnFieldSetBySpan.fs")>]
@@ -998,6 +1179,62 @@ type outref<'T> with
         |> withOptions ["--warnaserror+"; "--nowarn:988"]
         |> compileExeAndRun
         |> shouldSucceed
+
+    [<Theory>]
+    [<InlineData("11.0")>]
+    [<InlineData("preview")>]
+    let ``Issue 21106 - ref field of a local ref struct cannot escape`` (langVersion: string) =
+        let csLib =
+            CSharp """
+public ref struct H
+{
+    public ref int P;
+    public H(ref int x) { P = ref x; }
+}"""
+            |> withCSharpLanguageVersion CSharpLanguageVersion.CSharp11
+            |> withName "CsRefFieldLib"
+
+        FSharp """
+module Repro
+let Id (x: byref<int>) : byref<int> = &x
+let f () : byref<int> =
+    let mutable x = 1
+    let mutable h = H(&x)
+    &Id(h.P)
+"""
+        |> withReferences [ csLib ]
+        |> withLangVersion langVersion
+        |> asLibrary
+        |> compile
+        |> shouldFail
+        |> withErrorCode 3228
+
+    [<Theory>]
+    [<InlineData("11.0")>]
+    [<InlineData("preview")>]
+    let ``Issue 21106 - span field of a local wrapper cannot escape`` (langVersion: string) =
+        FSharp """
+module Repro
+open System
+open System.Runtime.CompilerServices
+
+[<Struct; IsByRefLike>]
+type Wrapper =
+    val Span: Span<int>
+    new(s) = { Span = s }
+
+let head (s: Span<int>) : byref<int> = &s.[0]
+
+let f () : byref<int> =
+    let mutable x = 1
+    let wrapper = Wrapper(Span<int>(&x))
+    &head wrapper.Span
+"""
+        |> withLangVersion langVersion
+        |> asLibrary
+        |> typecheck
+        |> shouldFail
+        |> withErrorCode 3228
 #endif
 
 #if NETCOREAPP
