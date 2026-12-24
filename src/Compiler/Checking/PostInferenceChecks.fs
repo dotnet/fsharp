@@ -186,10 +186,14 @@ module Limit =
             | false, true ->
                 { limit2 with flags = limit1.flags ||| limit2.flags }
 
-        let isStructThisAddressOrUnlimited isLimited limit =
-            not isLimited || HasLimitFlag LimitFlags.StructThisAddress limit
+        let preservesStructThisAddress isLimited limit =
+            not isLimited
+            || HasLimitFlag LimitFlags.StructThisAddress limit
+            || (not limit.IsLocal
+                && not (HasLimitFlag LimitFlags.StackReferringSpanLike limit)
+                && not (HasLimitFlag LimitFlags.ByRefOfStackReferringSpanLike limit))
 
-        if isStructThisAddressOrUnlimited isLimited1 limit1 && isStructThisAddressOrUnlimited isLimited2 limit2 then
+        if preservesStructThisAddress isLimited1 limit1 && preservesStructThisAddress isLimited2 limit2 then
             combined
         else
             { combined with flags = combined.flags &&& ~~~LimitFlags.StructThisAddress }
