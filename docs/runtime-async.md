@@ -163,10 +163,19 @@ optimization is disabled. The analysis follows inline and local values with a
 cycle guard, and `InlineIfLambda` arguments are forced through when the caller
 is already in a runtime-async context.
 
+A call to a function that is not marked `inline`, local functions included, is
+never inlined if the function or an argument contains a marker or a suspension.
+Thus the optimization mode does not decide whether a suspension is legal, and
+code generation reports FS3918 for a suspension in such a function. Some programs
+still compile only with `--optimize+`, because it also simplifies local functions
+that are unused, are used once, or only call a callback of an `inline` function.
+
+A module function or member that is not marked `inline` and contains runtime-async
+code is not exported as an inline definition. A consumer with an older language
+version does not apply the rule above, and would inline it.
+
 Method splitting never moves an expression containing a suspension into a
-separate method, since that method would not be runtime-async. A method whose
-body is a return marker is never exported as an inline definition: its
-suspensions are valid only in the generated runtime-async method.
+separate method, since that method would not be runtime-async.
 
 ### Custom optimizations
 
