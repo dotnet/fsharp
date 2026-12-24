@@ -1344,6 +1344,26 @@ let ``Theme completion - newline first dot`` (source: string, expected: string) 
     let info = Checker.getCompletionInfo source
     assertHasItemWithNames (List.ofArray (expected.Split ';')) info
 
+[<Theory>]
+[<InlineData("""
+open System
+let DateTime x = x
+let value =
+    DateTime
+        .{caret}
+""")>]
+[<InlineData("""
+open System
+module DateTime =
+    let custom = 1
+let value =
+    DateTime
+        .{caret}custom
+""")>]
+let ``Theme completion - newline first dot respects shadowing`` (source: string) =
+    let info = Checker.getCompletionInfo source
+    assertHasNoItemsWithNames ["Now"; "Parse"] info
+
 let private shapeSource = """
 type Shape =
     | Rectangle of width: float * length: float

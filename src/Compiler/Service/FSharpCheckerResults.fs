@@ -892,16 +892,24 @@ type internal TypeCheckInfo
         // A type name standing alone left of the dot has no expression typing: "DateTime" with ".Parse" on
         // the next line resolves as a type in a long ident, and "DateTime" then a bare "." as a constructor group.
         // A type without accessible constructors (System.Math) fails constructor resolution before any
-        // name resolution is captured, so it is resolved from the syntax.
+        // name resolution is captured, so it is resolved from the syntax. Any other captured resolution
+        // (a shadowing value or module) wins over the syntax recovery.
         let typeNameLeftOfDot (exprRange: range) =
-            GetCapturedNameResolutions endOfExprPos ResolveOverloads.Yes
-            |> Seq.filter (fun cnr -> posEq exprRange.Start cnr.Range.Start)
-            |> Seq.tryPick (fun cnr ->
-                match cnr.Item with
-                | Item.Types(_, ty :: _) -> Some(ty, cnr.NameResolutionEnv, cnr.AccessorDomain, cnr.Range)
-                | Item.CtorGroup(_, meth :: _) -> Some(meth.ApparentEnclosingType, cnr.NameResolutionEnv, cnr.AccessorDomain, cnr.Range)
-                | _ -> None)
-            |> Option.orElseWith (fun () ->
+            let captured =
+                GetCapturedNameResolutions endOfExprPos ResolveOverloads.Yes
+                |> Seq.filter (fun cnr -> posEq exprRange.End cnr.Range.End)
+                |> Seq.toList
+
+            match captured with
+            | _ :: _ ->
+                captured
+                |> List.tryPick (fun cnr ->
+                    match cnr.Item with
+                    | Item.Types(_, ty :: _) -> Some(ty, cnr.NameResolutionEnv, cnr.AccessorDomain, cnr.Range)
+                    | Item.CtorGroup(_, meth :: _) ->
+                        Some(meth.ApparentEnclosingType, cnr.NameResolutionEnv, cnr.AccessorDomain, cnr.Range)
+                    | _ -> None)
+            | [] ->
                 (exprRange.Start, parseResults.ParseTree)
                 ||> ParsedInput.tryPick (fun _ node ->
                     match node with
@@ -934,7 +942,7 @@ type internal TypeCheckInfo
                                 PermitDirectReferenceToGeneratedType.No
                         with
                         | Result(_, tcref, _) -> Some(generalizedTyconRef g tcref, nenv, ad, m)
-                        | Exception _ -> None))
+                        | Exception _ -> None)
 
         match quals with
         | [||] ->
