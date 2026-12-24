@@ -866,6 +866,22 @@ printfn "%%d" (run ())"""
         |> withStdOutContains "10000"
 
     [<Fact>]
+    let ``Long let prefix in a sequence expression runs optimized`` () =
+        let count = 1000
+        let lets = String.concat "\n" [ for i in 1 .. count -> $"        let x{i} = x{i - 1} + 1" ]
+        FSharp $"""
+let run (x0: int) =
+    seq {{
+        yield x0
+{lets}
+        yield x{count} }} |> Seq.sum
+printfn "%%d" (run 0)"""
+        |> withOptimize
+        |> compileExeAndRun
+        |> shouldSucceed
+        |> withStdOutContains $"{count}"
+
+    [<Fact>]
     let ``Long sequence mixing yield, yield!, if and for type checks`` () =
         let elements =
             [ for i in 0..1999 ->

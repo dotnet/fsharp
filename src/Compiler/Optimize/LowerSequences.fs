@@ -167,6 +167,7 @@ let private ConvertSequenceExprToObjectCore g amap (runtimeAsync: RuntimeAsyncUn
     let rec ConvertSeqExprCode isWholeExpr isTailCall noDisposeContinuationLabel currentDisposeContinuationLabel expr =
         stackGuard.Guard(fun () ->
             ConvertSeqExprCodeUnguarded isWholeExpr isTailCall noDisposeContinuationLabel currentDisposeContinuationLabel expr)
+        |> Option.map (fun res -> { res with phase2 = fun ctxt -> stackGuard.Guard(fun () -> res.phase2 ctxt) })
 
     and ConvertSeqExprCodeUnguarded
                  isWholeExpr
@@ -226,7 +227,6 @@ let private ConvertSequenceExprToObjectCore g amap (runtimeAsync: RuntimeAsyncUn
                         unionFreeVars res1.asyncVars (freeInExpr freeVarOptions e2)
 
                 Some { phase2 = (fun ctxt ->
-                          stackGuard.Guard(fun () ->
                             let generate1, dispose1, checkDispose1 = res1.phase2 ctxt
                             let generate2, dispose2, checkDispose2 = res2.phase2 ctxt
                             let generate = mkSequential m generate1 generate2
@@ -234,7 +234,7 @@ let private ConvertSequenceExprToObjectCore g amap (runtimeAsync: RuntimeAsyncUn
                             // However leaving as is for now.
                             let dispose = mkSequential m dispose2 dispose1
                             let checkDispose = mkSequential m checkDispose2 checkDispose1
-                            generate, dispose, checkDispose))
+                            generate, dispose, checkDispose)
                        entryPoints= res1.entryPoints @ res2.entryPoints
                        stateVars = res1.stateVars @ res2.stateVars
                        significantClose = res1.significantClose || res2.significantClose
@@ -488,12 +488,11 @@ let private ConvertSequenceExprToObjectCore g amap (runtimeAsync: RuntimeAsyncUn
                 // printfn "found sequential execution"
                 Some { res2 with
                         phase2 = (fun ctxt ->
-                          stackGuard.Guard(fun () ->
                             let generate2, dispose2, checkDispose2 = res2.phase2 ctxt
                             let generate = Expr.Sequential (expr1, generate2, NormalSeq, m)
                             let dispose = dispose2
                             let checkDispose = checkDispose2
-                            generate, dispose, checkDispose)) }
+                            generate, dispose, checkDispose) }
             | None -> None
 
         | Expr.Let (bind, bodyExpr, m, _)
