@@ -6,6 +6,7 @@ open System.IO
 open Xunit
 open Microsoft.CodeAnalysis
 open Microsoft.CodeAnalysis.Text
+open Microsoft.VisualStudio.FSharp.Editor
 open FSharp.Editor.Tests.Helpers
 open FSharp.Test.ProjectGeneration
 
@@ -65,6 +66,35 @@ let ``an instance reuses the parse another instance made of the same text`` () =
 let ``a declaration behind a directive is reported only by the instance that defines it`` () =
     Assert.Equal<string>([ "fooUse" ], exactNamesIn (solution.GetProject withFoo) "fooUse")
     Assert.Empty(exactNamesIn (solution.GetProject withoutFoo) "fooUse")
+
+[<Fact>]
+let ``a change of the project's defines is seen by the next search`` () =
+    let struct (changing, instances) =
+        RoslynTestHelpers.CreateMultiTargetSolution(syntheticProject, [ { Defines = []; ExcludedFileIds = [] } ])
+
+    let id = List.exactlyOne instances
+    Assert.Empty(exactNamesIn (changing.GetProject id) "fooUse")
+
+    let options =
+        syntheticProject.GetProjectOptions(changing.GetFSharpWorkspaceService().Checker)
+
+    RoslynTestHelpers.SetProjectOptions
+        id
+        changing
+        { options with
+            OtherOptions = Array.append options.OtherOptions [| "--define:FOO" |]
+        }
+
+    // The options manager reads the workspace's current solution, and recomputes once its project has a new version.
+    let workspace = changing.Workspace
+    let project = workspace.CurrentSolution.GetProject id
+
+    let added =
+        MetadataReference.CreateFromFile(typeof<FactAttribute>.Assembly.Location)
+
+    Assert.True(workspace.TryApplyChanges(project.AddMetadataReference(added).Solution))
+
+    Assert.Equal<string>([ "fooUse" ], exactNamesIn (workspace.CurrentSolution.GetProject id) "fooUse")
 
 [<Theory>]
 [<InlineData(false)>]

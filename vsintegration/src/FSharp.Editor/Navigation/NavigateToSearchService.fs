@@ -45,14 +45,15 @@ type internal FSharpNavigableItemsCache
                     cache.Clear()
                     ofDocument.Clear()
 
-    // Awaiting a project's options recomputes them after an edit to a C# project it references.
+    // The cached parsing options hold while the F# project is unchanged. Awaiting the options instead would also
+    // recompute them after an edit to a C# project it references, which they do not depend on.
     let parsingOptionsOf (document: Document) =
         let optionsManager =
             document.Project.Solution.GetFSharpWorkspaceService().FSharpProjectOptionsManager
 
         match optionsManager.TryGetCachedOptionsByProjectId document.Project.Id with
-        | Some(_, parsingOptions, _) -> CancellableTask.singleton parsingOptions
-        | None ->
+        | Some(cached, parsingOptions, _) when cached.Version = document.Project.Version -> CancellableTask.singleton parsingOptions
+        | _ ->
             document.GetFSharpCompilationOptionsAsync(nameof (FSharpNavigableItemsCache))
             |> CancellableTask.map (fun (_, _, parsingOptions, _) -> parsingOptions)
 
