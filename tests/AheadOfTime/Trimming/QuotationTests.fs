@@ -44,8 +44,19 @@ module Targets =
 
     type SingleCase = SingleCase of int
 
+    [<DefaultAugmentation(false)>]
+    type NoHelpers =
+        | NoHelpersA of int
+        | NoHelpersB
+
+    [<DefaultAugmentation(false)>]
+    type NoHelpersMatched =
+        | NoHelpersMatchedA of int
+        | NoHelpersMatchedB
+
     exception E of int
     exception MyException of string
+    exception AliasException = QuotationLibrary.Library.CustomException
 
     let inline add (a: ^T) (b: ^T) : ^T = a + b
 
@@ -83,7 +94,13 @@ let private quotations : (string * (unit -> Expr)) list =
       "nullary union case", (fun () -> <@@ Case3 @@>)
       "single-case union field", (fun () -> <@@ fun (SingleCase x) -> x @@>)
       "union match", (fun () -> <@@ fun u -> match u with Case1 x -> x | _ -> 0 @@>)
+      "union case without helpers", (fun () -> <@@ NoHelpersA 1 @@>)
+      "union match without helpers", (fun () -> <@@ fun u -> match u with NoHelpersMatchedA x -> x | NoHelpersMatchedB -> 0 @@>)
+      "option Some", (fun () -> <@@ Some 1 @@>)
+      "option None", (fun () -> <@@ (None: int option) @@>)
+      "option match", (fun () -> <@@ fun (o: int option) -> match o with Some x -> x | None -> 0 @@>)
       "exception constructor", (fun () -> <@@ MyException "x" @@>)
+      "exception alias", (fun () -> <@@ AliasException @@>)
       "exception field", (fun () -> <@@ fun (e: exn) -> match e with E x -> x | _ -> 0 @@>)
       "FSharp.Core inline SRTP", (fun () -> <@@ List.sum [ 1; 2 ] @@>)
       "FSharp.Core", (fun () -> <@@ List.map id [ 1 ] @@>)

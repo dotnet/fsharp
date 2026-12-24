@@ -6070,14 +6070,22 @@ and GenQuotedMemberRoots cenv cgbuf eenv m quotedMembers =
                 ILToken.ILMethod(mkILMethSpec (mref, anonType.Boxity, ilTypeArgs, []))
         ]
 
-    // Without the Tags class, which nothing references, FSharpType.GetUnionCases finds cases through their makers
     let unionTokens ucref tyargs =
         let cuspec, cidx = GenUnionCaseSpec cenv m eenv.tyenv ucref tyargs
+        let baseTy = baseTyOfUnionSpec cuspec
+
+        let fieldGetterTokens =
+            [
+                for fidx in 0 .. (altOfUnionSpec cuspec cidx).FieldDefs.Length - 1 do
+                    match mkLdData (DataAccess.ViaHelpers, cuspec, cidx, fidx) with
+                    | I_call(_, mspec, _) -> ILToken.ILMethod mspec
+                    | _ -> ()
+            ]
 
         match cuspec.HasHelpers with
-        | IlxUnionHasHelpers.AllHelpers ->
-            let baseTy = baseTyOfUnionSpec cuspec
-
+        // Without the Tags class, which nothing references, FSharpType.GetUnionCases finds cases through their makers
+        | IlxUnionHasHelpers.AllHelpers
+        | IlxUnionHasHelpers.SpecialFSharpOptionHelpers ->
             [
                 for alt in cuspec.AlternativesArray do
                     if alt.IsNullary then
@@ -6092,14 +6100,21 @@ and GenQuotedMemberRoots cenv cgbuf eenv m quotedMembers =
                             )
                         )
 
-                for fidx in 0 .. (altOfUnionSpec cuspec cidx).FieldDefs.Length - 1 do
-                    match mkLdData (DataAccess.ViaHelpers, cuspec, cidx, fidx) with
-                    | I_call(_, mspec, _) -> ILToken.ILMethod mspec
-                    | _ -> ()
+                yield! fieldGetterTokens
             ]
-        | IlxUnionHasHelpers.NoHelpers
-        | IlxUnionHasHelpers.SpecialFSharpListHelpers
-        | IlxUnionHasHelpers.SpecialFSharpOptionHelpers -> []
+        // Without makers, FSharpType.GetUnionCases needs the Tags class, kept by the [DynamicDependency] on the base constructor
+        | IlxUnionHasHelpers.NoHelpers ->
+            [
+                for altIdx in 0 .. cuspec.AlternativesArray.Length - 1 do
+                    for instr in mkNewData g.ilg (cuspec, altIdx) do
+                        match instr with
+                        | I_call(_, mspec, _)
+                        | I_newobj(mspec, _) -> ILToken.ILMethod mspec
+                        | _ -> ()
+
+                yield! fieldGetterTokens
+            ]
+        | IlxUnionHasHelpers.SpecialFSharpListHelpers -> []
 
     let rec exnTokens (tcref: TyconRef) =
         match tcref.ExceptionInfo with
@@ -6114,7 +6129,10 @@ and GenQuotedMemberRoots cenv cgbuf eenv m quotedMembers =
                 for fld, fldTy in List.zip flds fldTys do
                     ILToken.ILMethod(mkILNonGenericInstanceMethSpecInTy (ilTy, "get_" + fld.LogicalName, [], fldTy))
             ]
-        | TExnAsmRepr _
+        | TExnAsmRepr _ ->
+            [
+                ILToken.ILMethod(mkILCtorMethSpecForTy (GenExnType cenv m eenv.tyenv tcref, []))
+            ]
         | TExnNone -> []
 
     let tokens =

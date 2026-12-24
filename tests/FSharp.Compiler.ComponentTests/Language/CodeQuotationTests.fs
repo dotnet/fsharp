@@ -570,6 +570,11 @@ module Functions =
     [<Struct>] type SU = SA of a: int | SB of b: string
     exception E of int
     exception MyException of string
+    type CustomException() =
+        inherit System.Exception()
+    exception AliasE = CustomException
+    [<DefaultAugmentation(false)>]
+    type NU = NA of int | NB
     let inline add (a: ^T) (b: ^T) : ^T = a + b
     let inline inlined (x: 'T) = <@ Gen<'T>().Id x @>
 open Functions
@@ -617,6 +622,12 @@ let viaInline () = inlined "s"
     [<InlineData("{ SX = 1 }.SX", "method instance int32 Test/Functions/SR::get_SX()")>]
     [<InlineData("SA 1", "method valuetype Test/Functions/SU Test/Functions/SU::NewSA(int32)")>]
     [<InlineData("SA 1", "method valuetype Test/Functions/SU Test/Functions/SU::NewSB(string)")>]
+    [<InlineData("AliasE", "method instance void Test/Functions/CustomException::.ctor()")>]
+    [<InlineData("NA 1", "method instance void Test/Functions/NU/NA::.ctor(int32)")>]
+    [<InlineData("NA 1", "method class Test/Functions/NU Test/Functions/NU::get_NB()")>]
+    [<InlineData("Some 1", "method class [FSharp.Core]Microsoft.FSharp.Core.FSharpOption`1<!0> class [FSharp.Core]Microsoft.FSharp.Core.FSharpOption`1<int32>::Some(!0)")>]
+    [<InlineData("(None: int option)", "method class [FSharp.Core]Microsoft.FSharp.Core.FSharpOption`1<!0> class [FSharp.Core]Microsoft.FSharp.Core.FSharpOption`1<int32>::get_None()")>]
+    [<InlineData("fun (o: int option) -> match o with Some x -> x | None -> 0", "method instance !0 class [FSharp.Core]Microsoft.FSharp.Core.FSharpOption`1<int32>::get_Value()")>]
     let ``QuotationTrimRoots - quoted members are rooted at the quotation site`` (quoted: string, expectedToken: string) =
         FSharp $"{quotationTrimRootsSource}\nlet q () = <@@ {quoted} @@>"
         |> asLibrary
