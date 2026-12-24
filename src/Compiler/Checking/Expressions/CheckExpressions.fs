@@ -9520,8 +9520,10 @@ and TcUnionCaseOrExnCaseOrActivePatternResultItemThen (cenv: cenv) overallTy env
                             | _ ->
                                 error(Error(FSComp.SR.tcConstructorDoesNotHaveFieldWithGivenName(RichText.mkUnresolvedName id.idText), id.idRange))
 
-                assert (Seq.forall (box >> ((<>) null) ) fittedArgs)
-                List.ofArray fittedArgs
+                // GetMethodArgs drops a trailing ArbitraryAfterError, as in "A(x = 1, )"
+                fittedArgs
+                |> Array.map (fun arg -> if isNull (box arg) then SynExpr.ArbitraryAfterError("missingUnionCaseArg", mExprAndArg.EndRange) else arg)
+                |> List.ofArray
 
         let argsR, tpenv = TcExprsWithFlexes cenv env mExprAndArg tpenv flexes argTys args
         PropagateThenTcDelayed cenv overallTy env tpenv mExprAndArg (MakeApplicableExprNoFlex cenv (mkConstrApp mExprAndArg argsR)) ucaseAppTy atomicFlag otherDelayed
