@@ -524,18 +524,12 @@ type private CheckForByrefLikeVisitor(cenv: cenv, m: range, check: unit -> unit)
 
 /// Check for byref types
 [<Struct>]
-type private CheckForByrefVisitor(cenv: cenv, pointersOnly: bool, check: unit -> unit) =
+type private CheckForByrefVisitor(cenv: cenv, check: unit -> unit) =
     interface ITypeVisitor with
         member _.VisitTy _ = ()
 
         member _.VisitTyconRef(_ctx, tcref) =
-            let isByref =
-                if pointersOnly then
-                    isManagedPointerTyconRef cenv.g tcref
-                else
-                    isByrefTyconRef cenv.g tcref
-
-            if isByref then
+            if isByrefTyconRef cenv.g tcref then
                 check ()
 
         member _.VisitAppTy(_, _) = ()
@@ -548,11 +542,7 @@ let CheckForByrefLikeType cenv env m ty check =
 
 /// Check for byref types
 let CheckForByrefType cenv env ty check =
-    CheckTypeDeep cenv (CheckForByrefVisitor(cenv, false, check)) cenv.g env NoInfo ty
-
-/// 'allows ref struct' type arguments may be ref structs such as TypedReference, but not managed pointers
-let CheckForManagedPointerType cenv env ty check =
-    CheckTypeDeep cenv (CheckForByrefVisitor(cenv, true, check)) cenv.g env NoInfo ty
+    CheckTypeDeep cenv (CheckForByrefVisitor(cenv, check)) cenv.g env NoInfo ty
 
 /// check captures under lambdas
 ///
@@ -863,16 +853,19 @@ type private CheckTypeAuxVisitor
         member _.VisitTypar(env, tp) =
             TyparScopeCheck(m).VisitTypar(env, tp)
 
+let private CheckTypeAuxInCtx permitByRefLike (cenv: cenv) env m ty byrefError initialCtx =
+    if cenv.reportErrors then
+        CheckTypeDeep cenv (CheckTypeAuxVisitor(cenv, m, permitByRefLike, ty, byrefError, env)) cenv.g env initialCtx ty
+
 /// Check types occurring in the TAST.
 let CheckTypeAux permitByRefLike (cenv: cenv) env m ty byrefError =
-    if cenv.reportErrors then
-        let initialCtx =
-            match permitByRefLike with
-            | PermitByRefType.SpanLike
-            | PermitByRefType.NoInnerByRefLike -> TopLevelAllowingByRef
-            | _ -> NoInfo
+    let initialCtx =
+        match permitByRefLike with
+        | PermitByRefType.SpanLike
+        | PermitByRefType.NoInnerByRefLike -> TopLevelAllowingByRef
+        | _ -> NoInfo
 
-        CheckTypeDeep cenv (CheckTypeAuxVisitor(cenv, m, permitByRefLike, ty, byrefError, env)) cenv.g env initialCtx ty
+    CheckTypeAuxInCtx permitByRefLike cenv env m ty byrefError initialCtx
 
 let CheckType permitByRefLike cenv env m ty =
     CheckTypeAux permitByRefLike cenv env m ty ByrefError.UseOfByref
@@ -880,6 +873,11 @@ let CheckType permitByRefLike cenv env m ty =
 /// Check types occurring in TAST (like CheckType) and additionally reject any byrefs.
 /// The additional byref checks are to catch "byref instantiations" - one place were byref are not permitted.
 let CheckTypeNoByrefs (cenv: cenv) env m ty = CheckType PermitByRefType.None cenv env m ty
+
+/// Like CheckTypeNoByrefs, for an argument of an IL generic parameter: the argument itself may be byref-like
+/// when the parameter 'allows ref struct'; its nested instantiations are checked as usual.
+let CheckILTypeArgNoByrefs (cenv: cenv) env m parent allowsRefStruct ty =
+    CheckTypeAuxInCtx PermitByRefType.None cenv env m ty ByrefError.UseOfByref (IlGenericInst(parent, allowsRefStruct))
 
 /// Check types occurring in TAST but allow a Span or similar
 let CheckTypePermitSpanLike (cenv: cenv) env m ty = CheckType PermitByRefType.SpanLike cenv env m ty
@@ -1674,12 +1672,7 @@ and CheckExprOp cenv env (op, tyargs, args, m) ctxt expr =
         | [],[] -> ()
         | enclTypeInst,methInst ->
             let tyconRef = ImportILTypeRef cenv.amap m ilMethRef.DeclaringTypeRef
-            let checkTypeArg allowsRefStruct ty =
-                if allowsRefStruct then
-                    if cenv.reportErrors then
-                        CheckForManagedPointerType cenv env ty (fun () -> errorR(Error(FSComp.SR.chkErrorUseOfByref(), m)))
-                else
-                    CheckTypeNoByrefs cenv env m ty
+            let checkTypeArg = CheckILTypeArgNoByrefs cenv env m tyconRef
 
             match tyconRef.TypeReprInfo with
             | TILObjectRepr(TILObjectReprData(scoref, _, tdef)) ->

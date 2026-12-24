@@ -244,6 +244,9 @@ let processRecord (recd:MyRecordFullOfWrongStuff<Span<Span<Uri>>>) =
     [<InlineData("let v : seq<byref<int>> = Unchecked.defaultof<_>", "412,431")>]
     [<InlineData("let m () = C.M<byref<int>>()", "412")>]
     [<InlineData("let m () = G<byref<int>>.M()", "412")>]
+    [<InlineData("let m () = C.M<list<Span<int>>>()", "412")>]
+    [<InlineData("let m () = G<list<Span<int>>>.M()", "412")>]
+    [<InlineData("let m () = C.M<Collections.Generic.List<Span<int>>>()", "412")>]
     let ``Ref structs in generics - managed pointer instantiations are rejected - issue 20936`` (src: string) (codes: string) =
         let result = compileAllowsRefStructUse src |> shouldFail
 
