@@ -1,0 +1,94 @@
+// Copyright (c) Microsoft Corporation. All Rights Reserved. See License.txt in the project root for license information.
+
+namespace FSharp.Compiler.EditAndContinue
+
+open System.Collections.Immutable
+
+// Keep the runtime capability names in sync with Roslyn's EditAndContinueCapabilities.
+[<RequireQualifiedAccess>]
+type internal EditAndContinueCapability =
+    | Baseline
+    | AddMethodToExistingType
+    | AddStaticFieldToExistingType
+    | AddInstanceFieldToExistingType
+    | NewTypeDefinition
+    | ChangeCustomAttributes
+    | UpdateParameters
+    // The method or its declaring type can be generic.
+    | GenericAddMethodToExistingType
+    | GenericUpdateMethod
+    | GenericAddFieldToExistingType
+    // Permits new MethodImpl rows.
+    | AddExplicitInterfaceImplementation
+    | AddFieldRva
+
+[<Sealed>]
+type internal EditAndContinueCapabilities private (capabilities: ImmutableHashSet<EditAndContinueCapability>) =
+
+    static let baselineOnly =
+        EditAndContinueCapabilities(ImmutableHashSet.Create EditAndContinueCapability.Baseline)
+
+    static let allCases =
+        [|
+            EditAndContinueCapability.Baseline
+            EditAndContinueCapability.AddMethodToExistingType
+            EditAndContinueCapability.AddStaticFieldToExistingType
+            EditAndContinueCapability.AddInstanceFieldToExistingType
+            EditAndContinueCapability.NewTypeDefinition
+            EditAndContinueCapability.ChangeCustomAttributes
+            EditAndContinueCapability.UpdateParameters
+            EditAndContinueCapability.GenericAddMethodToExistingType
+            EditAndContinueCapability.GenericUpdateMethod
+            EditAndContinueCapability.GenericAddFieldToExistingType
+            EditAndContinueCapability.AddExplicitInterfaceImplementation
+            EditAndContinueCapability.AddFieldRva
+        |]
+
+    static let all = EditAndContinueCapabilities(ImmutableHashSet.CreateRange allCases)
+
+    static let capabilitiesByName =
+        allCases
+        |> Seq.map (fun capability -> string capability, capability)
+        |> Map.ofSeq
+
+    member _.Supports(capability: EditAndContinueCapability) = capabilities.Contains capability
+
+    member _.CapabilityNames =
+        capabilities |> Seq.sort |> Seq.map string |> ImmutableArray.CreateRange
+
+    override this.ToString() = String.concat " " this.CapabilityNames
+
+    override _.Equals(other: obj) =
+        match other with
+        | :? EditAndContinueCapabilities as other -> capabilities.SetEquals other.Capabilities
+        | _ -> false
+
+    override _.GetHashCode() =
+        capabilities |> Seq.fold (fun acc capability -> acc ^^^ hash capability) 0
+
+    member private _.Capabilities = capabilities
+
+    static member BaselineOnly = baselineOnly
+
+    static member All = all
+
+    static member Parse(capabilityNames: string seq) =
+        let parsed =
+            (ImmutableHashSet<EditAndContinueCapability>.Empty, capabilityNames)
+            ||> Seq.fold (fun acc name ->
+                match name with
+                // Roslyn also accepts this aggregate name.
+                | "AddDefinitionToExistingType" ->
+                    acc
+                    |> fun capabilities -> capabilities.Add EditAndContinueCapability.AddMethodToExistingType
+                    |> fun capabilities -> capabilities.Add EditAndContinueCapability.AddStaticFieldToExistingType
+                    |> fun capabilities -> capabilities.Add EditAndContinueCapability.AddInstanceFieldToExistingType
+                | _ ->
+                    match Map.tryFind name capabilitiesByName with
+                    | Some capability -> acc.Add capability
+                    | None -> acc)
+
+        if parsed.IsEmpty then
+            baselineOnly
+        else
+            EditAndContinueCapabilities(parsed.Add EditAndContinueCapability.Baseline)
