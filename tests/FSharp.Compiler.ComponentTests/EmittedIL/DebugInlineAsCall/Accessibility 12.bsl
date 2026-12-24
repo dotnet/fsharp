@@ -25,6 +25,12 @@ Module::main
     IL_000f:  ldc.i4.1
     IL_0010:  ret
 
+Module::<InlinePrivateMethod>__debug@7
+  (6,56-6,57)  i
+    IL_0000:  ldarg.0
+    IL_0001:  ldfld T::i
+    IL_0006:  ret
+
 T::.ctor
   <hidden>
     IL_0000:  ldarg.0
@@ -48,11 +54,5 @@ T::PublicMethod
   (7,41-7,67)  this.InlinePrivateMethod()
     IL_0000:  ldarg.0
     IL_0001:  tail.
-    IL_0003:  call T::<InlinePrivateMethod>__debug@7
+    IL_0003:  call Module::<InlinePrivateMethod>__debug@7
     IL_0008:  ret
-
-T::<InlinePrivateMethod>__debug@7
-  (6,56-6,57)  i
-    IL_0000:  ldarg.0
-    IL_0001:  ldfld T::i
-    IL_0006:  ret

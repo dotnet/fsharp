@@ -452,6 +452,9 @@ type cenv =
       forcedInlineVals: Dictionary<Stamp, bool>
 
       signatureHidingInfo: SignatureHidingInfo
+
+      /// Maps implementation vals to their signature counterparts
+      signatureRemap: Remap
     }
 
     override x.ToString() = "<cenv>"
@@ -4159,49 +4162,58 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
 
             // Captured values are passed by value, so writes to a mutable local would be lost -
             // LowerLocalMutables promotes those to reference cells only after this loop. 'base' calls and
-            // protected fields cannot leave their member at all.
-            let cannotLiftCapturedVals =
+            // protected members cannot leave their member at all: the helper is emitted outside the class.
+            let cannotLift =
                 usesMethodLocalConstructsOrProtectedField cenv specLambdaRFvs specLambdaR
                 || capturedVals |> List.exists (fun v -> v.IsMutable)
 
-            if not (List.isEmpty capturedVals) && cannotLiftCapturedVals then
+            if cannotLift then
                 reduceRuntimeAsyncApplication specLambdaR specLambdaTy
             else
 
             let debugValName = $"<{vref.LogicalName}>__debug"
 
-            // The closure form wraps tupled args in a reference Tuple<> and cannot hold byrefs.
-            // When byrefs appear in the specialized call shape and the closure path is our only
-            // option (witnesses required), skip specialization entirely and let the outer pass
-            // emit a regular call - IlxGen handles $W witness rewriting inside inline callers.
-            let specArgsHaveByref =
+            // The static method is emitted at module scope (IlxGen redirects non-member top-level
+            // values there), so it does not depend on the type arguments of a generic enclosing class.
+            // Under --realsig+ that scope cannot see IL-private members of the class, and the closure
+            // form, which stays nested in the class, has to be used.
+            let mustCompileAsClosure =
+                freeTyparsNeedWitnesses
+                || (not mustInlineRuntimeAsync && g.realsig && BodyReferencesTypeScopedPrivate cenv.signatureRemap specLambdaR)
+
+            // The closure form is an FSharpFunc<_, _> over reference Tuple<> args, so it cannot carry
+            // byref-like arguments or results. If witnesses force the closure, skip specialization
+            // and let the outer pass emit a regular call - IlxGen handles $W witness rewriting inside
+            // inline callers. If only type-scoped privates force it, inline the body in place.
+            let specTyHasByrefLike =
+                let isByrefLike ty =
+                    isByrefLikeTy g m ty
+                    || (isRefTupleTy g ty && destRefTupleTy g ty |> List.exists (isByrefLikeTy g m))
+
                 let rec check ty =
                     match tryDestFunTy g ty with
-                    | ValueSome(argTy, retTy) ->
-                        let argHasByref =
-                            if isRefTupleTy g argTy then
-                                destRefTupleTy g argTy |> List.exists (isByrefTy g)
-                            else
-                                isByrefTy g argTy
-                        argHasByref || check retTy
-                    | ValueNone -> false
+                    | ValueSome(argTy, retTy) -> isByrefLike argTy || check retTy
+                    | ValueNone -> isByrefLike ty
 
                 check specLambdaTy
 
-            if freeTyparsNeedWitnesses && specArgsHaveByref then
-                if mustInlineRuntimeAsync then
-                    errorR(Error(FSComp.SR.optFailedToInlineValue(RichText.mkText vref.LogicalName), m))
-                None
+            if mustCompileAsClosure && specTyHasByrefLike then
+                if freeTyparsNeedWitnesses then
+                    if mustInlineRuntimeAsync then
+                        errorR(Error(FSComp.SR.optFailedToInlineValue(RichText.mkText vref.LogicalName), m))
+                    None
+                else
+                    reduceRuntimeAsyncApplication specLambdaR specLambdaTy
             else
                 if mustInlineRuntimeAsync then
                     reduceRuntimeAsyncApplication specLambdaR specLambdaTy
                 else
                     // Static method path (no witnesses needed): abstract over free typars so IlxGen emits
                     // a method with flattened arguments rather than a closure that wraps args in Tuple<>.
-                    // Closure path (witnesses needed, no byref): keep the body as-is; witnesses from the
+                    // Closure path (witnesses or type-scoped privates, no byref-like): keep the body as-is; witnesses from the
                     // enclosing scope flow through the closure, so no typar abstraction is needed.
                     let debugValTy, debugValBody, valReprInfo, typeInstForCall, capturedArgs =
-                        if not freeTyparsNeedWitnesses then
+                        if not mustCompileAsClosure then
                             let liftedBody, liftedTy = mkMultiLambdasCore g m capturedArgGroups (specLambdaR, specLambdaTy)
                             let ty = mkForallTyIfNeeded freeTypars liftedTy
                             let body = mkTypeLambda m freeTypars (liftedBody, liftedTy)
@@ -4222,7 +4234,7 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
 
                     let debugVal =
                         Construct.NewVal(debugValName, m, None, debugValTy, Immutable, true, valReprInfo, taccessPublic, ValNotInRecScope, None,
-                            NormalVal, [], ValInline.InlinedDefinition, XmlDoc.Empty, true, false, false, false, false, false, None,
+                            NormalVal, [], ValInline.InlinedDefinition, XmlDoc.Empty, false, false, false, false, false, false, None,
                             ParentNone)
 
                     let callExpr = mkApps g ((exprForVal m debugVal, debugValTy), typeInstForCall, capturedArgs @ argsR, m)
@@ -5133,11 +5145,11 @@ and OptimizeModuleExprWithSig cenv env mty def  =
         // bindings.
         // This only walks structural elements (Val/Entity declarations), not expressions,
         // so it gives the same result before and after optimization.
-        let _renaming, hidden as rpi = ComputeRemappingFromImplementationToSignature g def mty
+        let renaming, hidden as rpi = ComputeRemappingFromImplementationToSignature g def mty
 
         // Make hiding info available during optimization so TryInlineApplication
         // can avoid emitting direct calls to vals hidden by signature.
-        let cenv = { cenv with signatureHidingInfo = hidden }
+        let cenv = { cenv with signatureHidingInfo = hidden; signatureRemap = mkRepackageRemapping renaming }
 
         // Optimize the module implementation
         let (def, info), (_env, bindInfosColl) = OptimizeModuleContents cenv (env, []) def
@@ -5326,6 +5338,7 @@ let OptimizeImplFile (settings, ccu, tcGlobals: TcGlobals, tcVal, importMap, opt
           specializedInlineVals = HashMultiMap(HashIdentity.Structural, true)
           forcedInlineVals = Dictionary<Stamp, bool>()
           signatureHidingInfo = SignatureHidingInfo.Empty
+          signatureRemap = Remap.Empty
         }
 
     let env, implFileR, minfo, hidden = OptimizeImplFileInternal cenv optEnv isIncrementalFragment hidden mimpls

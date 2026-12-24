@@ -236,12 +236,17 @@ let IsILFieldInfoAccessible g amap m ad x =
         IsProvidedMemberAccessible amap m ad x.ApparentEnclosingType access
 #endif
 
-/// True if the IL field has protected (family) accessibility.
+/// True if the IL field is only accessible from derived types (protected or private protected).
 let private isProtectedILFieldSpec (amap: ImportMap) m (fspec: ILFieldSpec) =
     match fspec.DeclaringTypeRef with
     | TryImportILTypeRef amap m (ILTyconRawMetadata tdef) ->
         tdef.Fields.LookupByName fspec.Name
-        |> List.exists (fun fdef -> fdef.Access = ILMemberAccess.Family || fdef.Access = ILMemberAccess.FamilyOrAssembly)
+        |> List.exists (fun fdef ->
+            match fdef.Access with
+            | ILMemberAccess.Family
+            | ILMemberAccess.FamilyOrAssembly
+            | ILMemberAccess.FamilyAndAssembly -> true
+            | _ -> false)
     | _ -> false
 
 let exprReferencesProtectedILField (amap: ImportMap) expr =

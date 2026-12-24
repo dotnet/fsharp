@@ -8,6 +8,10 @@ type T() =
         this.InternalMethod()
 --------------------------------------------------------------------------------
 
+Module::<InternalMethod>__debug@9
+  (6,9-6,11)  ()
+    IL_0000:  ret
+
 T::.ctor
   (4,6-4,7)  T
     IL_0000:  ldarg.0
@@ -24,9 +28,5 @@ T::Method
   (9,9-9,30)  this.InternalMethod()
     IL_0000:  ldarg.0
     IL_0001:  tail.
-    IL_0003:  call T::<InternalMethod>__debug@9
+    IL_0003:  call Module::<InternalMethod>__debug@9
     IL_0008:  ret
-
-T::<InternalMethod>__debug@9
-  (6,9-6,11)  ()
-    IL_0000:  ret

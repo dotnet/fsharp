@@ -1056,7 +1056,7 @@ let BuildILMethInfoCall g amap m isProp (minfo: ILMethInfo) valUseFlags minst di
         error (InternalError (minfo.ILName+": cannot call a class constructor", m))
     let useCallvirt =
         not isStruct && not direct && minfo.IsVirtual
-    let isProtected = minfo.IsProtectedAccessibility
+    let isProtected = minfo.IsProtectedAccessibility || (not ctor && minfo.RawMetadata.Access = ILMemberAccess.FamilyAndAssembly)
     let ilMethRef = minfo.ILMethodRef
     let newobj = ctor && (match valUseFlags with NormalValUse -> true | _ -> false)
     let exprTy = if ctor then minfo.ApparentEnclosingType else minfo.GetFSharpReturnType(amap, m, minst)

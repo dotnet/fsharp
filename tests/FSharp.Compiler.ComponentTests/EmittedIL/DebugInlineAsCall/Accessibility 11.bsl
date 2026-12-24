@@ -36,6 +36,26 @@ Module::.cctor
     IL_000b:  pop
     IL_000c:  ret
 
+Module::<InlinePrivateMethod>__debug@7
+  (6,58-6,59)  i
+    IL_0000:  volatile.
+    IL_0002:  ldsfld T::init@4
+    IL_0007:  ldc.i4.1
+    IL_0008:  bge.s IL_0013
+
+  <hidden>
+    IL_000a:  call IntrinsicFunctions::FailStaticInit
+    IL_000f:  nop
+
+  <hidden>
+    IL_0010:  nop
+    IL_0011:  br.s IL_0014
+
+  <hidden>
+    IL_0013:  nop
+    IL_0014:  ldsfld T::i
+    IL_0019:  ret
+
 T::.ctor
   (4,6-4,7)  T
     IL_0000:  ldarg.0
@@ -67,7 +87,7 @@ T::InlinePrivateMethod
 T::PublicMethod
   (7,43-7,66)  T.InlinePrivateMethod()
     IL_0000:  tail.
-    IL_0002:  call T::<InlinePrivateMethod>__debug@7
+    IL_0002:  call Module::<InlinePrivateMethod>__debug@7
     IL_0007:  ret
 
 T::.cctor
@@ -86,23 +106,3 @@ T::staticInitialization@
     IL_0007:  volatile.
     IL_0009:  stsfld T::init@4
     IL_000e:  ret
-
-T::<InlinePrivateMethod>__debug@7
-  (6,58-6,59)  i
-    IL_0000:  volatile.
-    IL_0002:  ldsfld T::init@4
-    IL_0007:  ldc.i4.1
-    IL_0008:  bge.s IL_0013
-
-  <hidden>
-    IL_000a:  call IntrinsicFunctions::FailStaticInit
-    IL_000f:  nop
-
-  <hidden>
-    IL_0010:  nop
-    IL_0011:  br.s IL_0014
-
-  <hidden>
-    IL_0013:  nop
-    IL_0014:  ldsfld T::i
-    IL_0019:  ret
