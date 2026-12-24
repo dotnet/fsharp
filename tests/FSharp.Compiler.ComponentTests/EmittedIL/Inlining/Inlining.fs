@@ -324,6 +324,24 @@ module Srtp =
 
     let inline readNoAs< ^T when ^T: (static member Id: string -> string)> () =
         (^T: (static member Id: string -> string) readIf false)
+
+    let inline readDirect< ^T when ^T: (static member Id: string -> string)> () =
+        (^T: (static member Id: string -> string) Volatile.Read(&value))
+
+    let inline readYes< ^T when ^T: (static member Id: string -> string)> () =
+        (^T: (static member Id: string -> string) readIf true)
+
+module Forced =
+    let mutable value = "forced"
+    let inline get () = Volatile.Read(&value)
+
+    [<NoDynamicInvocation>]
+    let inline read () = get ()
+
+    [<NoDynamicInvocation>]
+    let inline nested () =
+        let inline g () = get ()
+        g ()
 """
 
     let private issue20912App call =
@@ -333,11 +351,20 @@ module App
 type T =
     static member Id(s: string) = s
 
+let inline apply ([<InlineIfLambda>] f: unit -> string) = f ()
+
 [<EntryPoint>]
 let main _ =
     printfn "%%s" ({call})
     0
 """
+
+    let private issue20912Lib realSig =
+        FSharp issue20912Library
+        |> withName "Lib"
+        |> withOptions [ "--optimize+" ]
+        |> withRealInternalSignature realSig
+        |> asLibrary
 
     [<Theory>]
     [<InlineData("State.read ()", "ok", "--optimize+", false, "call       string [Lib]State::read()", "ldsflda")>]
@@ -352,6 +379,10 @@ let main _ =
     [<InlineData("State.read ()", "ok", "--optimize+", true, "", "State::read()")>]
     [<InlineData("State.readPlain ()", "ok", "--optimize+", false, "call       string [Lib]State::get_value()", "State::readPlain")>]
     [<InlineData("State.read ()", "ok", "--optimize-", false, "", "")>]
+    [<InlineData("apply State.read", "ok", "--optimize+", false, "", "ldsflda")>]
+    [<InlineData("apply State.readNI", "ok", "--optimize+", false, "", "ldsflda")>]
+    [<InlineData("State.Forced.read ()", "forced", "--optimize+", false, "call       string [Lib]State/Forced::get()", "ldsflda")>]
+    [<InlineData("State.Forced.nested ()", "forced", "--optimize+", false, "call       string [Lib]State/Forced::get()", "ldsflda")>]
     let ``Issue 20912 - address of module mutable in cross-assembly inline``
         (call: string, expected: string, exeOptimization: string, sameAssembly: bool, ilPresent: string, ilAbsent: string)
         =
@@ -363,14 +394,7 @@ let main _ =
                     FSharp issue20912Library
                     |> withAdditionalSourceFile (SourceCodeFileKind.Create("App.fs", app))
                 else
-                    let library =
-                        FSharp issue20912Library
-                        |> withName "Lib"
-                        |> withOptions [ "--optimize+" ]
-                        |> withRealInternalSignature realSig
-                        |> asLibrary
-
-                    FSharp app |> withReferences [ library ]
+                    FSharp app |> withReferences [ issue20912Lib realSig ]
 
             let result =
                 exe
@@ -386,6 +410,21 @@ let main _ =
 
             if ilAbsent <> "" then
                 result |> verifyILNotPresent [ ilAbsent ]
+
+    [<Theory>]
+    [<InlineData("State.Srtp.readDirect<T> ()")>]
+    [<InlineData("State.Srtp.readYes<T> ()")>]
+    let ``Issue 20912 - must-inline cross-assembly body taking address of module mutable warns`` (call: string) =
+        for realSig in [ false; true ] do
+            FSharp(issue20912App call)
+            |> withReferences [ issue20912Lib realSig ]
+            |> withOptions [ "--optimize+" ]
+            |> withRealInternalSignature realSig
+            |> asExe
+            |> compile
+            |> shouldFail
+            |> withWarningCodes [ 3926 ]
+            |> ignore
 
     // Test empty string pattern optimization in inlining
     [<Theory; FileInlineData("EmptyStringPattern.fs")>]

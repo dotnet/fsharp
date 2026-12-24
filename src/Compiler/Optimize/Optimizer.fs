@@ -425,9 +425,9 @@ type cenv =
 
       inlineBaseCallsForExport: bool
 
-      /// Preparing the body of a trait-constrained inline function for export: consumers must inline it to
-      /// resolve its traits, so it cannot itself be called instead.
-      exportingTraitInline: bool
+      /// Preparing the body of an inline function for export that consumers must inline, e.g. to resolve
+      /// its traits, so it cannot itself be called instead.
+      exportingMustInline: bool
 
       scope: CcuThunk
 
@@ -1532,29 +1532,28 @@ let usesMethodLocalConstructsOrProtectedField cenv (fvs: FreeVars) expr =
     fvs.UsesMethodLocalConstructs
     || (fvs.ContainsILFieldAccess && AccessibilityLogic.exprReferencesProtectedILField cenv.amap expr)
 
-/// True if the expression takes the address of a module-level mutable whose internal backing field is
-/// inaccessible where the expression may end up: another assembly's, or any in an exported trait-constrained inline body.
-let takesAddressOfInaccessibleStaticField cenv expr =
-    let mutable found = false
-
+/// The first module-level mutable whose address the expression takes, considering only other assemblies'
+/// unless includeLocal.
+let tryFindAddressOfStaticField g includeLocal expr =
     let folder =
         { ExprFolder0 with
             exprIntercept =
-                fun _recurseF noInterceptF z e ->
-                    if found then
-                        z
-                    else
-                        match e with
-                        | Expr.Op(TOp.LValueOp(LAddrOf _, vref), _, _, _) when
-                            (not vref.IsLocalRef || cenv.exportingTraitInline)
-                            && IsCompiledAsStaticPropertyWithField cenv.g vref.Deref
-                            ->
-                            found <- true
-                            z
-                        | _ -> noInterceptF z e }
+                fun _recurseF noInterceptF found e ->
+                    match found, e with
+                    | ValueSome _, _ -> found
+                    | _, Expr.Op(TOp.LValueOp(LAddrOf _, vref), _, _, _) when
+                        (includeLocal || not vref.IsLocalRef)
+                        && IsCompiledAsStaticPropertyWithField g vref.Deref
+                        ->
+                        ValueSome vref
+                    | _ -> noInterceptF found e }
 
-    FoldExpr folder () expr
-    found
+    FoldExpr folder ValueNone expr
+
+/// True if the expression takes the address of a module-level mutable whose internal backing field is
+/// inaccessible where the expression may end up: another assembly's, or any in an exported must-inline body.
+let takesAddressOfInaccessibleStaticField cenv expr =
+    (tryFindAddressOfStaticField cenv.g cenv.exportingMustInline expr).IsSome
 
 /// Hide information because of a "let ... in ..." or "let rec ... in ... "
 let AbstractExprInfoByVars (cenv: cenv) (boundVars: Val list, boundTyVars) ivalue =
@@ -2780,13 +2779,15 @@ let isCallableFromExportedInline cenv (vref: ValRef) =
     || (vref.Accessibility.IsPublic
         && not (cenv.signatureHidingInfo.HiddenVals.Contains vref.Deref))
 
+let valMustBeInlined cenv env (vref: ValRef) =
+    valHasTraitConstraints cenv.g vref || shouldForceInlineInDebug cenv env vref
+
 /// An inline function whose body takes the address of a module-level mutable is called rather than inlined
 /// where that field is inaccessible, unless it can only be inlined.
 let shouldCallInlineTakingFieldAddress cenv env (vref: ValRef) body =
-    (not vref.IsLocalRef || cenv.exportingTraitInline)
+    (not vref.IsLocalRef || cenv.exportingMustInline)
     && isCallableFromExportedInline cenv vref
-    && not (valHasTraitConstraints cenv.g vref)
-    && not (shouldForceInlineInDebug cenv env vref)
+    && not (valMustBeInlined cenv env vref)
     && takesAddressOfInaccessibleStaticField cenv body
 
 /// `let p = f a b`, p an [<InlineIfLambda>] parameter binding whose right-hand side is an under-applied
@@ -3671,7 +3672,18 @@ and TryOptimizeVal cenv env (vOpt: ValRef option, shouldInline, inlineIfLambda, 
         let fvs = freeInExpr CollectLocals expr
         if usesMethodLocalConstructsOrProtectedField cenv fvs expr then
             None
+        // An [<InlineIfLambda>] callback can always be called instead.
+        elif not shouldInline && takesAddressOfInaccessibleStaticField cenv expr then
+            None
         else
+            match vOpt with
+            | Some vref when shouldInline && not vref.IsLocalRef ->
+                match tryFindAddressOfStaticField g false expr with
+                | ValueSome field ->
+                    warning(Error(FSComp.SR.optInlineTakesInaccessibleFieldAddress(vref.DisplayName, field.DisplayName), m))
+                | ValueNone -> ()
+            | _ -> ()
+
             let exprCopy = CopyExprForInlining cenv inlineIfLambda expr m
             Some exprCopy
 
@@ -5054,7 +5066,7 @@ and OptimizeBinding cenv isRec env (TBind(vref, expr, spBind)) =
             // site), which is why diagnostics depending on a complete environment are suppressed.
             let cenv =
                 if vref.InlineInfo.ShouldInline then
-                    { cenv with optimizing = false; exportingTraitInline = cenv.exportingTraitInline || valHasTraitConstraints g (mkLocalValRef vref) }
+                    { cenv with optimizing = false; exportingMustInline = cenv.exportingMustInline || valMustBeInlined cenv env (mkLocalValRef vref) }
                 else
                     cenv
             let arityInfo = InferValReprInfoOfBinding g AllowTypeDirectedDetupling.No vref expr
@@ -5376,7 +5388,7 @@ let OptimizeImplFile (settings, ccu, tcGlobals: TcGlobals, tcVal, importMap, opt
           amap=importMap
           optimizing=true
           inlineBaseCallsForExport=false
-          exportingTraitInline=false
+          exportingMustInline=false
           localInternalVals=Dictionary<Stamp, ValInfo>(10000)
           pendingRecGroupVals=Dictionary<Stamp, unit -> unit>()
           emitTailcalls=emitTailcalls
