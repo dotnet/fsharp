@@ -1327,23 +1327,29 @@ open System
 let value =
     DateTime
         .{caret}
-""")>]
+""", "Now;Parse;MaxValue")>]
 [<InlineData("""
 open System
 let value =
     DateTime
         .{caret}Parse("2020-01-01")
         .AddDays(1.0)
-""")>]
-let ``Theme completion - newline first dot`` (source: string) =
+""", "Now;Parse;MaxValue")>]
+[<InlineData("""
+let value =
+    System.Math
+        .{caret}
+""", "Abs;Max")>]
+let ``Theme completion - newline first dot`` (source: string, expected: string) =
     let info = Checker.getCompletionInfo source
-    assertHasItemWithNames ["Now"; "Parse"; "MaxValue"] info
+    assertHasItemWithNames (List.ofArray (expected.Split ';')) info
 
 let private shapeSource = """
 type Shape =
     | Rectangle of width: float * length: float
     | Circle of radius: float
     | Point of float * float
+    | Named of ``given name``: int * other: int
 
 exception MyEx of code: int * reason: string
 exception MyExAbbrev = MyEx
@@ -1355,6 +1361,9 @@ exception MyExAbbrev = MyEx
 [<InlineData("let c = Circle(r{caret})", "radius", "")>]
 [<InlineData("let c = Rectangle(width = 1.0, l{caret})", "length", "width")>]
 [<InlineData("let c = Rectangle(width = 1.0, {caret})", "length", "width")>]
+[<InlineData("let c = Rectangle(width = 1.0, {caret}", "length", "width")>]
+[<InlineData("let c = Rectangle(width = 1.0, l{caret}", "length", "width")>]
+[<InlineData("let n = Named(``given name`` = 1, {caret})", "other", "``given name``")>]
 [<InlineData("let e = MyEx(c{caret})", "code;reason", "")>]
 [<InlineData("let e = MyExAbbrev(c{caret})", "code;reason", "")>]
 let ``Theme completion - named union fields`` (call: string, expected: string, unexpected: string) =
@@ -1366,6 +1375,11 @@ let ``Theme completion - named union fields`` (call: string, expected: string, u
 let ``Theme completion - unnamed union fields`` () =
     let info = Checker.getCompletionInfo (shapeSource + "let p = Point({caret})")
     assertHasNoItemsWithNames ["Item1"; "Item2"] info
+
+[<Fact>]
+let ``Theme completion - no union fields after closed call`` () =
+    let info = Checker.getCompletionInfo (shapeSource + "let c = Rectangle(width = 1.0, )\n{caret}")
+    assertHasNoItemsWithNames ["length"] info
 
 [<Fact>]
 let ``Theme completion - named method argument after trailing comma`` () =

@@ -891,22 +891,55 @@ type internal TypeCheckInfo
 
         // A type name standing alone left of the dot has no expression typing: "DateTime" with ".Parse" on
         // the next line resolves as a type in a long ident, and "DateTime" then a bare "." as a constructor group.
-        let typeNameLeftOfDot () =
-            match exprRangeLeftOfDot with
-            | Some exprRange ->
-                GetCapturedNameResolutions endOfExprPos ResolveOverloads.Yes
-                |> Seq.filter (fun cnr -> posEq exprRange.Start cnr.Range.Start)
-                |> Seq.tryPick (fun cnr ->
-                    match cnr.Item with
-                    | Item.Types(_, ty :: _) -> Some(cnr, ty)
-                    | Item.CtorGroup(_, meth :: _) -> Some(cnr, meth.ApparentEnclosingType)
+        // A type without accessible constructors (System.Math) fails constructor resolution before any
+        // name resolution is captured, so it is resolved from the syntax.
+        let typeNameLeftOfDot (exprRange: range) =
+            GetCapturedNameResolutions endOfExprPos ResolveOverloads.Yes
+            |> Seq.filter (fun cnr -> posEq exprRange.Start cnr.Range.Start)
+            |> Seq.tryPick (fun cnr ->
+                match cnr.Item with
+                | Item.Types(_, ty :: _) -> Some(ty, cnr.NameResolutionEnv, cnr.AccessorDomain, cnr.Range)
+                | Item.CtorGroup(_, meth :: _) -> Some(meth.ApparentEnclosingType, cnr.NameResolutionEnv, cnr.AccessorDomain, cnr.Range)
+                | _ -> None)
+            |> Option.orElseWith (fun () ->
+                (exprRange.Start, parseResults.ParseTree)
+                ||> ParsedInput.tryPick (fun _ node ->
+                    match node with
+                    | SyntaxNode.SynExpr(SynExpr.Ident id) when
+                        posEq id.idRange.Start exprRange.Start && posEq id.idRange.End exprRange.End
+                        ->
+                        Some [ id ]
+                    | SyntaxNode.SynExpr(SynExpr.LongIdent(longDotId = SynLongIdent(id :: _ as lid, _, _))) when
+                        posEq id.idRange.Start exprRange.Start
+                        ->
+                        lid
+                        |> List.tryFindIndex (fun id -> posEq exprRange.End id.idRange.End)
+                        |> Option.map (fun i -> List.take (i + 1) lid)
                     | _ -> None)
-            | None -> None
+                |> Option.bind (function
+                    | [ id ] when id.idText = MangledGlobalName -> None
+                    | lid ->
+                        let (nenv, ad), m = GetBestEnvForPos endOfExprPos
+
+                        match
+                            ResolveTypeLongIdent
+                                TcResultsSink.NoSink
+                                ncenv
+                                ItemOccurrence.Use
+                                OpenQualified
+                                nenv
+                                ad
+                                lid
+                                TypeNameResolutionStaticArgsInfo.DefiniteEmpty
+                                PermitDirectReferenceToGeneratedType.No
+                        with
+                        | Result(_, tcref, _) -> Some(generalizedTyconRef g tcref, nenv, ad, m)
+                        | Exception _ -> None))
 
         match quals with
         | [||] ->
-            match typeNameLeftOfDot () with
-            | Some(cnr, ty) -> completionsInType ty cnr.NameResolutionEnv cnr.AccessorDomain cnr.Range true
+            match exprRangeLeftOfDot |> Option.bind typeNameLeftOfDot with
+            | Some(ty, nenv, ad, m) -> completionsInType ty nenv ad m true
             | None when thereWereSomeQuals -> ExprTypingsResult.NoneBecauseThereWereTypeErrors
             | None -> ExprTypingsResult.None
         | _ ->
@@ -2090,7 +2123,7 @@ type internal TypeCheckInfo
                         items
                         |> RemoveDuplicateItems g
                         |> RemoveExplicitlySuppressed g
-                        |> List.filter (fun item -> not (fields.Contains item.Item.DisplayName))
+                        |> List.filter (fun item -> not (fields.Contains item.Item.DisplayNameCore))
                         |> List.map (fun item ->
                             {
                                 ItemWithInst = item
