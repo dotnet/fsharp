@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <PublishAot>true</PublishAot>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <!-- Quotation deserialization in FSharp.Core reflects over the quoted members. -->
+    <WarningsNotAsErrors>IL2104;IL3053</WarningsNotAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\Trimming\QuotationTests.fs" />
+    <Compile Include="Program.fs" />
+    <ProjectReference Include="..\..\Trimming\QuotationLibrary\QuotationLibrary.fsproj" />
+  </ItemGroup>
+</Project>

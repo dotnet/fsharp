@@ -557,6 +557,17 @@ module Functions =
         member _.X = x
     type Gen<'T>() =
         member _.Id(x: 'T) = x
+    type ExplicitField =
+        val X: int
+        new(x) = { X = x }
+    type R = { A: int; mutable B: string }
+    type GenR<'T> = { Item: 'T }
+    type U =
+        | Case1 of int
+        | Case2 of string * int
+        | Case3
+    exception E of int
+    exception MyException of string
     let inline add (a: ^T) (b: ^T) : ^T = a + b
     let inline inlined (x: 'T) = <@ Gen<'T>().Id x @>
 open Functions
@@ -585,6 +596,21 @@ let viaInline () = inlined "s"
     [<InlineData("List.map id [ 1 ]", "method class [FSharp.Core]Microsoft.FSharp.Collections.FSharpList`1<!!1> [FSharp.Core]Microsoft.FSharp.Collections.ListModule::Map<[2]>(")>]
     [<InlineData("System.Math.Max(1, 2)", "method int32 [runtime]System.Math::Max(int32,")>]
     [<InlineData("System.String.Empty", "field string [runtime]System.String::Empty")>]
+    [<InlineData("fun (x: ExplicitField) -> x.X", "method instance int32 Test/Functions/ExplicitField::get_X()")>]
+    [<InlineData("{ A = 1; B = \"\" }", "method instance void Test/Functions/R::.ctor(int32,")>]
+    [<InlineData("{ A = 1; B = \"\" }", "method instance string Test/Functions/R::get_B()")>]
+    [<InlineData("fun (r: R) -> r.A", "method instance int32 Test/Functions/R::get_A()")>]
+    [<InlineData("fun (r: R) -> r.A", "method instance string Test/Functions/R::get_B()")>]
+    [<InlineData("fun (r: R) -> r.B <- \"b\"", "method instance void Test/Functions/R::set_B(string)")>]
+    [<InlineData("fun (r: GenR<int>) -> r.Item", "method instance !0 class Test/Functions/GenR`1<int32>::get_Item()")>]
+    [<InlineData("{| Name = 1 |}.Name", "method instance !0 class '<>f__AnonymousType")>]
+    [<InlineData("MyException \"x\"", "method instance void Test/Functions/MyException::.ctor(string)")>]
+    [<InlineData("fun (e: exn) -> match e with E x -> x | _ -> 0", "method instance int32 Test/Functions/E::get_Data0()")>]
+    [<InlineData("Case2(\"x\", 1)", "method class Test/Functions/U Test/Functions/U::NewCase2(string,")>]
+    [<InlineData("Case2(\"x\", 1)", "method class Test/Functions/U Test/Functions/U::NewCase1(int32)")>]
+    [<InlineData("Case2(\"x\", 1)", "method class Test/Functions/U Test/Functions/U::get_Case3()")>]
+    [<InlineData("Case2(\"x\", 1)", "method instance string Test/Functions/U/Case2::get_Item1()")>]
+    [<InlineData("fun u -> match u with Case1 x -> x | _ -> 0", "method instance int32 Test/Functions/U/Case1::get_Item()")>]
     let ``QuotationTrimRoots - quoted members are rooted at the quotation site`` (quoted: string, expectedToken: string) =
         FSharp $"{quotationTrimRootsSource}\nlet q () = <@@ {quoted} @@>"
         |> asLibrary
@@ -602,6 +628,21 @@ let viaInline () = inlined "s"
         |> shouldSucceed
         |> verifyILNotPresent [ "ldtoken    method" ]
 
+    [<Fact>]
+    let ``QuotationTrimRoots - values from referenced assemblies are rooted`` () =
+        let lib =
+            FSharp "module Lib\nlet twice (x: int) = x * 2\nlet pair (x: 'T) = (x, x)"
+            |> withName "QuotationLib"
+
+        FSharp "module Test\nlet q () = <@@ Lib.twice 21 @@>\nlet p () = <@@ Lib.pair \"x\" @@>"
+        |> withReferences [ lib ]
+        |> asLibrary
+        |> compile
+        |> shouldSucceed
+        |> verifyILPresent
+            [ "ldtoken    method int32 [QuotationLib]Lib::twice(int32)"
+              "method class [runtime]System.Tuple`2<!!0,!!0> [QuotationLib]Lib::pair<[1]>(!!0)" ]
+
     [<Theory>]
     [<InlineData(true, true)>]
     [<InlineData(true, false)>]
@@ -612,10 +653,17 @@ let viaInline () = inlined "s"
 module Test
 module M =
     let private pf x = x + 1
+    type private PR = { X: int }
+    type PRepr = private { Y: int }
+    type PU = private | PA of int | PB
+    exception private PE of int
     type C() =
         let mutable secret = 1
         member private _.P() = secret
-        member this.Quotations = [ (fun () -> <@@ pf 1 @@>); (fun () -> <@@ this.P() @@>); (fun () -> <@@ secret <- 2 @@>) ]
+        member this.Quotations =
+            [ (fun () -> <@@ pf 1 @@>); (fun () -> <@@ this.P() @@>); (fun () -> <@@ secret <- 2 @@>)
+              (fun () -> <@@ { X = 1 }.X @@>); (fun () -> <@@ { Y = 1 }.Y @@>); (fun () -> <@@ PA 1 @@>)
+              (fun () -> <@@ PE 1 @@>) ]
 for q in M.C().Quotations do
     q () |> ignore
 """

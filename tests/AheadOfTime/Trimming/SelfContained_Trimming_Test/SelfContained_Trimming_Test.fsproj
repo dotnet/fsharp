@@ -24,6 +24,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\QuotationTests.fs" />
     <Compile Include="..\Program.fs" />
     <ProjectReference Include="..\QuotationLibrary\QuotationLibrary.fsproj" />
     <EmbeddedResource Include="CustomSubstitutions.xml" LogicalName="ILLink.Substitutions.xml" />

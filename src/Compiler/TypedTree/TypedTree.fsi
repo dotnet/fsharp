@@ -3689,7 +3689,11 @@ type QuotedMember =
     | Val of vref: ValRef * tyargs: TypeInst * hasWitnesses: bool
     | ILMethod of ilMethRef: ILMethodRef * isStruct: bool * enclTypeInst: TypeInst * methInst: TypeInst
     | ILField of fspec: ILFieldSpec * enclTypeInst: TypeInst
-    | RecdField of rfref: RecdFieldRef * tyargs: TypeInst
+    | RecdField of rfref: RecdFieldRef * tyargs: TypeInst * isSet: bool
+    | Recd of tcref: TyconRef * tyargs: TypeInst
+    | AnonRecd of anonInfo: AnonRecdTypeInfo * tyargs: TypeInst
+    | UnionCase of ucref: UnionCaseRef * tyargs: TypeInst
+    | Exn of tcref: TyconRef
 
 type Exprs = Expr list
 

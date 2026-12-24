@@ -1937,8 +1937,13 @@ module internal ExprRemapping =
         | QuotedMember.ILMethod(ilMethRef, isStruct, enclTypeInst, methInst) ->
             QuotedMember.ILMethod(ilMethRef, isStruct, remapTypes tmenv enclTypeInst, remapTypes tmenv methInst)
         | QuotedMember.ILField(fspec, enclTypeInst) -> QuotedMember.ILField(fspec, remapTypes tmenv enclTypeInst)
-        | QuotedMember.RecdField(rfref, tyargs) ->
-            QuotedMember.RecdField(remapRecdFieldRef tmenv.tyconRefRemap rfref, remapTypes tmenv tyargs)
+        | QuotedMember.RecdField(rfref, tyargs, isSet) ->
+            QuotedMember.RecdField(remapRecdFieldRef tmenv.tyconRefRemap rfref, remapTypes tmenv tyargs, isSet)
+        | QuotedMember.Recd(tcref, tyargs) -> QuotedMember.Recd(remapTyconRef tmenv.tyconRefRemap tcref, remapTypes tmenv tyargs)
+        | QuotedMember.AnonRecd(anonInfo, tyargs) -> QuotedMember.AnonRecd(anonInfo, remapTypes tmenv tyargs)
+        | QuotedMember.UnionCase(ucref, tyargs) ->
+            QuotedMember.UnionCase(remapUnionCaseRef tmenv.tyconRefRemap ucref, remapTypes tmenv tyargs)
+        | QuotedMember.Exn tcref -> QuotedMember.Exn(remapTyconRef tmenv.tyconRefRemap tcref)
 
     and remapQuoteExpr (ctxt: RemapContext) (compgen: ValCopyFlag) (tmenv: Remap) (a, dataCell, isFromQueryExpression, m, ty) =
         let doData ((typeDefs, quotedMembers), argTypes, argExprs, res) =

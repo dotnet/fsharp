@@ -6,7 +6,8 @@ $cwd = Get-Location
 try {
     foreach ($fixture in @(
         @{ Directory = $PSScriptRoot; Name = "NativeAOT_Test"; Expected = "Finished" },
-        @{ Directory = (Join-Path $PSScriptRoot "PrintfInterpolation"); Name = "PrintfInterpolation_Test"; Expected = "01:02:03" }
+        @{ Directory = (Join-Path $PSScriptRoot "PrintfInterpolation"); Name = "PrintfInterpolation_Test"; Expected = "01:02:03" },
+        @{ Directory = (Join-Path $PSScriptRoot "Quotations"); Name = "Quotations_Test"; Expected = "Finished" }
     )) {
         Set-Location $fixture.Directory
         $root = $fixture.Name

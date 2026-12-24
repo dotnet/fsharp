@@ -6011,6 +6011,112 @@ and GenQuotedMemberRoots cenv cgbuf eenv m quotedMembers =
             | Arg _
             | Local _ -> []
 
+    let recdFieldAccessorTokens (rfref: RecdFieldRef) tyargs isSet =
+        let fspec = GenRecdFieldRef m cenv eenv.tyenv rfref tyargs
+        let fld = rfref.RecdField
+
+        let cconv =
+            if fld.IsStatic then
+                ILCallingConv.Static
+            else
+                ILCallingConv.Instance
+
+        if useGenuineField rfref.Tycon fld then
+            [ ILToken.ILField fspec ]
+        elif not isSet then
+            [
+                ILToken.ILMethod(mkILMethSpecInTy (fspec.DeclaringType, cconv, "get_" + fld.LogicalName, [], fspec.FormalType, []))
+            ]
+        elif fld.IsMutable then
+            [
+                ILToken.ILMethod(
+                    mkILMethSpecInTy (fspec.DeclaringType, cconv, "set_" + fld.LogicalName, [ fspec.FormalType ], ILType.Void, [])
+                )
+            ]
+        else
+            []
+
+    // FSharpType.GetRecordFields reflects over every field, and evaluation constructs the record
+    let recdTokens (tcref: TyconRef) tyargs =
+        if tcref.IsRecordTycon then
+            let ilTy = GenNamedTyApp cenv m eenv.tyenv tcref tyargs
+            let tyenvinner = eenv.tyenv.ForTyconRef tcref
+
+            let ctorArgTys =
+                tcref.AllInstanceFieldsAsList
+                |> List.filter (fun f -> not f.IsZeroInit && not f.IsCompilerGenerated)
+                |> List.map (fun f -> GenType cenv m tyenvinner f.FormalType)
+
+            [
+                ILToken.ILMethod(mkILCtorMethSpecForTy (ilTy, ctorArgTys))
+                for fld in tcref.AllInstanceFieldsAsList do
+                    yield! recdFieldAccessorTokens (tcref.MakeNestedRecdFieldRef fld) tyargs false
+            ]
+        else
+            []
+
+    let anonRecdTokens anonInfo tyargs =
+        let anonCtor, anonMethods, anonType =
+            cgbuf.mgbuf.LookupAnonType(
+                (fun (ilThisTy, tycon) ->
+                    GenRecordToStringMethod(cenv, cgbuf.mgbuf, EnvForTycon tycon eenv, ilThisTy, mkLocalTyconRef tycon, m, "{| ", " |}")),
+                anonInfo
+            )
+
+        let ilTypeArgs = GenTypeArgs cenv m eenv.tyenv tyargs
+
+        [
+            for mref in anonCtor :: List.ofArray anonMethods do
+                ILToken.ILMethod(mkILMethSpec (mref, anonType.Boxity, ilTypeArgs, []))
+        ]
+
+    // Without the Tags class, which nothing references, FSharpType.GetUnionCases finds cases through their makers
+    let unionTokens ucref tyargs =
+        let cuspec, cidx = GenUnionCaseSpec cenv m eenv.tyenv ucref tyargs
+
+        match cuspec.HasHelpers with
+        | IlxUnionHasHelpers.AllHelpers ->
+            let baseTy = baseTyOfUnionSpec cuspec
+
+            [
+                for alt in cuspec.AlternativesArray do
+                    if alt.IsNullary then
+                        ILToken.ILMethod(mkILNonGenericStaticMethSpecInTy (baseTy, "get_" + alt.Name, [], constFormalFieldTy baseTy))
+                    else
+                        ILToken.ILMethod(
+                            mkILNonGenericStaticMethSpecInTy (
+                                baseTy,
+                                mkMakerName cuspec alt.Name,
+                                Array.toList alt.FieldTypes,
+                                constFormalFieldTy baseTy
+                            )
+                        )
+
+                for fidx in 0 .. (altOfUnionSpec cuspec cidx).FieldDefs.Length - 1 do
+                    match mkLdData (DataAccess.ViaHelpers, cuspec, cidx, fidx) with
+                    | I_call(_, mspec, _) -> ILToken.ILMethod mspec
+                    | _ -> ()
+            ]
+        | IlxUnionHasHelpers.NoHelpers
+        | IlxUnionHasHelpers.SpecialFSharpListHelpers
+        | IlxUnionHasHelpers.SpecialFSharpOptionHelpers -> []
+
+    let rec exnTokens (tcref: TyconRef) =
+        match tcref.ExceptionInfo with
+        | TExnAbbrevRepr abbrev -> exnTokens abbrev
+        | TExnFresh _ ->
+            let ilTy = GenExnType cenv m eenv.tyenv tcref
+            let flds = tcref.TrueInstanceFieldsAsList
+            let fldTys = flds |> List.map (fun fld -> GenType cenv m eenv.tyenv fld.FormalType)
+
+            [
+                ILToken.ILMethod(mkILCtorMethSpecForTy (ilTy, fldTys))
+                for fld, fldTy in List.zip flds fldTys do
+                    ILToken.ILMethod(mkILNonGenericInstanceMethSpecInTy (ilTy, "get_" + fld.LogicalName, [], fldTy))
+            ]
+        | TExnAsmRepr _
+        | TExnNone -> []
+
     let tokens =
         quotedMembers
         |> List.collect (function
@@ -6027,14 +6133,19 @@ and GenQuotedMemberRoots cenv cgbuf eenv m quotedMembers =
                 [
                     ILToken.ILField(InstantiateILFieldSpec (GenTypesPermitVoid cenv m eenv.tyenv enclTypeInst) fspec)
                 ]
-            | QuotedMember.RecdField(rfref, tyargs) -> [ ILToken.ILField(GenRecdFieldRef m cenv eenv.tyenv rfref tyargs) ])
+            | QuotedMember.RecdField(rfref, tyargs, isSet) -> recdFieldAccessorTokens rfref tyargs isSet
+            | QuotedMember.Recd(tcref, tyargs) -> recdTokens tcref tyargs
+            | QuotedMember.AnonRecd(anonInfo, tyargs) -> anonRecdTokens anonInfo tyargs
+            | QuotedMember.UnionCase(ucref, tyargs) -> unionTokens ucref tyargs
+            | QuotedMember.Exn tcref -> exnTokens tcref)
         |> List.distinct
 
     for token in tokens do
         let handleTy =
             match token with
             | ILToken.ILField _ -> g.iltyp_RuntimeFieldHandle
-            | _ -> g.iltyp_RuntimeMethodHandle
+            | ILToken.ILType _ -> g.iltyp_RuntimeTypeHandle
+            | ILToken.ILMethod _ -> g.iltyp_RuntimeMethodHandle
 
         CG.EmitInstr cgbuf (pop 0) (Push [ handleTy ]) (I_ldtoken token)
         CG.EmitInstr cgbuf (pop 1) Push0 AI_pop

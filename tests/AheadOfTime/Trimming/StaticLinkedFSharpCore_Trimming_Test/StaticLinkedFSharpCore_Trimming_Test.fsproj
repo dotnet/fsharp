@@ -26,6 +26,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\QuotationTests.fs" />
     <Compile Include="..\Program.fs" />
     <ProjectReference Include="..\QuotationLibrary\QuotationLibrary.fsproj" />
   </ItemGroup>

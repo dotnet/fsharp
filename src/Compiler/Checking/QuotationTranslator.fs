@@ -514,7 +514,7 @@ and private ConvExprCore cenv (env : QuotationTranslationEnv) (expr: Expr) : Exp
     | Expr.Op (op, tyargs, args, m) ->
         match op, tyargs, args with
         | TOp.UnionCase ucref, _, _ ->
-            let tcR, s = ConvUnionCaseRef cenv ucref m
+            let tcR, s = ConvUnionCaseRef cenv ucref tyargs m
             let tyargsR = ConvTypes cenv env m tyargs
             let argsR = ConvExprs cenv env args
             mkUnion(tcR, s, tyargsR, argsR)
@@ -525,12 +525,14 @@ and private ConvExprCore cenv (env : QuotationTranslationEnv) (expr: Expr) : Exp
             mkTuple(tyR, argsR)
 
         | TOp.Recd (_, tcref), _, _ ->
+            cenv.quotedMembers.Add(QuotedMember.Recd(tcref, tyargs))
             let rgtypR = ConvTyconRef cenv tcref m
             let tyargsR = ConvTypes cenv env m tyargs
             let argsR = ConvExprs cenv env args
             mkRecdMk(rgtypR, tyargsR, argsR)
 
         | TOp.AnonRecd anonInfo, _, _ ->
+            cenv.quotedMembers.Add(QuotedMember.AnonRecd(anonInfo, tyargs))
             let tref = anonInfo.ILTypeRef
             let rgtypR = ConvILTypeRef cenv tref
             let tyargsR = ConvTypes cenv env m tyargs
@@ -538,6 +540,7 @@ and private ConvExprCore cenv (env : QuotationTranslationEnv) (expr: Expr) : Exp
             mkRecdMk(rgtypR, tyargsR, argsR)
 
         | TOp.AnonRecdGet (anonInfo, n), _, _ ->
+            cenv.quotedMembers.Add(QuotedMember.AnonRecd(anonInfo, tyargs))
             let tref = anonInfo.ILTypeRef
             let rgtypR = ConvILTypeRef cenv tref
             let tyargsR = ConvTypes cenv env m tyargs
@@ -598,6 +601,7 @@ and private ConvExprCore cenv (env : QuotationTranslationEnv) (expr: Expr) : Exp
             wfail(Error(FSComp.SR.crefQuotationsCantContainInlineIL(), m))
 
         | TOp.ExnConstr tcref, _, args    ->
+            cenv.quotedMembers.Add(QuotedMember.Exn tcref)
             let _rgtypR = ConvTyconRef cenv tcref m
             let _typ = mkWoNullAppTy tcref []
             let parentTyconR = ConvTyconRef cenv tcref m
@@ -615,14 +619,15 @@ and private ConvExprCore cenv (env : QuotationTranslationEnv) (expr: Expr) : Exp
             let argsR = ConvLValueArgs cenv env args
             let tyargsR = ConvTypes cenv env m tyargs
             let parentTyconR, fldOrPropName = ConvRecdFieldRef cenv rfref m
+            cenv.quotedMembers.Add(QuotedMember.RecdField(rfref, tyargs, true))
             if rfref.TyconRef.IsRecordTycon then
+                cenv.quotedMembers.Add(QuotedMember.Recd(rfref.TyconRef, tyargs))
                 mkRecdSet(parentTyconR, fldOrPropName, tyargsR, argsR)
             else
                 let fspec = rfref.RecdField
                 let tcref = rfref.TyconRef
                 let parentTyconR = ConvTyconRef cenv tcref m
                 if useGenuineField tcref.Deref fspec then
-                    cenv.quotedMembers.Add(QuotedMember.RecdField(rfref, tyargs))
                     mkFieldSet(parentTyconR, fldOrPropName, tyargsR, argsR)
                 else
                     let envinner = BindFormalTypars env tcref.Typars
@@ -630,6 +635,7 @@ and private ConvExprCore cenv (env : QuotationTranslationEnv) (expr: Expr) : Exp
                     mkPropSet( (parentTyconR, fldOrPropName, propRetTypeR, []), tyargsR, argsR)
 
         | TOp.ExnFieldGet (tcref, i), [], [obj] ->
+            cenv.quotedMembers.Add(QuotedMember.Exn tcref)
             let exnc = stripExnEqns tcref
             let fspec = exnc.TrueInstanceFieldsAsList[i]
             let parentTyconR = ConvTyconRef cenv tcref m
@@ -787,7 +793,7 @@ and ConvLdfld cenv env m (fspec: ILFieldSpec) enclTypeArgs args =
 
 and ConvUnionFieldGet cenv env m ucref n tyargs e =
     let tyargsR = ConvTypes cenv env m tyargs
-    let tcR, s = ConvUnionCaseRef cenv ucref m
+    let tcR, s = ConvUnionCaseRef cenv ucref tyargs m
     let eR = ConvLValueExpr cenv env e
     mkUnionFieldGet(tcR, s, n, tyargsR, eR)
 
@@ -799,12 +805,13 @@ and private ConvClassOrRecdFieldGetCore cenv env m rfref tyargs args =
     let argsR = ConvLValueArgs cenv env args
     let parentTyconR, fldOrPropName = ConvRecdFieldRef cenv rfref m
     if rfref.TyconRef.IsRecordTycon then
+        cenv.quotedMembers.Add(QuotedMember.Recd(rfref.TyconRef, tyargs))
         mkRecdGet(parentTyconR, fldOrPropName, tyargsR, argsR)
     else
+        cenv.quotedMembers.Add(QuotedMember.RecdField(rfref, tyargs, false))
         let fspec = rfref.RecdField
         let tcref = rfref.TyconRef
         if useGenuineField tcref.Deref fspec then
-            cenv.quotedMembers.Add(QuotedMember.RecdField(rfref, tyargs))
             mkFieldGet(parentTyconR, fldOrPropName, tyargsR, argsR)
         else
             let envinner = BindFormalTypars env tcref.Typars
@@ -980,7 +987,8 @@ and private ConvValRefCore holeOk cenv env m (vref: ValRef) tyargs =
             let witnessArgs = GetWitnessArgs cenv env m vref.Typars tyargs
             ConvModuleValueApp cenv env m vref tyargs witnessArgs []
 
-and ConvUnionCaseRef cenv (ucref: UnionCaseRef) m =
+and ConvUnionCaseRef cenv (ucref: UnionCaseRef) tyargs m =
+    cenv.quotedMembers.Add(QuotedMember.UnionCase(ucref, tyargs))
     let ucgtypR = ConvTyconRef cenv ucref.TyconRef m
     let nm =
         if cenv.g.unionCaseRefEq ucref cenv.g.cons_ucref then "Cons"
@@ -1098,7 +1106,7 @@ and ConvDecisionTree cenv env tgs typR x =
                 match discrim with
                 | DecisionTreeTest.UnionCase (ucref, tyargs) ->
                     let e1R = ConvLValueExpr cenv env e1
-                    let tcR, s = ConvUnionCaseRef cenv ucref m
+                    let tcR, s = ConvUnionCaseRef cenv ucref tyargs m
                     let tyargsR = ConvTypes cenv env m tyargs
                     QP.mkCond (mkUnionCaseTagTest (tcR, s, tyargsR, e1R), ConvDecisionTree cenv env tgs typR dtree, acc)
 
