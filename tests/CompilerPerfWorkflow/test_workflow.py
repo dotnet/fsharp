@@ -423,6 +423,20 @@ class PublicationTests(unittest.TestCase):
             self.assertEqual(controller.finalize(publisher=api)["action"], "acknowledge")
             self.assertEqual(api.effects, ["branch", "pr"])
 
+    def test_fork_pr_with_workflow_branch_name_is_not_owned(self):
+        def raw(repository):
+            return {"number": 7, "state": "open", "draft": True, "html_url": "https://github.com/dotnet/fsharp/pull/7",
+                    "base": {"repo": {"full_name": mem.REPOSITORY}, "ref": w.DEFAULT_BRANCH},
+                    "head": {"repo": repository and {"full_name": repository},
+                             "ref": mem.WORKFLOW_MARKER + "/x1", "sha": "a" * 40},
+                    "user": {"login": "someone"}, "labels": []}
+        for repository, owned in (("attacker/fsharp", False), (None, False), (mem.REPOSITORY, True)):
+            with self.subTest(repository=repository), mock.patch.object(
+                    w.GitHub, "get", return_value={"data": [raw(repository)], "has_next": False}):
+                items = w.GitHub().prs(1)["items"]
+                self.assertEqual(items[0]["marker"] is not None, owned)
+                self.assertEqual(bool(mem.workflow_prs(items)), owned)
+
     def test_output_tampering_and_unmerged_branch_are_blocked(self):
         for mutation in ("payload", "patch", "bundle", "branch", "custody", "raw", "runner"):
             with self.subTest(mutation=mutation), self.candidate() as (controller, api, transport):

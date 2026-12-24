@@ -92,12 +92,14 @@ class GitHub(mem.GitHubReader):
         items = []
         for p in response["data"]:
             branch, author = p["head"]["ref"], p["user"]["login"]
+            head_repository = p["head"]["repo"]["full_name"] if p["head"]["repo"] else None
             attempt_id = branch.removeprefix(mem.WORKFLOW_MARKER + "/")
-            owned = branch.startswith(mem.WORKFLOW_MARKER + "/") and mem.identifier(attempt_id)
+            owned = (head_repository == mem.REPOSITORY and branch.startswith(mem.WORKFLOW_MARKER + "/")
+                     and mem.identifier(attempt_id))
             head = p["head"]["sha"]
             items.append({"number": p["number"], "state": p["state"], "draft": p["draft"],
                           "base_repository": p["base"]["repo"]["full_name"], "base_ref": p["base"]["ref"],
-                          "head_repository": p["head"]["repo"]["full_name"] if p["head"]["repo"] else None,
+                          "head_repository": head_repository,
                           "head_ref": branch, "head_sha": head, "labels": [v["name"] for v in p["labels"]],
                           "author": author, "marker": mem.WORKFLOW_MARKER if owned else None,
                           "attempt_id": attempt_id if owned else None,

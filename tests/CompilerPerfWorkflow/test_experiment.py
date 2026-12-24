@@ -588,6 +588,21 @@ class ExperimentTests(ExperimentStateCases, unittest.TestCase):
                 self.assertFalse((root / "owned" / "tree").exists())
                 self.assertEqual(repo.git("status", "--porcelain"), b"")
 
+    def test_git_stdout_is_raw_but_receipts_are_sanitized(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tree = root / "tree"
+            tree.mkdir()
+            receipts = root / "receipts"
+            receipts.mkdir()
+            e.git(tree, "init", "-q", receipts=receipts)
+            content = b"let f (token: Token) =\n    let token = lexbuf.NextToken()\n"
+            blob = e.git(tree, "hash-object", "-w", "--stdin", data=content, receipts=receipts).strip().decode()
+            self.assertEqual(e.git(tree, "cat-file", "blob", blob, receipts=receipts), content)
+            logged = [p.read_text(encoding="utf-8") for p in (receipts / "git-commands").iterdir()]
+            self.assertTrue(any("[REDACTED]" in text for text in logged))
+            self.assertFalse(any("lexbuf.NextToken" in text for text in logged))
+
     def test_platform_exclusions_do_not_excuse_required_or_unknown_skips(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "results.xml"

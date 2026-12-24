@@ -113,11 +113,12 @@ def git(tree, *args, data=None, receipts=None):
     with tempfile.TemporaryDirectory(prefix="compiler-perf-git-") as temporary:
         logs = Path(receipts) / "git-commands" if receipts else Path(temporary)
         logs.mkdir(exist_ok=True)
-        result = c.run_tool(command, tree, environment, logs, "git", timeout=60, input_bytes=data)
+        result = c.run_tool(command, tree, environment, logs, "git", timeout=60, input_bytes=data, raw_stdout=True)
+        stdout = result.pop("raw_stdout", b"")
         if receipts:
             m.write_json(logs / (uuid.uuid4().hex + ".json"), result)
         require(result["status"] == "collected", "Git rejected operation: " + (result.get("stderr") or result.get("reason", "")))
-        return result["stdout"].encode("utf-8")
+        return stdout
 
 
 @contextmanager

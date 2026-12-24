@@ -455,7 +455,7 @@ class Command:
             self.process.wait()
             self.stopped = True
 
-    def finish(self, issue=None):
+    def finish(self, issue=None, raw_stdout=False):
         self.stop()
         if self.process.stdin is not None:
             self.process.stdin.close()
@@ -463,9 +463,12 @@ class Command:
             stream.close()
         texts = []
         logs = []
+        raw = []
         for path in self.paths:
             with path.open("rb") as stream:
-                text = sanitize(stream.read(LIMITS["log_bytes"]).decode("utf-8", errors="replace"))
+                data = stream.read(LIMITS["log_bytes"])
+            raw.append(data)
+            text = sanitize(data.decode("utf-8", errors="replace"))
             texts.append(text)
             clean = path.with_suffix(".log")
             clean.write_text(text, encoding="utf-8", newline="")
@@ -478,10 +481,14 @@ class Command:
                       elapsed_ms=(time.monotonic() - self.start) * 1000,
                       started_at_unix_ns=self.started_at_unix_ns)
         result["target_pid" if self.phase == "target" else "profiler_pid"] = self.process.pid
+        if raw_stdout:
+            # Unsanitized bytes for in-memory consumers only; callers must not persist them.
+            result["raw_stdout"] = raw[0]
         return result
 
 
-def run_tool(arguments, cwd, environment, root, phase, timeout=180, monitor=None, input_bytes=None, input_file=None):
+def run_tool(arguments, cwd, environment, root, phase, timeout=180, monitor=None, input_bytes=None, input_file=None,
+             raw_stdout=False):
     command = None
     try:
         m.require(input_bytes is None or input_file is None, "Only one tool input is allowed")
@@ -500,7 +507,7 @@ def run_tool(arguments, cwd, environment, root, phase, timeout=180, monitor=None
                 if command.process.poll() is not None:
                     break
                 time.sleep(.05)
-            return command.finish()
+            return command.finish(raw_stdout=raw_stdout)
     except (OSError, ValueError, KeyboardInterrupt) as error:
         issue = "cancelled" if isinstance(error, KeyboardInterrupt) else str(error)
         result = command.finish(issue) if command else classify_failure(
