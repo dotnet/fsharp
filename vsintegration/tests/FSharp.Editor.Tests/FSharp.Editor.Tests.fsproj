@@ -45,6 +45,7 @@
     <Compile Include="CopilotContextProviderTests.fs" />
     <Compile Include="CrossLanguageSymbolNavigationTests.fs" />
     <Compile Include="FocusedCaretTests.fs" />
+    <Compile Include="MultiTargetNavigateToSearchTests.fs" />
     <Compile Include="CodeFixes\CodeFixTestFramework.fs" />
     <Compile Include="ActivePatternEditorTests.fs" />
     <Compile Include="CodeFixes\AddInstanceMemberParameterTests.fs" />
