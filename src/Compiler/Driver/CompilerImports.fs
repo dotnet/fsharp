@@ -933,6 +933,21 @@ type TcAssemblyResolutions(tcConfig: TcConfig, results: AssemblyResolution list,
     let resolvedPathToResolution =
         results |> List.map (fun r -> r.resolvedPath, r) |> Map.ofList
 
+    let resolvedPathsByFileName =
+        lazy
+            (let paths = Dictionary<string, string list>(StringComparer.OrdinalIgnoreCase)
+
+             for r in results do
+                 let name = Path.GetFileNameWithoutExtension r.resolvedPath
+
+                 paths[name] <-
+                     r.resolvedPath
+                     :: (match paths.TryGetValue name with
+                         | true, ps -> ps
+                         | _ -> [])
+
+             paths)
+
     /// Add some resolutions to the map of resolution results.
     member _.AddResolutionResults newResults =
         TcAssemblyResolutions(tcConfig, results @ newResults, unresolved)
@@ -959,6 +974,11 @@ type TcAssemblyResolutions(tcConfig: TcConfig, results: AssemblyResolution list,
             r = assemblyRef)
 
     member _.TryFindByResolvedPath nm = resolvedPathToResolution.TryFind nm
+
+    member _.ResolvedPathsOfFileName name =
+        match resolvedPathsByFileName.Value.TryGetValue name with
+        | true, paths -> paths
+        | _ -> []
 
     member _.TryFindByOriginalReferenceText nm =
         originalReferenceToResolution.TryFind nm
@@ -1450,11 +1470,21 @@ and [<Sealed>] TcImports
         new TcImportsSafeDisposal(tciLock, disposeActions, disposeTypeProviderActions)
     //---- End protected by tciLock -------
 
-    let implicitLoadGates = ConcurrentDictionary<string, obj>(StringComparer.Ordinal)
+    /// Implicit loads in flight, by the name asked for and by the name of each assembly they register
+    let implicitLoads =
+        ConcurrentDictionary<string, Threading.ManualResetEventSlim>(StringComparer.Ordinal)
 
-    /// Shared so that an assembly's identity, read while scanning resolutions, and its import read it once
+    /// A project's own copy of an assembly takes precedence over one its base loaded implicitly
+    let implicitlyLoadedNames =
+        ConcurrentDictionary<string, unit>(StringComparer.Ordinal)
+
+    /// Shared so that an assembly's identity, read while scanning resolutions, and its import read it once.
+    /// Keyed by write time too, as the file can be rebuilt between the two.
     let binaryReads =
         ConcurrentDictionary<string, Lazy<ILModuleDef * ILAssemblyRef list>>(StringComparer.Ordinal)
+
+    let binaryReadKey (fileName: string) =
+        $"{fileName}|{(FileSystem.GetLastWriteTimeShim fileName).Ticks}"
 
     /// Shared ccus resolve through the base, which cannot see an assembly this layer loads
     let sharesImportsThroughBase ctok (tcConfig: TcConfig) =
@@ -1475,31 +1505,24 @@ and [<Sealed>] TcImports
         CheckDisposed()
         (disposal :> IDisposable).Dispose()
 
-    //   Get a snapshot of the current unFixedUp ccuThunks.
-    //   for each of those thunks, remove them from the dictionary, so any parallel threads can't do this work
-    //      If it successfully removed it from the dictionary then do the fixup
-    //          If the thunk remains unresolved add it back to the ccuThunks dictionary for further processing
-    //      If not then move on to the next thunk
-    // The fixups run outside tciLock: they can implicitly load an assembly, which waits for its load gate
+    // Each thunk stays queued until it is resolved, so a pass running alongside another, or after a registration
+    // that another pass missed, still sees it. The fixups run outside tciLock: they can implicitly load an
+    // assembly, which waits for a load in flight. Overlapping fixups of a thunk are made atomic in FixupUnresolvedThunks.
     let fixupOrphanCcus () =
         let contents =
             tciLock.AcquireLock(fun tcitok ->
                 RequireTcImportsLock(tcitok, ccuThunks)
-                let contents = ccuThunks.ToArray()
-                ccuThunks.Clear()
-                contents)
+                ccuThunks.ToArray())
 
-        try
-            for ccuThunk, func in contents do
-                if ccuThunk.IsUnresolvedReference then
-                    func ()
-        finally
-            tciLock.AcquireLock(fun tcitok ->
-                RequireTcImportsLock(tcitok, ccuThunks)
+        for ccuThunk, func in contents do
+            if ccuThunk.IsUnresolvedReference then
+                func ()
 
-                for ccuThunk, func in contents do
-                    if ccuThunk.IsUnresolvedReference then
-                        ccuThunks.Add(ccuThunk, func))
+        tciLock.AcquireLock(fun tcitok ->
+            RequireTcImportsLock(tcitok, ccuThunks)
+
+            ccuThunks.RemoveAll(fun (ccuThunk, _) -> not ccuThunk.IsUnresolvedReference)
+            |> ignore)
 
     static let ccuHasType (ccu: CcuThunk) (nsname: string list) (tname: string) (publicOnly: bool) =
         let matchNameSpace (entityOpt: Entity option) n =
@@ -1521,6 +1544,14 @@ and [<Sealed>] TcImports
                     true
             | None -> false
         | None -> false
+
+    /// The implicit loads the current logical flow is part of, innermost first, with their layer's stamp. It flows
+    /// into an import's parallel workers, so a lookup from within a load never waits for that load.
+    static let implicitLoadsInFlow =
+        Threading.AsyncLocal<struct (int64 * Threading.ManualResetEventSlim) list voption>()
+
+    static let currentImplicitLoads () =
+        implicitLoadsInFlow.Value |> ValueOption.defaultValue []
 
     member internal _.Base =
         CheckDisposed()
@@ -1564,15 +1595,56 @@ and [<Sealed>] TcImports
 #endif
             dllTable <- NameMap.add (getNameOfScopeRef dllInfo.ILScopeRef) dllInfo dllTable)
 
+    member private tcImports.TryFindRegistered<'T>
+        (table: TcImports -> NameMap<'T>, fileOf: 'T -> string option, assemblyName: string, await: bool)
+        =
+        let rec look (t: TcImports) =
+            match NameMap.tryFind assemblyName (table t) with
+            | Some res when
+                obj.ReferenceEquals(t, tcImports)
+                || not (tcImports.ResolvesOwnCopyOf(t, assemblyName, fileOf res))
+                ->
+                if await then
+                    t.AwaitImplicitLoadOf assemblyName
+
+                Some res
+            | Some _ -> None
+            | None -> t.Base |> Option.bind look
+
+        look tcImports
+
     /// Registers dllInfo unless an assembly with this short name is registered already; false if it was.
     member tcImports.TryRegisterDll(ilShortAssemName, dllInfo) =
         tciLock.AcquireLock(fun _ ->
-            let isNew = not (tcImports.IsAlreadyRegistered ilShortAssemName)
+            let isNew =
+                (tcImports.TryFindRegistered(_.DllTable, (fun dll -> Some dll.FileName), ilShortAssemName, await = false)).IsNone
 
             if isNew then
                 tcImports.RegisterDll dllInfo
 
+                match currentImplicitLoads () with
+                | struct (layer, load) :: _ when layer = stamp -> implicitLoads.TryAdd(ilShortAssemName, load) |> ignore
+                | _ -> ()
+
             isNew)
+
+    /// An external lookup waits for an implicit load in flight; one from within any implicit load does not, as that
+    /// load may be waiting for it
+    member _.AwaitImplicitLoadOf(assemblyName: string) =
+        match implicitLoads.TryGetValue assemblyName with
+        | true, load when (currentImplicitLoads ()).IsEmpty -> load.Wait()
+        | _ -> ()
+
+    member _.WasAskedToLoadImplicitly(assemblyName: string) =
+        implicitlyLoadedNames.ContainsKey assemblyName
+
+    member _.ResolvesOwnCopyOf(baseLayer: TcImports, assemblyName: string, baseFile: string option) =
+        baseLayer.WasAskedToLoadImplicitly assemblyName
+        && tciLock.AcquireLock(fun tcitok ->
+            RequireTcImportsLock(tcitok, resolutions)
+
+            resolutions.ResolvedPathsOfFileName assemblyName
+            |> List.exists (fun path -> Some path <> baseFile))
 
     member _.GetDllInfos() : ImportedBinary list =
         tciLock.AcquireLock(fun tcitok ->
@@ -1605,19 +1677,14 @@ and [<Sealed>] TcImports
     member tcImports.TryFindDllInfo(ctok: CompilationThreadToken, m, assemblyName, lookupOnly) =
         CheckDisposed()
 
-        let rec look (t: TcImports) =
-            match NameMap.tryFind assemblyName t.DllTable with
-            | Some res -> Some res
-            | None ->
-                match t.Base with
-                | Some t2 -> look t2
-                | None -> None
+        let look () =
+            tcImports.TryFindRegistered(_.DllTable, (fun dll -> Some dll.FileName), assemblyName, await = true)
 
-        match look tcImports with
+        match look () with
         | Some res -> Some res
         | None ->
             tcImports.ImplicitLoadIfAllowed(ctok, m, assemblyName, lookupOnly)
-            look tcImports
+            look ()
 
     member tcImports.FindDllInfo(ctok, m, assemblyName) =
         match tcImports.TryFindDllInfo(ctok, m, assemblyName, lookupOnly = false) with
@@ -1653,20 +1720,15 @@ and [<Sealed>] TcImports
     member tcImports.FindCcuInfo(ctok, m, assemblyName, lookupOnly) =
         CheckDisposed()
 
-        let rec look (t: TcImports) =
-            match NameMap.tryFind assemblyName t.CcuTable with
-            | Some res -> Some res
-            | None ->
-                match t.Base with
-                | Some t2 -> look t2
-                | None -> None
+        let look () =
+            tcImports.TryFindRegistered(_.CcuTable, _.FSharpViewOfMetadata.FileName, assemblyName, await = true)
 
-        match look tcImports with
+        match look () with
         | Some res -> ResolvedImportedAssembly(res, m)
         | None ->
             tcImports.ImplicitLoadIfAllowed(ctok, m, assemblyName, lookupOnly)
 
-            match look tcImports with
+            match look () with
             | Some res -> ResolvedImportedAssembly(res, m)
             | None -> UnresolvedImportedAssembly(assemblyName, m)
 
@@ -1898,16 +1960,19 @@ and [<Sealed>] TcImports
 
     /// Shares the read with one in flight for the same file; a failed read is retried by the next caller
     member tcImports.ReadILBinaryModule(ctok, fileName, m) =
+        let key = binaryReadKey fileName
+
         let read =
-            binaryReads.GetOrAdd(fileName, (fun _ -> lazy tcImports.OpenILBinaryModule(ctok, fileName, m)))
+            binaryReads.GetOrAdd(key, (fun _ -> lazy tcImports.OpenILBinaryModule(ctok, fileName, m)))
 
         try
             read.Value
         with _ ->
-            (binaryReads :> ICollection<_>).Remove(KeyValuePair(fileName, read)) |> ignore
+            (binaryReads :> ICollection<_>).Remove(KeyValuePair(key, read)) |> ignore
             reraise ()
 
-    member _.HasReadILBinaryModule fileName = binaryReads.ContainsKey fileName
+    member _.HasReadILBinaryModule fileName =
+        binaryReads.ContainsKey(binaryReadKey fileName)
 
     (* auxModTable is used for multi-module assemblies *)
     member tcImports.MkLoaderForMultiModuleILAssemblies ctok m =
@@ -2563,13 +2628,15 @@ and [<Sealed>] TcImports
                     let fixupThunk () =
                         tcImports.FixupUnresolvedThunks(ctok, m, data.FixupThunks)
 
-                    fixupThunk ()
+                    // Queued before the fixup, so a registration it misses is retried by that registration's pass
+                    tciLock.AcquireLock(fun tcitok ->
+                        RequireTcImportsLock(tcitok, ccuThunks)
 
-                    for ccuThunk in data.FixupThunks do
-                        if ccuThunk.IsUnresolvedReference then
-                            tciLock.AcquireLock(fun tcitok ->
-                                RequireTcImportsLock(tcitok, ccuThunks)
-                                ccuThunks.Add(ccuThunk, fixupThunk)))
+                        for ccuThunk in data.FixupThunks do
+                            if ccuThunk.IsUnresolvedReference then
+                                ccuThunks.Add(ccuThunk, fixupThunk))
+
+                    fixupThunk ())
 #if !NO_TYPEPROVIDERS
             ccuRawDataAndInfos |> List.iter (fun (_, _, phase2) -> phase2 ())
 #endif
@@ -2872,29 +2939,29 @@ and [<Sealed>] TcImports
                 | OkResult(warns, res) ->
                     ReportWarnings warns
 
-                    // The base owns a system assembly it loads from the same file, so its shared ccus and this layer
-                    // get one ccu. System is judged by name, so a project's own copy elsewhere stays its own.
-                    let baseResolvesSameFiles (b: TcImports) =
-                        match
-                            b.TryResolveAssemblyReference(
-                                ctok,
-                                AssemblyReference(m, assemblyName + ".dll", None),
-                                ResolveAssemblyReferenceMode.Speculative
-                            )
-                        with
-                        | OkResult(_, baseRes) -> List.map _.resolvedPath baseRes = List.map _.resolvedPath res
-                        | ErrorResult _ -> false
+                    // The base owns a system assembly it resolves to the same file, so its shared ccus and this layer
+                    // get one ccu, unless the assembly refers to one that only this layer resolves
+                    let resolvesIn (t: TcImports) name =
+                        (t.FindCcu(ctok, m, name, lookupOnly = true)).IsResolvedCcu
+
+                    let owningBase =
+                        match res with
+                        | [ r ] ->
+                            tcImports.TryGetBaseOwning(ctok, r)
+                            |> Option.filter (fun (b: TcImports) ->
+                                let _, refs = b.ReadILBinaryModule(ctok, r.resolvedPath, m)
+
+                                refs
+                                |> List.forall (fun (aref: ILAssemblyRef) ->
+                                    resolvesIn b aref.Name || not (resolvesIn tcImports aref.Name)))
+                        | _ -> None
 
                     let loadedByBase =
-                        match importsBase with
-                        | Some b when
-                            sharesImportsThroughBase ctok tcConfig
-                            && List.forall _.sysdir res
-                            && baseResolvesSameFiles b
-                            ->
+                        match owningBase with
+                        | Some b ->
                             b.ImplicitLoadIfAllowed(ctok, m, assemblyName, lookupOnly)
                             b.IsAlreadyRegistered assemblyName
-                        | _ -> false
+                        | None -> false
 
                     if loadedByBase then
                         fixupOrphanCcus ()
@@ -2916,11 +2983,39 @@ and [<Sealed>] TcImports
                 if not (tryFile dllPath) then
                     tryFile (assemblyName + ".exe") |> ignore
 
-            lock (implicitLoadGates.GetOrAdd(assemblyName, fun _ -> obj ())) (fun () ->
-                // Its binary can be registered while its ccu is still being imported, in another layer's gate
-                match tcImports.FindCcu(ctok, m, assemblyName, lookupOnly = true) with
-                | ResolvedCcu _ -> ()
-                | UnresolvedCcu _ -> load ())
+            let rec loadOnce () =
+                let ours = new Threading.ManualResetEventSlim()
+
+                match implicitLoads.GetOrAdd(assemblyName, ours) with
+                | inFlight when obj.ReferenceEquals(inFlight, ours) ->
+                    let outer = currentImplicitLoads ()
+                    implicitLoadsInFlow.Value <- ValueSome(struct (stamp, ours) :: outer)
+                    implicitlyLoadedNames.TryAdd(assemblyName, ()) |> ignore
+
+                    try
+                        // Its binary can be registered while its ccu is still being imported, in another layer's load
+                        match tcImports.FindCcu(ctok, m, assemblyName, lookupOnly = true) with
+                        | ResolvedCcu _ -> ()
+                        | UnresolvedCcu _ -> load ()
+                    finally
+                        implicitLoadsInFlow.Value <- ValueSome outer
+
+                        for entry in implicitLoads do
+                            if obj.ReferenceEquals(entry.Value, ours) then
+                                (implicitLoads :> ICollection<_>).Remove entry |> ignore
+
+                        ours.Set()
+                // Part of the load it would wait for, which leaves the assembly unresolved here
+                | inFlight when
+                    currentImplicitLoads ()
+                    |> List.exists (fun (struct (_, load)) -> obj.ReferenceEquals(load, inFlight))
+                    ->
+                    ()
+                | inFlight ->
+                    inFlight.Wait()
+                    loadOnce ()
+
+            loadOnce ()
 
 #if !NO_TYPEPROVIDERS
     member tcImports.TryFindProviderGeneratedAssemblyByName(ctok, assemblyName: string) : Assembly option =
@@ -2931,6 +3026,21 @@ and [<Sealed>] TcImports
             res.ProviderGeneratedAssembly
         | _ -> None
 #endif
+
+    /// The base, when imports are shared through it and it resolves this system assembly to the same file
+    member _.TryGetBaseOwning(ctok, r: AssemblyResolution) : TcImports option =
+        match importsBase with
+        | Some b when r.sysdir && sharesImportsThroughBase ctok (tcConfigP.Get ctok) ->
+            match
+                b.TryResolveAssemblyReference(
+                    ctok,
+                    AssemblyReference(r.originalReference.Range, Path.GetFileName r.resolvedPath, None),
+                    ResolveAssemblyReferenceMode.Speculative
+                )
+            with
+            | OkResult(_, [ baseRes ]) when baseRes.resolvedPath = r.resolvedPath -> Some b
+            | _ -> None
+        | _ -> None
 
     /// Reads identities outside tciLock, as a read can wait for one in flight in an implicit load
     member tcImports.TryFindExistingFullyQualifiedPathBySimpleAssemblyName(ctok, simpleAssemName) : string option =
@@ -2944,16 +3054,12 @@ and [<Sealed>] TcImports
         let identity (r: AssemblyResolution) =
             match r.ilAssemblyRef, r.ProjectReference with
             | None, None ->
-                // Reuse a read already made, else read where a system assembly would be imported
+                // Reuse a read already made, else read where the assembly would be imported
                 let reader =
-                    match importsBase with
-                    | Some b when
-                        r.sysdir
-                        && not (tcImports.HasReadILBinaryModule r.resolvedPath)
-                        && sharesImportsThroughBase ctok tcConfig
-                        ->
-                        b
-                    | _ -> tcImports
+                    if tcImports.HasReadILBinaryModule r.resolvedPath then
+                        tcImports
+                    else
+                        tcImports.TryGetBaseOwning(ctok, r) |> Option.defaultValue tcImports
 
                 let ilModule, _ =
                     reader.ReadILBinaryModule(ctok, r.resolvedPath, r.originalReference.Range)
