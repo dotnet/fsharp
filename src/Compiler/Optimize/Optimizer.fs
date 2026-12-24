@@ -452,6 +452,9 @@ type cenv =
       forcedInlineVals: Dictionary<Stamp, bool>
 
       signatureHidingInfo: SignatureHidingInfo
+
+      /// Maps implementation vals to their signature counterparts
+      signatureRemap: Remap
     }
 
     override x.ToString() = "<cenv>"
@@ -4176,7 +4179,7 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
             // form, which stays nested in the class, has to be used.
             let mustCompileAsClosure =
                 freeTyparsNeedWitnesses
-                || (not mustInlineRuntimeAsync && g.realsig && BodyReferencesTypeScopedPrivate specLambdaR)
+                || (not mustInlineRuntimeAsync && g.realsig && BodyReferencesTypeScopedPrivate cenv.signatureRemap specLambdaR)
 
             // The closure form is an FSharpFunc<_, _> over reference Tuple<> args, so it cannot carry
             // byref-like arguments or results. If witnesses force the closure, skip specialization
@@ -5142,11 +5145,11 @@ and OptimizeModuleExprWithSig cenv env mty def  =
         // bindings.
         // This only walks structural elements (Val/Entity declarations), not expressions,
         // so it gives the same result before and after optimization.
-        let _renaming, hidden as rpi = ComputeRemappingFromImplementationToSignature g def mty
+        let renaming, hidden as rpi = ComputeRemappingFromImplementationToSignature g def mty
 
         // Make hiding info available during optimization so TryInlineApplication
         // can avoid emitting direct calls to vals hidden by signature.
-        let cenv = { cenv with signatureHidingInfo = hidden }
+        let cenv = { cenv with signatureHidingInfo = hidden; signatureRemap = mkRepackageRemapping renaming }
 
         // Optimize the module implementation
         let (def, info), (_env, bindInfosColl) = OptimizeModuleContents cenv (env, []) def
@@ -5335,6 +5338,7 @@ let OptimizeImplFile (settings, ccu, tcGlobals: TcGlobals, tcVal, importMap, opt
           specializedInlineVals = HashMultiMap(HashIdentity.Structural, true)
           forcedInlineVals = Dictionary<Stamp, bool>()
           signatureHidingInfo = SignatureHidingInfo.Empty
+          signatureRemap = Remap.Empty
         }
 
     let env, implFileR, minfo, hidden = OptimizeImplFileInternal cenv optEnv isIncrementalFragment hidden mimpls

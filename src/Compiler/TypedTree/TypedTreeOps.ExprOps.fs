@@ -694,7 +694,7 @@ module internal ExprFolding =
     let FoldImplFile folders state implFile =
         ExprFolders(folders).FoldImplFile state implFile
 
-    let BodyReferencesTypeScopedPrivate e =
+    let BodyReferencesTypeScopedPrivate sigRemap e =
         let mutable found = false
 
         let folder =
@@ -705,7 +705,7 @@ module internal ExprFolding =
                             z
                         else
                             match expr with
-                            | Expr.Val(vref, _, _) when vref.Accessibility.IsPrivate ->
+                            | Expr.Val(vref, _, _) when (remapValRef sigRemap vref).Accessibility.IsPrivate ->
                                 match vref.TryDeclaringEntity with
                                 | Parent eref when not eref.IsModuleOrNamespace -> found <- true
                                 | _ -> ()

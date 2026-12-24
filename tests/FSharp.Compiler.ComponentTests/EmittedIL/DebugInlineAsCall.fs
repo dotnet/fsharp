@@ -1781,13 +1781,13 @@ printfn "%d %d %d" k.X (k.M()) (K<string>.S())
 """, "3 7 11";
           // Inlined body uses the class type parameter
           """
-let inline dflt<'a> () = Unchecked.defaultof<'a>
+let inline len (x: ^a) = (^a : (member Length: int) x)
 
 type K<'T>() =
-    member _.D() : 'T = dflt ()
+    member _.L(xs: 'T list) = len xs
 
-printfn "%d" (K<int>().D())
-""", "0";
+printfn "%d" (K<int>().L [1; 2; 3])
+""", "3";
           """
 type K<'T, 'U>() =
     member _.M() = [1; 2] |> List.sum
@@ -1855,18 +1855,28 @@ type K<'T>() =
 
 printfn "%d" (K<int>().R())
 """, "5";
-          // Protected members of an IL base class
-          """
+          // Protected and private protected members of an IL base class
+          for memberAccess, expected in [ "ProtF", "11"; "ProtM()", "12"; "PrivProtF", "13"; "PrivProtM()", "14" ] do
+              ($"""
 type D<'U>() =
     inherit ProtectedBase.B()
-    static member inline private P (x: ^T) = ProtectedBase.B.ProtF + ProtectedBase.B.ProtM() + int x
+    static member inline private P (x: ^T) = ProtectedBase.B.{memberAccess} + int x
     member _.R() = D<'U>.P 10
 
-printfn "%d" (D<int>().R())
-""", "13" ]
+printfn "%%d" (D<int>().R())
+""", expected) ]
 
     let private protectedBase =
-        CSharp """namespace ProtectedBase { public class B { protected static int ProtF = 1; protected static int ProtM() => 2; } }"""
+        CSharp """
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("GenericClassTest")]
+namespace ProtectedBase {
+    public class B {
+        protected static int ProtF = 1;
+        protected static int ProtM() => 2;
+        private protected static int PrivProtF = 3;
+        private protected static int PrivProtM() => 4;
+    }
+}"""
         |> withName "ProtectedBase"
 
     let genericClassCases: obj[] seq =
@@ -1881,6 +1891,7 @@ printfn "%d" (D<int>().R())
     let ``Inline call in generic class member runs`` (realsig: bool) (case: int) =
         let source, expected = genericClassSources[case]
         FSharp source
+        |> withName "GenericClassTest"
         |> withDebug
         |> withNoOptimize
         |> withRealInternalSignature realsig
@@ -1889,6 +1900,37 @@ printfn "%d" (D<int>().R())
         |> compileAndRun
         |> shouldSucceed
         |> withStdOutContains expected
+
+    [<Theory; InlineData(true); InlineData(false)>]
+    let ``Inline call to member made private by signature runs`` (realsig: bool) =
+        let impl =
+            FsSource """
+module Lib
+
+type C() =
+    member _.Secret() = 1
+    member this.R() =
+        let inline f y = this.Secret() + int y
+        f 2
+
+printfn "%d" (C().R())
+"""
+        Fsi """
+module Lib
+
+type C =
+    new: unit -> C
+    member private Secret: unit -> int
+    member R: unit -> int
+"""
+        |> withAdditionalSourceFile impl
+        |> withDebug
+        |> withNoOptimize
+        |> withRealInternalSignature realsig
+        |> asExe
+        |> compileAndRun
+        |> shouldSucceed
+        |> withStdOutContains "3"
 
     [<Fact>]
     let ``Resumable 01`` () =

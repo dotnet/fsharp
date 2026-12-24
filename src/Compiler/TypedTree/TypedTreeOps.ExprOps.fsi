@@ -120,8 +120,9 @@ module internal ExprFolding =
     /// access to source-`private` members of a class/struct, because IL `private` is type-scoped and the
     /// CLR raises MethodAccessException. Private members of modules are not at risk: the moved code lands
     /// in the same module IL class. F# RecdFields always compile to IL `assembly` or wider, so only
-    /// val/method references whose declaring entity is a class need to be checked.
-    val BodyReferencesTypeScopedPrivate: Expr -> bool
+    /// val/method references whose declaring entity is a class need to be checked. 'sigRemap' maps
+    /// implementation vals to their signature, whose accessibility IlxGen uses under --realsig+.
+    val BodyReferencesTypeScopedPrivate: sigRemap: Remap -> Expr -> bool
 
 #if DEBUG
     /// Extract some statistics from an expression

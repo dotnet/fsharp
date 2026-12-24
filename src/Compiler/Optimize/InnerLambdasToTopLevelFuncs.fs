@@ -190,7 +190,7 @@ module Pass1_DetermineTLRAndArities =
 
         // Under --realsig+, lifting a helper out of its declaring type would lose access to
         // any source-`private` members it references, producing MethodAccessException at runtime.
-        elif g.realsig && BodyReferencesTypeScopedPrivate e then
+        elif g.realsig && BodyReferencesTypeScopedPrivate Remap.Empty e then
             None
 
         // #5302: a module-level static lifted out of its family would lose access to a protected base
