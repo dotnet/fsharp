@@ -86,8 +86,9 @@ module SignatureHelpProvider =
         use project = CreateProject xml
         GetCompletionTypeNamesFromCursorPosition project
 
-    let assertSignatureHelpForMethodCalls (fileContents: string) (marker: string) (expected: (string * int * int * string option) option) =
-        let caretPosition = fileContents.IndexOf(marker) + marker.Length
+    let getSignatureHelpForMethodCalls (fileContents: string) (marker: string) =
+        let caretPosition =
+            fileContents.IndexOf(marker, StringComparison.Ordinal) + marker.Length
 
         let triggerChar =
             if marker = "," then Some ','
@@ -108,32 +109,30 @@ module SignatureHelpProvider =
             document.GetFSharpParseAndCheckResultsAsync("assertSignatureHelpForMethodCalls")
             |> CancellableTask.runSynchronouslyWithoutCancellation
 
+        match parseResults.FindParameterLocations(Position.fromZ caretLinePos.Line caretLineColumn) with
+        | None -> None
+        | Some paramInfoLocations ->
+            let triggered =
+                FSharpSignatureHelpProvider.ProvideMethodsAsyncAux(
+                    caretLinePos,
+                    caretLineColumn,
+                    paramInfoLocations,
+                    checkFileResults,
+                    DefaultDocumentationProvider,
+                    sourceText,
+                    caretPosition,
+                    triggerChar,
+                    new EditorOptions()
+                )
+                |> Async.RunSynchronously
+
+            checker.ClearLanguageServiceRootCachesAndCollectAndFinalizeAllTransients()
+            triggered
+
+    let assertSignatureHelpForMethodCalls (fileContents: string) (marker: string) (expected: (string * int * int * string option) option) =
         let actual =
-            let paramInfoLocations =
-                parseResults.FindParameterLocations(Position.fromZ caretLinePos.Line caretLineColumn)
-
-            match paramInfoLocations with
-            | None -> None
-            | Some paramInfoLocations ->
-                let triggered =
-                    FSharpSignatureHelpProvider.ProvideMethodsAsyncAux(
-                        caretLinePos,
-                        caretLineColumn,
-                        paramInfoLocations,
-                        checkFileResults,
-                        DefaultDocumentationProvider,
-                        sourceText,
-                        caretPosition,
-                        triggerChar,
-                        new EditorOptions()
-                    )
-                    |> Async.RunSynchronously
-
-                checker.ClearLanguageServiceRootCachesAndCollectAndFinalizeAllTransients()
-
-                match triggered with
-                | None -> None
-                | Some data -> Some(data.ApplicableSpan.ToString(), data.ArgumentIndex, data.ArgumentCount, data.ArgumentName)
+            getSignatureHelpForMethodCalls fileContents marker
+            |> Option.map (fun data -> data.ApplicableSpan.ToString(), data.ArgumentIndex, data.ArgumentCount, data.ArgumentName)
 
         Assert.Equal(expected, actual)
 
@@ -287,6 +286,57 @@ System.Console.WriteLine(format="Hello, {0}",arg0="World")
 
         let marker = "arg0"
         assertSignatureHelpForMethodCalls fileContents marker (Some("[7..64)", 1, 2, Some "arg0"))
+
+    [<Theory>]
+    [<InlineData("this.Bar(0, b = \"\", c = false)", "this.Bar(0, b = \"\", c", "a b c")>]
+    [<InlineData("this.Bar(0, b = \"\", c = false)", "this.Bar(0, b", "a b c")>]
+    [<InlineData("this.Bar(0, b = \"\", c = false)", "this.Bar(0", "a b c")>]
+    [<InlineData("this.Bar(0, b = \"\", c = ", "this.Bar(0, b = \"\", c = ", "a b c")>]
+    [<InlineData("this.Bar(0, \"\")", "this.Bar(0, \"\"", "a b c")>]
+    [<InlineData("this.Bar(0, c = true)", "this.Bar(0, c", "a c")>]
+    [<InlineData("this.Baz(1, 2, 3)", "this.Baz(1, 2, 3", "a rest")>]
+    [<InlineData("this.Bar(0, zz = 1)", "this.Bar(0, zz", "")>]
+    [<InlineData("this.Bar(0, true)", "this.Bar(0, true", "a c")>]
+    [<InlineData("this.Bar(0, ", "this.Bar(0, ", "a b c")>]
+    [<InlineData("this.Qux(1, 2, rest = [||])", "this.Qux(1, 2, rest", "a b rest")>]
+    [<InlineData("this.Quux(0, c = true)", "this.Quux(0, c", "a c d e")>]
+    [<InlineData("this.Pa(1, \"\", 2)", "this.Pa(1, \"\", 2", "a b rest")>]
+    [<InlineData("this.Pa(1, true, false)", "this.Pa(1, true, false", "a rest")>]
+    [<InlineData("this.Pa(1, \"\", [| 2 |])", "this.Pa(1, \"\", [| 2 |]", "a b rest")>]
+    [<InlineData("this.Nm(0, a = 1)", "this.Nm(0, a", "x a c")>]
+    [<InlineData("this.Tc(0, b = true, ", "this.Tc(0, b = true, ", "a b c")>]
+    let ``Selected overload with named arguments`` (call: string, marker: string, expectedParameters: string) =
+        let fileContents =
+            $"""
+type Foo() =
+    member _.Bar(a: int, ?c: bool) = ()
+    member _.Bar(a: int, b: string, ?c: bool) = ()
+    member _.Baz(a: int) = ()
+    member _.Baz(a: int, [<System.ParamArray>] rest: int[]) = ()
+    member _.Qux(a: int, [<System.ParamArray>] rest: int[]) = ()
+    member _.Qux(a: int, b: int, rest: int[]) = ()
+    member _.Quux(a: int, b: int, c: bool) = ()
+    member _.Quux(a: int, ?c: bool, ?d: int, ?e: int) = ()
+    member _.Pa(a: int, [<System.ParamArray>] rest: bool[]) = ()
+    member _.Pa(a: int, b: string, [<System.ParamArray>] rest: int[]) = ()
+    member _.Nm(a: int, ?b: string) = ()
+    member _.Nm(x: int, ?a: int, ?c: int) = ()
+    member _.Tc(a: int, ?b: bool, ?c: bool) = ()
+    member _.Tc(a: int, x: string, ?b: bool, ?c: bool) = ()
+    member this.Test() =
+        {call}
+"""
+
+        let selectedParameters =
+            match getSignatureHelpForMethodCalls fileContents marker with
+            | Some {
+                       SignatureHelpItems = items
+                       SelectedItemIndex = Some i
+                   } -> items[i].Parameters |> Array.map _.ParameterName |> String.concat " "
+            | Some _ -> ""
+            | None -> failwith "Expected signature help"
+
+        Assert.Equal(expectedParameters, selectedParameters)
 
     [<Fact>]
     let ``second named arg equals`` () =
