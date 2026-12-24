@@ -3,6 +3,7 @@
 namespace Microsoft.VisualStudio.FSharp.Editor
 
 open System
+open System.Collections.Generic
 open System.Composition
 open System.Threading
 
@@ -533,7 +534,51 @@ module private OptionalParameterConversion =
         && (mfv.CurriedParameterGroups, other.CurriedParameterGroups)
            ||> Seq.forall2 (fun own others -> own.Count = others.Count && Seq.forall2 becomes own others)
 
-    // `M(?x = None)` names no type, so no overload with the same required parameters may take `?x` of the converted kind.
+    // No value passes for two different ones of these, save an `int32`, which F# widens.
+    let private exclusiveTypes =
+        HashSet<string>(
+            [
+                "System.Boolean"
+                "System.Char"
+                "System.String"
+                "System.SByte"
+                "System.Byte"
+                "System.Int16"
+                "System.UInt16"
+                "System.Int32"
+                "System.UInt32"
+                "System.Int64"
+                "System.UInt64"
+                "System.IntPtr"
+                "System.UIntPtr"
+                "System.Single"
+                "System.Double"
+            ],
+            StringComparer.Ordinal
+        )
+
+    let private widenedFromInt32 =
+        HashSet<string>([ "System.Int64"; "System.IntPtr"; "System.Double" ], StringComparer.Ordinal)
+
+    let private mayShareArgument (ty: FSharpType) (other: FSharpType) =
+        let tryExclusiveName (ty: FSharpType) =
+            let ty = ty.ErasedType
+
+            if not ty.HasTypeDefinition then
+                ValueNone
+            else
+                match ty.TypeDefinition.TryFullName with
+                | Some name when exclusiveTypes.Contains name -> ValueSome name
+                | _ -> ValueNone
+
+        match tryExclusiveName ty, tryExclusiveName other with
+        | ValueSome name, ValueSome otherName ->
+            String.Equals(name, otherName, StringComparison.Ordinal)
+            || name = "System.Int32" && widenedFromInt32.Contains otherName
+            || otherName = "System.Int32" && widenedFromInt32.Contains name
+        | _ -> true
+
+    // `M(?x = None)` names no type, so no overload that could take the same arguments may take `?x` of the converted kind.
     let private takesConvertedArgument (parameter: Parameter) (mfv: FSharpMemberOrFunctionOrValue) (other: FSharpMemberOrFunctionOrValue) =
         let requiredParametersOf (mfv: FSharpMemberOrFunctionOrValue) =
             mfv.CurriedParameterGroups
@@ -548,7 +593,7 @@ module private OptionalParameterConversion =
         own.Length = others.Length
         && Array.forall2
             (fun (own: FSharpParameter) (other: FSharpParameter) ->
-                isSameCompiledType own.Type (other.Type.Instantiate otherParametersToOwnTypes))
+                mayShareArgument own.Type (other.Type.Instantiate otherParametersToOwnTypes))
             own
             others
         && other.CurriedParameterGroups

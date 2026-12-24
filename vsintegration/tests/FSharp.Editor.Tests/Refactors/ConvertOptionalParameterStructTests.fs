@@ -331,6 +331,16 @@ type C() =
     static member M(?x: int) = 0
     static member M([<Struct>] ?x: string) = 1""",
              "?x: int")>]
+[<InlineData("overload of a more derived type that would take the call",
+             """type C() =
+    static member M(a: obj, ?x: int) = 0
+    static member M(a: string, [<Struct>] ?x: string) = 1""",
+             "?x: int")>]
+[<InlineData("overload of a type int32 widens to",
+             """type C() =
+    static member M(a: int64, ?x: int) = 0
+    static member M(a: int, [<Struct>] ?x: string) = 1""",
+             "?x: int")>]
 [<InlineData("parameter rebound by a match",
              """type C() =
     static member M(?x: int) =
