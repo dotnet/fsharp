@@ -3,6 +3,7 @@ module internal FSharp.Compiler.HotReloadBaseline
 open System
 open System.Collections.Generic
 open System.Collections.Immutable
+open System.Reflection.PortableExecutable
 
 open FSharp.Compiler.AbstractIL.EncMethodDebugInformation
 open FSharp.Compiler.AbstractIL.IL
@@ -67,6 +68,51 @@ type BaselineTokenMaps =
         EventTokens: Map<EventDefinitionKey, int>
     }
 
+type MemberReferenceIdentity =
+    {
+        Parent: int
+        Name: string
+        Signature: byte[]
+    }
+
+/// Cumulative metadata offsets and reference tokens for applied deltas.
+type DeltaChain =
+    {
+        Ordinal: int
+        /// The EncId of the last applied delta, or Guid.Empty for the original image.
+        EncId: Guid
+        TableEntriesAdded: int[]
+        StringStreamLengthAdded: int
+        UserStringStreamLengthAdded: int
+        BlobStreamLengthAdded: int
+        /// The size of the last delta's #GUID stream, which already holds the earlier deltas' GUIDs.
+        GuidStreamLengthAdded: int
+        AssemblyReferences: Map<ILAssemblyRef, int>
+        TypeReferences: Map<ILTypeRef, int>
+        MemberReferences: Map<MemberReferenceIdentity, int>
+        TypeSpecifications: Map<byte[], int>
+        ChangedCode: Map<int, byte[]>
+        /// Live instances can outlast the edit that made their closure identity ambiguous.
+        UnprovenClasses: Set<int>
+    }
+
+let emptyDeltaChain =
+    {
+        Ordinal = 0
+        EncId = Guid.Empty
+        TableEntriesAdded = Array.zeroCreate FSharp.Compiler.AbstractIL.ILDeltaHandles.DeltaTokens.TableCount
+        StringStreamLengthAdded = 0
+        UserStringStreamLengthAdded = 0
+        BlobStreamLengthAdded = 0
+        GuidStreamLengthAdded = 0
+        AssemblyReferences = Map.empty
+        TypeReferences = Map.empty
+        MemberReferences = Map.empty
+        TypeSpecifications = Map.empty
+        ChangedCode = Map.empty
+        UnprovenClasses = Set.empty
+    }
+
 type FSharpEmitBaseline =
     {
         ModuleId: Guid
@@ -77,6 +123,10 @@ type FSharpEmitBaseline =
         SynthesizedNameSnapshotSource: SynthesizedNameSnapshotSource
         EncMethodDebugInfos: Map<int, EncMethodDebugInformation>
         EncClosureNames: Map<int, Map<int list, string>>
+        /// The baseline owns this copy of the assembly image.
+        Image: byte[]
+        Definitions: HotReloadMetadataIdentity.DefinitionTokens
+        Chain: DeltaChain
     }
 
 let private typeDefToken rowId = (0x02 <<< 24) ||| rowId
@@ -391,7 +441,7 @@ let private toPortablePdbSnapshot (expectedContentId: byte[]) (pdbBytes: byte[])
             EntryPointToken = metadata.EntryPointToken
         })
 
-let private createCore moduleId metadata portablePdb tokenMaps =
+let private createCore image moduleId metadata portablePdb tokenMaps definitions =
     let reconstructedSynthesizedNames =
         collectSynthesizedNameSnapshotFromTokens tokenMaps
 
@@ -421,22 +471,33 @@ let private createCore moduleId metadata portablePdb tokenMaps =
                 encMethodDebugInfos
                 (methodNamesByToken tokenMaps.MethodTokens)
                 (typeDefSimpleNames tokenMaps)
+        Image = image
+        Definitions = definitions
+        Chain = emptyDeltaChain
     }
 
 let tryReadFromAssemblyAndPdbBytes (assemblyBytes: byte[]) (portablePdbBytes: byte[] option) =
     try
+        let image = Array.copy assemblyBytes
+
         match
-            ILBaselineReader.metadataSnapshotFromBytes assemblyBytes,
-            ILBaselineReader.BaselineMetadataReader.Create assemblyBytes,
-            ILBaselineReader.readModuleMvidFromBytes assemblyBytes
+            ILBaselineReader.metadataSnapshotFromBytes image,
+            ILBaselineReader.BaselineMetadataReader.Create image,
+            ILBaselineReader.readModuleMvidFromBytes image
         with
         | Some metadata, Some reader, Some moduleId when moduleId <> Guid.Empty ->
             let portablePdb =
-                match ILBaselineReader.readCodeViewContentIdFromBytes assemblyBytes with
+                match ILBaselineReader.readCodeViewContentIdFromBytes image with
                 | Some expectedContentId -> portablePdbBytes |> Option.bind (toPortablePdbSnapshot expectedContentId)
                 | None -> None
 
-            Some(createCore moduleId metadata portablePdb (buildTokenMaps reader))
+            use peReader =
+                new PEReader(System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsImmutableArray image)
+
+            let definitions =
+                HotReloadMetadataIdentity.readDefinitionTokens (System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader peReader)
+
+            Some(createCore image moduleId metadata portablePdb (buildTokenMaps reader) definitions)
         | _ -> None
     with
     | :? BadImageFormatException
