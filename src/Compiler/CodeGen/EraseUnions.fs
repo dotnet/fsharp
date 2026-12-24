@@ -101,7 +101,7 @@ type AlternativeDefResult =
 [<Literal>]
 let private DynamicDependencyPublicMembers = 0x660
 
-/// DynamicallyAccessedMemberTypes flags for [DynamicDependency] on base ctor
+/// DynamicallyAccessedMemberTypes flags for [DynamicDependency] on base ctor and on root ctors of unions without helpers
 [<Literal>]
 let private DynamicDependencyAllCtorsAndPublicMembers = 0x7E0
 
