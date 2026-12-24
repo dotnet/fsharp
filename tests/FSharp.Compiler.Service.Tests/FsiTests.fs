@@ -752,6 +752,13 @@ module FsiTests =
             let renamed = lib "renamed" "Renamed" [ real ] "module Renamed\ntype W = { S: Real.S }"
             IO.File.Copy(renamed.Substring "-r:".Length, IO.Path.Combine(root.CreateSubdirectory("dir5").FullName, "Real.dll"))
             lib "dir1" "PReal" [ real ] "module PReal\nlet make () : Real.S = { Y = 3 }" |> ignore
+            // dir6\CycA.dll is assembly XA referencing CycB, and dir6\CycB.dll is assembly YB referencing CycA.
+            let dir6 = root.CreateSubdirectory("dir6").FullName
+            let cyc = dict [ for name in [ "CycA"; "CycB" ] -> name, lib name name [] $"module {name}\ntype S = {{ Y: int }}" ]
+            for name, other in [ "CycA", "CycB"; "CycB", "CycA" ] do
+                let impostor = lib $"{name}Impostor" $"{name}Impostor" [ cyc[other] ] $"module {name}Impostor\ntype W = {{ S: {other}.S }}"
+                IO.File.Copy(impostor.Substring "-r:".Length, IO.Path.Combine(dir6, name + ".dll"))
+                lib "dir1" $"P{name}" [ cyc[name] ] $"module P{name}\nlet make () : {name}.S = {{ Y = 3 }}" |> ignore
             root.FullName
 
     let private directives dirName dlls =
@@ -840,3 +847,10 @@ module FsiTests =
         let _, output =
             runFsiScript [] (directives "dir1" [ "PReal" ] + ";;\n" + directives "dir5" [] + directives "dir2" [ "Q" ] + ";;\nprintfn \"a=%d\" (PReal.make ()).Y\n")
         Assert.Contains("You must add a reference to assembly 'Real'", output)
+
+    // Parallel imports of PCycA and PCycB each implicitly load a file whose fixups ask for the other's name.
+    [<Fact>]
+    let ``issue 20966 - parallel implicit loads of files referencing each other's requested names do not deadlock`` () =
+        let _, output =
+            runFsiScript [ "--parallelreferenceresolution" ] (directives "dir6" [] + directives "dir1" [ "PCycA"; "PCycB" ] + ";;\nprintfn \"a=%d\" ((PCycA.make ()).Y + (PCycB.make ()).Y)\n")
+        Assert.Contains("You must add a reference to assembly 'Cyc", output)
