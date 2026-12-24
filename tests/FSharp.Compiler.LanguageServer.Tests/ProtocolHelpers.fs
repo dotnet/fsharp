@@ -179,6 +179,23 @@ let setupMultiProjectFile (client: TestRpcClient) (content: string) (projectName
         client.Workspace.Projects.AddOrUpdate(ProjectConfig.Empty(name = name), [ fileOnDisk.LocalPath ]) |> ignore
     fileOnDisk
 
+let requestCodeActions (client: TestRpcClient) (fileUri: Uri) (line: int) =
+    let range = Range(Start = Position(Line = line, Character = 0), End = Position(Line = line, Character = 999))
+    client.JsonRpc.InvokeWithParameterObjectAsync<CodeAction array>(
+        Methods.TextDocumentCodeActionName,
+        CodeActionParams(
+            TextDocument = TextDocumentIdentifier(Uri = fileUri),
+            Range = range,
+            Context = CodeActionContext(Diagnostics = [||])))
+
+let openAndRequestCodeActions (client: TestRpcClient) (fileUri: Uri) (content: string) (line: int) =
+    task {
+        do! openDocument client fileUri content 1
+        // Pull diagnostics first so the server has them cached
+        let! _diags = pullDiagnostics client fileUri
+        return! requestCodeActions client fileUri line
+    }
+
 let pullSemanticTokensFull (client: TestRpcClient) (fileUri: Uri) =
     client.JsonRpc.InvokeWithParameterObjectAsync<SemanticTokens>(
         Methods.TextDocumentSemanticTokensFullName,
