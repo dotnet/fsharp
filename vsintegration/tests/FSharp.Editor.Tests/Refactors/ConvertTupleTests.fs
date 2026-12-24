@@ -1,7 +1,6 @@
 module FSharp.Editor.Tests.Refactors.ConvertTupleTests
 
 open System.Collections.Generic
-open System.Threading
 
 open Microsoft.CodeAnalysis.CodeActions
 open Microsoft.CodeAnalysis.CodeRefactorings
@@ -231,9 +230,6 @@ let total = sum struct (1, 2)
 
     Assert.Equal(structs, refactored reference marker)
 
-let private assertNotApplied (action: CodeAction) =
-    let operations = action.GetOperationsAsync CancellationToken.None |> GetTaskResult
-    Assert.DoesNotContain(operations, fun operation -> operation :? ApplyChangesOperation)
 
 [<Theory>]
 [<InlineData("""

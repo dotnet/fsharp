@@ -35,6 +35,8 @@ type private Source =
 [<RequireQualifiedAccess; NoComparison; NoEquality>]
 type private Slot =
     | Value of symbolUse: FSharpSymbolUse * source: Source
+    | Field of symbolUse: FSharpSymbolUse * source: Source
+    | Holder of symbolUse: FSharpSymbolUse * source: Source
     | Result of functionUse: FSharpSymbolUse * source: Source
     | Parameter of functionUse: FSharpSymbolUse * source: Source * group: int * index: int voption
 
@@ -250,6 +252,81 @@ let private tryAssignedValue (tree: ParsedInput) (useRange: range) =
             ->
             Some(value, SyntaxNode.SynExpr assignment :: path)
         | _ -> None)
+
+let private tryAnonRecordFieldValue (tree: ParsedInput) (useRange: range) =
+    (useRange.Start, tree)
+    ||> ParsedInput.tryPickLast (fun path node ->
+        match node with
+        | SyntaxNode.SynExpr(SynExpr.AnonRecd(recordFields = fields) as record) ->
+            fields
+            |> List.tryPick (function
+                | SynExprAnonRecordFieldOrSpread.Field(field = SynExprAnonRecordField(fieldName = SynLongIdent(id = ids); expr = value)) when
+                    List.tryLast ids |> Option.exists (startsAt useRange.Start)
+                    ->
+                    Some(struct (value, record, path))
+                | _ -> None)
+        | _ -> None)
+
+/// The types written at the node, including those that the walker does not visit as types.
+let private typesAt (node: SyntaxNode) =
+    match node with
+    | SyntaxNode.SynType ty -> [ ty ]
+    | SyntaxNode.SynBinding(SynBinding(returnInfo = Some(SynBindingReturnInfo(typeName = ty)))) -> [ ty ]
+    | SyntaxNode.SynExpr(SynExpr.TypeApp(typeArgs = types)) -> types
+    | SyntaxNode.SynTypeDefn(SynTypeDefn(typeRepr = SynTypeDefnRepr.Simple(SynTypeDefnSimpleRepr.Record(recordFieldsAndSpreads = fields), _))) ->
+        [
+            for field in fields do
+                match field with
+                | SynFieldOrSpread.Field(SynField(fieldType = ty)) -> ty
+                | SynFieldOrSpread.Spread _ -> ()
+        ]
+    | SyntaxNode.SynTypeDefn(SynTypeDefn(typeRepr = SynTypeDefnRepr.Simple(SynTypeDefnSimpleRepr.Union(unionCases = cases), _))) ->
+        [
+            for SynUnionCase(caseType = caseType) in cases do
+                match caseType with
+                | SynUnionCaseKind.Fields fields ->
+                    for SynField(fieldType = ty) in fields do
+                        ty
+                | SynUnionCaseKind.FullType _ -> ()
+        ]
+    | _ -> []
+
+let private tryAnonRecordFieldType (tree: ParsedInput) (useRange: range) =
+    let isAnonRecord (ty: SynType) =
+        match ty with
+        | SynType.AnonRecd _ -> true
+        | _ -> false
+
+    let tryFieldType (annotation: SynType) =
+        match tryTypeAt isAnonRecord useRange.Start annotation with
+        | ValueSome(SynType.AnonRecd(fields = fields)) ->
+            fields
+            |> List.tryPick (fun (name, fieldType) ->
+                if startsAt useRange.Start name then
+                    Some fieldType
+                else
+                    None)
+        | _ -> None
+
+    (useRange.Start, tree)
+    ||> ParsedInput.tryPickLast (fun _ node -> typesAt node |> List.tryPick tryFieldType)
+
+/// Whether only a member of the value is read at the use.
+let private isMemberRead (tree: ParsedInput) (useRange: range) =
+    (useRange.Start, tree)
+    ||> ParsedInput.exists (fun _ node ->
+        match node with
+        | SyntaxNode.SynExpr(SynExpr.LongIdent(longDotId = SynLongIdent(id = ids))) ->
+            ids |> List.exists (endsAt useRange.End)
+            && not (List.tryLast ids |> Option.exists (endsAt useRange.End))
+        | _ -> false)
+
+// An anonymous record field is declared nowhere: the labels of the record and the types of its fields tell which it is.
+let private anonFieldKey (field: FSharpField) =
+    let record, fieldTypes, index = field.AnonRecordFieldDetails
+    let labels = String.concat ";" record.SortedFieldNames
+    let types = fieldTypes |> Seq.map string |> String.concat ";"
+    $"F|{labels}|{types}|{index}"
 
 let private tryNamedBinding (tree: ParsedInput) (declaration: range) =
     (ValueNone, tree)
@@ -523,7 +600,10 @@ type private Engine(solution: Solution, kind: StructKind, toStruct: bool, userOp
             (tryDeclarationDocument symbolUse.Symbol).IsSome
             && isValueSymbol symbolUse.Symbol
             ->
-            this.Enqueue (keyOf "S" symbolUse.Symbol) (Slot.Value(symbolUse, source))
+            match symbolUse.Symbol with
+            | :? FSharpField as field when field.IsAnonRecordField ->
+                this.Enqueue (Some(anonFieldKey field)) (Slot.Field(symbolUse, source))
+            | symbol -> this.Enqueue (keyOf "S" symbol) (Slot.Value(symbolUse, source))
         | _ -> this.LoseTrack()
 
     member this.EnqueueResult (source: Source) (name: Ident) =
@@ -615,6 +695,9 @@ type private Engine(solution: Solution, kind: StructKind, toStruct: bool, userOp
             | ValueSome(struct (name, group)), Some index -> this.EnqueueParameter source name group (ValueSome index)
             | _ -> this.LoseTrack()
         | SyntaxNode.SynExpr(SynExpr.Record(recordFields = fields)) :: _ -> this.FlowOutOfRecordField source node fields
+        | SyntaxNode.SynExpr(SynExpr.AnonRecd(recordFields = fields) as record) :: rest ->
+            this.FlowOutOfAnonRecordField source node fields record rest
+        | SyntaxNode.SynExpr(SynExpr.DotGet(expr = target)) :: _ when isSame target node -> ()
         | SyntaxNode.SynExpr(SynExpr.LongIdentSet(longDotId = SynLongIdent(id = ids); expr = value)) :: _ when isSame value node ->
             List.tryLast ids |> Option.iter (this.EnqueueValue source)
         | SyntaxNode.SynExpr(SynExpr.Match(expr = scrutinee; clauses = clauses) as matchExpr) :: rest when isSame scrutinee node ->
@@ -650,6 +733,40 @@ type private Engine(solution: Solution, kind: StructKind, toStruct: bool, userOp
         match field with
         | Some field -> this.EnqueueValue source field
         | None -> this.LoseTrack()
+
+    member this.FlowOutOfAnonRecordField
+        (source: Source)
+        (node: SynExpr)
+        (fields: SynExprAnonRecordFieldOrSpread list)
+        (record: SynExpr)
+        (path: SyntaxVisitorPath)
+        =
+        // A value that is not a field's is copied from, and the copy is a record of its own.
+        fields
+        |> List.tryPick (function
+            | SynExprAnonRecordFieldOrSpread.Field(field = SynExprAnonRecordField(fieldName = SynLongIdent(id = ids); expr = value)) when
+                isSame value node
+                ->
+                List.tryLast ids
+            | _ -> None)
+        |> Option.iter (fun field ->
+            this.EnqueueValue source field
+            this.CheckHolder source record path)
+
+    // The record holding a converted value is not followed, so all that is safe is reading members of the names bound to it.
+    member this.CheckHolder (source: Source) (record: SynExpr) (path: SyntaxVisitorPath) =
+        match path with
+        | SyntaxNode.SynExpr(SynExpr.Paren(expr = inner) | SynExpr.Typed(expr = inner) as wrapper) :: rest when isSame inner record ->
+            this.CheckHolder source wrapper rest
+        | SyntaxNode.SynBinding(SynBinding(headPat = headPat; expr = body)) :: _ when isSame body record ->
+            match
+                tryPatternIdent headPat
+                |> ValueOption.bind (symbolUseAt source >> ValueOption.ofOption)
+            with
+            | ValueSome symbolUse when isValueSymbol symbolUse.Symbol ->
+                this.Enqueue (keyOf "H" symbolUse.Symbol) (Slot.Holder(symbolUse, source))
+            | _ -> this.LoseTrack()
+        | _ -> this.LoseTrack()
 
     member this.Retarget (source: Source) (expr: SynExpr) (path: SyntaxVisitorPath) =
         let childPath = SyntaxNode.SynExpr expr :: path
@@ -812,7 +929,38 @@ type private Engine(solution: Solution, kind: StructKind, toStruct: bool, userOp
         | None ->
             match tryUseNode useSource.Tree useRange with
             | Some(node, path) -> this.FlowOut useSource node path
+            | None ->
+                if not (isMemberRead useSource.Tree useRange) then
+                    this.LoseTrack()
+
+    member this.ProcessField (symbolUse: FSharpSymbolUse) (source: Source) =
+        cancellableTask {
+            match symbolUse.Symbol.DeclarationLocation with
+            | Some declaration -> do! this.ForEachUse symbolUse source declaration this.FlowOutOfFieldUse
             | None -> this.LoseTrack()
+        }
+
+    /// A use of an anonymous record field builds a record, annotates one or reads from one.
+    member this.FlowOutOfFieldUse (useSource: Source) (useRange: range) =
+        match tryAnonRecordFieldValue useSource.Tree useRange with
+        | Some(struct (value, record, path)) ->
+            this.Retarget useSource value (SyntaxNode.SynExpr record :: path)
+            this.CheckHolder useSource record path
+        | None ->
+            match tryAnonRecordFieldType useSource.Tree useRange with
+            | Some annotation -> this.AddAnnotation useSource annotation
+            | None -> this.FlowOutOfValueUse useSource useRange
+
+    member this.ProcessHolder (symbolUse: FSharpSymbolUse) (source: Source) =
+        cancellableTask {
+            match symbolUse.Symbol.DeclarationLocation with
+            | Some declaration ->
+                do!
+                    this.ForEachUse symbolUse source declaration (fun useSource useRange ->
+                        if not (isMemberRead useSource.Tree useRange) then
+                            this.LoseTrack())
+            | None -> this.LoseTrack()
+        }
 
     member this.ProcessResult (functionUse: FSharpSymbolUse) (source: Source) =
         cancellableTask {
@@ -1001,6 +1149,8 @@ type private Engine(solution: Solution, kind: StructKind, toStruct: bool, userOp
             while pending.Count > 0 && not failed do
                 match pending.Dequeue() with
                 | Slot.Value(symbolUse, slotSource) -> do! this.ProcessValue symbolUse slotSource
+                | Slot.Field(symbolUse, slotSource) -> do! this.ProcessField symbolUse slotSource
+                | Slot.Holder(symbolUse, slotSource) -> do! this.ProcessHolder symbolUse slotSource
                 | Slot.Result(functionUse, slotSource) -> do! this.ProcessResult functionUse slotSource
                 | Slot.Parameter(functionUse, slotSource, group, index) -> do! this.ProcessParameter functionUse slotSource group index
 

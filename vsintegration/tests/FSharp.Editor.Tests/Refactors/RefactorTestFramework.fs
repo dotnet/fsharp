@@ -162,6 +162,11 @@ let offeredTitles (provider: CodeRefactoringProvider) (context: TestContext) (co
 let positionOf (code: string) (marker: string) =
     code.IndexOf(marker, StringComparison.Ordinal)
 
+/// The action offers no change to the solution.
+let assertNotApplied (action: CodeAction) =
+    let operations = action.GetOperationsAsync CancellationToken.None |> GetTaskResult
+    Assert.DoesNotContain(operations, fun operation -> operation :? ApplyChangesOperation)
+
 let textOf (document: Document) =
     (document.GetTextAsync() |> GetTaskResult).ToString()
 

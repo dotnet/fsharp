@@ -178,7 +178,8 @@ type StructKind =
         TypeChanges: SourceText -> bool -> bool -> SynType -> TextChange list
     }
 
-let rec private tryTypeAt (kind: StructKind) (position: pos) (ty: SynType) =
+/// The innermost type at the position that the predicate accepts.
+let rec tryTypeAt (isType: SynType -> bool) (position: pos) (ty: SynType) =
     if not (Range.rangeContainsPos ty.Range position) then
         ValueNone
     else
@@ -186,22 +187,22 @@ let rec private tryTypeAt (kind: StructKind) (position: pos) (ty: SynType) =
             match ty with
             | SynType.Paren(innerType = inner)
             | SynType.Array(elementType = inner)
-            | SynType.WithGlobalConstraints(typeName = inner) -> tryTypeAt kind position inner
+            | SynType.WithGlobalConstraints(typeName = inner) -> tryTypeAt isType position inner
             | SynType.App(typeName = typeName; typeArgs = typeArgs)
             | SynType.LongIdentApp(typeName = typeName; typeArgs = typeArgs) ->
-                typeName :: typeArgs |> Seq.tryPickV (tryTypeAt kind position)
-            | SynType.Fun(argType = argType; returnType = returnType) -> [ argType; returnType ] |> Seq.tryPickV (tryTypeAt kind position)
+                typeName :: typeArgs |> Seq.tryPickV (tryTypeAt isType position)
+            | SynType.Fun(argType = argType; returnType = returnType) -> [ argType; returnType ] |> Seq.tryPickV (tryTypeAt isType position)
             | SynType.Tuple(path = segments) ->
                 segments
                 |> Seq.tryPickV (function
-                    | SynTupleTypeSegment.Type element -> tryTypeAt kind position element
+                    | SynTupleTypeSegment.Type element -> tryTypeAt isType position element
                     | _ -> ValueNone)
-            | SynType.AnonRecd(fields = fields) -> fields |> Seq.tryPickV (fun (_, fieldType) -> tryTypeAt kind position fieldType)
+            | SynType.AnonRecd(fields = fields) -> fields |> Seq.tryPickV (fun (_, fieldType) -> tryTypeAt isType position fieldType)
             | _ -> ValueNone
 
         match inner with
         | ValueSome _ -> inner
-        | ValueNone when kind.IsType ty -> ValueSome ty
+        | ValueNone when isType ty -> ValueSome ty
         | ValueNone -> ValueNone
 
 // A lambda parameter that is not a plain name is matched again in the body, without its parentheses and annotation.
@@ -225,7 +226,7 @@ let private isLambdaParameterAgain (pat: SynPat) (path: SyntaxVisitorPath) =
 
 let tryCaretNode (kind: StructKind) (callsMethod: SynExpr -> bool) (caret: pos) (parseTree: ParsedInput) =
     let annotationAt (annotation: SynType) (annotated: Annotated) =
-        tryTypeAt kind caret annotation
+        tryTypeAt kind.IsType caret annotation
         |> ValueOption.map (fun node -> CaretNode.Type(node, annotated, isSame (stripParenTypes annotation) node))
 
     (ValueNone, parseTree)
