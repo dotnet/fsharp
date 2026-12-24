@@ -559,21 +559,22 @@ module Seq =
     [<CompiledName("Empty")>]
     val empty<'T> : seq<'T>
 
-    /// <summary>Returns a new sequence with the distinct elements of the second sequence which do not appear in the first sequence,
-    /// using generic hash and equality comparisons to compare values.</summary>
+    /// <summary>Returns the set difference: the distinct elements of <paramref name="source"/> that do not
+    /// appear in <paramref name="itemsToExclude"/>, using generic hash and equality comparisons to compare values.
+    /// Duplicate elements of <paramref name="source"/> are removed too.</summary>
     ///
-    /// <remarks>Note that this function returns a sequence that digests the whole of the first input sequence as soon as
-    /// the result sequence is iterated. As a result this function should not be used with
-    /// large or infinite sequences in the first parameter. The function makes no assumption on the ordering of the first input
-    /// sequence. This is an O(n+m) operation using hash-based exclusion.</remarks>
+    /// <remarks>Note that this function returns a sequence that digests the whole of <paramref name="itemsToExclude"/> as soon as
+    /// the first element of <paramref name="source"/> is read. As a result this function should not be used with
+    /// large or infinite sequences in <paramref name="itemsToExclude"/>. The function makes no assumption on the ordering of
+    /// <paramref name="itemsToExclude"/>. <paramref name="source"/> is read lazily and can be infinite, but every distinct
+    /// element of it is kept in memory. This is an O(n+m) operation using hash-based exclusion.</remarks>
     ///
-    /// <param name="itemsToExclude">A sequence whose elements that also occur in the second sequence will cause those elements to be
-    /// removed from the returned sequence.</param>
-    /// <param name="source">A sequence whose elements that are not also in first will be returned.</param>
+    /// <param name="itemsToExclude">A sequence whose elements are removed from the result.</param>
+    /// <param name="source">The input sequence. Its distinct elements that are not in <paramref name="itemsToExclude"/> are returned.</param>
     ///
     /// <returns>A sequence that contains the set difference of the elements of two sequences.</returns>
     ///
-    /// <exception cref="T:System.ArgumentNullException">Thrown when either of the two input sequences is null.</exception>
+    /// <exception cref="T:System.ArgumentNullException">Thrown when either <paramref name="itemsToExclude"/> or <paramref name="source"/> is null.</exception>
     ///
     /// <example id="except-1">
     /// <code lang="fsharp">
@@ -583,6 +584,13 @@ module Seq =
     /// original |> Seq.except itemsToExclude
     /// </code>
     /// Evaluates to a sequence yielding the same results as <c>seq { 2; 4 }</c>
+    /// </example>
+    ///
+    /// <example id="except-2">
+    /// <code lang="fsharp">
+    /// [1; 2; 2; 3; 1] |> Seq.except [2]
+    /// </code>
+    /// Evaluates to a sequence yielding the same results as <c>seq { 1; 3 }</c>
     /// </example>
     [<CompiledName("Except")>]
     val except: itemsToExclude: seq<'T> -> source: seq<'T> -> seq<'T> when 'T: equality

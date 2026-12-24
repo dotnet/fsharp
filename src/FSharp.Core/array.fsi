@@ -775,16 +775,16 @@ module Array =
     [<CompiledName("TryExactlyOne")>]
     val tryExactlyOne: array: 'T array -> 'T option
 
-    /// <summary>Returns a new list with the distinct elements of the input array which do not appear in the itemsToExclude sequence,
-    /// using generic hash and equality comparisons to compare values.</summary>
+    /// <summary>Returns the set difference: the distinct elements of <paramref name="array"/> that do not
+    /// appear in <paramref name="itemsToExclude"/>, using generic hash and equality comparisons to compare values.
+    /// Duplicate elements of <paramref name="array"/> are removed too.</summary>
     ///
-    /// <param name="itemsToExclude">A sequence whose elements that also occur in the input array will cause those elements to be
-    /// removed from the result.</param>
-    /// <param name="array">An array whose elements that are not also in itemsToExclude will be returned.</param>
+    /// <param name="itemsToExclude">A sequence whose elements are removed from the result.</param>
+    /// <param name="array">The input array. Its distinct elements that are not in <paramref name="itemsToExclude"/> are returned.</param>
     ///
-    /// <returns>An array that contains the distinct elements of <c>array</c> that do not appear in <c>itemsToExclude</c>.</returns>
+    /// <returns>An array that contains the distinct elements of <paramref name="array"/> that do not appear in <paramref name="itemsToExclude"/>.</returns>
     ///
-    /// <exception cref="T:System.ArgumentNullException">Thrown when either itemsToExclude or array is null.</exception>
+    /// <exception cref="T:System.ArgumentNullException">Thrown when either <paramref name="itemsToExclude"/> or <paramref name="array"/> is null.</exception>
     ///
     /// <example id="except-1">
     /// <code lang="fsharp">
@@ -794,6 +794,13 @@ module Array =
     /// original |> Array.except itemsToExclude
     /// </code>
     /// Evaluates to <c>[| 2; 4 |]</c>
+    /// </example>
+    ///
+    /// <example id="except-2">
+    /// <code lang="fsharp">
+    /// [| 1; 2; 2; 3; 1 |] |> Array.except [2]
+    /// </code>
+    /// Evaluates to <c>[| 1; 3 |]</c>
     /// </example>
     ///
     /// <remarks>This is an O(n+m) operation using hash-based exclusion.</remarks>
