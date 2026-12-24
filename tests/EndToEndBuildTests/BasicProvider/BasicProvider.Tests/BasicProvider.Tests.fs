@@ -111,6 +111,9 @@ let ``Non-public helpers nested in public types are copied with each duplicated 
     Assert.Equal("secret", Duplicated1().RevealViaUtilHelper())
     Assert.Equal("secret", Duplicated2().RevealViaUtilHelper())
     Assert.Equal("secret", OtherModule.Duplicated3().RevealViaUtilHelper())
+    Assert.Equal("revealed", Duplicated1().RevealViaUtilHelperAndRevealer())
+    Assert.Equal("revealed", Duplicated2().RevealViaUtilHelperAndRevealer())
+    Assert.Equal("revealed", OtherModule.Duplicated3().RevealViaUtilHelperAndRevealer())
 
 type Matcher = BasicProvider.GenerativeMatcher
 

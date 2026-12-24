@@ -867,7 +867,8 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
 
                         freshName names helper.Name
 
-                    // Top-level helpers are copied under the copy's root, with names that are free among the root's nested types.
+                    // Top-level helpers are copied under the copy's root, with names that are free among the root's nested types,
+                    // nested helpers next to themselves.
                     let relocatedHelpers (ProviderGeneratedType(ilOrigTyRef, ilTgtTyRef, children)) subtree =
                         let relocatedElsewhere =
                             Collections.Generic.HashSet<ILTypeRef>(
@@ -945,7 +946,11 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                                             [
                                                 yield! tdef.NestedTypes.AsList()
                                                 for helper, helperTgtTyRef, helperTypeDef in helpersUnderRoot do
-                                                    copyOf (helper, helperTgtTyRef, asNestedTypeDef helperTypeDef)
+                                                    // Assembly-wide, as copies nested elsewhere may use this copy too.
+                                                    let helperTypeDef =
+                                                        helperTypeDef.WithAccess(ILTypeDefAccess.Nested ILMemberAccess.Assembly)
+
+                                                    copyOf (helper, helperTgtTyRef, helperTypeDef)
                                             ]
                                 )
 
