@@ -232,6 +232,181 @@ module Mod2 =
          mod1val1.XmlDocSig |> shouldEqual "P:Mod1.val1"
          mod2func2.XmlDocSig |> shouldEqual "M:Mod1.Mod2.func2"
 
+    // https://github.com/dotnet/fsharp/issues/21082
+    [<Fact>]
+    let ``XmlDocSig of conversion operators includes the return type`` () =
+        let source = """
+module M
+type Money() =
+    static member op_Explicit(m: Money) : int = 0
+    static member op_Explicit(m: Money) : float = 0.0
+"""
+        let fileName, options = mkTestFileAndOptions [| |]
+        let _, checkResults = parseAndCheckFile fileName source options
+
+        let money = checkResults.PartialAssemblySignature.FindEntityByPath ["M"; "Money"] |> Option.get
+        let decimal =
+            checkResults.ProjectContext.GetReferencedAssemblies()
+            |> List.pick (fun asm -> asm.Contents.FindEntityByPath ["System"; "Decimal"])
+        let opExplicitSigs (e: FSharpEntity) =
+            e.MembersFunctionsAndValues
+            |> Seq.filter (fun m -> m.CompiledName = "op_Explicit")
+            |> Seq.map _.XmlDocSig
+            |> Set.ofSeq
+
+        opExplicitSigs money |> shouldEqual (set [ "M:M.Money.op_Explicit(M.Money)~System.Int32"; "M:M.Money.op_Explicit(M.Money)~System.Double" ])
+        opExplicitSigs decimal |> Set.contains "M:System.Decimal.op_Explicit(System.Decimal)~System.Int32" |> shouldEqual true
+
+module XmlDocSigOfILMethods =
+    open System.IO
+    open System.Text.RegularExpressions
+    open FSharp.Test.Compiler
+
+    /// Compiles 'source' as Docs.dll without interface data, lets 'rewriteXml' replace Docs.xml,
+    /// and returns the originally generated doc IDs and a lookup of the XmlDocSigs of an imported entity's members.
+    let private importWithoutInterfaceData source (rewriteXml: string -> string) =
+        let outDir = TestFramework.createTemporaryDirectory ()
+        let xmlPath = Path.Combine(outDir.FullName, "Docs.xml")
+
+        let dllPath =
+            FSharp source
+            |> asLibrary
+            |> withName "Docs"
+            |> withOutputDirectory (Some outDir)
+            |> withNoInterfaceData
+            |> withOptions [ $"--doc:{xmlPath}" ]
+            |> compile
+            |> shouldSucceed
+            |> fun result -> result.OutputPath.Value
+
+        let generatedXml = File.ReadAllText xmlPath
+        File.WriteAllText(xmlPath, rewriteXml generatedXml)
+
+        let generatedIds =
+            Regex.Matches(generatedXml, "<member name=\"([^\"]+)\">")
+            |> Seq.cast<Match>
+            |> Seq.map (fun m -> m.Groups[1].Value)
+            |> set
+
+        let fileName, options = mkTestFileAndOptions [| $"-r:{dllPath}" |]
+        let _, checkResults = parseAndCheckFile fileName "module M" options
+
+        let xmlDocSigs path =
+            checkResults.ProjectContext.GetReferencedAssemblies()
+            |> List.pick (fun asm -> asm.Contents.FindEntityByPath path)
+            |> _.MembersFunctionsAndValues
+            |> Seq.filter (fun m -> not m.IsConstructor)
+            |> Seq.map _.XmlDocSig
+            |> set
+
+        generatedIds, xmlDocSigs
+
+    let private methodIdsOf (prefix: string) (ids: Set<string>) =
+        ids |> Set.filter _.StartsWith(prefix, System.StringComparison.Ordinal)
+
+    // https://github.com/dotnet/fsharp/issues/21082
+    [<Fact>]
+    let ``XmlDocSig of return-type overloads imported without interface data matches the generated XML`` () =
+        let generatedIds, xmlDocSigs =
+            importWithoutInterfaceData """
+namespace Docs
+type Parser() =
+    /// Int.
+    [<AllowOverloadOnReturnType>]
+    static member Parse(text: string) : int = 0
+    /// Float.
+    [<AllowOverloadOnReturnType>]
+    static member Parse(text: string) : float = 0.0
+    /// Single.
+    [<AllowOverloadOnReturnType>]
+    static member Single(text: string) : int = 0
+    /// Generic int.
+    [<AllowOverloadOnReturnType>]
+    static member Gen<'a>(x: 'a) : int = 0
+    /// Generic same.
+    [<AllowOverloadOnReturnType>]
+    static member Gen<'a>(x: 'a) : 'a = x
+    /// Convert.
+    [<CompiledName("op_Explicit")>]
+    static member Convert(p: Parser) : int = 0
+    /// Convert to a 2D array.
+    static member op_Explicit(p: Parser) : int[,] = Array2D.zeroCreate 0 0
+    /// Checked convert.
+    static member op_CheckedExplicit(p: Parser) : int = 0
+    /// Renamed convert.
+    [<CompiledName("ToFloat")>]
+    static member op_Explicit(p: Parser) : float = 0.0
+    /// Instance, not a conversion.
+    member this.op_Implicit(s: string) : int = 0
+    /// Two args, not a conversion.
+    static member op_Implicit(p: Parser, n: int) : int = 0
+    /// Same compiled name, string.
+    [<CompiledName("Conv")>]
+    static member A(x: int) : string = ""
+    /// Same compiled name, int.
+    [<CompiledName("Conv")>]
+    static member B(x: int) : int = 0
+
+type C() =
+    /// Property.
+    member _.P : int = 0
+    /// Method sharing the getter's compiled name.
+    [<CompiledName("get_P")>]
+    member _.Read() : string = ""
+
+#nowarn "3535"
+type IConv<'T> =
+    /// Slot, not special-name.
+    static abstract op_Explicit: int -> 'T
+
+module Ext =
+    type Parser with
+        /// Extension convert.
+        static member op_Explicit(p: Parser) : float = 0.0
+
+module Funcs =
+    /// Same compiled name, string.
+    [<CompiledName("Conv")>]
+    let a (x: int) : string = ""
+    /// Same compiled name, int.
+    [<CompiledName("Conv")>]
+    let b (x: int) : int = 0
+"""
+                // No documented IDs, so the fallback to legacy IDs cannot hide a mismatch.
+                (fun _ -> "<doc><members/></doc>")
+
+        xmlDocSigs ["Docs"; "Parser"] |> shouldEqual (methodIdsOf "M:Docs.Parser." generatedIds)
+        generatedIds |> Set.contains "M:Docs.Parser.op_Explicit(Docs.Parser)~System.Int32[0:,0:]" |> shouldEqual true
+
+        xmlDocSigs ["Docs"; "C"] |> methodIdsOf "M:" |> shouldEqual (set [ "M:Docs.C.get_P" ])
+        generatedIds |> Set.contains "M:Docs.C.get_P" |> shouldEqual true
+
+        xmlDocSigs ["Docs"; "IConv`1"] |> shouldEqual (set [ "M:Docs.IConv`1.op_Explicit(System.Int32)" ])
+        generatedIds |> Set.contains "M:Docs.IConv`1.op_Explicit(System.Int32)" |> shouldEqual true
+
+        // The generated ID keeps the '.' of the compiled extension name; the IL path encodes it as '#'.
+        xmlDocSigs ["Docs"; "Ext"]
+        |> shouldEqual (set [ "M:Docs.Ext.Parser#op_Explicit#Static(Docs.Parser)~System.Double" ])
+        generatedIds |> Set.contains "M:Docs.Ext.Parser.op_Explicit.Static(Docs.Parser)~System.Double" |> shouldEqual true
+
+        xmlDocSigs ["Docs"; "Funcs"]
+        |> shouldEqual (set [ "M:Docs.Funcs.Conv(System.Int32)~System.String"; "M:Docs.Funcs.Conv(System.Int32)~System.Int32" ])
+        Set.isSubset (xmlDocSigs ["Docs"; "Funcs"]) generatedIds |> shouldEqual true
+
+    [<Fact>]
+    let ``XmlDocSig of conversion operators falls back to the unsuffixed ID of older XML files`` () =
+        let generatedIds, xmlDocSigs =
+            importWithoutInterfaceData """
+namespace Docs
+type Money() =
+    /// To int.
+    static member op_Explicit(m: Money) : int = 0
+"""
+                (fun xml -> Regex.Replace(xml, "~[^\"]+\"", "\""))
+
+        generatedIds |> methodIdsOf "M:" |> shouldEqual (set [ "M:Docs.Money.op_Explicit(Docs.Money)~System.Int32" ])
+        xmlDocSigs ["Docs"; "Money"] |> shouldEqual (set [ "M:Docs.Money.op_Explicit(Docs.Money)" ])
+
 module Attributes =
     [<Fact>]
     let ``Emit conditional attributes`` () =
