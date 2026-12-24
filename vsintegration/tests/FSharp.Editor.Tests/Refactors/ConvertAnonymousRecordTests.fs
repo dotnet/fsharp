@@ -1,5 +1,10 @@
 module FSharp.Editor.Tests.Refactors.ConvertAnonymousRecordTests
 
+open System.Collections.Generic
+
+open Microsoft.CodeAnalysis.CodeActions
+open Microsoft.CodeAnalysis.CodeRefactorings
+open Microsoft.CodeAnalysis.Text
 open Microsoft.VisualStudio.FSharp.Editor
 
 open Xunit
@@ -403,6 +408,127 @@ let b: {| B: int |} = alias {| B = 2 |}
 """)>]
 let ``Generic parameter stops the conversion`` (reference: string, structs: string) =
     convertsBothWays [ "A = 1" ] reference structs
+
+[<Theory>]
+[<InlineData("""
+let inner = {| A = 1 |}
+let outer = {| Inner = inner |}
+let typed: {| A: int |} = outer.Inner
+""",
+             """
+let inner = struct {| A = 1 |}
+let outer = {| Inner = inner |}
+let typed: struct {| A: int |} = outer.Inner
+""")>]
+[<InlineData("""
+let inner = {| A = 1 |}
+let outer: {| Inner: {| A: int |} |} = {| Inner = inner |}
+""",
+             """
+let inner = struct {| A = 1 |}
+let outer: {| Inner: struct {| A: int |} |} = {| Inner = inner |}
+""")>]
+[<InlineData("""
+let inner = {| A = 1 |}
+let outers = [ {| Inner = inner |}; {| Inner = {| A = 2 |} |} ]
+""",
+             """
+let inner = struct {| A = 1 |}
+let outers = [ {| Inner = inner |}; {| Inner = struct {| A = 2 |} |} ]
+""")>]
+[<InlineData("""
+type Holder = { Outer: {| Inner: {| A: int |} |} }
+let inner = {| A = 1 |}
+let holder = { Outer = {| Inner = inner |} }
+""",
+             """
+type Holder = { Outer: {| Inner: struct {| A: int |} |} }
+let inner = struct {| A = 1 |}
+let holder = { Outer = {| Inner = inner |} }
+""")>]
+let ``Value stored in a field of an anonymous record converts with everything that holds the field`` (reference: string, structs: string) =
+    convertsBothWays [ "A = 1" ] reference structs
+
+[<Fact>]
+let ``Parameter returned by the function converts the arguments of its calls`` () =
+    let reference =
+        """
+let echo (p: {| A: int |}) = p
+let copy: {| A: int |} = echo {| A = 1 |}
+"""
+
+    let structs =
+        """
+let echo (p: struct {| A: int |}) = p
+let copy: struct {| A: int |} = echo struct {| A = 1 |}
+"""
+
+    convertsBothWays [ "A: int |} = echo" ] reference structs
+
+[<Fact>]
+let ``Conversion is not applied when it leaves another error in the file`` () =
+    let code =
+        inModuleM
+            """
+let r = {| A = 1 |}
+let expected: struct {| A: int |} = r
+let rs: list<{| A: int |}> = [ r ]
+"""
+
+    // The action reads the workspace when it computes the changes.
+    use context = TestContext.CreateWithCode code
+
+    tryGetRefactoringActions code (positionOf code "A = 1") context (new FSharpConvertAnonymousRecordRefactoring())
+    |> Seq.exactlyOne
+    |> assertNotApplied
+
+[<Fact>]
+let ``Member read from a converted value does not stop a conversion that other files see`` () =
+    let declaring =
+        """
+module A
+
+let person = {| Name = "Ada" |}
+let name = person.Name
+"""
+
+    let using =
+        """
+module B
+
+let text = A.name
+"""
+
+    use context = TestContext.CreateWithCodeAndDependency using declaring
+    let document = (context.Solution.Projects |> Seq.head).Documents |> Seq.head
+    let actions = List<CodeAction>()
+
+    let refactoringContext =
+        CodeRefactoringContext(
+            document,
+            TextSpan(positionOf declaring "Name = ", 1),
+            (fun action -> actions.Add action),
+            context.CancellationToken
+        )
+
+    (new FSharpConvertAnonymousRecordRefactoring()).ComputeRefactoringsAsync(refactoringContext)
+    |> fun task -> task.GetAwaiter().GetResult()
+
+    let operation =
+        (Seq.exactlyOne actions).GetOperationsAsync(context.CancellationToken)
+        |> GetTaskResult
+        |> Seq.exactlyOne
+        :?> ApplyChangesOperation
+
+    Assert.Equal(
+        """
+module A
+
+let person = struct {| Name = "Ada" |}
+let name = person.Name
+""",
+        textOf (operation.ChangedSolution.GetDocument document.Id)
+    )
 
 [<Fact>]
 let ``Generic field does not stop the conversion`` () =
