@@ -20,11 +20,10 @@ type internal FocusedCaret() =
 
     let lineChanged = Event<unit>()
 
-    member _.Position = position
+    // Only the UI thread publishes and withdraws.
+    let mutable publisher: obj voption = ValueNone
 
-    member _.LineChanged = lineChanged.Publish
-
-    member _.Update(newPosition: Position option) =
+    let move (newPosition: Position option) =
         let hasLineChanged =
             match position, newPosition with
             | Some previous, Some current -> previous.Line <> current.Line
@@ -35,6 +34,23 @@ type internal FocusedCaret() =
 
         if hasLineChanged then
             lineChanged.Trigger()
+
+    member _.Position = position
+
+    member _.LineChanged = lineChanged.Publish
+
+    /// The focused view publishes its caret.
+    member _.Publish(view: obj, caret: Position) =
+        publisher <- ValueSome view
+        move (Some caret)
+
+    /// A view that lost focus or closed gives its caret up, unless another view has published since.
+    member _.Withdraw(view: obj) =
+        match publisher with
+        | ValueSome current when obj.ReferenceEquals(current, view) ->
+            publisher <- ValueNone
+            move None
+        | _ -> ()
 
     /// The one caret of a buffer, created by whichever asks first: the reactor can compute a script's options
     /// before any editor on it exists, and must already hold the caret that editor will publish to.
@@ -63,7 +79,7 @@ type internal FocusedCaretTracker() =
             let focusedCaret = FocusedCaret.Of textView.TextBuffer.Properties
 
             let publish _ =
-                focusedCaret.Update(Some(caretOf textView))
+                focusedCaret.Publish(textView, caretOf textView)
 
             let subscriptions =
                 [
@@ -75,7 +91,7 @@ type internal FocusedCaretTracker() =
                         if args.NewSnapshot <> args.OldSnapshot && textView.HasAggregateFocus then
                             publish ())
                     textView.GotAggregateFocus.Subscribe publish
-                    textView.LostAggregateFocus.Subscribe(fun _ -> focusedCaret.Update None)
+                    textView.LostAggregateFocus.Subscribe(fun _ -> focusedCaret.Withdraw textView)
                 ]
 
             if textView.HasAggregateFocus then
@@ -86,5 +102,4 @@ type internal FocusedCaretTracker() =
                     subscription.Dispose()
 
                 // The caret belongs to the buffer, which outlives this view.
-                if textView.HasAggregateFocus then
-                    focusedCaret.Update None)
+                focusedCaret.Withdraw textView)

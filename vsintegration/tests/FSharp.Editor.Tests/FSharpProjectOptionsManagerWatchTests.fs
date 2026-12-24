@@ -4,6 +4,9 @@ namespace FSharp.Editor.Tests
 
 open System
 open System.Collections.Immutable
+open System.ComponentModel.Composition
+open System.ComponentModel.Composition.Hosting
+open System.ComponentModel.Composition.Primitives
 open System.IO
 open System.Threading
 open System.Threading.Tasks
@@ -11,7 +14,10 @@ open Xunit
 open Microsoft.CodeAnalysis
 open Microsoft.CodeAnalysis.Text
 open Microsoft.VisualStudio.FSharp.Editor
+open Microsoft.VisualStudio.Text
+open Microsoft.VisualStudio.Threading
 open FSharp.Compiler.CodeAnalysis
+open FSharp.Compiler.Text
 open FSharp.Editor.Tests.Helpers
 
 module PublicationGateTests =
@@ -249,4 +255,84 @@ module FSharpProjectOptionsManagerWatchTests =
                 Assert.Equal(fresh, stamps.GetLastWriteTimeUtc path)
             finally
                 File.Delete path
+        }
+
+module FSharpProjectOptionsManagerScriptTests =
+
+    // The composition the other tests use has no text buffer factory: take it from the editor's own parts.
+    let private bufferFactory () =
+        let catalog =
+            new AggregateCatalog(
+                [
+                    for name in
+                        [
+                            "Microsoft.VisualStudio.Text.Data.dll"
+                            "Microsoft.VisualStudio.Text.Logic.dll"
+                            "Microsoft.VisualStudio.Text.Internal.dll"
+                            "Microsoft.VisualStudio.Text.UI.dll"
+                            "Microsoft.VisualStudio.Text.UI.Wpf.dll"
+                            "Microsoft.VisualStudio.Platform.VSEditor.dll"
+                        ] -> new AssemblyCatalog(Path.Combine(AppContext.BaseDirectory, name)) :> ComposablePartCatalog
+                ]
+            )
+
+        let container = new CompositionContainer(catalog, true)
+        container.ComposeExportedValue(new JoinableTaskContext())
+        container.GetExportedValue<ITextBufferFactoryService>()
+
+    [<Fact>]
+    let ``Leaving a line refreshes the options of a script from the current text of its buffer`` () : Task =
+        task {
+            let buffers = bufferFactory ()
+            let buffer = buffers.CreateTextBuffer("let x = 1\n", buffers.TextContentType)
+            let reference = typeof<Assert>.Assembly.Location
+            let projectId = ProjectId.CreateNewId()
+            let documentId = DocumentId.CreateNewId projectId
+
+            let documentInfo =
+                DocumentInfo.Create(
+                    documentId,
+                    "script.fsx",
+                    loader = TextLoader.From(buffer.AsTextContainer(), VersionStamp.Create()),
+                    filePath = "C:\\script.fsx",
+                    sourceCodeKind = SourceCodeKind.Script
+                )
+
+            let projectInfo =
+                ProjectInfo.Create(
+                    projectId,
+                    VersionStamp.Create(),
+                    FSharpConstants.FSharpMiscellaneousFilesName,
+                    "script.dll",
+                    LanguageNames.FSharp,
+                    documents = [ documentInfo ]
+                )
+
+            let solution = RoslynTestHelpers.CreateSolution [ projectInfo ]
+            let checker = FSharpChecker.Create(useTransparentCompiler = true)
+
+            let manager =
+                FSharpProjectOptionsManager(checker, solution.Workspace, MockFileChangeWatcher())
+
+            let refreshed =
+                TaskCompletionSource<FSharpProjectOptions>(TaskCreationOptions.RunContinuationsAsynchronously)
+
+            manager.ScriptRefreshed.Add(fun options -> refreshed.TrySetResult options |> ignore)
+
+            let! computed = manager.TryGetOptionsForDocumentOrProject(solution.GetDocument documentId, CancellationToken.None, "test")
+
+            let struct (_, initial) = computed.Value
+            Assert.DoesNotContain($"-r:{reference}", initial.OtherOptions)
+
+            let caret = FocusedCaret.Of buffer.Properties
+            let view = obj ()
+            caret.Publish(view, Position.mkPos 1 0)
+            buffer.Insert(0, $"#r @\"{reference}\"\n") |> ignore
+            caret.Publish(view, Position.mkPos 2 0)
+
+            let! first = Task.WhenAny(refreshed.Task, Task.Delay(TimeSpan.FromSeconds 60.))
+
+            Assert.Same(refreshed.Task, first)
+            Assert.Contains($"-r:{reference}", refreshed.Task.Result.OtherOptions)
+            manager.ClearAllCaches()
         }

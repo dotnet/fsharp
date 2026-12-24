@@ -17,9 +17,10 @@ let private caretWithRecordedChanges () =
 [<Fact>]
 let ``a caret that moves to another line is published as a line change`` () =
     let caret, changes = caretWithRecordedChanges ()
+    let view = obj ()
 
-    caret.Update(Some(Position.mkPos 7 0))
-    caret.Update(Some(Position.mkPos 8 4))
+    caret.Publish(view, Position.mkPos 7 0)
+    caret.Publish(view, Position.mkPos 8 4)
 
     Assert.Equal<int list>([ 7; 8 ], [ for position in changes -> position.Value.Line ])
     Assert.Equal(8, caret.Position.Value.Line)
@@ -27,9 +28,10 @@ let ``a caret that moves to another line is published as a line change`` () =
 [<Fact>]
 let ``a caret that moves along its line is published without a line change`` () =
     let caret, changes = caretWithRecordedChanges ()
+    let view = obj ()
 
-    caret.Update(Some(Position.mkPos 7 0))
-    caret.Update(Some(Position.mkPos 7 12))
+    caret.Publish(view, Position.mkPos 7 0)
+    caret.Publish(view, Position.mkPos 7 12)
 
     Assert.Equal(1, changes.Count)
     Assert.Equal(12, caret.Position.Value.Column)
@@ -37,9 +39,10 @@ let ``a caret that moves along its line is published without a line change`` () 
 [<Fact>]
 let ``editors losing focus is a line change, and the caret is gone`` () =
     let caret, changes = caretWithRecordedChanges ()
+    let view = obj ()
 
-    caret.Update(Some(Position.mkPos 7 0))
-    caret.Update None
+    caret.Publish(view, Position.mkPos 7 0)
+    caret.Withdraw view
 
     Assert.Equal(2, changes.Count)
     Assert.True(caret.Position.IsNone)
@@ -47,12 +50,25 @@ let ``editors losing focus is a line change, and the caret is gone`` () =
 [<Fact>]
 let ``no editor has focus twice over is no line change`` () =
     let caret, changes = caretWithRecordedChanges ()
+    let view = obj ()
 
-    caret.Update None
-    caret.Update None
+    caret.Withdraw view
+    caret.Withdraw view
 
     Assert.Empty changes
     Assert.True(caret.Position.IsNone)
+
+[<Fact>]
+let ``a view that loses focus leaves the caret another view has published since`` () =
+    let caret, changes = caretWithRecordedChanges ()
+    let first, second = obj (), obj ()
+
+    caret.Publish(first, Position.mkPos 7 0)
+    caret.Publish(second, Position.mkPos 8 0)
+    caret.Withdraw first
+
+    Assert.Equal(2, changes.Count)
+    Assert.Equal(8, caret.Position.Value.Line)
 
 [<Fact>]
 let ``a text no view is open on has no caret`` () =
@@ -67,7 +83,7 @@ let ``a caret asked for before any editor exists is the one the editor publishes
     heldByReactor.LineChanged.Add(fun () -> changes.Add heldByReactor.Position)
 
     let publishedByEditor = FocusedCaret.Of bufferProperties
-    publishedByEditor.Update(Some(Position.mkPos 3 0))
+    publishedByEditor.Publish(obj (), Position.mkPos 3 0)
 
     Assert.Same(heldByReactor, publishedByEditor)
     Assert.Equal(1, changes.Count)
