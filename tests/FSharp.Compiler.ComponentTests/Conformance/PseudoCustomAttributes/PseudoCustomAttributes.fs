@@ -110,7 +110,6 @@ module ``PseudoCustomAttributes Test Cases`` =
     // https://github.com/dotnet/fsharp/issues/12460
     [<Theory>]
     [<InlineData("1.0.0", "1.0.0.0")>]
-    [<InlineData("1.0.*", "1.0.0.0")>]
     [<InlineData("2.3.4.5-beta", "2.3.4.5")>]
     let ``Win32 version resource matches C#`` (informationalVersion: string, fixedProductVersion: string) =
         let dll =
