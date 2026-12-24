@@ -123,6 +123,74 @@ let ``Issue 6036 - project check reports namespace-module collision`` () =
     diagnostic.Message
     |> shouldEqual "The name 'A.B' is used as both a namespace and a module in this assembly. Rename one of them to avoid the conflict."
 
+module FinisherDiagnosticsTests =
+
+    open FSharp.Compiler.CompilerDiagnostics
+    open FSharp.Compiler.DiagnosticsLogger
+
+    let private leafCount = 12
+
+    let private sources =
+        [ yield "module Repro.Dup\nlet a = 1"
+          yield "module Repro.Dup\nlet b = 2"
+          for i in 1..leafCount -> $"module Repro.Leaf{i}\nlet v = Repro.Dup.a + 1"
+          yield "module Repro.Final\nlet w = " + String.Join(" + ", [ for i in 1..leafCount -> $"Repro.Leaf{i}.v" ]) ]
+
+    let private count239 (diagnostics: FSharpDiagnostic seq) =
+        diagnostics |> Seq.filter (fun d -> d.ErrorNumber = 239) |> Seq.length
+
+    /// Checks a file with the transparent compiler and returns its diagnostics and the FS0239 count leaked to the ambient logger.
+    let private checkFile (options: FSharpProjectOptions) (fileIndex: int) =
+        let checker = FSharpChecker.Create(useTransparentCompiler = true)
+        let ambient = CapturingDiagnosticsLogger("test")
+        use _ = UseDiagnosticsLogger ambient
+        let fileName = options.SourceFiles[fileIndex]
+
+        let _, answer =
+            checker.ParseAndCheckFileInProject(fileName, 0, SourceText.ofString (File.ReadAllText fileName), options)
+            |> Async.RunSynchronously
+
+        match answer with
+        | FSharpCheckFileAnswer.Succeeded results -> results.Diagnostics, ambient.Diagnostics |> List.filter (fun d -> d.Number = 239) |> List.length
+        | FSharpCheckFileAnswer.Aborted -> failwith "should not be aborted"
+
+    let private checkProject (options: FSharpProjectOptions) =
+        FSharpChecker.Create(useTransparentCompiler = true).ParseAndCheckProject(options)
+        |> Async.RunSynchronously
+
+    [<Fact>]
+    let ``Issue 20516 - Finisher diagnostics do not leak to the ambient logger in the transparent compiler`` () =
+        let options = createProjectOptions sources []
+
+        for _ in 1..20 do
+            checkFile options (sources.Length - 1) |> snd |> shouldEqual 0
+
+    [<Fact>]
+    let ``Issue 20516 - Finisher diagnostics are not replayed - a leaf still checks without diagnostics`` () =
+        let diagnostics, ambient239 = checkFile (createProjectOptions sources []) 2
+        diagnostics |> shouldEqual [||]
+        ambient239 |> shouldEqual 0
+
+    [<Fact>]
+    let ``Issue 20516 - Project check reports finisher diagnostics once in the transparent compiler`` () =
+        for _ in 1..5 do
+            (checkProject (createProjectOptions sources [])).Diagnostics |> count239 |> shouldEqual 1
+
+    [<Fact>]
+    let ``Issue 20516 - File check reports finisher diagnostics against an unchecked signature-backed implementation`` () =
+        let options =
+            createProjectOptionsFromNamedSources
+                [ "Dup.fsi", "module Repro.Dup\nval a: int"
+                  "Dup.fs", "module Repro.Dup\nlet a = 1"
+                  "Dup2.fs", "module Repro.Dup\nlet a = 2" ]
+                []
+
+        let projectDiagnostics = (checkProject options).Diagnostics
+        projectDiagnostics |> count239 |> shouldEqual 1
+
+        let fileDiagnostics, _ = checkFile options 2
+        fileDiagnostics |> count239 |> shouldEqual 1
+
 [<Collection(nameof NotThreadSafeResourceCollection)>]
 module ClearLanguageServiceRootCachesTest =
     [<Fact>]

@@ -1602,9 +1602,6 @@ let AddSignatureResultToTcImplEnv (tcImports: TcImports, tcGlobals, prefixPathOp
 module private TypeCheckingGraphProcessing =
     open FSharp.Compiler.GraphChecking.GraphProcessing
 
-    // TODO Do we need to suppress some error logging if we
-    // TODO apply the same partial results multiple times?
-    // TODO Maybe we can enable logging only for the final fold
     /// <summary>
     /// Combine type-checking results of dependencies needed to type-check a 'higher' node in the graph
     /// </summary>
@@ -1670,7 +1667,11 @@ module private TypeCheckingGraphProcessing =
             (getProcessedNode: NodeToTypeCheck -> ProcessedNode<NodeToTypeCheck, State * Finisher<NodeToTypeCheck, State, FinalFileResult>>)
             (node: NodeInfo<NodeToTypeCheck>)
             : State * Finisher<NodeToTypeCheck, State, FinalFileResult> =
-            let folder (state: State) (Finisher(finisher = finisher)) : State = finisher state |> snd
+            // Diagnostics of finishers are reported once, by the final fold.
+            let folder (state: State) (Finisher(finisher = finisher)) : State =
+                use _ = UseDiagnosticsLogger DiscardErrorsLogger
+                finisher state |> snd
+
             let deps = node.Deps |> Array.except [| node.Item |] |> Array.map getProcessedNode
 
             let transitiveDeps =
