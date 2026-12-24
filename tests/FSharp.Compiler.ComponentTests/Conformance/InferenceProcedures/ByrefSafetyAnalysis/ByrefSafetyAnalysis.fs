@@ -818,6 +818,7 @@ type KeepR =
     [<InlineData("let f (arr: nativeint[]) = let v = getRef arr in v", 0)>]
     [<InlineData("let f (arr: nativeint[]) = writeByref &(getRef arr) 1n", 0)>]
     [<InlineData("let mk (arr: int[]) = { new KeepR(&arr.[0]) with member _.ToString() = \"\" }", 0)>]
+    [<InlineData("let f (arr: nativeint[]) (v: nativeint) = applyW (writeByref &arr.[0]) v", 424)>]
 #if NETCOREAPP
     [<InlineData("let passWrite (arr: nativeint[]) (v: nativeint) = applyW (writeByref &(System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference arr)) v", 3228)>]
     [<InlineData("let useSpan (s: System.Span<nativeint>) (v: nativeint) = s.[0] <- v; v\nlet f (arr: nativeint[]) = applyW (useSpan (System.Span<nativeint>(arr))) 7n", 3228)>]
@@ -827,6 +828,8 @@ type KeepR =
     [<InlineData("let f2 (s: System.Span<int>) (x: int) = s.Length + x\nlet b (arr: int[]) = f2 (System.Span<int>(arr)) <| 1", 0)>]
     [<InlineData("let f2 (s: System.Span<int>) (x: int) = s.Length + x\nlet c (arr: int[]) = let h = f2 (System.Span<int>(arr)) in h 1", 3228)>]
     [<InlineData("let f2 (s: System.Span<int>) (x: int) = s.Length + x\nlet d (arr: int[]) = arr |> Array.sumBy (f2 (System.Span<int>(arr)))", 3228)>]
+    [<InlineData("let f2 (s: System.Span<int>) (x: int) = s.Length + x\nlet e (arr: int[]) = let h = (<|) (f2 (System.Span<int>(arr))) in h 1", 3228)>]
+    [<InlineData("let f2 (s: System.Span<int>) (x: int) = s.Length + x\nlet k (arr: int[]) = [ 1; 2 ] |> List.map ((<|) (f2 (System.Span<int>(arr))))", 3228)>]
 #endif
     let ``Issue_21081_ByrefEscapingIntoClosure`` (body: string) (expectedError: int) =
         let source = FSharp(issue21081Prelude + body) |> asLibrary |> ignoreWarnings
@@ -835,7 +838,11 @@ type KeepR =
             if expectedError = 0 then
                 result |> shouldSucceed |> ignore
             else
-                result |> shouldFail |> withErrorCode expectedError |> ignore
+                match result with
+                | CompilationResult.Failure r ->
+                    let errors = [ for d in r.Diagnostics do match d.Error with Error n -> n | _ -> () ]
+                    Assert.Equal<int list>([ expectedError ], errors)
+                | CompilationResult.Success _ -> failwith "Expected compilation to fail"
 
 
     // SOURCE=E_ByrefAsArrayElement.fs SCFLAGS="--test:ErrorRanges"                       # E_ByrefAsArrayElement.fs

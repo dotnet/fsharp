@@ -737,6 +737,7 @@ let isPartialApplication (f, argsl) =
         | None -> false
     | _ -> false
 
+/// Is this the FSharp.Core '<|', '<||' or '<|||' operator?
 let isFSharpCorePipeLeft (g: TcGlobals) (vref: ValRef) =
     match vref.LogicalName, vref.TryDeclaringEntity with
     | ("op_PipeLeft" | "op_PipeLeft2" | "op_PipeLeft3"), Parent (tcref: TyconRef) -> not tcref.IsLocalRef && ccuEq tcref.nlr.Ccu g.fslibCcu
@@ -748,7 +749,7 @@ let tryPipedFunction g expr =
     | OpPipeRight g (_, _, fExpr, _)
     | OpPipeRight2 g (_, _, _, fExpr, _)
     | OpPipeRight3 g (_, _, _, _, fExpr, _) -> ValueSome (stripDebugPoints fExpr)
-    | Expr.App (Expr.Val (vref, _, _), _, _, fExpr :: _, _) when isFSharpCorePipeLeft g vref -> ValueSome (stripDebugPoints fExpr)
+    | Expr.App (Expr.Val (vref, _, _), _, _, [fExpr; _], _) when isFSharpCorePipeLeft g vref -> ValueSome (stripDebugPoints fExpr)
     | _ -> ValueNone
 
 /// Check if a type argument is an interface with unimplemented static abstract members
@@ -1565,7 +1566,7 @@ and CheckApplication cenv env expr (f, tyargs, argsl, m) ctxt =
             for arg in allArgs do
                 match stripDebugPoints arg with
                 | Expr.Val _
-                | Expr.Op (TOp.LValueOp (LAddrOf _, _), _, _, _) -> ()
+                | Expr.Op ((TOp.LValueOp (LAddrOf _, _) | TOp.ValFieldGetAddr _ | TOp.UnionCaseFieldGetAddr _ | TOp.ILAsm _), _, _, _) -> ()
                 | _ when isByrefLikeTy g arg.Range (tyOfExpr g arg) ->
                     errorR(Error(FSComp.SR.chkNoByrefAddressOfValueFromExpression(), arg.Range))
                 | _ -> ()

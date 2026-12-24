@@ -194,16 +194,18 @@ printfn "r=%d" (f ())""",
     member _.V =
         match q with
         | FSharp.Quotations.Patterns.ValueWithName(v, _, _)
-        | FSharp.Quotations.Patterns.Value(v, _) -> unbox<int> v + n
+        | FSharp.Quotations.Patterns.Value(v, _) -> unbox<int> v * 100 + n
         | _ -> -1
+type KeepQ2(n: int, q: FSharp.Quotations.Expr<int>) =
+    inherit KeepQ(q, n)
 let f () =
     let mutable n = 3
-    let mutable k = 1
-    let r = &k
-    n <- 4
-    ({ new KeepQ(<@ n @>, (r <- 20; k)) with member _.ToString() = "" }).V
-printfn "r=%d" (f ())""",
-            "r=24"
+    let r = &n
+    let a = ({ new KeepQ(<@ n @>, (r <- 20; n)) with member _.ToString() = "" }).V
+    let b = ({ new KeepQ2((n <- 7; n), <@ n @>) with member _.ToString() = "" }).V
+    a, b, n
+printfn "r=%A" (f ())""",
+            "r=(320, 707, 7)"
 #if NETCOREAPP
             """let f () =
     let mutable s = System.Span<int>([| 1; 2; 3 |])
