@@ -105,6 +105,10 @@
     <PackageVersion Include="System.Reflection.Metadata" Version="$(SystemReflectionMetadataCentralVersion)" />
     <PackageVersion Include="System.Runtime.CompilerServices.Unsafe" Version="$(SystemRuntimeCompilerServicesUnsafeVersion)" />
     <PackageVersion Include="System.Security.Cryptography.Xml" Version="$(SystemSecurityCryptographyXmlCentralVersion)" />
+    <!-- Security: pin the transitive System.Text.Json (pulled via MSBuild and the VS SDK) to a patched version.
+         Versions <= 10.0.15 have known vulnerabilities (NU1903: GHSA-jhxf-6qff-p2jg, GHSA-mr7c-36pq-2g89).
+         Source-build resolves the live runtime version instead, so the pin is skipped there to avoid a prebuilt. -->
+    <PackageVersion Include="System.Text.Json" Version="10.0.16" Condition="'$(DotNetBuildSourceOnly)' != 'true'" />
     <PackageVersion Include="xunit.v3.assert" Version="$(XunitVersion)" />
     <PackageVersion Include="xunit.v3.common" Version="$(XunitVersion)" />
     <PackageVersion Include="xunit.v3.extensibility.core" Version="$(XunitVersion)" />
