@@ -4559,6 +4559,9 @@ module EstablishTypeDefinitionCores =
                         | (typeDefCore, _, _), Some (tycon, (attrs, getFinalAttrs)) ->
                             let fixups = ResizeArray()
                             let info = TcTyconDefnCore_Phase1G_EstablishRepresentation cenv envForDecls tpenv inSig typeDefCore tycon attrs fixups.Add
+                            // Break a cycle as soon as it closes, before later field constraints walk the representations
+                            if tycon.IsMeasureableReprTycon then
+                                TcTyconDefnCore_CheckForCyclicMeasureableReprs tycons
                             let (MutRecDefnsPhase1DataForTycon(SynComponentInfo(typeParams=TyparDecls synTypars), _, _, _, _, _)) = typeDefCore
                             let fixupFinalAttrs () =
                                 tycon.entity_attribs <- WellKnownEntityAttribs.Create(getFinalAttrs())
@@ -4612,8 +4615,6 @@ module EstablishTypeDefinitionCores =
 
             passOne |> MutRecShapes.mapTycons (fun (origInfo, tyconOpt, fixupFinalAttrs, (v, safeInit, _)) ->
                 (origInfo, tyconOpt, fixupFinalAttrs, (v, safeInit)))
-
-        TcTyconDefnCore_CheckForCyclicMeasureableReprs tycons
 
         // Now check for cyclic structs and inheritance. It's possible these should be checked as separate conditions.
         // REVIEW: checking for cyclic inheritance is happening too late. See note above.

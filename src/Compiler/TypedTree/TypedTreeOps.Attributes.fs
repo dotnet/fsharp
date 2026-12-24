@@ -1443,7 +1443,7 @@ module internal ByrefAndSpanHelpers =
     // See RFC FS-1053.md
     // Must use name-based matching (not type-identity) because user code can define
     // its own IsByRefLikeAttribute per RFC FS-1053.
-    let rec private isByrefLikeTyconRefAux (g: TcGlobals) m visited (tcref: TyconRef) =
+    let rec isByrefLikeTyconRef (g: TcGlobals) m (tcref: TyconRef) =
         tcref.CanDeref
         && match tcref.TryIsByRefLike with
            | ValueSome res -> res
@@ -1451,12 +1451,8 @@ module internal ByrefAndSpanHelpers =
                let res =
                    match tcref.TypeReprInfo with
                    | TMeasureableRepr reprTy when g.langVersion.SupportsFeature LanguageFeature.ByrefLikeMeasureAnnotatedAbbreviations ->
-                       // Cyclic measure-annotated representations are only reported after field constraints are checked
-                       let visited = tcref :: visited
-
                        match stripTyEqns g reprTy with
-                       | TType_app(reprTcref, _, _) when not (List.exists (tyconRefEq g reprTcref) visited) ->
-                           isByrefLikeTyconRefAux g m visited reprTcref
+                       | TType_app(reprTcref, _, _) -> isByrefLikeTyconRef g m reprTcref
                        | _ -> false
                    | _ ->
                        isByrefTyconRef g tcref
@@ -1470,8 +1466,6 @@ module internal ByrefAndSpanHelpers =
                | _ -> tcref.SetIsByRefLike res
 
                res
-
-    let isByrefLikeTyconRef g m tcref = isByrefLikeTyconRefAux g m [] tcref
 
     let isSpanLikeTyconRef g m tcref =
         isByrefLikeTyconRef g m tcref && not (isByrefTyconRef g tcref)

@@ -1137,6 +1137,8 @@ let size (s: TaggedSpan<'u>) = 0
     [<InlineData("[<MeasureAnnotatedAbbreviation>] type CycA<[<Measure>] 'u> = CycB<'u>\nand CycB<[<Measure>] 'u> = CycA<'u>")>]
     [<InlineData("[<MeasureAnnotatedAbbreviation>] type CycA<[<Measure>] 'u> = CycA<'u>")>]
     [<InlineData("type Eq<'T when 'T: equality>() = class end\n[<MeasureAnnotatedAbbreviation>] type CycA<[<Measure>] 'u> = CycB<'u>\nand [<MeasureAnnotatedAbbreviation>] CycB<[<Measure>] 'u> = CycA<'u>\nand H = { F: Eq<CycA<m>> }")>]
+    [<InlineData("type Eq<'T when 'T: equality>() = class end\n[<MeasureAnnotatedAbbreviation>] type CycA<[<Measure>] 'u> = CycB<'u>\nand [<MeasureAnnotatedAbbreviation>] CycB<[<Measure>] 'u> = CycA<'u>\nand H = { F: Eq<CycA<1>> }")>]
+    [<InlineData("type Eq<'T when 'T: equality>() = class end\n[<MeasureAnnotatedAbbreviation>] type CycA<[<Measure>] 'u> = CycB<1>\nand [<MeasureAnnotatedAbbreviation>] CycB<[<Measure>] 'u> = CycA<'u>\nand H = { F: Eq<CycA<m>> }")>]
     let ``Issue20907 - cyclic measure-annotated abbreviations are rejected`` (types: string) =
         FSharp (measureTaggedPrelude + types + "\nlet g (s: CycA<m>) = let t = s in fun () -> id t\nlet h (s: CycA<1>) = id s")
         |> asLibrary
