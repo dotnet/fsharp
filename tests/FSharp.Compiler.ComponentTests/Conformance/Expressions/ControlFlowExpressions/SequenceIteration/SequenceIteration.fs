@@ -179,3 +179,22 @@ for x in SeqBox<string | null>([]) do ignore x
         |> typecheck
         |> shouldSucceed
         |> withDiagnostics []
+
+    // https://github.com/dotnet/fsharp/issues/6803
+    [<Fact>]
+    let ``Issue6803_Committed extension enumerator pattern reports its nullness warning once`` () =
+        FSharp(
+            issue6803Prelude
+            + """
+[<Extension>]
+type SeqBoxExt =
+    [<Extension>]
+    static member GetEnumerator(this: SeqBox<string>) = (this :> seq<string>).GetEnumerator()
+
+for x in SeqBox<string | null>([]) do ignore x
+"""
+        )
+        |> withCheckNulls
+        |> typecheck
+        |> shouldFail
+        |> withDiagnostics [ (Warning 3261, Line 48, Col 10, Line 48, Col 35, "Nullness warning: A non-nullable 'string' was expected but this expression is nullable. Consider either changing the target to also be nullable, or use pattern matching to safely handle the null case of this expression.") ]
