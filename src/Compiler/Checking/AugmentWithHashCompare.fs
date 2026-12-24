@@ -6,6 +6,7 @@ module internal FSharp.Compiler.AugmentTypeDefinitions
 open Internal.Utilities.Library
 open FSharp.Compiler.AbstractIL.IL
 open FSharp.Compiler.DiagnosticsLogger
+open FSharp.Compiler.Features
 open FSharp.Compiler.Syntax
 open FSharp.Compiler.Xml
 open FSharp.Compiler.TcGlobals
@@ -1097,6 +1098,22 @@ type EqualityWithComparerAugmentation =
 let CheckAugmentationAttribs isImplementation g amap (tycon: Tycon) =
     let m = tycon.Range
     let attribs = getAugmentationAttribs g tycon
+
+    // [<InlineArray>] replicas are invisible to the generated members, which enumerate declared fields only.
+    // Ask whether members were actually generated rather than whether attributes suppress them: a field type
+    // without equality (or a byref-like struct) generates nothing, and there is nothing to warn about.
+    let generatesStructuralMembers =
+        Option.isSome tycon.GeneratedHashAndEqualsWithComparerValues
+        || Option.isSome tycon.GeneratedCompareToValues
+
+    if generatesStructuralMembers && isInlineArrayTyconRef m (mkLocalTyconRef tycon) then
+        let diagnostic = Error(FSComp.SR.augInlineArrayNeedsNoStructuralAttributes (), m)
+
+        // Such code compiles today, so this is a warning unless the user opts into preview.
+        if g.langVersion.SupportsFeature LanguageFeature.ErrorOnInlineArrayGeneratedMembers then
+            errorR diagnostic
+        else
+            warning diagnostic
 
     match attribs with
 
