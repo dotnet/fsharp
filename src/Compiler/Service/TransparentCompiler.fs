@@ -2032,7 +2032,15 @@ type internal TransparentCompiler
         // and must not be handed results that only hold the dependencies.
         match scope with
         | FileCheckScope.AllPriorFiles ->
-            caches.ParseAndCheckFileInProject.Get(projectSnapshot.FileKeyWithExtraFileSnapshotVersion fileName, computation)
+            async {
+                // The file's content version stays last: TryGetRecentCheckResultsForFile matches on it alone.
+                let! fileKey = WithScriptClosureSetupVersion projectSnapshot (projectSnapshot.FileKey fileName)
+
+                let _, fileContentVersion =
+                    projectSnapshot.FileKeyWithExtraFileSnapshotVersion(fileName).GetVersion()
+
+                return! caches.ParseAndCheckFileInProject.Get(fileKey.WithExtraVersion fileContentVersion, computation)
+            }
         | FileCheckScope.DependenciesOnly -> computation
 
     let ComputeParseAndCheckAllFilesInProject (bootstrapInfo: BootstrapInfo) (projectSnapshot: ProjectSnapshotWithSources) =

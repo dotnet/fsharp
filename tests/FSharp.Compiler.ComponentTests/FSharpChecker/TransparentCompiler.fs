@@ -1781,6 +1781,45 @@ let ``Script closure follows saving an edited buffer of a loaded file`` addResol
         Assert.Equal<string[]>(expected, actual)
     }
 
+let private checkFileInProjectOfA (checker: FSharpChecker) path fileName =
+    async {
+        let script = path "a.fsx"
+        let! snapshot, _ = checker.GetProjectSnapshotFromScript(script, SourceTextNew.ofString (File.ReadAllText script))
+        let! _, answer = checker.ParseAndCheckFileInProject(path fileName, snapshot)
+        let diagnostics (results: FSharpCheckFileResults) = results.Diagnostics |> Array.map string |> Array.sort
+
+        match answer, checker.TryGetRecentCheckResultsForFile(path fileName, snapshot) with
+        | FSharpCheckFileAnswer.Succeeded results, Some(_, recentResults) ->
+            Assert.Equal<string[]>(diagnostics results, diagnostics recentResults)
+            return diagnostics results
+        | _ -> return failwith $"Check of {fileName} aborted or not recorded as recent"
+    }
+
+[<Theory>]
+[<InlineData(true, "#load \"missing.fsx\"\n")>]
+[<InlineData(false, "#load \"missing.fsx\"\n")>]
+[<InlineData(true, "#r \"DoesNotExist.dll\"\n")>]
+[<InlineData(false, "#r \"DoesNotExist.dll\"\n")>]
+let ``Script closure follows a loaded file changing on disk under an unchanged buffer`` checkFile insertedLine =
+    task {
+        let path = writeScriptsThatLoadEachOther ()
+        let bufferOfB = File.ReadAllText(path "b.fsx")
+
+        let getSource fileName =
+            async { return Some(SourceText.ofString (if fileName = path "b.fsx" then bufferOfB else File.ReadAllText fileName)) }
+
+        let createChecker () = FSharpChecker.Create(useTransparentCompiler = true, documentSource = DocumentSource.Custom getSource)
+        let check checker = if checkFile then checkFileInProjectOfA checker path "b.fsx" else checkProjectOfA checker path
+        let checker = createChecker ()
+        let! before = check checker
+
+        File.WriteAllText(path "b.fsx", insertAfterFirstLine bufferOfB insertedLine)
+        let! actual = check checker
+        let! expected = check (createChecker ())
+        Assert.NotEqual<string[]>(before, expected)
+        Assert.Equal<string[]>(expected, actual)
+    }
+
 [<Fact>]
 let ``Script closure is recomputed only when a loaded file changes`` () =
     task {
