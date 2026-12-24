@@ -336,6 +336,11 @@ let RecordAnonRecdInfo cenv (anonInfo: AnonRecdTypeInfo) =
 // approx walk of type
 //--------------------------------------------------------------------------
 
+/// Unlike isByrefTyconRef, excludes TypedReference/ArgIterator/RuntimeArgumentHandle, which are ref structs.
+let private isManagedPointerTyconRef (g: TcGlobals) (tcref: TyconRef) =
+    let isTcref (ptrTcref: TyconRef) = ptrTcref.CanDeref && tyconRefEq g ptrTcref tcref
+    isTcref g.byref_tcr || isTcref g.byref2_tcr || isTcref g.inref_tcr || isTcref g.outref_tcr
+
 /// Enclosing type-instantiation context for a node in CheckTypeDeep.
 [<Struct>]
 type TypeInstCtx =
@@ -347,7 +352,7 @@ type TypeInstCtx =
     /// 'allows ref struct' admits byref-like structs such as Span<T>, never managed pointers (ECMA-335 II.9.4).
     member x.PermitsByrefLike(g, tcref) =
         match x with
-        | IlGenericInst(_, allowsRefStruct) -> allowsRefStruct && not (isByrefTyconRef g tcref)
+        | IlGenericInst(_, allowsRefStruct) -> allowsRefStruct && not (isManagedPointerTyconRef g tcref)
         | _ -> false
 
 /// Callbacks for the CheckTypeDeep type walker.
@@ -519,12 +524,18 @@ type private CheckForByrefLikeVisitor(cenv: cenv, m: range, check: unit -> unit)
 
 /// Check for byref types
 [<Struct>]
-type private CheckForByrefVisitor(cenv: cenv, check: unit -> unit) =
+type private CheckForByrefVisitor(cenv: cenv, pointersOnly: bool, check: unit -> unit) =
     interface ITypeVisitor with
         member _.VisitTy _ = ()
 
         member _.VisitTyconRef(_ctx, tcref) =
-            if isByrefTyconRef cenv.g tcref then
+            let isByref =
+                if pointersOnly then
+                    isManagedPointerTyconRef cenv.g tcref
+                else
+                    isByrefTyconRef cenv.g tcref
+
+            if isByref then
                 check ()
 
         member _.VisitAppTy(_, _) = ()
@@ -537,7 +548,11 @@ let CheckForByrefLikeType cenv env m ty check =
 
 /// Check for byref types
 let CheckForByrefType cenv env ty check =
-    CheckTypeDeep cenv (CheckForByrefVisitor(cenv, check)) cenv.g env NoInfo ty
+    CheckTypeDeep cenv (CheckForByrefVisitor(cenv, false, check)) cenv.g env NoInfo ty
+
+/// 'allows ref struct' type arguments may be ref structs such as TypedReference, but not managed pointers
+let CheckForManagedPointerType cenv env ty check =
+    CheckTypeDeep cenv (CheckForByrefVisitor(cenv, true, check)) cenv.g env NoInfo ty
 
 /// check captures under lambdas
 ///
@@ -1662,7 +1677,7 @@ and CheckExprOp cenv env (op, tyargs, args, m) ctxt expr =
             let checkTypeArg allowsRefStruct ty =
                 if allowsRefStruct then
                     if cenv.reportErrors then
-                        CheckForByrefType cenv env ty (fun () -> errorR(Error(FSComp.SR.chkErrorUseOfByref(), m)))
+                        CheckForManagedPointerType cenv env ty (fun () -> errorR(Error(FSComp.SR.chkErrorUseOfByref(), m)))
                 else
                     CheckTypeNoByrefs cenv env m ty
 

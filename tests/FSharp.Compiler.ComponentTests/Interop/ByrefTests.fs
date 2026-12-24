@@ -261,6 +261,12 @@ let processRecord (recd:MyRecordFullOfWrongStuff<Span<Span<Uri>>>) =
     [<InlineData("let z (r: byref<Span<int>>) = ()")>]
     [<InlineData("let m () = C.M<Span<int>>()")>]
     [<InlineData("let m () = G<Span<int>>.M()")>]
+    [<InlineData("let a (x: Action<TypedReference>) = ()")>]
+    [<InlineData("let a (x: Action<ArgIterator>) = ()")>]
+    [<InlineData("let a (x: Action<RuntimeArgumentHandle>) = ()")>]
+    [<InlineData("let m () = C.M<ArgIterator>()")>]
+    [<InlineData("let m () = Runtime.CompilerServices.Unsafe.SizeOf<TypedReference>()")>]
+    [<InlineData("let m () = G<RuntimeArgumentHandle>.M()")>]
     let ``Ref structs in generics - byref-like instantiations are accepted - issue 20936`` (src: string) =
         compileAllowsRefStructUse src |> shouldSucceed
 
