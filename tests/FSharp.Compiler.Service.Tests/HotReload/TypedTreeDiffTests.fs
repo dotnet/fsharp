@@ -252,6 +252,8 @@ type TypedTreeDiffTests() =
                  "let b = System.Console.ReadLine()\nlet a = System.Console.ReadLine()",
                  "Unsupported")>]
     [<InlineData("let mutable first = 1", "let mutable first = 1\nlet mutable second = 2\ndo first <- 3", "Unsupported")>]
+    [<InlineData("let mutable first = 1", "let mutable first = 1\nlet mutable second = (first <- 3; 2)", "Unsupported")>]
+    [<InlineData("", "let line = System.Console.ReadLine()", "Unsupported")>]
     [<InlineData("let mutable first = 1", "let mutable first = 2\nlet mutable second = 2", "Unsupported")>]
     [<InlineData("let mutable first = 1\nlet mutable other = 3",
                  "let mutable other = 3\nlet mutable first = 1\nlet mutable second = 2",
@@ -322,6 +324,7 @@ type TypedTreeDiffTests() =
     [<InlineData("type C() =\n    member _.M() = 1", "type C() =\n    let mutable total = 1\n    member _.M() = total", "Field", "total")>]
     [<InlineData("type C() =\n    member _.M() = 1", "type C() =\n    let start = 5\n    member _.M() = start", "Field", "start")>]
     [<InlineData("", "let mutable total = 41", "Value", "total")>]
+    [<InlineData("", "let text = \"hello\"", "Value", "text")>]
     [<InlineData("let mutable first = 1", "let mutable first = 1\nlet mutable second = 2", "Value", "second")>]
     [<InlineData("do printfn \"a\"\nlet mutable first = 1",
                  "do printfn \"a\"\nlet mutable second = 2\nlet mutable first = 1",

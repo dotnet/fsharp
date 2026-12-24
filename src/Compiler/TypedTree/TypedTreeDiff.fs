@@ -894,7 +894,7 @@ type private BindingSnapshot =
         BodyIdentity: string
         IsSynthesized: bool
         IsOneTimeInitializer: bool
-        IsModuleValue: bool
+        IsConstantModuleValue: bool
         ContainingEntity: string voption
     }
 
@@ -1186,7 +1186,11 @@ and private snapshotBinding g denv path (TBind(var, expr, _)) =
         BodyIdentity = bodyIdentity
         IsSynthesized = var.IsCompilerGenerated
         IsOneTimeInitializer = isModuleValue || var.IsClassConstructor
-        IsModuleValue = isModuleValue
+        IsConstantModuleValue =
+            isModuleValue
+            && (match stripDebugPoints expr with
+                | Expr.Const _ -> true
+                | _ -> false)
         ContainingEntity = containingEntity
     }
 
@@ -1738,7 +1742,7 @@ let private initializesOnlyAddedValues (baseline: FileSnapshot) (updated: FileSn
                 Seq.empty
             else
                 snapshots
-                |> Seq.filter _.IsModuleValue
+                |> Seq.filter _.IsConstantModuleValue
                 |> Seq.map (fun _ -> identityNode "initializer" [ key ]))
         |> fun actions -> HashSet(actions, StringComparer.Ordinal)
 
