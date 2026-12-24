@@ -810,20 +810,24 @@ type KeepR =
 
     [<Theory>]
     [<InlineData("let passWrite (arr: nativeint[]) (v: nativeint) = applyW (writeByref &(getRef arr)) v", 3228)>]
-    [<InlineData("let mk (x: byref<int>) = { new KeepR(&x) with member _.ToString() = \"\" }", 418)>]
+    [<InlineData("let pipe (arr: nativeint[]) = 1n |> writeByref &(getRef arr)", 0)>]
+    [<InlineData("let g (arr: nativeint[]) : byref<nativeint> =\n    let rec helper x = x\n    &(getRef arr)", 0)>]
+    [<InlineData("let mk (x: byref<int>) = { new KeepR(&x) with member _.ToString() = \"\" }", 0)>]
     [<InlineData("let f (arr: nativeint[]) = (getRef arr; 42)", 0)>]
     [<InlineData("let f (arr: nativeint[]) = getRef arr |> ignore", 0)>]
     [<InlineData("let f (arr: nativeint[]) = let v = getRef arr in v", 0)>]
     [<InlineData("let f (arr: nativeint[]) = writeByref &(getRef arr) 1n", 0)>]
     [<InlineData("let mk (arr: int[]) = { new KeepR(&arr.[0]) with member _.ToString() = \"\" }", 0)>]
 #if NETCOREAPP
-    [<InlineData("type KeepS =\n    val L: int\n    new (s: System.Span<int>) = { L = s.Length }\nlet mk (s: System.Span<int>) = { new KeepS(s) with member _.ToString() = \"\" }", 418)>]
+    [<InlineData("let passWrite (arr: nativeint[]) (v: nativeint) = applyW (writeByref &(System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference arr)) v", 3228)>]
+    [<InlineData("type KeepS =\n    val L: int\n    new (s: System.Span<int>) = { L = s.Length }\nlet mk (s: System.Span<int>) = { new KeepS(s) with member _.ToString() = \"\" }", 0)>]
     [<InlineData("type KeepS =\n    val L: int\n    new (s: System.Span<int>) = { L = s.Length }\nlet mk (arr: int[]) = { new KeepS(System.Span<int>(arr)) with member _.ToString() = \"\" }", 0)>]
 #endif
     let ``Issue_21081_ByrefEscapingIntoClosure`` (body: string) (expectedError: int) =
         let result =
             FSharp(issue21081Prelude + body)
             |> asLibrary
+            |> withOptimization false
             |> ignoreWarnings
             |> compile
 

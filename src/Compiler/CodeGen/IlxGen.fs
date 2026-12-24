@@ -3246,48 +3246,10 @@ let exprMayLocalloc expr =
                         || noInterceptF false expr)
             }
 
-/// A closure field cannot hold a byref or byref-like value, so when an object expression's base-constructor call
-/// uses such a local or parameter, its arguments are bound to locals that the enclosing method evaluates before
-/// 'newobj'. Byref-like arguments stay in place, with their own call arguments hoisted. Struct 'this' is instead
-/// copied into the closure.
-let HoistObjExprBaseCallArgsUsingByrefs g basecall =
-    let usesByrefLocal =
-        (freeInExpr CollectLocals basecall).FreeLocals
-        |> Zset.exists (fun v -> isByrefLikeTy g v.Range v.Type && not v.IsMemberThisVal)
-
-    if not usesByrefLocal then
-        [], basecall
-    else
-        let binds = ResizeArray()
-
-        let rec hoistArg (arg: Expr) =
-            match arg with
-            | Expr.Val(vref, _, _) when not vref.IsMutable -> arg
-            | Expr.Const _ -> arg
-            | _ when isByrefLikeTy g arg.Range (tyOfExpr g arg) -> rewrite arg
-            | _ ->
-                let v, ve = mkCompGenLocal arg.Range "baseArg" (tyOfExpr g arg)
-                binds.Add(mkCompGenBind v arg)
-                ve
-
-        and hoistArgs args =
-            args
-            |> List.map (function
-                | Expr.Op(TOp.Tuple tupInfo, tys, elems, m) -> Expr.Op(TOp.Tuple tupInfo, tys, List.map hoistArg elems, m)
-                | arg -> hoistArg arg)
-
-        and rewrite expr =
-            match expr with
-            | Expr.DebugPoint(dp, e) -> Expr.DebugPoint(dp, rewrite e)
-            | Expr.Let(bind, body, _, _) ->
-                binds.Add bind
-                rewrite body
-            | Expr.App(f, fty, tyargs, args, m) -> Expr.App(f, fty, tyargs, hoistArgs args, m)
-            | Expr.Op(TOp.ILCall _ as op, tyargs, args, m) -> Expr.Op(op, tyargs, hoistArgs args, m)
-            | _ -> expr
-
-        let basecall = rewrite basecall
-        List.ofSeq binds, basecall
+/// A closure field cannot hold a byref or byref-like value, so the closure constructor of an object expression takes
+/// such a local or parameter as an argument that only its base-constructor call uses. Struct 'this' is instead copied.
+let IsObjExprCtorArgOnlyFreeVar g (fv: Val) =
+    isByrefLikeTy g fv.Range fv.Type && not fv.IsMemberThisVal
 
 let rec GenExpr cenv cgbuf eenv (expr: Expr) sequel =
     cenv.stackGuard.Guard(fun () ->
@@ -3543,12 +3505,8 @@ and GenExprAux (cenv: cenv) (cgbuf: CodeGenBuffer) eenv expr (sequel: sequel) =
 
         | Expr.Obj(_, ty, _, _, [ meth ], [], m) when isDelegateTy g ty -> GenDelegateExpr cenv cgbuf eenv expr (meth, m) sequel
 
-        | Expr.Obj(uniq, ty, basev, basecall, overrides, interfaceImpls, m) ->
-            match HoistObjExprBaseCallArgsUsingByrefs g basecall with
-            | [], _ -> GenObjectExpr cenv cgbuf eenv expr (ty, basev, basecall, overrides, interfaceImpls, m) sequel
-            | binds, basecall ->
-                let objExpr = Expr.Obj(uniq, ty, basev, basecall, overrides, interfaceImpls, m)
-                GenExpr cenv cgbuf eenv (mkLetsBind m binds objExpr) sequel
+        | Expr.Obj(_, ty, basev, basecall, overrides, interfaceImpls, m) ->
+            GenObjectExpr cenv cgbuf eenv expr (ty, basev, basecall, overrides, interfaceImpls, m) sequel
 
         | Expr.Quote(ast, conv, _, m, ty) -> GenQuotation cenv cgbuf eenv (ast, conv, m, ty) sequel
 
@@ -7222,7 +7180,10 @@ and GenObjectExpr cenv cgbuf eenvouter objExpr (baseType, baseValOpt, basecall, 
     GenWitnessArgsFromWitnessInfos cenv cgbuf eenvouter m cloinfo.cloWitnessInfos
 
     for fv in cloinfo.cloFreeVars do
-        GenGetFreeVarForClosure cenv cgbuf eenvouter m fv
+        if IsObjExprCtorArgOnlyFreeVar g fv then
+            GenGetLocalVal cenv cgbuf eenvouter m fv None
+        else
+            GenGetFreeVarForClosure cenv cgbuf eenvouter m fv
 
     CG.EmitInstr
         cgbuf
@@ -7988,22 +7949,34 @@ and GetIlxClosureFreeVars cenv m (thisVars: ValRef list) boxity eenv takenNames 
     let ilCloFreeVars, ilCloFreeVarStorage =
         let names = cloFreeVars |> List.map nameOfVal |> ChooseFreeVarNames takenNames
 
-        (cloFreeVars, names)
-        ||> List.map2 (fun fv nm ->
+        (List.indexed cloFreeVars, names)
+        ||> List.map2 (fun (i, fv) nm ->
             let localCloInfo =
                 match StorageForVal m fv eenv with
                 | Local(_, _, localCloInfo)
                 | Env(_, _, localCloInfo) -> localCloInfo
                 | _ -> None
 
-            let ilFv =
-                mkILFreeVar (nm, fv.IsCompilerGenerated, GenFreevar cenv m eenv eenvinner.tyenv fv)
+            match expr with
+            | Expr.Obj(_, ty, _, _, _, _, _) when not (isDelegateTy g ty) && IsObjExprCtorArgOnlyFreeVar g fv ->
+                let ilFv =
+                    { mkILFreeVar (nm, fv.IsCompilerGenerated, GenType cenv m eenvinner.tyenv fv.Type) with
+                        fvCtorArgOnly = true
+                    }
 
-            let storage =
-                let ilField = mkILFieldSpecInTy (ilCloTyInner, ilFv.fvName, ilFv.fvType)
-                Env(ilCloTyInner, ilField, localCloInfo)
+                ilFv, (fv, Arg(ilCloWitnessFreeVars.Length + i + 1))
+            | _ ->
+                if isByrefTy g fv.Type && not fv.IsMemberThisVal then
+                    errorR (Error(FSComp.SR.chkNoByrefAddressOfValueFromExpression (), m))
 
-            ilFv, (fv, storage))
+                let ilFv =
+                    mkILFreeVar (nm, fv.IsCompilerGenerated, GenFreevar cenv m eenv eenvinner.tyenv fv)
+
+                let storage =
+                    let ilField = mkILFieldSpecInTy (ilCloTyInner, ilFv.fvName, ilFv.fvType)
+                    Env(ilCloTyInner, ilField, localCloInfo)
+
+                ilFv, (fv, storage))
         |> List.unzip
 
     let ilCloAllFreeVars = Array.ofList (ilCloWitnessFreeVars @ ilCloFreeVars)

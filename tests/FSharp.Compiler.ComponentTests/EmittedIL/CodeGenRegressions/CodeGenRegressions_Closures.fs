@@ -121,7 +121,49 @@ printfn "r=%d trace=%s" m trace""",
             """let f (s: System.Span<int>) = ({ new KeepInt(s.Length + s.[0]) with member _.ToString() = "" }).M()
 printfn "r=%d" (f (System.Span<int>(arr)))""",
             "r=9104"
+
+            """type KeepS =
+    val N: int
+    new(a: int, s: System.Span<int>, b: int) = { N = a + s.Length + b }
+let f (x: byref<int>) = ({ new KeepS(x, (let mutable s = System.Span<int>(arr) in s <- s.Slice(0); s), x) with member _.ToString() = "" }).N
+printfn "r=%d" (f &arr.[0])""",
+            "r=18207"
+
+            """type KeepS =
+    val N: int
+    new(a: int, s: System.Span<int>, b: int) = { N = a + s.Length + b }
+let f (x: byref<int>) = ({ new KeepS(0, System.Span<int>(arr, 0, -1), (x <- 5; 0)) with member _.ToString() = "" }).N
+let mutable p = 0
+try f &p |> ignore with :? System.ArgumentOutOfRangeException -> printfn "threw p=%d" p""",
+            "threw p=0"
+
+            """type KeepS =
+    val L: int
+    new(s: System.Span<int>) = { L = s.Length }
+let f (s: System.Span<int>) = ({ new KeepS(s) with member _.ToString() = "" }).L
+printfn "r=%d" (f (System.Span<int>(arr)))""",
+            "r=1"
 #endif
+
+            """type Incr =
+    val V: int
+    new(r: byref<int>) = { V = (r <- r + 1; r) }
+let f (x: byref<int>) = ({ new Incr(&x) with member _.ToString() = "" }).V
+let mutable p = 41
+let v = f &p
+printfn "r=%d p=%d" v p""",
+            "r=42 p=42"
+
+            """let getRef (a: int[]) : byref<int> = &a.[0]
+let writeByref (p: byref<int>) (v: int) = (let old = p in p <- v; old)
+let pipe (a: int[]) = 1 |> writeByref &(getRef a)
+let g (a: int[]) : byref<int> =
+    let rec helper x = x
+    &(getRef a)
+let a = [| 3 |]
+let old = pipe a
+printfn "old=%d a=%d g=%d" old a.[0] (g arr)""",
+            "old=3 a=1 g=9103"
 
             """let f (x: byref<int>) =
     let o =
@@ -158,6 +200,25 @@ printfn "r=%O" (S("hello").Test().T)""",
         |> compileExeAndRun
         |> shouldSucceed
         |> withStdOutContains expected
+        |> ignore
+
+    [<Theory; InlineData(false); InlineData(true)>]
+    let ``Issue_21081_ObjectExprBaseCallKeepsProtectedAccess`` (optimize: bool) =
+        let csLib =
+            CSharp """public class B { protected static int P = 7; public int N; public B(int a, int b) { N = a + b; } }"""
+            |> withName "CsLib"
+
+        FSharp """
+module Test
+let f (x: byref<int>) = ({ new B(B.P, x) with member _.ToString() = "" }).N
+let arr = [| 30 |]
+printfn "r=%d" (f &arr.[0])
+"""
+        |> withReferences [ csLib ]
+        |> withOptimization optimize
+        |> compileExeAndRun
+        |> shouldSucceed
+        |> withStdOutContains "r=37"
         |> ignore
 
     [<Fact>]
