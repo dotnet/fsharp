@@ -121,18 +121,18 @@ type internal FSharpSignatureHelpProvider [<ImportingConstructor>] (serviceProvi
 
     static let fsharpArraySuffix = " Microsoft.FSharp.Core.array"
 
-    /// "System.Boolean" for "Microsoft.FSharp.Core.bool Microsoft.FSharp.Core.array" or "System.Boolean[]".
+    /// "System.Boolean" for "Microsoft.FSharp.Core.bool Microsoft.FSharp.Core.array".
     static let paramArrayElementTypeName (arrayTypeName: string) =
-        let elementTypeName =
-            if arrayTypeName.EndsWith(fsharpArraySuffix, StringComparison.Ordinal) then
-                ValueSome(arrayTypeName.Substring(0, arrayTypeName.Length - fsharpArraySuffix.Length))
-            elif arrayTypeName.EndsWith("[]", StringComparison.Ordinal) then
-                ValueSome(arrayTypeName.Substring(0, arrayTypeName.Length - 2))
-            else
-                ValueNone
+        if arrayTypeName.EndsWith(fsharpArraySuffix, StringComparison.Ordinal) then
+            let elementTypeName =
+                arrayTypeName.Substring(0, arrayTypeName.Length - fsharpArraySuffix.Length)
 
-        elementTypeName
-        |> ValueOption.map (fun name -> fsharpPrimitiveAbbreviations |> Map.tryFind name |> Option.defaultValue name)
+            fsharpPrimitiveAbbreviations
+            |> Map.tryFind elementTypeName
+            |> Option.defaultValue elementTypeName
+            |> ValueSome
+        else
+            ValueNone
 
     /// False only when the argument is a primitive that no conversion turns into the primitive parameter type.
     static let argumentTypeMayFit (argTy: FSharpType) (paramTypeName: string) =
