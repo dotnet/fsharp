@@ -207,4 +207,5 @@ let ``Cancellation does not block on an acquisition that is still pending`` () =
         semaphore.Release() |> ignore
         worker.Wait timeout |> ignore
 
+    worker.IsCompleted |> shouldBeTrue
     worker.Result |> shouldBeTrue
