@@ -72,6 +72,7 @@ module ``Interactive tests`` =
     [<InlineData("{d}/hello_args a b", null, 0, "hello_args,a,b", null, null, null)>]
     [<InlineData("--exec {d}/hello.txt", null, 1, null, "Hello, World!", "FS0226", null)>]
     [<InlineData("--quiet test_args.fsx a", null, 0, "test_args.fsx,a", "WRONG", null, null)>]
+    [<InlineData("./--quiet", null, 0, "WRONG", null, null, null)>]
     [<InlineData("/load:prelude.fsx -d X test_args_d.fsx -r", null, 0, "prelude|X defined|test_args_d.fsx,-r", null, null, null)>]
     [<InlineData("/use:prelude.fsx -d X test_args_d.fsx -r", "#quit;;\n", 0, "prelude|X defined|test_args_d.fsx,-r", null, null, null)>]
     [<InlineData("@options.fsx -d X test_args_d.fsx -r", null, 0, "X defined|test_args_d.fsx,-r", null, null, null)>]

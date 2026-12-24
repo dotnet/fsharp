@@ -1272,8 +1272,12 @@ type internal FsiCommandLineOptions(fsi: FsiEvaluationSessionHostConfig, argv: s
             // the rewrite to scripts (see #10819, #19214). Those start after the script file
             // or at the first `--`, which is passed through unmodified.
             // `-` and `/` options and `@` response files are not script positions, even with a script suffix.
+            // A root-level script such as `/app.fsx` also passes isSlashOpt, so only an option has a `:` or names no file.
+            let isSlashOption (arg: string) =
+                isSlashOpt arg && (arg.IndexOf ':' >= 0 || not (FileSystem.FileExistsShim arg))
+
             let isScriptPositional (arg: string) =
-                not (arg.StartsWithOrdinal "-" || arg.StartsWithOrdinal "@" || isSlashOpt arg)
+                not (arg.StartsWithOrdinal "-" || arg.StartsWithOrdinal "@" || isSlashOption arg)
                 && isScriptFile arg
 
             let scriptArgsStart =
