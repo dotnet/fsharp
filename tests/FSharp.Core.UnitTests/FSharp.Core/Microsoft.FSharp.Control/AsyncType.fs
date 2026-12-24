@@ -343,6 +343,121 @@ type AsyncType() =
         Assert.True(t.IsFaulted)
         Assert.True(exceptionThrown)
 
+    // https://github.com/dotnet/fsharp/issues/20613
+    [<Theory>]
+    [<InlineData "return!">]
+    [<InlineData "let!">]
+    [<InlineData "do!">]
+    [<InlineData "try/finally">]
+    [<InlineData "TryCancelled">]
+    [<InlineData "async.TryFinally">]
+    [<InlineData "StartWithContinuations">]
+    [<InlineData "StartAsTask after hop">]
+    [<InlineData "StartAsTask">]
+    [<InlineData "Parallel">]
+    member _.``NullAsync faults the task`` (shape: string) =
+        let nullComp: Async<int> = Unchecked.defaultof<_>
+        let finallyRan = ref false
+        let immediate computation () = Async.StartImmediateAsTask computation
+
+        let start =
+            match shape with
+            | "return!" -> immediate (async { return! nullComp })
+            | "let!" ->
+                immediate (async {
+                    let! x = nullComp
+                    return x + 1
+                })
+            | "do!" ->
+                immediate (async {
+                    do! Unchecked.defaultof<Async<unit>>
+                    return 1
+                })
+            | "try/finally" ->
+                immediate (async {
+                    try
+                        return! nullComp
+                    finally
+                        finallyRan.Value <- true
+                })
+            | "TryCancelled" -> immediate (Async.TryCancelled(nullComp, ignore))
+            | "async.TryFinally" -> immediate (async.TryFinally(nullComp, (fun () -> finallyRan.Value <- true)))
+            | "StartAsTask after hop" ->
+                fun () ->
+                    Async.StartAsTask(async {
+                        do! Async.Sleep 1
+                        return! nullComp
+                    })
+            | "StartAsTask" -> fun () -> Async.StartAsTask nullComp
+            | "Parallel" ->
+                fun () ->
+                    Async.StartAsTask(async {
+                        let! results = Async.Parallel([ async.Return 1; nullComp ], maxDegreeOfParallelism = 1)
+                        return results[0]
+                    })
+            | _ ->
+                fun () ->
+                    let tcs = TaskCompletionSource<int>()
+                    Async.StartWithContinuations(nullComp, tcs.SetResult, tcs.SetException, (fun _ -> tcs.SetCanceled()))
+                    tcs.Task
+
+        let t = start ()
+        verifyTaskCompletion ((t :> Task).ContinueWith(ignore))
+        Assert.True(t.IsFaulted)
+        Assert.IsType<NullReferenceException>(t.Exception.InnerException) |> ignore
+        Assert.Equal((shape = "try/finally" || shape = "async.TryFinally"), finallyRan.Value)
+
+    [<Theory>]
+    [<InlineData "try/with">]
+    [<InlineData "Async.Catch">]
+    [<InlineData "async.TryWith">]
+    member _.``NullAsync exception can be caught`` (shape: string) =
+        let nullComp: Async<int> = Unchecked.defaultof<_>
+
+        let computation =
+            match shape with
+            | "try/with" ->
+                async {
+                    try
+                        return! nullComp
+                    with :? NullReferenceException ->
+                        return -1
+                }
+            | "async.TryWith" ->
+                async.TryWith(
+                    nullComp,
+                    function
+                    | :? NullReferenceException -> async.Return -1
+                    | _ -> async.Return 0
+                )
+            | _ ->
+                async {
+                    match! Async.Catch nullComp with
+                    | Choice2Of2(:? NullReferenceException) -> return -1
+                    | _ -> return 0
+                }
+
+        Assert.Equal(-1, (Async.StartImmediateAsTask computation).Result)
+
+    [<Fact>]
+    member _.``NullAsync still raises NullReferenceException from RunSynchronously`` () =
+        let nullComp: Async<int> = Unchecked.defaultof<_>
+        Assert.Throws<NullReferenceException>(fun () -> async { return! nullComp } |> Async.RunSynchronously |> ignore)
+        |> ignore
+
+    [<Fact>]
+    member _.``NullAsync check keeps deep non-tail let! recursion off the stack`` () =
+        let rec loop n =
+            async {
+                if n = 0 then
+                    return 0
+                else
+                    let! r = loop (n - 1)
+                    return r + 1
+            }
+
+        Assert.Equal(100_000, Async.RunSynchronously(loop 100_000))
+
     [<Fact>]
     member _.CancellationPropagatesToImmediateTask () =
         let a = async {
