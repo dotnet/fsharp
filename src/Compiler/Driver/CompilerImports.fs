@@ -1479,12 +1479,9 @@ and [<Sealed>] TcImports
         ConcurrentDictionary<string, unit>(StringComparer.Ordinal)
 
     /// Shared so that an assembly's identity, read while scanning resolutions, and its import read it once.
-    /// Keyed by write time too, as the file can be rebuilt between the two.
+    /// Each read is of a write time, as the file can be rebuilt between the two.
     let binaryReads =
-        ConcurrentDictionary<string, Lazy<ILModuleDef * ILAssemblyRef list>>(StringComparer.Ordinal)
-
-    let binaryReadKey (fileName: string) =
-        $"{fileName}|{(FileSystem.GetLastWriteTimeShim fileName).Ticks}"
+        ConcurrentDictionary<string, DateTime * Lazy<ILModuleDef * ILAssemblyRef list>>(StringComparer.Ordinal)
 
     /// Shared ccus resolve through the base, which cannot see an assembly this layer loads
     let sharesImportsThroughBase ctok (tcConfig: TcConfig) =
@@ -1960,19 +1957,28 @@ and [<Sealed>] TcImports
 
     /// Shares the read with one in flight for the same file; a failed read is retried by the next caller
     member tcImports.ReadILBinaryModule(ctok, fileName, m) =
-        let key = binaryReadKey fileName
+        let writeTime = FileSystem.GetLastWriteTimeShim fileName
 
-        let read =
-            binaryReads.GetOrAdd(key, (fun _ -> lazy tcImports.OpenILBinaryModule(ctok, fileName, m)))
+        let newRead _ =
+            writeTime, lazy tcImports.OpenILBinaryModule(ctok, fileName, m)
+
+        let entry =
+            binaryReads.AddOrUpdate(
+                fileName,
+                newRead,
+                fun _ (readWriteTime, _ as read) -> if readWriteTime = writeTime then read else newRead ()
+            )
 
         try
-            read.Value
+            (snd entry).Value
         with _ ->
-            (binaryReads :> ICollection<_>).Remove(KeyValuePair(key, read)) |> ignore
+            (binaryReads :> ICollection<_>).Remove(KeyValuePair(fileName, entry)) |> ignore
             reraise ()
 
     member _.HasReadILBinaryModule fileName =
-        binaryReads.ContainsKey(binaryReadKey fileName)
+        match binaryReads.TryGetValue fileName with
+        | true, (writeTime, _) -> writeTime = FileSystem.GetLastWriteTimeShim fileName
+        | _ -> false
 
     (* auxModTable is used for multi-module assemblies *)
     member tcImports.MkLoaderForMultiModuleILAssemblies ctok m =
@@ -2940,9 +2946,25 @@ and [<Sealed>] TcImports
                     ReportWarnings warns
 
                     // The base owns a system assembly it resolves to the same file, so its shared ccus and this layer
-                    // get one ccu, unless the assembly refers to one that only this layer resolves
+                    // get one ccu, unless the assembly refers to one that this layer loads or resolves differently
                     let resolvesIn (t: TcImports) name =
                         (t.FindCcu(ctok, m, name, lookupOnly = true)).IsResolvedCcu
+
+                    let resolvedPathIn (t: TcImports) name =
+                        match
+                            t.TryResolveAssemblyReference(
+                                ctok,
+                                AssemblyReference(m, name + ".dll", None),
+                                ResolveAssemblyReferenceMode.Speculative
+                            )
+                        with
+                        | OkResult(_, [ r ]) -> Some r.resolvedPath
+                        | _ -> None
+
+                    let visibleIn (b: TcImports) name =
+                        resolvesIn b name
+                        || not (resolvesIn tcImports name)
+                           && resolvedPathIn b name = resolvedPathIn tcImports name
 
                     let owningBase =
                         match res with
@@ -2951,9 +2973,7 @@ and [<Sealed>] TcImports
                             |> Option.filter (fun (b: TcImports) ->
                                 let _, refs = b.ReadILBinaryModule(ctok, r.resolvedPath, m)
 
-                                refs
-                                |> List.forall (fun (aref: ILAssemblyRef) ->
-                                    resolvesIn b aref.Name || not (resolvesIn tcImports aref.Name)))
+                                refs |> List.forall (fun (aref: ILAssemblyRef) -> visibleIn b aref.Name))
                         | _ -> None
 
                     let loadedByBase =
@@ -2990,13 +3010,14 @@ and [<Sealed>] TcImports
                 | inFlight when obj.ReferenceEquals(inFlight, ours) ->
                     let outer = currentImplicitLoads ()
                     implicitLoadsInFlow.Value <- ValueSome(struct (stamp, ours) :: outer)
-                    implicitlyLoadedNames.TryAdd(assemblyName, ()) |> ignore
 
                     try
                         // Its binary can be registered while its ccu is still being imported, in another layer's load
                         match tcImports.FindCcu(ctok, m, assemblyName, lookupOnly = true) with
                         | ResolvedCcu _ -> ()
-                        | UnresolvedCcu _ -> load ()
+                        | UnresolvedCcu _ ->
+                            implicitlyLoadedNames.TryAdd(assemblyName, ()) |> ignore
+                            load ()
                     finally
                         implicitLoadsInFlow.Value <- ValueSome outer
 

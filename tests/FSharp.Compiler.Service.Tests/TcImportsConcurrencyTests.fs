@@ -326,11 +326,20 @@ let ``An orphan fixup waiting for an assembly being loaded leaves it fixed up wh
         let release = new ManualResetEventSlim()
         let holds = ref 1
         let libBCcu = ref None
+        let libCThread: Thread ref = ref null
         let fixedUpByLibALoad = ConcurrentBag<bool>()
+        let blockedBeforeRelease = ConcurrentBag<bool>()
 
-        // Holds LibA's import after its read and before its ccu is registered, until LibC's import has had
-        // time to reach its orphan fixup of LibB, which then waits for LibA. LibA's load imports LibZ after
-        // fixing up orphans, still within that load.
+        let releaseOnceBlocked () =
+            blockedBeforeRelease.Add(
+                SpinWait.SpinUntil((fun () -> libCThread.Value.ThreadState.HasFlag ThreadState.WaitSleepJoin), TimeSpan.FromSeconds 30.)
+            )
+
+            release.Set()
+
+        // Holds LibA's import after its read and before its ccu is registered, until LibC's import blocks in its
+        // orphan fixup of LibB, which waits for LibA. LibA's load imports LibZ after fixing up orphans, still
+        // within that load.
         let loader =
             { new IXmlDocumentationInfoLoader with
                 member _.TryLoad assemblyFileName =
@@ -338,7 +347,7 @@ let ``An orphan fixup waiting for an assembly being loaded leaves it fixed up wh
                     | "LibA" when Interlocked.Exchange(&holds.contents, 0) = 1 ->
                         held.Set()
                         release.Wait(TimeSpan.FromSeconds 30.) |> ignore
-                    | "LibC" -> Task.Delay(1000).ContinueWith(fun _ -> release.Set()) |> ignore
+                    | "LibC" -> Task.Run(Action releaseOnceBlocked) |> ignore
                     | "LibZ" -> fixedUpByLibALoad.Add(refersToLoadedLibA libBCcu.Value.Value)
                     | _ -> ()
 
@@ -364,9 +373,11 @@ let ``An orphan fixup waiting for an assembly being loaded leaves it fixed up wh
                     fun () -> findCcu tcImports "LibA" |> ignore
                     fun () ->
                         Assert.True(held.Wait(TimeSpan.FromSeconds 30.), "LibA was not imported")
+                        libCThread.Value <- Thread.CurrentThread
                         findCcu tcImports "LibC" |> ignore
                 ]
 
+        Assert.Equal<bool>([ true ], blockedBeforeRelease)
         Assert.Equal<bool>([ true ], fixedUpByLibALoad)
         Assert.Equal(1, reads["LibA"])
         Assert.Equal(1, importCount tcImports "LibA"))
@@ -411,8 +422,12 @@ let ``Implicitly loading a file whose assembly refers to the file's name returns
         Assert.True(lookup.Wait(TimeSpan.FromSeconds 30.), "loading Foo.dll did not return")
         Assert.Equal(1, importCount tcImports "Bar"))
 
-[<Fact>]
-let ``A system assembly referring to an assembly only the project loaded is imported in the project`` () =
+[<Theory>]
+[<InlineData("loaded")>]
+[<InlineData("resolvable")>]
+let ``A system assembly referring to an assembly only the project loads or resolves is imported in the project``
+    (dependency: string)
+    =
     withTempDir (fun dir ->
         // A reference pack directory makes any assembly in it a system assembly
         let sysDir = Path.Combine(dir, "Microsoft.NETCore.App.Ref")
@@ -423,9 +438,17 @@ let ``A system assembly referring to an assembly only the project loaded is impo
         compileLibrary sysDir "LibSys" "module LibSys\nlet f (t: LibDep.T) = t.X\n" [ libDep ] |> ignore
 
         let tcImports =
-            buildTcImportsWith true (fun builder ->
-                builder.AddReferencedAssemblyByPath(range0, libDep)
-                builder.AddIncludePath(range0, sysDir, sysDir))
+            if dependency = "loaded" then
+                buildTcImportsWith true (fun builder ->
+                    builder.AddReferencedAssemblyByPath(range0, libDep)
+                    builder.AddIncludePath(range0, sysDir, sysDir))
+            else
+                // Only this project's include paths reach LibDep, which nothing has loaded yet
+                let framework = buildTcImportsWith true (fun builder -> builder.AddIncludePath(range0, sysDir, sysDir))
+
+                buildSiblingTcImportsWith framework (fun builder ->
+                    builder.AddIncludePath(range0, sysDir, sysDir)
+                    builder.AddIncludePath(range0, depDir, depDir))
 
         let libSys = resolvedCcu (findCcu tcImports "LibSys")
 
