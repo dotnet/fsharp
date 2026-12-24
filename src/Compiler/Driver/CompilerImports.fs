@@ -1531,6 +1531,7 @@ and [<Sealed>] TcImports
 
     // Edges from an in-flight load to the loads it cannot finish before: those nested in it and those it waits for.
     // A flow does not wait when its edge would close a cycle, as no load in that cycle could finish.
+    // Locking this list also makes claiming a load in implicitLoadsInFlight atomic with the cycle check.
     let implicitLoadDependencies = ResizeArray<struct (string * string)>()
 
     let rec implicitLoadDependsOn target name =
