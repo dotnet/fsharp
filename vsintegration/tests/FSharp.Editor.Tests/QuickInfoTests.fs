@@ -669,8 +669,27 @@ match 4 with
         Assert.Contains(expected, actual)
         ()
 
-    [<Fact>]
-    let ``Issue 18738 - Concurrent AppendDocumentation for the same assembly does not throw`` () =
+    // Process-wide shell state that a sited ServiceProvider and a SolutionEvents subscription leave behind.
+    let private shellGlobals =
+        [
+            typeof<ServiceProvider>, "globalProvider"
+            typeof<Events.SingletonEventSource<Events.SolutionEvents>>, "_instance"
+        ]
+        |> List.map (fun (owner, name) -> owner.GetField(name, BindingFlags.NonPublic ||| BindingFlags.Static))
+
+    let private readShellGlobals () =
+        shellGlobals |> List.map _.GetValue(null)
+
+    let private restoringShellGlobals () =
+        let saved = readShellGlobals ()
+
+        { new IDisposable with
+            member _.Dispose() =
+                List.iter2 (fun (field: FieldInfo) value -> field.SetValue(null, value)) shellGlobals saved
+        }
+
+    let private appendDocumentationConcurrently () =
+        use _ = restoringShellGlobals ()
         let timeout = TimeSpan.FromSeconds 5.
         use bothMissed = new Barrier(2)
         use firstCached = new ManualResetEventSlim()
@@ -733,21 +752,21 @@ match 4 with
             }
                 .GetTransparentProxy()
 
-        ServiceProvider.CreateFromSetSite(
-            { new OLE.Interop.IServiceProvider with
-                member _.QueryService(guidService, _, ppvObject) =
-                    if
-                        guidService = typeof<SVsSolution>.GUID
-                        || guidService = typeof<SVsActivityLog>.GUID
-                    then
-                        ppvObject <- Marshal.GetIUnknownForObject stub
-                        VSConstants.S_OK
-                    else
-                        ppvObject <- 0n
-                        VSConstants.E_NOINTERFACE
-            }
-        )
-        |> ignore
+        use _ =
+            ServiceProvider.CreateFromSetSite(
+                { new OLE.Interop.IServiceProvider with
+                    member _.QueryService(guidService, _, ppvObject) =
+                        if
+                            guidService = typeof<SVsSolution>.GUID
+                            || guidService = typeof<SVsActivityLog>.GUID
+                        then
+                            ppvObject <- Marshal.GetIUnknownForObject stub
+                            VSConstants.S_OK
+                        else
+                            ppvObject <- 0n
+                            VSConstants.E_NOINTERFACE
+                }
+            )
 
         let builder = XmlDocumentation.Provider(service) :> IDocumentationBuilder
         let collector = TextSanitizingCollector(ignore) :> ITaggedTextCollector
@@ -759,4 +778,10 @@ match 4 with
             Task.Factory.StartNew(Action appendDocumentation, TaskCreationOptions.LongRunning)
 
         [| start (); start () |] |> Task.WaitAll
-        Assert.Equal(0, failedWaits.Value)
+        failedWaits.Value
+
+    [<Fact>]
+    let ``Issue 18738 - Concurrent AppendDocumentation for the same assembly does not throw`` () =
+        let shellGlobalsBefore = readShellGlobals ()
+        Assert.Equal(0, appendDocumentationConcurrently ())
+        Assert.Equal<obj list>(shellGlobalsBefore, readShellGlobals ())
