@@ -1428,21 +1428,20 @@ type internal TransparentCompiler
             | _ -> None)
         |> Set
 
-    /// The signatures whose implementation file is not type checked, with the position of that implementation:
-    /// the one of the implementation file, or of the signature when the project has no implementation for it.
+    /// The signatures whose implementation file is not type checked, with the position of that implementation.
     let getStandInPositions (projectSnapshot: ProjectSnapshotBase<_>) (checkedFiles: Graph<FileIndex>) : Map<FileIndex, FileIndex> =
-        let fileNames = List.toArray projectSnapshot.SourceFileNames
+        let indexOfFile =
+            projectSnapshot.SourceFileNames
+            |> List.mapi (fun idx fileName -> fileName, idx)
+            |> Map.ofList
 
         Map
             [
-                for sigIdx, fileName in Seq.indexed fileNames do
+                for KeyValue(fileName, sigIdx) in indexOfFile do
                     if fileName.EndsWith(".fsi", StringComparison.Ordinal) then
-                        let implFileName = fileName.Substring(0, fileName.Length - 1)
-
-                        match Array.tryFindIndex (fun name -> name = implFileName) fileNames with
-                        | Some implIdx when checkedFiles.ContainsKey implIdx -> ()
-                        | Some implIdx -> sigIdx, implIdx
-                        | None -> sigIdx, sigIdx
+                        match indexOfFile.TryFind(fileName.Substring(0, fileName.Length - 1)) with
+                        | Some implIdx when not (checkedFiles.ContainsKey implIdx) -> sigIdx, implIdx
+                        | _ -> ()
             ]
 
     let removeImplFilesThatHaveSignatures keepLastFile (projectSnapshot: ProjectSnapshotBase<_>) (graph: Graph<FileIndex>) =

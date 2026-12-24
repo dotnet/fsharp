@@ -159,7 +159,7 @@ module FinisherDiagnosticsTests =
         |> Async.RunSynchronously
 
     [<Fact>]
-    let ``Issue 20516 - Finisher diagnostics are not replayed per dependent in the transparent compiler`` () =
+    let ``Issue 20516 - Finisher diagnostics do not leak to the ambient logger in the transparent compiler`` () =
         let options = createProjectOptions sources []
 
         for _ in 1..20 do
