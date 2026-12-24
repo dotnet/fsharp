@@ -16,6 +16,7 @@ open Microsoft.VisualStudio.FSharp.Editor.QuickInfo
 open Microsoft.VisualStudio.Shell
 open Microsoft.VisualStudio.Shell.Interop
 open Xunit
+open FSharp.Test
 open FSharp.Editor.Tests.Helpers
 open Microsoft.VisualStudio.FSharp.Editor.CancellableTasks
 
@@ -669,27 +670,44 @@ match 4 with
         Assert.Contains(expected, actual)
         ()
 
-    // Process-wide shell state that a sited ServiceProvider and a SolutionEvents subscription leave behind.
-    let private shellGlobals =
-        [
-            typeof<ServiceProvider>, "globalProvider"
-            typeof<Events.SingletonEventSource<Events.SolutionEvents>>, "_instance"
-        ]
-        |> List.map (fun (owner, name) -> owner.GetField(name, BindingFlags.NonPublic ||| BindingFlags.Static))
+// ServiceProvider.GlobalProvider and the SolutionEvents singleton are process-wide, so no other test may observe the stubs installed here.
+[<Collection(nameof NotThreadSafeResourceCollection)>]
+module QuickInfoXmlDocumentationCache =
+
+    let private staticField (owner: Type) name =
+        match owner.GetField(name, BindingFlags.NonPublic ||| BindingFlags.Static) with
+        | null -> failwith $"{owner.FullName}.{name} not found"
+        | field -> field
+
+    let private globalProviderField () =
+        staticField typeof<ServiceProvider> "globalProvider"
+
+    let private solutionEventsField () =
+        staticField typeof<Events.SingletonEventSource<Events.SolutionEvents>> "_instance"
 
     let private readShellGlobals () =
-        shellGlobals |> List.map _.GetValue(null)
+        let solutionEvents =
+            solutionEventsField().GetValue null :?> Lazy<Events.SolutionEvents>
 
-    let private restoringShellGlobals () =
-        let saved = readShellGlobals ()
+        [
+            globalProviderField().GetValue null
+            box solutionEvents
+            box solutionEvents.IsValueCreated
+        ]
+
+    let private isolatedShellGlobals () =
+        let globalProvider = globalProviderField().GetValue null
+        let solutionEvents = solutionEventsField().GetValue null
+        solutionEventsField().SetValue(null, Lazy<Events.SolutionEvents>())
 
         { new IDisposable with
             member _.Dispose() =
-                List.iter2 (fun (field: FieldInfo) value -> field.SetValue(null, value)) shellGlobals saved
+                globalProviderField().SetValue(null, globalProvider)
+                solutionEventsField().SetValue(null, solutionEvents)
         }
 
     let private appendDocumentationConcurrently () =
-        use _ = restoringShellGlobals ()
+        use _ = isolatedShellGlobals ()
         let timeout = TimeSpan.FromSeconds 5.
         use bothMissed = new Barrier(2)
         use firstCached = new ManualResetEventSlim()
