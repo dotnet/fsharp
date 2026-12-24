@@ -125,6 +125,26 @@ module ``Interactive tests`` =
             try Directory.Delete(dir, true) with _ -> ()
 
     [<Fact>]
+    let ``FSI runs an existing root-level script named like an abbreviated option`` () =
+        let root = Path.GetPathRoot(Path.GetTempPath())
+        let script = Path.Combine(root, "r")
+
+        if File.Exists script then Assert.Skip $"{script} already exists"
+
+        try
+            File.WriteAllText(script, "printfn \"%s\" (String.concat \",\" fsi.CommandLineArgs)\n")
+        with :? UnauthorizedAccessException | :? IOException ->
+            Assert.Skip $"cannot create {script}"
+
+        try
+            let result = runFsiProcessIn root None [ "--quiet"; "/r"; "one"; "two" ]
+            let output = $"exit={result.ExitCode}\nstdout={result.StdOut}\nstderr={result.StdErr}"
+            Assert.True((result.ExitCode = 0), output)
+            Assert.Contains("/r,one,two", result.StdOut)
+        finally
+            File.Delete script
+
+    [<Fact>]
     let ``RunScript preserves quit directives inside multiline strings`` () =
         let _, output, _ =
             global.FSharp.Test.CompilerAssert.RunScriptWithOptionsAndReturnResult

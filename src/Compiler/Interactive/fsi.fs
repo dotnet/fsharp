@@ -1284,8 +1284,8 @@ type internal FsiCommandLineOptions(fsi: FsiEvaluationSessionHostConfig, argv: s
                 let rec loop i =
                     if i >= argv.Length then argv.Length
                     elif argv[i] = "--" then i
-                    elif abbrevArgs.Contains argv[i] then loop (i + 2)
                     elif isScriptPositional argv[i] then i + 1
+                    elif abbrevArgs.Contains argv[i] then loop (i + 2)
                     else loop (i + 1)
 
                 loop 1
