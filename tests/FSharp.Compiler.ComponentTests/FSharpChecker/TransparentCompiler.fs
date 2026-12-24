@@ -1545,13 +1545,22 @@ let private checkProjectOfA (checker: FSharpChecker) path =
         return results.Diagnostics |> Array.map string |> Array.sort
     }
 
+let private insertAfterFirstLine (text: string) (inserted: string) = text.Insert(text.IndexOf '\n' + 1, inserted)
+
+let private unresolvedReference = "#r \"DoesNotExist.dll\"\n"
+let private resolvedAndUnresolvedReferences = $"#r @\"{typeof<FactAttribute>.Assembly.Location}\"\n{unresolvedReference}"
+
 // https://github.com/dotnet/fsharp/issues/20750
 [<Theory>]
-[<InlineData(false, "b.fsx")>]
-[<InlineData(true, "b.fsx")>]
-[<InlineData(false, "c.fsx")>]
-[<InlineData(true, "c.fsx")>]
-let ``Script closure follows a change in a loaded file`` useTransparentCompiler editedFile =
+[<InlineData(false, "b.fsx", true)>]
+[<InlineData(true, "b.fsx", true)>]
+[<InlineData(false, "c.fsx", true)>]
+[<InlineData(true, "c.fsx", true)>]
+[<InlineData(false, "b.fsx", false)>]
+[<InlineData(true, "b.fsx", false)>]
+[<InlineData(false, "c.fsx", false)>]
+[<InlineData(true, "c.fsx", false)>]
+let ``Script closure follows a change in a loaded file`` useTransparentCompiler editedFile addResolvedReference =
     task {
         let path = writeScriptsThatLoadEachOther ()
         let checker = createCheckerReadingDisk useTransparentCompiler
@@ -1565,14 +1574,40 @@ let ``Script closure follows a change in a loaded file`` useTransparentCompiler 
 
         do! assertSameAsFreshChecker ()
 
-        // The resolved reference changes the project references, so the project is set up again from the script closure.
         let originalText = File.ReadAllText(path editedFile)
-        let references = $"#r @\"{typeof<FactAttribute>.Assembly.Location}\"\n#r \"DoesNotExist.dll\"\n"
-        File.WriteAllText(path editedFile, originalText.Insert(originalText.IndexOf '\n' + 1, references))
+        let references = if addResolvedReference then resolvedAndUnresolvedReferences else unresolvedReference
+        File.WriteAllText(path editedFile, insertAfterFirstLine originalText references)
         do! assertSameAsFreshChecker ()
 
         File.WriteAllText(path editedFile, originalText)
         do! assertSameAsFreshChecker ()
+    }
+
+[<Fact>]
+let ``Script closure follows saving an edited buffer of a loaded file`` () =
+    task {
+        let path = writeScriptsThatLoadEachOther ()
+        let buffers = ConcurrentDictionary<string, string>()
+
+        let getSource fileName =
+            async {
+                match buffers.TryGetValue fileName with
+                | true, text -> return Some(SourceText.ofString text)
+                | _ -> return Some(SourceText.ofString (File.ReadAllText fileName))
+            }
+
+        let checker = FSharpChecker.Create(useTransparentCompiler = true, documentSource = DocumentSource.Custom getSource)
+        let! _ = checkProjectOfA checker path
+
+        let edited = insertAfterFirstLine (File.ReadAllText(path "b.fsx")) resolvedAndUnresolvedReferences
+        buffers[path "b.fsx"] <- edited
+        let! _ = checkProjectOfA checker path
+
+        File.WriteAllText(path "b.fsx", edited)
+        let! actual = checkProjectOfA checker path
+        let! expected = checkProjectOfA (createCheckerReadingDisk true) path
+        Assert.Contains("DoesNotExist.dll", String.concat "\n" expected)
+        Assert.Equal<string[]>(expected, actual)
     }
 
 [<Fact>]
@@ -1588,7 +1623,7 @@ let ``Script closure is recomputed only when a loaded file changes`` () =
         File.WriteAllText(path "b.fsx", "module B\n#load \"c.fsx\"\nlet x = C.z + 1")
         let! _ = checkProjectOfA checker path
 
-        check "a.fsx" [ Requested; Started; Finished; Requested; Requested; Weakened; Requested; Started; Finished ]
+        check "a.fsx" [ Requested; Started; Finished; Requested; Requested; Requested; Weakened; Requested; Started; Finished; Requested ]
     }
 
 [<Fact>]
