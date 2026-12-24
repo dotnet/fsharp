@@ -479,16 +479,20 @@ type internal FSharpCompletionProvider
                             insertionPoint
 
                     let finalSourceText, changedSpanStartPos =
-                        OpenDeclarationHelper.insertOpenDeclaration textWithItemCommitted ctx ns
+                        OpenDeclarationHelper.insertOpenDeclaration parseResults.ParseTree textWithItemCommitted ctx ns
 
-                    let fullChangingSpan = TextSpan.FromBounds(changedSpanStartPos, item.Span.End)
+                    // Where no open can go above the use, as for an attribute on the header of a module, the name is qualified.
+                    if changedSpanStartPos > item.Span.Start then
+                        return CompletionChange.Create(TextChange(item.Span, $"{ns}.{nameInCode}"))
+                    else
+                        let fullChangingSpan = TextSpan.FromBounds(changedSpanStartPos, item.Span.End)
 
-                    let changedSpan =
-                        TextSpan.FromBounds(changedSpanStartPos, item.Span.End + (finalSourceText.Length - sourceText.Length))
+                        let changedSpan =
+                            TextSpan.FromBounds(changedSpanStartPos, item.Span.End + (finalSourceText.Length - sourceText.Length))
 
-                    let changedText = finalSourceText.ToString(changedSpan)
+                        let changedText = finalSourceText.ToString(changedSpan)
 
-                    return CompletionChange.Create(TextChange(fullChangingSpan, changedText)).WithNewPosition(Nullable(changedSpan.End))
+                        return CompletionChange.Create(TextChange(fullChangingSpan, changedText)).WithNewPosition(Nullable(changedSpan.End))
         }
 
     override _.GetChangeAsync(document, item, _, cancellationToken) : Task<CompletionChange> =

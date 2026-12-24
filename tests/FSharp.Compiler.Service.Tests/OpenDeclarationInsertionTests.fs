@@ -189,6 +189,25 @@ module M = let x = (* body
     let pos = findOpenInsertion OpenStatementInsertionPoint.Nearest "test.fs" source "System.IO"
     Assert.Equal((2, 11), pos)
 
+[<Fact>]
+let ``Open goes in front of a module abbreviation that starts a nested module`` () =
+    let source = """module Top
+
+module M =
+    module L = Microsoft.FSharp.Collections.List
+    let x = System.IO.File.ReadAllText "a"
+"""
+    let pos = findOpenInsertion OpenStatementInsertionPoint.Nearest "test.fs" source "System.IO"
+    Assert.Equal((4, 4), pos)
+
+[<Fact>]
+let ``Open goes in front of a module abbreviation on the line of the nested module`` () =
+    let source =
+        "module Top\nmodule M = module L = Microsoft.FSharp.Collections.List\n           let x = Console.WriteLine 42\n"
+
+    let pos = findOpenInsertion OpenStatementInsertionPoint.Nearest "test.fs" source "System"
+    Assert.Equal((2, 11), pos)
+
 [<Theory>]
 [<InlineData("module M = let y = 1", 2)>]
 [<InlineData("[<Obsolete>] module M = let y = 1", 2)>]
@@ -196,6 +215,12 @@ module M = let x = (* body
 let ``Open stays out of a nested module declared on one line that the use is not in`` (nestedModule: string, useLine: int) =
     let source = $"module Top\nlet x = Console.WriteLine 42\n{nestedModule}\n"
     let pos = findOpenInsertionAt useLine OpenStatementInsertionPoint.Nearest "test.fs" source "System"
+    Assert.Equal((2, 0), pos)
+
+[<Fact>]
+let ``Open stays out of an attributed nested module for a use in its attribute when its body starts below`` () =
+    let source = "module Top\n[<Obsolete>] module M =\n    let y = 1\n"
+    let pos = findOpenInsertionFrom (Position.mkPos 2 2) OpenStatementInsertionPoint.Nearest "test.fs" source "System"
     Assert.Equal((2, 0), pos)
 
 [<Theory>]

@@ -11,6 +11,7 @@ open Microsoft.CodeAnalysis
 open Microsoft.CodeAnalysis.Text
 open FSharp.Compiler.Diagnostics
 open FSharp.Compiler.EditorServices
+open FSharp.Compiler.Syntax
 open FSharp.Compiler.Text
 open FSharp.Compiler.Text
 open FSharp.Compiler.Text.Range
@@ -231,7 +232,14 @@ module internal RoslynHelpers =
         Async.Start(computation, cancellationToken)
 
 module internal OpenDeclarationHelper =
-    let getOpenDeclarationChange (sourceText: SourceText) (ctx: InsertionContext) (ns: string) : TextChange =
+    let private startsDeclaration (parseTree: ParsedInput) (position: pos) =
+        (position, parseTree)
+        ||> ParsedInput.exists (fun _ node ->
+            match node with
+            | SyntaxNode.SynModule decl -> Position.posEq decl.Range.Start position
+            | _ -> false)
+
+    let getOpenDeclarationChange (parseTree: ParsedInput) (sourceText: SourceText) (ctx: InsertionContext) (ns: string) : TextChange =
         let getLineStr line =
             if line >= 0 && line < sourceText.Lines.Count then
                 sourceText.Lines[line].ToString().Trim()
@@ -271,7 +279,11 @@ module internal OpenDeclarationHelper =
 
         let openLine = $"{margin}open {ns}{lineBreak}"
 
-        if textBeforeDeclaration.Length > 0 then
+        // Other text before the column is a comment or a directive, which the open goes above.
+        if
+            textBeforeDeclaration.Length > 0
+            && startsDeclaration parseTree (Position.mkPos (line.LineNumber + 1) column)
+        then
             TextChange(
                 TextSpan(line.Start + textBeforeDeclaration.Length, column - textBeforeDeclaration.Length),
                 lineBreak + openLine + lineBreak + margin
@@ -285,8 +297,8 @@ module internal OpenDeclarationHelper =
     /// <param name="sourceText">SourceText.</param>
     /// <param name="ctx">Insertion context. Typically returned from tryGetInsertionContext</param>
     /// <param name="ns">Namespace to open.</param>
-    let insertOpenDeclaration (sourceText: SourceText) (ctx: InsertionContext) (ns: string) : SourceText * int =
-        let change = getOpenDeclarationChange sourceText ctx ns
+    let insertOpenDeclaration (parseTree: ParsedInput) (sourceText: SourceText) (ctx: InsertionContext) (ns: string) : SourceText * int =
+        let change = getOpenDeclarationChange parseTree sourceText ctx ns
         sourceText.WithChanges change, change.Span.Start
 
 // http://www.fssnip.net/7S3/title/Intersperse-a-list

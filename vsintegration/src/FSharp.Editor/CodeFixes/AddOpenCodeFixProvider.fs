@@ -30,19 +30,26 @@ type internal AddOpenCodeFixProvider [<ImportingConstructor>] (assemblyContentPr
             Changes = [ TextChange(context.Span, qualifier) ]
         }
 
-    let openNamespaceFix ctx name ns multipleNames sourceText =
+    // An open below the use would not bring the name into scope, as for an attribute on the header of a module.
+    let tryOpenNamespaceFix (context: CodeFixContext) parseTree ctx name ns multipleNames sourceText =
         let displayText = $"open {ns}" + (if multipleNames then " (" + name + ")" else "")
 
-        let change = OpenDeclarationHelper.getOpenDeclarationChange sourceText ctx ns
+        let change =
+            OpenDeclarationHelper.getOpenDeclarationChange parseTree sourceText ctx ns
 
-        {
-            Name = CodeFix.AddOpen
-            Message = fixUnderscoresInMenuText displayText
-            Changes = [ change ]
-        }
+        if change.Span.Start > context.Span.Start then
+            None
+        else
+            Some
+                {
+                    Name = CodeFix.AddOpen
+                    Message = fixUnderscoresInMenuText displayText
+                    Changes = [ change ]
+                }
 
     let getSuggestionsAsCodeFixes
         (context: CodeFixContext)
+        (parseTree: ParsedInput)
         (sourceText: SourceText)
         (candidates: (InsertionContextEntity * InsertionContext) list)
         =
@@ -61,7 +68,7 @@ type internal AddOpenCodeFixProvider [<ImportingConstructor>] (assemblyContentPr
                 let multipleNames = names |> Array.length > 1
                 names |> Seq.map (fun (name, ctx) -> ns, name, ctx, multipleNames))
             |> Seq.concat
-            |> Seq.map (fun (ns, name, ctx, multipleNames) -> openNamespaceFix ctx name ns multipleNames sourceText)
+            |> Seq.choose (fun (ns, name, ctx, multipleNames) -> tryOpenNamespaceFix context parseTree ctx name ns multipleNames sourceText)
 
             candidates
             |> Seq.filter (fun (entity, _) -> not (entity.LastIdent.StartsWith "op_")) // Don't include qualified operator names. The resultant codefix won't compile because it won't be an infix operator anymore.
@@ -234,7 +241,7 @@ type internal AddOpenCodeFixProvider [<ImportingConstructor>] (assemblyContentPr
 
                                     entity, insertionContext))
                             |> Seq.toList
-                            |> getSuggestionsAsCodeFixes context sourceText
+                            |> getSuggestionsAsCodeFixes context parseResults.ParseTree sourceText
                             |> Seq.tryHead))
 
                     |> ValueOption.ofOption

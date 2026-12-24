@@ -409,7 +409,9 @@ let ``ordinary imports stay in the consuming namespace`` (name: string, ns: stri
             ($"{ns}.{name}".Split '.')
             OpenStatementInsertionPoint.TopLevel
 
-    let actual, _ = OpenDeclarationHelper.insertOpenDeclaration text context ns
+    let actual, _ =
+        OpenDeclarationHelper.insertOpenDeclaration parse.ParseTree text context ns
+
     Assert.Equal(withOpen true ns code, actual.ToString())
     assertCompiles (actual.ToString())
 

@@ -2498,19 +2498,10 @@ module ParsedInput =
                             )
                     | _ -> ()
 
-        let tryGetFirstDeclStart decls =
+        let tryGetFirstDeclStart (decls: SynModuleDecl list) =
             match decls with
             | [] -> ValueNone
-            | firstDecl :: _ ->
-                match firstDecl with
-                | SynModuleDecl.NestedModule(range = r)
-                | SynModuleDecl.Let(range = r)
-                | SynModuleDecl.Expr(range = r)
-                | SynModuleDecl.Types(range = r)
-                | SynModuleDecl.Exception(range = r)
-                | SynModuleDecl.Open(range = r)
-                | SynModuleDecl.HashDirective(range = r) -> ValueSome r.Start
-                | _ -> ValueNone
+            | firstDecl :: _ -> ValueSome firstDecl.Range.Start
 
         let rec skipTrailingBlockComments (firstDeclStart: pos voption) line =
             match
@@ -2603,9 +2594,10 @@ module ParsedInput =
                     let struct (lineAboveBody, bodyColumn) =
                         bodyAnchor headerLine firstDeclStart moduleBodyIndentation
 
+                    // Before the body, the header line holds only attributes, which an `open` inside would not cover.
                     let useMayBeInModuleAttribute =
-                        firstDeclStart
-                        |> ValueOption.exists (fun start -> start.Line = headerLine && posLt currentPos start)
+                        currentLine = headerLine
+                        && firstDeclStart |> ValueOption.forall (posLt currentPos)
                         && attributes
                            |> List.exists (fun attributeList -> attributeList.Range.EndLine = headerLine)
 

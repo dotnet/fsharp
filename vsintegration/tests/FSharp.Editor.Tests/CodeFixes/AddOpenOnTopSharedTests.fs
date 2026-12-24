@@ -59,3 +59,24 @@ let ``Fixes FS0039 for missing opens - block comment ending the header shares it
     expectOpenSystemInBothModes
         "module Module1 (* header\n*) let x = Console.WriteLine 42\n"
         "module Module1 (* header\n*)\n   open System\n\n   let x = Console.WriteLine 42\n"
+
+[<Theory>]
+[<InlineData("// header")>]
+[<InlineData("(* header *)")>]
+[<InlineData("(* header\n   more *)")>]
+let ``Fixes FS0039 for missing opens - comment between the header of a nested module and its body`` (comment: string) =
+    expectOpenSystem
+        (modeOf false)
+        $"module Top\n\nmodule M =\n{comment}\n    let x = Console.WriteLine 42\n"
+        $"module Top\n\nmodule M =\n\n    open System\n\n{comment}\n    let x = Console.WriteLine 42\n"
+
+[<Fact>]
+let ``Qualifies the name in an attribute on the header of a module, where no open can precede it`` () =
+    Assert.Equal(
+        Some
+            {
+                Message = "System.Obsolete"
+                FixedCode = "[<System.Obsolete>] module Top\nlet x = 1\n"
+            },
+        codeFix |> tryFix "[<Obsolete>] module Top\nlet x = 1\n" (modeOf false)
+    )
