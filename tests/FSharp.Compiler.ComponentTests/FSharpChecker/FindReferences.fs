@@ -2,6 +2,7 @@ module FSharpChecker.FindReferences
 
 open System.Threading.Tasks
 open Xunit
+open Internal.Utilities.Library
 open FSharp.Compiler.CodeAnalysis
 open FSharp.Compiler.CodeAnalysis.ProjectSnapshot
 open FSharp.Compiler.Text
@@ -89,6 +90,28 @@ let testFindAllRefs source symbolName assertion =
 /// Shorthand for find-all-references tests expecting minimum count.
 let testFindAllRefsMin source symbolName minCount =
     testFindAllRefs source symbolName (expectMinRefs minCount)
+
+[<Fact>]
+let ``All uses are found when the key store of a file is a section`` () : Task =
+    task {
+        let count = 6000
+
+        let source =
+            seq {
+                "module Test"
+                "let value = 1"
+
+                for i in 1..count do
+                    $"let x{i} = value"
+            }
+            |> String.concat "\n"
+
+        let! references = findRefsInFile "test.fs" source "value"
+        Assert.Equal(count + 1, Seq.length references)
+
+        // The store holds the range of every use, so it is at the threshold or above.
+        Assert.True(Seq.length references * sizeof<range> >= LOH_SIZE_THRESHOLD_BYTES)
+    }
 
 /// https://github.com/dotnet/fsharp/issues/13199
 let reproSourceCode = """
