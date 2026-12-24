@@ -116,20 +116,21 @@ type private DiffTestHarness(?otherOptions: string array) =
 
         tcGlobals, implFile
 
+    member _.Diff baseline updated =
+        let tcGlobals, baselineImpl = baseline
+        let _, updatedImpl = updated
+        diffImplementationFile tcGlobals baselineImpl updatedImpl
+
     member _.ReadDefinitions() =
+        let compileArgs = args |> Array.filter (fun arg -> not (arg.StartsWith("--doc:", StringComparison.Ordinal)))
         let diagnostics, error =
-            checker.Compile(Array.append [| "fsc.exe" |] args)
+            checker.Compile(Array.append [| "fsc.exe" |] compileArgs)
             |> Async.RunSynchronouslyImmediate
 
         Assert.True(error.IsNone && File.Exists dllPath, $"{diagnostics}")
         use stream = File.OpenRead dllPath
         use reader = new PEReader(stream)
         readDefinitionTokens (reader.GetMetadataReader())
-
-    member _.Diff baseline updated =
-        let tcGlobals, baselineImpl = baseline
-        let _, updatedImpl = updated
-        diffImplementationFile tcGlobals baselineImpl updatedImpl
 
     interface IDisposable with
         member _.Dispose() =
