@@ -3666,13 +3666,22 @@ type NonLocalEntityRef =
             else None)
         |> ValueOption.ofOption
 
-    /// Find the module or namespace at the given path when a type with the same path shadows it.
+    /// Find the module or namespace at path[i..] below the given module or namespace, skipping types that shadow them.
+    static member TryDerefModuleOrNamespacePath(path: string[], i: int, entity: Entity) =
+        if i >= path.Length then ValueSome entity
+        else
+            entity.ModuleOrNamespaceType.AllEntities
+            |> Seq.tryPick (fun e ->
+                if e.IsModuleOrNamespace && (e.LogicalName = path[i] || e.CompiledName = path[i]) then
+                    NonLocalEntityRef.TryDerefModuleOrNamespacePath(path, (i+1), e) |> ValueOption.toOption
+                else None)
+            |> ValueOption.ofOption
+
+    /// Find the module or namespace at the given path when a type with the same path, or a type on the path, shadows it.
     member nleref.TryDerefShadowedModuleOrNamespace() =
         let (NonLocalEntityRef(ccu, path)) = nleref
-        let last = path.Length - 1
-        if last < 0 || ccu.IsUnresolvedReference then ValueNone else
-        NonLocalEntityRef.TryDerefEntityPath(ccu, path[0..last-1], 0, ccu.Contents)
-        |> ValueOption.bind (fun (parent: Entity) -> NonLocalEntityRef.TryDerefShadowedModuleOrNamespacePath(ccu, path, last, parent))
+        if ccu.IsUnresolvedReference then ValueNone
+        else NonLocalEntityRef.TryDerefModuleOrNamespacePath(path, 0, ccu.Contents)
 
 #if !NO_TYPEPROVIDERS
     /// Try to find the entity corresponding to the given path, using type-providers to link the data

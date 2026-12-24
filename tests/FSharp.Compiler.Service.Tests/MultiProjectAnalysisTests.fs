@@ -8,8 +8,10 @@ open System.Collections.Generic
 open FSharp.Compiler.CodeAnalysis
 open FSharp.Compiler.Diagnostics
 open FSharp.Compiler.IO
+open FSharp.Compiler.NameResolution
 open FSharp.Compiler.Symbols
 open FSharp.Compiler.Text
+open FSharp.Compiler.TypedTreeBasics
 open FSharp.Compiler.Service.Tests.Common
 open TestFramework
 
@@ -724,30 +726,33 @@ let ``Test multi project 2 all symbols`` () =
 
 let duplicateEntityNameCases : obj array seq =
     seq {
-        for file1, file2, app, libError in
-            [ "namespace Lib\ntype T = T1", "namespace Lib\ntype T = T2", "T1\nlet _ = T2", 249
-              "namespace Lib\nmodule M = let x = 1", "namespace Lib\ntype M = M1", "M.x\nlet _ = M1", 250
-              "namespace Lib.N\ntype U = U1", "namespace Lib\ntype N = N1", "N.U1\nlet _ = N1", 3889
-              "namespace Lib\ntype M = M1", "namespace Lib\nmodule M = let x = 1", "M1\nlet _ = M.x", 250
-              "namespace Lib\ntype N = N1", "namespace Lib.N\ntype U = U1", "N1\nlet _ = N.U1", 3889
-              "namespace Lib.N\ntype U = U1", "namespace Lib\nmodule N = let x = 1", "N.U1\nlet _ = N.x", 247
-              "namespace Lib\nmodule N = let x = 1", "namespace Lib.N\ntype U = U1", "N.x\nlet _ = N.U1", 247
-              "module Lib.M\nlet x = 1", "module Lib.M\nlet y = 1", "M.x\nlet _ = M.y", 248
-              "namespace Lib\ntype T = T1\nmodule V = let v = T1", "namespace Lib\ntype T = T2", "V.v", 249
-              "namespace Lib\ntype T = T1\nmodule V = let v = T1", "namespace Lib\nmodule T = let x = 1", "V.v", 250
-              "namespace Lib\ntype N = N1\nmodule V = let v = N1", "namespace Lib.N\ntype U = U1", "V.v", 3889
-              "namespace Lib\nmodule M = type U = U1\nmodule V = let v = M.U1", "namespace Lib\ntype M = M1", "V.v", 250
-              "namespace Lib\ntype M = M1", "namespace Lib\nmodule M = type U = U1\nmodule V = let v = M.U1", "V.v", 250
-              "namespace Lib.N\ntype U = U1\nnamespace Lib\nmodule V = let v = N.U1", "namespace Lib\ntype N = N1", "V.v", 3889
-              "namespace Lib\ntype N = N1", "namespace Lib.N\ntype U = U1\nnamespace Lib\nmodule V = let v = N.U1", "V.v", 3889 ] do
+        for files, app, libErrors in
+            [ [ "namespace Lib\ntype T = T1"; "namespace Lib\ntype T = T2" ], "T1\nlet _ = T2", [ 249 ]
+              [ "namespace Lib\nmodule M = let x = 1"; "namespace Lib\ntype M = M1" ], "M.x\nlet _ = M1", [ 250 ]
+              [ "namespace Lib.N\ntype U = U1"; "namespace Lib\ntype N = N1" ], "N.U1\nlet _ = N1", [ 3889 ]
+              [ "namespace Lib\ntype M = M1"; "namespace Lib\nmodule M = let x = 1" ], "M1\nlet _ = M.x", [ 250 ]
+              [ "namespace Lib\ntype N = N1"; "namespace Lib.N\ntype U = U1" ], "N1\nlet _ = N.U1", [ 3889 ]
+              [ "namespace Lib.N\ntype U = U1"; "namespace Lib\nmodule N = let x = 1" ], "N.U1\nlet _ = N.x", [ 247 ]
+              [ "namespace Lib\nmodule N = let x = 1"; "namespace Lib.N\ntype U = U1" ], "N.x\nlet _ = N.U1", [ 247 ]
+              [ "module Lib.M\nlet x = 1"; "module Lib.M\nlet y = 1" ], "M.x\nlet _ = M.y", [ 248 ]
+              [ "namespace Lib\ntype T = T1\nmodule V = let v = T1"; "namespace Lib\ntype T = T2" ], "V.v", [ 249 ]
+              [ "namespace Lib\ntype T = T1\nmodule V = let v = T1"; "namespace Lib\nmodule T = let x = 1" ], "V.v", [ 250 ]
+              [ "namespace Lib\ntype N = N1\nmodule V = let v = N1"; "namespace Lib.N\ntype U = U1" ], "V.v", [ 3889 ]
+              [ "namespace Lib\nmodule M = type U = U1\nmodule V = let v = M.U1"; "namespace Lib\ntype M = M1" ], "V.v", [ 250 ]
+              [ "namespace Lib\ntype M = M1"; "namespace Lib\nmodule M = type U = U1\nmodule V = let v = M.U1" ], "V.v", [ 250 ]
+              [ "namespace Lib.N\ntype U = U1\nnamespace Lib\nmodule V = let v = N.U1"; "namespace Lib\ntype N = N1" ], "V.v", [ 3889 ]
+              [ "namespace Lib\ntype N = N1"; "namespace Lib.N\ntype U = U1\nnamespace Lib\nmodule V = let v = N.U1" ], "V.v", [ 3889 ]
+              [ "namespace Lib.N\ntype U = U1"; "namespace Lib\ntype N = N1"; "namespace Lib.N\ntype V = V1" ], "N.U1\nlet _ = N.V1", [ 3889 ]
+              [ "namespace Lib\ntype M = M1\nnamespace Lib\nmodule M = let x = 1"; "namespace Lib\ntype M = M2\nnamespace Lib\nmodule M = let y = 1" ], "M.x\nlet _ = M.y", [ 249; 250 ]
+              [ "namespace Lib.N\nmodule M = let x = 1"; "namespace Lib.N\ntype M = M1"; "namespace Lib\ntype N = N1" ], "N.M.x", [ 250; 3889 ] ] do
             for useTransparentCompiler in [ false; true ] do
-                [| box file1; file2; $"module App\nopen Lib\nlet _ = {app}"; libError; useTransparentCompiler |]
+                [| box (List.toArray files); $"module App\nopen Lib\nlet _ = {app}"; List.toArray libErrors; useTransparentCompiler |]
     }
 
 [<Theory>]
 [<MemberData(nameof duplicateEntityNameCases)>]
 let ``Issue 16970 - duplicate entity names in referenced project do not crash dependent project``
-        (file1: string, file2: string, app: string, libError: int, useTransparentCompiler: bool) =
+        (files: string[], app: string, libErrors: int[], useTransparentCompiler: bool) =
     let checker = FSharpChecker.Create(useTransparentCompiler = useTransparentCompiler)
 
     let mkOptions sources =
@@ -762,22 +767,33 @@ let ``Issue 16970 - duplicate entity names in referenced project do not crash de
         let args = mkProjectCommandLineArgs (dllName, [||])
         dllName, { checker.GetProjectOptionsFromCommandLineArgs(Path.ChangeExtension(baseName, ".fsproj"), args) with SourceFiles = fileNames }
 
-    let libDll, libOptions = mkOptions [| file1; file2 |]
+    let libDll, libOptions = mkOptions files
     let _, appOptions = mkOptions [| app |]
     let appOptions =
         { appOptions with
             OtherOptions = Array.append appOptions.OtherOptions [| "-r:" + libDll |]
             ReferencedProjects = [| FSharpReferencedProject.FSharpReference(libDll, libOptions) |] }
 
-    let errorNumbers (options: FSharpProjectOptions) ignoredFiles =
+    let check (options: FSharpProjectOptions) ignoredFiles =
         let results = checker.ParseAndCheckProject(options) |> Async.RunSynchronouslyImmediate
-        results.Diagnostics
-        |> Array.filter (fun d -> d.Severity = FSharpDiagnosticSeverity.Error && not (Array.contains d.FileName ignoredFiles))
-        |> Array.map _.ErrorNumber
+        let errorNumbers =
+            results.Diagnostics
+            |> Array.filter (fun d -> d.Severity = FSharpDiagnosticSeverity.Error && not (Array.contains d.FileName ignoredFiles))
+            |> Array.map _.ErrorNumber
+        results, errorNumbers
 
-    errorNumbers libOptions [||] |> shouldEqual [| libError |]
+    snd (check libOptions [||]) |> Array.distinct |> Array.sort |> shouldEqual (Array.sort libErrors)
     // TransparentCompiler reports some library diagnostics (e.g. FS0239) against the app project.
-    errorNumbers appOptions libOptions.SourceFiles |> shouldEqual [||]
+    let appResults, appErrors = check appOptions libOptions.SourceFiles
+    appErrors |> shouldEqual [||]
+
+    // Name resolution hands out pre-resolved value references; relink them as the metadata reader would.
+    for symbolUse in appResults.GetAllUsesOfAllSymbols() do
+        match symbolUse.Symbol.Item with
+        | Item.Value vref when not vref.IsLocalRef ->
+            let relinked = mkNonLocalValRef vref.nlr.EnclosingEntity.nlr vref.nlr.ItemKey
+            relinked.Deref.Stamp |> shouldEqual vref.Stamp
+        | _ -> ()
 
 //------------------------------------------------------------------------------------
 

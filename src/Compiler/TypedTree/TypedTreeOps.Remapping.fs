@@ -601,41 +601,57 @@ module internal SignatureOps =
 
             // Clashing modules and namespaces are merged. A clashing type is kept unchanged and wins over a module
             // or namespace, because union cases, fields, members and values refer to it by stamp. The losing module
-            // or namespace is kept last, so lookups still find the type but its contents remain in the signature.
-            let isShadowedByType (mty: ModuleOrNamespaceType) (tab: NameMap<Entity>) (e: Entity) =
-                match tab.TryGetValue e.LogicalName with
-                | true, other when e.IsModuleOrNamespace && not other.IsModuleOrNamespace ->
-                    not (
-                        mty.AllEntities
-                        |> Seq.exists (fun o -> o.IsModuleOrNamespace && o.LogicalName = e.LogicalName)
-                    )
+            // or namespace is kept after all types, so lookups still find the type but its contents remain in the
+            // signature. Hence a name maps to a module or namespace only if no type has that name.
+            let isTypeName (tab: NameMap<Entity>) name =
+                match tab.TryGetValue name with
+                | true, e -> not e.IsModuleOrNamespace
                 | _ -> false
+
+            let tryFindModuleOrNamespace (mty: ModuleOrNamespaceType) (tab: NameMap<Entity>) name =
+                match tab.TryGetValue name with
+                | true, e when e.IsModuleOrNamespace -> ValueSome e
+                | true, _ ->
+                    mty.AllEntities
+                    |> Seq.tryFind (fun e -> e.IsModuleOrNamespace && e.LogicalName = name)
+                    |> ValueOption.ofOption
+                | _ -> ValueNone
+
+            let isShadowed (e: Entity) =
+                isTypeName tab1 e.LogicalName || isTypeName tab2 e.LogicalName
+
+            let merge (e1: Entity) =
+                match tryFindModuleOrNamespace mty2 tab2 e1.LogicalName with
+                | ValueSome e2 -> CombineEntities path e1 e2
+                | ValueNone -> e1
+
+            let isOnlyIn2 (e2: Entity) =
+                (tryFindModuleOrNamespace mty1 tab1 e2.LogicalName).IsNone
 
             let entities =
                 [
                     for e1 in mty1.AllEntities do
                         match tab2.TryGetValue e1.LogicalName with
-                        | true, e2 ->
-                            if obj.ReferenceEquals(tab1[e1.LogicalName], e1) then
-                                ReportDuplicateEntity path e1 e2
+                        | true, e2 when obj.ReferenceEquals(tab1[e1.LogicalName], e1) -> ReportDuplicateEntity path e1 e2
+                        | _ -> ()
 
-                            match e1.IsModuleOrNamespace, e2.IsModuleOrNamespace with
-                            | true, true -> yield CombineEntities path e1 e2
-                            | true, false -> ()
-                            | false, _ -> yield e1
-                        | _ -> yield e1
+                        if not e1.IsModuleOrNamespace then
+                            yield e1
+                        elif not (isShadowed e1) then
+                            yield merge e1
 
                     for e2 in mty2.AllEntities do
-                        match tab1.TryGetValue e2.LogicalName with
-                        | true, _ when e2.IsModuleOrNamespace -> ()
-                        | _ -> yield e2
+                        if not e2.IsModuleOrNamespace then
+                            yield e2
+                        elif not (isShadowed e2) && isOnlyIn2 e2 then
+                            yield e2
 
                     for e1 in mty1.AllEntities do
-                        if isShadowedByType mty2 tab2 e1 then
-                            yield e1
+                        if e1.IsModuleOrNamespace && isShadowed e1 then
+                            yield merge e1
 
                     for e2 in mty2.AllEntities do
-                        if isShadowedByType mty1 tab1 e2 then
+                        if e2.IsModuleOrNamespace && isShadowed e2 && isOnlyIn2 e2 then
                             yield e2
                 ]
 
