@@ -385,11 +385,11 @@ type CallArg = { Group: int; Elem: int; Arg: Expr; Limit: Limit }
 /// Whether a call result may capture the address of a local, or a Span-like value or byref that refers to one, through this argument.
 /// The address of a Span-like value itself is never captured: no field can hold a byref to a Span-like type.
 let ArgMayCaptureLocal cenv m (arg: Expr) limit =
+    (MayReferToLocal limit || (HasLimitFlag LimitFlags.ByRef limit && limit.IsLocal)) &&
     let g = cenv.g
     let argTy = tyOfExpr g arg
     if isByrefTy g argTy then
-        MayReferToLocal limit ||
-        (HasLimitFlag LimitFlags.ByRef limit && limit.IsLocal && not (isSpanLikeTy g m (destByrefTy g argTy)))
+        MayReferToLocal limit || not (isSpanLikeTy g m (destByrefTy g argTy))
     else
         isSpanLikeTy g m argTy && HasLimitFlag LimitFlags.LocalReferringSpanLike limit
 
@@ -401,8 +401,8 @@ let MayCaptureLocal cenv m returnTy argMayCaptureLocal (args: CallArg list) =
 
 /// Check a call that may store an argument referring to the address of a local, such as 'copy &dst (Span<int>(&x))',
 /// into a Span-like value passed by mutable reference, including a receiver that is not readonly.
-let CheckLocalStoredThroughArgs cenv env m isReadonlyReceiver argMayCaptureLocal (args: CallArg list) =
-    if cenv.g.langVersion.SupportsFeature LanguageFeature.WarnOnSpanOverLocalEscape && args |> List.exists argMayCaptureLocal then
+let CheckLocalStoredThroughArgs cenv env m isReadonlyReceiver argMayBeStored (args: CallArg list) =
+    if cenv.g.langVersion.SupportsFeature LanguageFeature.WarnOnSpanOverLocalEscape && args |> List.exists argMayBeStored then
         let g = cenv.g
         let args = List.indexed args
         let mutable reported = false
@@ -413,7 +413,7 @@ let CheckLocalStoredThroughArgs cenv env m isReadonlyReceiver argMayCaptureLocal
                 not (isInByrefTy g argTy) &&
                 isSpanLikeTy g m (destByrefTy g argTy) &&
                 not (pos = 0 && isReadonlyReceiver ())
-            if isDestination && args |> List.exists (fun (srcPos, src) -> srcPos <> pos && argMayCaptureLocal src) then
+            if isDestination && args |> List.exists (fun (srcPos, src) -> srcPos <> pos && argMayBeStored src) then
                 match TryLocalTarget cenv env arg.Arg with
                 | ValueSome v -> MarkLocalReferring cenv v
                 | ValueNone ->
@@ -1271,14 +1271,14 @@ and CheckCallLimitArgs cenv env m returnTy limitArgs argsMayReferToLocal mayCapt
         { scope = 1; flags = LimitFlags.None }
 
 /// Check call arguments, including the return argument.
-and CheckCall cenv env m returnTy args ctxts argMayCaptureLocal ctxt =
+and CheckCall cenv env m returnTy args ctxts argMayCaptureLocal argMayBeStored ctxt =
     let argLimits, callArgs = CheckCallArgs cenv env 0 args ctxts
     let limitArgs = CombineLimits argLimits
-    CheckLocalStoredThroughArgs cenv env m (fun () -> false) argMayCaptureLocal callArgs
+    CheckLocalStoredThroughArgs cenv env m (fun () -> false) argMayBeStored callArgs
     CheckCallLimitArgs cenv env m returnTy limitArgs (MayReferToLocal limitArgs) (MayCaptureLocal cenv m returnTy argMayCaptureLocal callArgs) ctxt
 
 /// Check call arguments, including the return argument. The receiver argument is handled differently.
-and CheckCallWithReceiver cenv env m returnTy args ctxts isReadonlyReceiver argMayCaptureLocal ctxt =
+and CheckCallWithReceiver cenv env m returnTy args ctxts isReadonlyReceiver argMayCaptureLocal argMayBeStored ctxt =
     match args with
     | [] -> failwith "CheckCallWithReceiver: Argument list is empty."
     | receiverArg :: args ->
@@ -1303,7 +1303,7 @@ and CheckCallWithReceiver cenv env m returnTy args ctxts isReadonlyReceiver argM
                 { Group = 0; Elem = 0; Arg = receiverArg; Limit = receiverLimit } :: callArgs
             else
                 callArgs
-        CheckLocalStoredThroughArgs cenv env m isReadonlyReceiver argMayCaptureLocal callArgs
+        CheckLocalStoredThroughArgs cenv env m isReadonlyReceiver argMayBeStored callArgs
         let argsMayReferToLocal = MayReferToLocal limitArgs || MayReferToLocal receiverLimit
         CheckCallLimitArgs cenv env m returnTy limitArgs argsMayReferToLocal (MayCaptureLocal cenv m returnTy argMayCaptureLocal callArgs) ctxt
 
@@ -1751,9 +1751,9 @@ and CheckApplication cenv env expr (f, tyargs, argsl, m) ctxt =
     // An F# struct member may return a Span-like value over a field of its receiver, so the receiver is an ordinary argument.
     let argMayCaptureLocal arg = ArgMayCaptureLocal cenv m arg.Arg arg.Limit && not (isOutParam arg)
     if hasReceiver then
-        CheckCallWithReceiver cenv env m returnTy argsl ctxts (fun () -> false) argMayCaptureLocal ctxt
+        CheckCallWithReceiver cenv env m returnTy argsl ctxts (fun () -> false) argMayCaptureLocal argMayCaptureLocal ctxt
     else
-        CheckCall cenv env m returnTy argsl ctxts argMayCaptureLocal ctxt
+        CheckCall cenv env m returnTy argsl ctxts argMayCaptureLocal argMayCaptureLocal ctxt
 
 and CheckLambda cenv env expr (argvs, m, bodyTy) =
     let valReprInfo = ValReprInfo ([], [argvs |> List.map (fun _ -> ValReprInfo.unnamedTopArg1)], ValReprInfo.unnamedRetVal)
@@ -1929,21 +1929,38 @@ and CheckExprOp cenv env (op, tyargs, args, m) ctxt expr =
             | ValueSome (_, methDef) when isUnscopedRef methDef.CustomAttrs -> ArgMayCaptureLocal cenv m arg.Arg arg.Limit
             | _ -> ReceiverMayCaptureLocal arg.Limit
 
+        // A 'ref' or 'in' parameter can escape through the return value, but not into another argument.
+        let paramMayBeStored i (arg: CallArg) =
+            paramMayCaptureLocal i arg &&
+            match tdefAndMethDef.Force() with
+            | ValueSome (_, methDef) ->
+                match List.tryItem i methDef.Parameters with
+                | Some p when (match stripILModifiedFromTy p.Type with ILType.Byref _ -> true | _ -> false) && not (isUnscopedRef p.CustomAttrs) ->
+                    MayReferToLocal arg.Limit
+                | _ -> true
+            | ValueNone -> true
+
         let argMayCaptureLocal (arg: CallArg) =
+            ArgMayCaptureLocal cenv m arg.Arg arg.Limit &&
             if arg.Group < thisArgCount then receiverMayCaptureLocal arg
             else paramMayCaptureLocal (arg.Group - thisArgCount) arg
+
+        let argMayBeStored (arg: CallArg) =
+            ArgMayCaptureLocal cenv m arg.Arg arg.Limit &&
+            if arg.Group < thisArgCount then receiverMayCaptureLocal arg
+            else paramMayBeStored (arg.Group - thisArgCount) arg
 
         match retTypes with
         | [ty] when ctxt.PermitOnlyReturnable && isByrefLikeTy g m ty ->
             if hasReceiver then
-                CheckCallWithReceiver cenv env m returnTy args argContexts isReadonlyReceiver argMayCaptureLocal ctxt
+                CheckCallWithReceiver cenv env m returnTy args argContexts isReadonlyReceiver argMayCaptureLocal argMayBeStored ctxt
             else
-                CheckCall cenv env m returnTy args argContexts argMayCaptureLocal ctxt
+                CheckCall cenv env m returnTy args argContexts argMayCaptureLocal argMayBeStored ctxt
         | _ ->
             if hasReceiver then
-                CheckCallWithReceiver cenv env m returnTy args argContexts isReadonlyReceiver argMayCaptureLocal PermitByRefExpr.Yes
+                CheckCallWithReceiver cenv env m returnTy args argContexts isReadonlyReceiver argMayCaptureLocal argMayBeStored PermitByRefExpr.Yes
             else
-                CheckCall cenv env m returnTy args argContexts argMayCaptureLocal PermitByRefExpr.Yes
+                CheckCall cenv env m returnTy args argContexts argMayCaptureLocal argMayBeStored PermitByRefExpr.Yes
 
     | TOp.Tuple tupInfo, _, _ when not (evalTupInfoIsStruct tupInfo) ->
         match ctxt with

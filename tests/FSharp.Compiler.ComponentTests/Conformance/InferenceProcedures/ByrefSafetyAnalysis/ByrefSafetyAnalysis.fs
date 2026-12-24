@@ -1138,6 +1138,11 @@ let read (input: byref<Span<int>>) =
     let mutable n = 0
     tryRead &input &n
     n
+let tryReadRef (input: byref<Span<int>>) (n: byref<int>) = n <- input.Length
+let readRef (input: byref<Span<int>>) =
+    let mutable n = 0
+    tryReadRef &input &n
+    n
 let cmp (a: inref<Span<int>>) (b: Span<int>) = a.Length + b.Length
 let compare (a: inref<Span<int>>) =
     let mutable x = 1
@@ -1149,7 +1154,7 @@ type Holder =
 let leakReceiver (h: byref<Holder>) =
     let mutable x = 1
     h.Set(Span<int>(&x))
-"""             [ 8, 5, 8, 30; 11, 5, 11, 37; 21, 5, 21, 6; 39, 5, 39, 25 ]
+"""             [ 8, 5, 8, 30; 11, 5, 11, 37; 21, 5, 21, 6; 32, 5, 32, 25; 44, 5, 44, 25 ]
             case "preview" """
 module M
 open System
@@ -1378,6 +1383,20 @@ let nestedCopy () : Outer =
     copy &o.I.S (Span<int>(&x))
     o
 """             [ 21, 5, 21, 20; 31, 5, 31, 6 ]
+            case "preview" """
+module M
+open System
+let bump (h: byref<CsHolder>) =
+    let mutable c = 0
+    h.Bump(&c)
+    c
+let peek (h: byref<CsHolder>) =
+    let mutable c = 0
+    h.Peek(&c)
+let tryRead (s: byref<Span<int>>) =
+    let mutable v = 0
+    if Lib.TryRead(&s, &v) then v else 0
+"""             []
             case "11.0" """module M
 open System
 let direct () : Span<int> =
@@ -1399,6 +1418,7 @@ public static class Lib {
     public static Span<int> UnscopedOut([UnscopedRef] out int x) { x = 0; return new Span<int>(ref x); }
     public static Span<int> Copy(scoped ref Span<int> s) => s;
     public static Span<int> ScopedAddr(scoped ref int x) => default;
+    public static bool TryRead(ref Span<int> s, ref int result) { result = s.Length; return true; }
 }
 public class Inst {
     public Span<int> Out(out int x) { x = 0; return default; }
@@ -1408,6 +1428,8 @@ public class Inst {
 public ref struct CsHolder {
     public Span<int> S;
     public void Set(Span<int> s) { S = s; }
+    public void Bump(ref int c) { c++; }
+    public void Peek(in int v) { }
     [UnscopedRef] public ref Span<int> Get() => ref S;
 }
 public interface IScoped { Span<int> Pass(scoped in Span<int> s); }
