@@ -91,8 +91,51 @@ type internal FSharpSignatureHelpProvider [<ImportingConstructor>] (serviceProvi
                 "System.Decimal"
             ]
 
+    static let fsharpPrimitiveAbbreviations =
+        [
+            "bool", "System.Boolean"
+            "char", "System.Char"
+            "string", "System.String"
+            "sbyte", "System.SByte"
+            "int8", "System.SByte"
+            "byte", "System.Byte"
+            "uint8", "System.Byte"
+            "int16", "System.Int16"
+            "uint16", "System.UInt16"
+            "int", "System.Int32"
+            "int32", "System.Int32"
+            "uint", "System.UInt32"
+            "uint32", "System.UInt32"
+            "int64", "System.Int64"
+            "uint64", "System.UInt64"
+            "nativeint", "System.IntPtr"
+            "unativeint", "System.UIntPtr"
+            "float32", "System.Single"
+            "single", "System.Single"
+            "float", "System.Double"
+            "double", "System.Double"
+            "decimal", "System.Decimal"
+        ]
+        |> List.map (fun (abbrev, name) -> $"Microsoft.FSharp.Core.{abbrev}", name)
+        |> Map.ofList
+
+    static let fsharpArraySuffix = " Microsoft.FSharp.Core.array"
+
+    /// "System.Boolean" for "Microsoft.FSharp.Core.bool Microsoft.FSharp.Core.array" or "System.Boolean[]".
+    static let paramArrayElementTypeName (arrayTypeName: string) =
+        let elementTypeName =
+            if arrayTypeName.EndsWith(fsharpArraySuffix, StringComparison.Ordinal) then
+                ValueSome(arrayTypeName.Substring(0, arrayTypeName.Length - fsharpArraySuffix.Length))
+            elif arrayTypeName.EndsWith("[]", StringComparison.Ordinal) then
+                ValueSome(arrayTypeName.Substring(0, arrayTypeName.Length - 2))
+            else
+                ValueNone
+
+        elementTypeName
+        |> ValueOption.map (fun name -> fsharpPrimitiveAbbreviations |> Map.tryFind name |> Option.defaultValue name)
+
     /// False only when the argument is a primitive that no conversion turns into the primitive parameter type.
-    static let argumentTypeMayFit (argTy: FSharpType) (p: MethodGroupItemParameter) =
+    static let argumentTypeMayFit (argTy: FSharpType) (paramTypeName: string) =
         let argTy = argTy.StripAbbreviations()
 
         let argTypeName =
@@ -103,13 +146,13 @@ type internal FSharpSignatureHelpProvider [<ImportingConstructor>] (serviceProvi
 
         match argTypeName with
         | Some argTypeName when
-            argTypeName <> p.CanonicalTypeTextForSorting
+            argTypeName <> paramTypeName
             && primitiveTypeNames.Contains argTypeName
-            && primitiveTypeNames.Contains p.CanonicalTypeTextForSorting
+            && primitiveTypeNames.Contains paramTypeName
             ->
             not (
                 unconvertibleTypeNames.Contains argTypeName
-                || unconvertibleTypeNames.Contains p.CanonicalTypeTextForSorting
+                || unconvertibleTypeNames.Contains paramTypeName
             )
         | _ -> true
 
@@ -267,13 +310,21 @@ type internal FSharpSignatureHelpProvider [<ImportingConstructor>] (serviceProvi
                         let isRequired i (p: MethodGroupItemParameter) =
                             not p.IsOptional && i <> paramArrayIndex
 
+                        let paramTypeNameAt i =
+                            if paramArrayIndex >= 0 && i >= paramArrayIndex then
+                                paramArrayElementTypeName parameters[paramArrayIndex].CanonicalTypeTextForSorting
+                            elif i < parameters.Length then
+                                ValueSome parameters[i].CanonicalTypeTextForSorting
+                            else
+                                ValueNone
+
                         let argTypesFit =
                             positionalArgTypes
                             |> Array.indexed
                             |> Array.forall (fun (i, argTy) ->
-                                i >= parameters.Length
-                                || i = paramArrayIndex
-                                || argTy |> Option.forall (fun ty -> argumentTypeMayFit ty parameters[i]))
+                                match argTy, paramTypeNameAt i with
+                                | Some ty, ValueSome paramTypeName -> argumentTypeMayFit ty paramTypeName
+                                | _ -> true)
 
                         let requiredParamsCovered =
                             parameters
@@ -288,7 +339,11 @@ type internal FSharpSignatureHelpProvider [<ImportingConstructor>] (serviceProvi
 
                         if
                             (paramArrayIndex >= 0 || argumentCount <= parameters.Length)
-                            && namedArgs |> Array.forall (fun name -> Array.contains name paramNames)
+                            && namedArgs
+                               |> Array.forall (fun name ->
+                                   match Array.tryFindIndex ((=) name) paramNames with
+                                   | Some i -> i >= positionalArgCount
+                                   | None -> false)
                         then
                             ValueSome(struct (argTypesFit, requiredParamsCovered, positionalArgsFillRequiredOnly))
                         else

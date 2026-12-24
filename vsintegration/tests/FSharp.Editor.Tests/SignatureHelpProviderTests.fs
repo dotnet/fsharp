@@ -300,6 +300,10 @@ System.Console.WriteLine(format="Hello, {0}",arg0="World")
     [<InlineData("this.Bar(0, ", "this.Bar(0, ", "a b c")>]
     [<InlineData("this.Qux(1, 2, rest = [||])", "this.Qux(1, 2, rest", "a b rest")>]
     [<InlineData("this.Quux(0, c = true)", "this.Quux(0, c", "a c d e")>]
+    [<InlineData("this.Pa(1, \"\", 2)", "this.Pa(1, \"\", 2", "a b rest")>]
+    [<InlineData("this.Pa(1, true, false)", "this.Pa(1, true, false", "a rest")>]
+    [<InlineData("this.Pa(1, \"\", [| 2 |])", "this.Pa(1, \"\", [| 2 |]", "a b rest")>]
+    [<InlineData("this.Nm(0, a = 1)", "this.Nm(0, a", "x a c")>]
     let ``Selected overload with named arguments`` (call: string, marker: string, expectedParameters: string) =
         let fileContents =
             $"""
@@ -312,6 +316,10 @@ type Foo() =
     member _.Qux(a: int, b: int, rest: int[]) = ()
     member _.Quux(a: int, b: int, c: bool) = ()
     member _.Quux(a: int, ?c: bool, ?d: int, ?e: int) = ()
+    member _.Pa(a: int, [<System.ParamArray>] rest: bool[]) = ()
+    member _.Pa(a: int, b: string, [<System.ParamArray>] rest: int[]) = ()
+    member _.Nm(a: int, ?b: string) = ()
+    member _.Nm(x: int, ?a: int, ?c: int) = ()
     member this.Test() =
         {call}
 """
