@@ -97,11 +97,82 @@ type ConstrainedExtensions =
 
 namespace App
 
+[<Measure>]
+type m
+
 [<Struct>]
 type Cell<'T> = {{ Value: 'T }}
 
 module Use =
     let constrained (x: Cell<{valueType}>) = x.Constrained()
+"""
+
+let private unmanagedOnBoxOf valueType =
+    $"""namespace Lib
+
+open System.Runtime.CompilerServices
+
+[<Extension>]
+type ConstrainedExtensions =
+    [<Extension>]
+    static member Constrained<'T when 'T : unmanaged>(value: 'T) = value
+
+namespace App
+
+[<Struct>]
+type Box<'T> = Box of 'T
+
+module Use =
+    let constrained (x: Box<{valueType}>) = x.Constrained()
+"""
+
+let private constrainedSequenceOf elementType =
+    $"""namespace Lib
+
+open System.Runtime.CompilerServices
+
+[<Extension>]
+type ConstrainedExtensions =
+    [<Extension>]
+    static member Constrained<'T when 'T : struct>(values: seq<'T>) = values
+
+namespace App
+
+module Use =
+    let constrained (xs: seq<{elementType}>) = xs.Constrained()
+"""
+
+let private shoutOn accessibility parameterType receiverType =
+    $"""namespace Lib
+
+open System.Runtime.CompilerServices
+
+[<Extension>]
+type ShoutExtensions =
+    [<Extension>]
+    static member {accessibility}Shout(value: {parameterType}) = string value
+
+namespace App
+
+module Use =
+    let loud (x: {receiverType}) = x.Shout()
+"""
+
+let private shoutFromModule attributes =
+    $"""namespace Lib
+
+{attributes}module Extensions =
+    open System.Runtime.CompilerServices
+
+    [<Extension>]
+    type ShoutExtensions =
+        [<Extension>]
+        static member Shout(value: string) = value
+
+namespace App
+
+module Use =
+    let loud (s: string) = s.Shout()
 """
 
 let extensionOpens =
@@ -154,6 +225,75 @@ let extensionOpens =
             ("a C# extension on an unmanaged type parameter does not extend a struct with a managed field",
              unmanagedOnStructOf "string",
              [||])
+
+            ("a C# extension on an object extends an anonymous record", shoutOn "" "obj" "{| A: int |}", [| "open Lib" |])
+
+            ("a C# extension on an object extends a tuple", shoutOn "" "obj" "int * int", [| "open Lib" |])
+
+            ("a private C# extension method is not offered", shoutOn "private " "string" "string", [||])
+
+            ("a C# extension in a module is opened with the module", shoutFromModule "", [| "open Lib.Extensions" |])
+
+            ("a C# extension in an AutoOpen module is also opened with its namespace",
+             shoutFromModule "[<AutoOpen>]\n",
+             [| "open Lib"; "open Lib.Extensions" |])
+
+            ("a C# extension in a module that requires qualified access is not offered",
+             shoutFromModule "[<RequireQualifiedAccess>]\n",
+             [||])
+
+            ("a C# extension on a struct type parameter does not extend a nullable value",
+             constrainedOn "struct" "System.Nullable<int>",
+             [||])
+
+            ("a C# extension on a struct type parameter extends a struct tuple",
+             constrainedOn "struct" "struct (int * int)",
+             [| "open Lib" |])
+
+            ("a C# extension on a struct type parameter extends a struct anonymous record",
+             constrainedOn "struct" "struct {| A: int |}",
+             [| "open Lib" |])
+
+            ("a C# extension on an int enum type parameter extends an int enum",
+             constrainedOn "enum<int>" "System.DayOfWeek",
+             [| "open Lib" |])
+
+            ("a C# extension on a long enum type parameter does not extend an int enum",
+             constrainedOn "enum<int64>" "System.DayOfWeek",
+             [||])
+
+            ("a C# extension on an event delegate type parameter extends an event handler",
+             constrainedOn "delegate<System.EventArgs, unit>" "System.EventHandler",
+             [| "open Lib" |])
+
+            ("a C# extension on a delegate type parameter does not extend a delegate of other arguments",
+             constrainedOn "delegate<string, unit>" "System.EventHandler",
+             [||])
+
+            ("a C# extension on an unmanaged type parameter extends a struct tuple of numbers",
+             constrainedOn "unmanaged" "struct (int * int)",
+             [| "open Lib" |])
+
+            ("a C# extension on an unmanaged type parameter does not extend a struct tuple with a string",
+             constrainedOn "unmanaged" "struct (int * string)",
+             [||])
+
+            // The compiler takes any imported struct for an unmanaged one.
+            ("a C# extension on an unmanaged type parameter extends an imported struct",
+             constrainedOn "unmanaged" "System.Collections.Generic.KeyValuePair<int, string>",
+             [| "open Lib" |])
+
+            ("a C# extension on an unmanaged type parameter extends a struct union of numbers", unmanagedOnBoxOf "int", [| "open Lib" |])
+
+            ("a C# extension on an unmanaged type parameter does not extend a struct union with a string", unmanagedOnBoxOf "string", [||])
+
+            ("a C# extension on an unmanaged type parameter extends a struct of measured numbers",
+             unmanagedOnCellOf "float<m>",
+             [| "open Lib" |])
+
+            ("a C# extension on a sequence of structs extends a sequence of numbers", constrainedSequenceOf "int", [| "open Lib" |])
+
+            ("a C# extension on a sequence of structs does not extend a sequence of strings", constrainedSequenceOf "string", [||])
 
             ("only the modules whose F# extension member extends the receiver",
              """module Module1
