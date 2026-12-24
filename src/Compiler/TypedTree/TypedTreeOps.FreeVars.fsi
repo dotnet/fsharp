@@ -84,7 +84,8 @@ module internal FreeTypeVars =
     val CollectLocalsWithStackGuardAndExprCache: unit -> FreeVarOptions
 
     /// Like 'CollectLocalsWithStackGuardAndExprCache', but collects only the free locals satisfying the filter,
-    /// so the cached sets stay small when a pass only cares about a few locals. Bypasses the shared per-binding caches.
+    /// so the cached sets stay small when a pass only cares about a few locals. Collects no free type variables
+    /// and bypasses the shared per-binding caches.
     val CollectFilteredLocalsWithStackGuardAndExprCache: localFilter: (Val -> bool) -> FreeVarOptions
 
     val CollectTypars: FreeVarOptions

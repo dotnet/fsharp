@@ -242,6 +242,8 @@ module internal FreeTypeVars =
     let CollectFilteredLocalsWithStackGuardAndExprCache localFilter =
         { CollectLocalsWithStackGuardAndExprCache() with
             canCache = false
+            collectInTypes = false
+            includeTypars = false
             localFilter = Some localFilter
         }
 
