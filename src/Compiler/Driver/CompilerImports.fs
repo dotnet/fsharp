@@ -1437,13 +1437,16 @@ and [<Sealed>] TcImports
     /// silently mix their ccus
     let stamp = newStamp ()
 
+    let implicitLoads = ConcurrentDictionary<string, obj>(StringComparer.Ordinal)
+
     //---- Start protected by tciLock -------
     let mutable resolutions = initialResolutions
     let mutable dllInfos: ImportedBinary list = []
     let mutable dllTable: NameMap<ImportedBinary> = NameMap.empty
     let mutable ccuInfos: ImportedAssembly list = []
     let mutable ccuTable: NameMap<ImportedAssembly> = NameMap.empty
-    let mutable ccuThunks = ResizeArray<CcuThunk * (unit -> unit)>()
+    // One entry per metadata object: the pass that dequeues it is the only one running its fixup
+    let mutable ccuThunks = ResizeArray<CcuThunk[] * (unit -> unit)>()
     let mutable ccuRegistrations = 0
     let disposeActions = ResizeArray()
     let disposeTypeProviderActions = ResizeArray()
@@ -1470,11 +1473,20 @@ and [<Sealed>] TcImports
         CheckDisposed()
         (disposal :> IDisposable).Dispose()
 
+    let hasUnresolved (thunks: CcuThunk[]) =
+        thunks |> Array.exists _.IsUnresolvedReference
+
+    /// Call after the first run of `fixup`, so no pass can run it concurrently with that run.
+    let queueOrphanFixup (thunks: CcuThunk[]) fixup =
+        if hasUnresolved thunks then
+            tciLock.AcquireLock(fun tcitok ->
+                RequireTcImportsLock(tcitok, ccuThunks)
+                ccuThunks.Add(thunks, fixup))
+
     /// Puts the still unresolved entries back into ccuThunks. With `retry`, it returns them instead when a ccu
     /// was registered since `registrationsAtStart`, as that ccu may resolve them.
-    let requeueUnresolved retry registrationsAtStart (contents: (CcuThunk * (unit -> unit))[]) =
-        let unresolved =
-            contents |> Array.filter (fun (ccuThunk, _) -> ccuThunk.IsUnresolvedReference)
+    let requeueUnresolved retry registrationsAtStart (contents: (CcuThunk[] * (unit -> unit))[]) =
+        let unresolved = contents |> Array.filter (fst >> hasUnresolved)
 
         tciLock.AcquireLock(fun tcitok ->
             RequireTcImportsLock(tcitok, ccuThunks)
@@ -1488,12 +1500,12 @@ and [<Sealed>] TcImports
     // The fixups run outside tciLock: they can import assemblies on pool threads that take the lock.
     // Concurrent and nested passes see an empty queue, so each pass retries its own entries after registrations.
     let fixupOrphanCcus () =
-        let rec fixup (contents: (CcuThunk * (unit -> unit))[], registrationsAtStart) =
+        let rec fixup (contents: (CcuThunk[] * (unit -> unit))[], registrationsAtStart) =
             let mutable completed = false
 
             try
-                for ccuThunk, func in contents do
-                    if ccuThunk.IsUnresolvedReference then
+                for thunks, func in contents do
+                    if hasUnresolved thunks then
                         func ()
 
                 completed <- true
@@ -2481,16 +2493,12 @@ and [<Sealed>] TcImports
 
                             let fixupThunk () =
                                 data.OptionalFixup(fun nm -> availableToOptionalCcu (tcImports.FindCcu(ctok, m, nm, lookupOnly = false)))
+                                |> ignore
 
+                            fixupThunk ()
                             // Make a note of all ccuThunks that may still need to be fixed up when other dlls are loaded
-                            tciLock.AcquireLock(fun tcitok ->
-                                RequireTcImportsLock(tcitok, ccuThunks)
-
-                                for ccuThunk in data.FixupThunks do
-                                    if ccuThunk.IsUnresolvedReference then
-                                        ccuThunks.Add(ccuThunk, (fun () -> fixupThunk () |> ignore)))
-
-                            Some(fixupThunk ()))
+                            queueOrphanFixup data.FixupThunks fixupThunk
+                            Some data.RawData)
 
                 let ccuinfo =
                     {
@@ -2546,12 +2554,7 @@ and [<Sealed>] TcImports
                         |> ignore
 
                     fixupThunk ()
-
-                    for ccuThunk in data.FixupThunks do
-                        if ccuThunk.IsUnresolvedReference then
-                            tciLock.AcquireLock(fun tcitok ->
-                                RequireTcImportsLock(tcitok, ccuThunks)
-                                ccuThunks.Add(ccuThunk, fixupThunk)))
+                    queueOrphanFixup data.FixupThunks fixupThunk)
 #if !NO_TYPEPROVIDERS
             ccuRawDataAndInfos |> List.iter (fun (_, _, phase2) -> phase2 ())
 #endif
@@ -2874,10 +2877,11 @@ and [<Sealed>] TcImports
                 tcImports.TryFindExistingFullyQualifiedPathBySimpleAssemblyName assemblyName
                 |> Option.defaultValue (assemblyName + ".dll")
 
-            if tryFile dllPath then
-                ()
-            else
-                tryFile (assemblyName + ".exe") |> ignore
+            // Concurrent fixup passes can ask for the same assembly. A second one waits outside tciLock and
+            // reuses the first one's registration, so both get the same ccu.
+            lock (implicitLoads.GetOrAdd(assemblyName, fun _ -> obj ())) (fun () ->
+                if not (tcImports.IsAlreadyRegistered assemblyName) && not (tryFile dllPath) then
+                    tryFile (assemblyName + ".exe") |> ignore)
 
 #if !NO_TYPEPROVIDERS
     member tcImports.TryFindProviderGeneratedAssemblyByName(ctok, assemblyName: string) : Assembly option =

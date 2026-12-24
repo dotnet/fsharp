@@ -807,9 +807,12 @@ module FsiTests =
         |> outputOfSuccess
         |> fun output -> Assert.Contains("a=7", output)
 
-    [<Fact>]
-    let ``issue 20966 - orphan reference resolved by a ccu that a nested import registers is fixed up`` () =
-        runFsiScript [] (directives "dir1" [ "PInner"; "POuter" ] + ";;\n" + directives "dir4" [] + directives "dir2" [ "Q" ] + ";;\nprintfn \"a=%d\" ((PInner.make ()).Y + (POuter.make ()).N)\n")
+    // Sequential resolution queues PInner first, so its Inner lookup fails before POuter registers Inner.
+    [<Theory>]
+    [<InlineData("--parallelreferenceresolution")>]
+    [<InlineData("--parallelcompilation-")>]
+    let ``issue 20966 - orphan reference resolved by a ccu that a nested import registers is fixed up`` (option: string) =
+        runFsiScript [ option ] (directives "dir1" [ "PInner"; "POuter" ] + ";;\n" + directives "dir4" [] + directives "dir2" [ "Q" ] + ";;\nprintfn \"a=%d\" ((PInner.make ()).Y + (POuter.make ()).N)\n")
         |> outputOfSuccess
         |> fun output -> Assert.Contains("a=7", output)
 
