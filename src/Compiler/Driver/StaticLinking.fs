@@ -1047,18 +1047,12 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                                             ]
                                 )
 
-                            let specializedMembers = specializedMembers rootStaticLinkMap
-
-                            // Helper copies in place and specialized members refer to this copy from outside its enclosing types.
-                            let referencedFromOutside =
-                                not (helpersInPlace.IsEmpty && specializedMembers.IsEmpty)
-
-                            ((ilTgtTyRef, ilTypeDef, referencedFromOutside),
+                            ((ilTgtTyRef, ilTypeDef),
                              [
                                  for helper, _, _ as copy in helpersInPlace do
                                      (helper, copyOf copy)
                              ],
-                             specializedMembers)
+                             specializedMembers rootStaticLinkMap)
                     ]
                     |> List.unzip3
 
@@ -1082,10 +1076,14 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
 
                 let pathOf (tref: ILTypeRef) = [ yield! tref.Enclosing; tref.Name ]
 
+                // Provided definitions outside the scopes enclosing a relocated root, such as helpers (or their copies)
+                // staying in place, still refer to it.
                 let withAssemblyAccess (tdef: ILTypeDef) =
                     match tdef.Access with
-                    | ILTypeDefAccess.Nested(ILMemberAccess.Private | ILMemberAccess.Family | ILMemberAccess.FamilyAndAssembly | ILMemberAccess.CompilerControlled) ->
+                    | ILTypeDefAccess.Nested(ILMemberAccess.Private | ILMemberAccess.CompilerControlled) ->
                         tdef.WithAccess(ILTypeDefAccess.Nested ILMemberAccess.Assembly)
+                    | ILTypeDefAccess.Nested(ILMemberAccess.Family | ILMemberAccess.FamilyAndAssembly) ->
+                        tdef.WithAccess(ILTypeDefAccess.Nested ILMemberAccess.FamilyOrAssembly)
                     | _ -> tdef
 
                 // Implant all the generated type definitions into the ilxMainModule (generating a new ilxMainModule)
@@ -1093,16 +1091,12 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
 
                     let newTypeDefs =
                         (ilxMainModule.TypeDefs, generatedILTypeDefs)
-                        ||> List.fold (fun acc (ilTgtTyRef, td, referencedFromOutside) ->
+                        ||> List.fold (fun acc (ilTgtTyRef, td) ->
                             if debugStaticLinking then
                                 printfn "implanting '%s' at '%s'" td.Name ilTgtTyRef.QualifiedName
 
                             let acc = implantTypeDef ilGlobals false acc ilTgtTyRef.Enclosing td
-
-                            if referencedFromOutside then
-                                updateTypeDefAt withAssemblyAccess withAssemblyAccess acc ilTgtTyRef.Enclosing
-                            else
-                                acc)
+                            updateTypeDefAt withAssemblyAccess withAssemblyAccess acc ilTgtTyRef.Enclosing)
 
                     let newTypeDefs =
                         (newTypeDefs, specializedMembersRelocated)

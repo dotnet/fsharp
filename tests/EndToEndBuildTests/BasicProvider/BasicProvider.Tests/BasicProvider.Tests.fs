@@ -38,17 +38,21 @@ let ``Can access properties of generative provider 4`` () =
     Assert.Equal(obj.Property4, 4)
 
 
-module private PrivateModule =
-    type Private1 = BasicProvider.GenerativeType
-    type Private2 = BasicProvider.GenerativeType
-
 type Duplicated1 = BasicProvider.GenerativeType
 type Duplicated2 = BasicProvider.GenerativeType
 
 module OtherModule =
     type Duplicated3 = BasicProvider.GenerativeType
 
-let duplicatedRoots = [ typeof<Duplicated1>; typeof<Duplicated2>; typeof<OtherModule.Duplicated3> ]
+module private PrivateModule1 =
+    type Private = BasicProvider.GenerativeType
+
+// Declared last, so that other provided types refer to this copy.
+module private PrivateModule2 =
+    type Private = BasicProvider.GenerativeType
+
+let duplicatedRoots =
+    [ typeof<Duplicated1>; typeof<Duplicated2>; typeof<OtherModule.Duplicated3>; typeof<PrivateModule1.Private>; typeof<PrivateModule2.Private> ]
 
 let duplicatedTypes =
     [ for t in duplicatedRoots do
@@ -89,7 +93,7 @@ let ``Attribute arguments of a duplicated generative type name provided types th
 
 [<Fact>]
 let ``Duplicated generative types are distinct and keep their behaviour`` () =
-    Assert.Equal(6, duplicatedTypes |> List.map (fun (t, _, _) -> t) |> List.distinct |> List.length)
+    Assert.Equal(10, duplicatedTypes |> List.map (fun (t, _, _) -> t) |> List.distinct |> List.length)
     Assert.Equal("inst", Duplicated1().MyProperty)
     Assert.Equal("static", Duplicated2.MyStaticProperty)
     Assert.Equal("meth", OtherModule.Duplicated3().MyMethod())
@@ -131,7 +135,7 @@ let ``Members of types staying in place are specialized for each duplicated gene
 
 [<Fact>]
 let ``Copies of a duplicated generative type in a private module stay accessible to their helpers`` () =
-    let p1, p2 = PrivateModule.Private1(), PrivateModule.Private2()
+    let p1, p2 = PrivateModule1.Private(), PrivateModule2.Private()
     Assert.Equal("secret", p1.RevealViaUtilHelper())
     Assert.Equal("secret", p2.RevealViaUtilHelper())
     Assert.Same(p1, p1.RevealOwnerViaUtilHelper())
