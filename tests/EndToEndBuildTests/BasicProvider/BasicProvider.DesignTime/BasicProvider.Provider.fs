@@ -89,7 +89,7 @@ type BasicGenerativeProvider (config : TypeProviderConfig) as this =
         t
 
     // A generative type declared several times by the consumer, see https://github.com/dotnet/fsharp/issues/37
-    let generativeType =
+    let generativeType, generativeMatcher =
         let asm = ProvidedAssembly()
         let t = ProvidedTypeDefinition(asm, ns, "GenerativeType", Some typeof<obj>, isErased=false)
         let proxy = ProvidedTypeDefinition(asm, ns, "GenerativeTypeProxy", Some typeof<obj>, isErased=false)
@@ -102,7 +102,8 @@ type BasicGenerativeProvider (config : TypeProviderConfig) as this =
                 member _.Constructor = proxyAttributeCtorT
                 member _.ConstructorArguments = [| CustomAttributeTypedArgument(typeT, proxy) |] :> _
                 member _.NamedArguments = [||] :> _ }
-        t.AddMember(ProvidedConstructor([], invokeCode = fun _ -> <@@ () @@>))
+        let ctor = ProvidedConstructor([], invokeCode = fun _ -> <@@ () @@>)
+        t.AddMember ctor
         t.AddMember(ProvidedProperty("MyProperty", typeof<string>, getterCode = fun _ -> <@@ "inst" @@>))
         t.AddMember(ProvidedProperty("MyStaticProperty", typeof<string>, isStatic = true, getterCode = fun _ -> <@@ "static" @@>))
         t.AddMember(ProvidedMethod("MyMethod", [], typeof<string>, invokeCode = fun _ -> <@@ "meth" @@>))
@@ -124,11 +125,23 @@ type BasicGenerativeProvider (config : TypeProviderConfig) as this =
         helperNamesake.SetAttributes(TypeAttributes.NotPublic ||| TypeAttributes.Class)
         t.AddMember helperNamesake
         t.AddMember(ProvidedMethod("MakeHelper", [], typeof<obj>, invokeCode = fun args -> Expr.Coerce(Expr.NewObject(helperCtor, [ args.[0] ]), typeof<obj>)))
-        asm.AddTypes [ t; proxy; helper ]
-        t
+        // A non-public helper nested in a public type that stays in place
+        let util = ProvidedTypeDefinition(asm, ns, "GenerativeUtil", Some typeof<obj>, isErased=false)
+        let utilHelper = ProvidedTypeDefinition("Helper", Some typeof<obj>, isErased=false)
+        utilHelper.SetAttributes(TypeAttributes.NestedAssembly ||| TypeAttributes.Class)
+        let utilHelperCtor = ProvidedConstructor([ ProvidedParameter("owner", t) ], invokeCode = fun _ -> <@@ () @@>)
+        utilHelper.AddMember utilHelperCtor
+        util.AddMember utilHelper
+        t.AddMember(ProvidedMethod("MakeUtilHelper", [], typeof<obj>, invokeCode = fun args -> Expr.Coerce(Expr.NewObject(utilHelperCtor, [ args.[0] ]), typeof<obj>)))
+        // Another generated type consuming the helper of the duplicated type
+        let matcher = ProvidedTypeDefinition(asm, ns, "GenerativeMatcher", Some typeof<obj>, isErased=false)
+        matcher.AddMember(ProvidedMethod("CastHelper", [ ProvidedParameter("value", typeof<obj>) ], typeof<obj>, isStatic = true, invokeCode = fun args -> Expr.Coerce(Expr.Coerce(args.[0], helper), typeof<obj>)))
+        matcher.AddMember(ProvidedMethod("NewOwner", [], typeof<obj>, isStatic = true, invokeCode = fun _ -> Expr.Coerce(Expr.NewObject(ctor, []), typeof<obj>)))
+        asm.AddTypes [ t; proxy; helper; util; matcher ]
+        t, matcher
 
     do
-        this.AddNamespace(ns, [myParamType; generativeType])
+        this.AddNamespace(ns, [myParamType; generativeType; generativeMatcher])
 
 /// A generative type that is in none of the provided assemblies, whose nested type comes from another provided assembly.
 type SyntheticContainerType(ns: string, name: string, asm: Assembly, baseType: System.Type, nested: System.Type[]) =
@@ -178,9 +191,16 @@ type MixedAssemblyProvider (config : TypeProviderConfig) =
             let captureThis = Expr.Lambda(Var("i", typeof<int>), Expr.Coerce(args.[0], typeof<obj>))
             <@@ List.head (List.map (%%captureThis : int -> obj) [ 0 ]) @@>))
         outer.AddMember child
-        asmB.AddTypes [ outer; other ]
+        // A non-public type staying in place, whose nested type is relocated under a synthetic container
+        let hidden = ProvidedTypeDefinition(asmB, ns, "BHidden", Some typeof<obj>, isErased=false)
+        hidden.SetAttributes(TypeAttributes.NotPublic ||| TypeAttributes.Class)
+        let hiddenChild = ProvidedTypeDefinition("N", Some typeof<obj>, isErased=false)
+        hiddenChild.AddMember(ProvidedConstructor([], invokeCode = fun _ -> <@@ () @@>))
+        hiddenChild.AddMember(ProvidedMethod("Self", [], hiddenChild, invokeCode = fun args -> args.[0]))
+        hidden.AddMember hiddenChild
+        asmB.AddTypes [ outer; other; hidden ]
 
-        inner.AddNamespace(ns, [ marker; outer; other ])
+        inner.AddNamespace(ns, [ marker; outer; other; hidden ])
 
     let invalidate = Event<System.EventHandler, System.EventArgs>()
 
@@ -194,7 +214,9 @@ type MixedAssemblyProvider (config : TypeProviderConfig) =
             let child = (innerType "BOuter").GetNestedType("BChild", BindingFlags.Public ||| BindingFlags.NonPublic)
             let marker = innerType "Marker"
             let container = SyntheticContainerType(ns, "Container", marker.Assembly, marker.BaseType, [| child |]) :> System.Type
-            let types = Array.append innerTypes [| container |]
+            let hiddenChild = (innerType "BHidden").GetNestedType("N", BindingFlags.Public ||| BindingFlags.NonPublic)
+            let hiddenContainer = SyntheticContainerType(ns, "HiddenContainer", marker.Assembly, marker.BaseType, [| hiddenChild |]) :> System.Type
+            let types = Array.append (innerTypes |> Array.filter (fun t -> t.Name <> "BHidden")) [| container; hiddenContainer |]
 
             { new IProvidedNamespace with
                 member _.NamespaceName = ns

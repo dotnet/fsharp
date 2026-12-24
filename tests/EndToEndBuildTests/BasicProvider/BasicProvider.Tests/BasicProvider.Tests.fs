@@ -103,6 +103,21 @@ let ``Closures capturing this in duplicated generative types capture their own c
     Assert.NotNull(d2.MakeHelper())
     Assert.NotNull(d3.MakeHelper())
 
+[<Fact>]
+let ``Non-public helpers nested in public types are copied with each duplicated generative type`` () =
+    Assert.NotNull(Duplicated1().MakeUtilHelper())
+    Assert.NotNull(Duplicated2().MakeUtilHelper())
+    Assert.NotNull(OtherModule.Duplicated3().MakeUtilHelper())
+
+type Matcher = BasicProvider.GenerativeMatcher
+
+[<Fact>]
+let ``Other generative types recognize the helpers of the duplicated generative type they refer to`` () =
+    let owner = Matcher.NewOwner()
+    Assert.Contains(owner.GetType(), duplicatedRoots)
+    let helper = owner.GetType().GetMethod("MakeHelper").Invoke(owner, [||])
+    Assert.Same(helper, Matcher.CastHelper helper)
+
 type MixedOther = BasicProvider.Mixed.BOther
 type MixedContainer = BasicProvider.Mixed.Container
 type MixedOuter = BasicProvider.Mixed.BOuter
@@ -114,3 +129,11 @@ let ``Child of a synthetic container from another provided assembly references r
     let viaContainer, viaOuter = MixedContainer.BChild(), MixedOuter.BChild()
     Assert.Same(viaContainer, viaContainer.SelfViaClosure())
     Assert.Same(viaOuter, viaOuter.SelfViaClosure())
+
+type Hidden1 = BasicProvider.Mixed.HiddenContainer
+type Hidden2 = BasicProvider.Mixed.HiddenContainer
+
+[<Fact>]
+let ``Duplicated children of a non-public type staying in place keep their own self references`` () =
+    Assert.IsType<Hidden1.N>(Hidden1.N().Self()) |> ignore
+    Assert.IsType<Hidden2.N>(Hidden2.N().Self()) |> ignore

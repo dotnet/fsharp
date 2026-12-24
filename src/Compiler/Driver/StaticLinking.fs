@@ -725,19 +725,44 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
 
                         trefs
 
-                    let topLevelTypeRef (tref: ILTypeRef) =
-                        match tref.Enclosing with
-                        | [] -> tref
-                        | enc :: _ -> mkILTyRef (tref.Scope, enc)
+                    let enclosingAndSelfTypeRefs (tref: ILTypeRef) =
+                        let names = [ yield! tref.Enclosing; tref.Name ]
 
-                    let tryFindHelperTypeDef tref =
-                        match allTypeDefsInProviderGeneratedAssemblies.TryGetValue tref with
-                        | true, tdef when
-                            tdef.Access = ILTypeDefAccess.Private
-                            && not (ilOrigTyRefsForProviderGeneratedTypesToRelocate.ContainsKey tref)
-                            ->
-                            ValueSome tdef
-                        | _ -> ValueNone
+                        [
+                            for i in 0 .. tref.Enclosing.Length -> mkILNestedTyRef (tref.Scope, List.take i names, names[i])
+                        ]
+
+                    let isRelocated tref =
+                        ilOrigTyRefsForProviderGeneratedTypesToRelocate.ContainsKey tref
+
+                    let rec withoutRelocatedNestedTypes (tref: ILTypeRef) (tdef: ILTypeDef) =
+                        tdef.With(
+                            nestedTypes =
+                                mkILTypeDefs
+                                    [
+                                        for ntdef in tdef.NestedTypes do
+                                            let ntref = mkILTyRefInTyRef (tref, ntdef.Name)
+
+                                            if not (isRelocated ntref) then
+                                                withoutRelocatedNestedTypes ntref ntdef
+                                    ]
+                        )
+
+                    // The outermost non-public definition staying in place that encloses 'tref', behind public ones only.
+                    let tryFindHelperOf tref =
+                        let rec loop trefs =
+                            match trefs with
+                            | [] -> ValueNone
+                            | tref :: rest ->
+                                match allTypeDefsInProviderGeneratedAssemblies.TryGetValue tref with
+                                | true, tdef when not (isRelocated tref) ->
+                                    match tdef.Access with
+                                    | ILTypeDefAccess.Public
+                                    | ILTypeDefAccess.Nested ILMemberAccess.Public -> loop rest
+                                    | _ -> ValueSome(struct (tref, tdef))
+                                | _ -> ValueNone
+
+                        loop (enclosingAndSelfTypeRefs tref)
 
                     // Non-public provided definitions that refer back into a relocated subtree, such as closures capturing 'this',
                     // must be copied into every copy of that subtree, each copy referring to its own helpers.
@@ -749,26 +774,24 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
 
                         let rec visit (trefs: seq<ILTypeRef>) =
                             for tref in trefs do
-                                let helper = topLevelTypeRef tref
-
-                                if not (helpers.ContainsKey helper) then
-                                    match tryFindHelperTypeDef helper with
-                                    | ValueSome tdef ->
-                                        let refs = typeRefsOf helper tdef
-                                        helpers[helper] <- struct (tdef, refs)
-                                        visit refs
-                                    | ValueNone -> ()
+                                match tryFindHelperOf tref with
+                                | ValueSome(struct (helper, tdef)) when not (helpers.ContainsKey helper) ->
+                                    let tdef = withoutRelocatedNestedTypes helper tdef
+                                    let refs = typeRefsOf helper tdef
+                                    helpers[helper] <- struct (tdef, refs)
+                                    visit refs
+                                | _ -> ()
 
                         for tref in subtreeOrigTyRefs do
                             match allTypeDefsInProviderGeneratedAssemblies.TryGetValue tref with
-                            | true, tdef -> visit (typeRefsOf tref tdef)
+                            | true, tdef -> visit (typeRefsOf tref (tdef.With(nestedTypes = emptyILTypeDefs)))
                             | _ -> ()
 
                         let dependents =
                             Collections.Generic.HashSet<ILTypeRef>(subtreeOrigTyRefs, HashIdentity.Structural)
 
                         let isDependent tref =
-                            dependents.Contains tref || dependents.Contains(topLevelTypeRef tref)
+                            enclosingAndSelfTypeRefs tref |> List.exists dependents.Contains
 
                         let mutable changed = true
 
@@ -807,9 +830,22 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                         Collections.Generic.Dictionary<ILTypeRef, (ILTypeRef * ILTypeDef) list>(HashIdentity.Structural)
 
                     // Helpers of a subtree relocated more than once are copied under each copy's root, with names that are
-                    // free among the root's nested types.
-                    let relocatedHelpers (ProviderGeneratedType(ilOrigTyRef, ilTgtTyRef, children)) subtreeOrigTyRefs =
-                        if subtreeOrigTyRefs |> List.exists (fun tref -> relocationCounts[tref] > 1) then
+                    // free among the root's nested types. The copy that 'staticLinkMap' targets keeps the helpers staying in
+                    // place, so that consumers outside the subtree, such as type tests, see the same helpers as that copy.
+                    let relocatedHelpers (ProviderGeneratedType(ilOrigTyRef, ilTgtTyRef, children)) subtree =
+                        let subtreeOrigTyRefs = List.map fst subtree
+
+                        let isTargetOfStaticLinkMap =
+                            subtree
+                            |> List.forall (fun (ilOrigTyRef, ilTgtTyRef) ->
+                                match staticLinkMap.TryGetValue ilOrigTyRef with
+                                | true, v -> v = ilTgtTyRef
+                                | _ -> true)
+
+                        if
+                            not isTargetOfStaticLinkMap
+                            && subtreeOrigTyRefs |> List.exists (fun tref -> relocationCounts[tref] > 1)
+                        then
                             let dependentHelpers =
                                 match dependentHelpersOfRoot.TryGetValue ilOrigTyRef with
                                 | true, dependentHelpers -> dependentHelpers
@@ -847,14 +883,14 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                                         (ilOrigTyRef, ilTgtTyRef)
                                 ]
 
-                            let helpers = relocatedHelpers node (List.map fst subtree)
+                            let helpers = relocatedHelpers node subtree
 
                             let rootStaticLinkMap =
                                 dict
                                     [
-                                        yield! subtree
                                         for helper, helperTgtTyRef, tdef in helpers do
                                             yield! relocatedTypeRefs helper helperTgtTyRef tdef
+                                        yield! subtree
                                     ]
 
                             let ilTypeDef =
