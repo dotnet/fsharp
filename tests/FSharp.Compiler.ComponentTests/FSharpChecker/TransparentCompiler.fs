@@ -1694,6 +1694,13 @@ let private checkProjectOfA (checker: FSharpChecker) path =
         return results.Diagnostics |> Array.map string |> Array.sort
     }
 
+let private assertSameAsFreshChecker useTransparentCompiler checker path =
+    task {
+        let! expected = checkProjectOfA (createCheckerReadingDisk useTransparentCompiler) path
+        let! actual = checkProjectOfA checker path
+        Assert.Equal<string[]>(expected, actual)
+    }
+
 let private insertAfterFirstLine (text: string) (inserted: string) = text.Insert(text.IndexOf '\n' + 1, inserted)
 
 let private unresolvedReference = "#r \"DoesNotExist.dll\"\n"
@@ -1714,22 +1721,15 @@ let ``Script closure follows a change in a loaded file`` useTransparentCompiler 
         let path = writeScriptsThatLoadEachOther ()
         let checker = createCheckerReadingDisk useTransparentCompiler
 
-        let assertSameAsFreshChecker () =
-            task {
-                let! expected = checkProjectOfA (createCheckerReadingDisk useTransparentCompiler) path
-                let! actual = checkProjectOfA checker path
-                Assert.Equal<string[]>(expected, actual)
-            }
-
-        do! assertSameAsFreshChecker ()
+        do! assertSameAsFreshChecker useTransparentCompiler checker path
 
         let originalText = File.ReadAllText(path editedFile)
         let references = if addResolvedReference then resolvedAndUnresolvedReferences else unresolvedReference
         File.WriteAllText(path editedFile, insertAfterFirstLine originalText references)
-        do! assertSameAsFreshChecker ()
+        do! assertSameAsFreshChecker useTransparentCompiler checker path
 
         File.WriteAllText(path editedFile, originalText)
-        do! assertSameAsFreshChecker ()
+        do! assertSameAsFreshChecker useTransparentCompiler checker path
     }
 
 [<Theory>]
@@ -1742,20 +1742,13 @@ let ``Script closure diagnostics follow an edit that keeps their range`` useTran
         let path = writeScriptsThatLoadEachOther ()
         let checker = createCheckerReadingDisk useTransparentCompiler
 
-        let assertSameAsFreshChecker () =
-            task {
-                let! expected = checkProjectOfA (createCheckerReadingDisk useTransparentCompiler) path
-                let! actual = checkProjectOfA checker path
-                Assert.Equal<string[]>(expected, actual)
-            }
-
         let originalTexts = dict [ for name, _ in scriptsThatLoadEachOther -> name, File.ReadAllText(path name) ]
         File.WriteAllText(path firstFile, insertAfterFirstLine originalTexts[firstFile] firstLine)
-        do! assertSameAsFreshChecker ()
+        do! assertSameAsFreshChecker useTransparentCompiler checker path
 
         File.WriteAllText(path firstFile, originalTexts[firstFile])
         File.WriteAllText(path secondFile, insertAfterFirstLine originalTexts[secondFile] secondLine)
-        do! assertSameAsFreshChecker ()
+        do! assertSameAsFreshChecker useTransparentCompiler checker path
     }
 
 [<Theory>]
