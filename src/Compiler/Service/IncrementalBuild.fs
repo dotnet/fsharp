@@ -47,6 +47,33 @@ module internal IncrementalBuild =
         injectCancellationFault <- true
         { new IDisposable with member _.Dispose() = injectCancellationFault <- false }
 
+    let withLock (enter: CancellationToken -> Tasks.Task) (release: unit -> unit) (computation: Async<'T>) =
+        async {
+            let! ct = Async.CancellationToken
+            let entered = enter ct
+            try
+                do! entered |> Async.AwaitTask
+                ct.ThrowIfCancellationRequested()
+                return! computation
+            finally
+                // Cancellation can skip the code after a successful enter, so release whenever the lock was taken.
+                // A still-pending acquisition is released when it completes, never blocking this thread.
+                let releaseIfTaken (t: Tasks.Task) =
+                    if t.Status = Tasks.TaskStatus.RanToCompletion then
+                        release ()
+
+                if entered.IsCompleted then
+                    releaseIfTaken entered
+                else
+                    entered.ContinueWith(
+                        releaseIfTaken,
+                        CancellationToken.None,
+                        Tasks.TaskContinuationOptions.ExecuteSynchronously,
+                        Tasks.TaskScheduler.Default
+                    )
+                    |> ignore
+        }
+
 // Record the most recent IncrementalBuilder events, so we can more easily unit test/debug the
 // 'incremental' behavior of the product.
 module IncrementalBuilderEventTesting =
@@ -1237,17 +1264,10 @@ type IncrementalBuilder(initialState: IncrementalBuilderInitialState, state: Inc
     let mutable currentState = state
 
     let updateCurrentState (update: IncrementalBuilderState -> IncrementalBuilderState) cache =
-        async {
-            let! ct = Async.CancellationToken
-            do! semaphore.WaitAsync(ct) |> Async.AwaitTask
-            try
-                ct.ThrowIfCancellationRequested()
-                // Read the state only under the lock: concurrent updates starting from the same stale snapshot
-                // would each build a fresh chain of bound models and lose each other's notifications.
-                currentState <- computeStampedFileNames initialState (update currentState) cache
-            finally
-                semaphore.Release() |> ignore
-        }
+        // Read the state only under the lock: concurrent updates starting from the same stale snapshot
+        // would each build a fresh chain of bound models and lose each other's notifications.
+        async { currentState <- computeStampedFileNames initialState (update currentState) cache }
+        |> withLock semaphore.WaitAsync (fun () -> semaphore.Release() |> ignore)
 
     let checkFileTimeStamps (cache: TimeStampCache) = updateCurrentState id cache
 
