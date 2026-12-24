@@ -823,6 +823,10 @@ type KeepR =
     [<InlineData("let useSpan (s: System.Span<nativeint>) (v: nativeint) = s.[0] <- v; v\nlet f (arr: nativeint[]) = applyW (useSpan (System.Span<nativeint>(arr))) 7n", 3228)>]
     [<InlineData("type KeepS =\n    val L: int\n    new (s: System.Span<int>) = { L = s.Length }\nlet mk (s: System.Span<int>) = { new KeepS(s) with member _.ToString() = \"\" }", 0)>]
     [<InlineData("type KeepS =\n    val L: int\n    new (s: System.Span<int>) = { L = s.Length }\nlet mk (arr: int[]) = { new KeepS(System.Span<int>(arr)) with member _.ToString() = \"\" }", 0)>]
+    [<InlineData("let f2 (s: System.Span<int>) (x: int) = s.Length + x\nlet a (arr: int[]) = (f2 (System.Span<int>(arr))) 1", 0)>]
+    [<InlineData("let f2 (s: System.Span<int>) (x: int) = s.Length + x\nlet b (arr: int[]) = f2 (System.Span<int>(arr)) <| 1", 0)>]
+    [<InlineData("let f2 (s: System.Span<int>) (x: int) = s.Length + x\nlet c (arr: int[]) = let h = f2 (System.Span<int>(arr)) in h 1", 3228)>]
+    [<InlineData("let f2 (s: System.Span<int>) (x: int) = s.Length + x\nlet d (arr: int[]) = arr |> Array.sumBy (f2 (System.Span<int>(arr)))", 3228)>]
 #endif
     let ``Issue_21081_ByrefEscapingIntoClosure`` (body: string) (expectedError: int) =
         let source = FSharp(issue21081Prelude + body) |> asLibrary |> ignoreWarnings

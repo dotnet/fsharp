@@ -189,6 +189,21 @@ printfn "r=%O" (S("hello").Test().T)""",
     ({ new KeepInt((r <- 2; n)) with member _.ToString() = "" }).M() * 10 + n
 printfn "r=%d" (f ())""",
             "r=22"
+
+            """type KeepQ(q: FSharp.Quotations.Expr<int>, n: int) =
+    member _.V =
+        match q with
+        | FSharp.Quotations.Patterns.ValueWithName(v, _, _)
+        | FSharp.Quotations.Patterns.Value(v, _) -> unbox<int> v + n
+        | _ -> -1
+let f () =
+    let mutable n = 3
+    let mutable k = 1
+    let r = &k
+    n <- 4
+    ({ new KeepQ(<@ n @>, (r <- 20; k)) with member _.ToString() = "" }).V
+printfn "r=%d" (f ())""",
+            "r=24"
 #if NETCOREAPP
             """let f () =
     let mutable s = System.Span<int>([| 1; 2; 3 |])

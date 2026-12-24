@@ -3254,10 +3254,13 @@ let IsStackOnlyFreeVar g (fv: Val) =
 
 /// The base-constructor call of an object expression runs in the closure constructor. A mutable local that it uses is
 /// bound to its address outside the object expression, so the call reads and writes the original location rather than
-/// a copy in a closure field.
+/// a copy in a closure field. A quotation keeps capturing the value.
 let TryBindBaseCallAddresses g eenv objExpr =
     match objExpr with
     | Expr.Obj(uniq, ty, basev, basecall, overrides, iimpls, m) ->
+        let freeLocals expr =
+            (freeInExpr (CollectLocalsWithStackGuard()) expr).FreeLocals
+
         let isAddressable (v: Val) =
             v.IsMutable
             && not (isByrefTy g v.Type)
@@ -3267,32 +3270,28 @@ let TryBindBaseCallAddresses g eenv objExpr =
                 | Env(_, _, None) -> true
                 | _ -> false)
 
-        let addressed =
-            (freeInExpr (CollectLocalsWithStackGuard()) basecall).FreeLocals
-            |> Zset.elements
-            |> List.filter isAddressable
-            |> List.map (fun v ->
-                let addrv, _, bind =
-                    mkCompGenLocalAndInvisibleBind g v.LogicalName m (mkValAddr m false (mkLocalValRef v))
-
-                v, mkLocalValRef addrv, bind)
-
-        if addressed.IsEmpty then
-            None
-        else
+        let rewriteThroughAddresses (vs: Val list) =
             let addrOf =
-                ValMap.OfList(addressed |> List.map (fun (v, addrvref, _) -> v, addrvref))
+                vs
+                |> List.map (fun v ->
+                    let addrv, _, bind =
+                        mkCompGenLocalAndInvisibleBind g v.LogicalName m (mkValAddr m false (mkLocalValRef v))
+
+                    v, (mkLocalValRef addrv, bind))
+                |> ValMap.OfList
 
             let rwenv =
                 {
                     PreIntercept =
                         Some(fun rewrite expr ->
                             match expr with
-                            | Expr.Val(vref, _, m) when addrOf.ContainsVal vref.Deref -> Some(mkAddrGet m addrOf[vref.Deref])
+                            | Expr.Val(vref, _, m) when addrOf.ContainsVal vref.Deref -> Some(mkAddrGet m (fst addrOf[vref.Deref]))
                             | Expr.Op(TOp.LValueOp(op, vref), _, args, m) when addrOf.ContainsVal vref.Deref ->
+                                let addrvref = fst addrOf[vref.Deref]
+
                                 match op, args with
-                                | LAddrOf _, [] -> Some(exprForValRef m addrOf[vref.Deref])
-                                | LSet, [ arg ] -> Some(mkAddrSet m addrOf[vref.Deref] (rewrite arg))
+                                | LAddrOf _, [] -> Some(exprForValRef m addrvref)
+                                | LSet, [ arg ] -> Some(mkAddrSet m addrvref (rewrite arg))
                                 | _ -> error (InternalError("Unexpected use of a mutable value in a base-constructor call", m))
                             | _ -> None)
                     PostTransform = fun _ -> None
@@ -3301,10 +3300,24 @@ let TryBindBaseCallAddresses g eenv objExpr =
                     StackGuard = StackGuard("BindBaseCallAddresses")
                 }
 
-            let objExpr =
-                Expr.Obj(uniq, ty, basev, RewriteExpr rwenv basecall, overrides, iimpls, m)
+            [ for v in vs -> snd addrOf[v] ], RewriteExpr rwenv basecall
 
-            Some(mkLetsBind m (addressed |> List.map (fun (_, _, bind) -> bind)) objExpr)
+        match freeLocals basecall |> Zset.elements |> List.filter isAddressable with
+        | [] -> None
+        | candidates ->
+            let binds, basecallR = rewriteThroughAddresses candidates
+            let quoted = freeLocals basecallR
+
+            let binds, basecallR =
+                if candidates |> List.exists (fun v -> Zset.contains v quoted) then
+                    rewriteThroughAddresses (candidates |> List.filter (fun v -> not (Zset.contains v quoted)))
+                else
+                    binds, basecallR
+
+            if binds.IsEmpty then
+                None
+            else
+                Some(mkLetsBind m binds (Expr.Obj(uniq, ty, basev, basecallR, overrides, iimpls, m)))
     | _ -> None
 
 let rec GenExpr cenv cgbuf eenv (expr: Expr) sequel =
