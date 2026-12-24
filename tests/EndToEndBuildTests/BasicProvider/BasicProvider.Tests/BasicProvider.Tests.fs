@@ -108,6 +108,9 @@ let ``Non-public helpers nested in public types are copied with each duplicated 
     Assert.NotNull(Duplicated1().MakeUtilHelper())
     Assert.NotNull(Duplicated2().MakeUtilHelper())
     Assert.NotNull(OtherModule.Duplicated3().MakeUtilHelper())
+    Assert.Equal("secret", Duplicated1().RevealViaUtilHelper())
+    Assert.Equal("secret", Duplicated2().RevealViaUtilHelper())
+    Assert.Equal("secret", OtherModule.Duplicated3().RevealViaUtilHelper())
 
 type Matcher = BasicProvider.GenerativeMatcher
 
@@ -138,3 +141,16 @@ type Hidden2 = BasicProvider.Mixed.HiddenContainer
 let ``Duplicated children of a non-public type staying in place keep their own self references`` () =
     Assert.IsType<Hidden1.N>(Hidden1.N().Self()) |> ignore
     Assert.IsType<Hidden2.N>(Hidden2.N().Self()) |> ignore
+
+type MixedOwner = BasicProvider.Mixed.BOwner
+// Declared after MixedOwner, so Owned relocates here, while BOwner relocates to MixedOwner.
+type MixedOwnedContainer = BasicProvider.Mixed.OwnedContainer
+type MixedOwnerMatcher = BasicProvider.Mixed.BOwnerMatcher
+
+[<Fact>]
+let ``A helper referring only to a type whose nested type is relocated elsewhere stays shared`` () =
+    let owner = MixedOwnerMatcher.NewOwner() :?> MixedOwner
+    let helper = owner.MakeHelper()
+    Assert.Same(helper, MixedOwnerMatcher.CastHelper helper)
+    Assert.NotNull(MixedOwnedContainer.Owned())
+    Assert.NotNull(MixedOwner.Owned())

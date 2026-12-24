@@ -654,7 +654,7 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                         printfn "Have [<Generate>] root '%s'" ilOrigTyRef.QualifiedName
 
                 // Build the ILTypeDefs for generated types, starting with the roots
-                let generatedILTypeDefs =
+                let generatedILTypeDefs, helperCopiesInPlace =
                     let asNestedTypeDef (tdef: ILTypeDef) =
                         tdef.WithAccess(
                             match tdef.Access with
@@ -767,9 +767,8 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                         else
                             ValueNone
 
-                    // Non-public provided definitions that refer back into a relocated subtree, such as closures capturing 'this',
-                    // must be copied into every copy of that subtree, each copy referring to its own helpers.
-                    let dependentHelperTypeDefs (subtreeOrigTyRefs: ILTypeRef list) =
+                    // Non-public provided definitions staying in place, reachable from a relocated subtree, with the type refs each holds.
+                    let reachableHelpers (subtreeOrigTyRefs: ILTypeRef list) =
                         let helpers =
                             Collections.Generic.Dictionary<ILTypeRef, struct (ILTypeDef * Collections.Generic.HashSet<ILTypeRef>)>(
                                 HashIdentity.Structural
@@ -790,11 +789,19 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                             | true, tdef -> visit (typeRefsOf tref (tdef.With(nestedTypes = emptyILTypeDefs)))
                             | _ -> ()
 
-                        let dependents =
-                            Collections.Generic.HashSet<ILTypeRef>(subtreeOrigTyRefs, HashIdentity.Structural)
+                        helpers
+
+                    // Helpers that transitively refer to a definition which 'staticLinkMap' relocates elsewhere than this copy of
+                    // the subtree, such as closures capturing 'this', must be copied, each copy referring to its own helpers.
+                    let dependentHelperTypeDefs
+                        (helpers: Collections.Generic.Dictionary<ILTypeRef, struct (ILTypeDef * Collections.Generic.HashSet<ILTypeRef>)>)
+                        (relocatedElsewhere: Collections.Generic.HashSet<ILTypeRef>)
+                        =
+                        let dependents = Collections.Generic.HashSet<ILTypeRef>(HashIdentity.Structural)
 
                         let isDependent tref =
-                            enclosingAndSelfTypeRefs tref |> List.exists dependents.Contains
+                            relocatedElsewhere.Contains tref
+                            || enclosingAndSelfTypeRefs tref |> List.exists dependents.Contains
 
                         let mutable changed = true
 
@@ -823,39 +830,66 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                                         ntdef
                         ]
 
-                    let relocationCounts =
-                        tcImports.ProviderGeneratedTypeRoots
-                        |> List.collect providerGeneratedSubtree
-                        |> List.countBy (fun (ProviderGeneratedType(ilOrigTyRef, _, _)) -> ilOrigTyRef)
-                        |> dict
+                    let reachableHelpersOfRoot =
+                        Collections.Generic.Dictionary<ILTypeRef, _>(HashIdentity.Structural)
 
-                    let dependentHelpersOfRoot =
-                        Collections.Generic.Dictionary<ILTypeRef, (ILTypeRef * ILTypeDef) list>(HashIdentity.Structural)
+                    let freshName (names: Collections.Generic.HashSet<string>) (name: string) =
+                        Seq.initInfinite (fun i -> if i = 0 then name else $"{name}@{i}")
+                        |> Seq.find names.Add
 
-                    // Helpers of a subtree relocated more than once are copied under each copy's root, with names that are
-                    // free among the root's nested types. The copy that 'staticLinkMap' targets keeps the helpers staying in
-                    // place, so that consumers outside the subtree, such as type tests, see the same helpers as that copy.
+                    // Copies of nested helpers stay nested in the same enclosing definition, to keep access to its private members.
+                    let nestedNamesInPlace =
+                        Collections.Generic.Dictionary<ILTypeRef, Collections.Generic.HashSet<string>>(HashIdentity.Structural)
+
+                    let freshNameInPlace (helper: ILTypeRef) =
+                        let enclosing =
+                            mkILNestedTyRef (
+                                helper.Scope,
+                                List.take (helper.Enclosing.Length - 1) helper.Enclosing,
+                                List.last helper.Enclosing
+                            )
+
+                        let names =
+                            match nestedNamesInPlace.TryGetValue enclosing with
+                            | true, names -> names
+                            | _ ->
+                                let names =
+                                    Collections.Generic.HashSet<string>(
+                                        seq {
+                                            for ntdef in allTypeDefsInProviderGeneratedAssemblies[enclosing].NestedTypes do
+                                                ntdef.Name
+                                        },
+                                        StringComparer.Ordinal
+                                    )
+
+                                nestedNamesInPlace[enclosing] <- names
+                                names
+
+                        freshName names helper.Name
+
+                    // Top-level helpers are copied under the copy's root, with names that are free among the root's nested types.
                     let relocatedHelpers (ProviderGeneratedType(ilOrigTyRef, ilTgtTyRef, children)) subtree =
-                        let subtreeOrigTyRefs = List.map fst subtree
+                        let relocatedElsewhere =
+                            Collections.Generic.HashSet<ILTypeRef>(
+                                seq {
+                                    for ilOrigTyRef, ilTgtTyRef in subtree do
+                                        match staticLinkMap.TryGetValue ilOrigTyRef with
+                                        | true, v when v <> ilTgtTyRef -> ilOrigTyRef
+                                        | _ -> ()
+                                },
+                                HashIdentity.Structural
+                            )
 
-                        let isTargetOfStaticLinkMap =
-                            subtree
-                            |> List.forall (fun (ilOrigTyRef, ilTgtTyRef) ->
-                                match staticLinkMap.TryGetValue ilOrigTyRef with
-                                | true, v -> v = ilTgtTyRef
-                                | _ -> true)
-
-                        if
-                            not isTargetOfStaticLinkMap
-                            && subtreeOrigTyRefs |> List.exists (fun tref -> relocationCounts[tref] > 1)
-                        then
-                            let dependentHelpers =
-                                match dependentHelpersOfRoot.TryGetValue ilOrigTyRef with
-                                | true, dependentHelpers -> dependentHelpers
+                        if relocatedElsewhere.Count = 0 then
+                            []
+                        else
+                            let helpers =
+                                match reachableHelpersOfRoot.TryGetValue ilOrigTyRef with
+                                | true, helpers -> helpers
                                 | _ ->
-                                    let dependentHelpers = dependentHelperTypeDefs subtreeOrigTyRefs
-                                    dependentHelpersOfRoot[ilOrigTyRef] <- dependentHelpers
-                                    dependentHelpers
+                                    let helpers = reachableHelpers (List.map fst subtree)
+                                    reachableHelpersOfRoot[ilOrigTyRef] <- helpers
+                                    helpers
 
                             let nestedNames =
                                 Collections.Generic.HashSet<string>(
@@ -867,15 +901,15 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                                 )
 
                             [
-                                for helper, tdef in dependentHelpers do
-                                    let name =
-                                        Seq.initInfinite (fun i -> if i = 0 then helper.Name else $"{helper.Name}@{i}")
-                                        |> Seq.find nestedNames.Add
+                                for helper, tdef in dependentHelperTypeDefs helpers relocatedElsewhere do
+                                    let helperTgtTyRef =
+                                        if isNil helper.Enclosing then
+                                            mkILTyRefInTyRef (ilTgtTyRef, freshName nestedNames helper.Name)
+                                        else
+                                            mkILNestedTyRef (ILScopeRef.Local, helper.Enclosing, freshNameInPlace helper)
 
-                                    (helper, mkILTyRefInTyRef (ilTgtTyRef, name), tdef)
+                                    (helper, helperTgtTyRef, tdef)
                             ]
-                        else
-                            []
 
                     // Morph each root separately: two [<Generate>] declarations of one provided type need their own IL.
                     [
@@ -896,6 +930,12 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                                         yield! subtree
                                     ]
 
+                            let copyOf (helper, helperTgtTyRef: ILTypeRef, helperTypeDef) =
+                                (morphTypeDef helper rootStaticLinkMap helperTypeDef).With(name = helperTgtTyRef.Name)
+
+                            let helpersUnderRoot, helpersInPlace =
+                                helpers |> List.partition (fun (helper, _, _) -> isNil helper.Enclosing)
+
                             let ilTypeDef =
                                 let tdef = buildRelocatedGeneratedType rootStaticLinkMap node
 
@@ -904,14 +944,20 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                                         mkILTypeDefs
                                             [
                                                 yield! tdef.NestedTypes.AsList()
-                                                for helper, helperTgtTyRef, helperTypeDef in helpers do
-                                                    (morphTypeDef helper rootStaticLinkMap (asNestedTypeDef helperTypeDef))
-                                                        .With(name = helperTgtTyRef.Name)
+                                                for helper, helperTgtTyRef, helperTypeDef in helpersUnderRoot do
+                                                    copyOf (helper, helperTgtTyRef, asNestedTypeDef helperTypeDef)
                                             ]
                                 )
 
-                            (ilTgtTyRef, ilTypeDef)
+                            ((ilTgtTyRef, ilTypeDef),
+                             [
+                                 for helper, _, _ as copy in helpersInPlace do
+                                     (helper, copyOf copy)
+                             ])
                     ]
+                    |> List.unzip
+
+                let helperCopiesInPlace = List.concat helperCopiesInPlace
 
                 // Implant all the generated type definitions into the ilxMainModule (generating a new ilxMainModule)
                 let ilxMainModule =
@@ -956,7 +1002,17 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                          }
                          |> Morphs.morphILTypeRefsInILModuleMemoized
                              TcGlobals.IsInEmbeddableKnownSet
-                             (rewriteTypeRef ilOrigScopeRef (dict []))))
+                             (rewriteTypeRef ilOrigScopeRef (dict []))
+                         |> fun ilModule ->
+                             { ilModule with
+                                 TypeDefs =
+                                     (ilModule.TypeDefs, helperCopiesInPlace)
+                                     ||> List.fold (fun tdefs (helper, copy) ->
+                                         if helper.Scope = ilOrigScopeRef then
+                                             implantTypeDef ilGlobals true tdefs helper.Enclosing copy
+                                         else
+                                             tdefs)
+                             }))
 
                 providerGeneratedILModules, ilxMainModule
 

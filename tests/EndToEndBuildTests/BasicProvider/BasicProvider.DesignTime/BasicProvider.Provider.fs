@@ -131,8 +131,14 @@ type BasicGenerativeProvider (config : TypeProviderConfig) as this =
         utilHelper.SetAttributes(TypeAttributes.NestedAssembly ||| TypeAttributes.Class)
         let utilHelperCtor = ProvidedConstructor([ ProvidedParameter("owner", t) ], invokeCode = fun _ -> <@@ () @@>)
         utilHelper.AddMember utilHelperCtor
+        let utilSecret = ProvidedMethod("Secret", [], typeof<string>, isStatic = true, invokeCode = fun _ -> <@@ "secret" @@>)
+        utilSecret.SetMethodAttrs(MethodAttributes.Private ||| MethodAttributes.Static)
+        util.AddMember utilSecret
+        let utilHelperReveal = ProvidedMethod("Reveal", [], typeof<string>, invokeCode = fun _ -> Expr.Call(utilSecret, []))
+        utilHelper.AddMember utilHelperReveal
         util.AddMember utilHelper
         t.AddMember(ProvidedMethod("MakeUtilHelper", [], typeof<obj>, invokeCode = fun args -> Expr.Coerce(Expr.NewObject(utilHelperCtor, [ args.[0] ]), typeof<obj>)))
+        t.AddMember(ProvidedMethod("RevealViaUtilHelper", [], typeof<string>, invokeCode = fun args -> Expr.Call(Expr.NewObject(utilHelperCtor, [ args.[0] ]), utilHelperReveal, [])))
         // Another generated type consuming the helper of the duplicated type
         let matcher = ProvidedTypeDefinition(asm, ns, "GenerativeMatcher", Some typeof<obj>, isErased=false)
         matcher.AddMember(ProvidedMethod("CastHelper", [ ProvidedParameter("value", typeof<obj>) ], typeof<obj>, isStatic = true, invokeCode = fun args -> Expr.Coerce(Expr.Coerce(args.[0], helper), typeof<obj>)))
@@ -198,9 +204,24 @@ type MixedAssemblyProvider (config : TypeProviderConfig) =
         hiddenChild.AddMember(ProvidedConstructor([], invokeCode = fun _ -> <@@ () @@>))
         hiddenChild.AddMember(ProvidedMethod("Self", [], hiddenChild, invokeCode = fun args -> args.[0]))
         hidden.AddMember hiddenChild
-        asmB.AddTypes [ outer; other; hidden ]
+        // A type whose nested type is also relocated under a synthetic container, and a non-public helper referring to the type only
+        let owner = ProvidedTypeDefinition(asmB, ns, "BOwner", Some typeof<obj>, isErased=false)
+        let ownerCtor = ProvidedConstructor([], invokeCode = fun _ -> <@@ () @@>)
+        owner.AddMember ownerCtor
+        let owned = ProvidedTypeDefinition("Owned", Some typeof<obj>, isErased=false)
+        owned.AddMember(ProvidedConstructor([], invokeCode = fun _ -> <@@ () @@>))
+        owner.AddMember owned
+        let ownerHelper = ProvidedTypeDefinition(asmB, ns, "BOwnerHelper", Some typeof<obj>, isErased=false)
+        ownerHelper.SetAttributes(TypeAttributes.NotPublic ||| TypeAttributes.Class)
+        let ownerHelperCtor = ProvidedConstructor([ ProvidedParameter("owner", owner) ], invokeCode = fun _ -> <@@ () @@>)
+        ownerHelper.AddMember ownerHelperCtor
+        owner.AddMember(ProvidedMethod("MakeHelper", [], typeof<obj>, invokeCode = fun args -> Expr.Coerce(Expr.NewObject(ownerHelperCtor, [ args.[0] ]), typeof<obj>)))
+        let ownerMatcher = ProvidedTypeDefinition(asmB, ns, "BOwnerMatcher", Some typeof<obj>, isErased=false)
+        ownerMatcher.AddMember(ProvidedMethod("CastHelper", [ ProvidedParameter("value", typeof<obj>) ], typeof<obj>, isStatic = true, invokeCode = fun args -> Expr.Coerce(Expr.Coerce(args.[0], ownerHelper), typeof<obj>)))
+        ownerMatcher.AddMember(ProvidedMethod("NewOwner", [], typeof<obj>, isStatic = true, invokeCode = fun _ -> Expr.Coerce(Expr.NewObject(ownerCtor, []), typeof<obj>)))
+        asmB.AddTypes [ outer; other; hidden; owner; ownerHelper; ownerMatcher ]
 
-        inner.AddNamespace(ns, [ marker; outer; other; hidden ])
+        inner.AddNamespace(ns, [ marker; outer; other; hidden; owner; ownerMatcher ])
 
     let invalidate = Event<System.EventHandler, System.EventArgs>()
 
@@ -216,7 +237,9 @@ type MixedAssemblyProvider (config : TypeProviderConfig) =
             let container = SyntheticContainerType(ns, "Container", marker.Assembly, marker.BaseType, [| child |]) :> System.Type
             let hiddenChild = (innerType "BHidden").GetNestedType("N", BindingFlags.Public ||| BindingFlags.NonPublic)
             let hiddenContainer = SyntheticContainerType(ns, "HiddenContainer", marker.Assembly, marker.BaseType, [| hiddenChild |]) :> System.Type
-            let types = Array.append (innerTypes |> Array.filter (fun t -> t.Name <> "BHidden")) [| container; hiddenContainer |]
+            let owned = (innerType "BOwner").GetNestedType("Owned", BindingFlags.Public ||| BindingFlags.NonPublic)
+            let ownedContainer = SyntheticContainerType(ns, "OwnedContainer", marker.Assembly, marker.BaseType, [| owned |]) :> System.Type
+            let types = Array.append (innerTypes |> Array.filter (fun t -> t.Name <> "BHidden")) [| container; hiddenContainer; ownedContainer |]
 
             { new IProvidedNamespace with
                 member _.NamespaceName = ns
