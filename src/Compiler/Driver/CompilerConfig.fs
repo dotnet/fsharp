@@ -1181,7 +1181,7 @@ type TcConfig private (data: TcConfigBuilder, validate: bool) =
         | [ r ]
         | r :: _ -> nameOfDll r
 
-    // Look for an explicit reference to mscorlib/netstandard.dll or System.Runtime.dll and use that to compute clrRoot and targetFrameworkVersion
+    // Look for an explicit reference to mscorlib/netstandard.dll or System.Runtime.dll and use that to compute clrRoot
     let primaryAssemblyReference, primaryAssemblyExplicitFilenameOpt =
         computeKnownDllReference data.primaryAssembly.Name
 
@@ -1200,26 +1200,25 @@ type TcConfig private (data: TcConfigBuilder, validate: bool) =
             AssemblyReference(range0, defaultFSharpCoreLocation, None)
 
     // clrRoot: the location of the primary assembly (mscorlib.dll or netstandard.dll or System.Runtime.dll)
-    //
-    // targetFrameworkVersionValue: Normally just HighestInstalledNetFrameworkVersion()
-    //
-    // Note, when mscorlib.dll has been given explicitly the actual value of
-    // targetFrameworkVersion shouldn't matter since resolution has already happened.
-    // In those cases where it does matter (e.g. --noframework is not being used or we are processing further
-    // resolutions for a script) then it is correct to just use HighestInstalledNetFrameworkVersion().
-    let clrRootValue, targetFrameworkVersionValue =
+    let clrRootValue =
         match primaryAssemblyExplicitFilenameOpt with
         | Some primaryAssemblyFilename ->
             let fileName =
                 ComputeMakePathAbsolute data.implicitIncludeDir primaryAssemblyFilename
 
             try
-                let clrRoot = Some(!!Path.GetDirectoryName(FileSystem.GetFullPathShim fileName))
-                clrRoot, data.legacyReferenceResolver.Impl.HighestInstalledNetFrameworkVersion()
+                Some(!!Path.GetDirectoryName(FileSystem.GetFullPathShim fileName))
             with e ->
                 // We no longer expect the above to fail but leaving this just in case
                 error (Error(FSComp.SR.buildErrorOpeningBinaryFile (fileName, e.Message), rangeStartup))
-        | None -> None, data.legacyReferenceResolver.Impl.HighestInstalledNetFrameworkVersion()
+        | None -> None
+
+    // Note, when mscorlib.dll has been given explicitly the actual value of
+    // targetFrameworkVersion shouldn't matter since resolution has already happened.
+    // In those cases where it does matter (e.g. --noframework is not being used or we are processing further
+    // resolutions for a script) then it is correct to just use HighestInstalledNetFrameworkVersion().
+    let highestInstalledNetFrameworkVersion =
+        lazy data.legacyReferenceResolver.Impl.HighestInstalledNetFrameworkVersion()
 
     let makePathAbsolute path =
         ComputeMakePathAbsolute data.implicitIncludeDir path
@@ -1266,7 +1265,9 @@ type TcConfig private (data: TcConfigBuilder, validate: bool) =
                         let frameworkRoot =
                             data.legacyReferenceResolver.Impl.DotNetFrameworkReferenceAssembliesRootDirectory
 
-                        let frameworkRootVersion = Path.Combine(frameworkRoot, targetFrameworkVersionValue)
+                        let frameworkRootVersion =
+                            Path.Combine(frameworkRoot, highestInstalledNetFrameworkVersion.Value)
+
                         yield frameworkRootVersion
                         let facades = Path.Combine(frameworkRootVersion, "Facades")
 
@@ -1340,7 +1341,7 @@ type TcConfig private (data: TcConfigBuilder, validate: bool) =
     member _.importAllReferencesOnly = data.importAllReferencesOnly
     member _.simulateException = data.simulateException
     member _.printAst = data.printAst
-    member _.targetFrameworkVersion = targetFrameworkVersionValue
+    member _.targetFrameworkVersion = highestInstalledNetFrameworkVersion.Value
     member _.tokenize = data.tokenize
     member _.testInteractionParser = data.testInteractionParser
     member _.reportNumDecls = data.reportNumDecls
