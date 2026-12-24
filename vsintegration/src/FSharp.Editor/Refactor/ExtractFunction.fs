@@ -234,14 +234,16 @@ module private FunctionExtraction =
         parameters
         |> List.exists (fun parameter -> parameter.Uses |> List.exists (fun m -> assigned.Contains m.Start))
 
-    let rec private withoutParentheses (expr: SynExpr) =
+    // Neither parentheses nor a type annotation make a copy of a local.
+    let rec private withoutParenthesesAndTypes (expr: SynExpr) =
         match expr with
-        | SynExpr.Paren(expr = inner) -> withoutParentheses inner
+        | SynExpr.Paren(expr = inner)
+        | SynExpr.Typed(expr = inner) -> withoutParenthesesAndTypes inner
         | _ -> expr
 
     // The local whose member, field or element the expression reaches.
     let rec private tryReceiver (expr: SynExpr) =
-        match withoutParentheses expr with
+        match withoutParenthesesAndTypes expr with
         | SynExpr.Ident ident
         | SynExpr.LongIdent(longDotId = SynLongIdent(id = ident :: _)) -> ValueSome ident
         | SynExpr.DotGet(expr = inner)
@@ -258,7 +260,7 @@ module private FunctionExtraction =
         ||> SyntaxNodes.fold (fun () _ node ->
             match node with
             | SyntaxNode.SynExpr(SynExpr.AddressOf(expr = operand)) ->
-                match withoutParentheses operand with
+                match withoutParenthesesAndTypes operand with
                 | SynExpr.Ident head -> addressed.Add head.idRange.Start |> ignore
                 | _ -> ()
             | SyntaxNode.SynExpr(SynExpr.LongIdent(longDotId = SynLongIdent(id = head :: _ :: _)))
@@ -324,7 +326,7 @@ module private FunctionExtraction =
             | SyntaxNode.SynExpr(SynExpr.App(flag = ExprAtomicFlag.Atomic; funcExpr = receiver; argExpr = SynExpr.ArrayOrListComputed _))
             | SyntaxNode.SynExpr(SynExpr.App(isInfix = false; funcExpr = SynExpr.App(isInfix = true; argExpr = receiver)))
             | SyntaxNode.SynExpr(SynExpr.App(isInfix = false; funcExpr = SynExpr.App(isInfix = true); argExpr = receiver)) ->
-                match withoutParentheses receiver with
+                match withoutParenthesesAndTypes receiver with
                 | SynExpr.Ident head -> positions.Add head.idRange.Start |> ignore
                 | _ -> ()
             | _ -> ()

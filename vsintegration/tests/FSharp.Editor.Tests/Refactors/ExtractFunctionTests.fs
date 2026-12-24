@@ -520,6 +520,21 @@ let f () =
 """,
              "(s).Inc()",
              "")>]
+[<InlineData("Mutable struct local behind a type annotation",
+             """
+[<Struct>]
+type S =
+    val mutable X: int
+    new(x) = { X = x }
+    member self.Inc() = self.X <- self.X + 1
+
+let f () =
+    let mutable s = S(1)
+    (s: S).Inc()
+    s.X
+""",
+             "(s: S).Inc()",
+             "")>]
 [<InlineData("Address of a parenthesized mutable local",
              """
 let f (d: System.Collections.Generic.Dictionary<int, string>) =
