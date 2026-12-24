@@ -253,6 +253,17 @@ type Money() =
     static member op_Explicit(m: Money) : int = 0"""
           [ "M:Docs.Money.ToInt(Docs.Money)" ] |]
        [| """
+type Money() =
+    /// Instance.
+    member this.op_Explicit(m: string) : int = 0
+    /// Two args.
+    static member op_Implicit(m: Money, n: int) : int = 0
+    /// Generic.
+    static member op_Explicit<'a>(m: 'a) : int = 0"""
+          [ "M:Docs.Money.op_Explicit(System.String)"
+            "M:Docs.Money.op_Implicit(Docs.Money,System.Int32)"
+            "M:Docs.Money.op_Explicit``1(``0)" ] |]
+       [| """
 type B() =
     /// Slot.
     abstract M: int -> int

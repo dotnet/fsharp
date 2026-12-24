@@ -222,49 +222,84 @@ module internal XmlDocSignatures =
         let arity = List.length methTypars
         let genArity = if arity = 0 then "" else sprintf "``%d" arity
 
-        struct (prefix + prependPath path name + genArity + args, prefix, name, (parentTypars, methTypars), retTy)
+        struct (prefix + prependPath path name + genArity + args, prefix, name, (parentTypars, methTypars), retTy, argTys.Length)
 
-    /// Other vals that could share a doc ID with 'v' and differ only by return type: overloads in the same type or module.
-    let private overloadsOfVal (v: Val) =
-        let isOverload (v2: Val) =
-            v2.LogicalName = v.LogicalName && not (obj.ReferenceEquals(v, v2))
+    /// Vals among 'candidates' whose doc ID would collide with a same-named val that differs only by return type.
+    let private valsDifferingOnlyByReturnType g (candidates: Val seq) =
+        let result = HashSet<Val>(HashIdentity.Reference)
 
+        for _, sameName in candidates |> Seq.groupBy _.LogicalName do
+            if Seq.length sameName > 1 then
+                let encoded =
+                    sameName
+                    |> Seq.map (fun v ->
+                        let struct (baseSig, _, _, typars, retTy, _) = xmlDocSigOfValParts g false "" v
+                        struct (v, baseSig, XmlDocRetTyEnc g typars retTy))
+
+                for _, sameSig in encoded |> Seq.groupBy (fun struct (_, baseSig, _) -> baseSig) do
+                    if
+                        sameSig
+                        |> Seq.distinctBy (fun struct (_, _, retTyEnc) -> retTyEnc)
+                        |> Seq.length > 1
+                    then
+                        for struct (v, _, _) in sameSig do
+                            result.Add v |> ignore
+
+        result
+
+    // Computed once per type or module: rescanning overloads for each member is quadratic in their count.
+    let private returnTypeOverloadedMembers =
+        System.Runtime.CompilerServices.ConditionalWeakTable<Entity, HashSet<Val>>()
+
+    let private returnTypeOverloadedExtensions =
+        System.Runtime.CompilerServices.ConditionalWeakTable<Entity, HashSet<Val>>()
+
+    let private isOverloadedOnlyByReturnType g (v: Val) =
         if v.IsMember && not v.IsExtensionMember then
-            v.MemberApparentEntity.MembersOfFSharpTyconByName
-            |> NameMultiMap.find v.LogicalName
-            |> List.map _.Deref
-            |> List.filter isOverload
+            let overloaded =
+                returnTypeOverloadedMembers.GetValue(
+                    v.MemberApparentEntity.Deref,
+                    fun tycon ->
+                        tycon.MembersOfFSharpTyconByName.Values
+                        |> Seq.concat
+                        |> Seq.map _.Deref
+                        |> valsDifferingOnlyByReturnType g
+                )
+
+            overloaded.Contains v
         elif v.IsExtensionMember && v.HasDeclaringEntity then
-            v.DeclaringEntity.ModuleOrNamespaceType.AllValsAndMembers
-            |> Seq.filter isOverload
-            |> Seq.toList
+            let overloaded =
+                returnTypeOverloadedExtensions.GetValue(
+                    v.DeclaringEntity.Deref,
+                    fun modul -> valsDifferingOnlyByReturnType g modul.ModuleOrNamespaceType.AllValsAndMembers
+                )
+
+            overloaded.Contains v
         else
-            []
+            false
 
     let XmlDocSigOfVal g full path (v: Val) =
-        let struct (baseSig, prefix, name, typars, retTy) =
+        let struct (baseSig, prefix, name, typars, retTy, argCount) =
             xmlDocSigOfValParts g full path v
+
+        let _, methTypars = typars
+        let isStaticInIL = v.IsExtensionMember || not v.IsInstanceMember
 
         if full || prefix <> "M:" then
             baseSig
-        elif IsConversionOpCompiledName name then
+        elif
+            IsConversionOpCompiledName name
+            && isStaticInIL
+            && methTypars.IsEmpty
+            && argCount = 1
+        then
+            baseSig + XmlDocRetTyEnc g typars retTy
+        // C# tools append the return type only to conversion operators, so other members get it only
+        // when an [<AllowOverloadOnReturnType>] overload would otherwise have the same ID.
+        elif isOverloadedOnlyByReturnType g v then
             baseSig + XmlDocRetTyEnc g typars retTy
         else
-            // C# tools append the return type only to conversion operators, so other members get it only
-            // when an [<AllowOverloadOnReturnType>] overload would otherwise have the same ID.
-            match overloadsOfVal v with
-            | [] -> baseSig
-            | overloads ->
-                let retTyEnc = XmlDocRetTyEnc g typars retTy
-
-                let differsOnlyByReturnType (v2: Val) =
-                    let struct (baseSig2, _, _, typars2, retTy2) = xmlDocSigOfValParts g full path v2
-                    baseSig2 = baseSig && XmlDocRetTyEnc g typars2 retTy2 <> retTyEnc
-
-                if overloads |> List.exists differsOnlyByReturnType then
-                    baseSig + retTyEnc
-                else
-                    baseSig
+            baseSig
 
     let BuildXmlDocSig prefix path = prefix + List.fold prependPath "" path
 

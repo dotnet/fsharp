@@ -1289,7 +1289,7 @@ let rec GetXmlDocSigOfMethInfo (infoReader: InfoReader)  m (minfo: MethInfo) =
 
             // Must agree with XmlDocSigOfVal for F# libraries compiled without interface data.
             let retTyEnc =
-                if IsConversionOpCompiledName mdef.Name then
+                if IsConversionOpCompiledName mdef.Name && mdef.IsStatic && mdef.Parameters.Length = 1 && mdef.GenericParams.IsEmpty then
                     retTyEncOf mdef
                 else
                     let differsOnlyByReturnType (mdef2: ILMethodDef) =

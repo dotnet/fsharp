@@ -295,6 +295,10 @@ type Parser() =
     /// Renamed convert.
     [<CompiledName("ToFloat")>]
     static member op_Explicit(p: Parser) : float = 0.0
+    /// Instance, not a conversion.
+    member this.op_Implicit(s: string) : int = 0
+    /// Two args, not a conversion.
+    static member op_Implicit(p: Parser, n: int) : int = 0
 
 module Ext =
     type Parser with
