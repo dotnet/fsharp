@@ -337,6 +337,28 @@ let private tryPartiallyAppliedFunction (source: Source) (body: SynExpr) =
 
     tryForwardedFunction body |> ValueOption.filter isPartiallyApplied
 
+/// Whether the function returns a type that none of its arguments gives, as `failwith` does.
+let private returnsAnyType (mfv: FSharpMemberOrFunctionOrValue) =
+    let rec mentions (typar: FSharpGenericParameter) (ty: FSharpType) =
+        ty.IsGenericParameter && ty.GenericParameter = typar
+        || ty.GenericArguments |> Seq.exists (mentions typar)
+
+    let isFormat (ty: FSharpType) =
+        let ty = ty.StripAbbreviations()
+
+        ty.HasTypeDefinition
+        && String.Equals(ty.TypeDefinition.DisplayName, "PrintfFormat", StringComparison.Ordinal)
+
+    let result = mfv.ReturnParameter.Type
+
+    // A member may also take the type from the object it is called on.
+    not mfv.IsMember
+    && result.IsGenericParameter
+    && mfv.CurriedParameterGroups
+       |> Seq.concat
+       // A format string shapes the printer, not what `failwithf` returns once it has its arguments.
+       |> Seq.forall (fun parameter -> isFormat parameter.Type || not (mentions result.GenericParameter parameter.Type))
+
 /// Whether the parameter is generic: it takes a tuple of either kind, and every call keeps its own.
 let private isGenericParameter (mfv: FSharpMemberOrFunctionOrValue) (group: int) (index: int voption) =
     if group >= mfv.CurriedParameterGroups.Count then
@@ -473,8 +495,7 @@ type private Engine(solution: Solution, toStruct: bool, userOpName: string) =
 
     member this.EnqueueResult (source: Source) (name: Ident) =
         match symbolUseAt source name |> Option.map _.Symbol with
-        // A generic result takes either kind, as that of `failwith` does.
-        | Some(:? FSharpMemberOrFunctionOrValue as mfv) when mfv.ReturnParameter.Type.IsGenericParameter -> ()
+        | Some(:? FSharpMemberOrFunctionOrValue as mfv) when returnsAnyType mfv -> ()
         | _ ->
             match tryFunctionUse source name with
             | ValueSome functionUse -> this.Enqueue (keyOf "R" functionUse.Symbol) (Slot.Result(functionUse, source))

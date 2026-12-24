@@ -221,13 +221,15 @@ let first = fst pair
              "int * int")>]
 let ``No action when a use cannot be followed`` (code: string, marker: string) = Assert.Empty(actionsAt code marker)
 
-[<Fact>]
-let ``Function with a failing branch converts across files`` () =
+[<Theory>]
+[<InlineData("failwith \"no\"")>]
+[<InlineData("failwithf \"no %d\" 1")>]
+let ``Function with a failing branch converts across files`` (failure: string) =
     let definition =
-        """
+        $"""
 module A
 
-let parse flag = if flag then (1, 2) else failwith "no"
+let parse flag = if flag then (1, 2) else {failure}
 """
 
     let code =
@@ -241,23 +243,27 @@ let (a, b) = A.parse true
         refactoredAcrossFiles (new FSharpConvertTupleRefactoring()) definition code "a, b"
 
     Assert.Contains("let struct (a, b) = A.parse true", codeAfter)
-    Assert.Contains("then struct (1, 2) else failwith \"no\"", definitionAfter)
+    Assert.Contains($"then struct (1, 2) else {failure}", definitionAfter)
 
 // Another file that uses the value keeps its own reference tuple uses, which the check of one file does not see.
-[<Fact>]
-let ``No action when a use in another file cannot be followed`` () =
+[<Theory>]
+[<InlineData("""
+module B
+
+let first = fst A.pair
+""")>]
+[<InlineData("""
+module B
+
+let others = [ (3, 4) ]
+let chosen flag = if flag then A.pair else List.head others
+""")>]
+let ``No action when a use in another file cannot be followed`` (using: string) =
     let declaring =
         """
 module A
 
 let pair = (1, 2)
-"""
-
-    let using =
-        """
-module B
-
-let first = fst A.pair
 """
 
     use context = TestContext.CreateWithCodeAndDependency using declaring
