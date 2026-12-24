@@ -447,6 +447,7 @@ type CallCapturePolicy =
       ArgMayCaptureLocal: CallArg -> bool
       ArgMayBeStored: CallArg -> bool }
 
+/// The capture policy when LanguageFeature.WarnOnSpanOverLocalEscape is disabled.
 let NoCallCapture =
     { IsReadonlyReceiver = (fun () -> false); ArgMayCaptureLocal = (fun _ -> false); ArgMayBeStored = (fun _ -> false) }
 
@@ -2063,8 +2064,8 @@ and CheckExprOp cenv env (op, tyargs, args, m) ctxt expr =
     | TOp.LValueOp (LByrefSet, vref), _, [arg] ->
         let limit = GetLimitVal cenv env m vref.Deref
         let argLimit = CheckExprPermitByRefLike cenv env arg
-        let localTarget = LocalAliasRoots cenv vref.Deref
-        CheckWriteToSpan cenv limit LimitFlags.ByRefOfStackReferringSpanLike LimitFlags.ByRefOfLocalReferringSpanLike localTarget argLimit (richTextOfValName g vref.Deref) m
+        let localTargets = LocalAliasRoots cenv vref.Deref
+        CheckWriteToSpan cenv limit LimitFlags.ByRefOfStackReferringSpanLike LimitFlags.ByRefOfLocalReferringSpanLike localTargets argLimit (richTextOfValName g vref.Deref) m
         NoLimit
 
     | TOp.LValueOp (LByrefGet, vref), _, [] ->
@@ -2091,8 +2092,8 @@ and CheckExprOp cenv env (op, tyargs, args, m) ctxt expr =
     | TOp.LValueOp (LSet, vref), _, [arg] ->
         let limit = GetLimitVal cenv env m vref.Deref
         let argLimit = CheckExprPermitByRefLike cenv env arg
-        let localTarget = if IsValLocal env vref.Deref then struct ([ vref.Deref ], true) else struct ([], false)
-        CheckWriteToSpan cenv limit LimitFlags.StackReferringSpanLike LimitFlags.LocalReferringSpanLike localTarget argLimit (richTextOfValName g vref.Deref) m
+        let localTargets = if IsValLocal env vref.Deref then struct ([ vref.Deref ], true) else struct ([], false)
+        CheckWriteToSpan cenv limit LimitFlags.StackReferringSpanLike LimitFlags.LocalReferringSpanLike localTargets argLimit (richTextOfValName g vref.Deref) m
         NoLimit
 
     | TOp.AnonRecdGet _, _, [arg1]
