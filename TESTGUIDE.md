@@ -271,13 +271,14 @@ The repository includes custom xUnit v3 extensions in `tests/FSharp.Test.Utiliti
 
 ### Test Configuration
 
-Test execution behavior is controlled by `testconfig.json` files (xUnit v3 format) in test projects that need non-default settings. Example from `tests/fsharp/testconfig.json`:
+The xUnit v3 test projects use the default xUnit settings, thus test collections run in parallel. Each module or class is a separate test collection, and the tests in one collection run one at a time.
+
+If a test project needs different settings, add a `testconfig.json` file to that project. For example, this file sets the maximum number of parallel threads:
 
 ```json
 {
   "xUnit": {
-    "parallelizeTestCollections": false,
-    "maxParallelThreads": 1
+    "maxParallelThreads": 4
   }
 }
 ```

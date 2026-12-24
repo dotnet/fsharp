@@ -444,7 +444,7 @@ module Query =
 
     /// Project F# function expressions to Linq LambdaExpression nodes
     let FuncExprToLinqFunc2Expression (srcTy, targetTy, v, body) =
-        FuncExprToDelegateExpr(srcTy, targetTy, v, body) |> QuotationToExpression
+        FuncExprToDelegateExpr(srcTy, targetTy, v, body) |> MakeImplicitExpressionConversion |> QuotationToExpression
 
     let FuncExprToLinqFunc2 (srcTy, targetTy, v, body) =
         FuncExprToDelegateExpr(srcTy, targetTy, v, body) |> EvaluateQuotation
@@ -1156,6 +1156,12 @@ module Query =
     /// Given an expression involving mutable tuples logically corresponding to a "yield" or "select" with the given
     /// immutable-to-mutable conversion information, convert it back to an expression involving immutable tuples or records.
     let rec ConvMutableToImmutable conv mutExpr =
+        match mutExpr with
+        // The conversion reads the expression once for each part it builds. The lets in front of a construction, which
+        // a record with fields written out of order has, stay in front of it, so that each is evaluated once.
+        | Let (v, e, rest) when (match conv with NoConv -> false | _ -> true) -> Expr.Let (v, e, ConvMutableToImmutable conv rest)
+        | _ ->
+
         match conv with
         | TupleConv (isStruct, convs) ->
             let elements = convs |> List.mapi (fun i conv -> ConvMutableToImmutable conv (AnonymousObjectGet (mutExpr, i)))
@@ -1634,7 +1640,14 @@ module Query =
                 if (IQueryableTySpec.IsAssignableFrom replNestedQuery.Type) && not (Type.op_Equality(IQueryableTySpec, replNestedQuery.Type)) then
                     Expr.Coerce (replNestedQuery, IQueryableTySpec)
                 else
-                    replNestedQuery
+                    // likewise over a sequence: a nested query that ends in a sort is an IOrderedEnumerable
+                    let IEnumerableTySpec = MakeIEnumerableTy tyArg
+                    if not (IQueryableTySpec.IsAssignableFrom replNestedQuery.Type)
+                       && IEnumerableTySpec.IsAssignableFrom replNestedQuery.Type
+                       && not (Type.op_Equality(IEnumerableTySpec, replNestedQuery.Type)) then
+                        Expr.Coerce (replNestedQuery, IEnumerableTySpec)
+                    else
+                        replNestedQuery
             replNestedQuery, MakeSeqConv conv
         | _ ->
             e, NoConv
@@ -1647,9 +1660,18 @@ module Query =
         let mutInnerKeyVar, mutInnerKeySelector = ConvertImmutableConsumerToMutableConsumer innerSourceConv (immutInnerKeyVar, MacroExpand immutInnerKeySelector)
 
         // Keys may be composite tuples - convert them to be mutables. Note, if there is a tuple on one side, there must be a tuple on the other side.
-        let mutOuterKeySelector, _ = ProduceMoreMutables TransNone mutOuterKeySelector
+        let mutOuterKey, _ = ProduceMoreMutables TransNone mutOuterKeySelector
+        let mutInnerKey, _ = ProduceMoreMutables TransNone mutInnerKeySelector
+
+        // A key that one side builds and the other gets ready-made changes its type on one side only. Both keep
+        // the type they were written with then.
+        let mutOuterKeySelector, mutInnerKeySelector =
+            if mutOuterKey.Type = mutInnerKey.Type then
+                mutOuterKey, mutInnerKey
+            else
+                mutOuterKeySelector, mutInnerKeySelector
+
         let mutOuterKeySelector = CleanupLeaf mutOuterKeySelector
-        let mutInnerKeySelector, _ = ProduceMoreMutables TransNone mutInnerKeySelector
         let mutInnerKeySelector = CleanupLeaf mutInnerKeySelector
         mutOuterSource, outerSourceConv, mutInnerSource, innerSourceConv, mutOuterKeyVar, mutOuterKeySelector, mutInnerKeyVar, mutInnerKeySelector
 
@@ -1674,10 +1696,10 @@ module Query =
     /// in terms of LINQ operators, operating over mutable tuples. If necessary, also add a "postfix" in-memory transformation
     /// converting the data back to immutable tuples and records.
     let TransInnerWithFinalConsume canElim immutSource =
-        let mutSource, sourceConv = TransInnerAndCommit canElim true immutSource
+        let mutSource, sourceConv = TransInner canElim true immutSource
         match sourceConv with
         | NoConv ->
-            mutSource
+            CommitTransInnerResult mutSource
         | _ ->
             // This function is used with inputs of
             //     - QuerySource<_, _> (for operators like Min)
@@ -1688,14 +1710,18 @@ module Query =
                 assert immutSourceTy.IsGenericType
                 assert (IsQuerySourceTy immutSourceTy || IsIQueryableTy immutSourceTy || IsIEnumerableTy immutSourceTy)
                 immutSource.Type.GetGenericArguments().[0]
-            let immutVar = Var("after", immutSourceElemTy)
-            let mutVar, mutToImmutSelector = ConvertImmutableConsumerToMutableConsumer sourceConv (immutVar, Expr.Var immutVar)
             // Determine if we need to use IQueryable-preserving Select
             let mustReturnIQueryable =
                 IsQuerySourceTy immutSourceTy && qTyIsIQueryable (immutSourceTy.GetGenericArguments().[1]) ||
                 IsIQueryableTy immutSourceTy
+            match mutSource with
+            | TransInnerResult.Select(selectCanElim, isQTy, selectSource, selectVar, selectBody) when isQTy = mustReturnIQueryable ->
+                MakeSelect(selectCanElim, isQTy, CommitTransInnerResult selectSource, selectVar, ConvMutableToImmutable sourceConv selectBody)
+            | _ ->
+            let immutVar = Var("after", immutSourceElemTy)
+            let mutVar, mutToImmutSelector = ConvertImmutableConsumerToMutableConsumer sourceConv (immutVar, Expr.Var immutVar)
             // Use Queryable.Select when source should be IQueryable to preserve query composition
-            MakeSelect(CanEliminate.Yes, mustReturnIQueryable, mutSource, mutVar, mutToImmutSelector)
+            MakeSelect(CanEliminate.Yes, mustReturnIQueryable, CommitTransInnerResult mutSource, mutVar, mutToImmutSelector)
 
     /// Like TransInnerApplicativeAndCommit but (a) assumes the query is nested and (b) throws away the conversion information,
     /// i.e. assumes that the function "(fun immutConsumingVar -> immutConsumingExpr)" is the only consumption of the query.
