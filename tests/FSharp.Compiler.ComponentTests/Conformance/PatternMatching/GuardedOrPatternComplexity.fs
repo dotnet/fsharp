@@ -148,6 +148,9 @@ let main _ =
     [<Theory>]
     [<InlineData("C(", " -> 1 | _ -> 0)")>]
     [<InlineData("let c = (", " -> C(1) | _ -> C(0)) in C(c.X)")>]
+    [<InlineData("C(((fun () -> ", " -> C(1) | _ -> C(0)) ()).X)")>]
+    [<InlineData("match (", " -> C(1) | _ -> C(0)).X with z -> C(z)")>]
+    [<InlineData("match y with _ when (", " -> true | _ -> false) -> C(1) | _ -> C(0)")>]
     let ``Issue 21180 - guarded or-pattern elsewhere in an explicit constructor is still shared`` (before: string, after: string) =
         constructorSource 14 (fun alternatives -> $"{before}match b with {alternatives} when y > 2{after}")
         |> FSharp
