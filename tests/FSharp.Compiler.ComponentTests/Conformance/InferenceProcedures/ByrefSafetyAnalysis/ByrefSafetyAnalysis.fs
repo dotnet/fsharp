@@ -1133,7 +1133,7 @@ let localDstEscapes () : Span<int> =
     s
 let heapSrc (dst: byref<Span<int>>) (arr: int[]) =
     copy &dst (Span<int>(arr))
-let tryRead (input: byref<Span<int>>) (n: byref<int>) = n <- input.Length
+let tryRead (input: byref<Span<int>>) (n: outref<int>) = n <- input.Length
 let read (input: byref<Span<int>>) =
     let mutable n = 0
     tryRead &input &n
@@ -1263,8 +1263,122 @@ let created () : Span<int> =
     let mutable x = 1
     MemoryMarshal.CreateSpan(&x, 1)
 """             []
-            case "11.0" """
+            case "preview" """
 module M
+open System
+let copy (dst: byref<Span<int>>) (src: Span<int>) = dst <- src
+let aliasRead () : Span<int> =
+    let mutable x = 1
+    let mutable s = Span<int>()
+    let r = &s
+    s <- Span<int>(&x)
+    r
+let aliasWriteLocal () =
+    let mutable x = 1
+    let mutable s = Span<int>()
+    let r = &s
+    r <- Span<int>(&x)
+    s.Length
+let aliasWriteEscapes () : Span<int> =
+    let mutable x = 1
+    let mutable s = Span<int>()
+    let r = &s
+    r <- Span<int>(&x)
+    s
+let aliasCopy () : Span<int> =
+    let mutable x = 1
+    let mutable s = Span<int>()
+    let r = &s
+    copy &r (Span<int>(&x))
+    s
+"""             [ 10, 5, 10, 6; 22, 5, 22, 6; 28, 5, 28, 6 ]
+            case "preview" """
+module M
+open System
+let forLoop (dst: byref<Span<int>>) =
+    let mutable x = 1
+    let mutable s = Span<int>()
+    for i in 0 .. 1 do
+        dst <- s
+        s <- Span<int>(&x)
+let whileLoop (dst: byref<Span<int>>) =
+    let mutable x = 1
+    let mutable s = Span<int>()
+    let mutable i = 0
+    while i < 2 do
+        dst <- s
+        s <- Span<int>(&x)
+        i <- i + 1
+let loopLocal () =
+    let mutable x = 1
+    let mutable s = Span<int>()
+    for i in 0 .. 1 do
+        let t = s
+        s <- Span<int>(&x)
+        t.Length |> ignore
+"""             [ 8, 9, 8, 17; 15, 9, 15, 17 ]
+            case "preview" """
+module M
+open System
+let set (dst: byref<Span<int>>) (r: byref<int>) = dst <- Span<int>(&r)
+let leakAddr (dst: byref<Span<int>>) =
+    let mutable x = 1
+    set &dst &x
+let elem () : Span<int> =
+    let mutable x = 1
+    let s = Span<int>(&x)
+    Span<int>(&s[0])
+let unscopedGet () : Span<int> =
+    let mutable x = 1
+    let mutable h = CsHolder()
+    h.S <- Span<int>(&x)
+    let r = &h.Get()
+    r
+let csSet (h: byref<CsHolder>) =
+    let mutable x = 1
+    h.Set(Span<int>(&x))
+let viaIface (o: IScoped) : Span<int> =
+    let mutable x = 1
+    let s = Span<int>(&x)
+    o.Pass(&s)
+let viaVirt (o: VScoped) : Span<int> =
+    let mutable x = 1
+    let s = Span<int>(&x)
+    o.Pass(&s)
+"""             [ 7, 5, 7, 16; 11, 5, 11, 21; 17, 5, 17, 6; 20, 5, 20, 25; 24, 5, 24, 15; 28, 5, 28, 15 ]
+            case "preview" """
+module M
+open System
+open System.Runtime.CompilerServices
+[<Struct>]
+type Plain =
+    val mutable N: int
+[<Struct; IsByRefLike>]
+type Inner =
+    val mutable S: Span<int>
+    val mutable N: int
+[<Struct; IsByRefLike>]
+type Outer =
+    val mutable I: Inner
+let copy (dst: byref<Span<int>>) (src: Span<int>) = dst <- src
+let plainField (arr: int[]) : Span<int> =
+    let mutable p = Plain()
+    Span<int>(arr, 0, p.N)
+let intFieldAddr () : Span<int> =
+    let mutable i = Inner()
+    Span<int>(&i.N)
+let nestedLocal () =
+    let mutable x = 1
+    let mutable o = Outer()
+    o.I.S <- Span<int>(&x)
+    o.I.S.Length
+let nestedCopy () : Outer =
+    let mutable x = 1
+    let mutable o = Outer()
+    copy &o.I.S (Span<int>(&x))
+    o
+"""             [ 21, 5, 21, 20; 31, 5, 31, 6 ]
+            case "11.0" """module M
 open System
 let direct () : Span<int> =
     let mutable x = 1
@@ -1291,7 +1405,13 @@ public class Inst {
     public Span<int> Scoped(scoped ref int x) => default;
     public Span<int> Ref(ref int x) => new Span<int>(ref x);
 }
-public ref struct CsHolder { public Span<int> S; }
+public ref struct CsHolder {
+    public Span<int> S;
+    public void Set(Span<int> s) { S = s; }
+    [UnscopedRef] public ref Span<int> Get() => ref S;
+}
+public interface IScoped { Span<int> Pass(scoped in Span<int> s); }
+public abstract class VScoped { public abstract Span<int> Pass(scoped in Span<int> s); }
 """
             |> withName "SpanOverLocalEscapeLib"
             |> withCSharpLanguageVersionPreview
@@ -1305,6 +1425,20 @@ public ref struct CsHolder { public Span<int> S; }
             for l1, c1, l2, c2 in ranges ->
                 (Warning 3926, Line l1, Col c1, Line l2, Col c2, "This Span or IsByRefLike value may refer to the address of a local value and is used where it can escape the scope of that value. The memory it refers to is not valid after the function returns. Use the value only within this function, or create it over heap memory such as an array.")
         ]
+    [<Fact>]
+    let ``SpanOverLocalEscape loop check keeps unused value warnings`` () =
+        FSharp """
+module M
+let f () =
+    for i in 0 .. 1 do
+        let unused = i
+        ()
+"""
+        |> asLibrary
+        |> withLangVersionPreview
+        |> withOptions [ "--warnon:1182" ]
+        |> typecheck
+        |> withDiagnostics [ (Warning 1182, Line 5, Col 13, Line 5, Col 19, "The value 'unused' is unused") ]
 #endif
 
 #if NETCOREAPP
