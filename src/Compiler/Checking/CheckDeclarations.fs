@@ -5441,6 +5441,11 @@ let rec TcSignatureElementNonMutRec (cenv: cenv) parent typeNames endm (env: TcE
 
             // For 'namespace rec' and 'module rec' we add the thing being defined
             let envNS = if isRec then AddLocalRootModuleOrNamespace g cenv.amap m envNS modTyRoot else envNS
+            // In F# Interactive a 'namespace rec' is nested in FSI_NNNN, so open that to resolve the namespace by its own name
+            let envNS =
+                match TryStripPrefixPath g enclosingNamespacePath with
+                | Some(p, _) when isRec -> TcOpenModuleOrNamespaceDecl cenv.tcSink g cenv.amap m envNS ([p], m) |> fst
+                | _ -> envNS
             let nsInfo = Some (modulNSOpt, envNS.eModuleOrNamespaceTypeAccumulator)
             let mutRecNSInfo = if isRec then nsInfo else None
 
@@ -5907,6 +5912,11 @@ let rec TcModuleOrNamespaceElementNonMutRec (cenv: cenv) parent typeNames scopem
 
           // For 'namespace rec' and 'module rec' we add the thing being defined
           let envNS = if isRec then AddLocalRootModuleOrNamespace g cenv.amap m envNS modTyRoot else envNS
+          // In F# Interactive a 'namespace rec' is nested in FSI_NNNN, so open that to resolve the namespace by its own name
+          let envNS =
+              match TryStripPrefixPath g enclosingNamespacePath with
+              | Some(p, _) when isRec -> TcOpenModuleOrNamespaceDecl cenv.tcSink g cenv.amap m envNS ([p], m) |> fst
+              | _ -> envNS
           let nsInfo = Some (modulNSOpt, envNS.eModuleOrNamespaceTypeAccumulator)
           let mutRecNSInfo = if isRec then nsInfo else None
 

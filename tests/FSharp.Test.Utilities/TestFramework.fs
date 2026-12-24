@@ -62,7 +62,7 @@ module Commands =
 
     // Execute the process pathToExe passing the arguments: arguments with the working directory: workingDir timeout after timeout milliseconds -1 = wait forever
     // returns exit code, stdio and stderr as string arrays
-    let executeProcess pathToExe arguments workingDir =
+    let executeProcessWithStdin (stdin: string option) pathToExe arguments workingDir =
         let commandLine = ResizeArray()
 
         commandLine.Add $"cd {workingDir}"
@@ -75,6 +75,21 @@ module Commands =
         psi.RedirectStandardError <- true
         psi.Arguments <- arguments
         psi.CreateNoWindow <- true
+
+#if NETCOREAPP
+        psi.RedirectStandardInput <- stdin.IsSome
+        let stdinFile: string option = None
+#else
+        // .NET Framework's StandardInput writes a BOM when the console code page is UTF-8, so redirect from a BOM-less file.
+        let stdinFile =
+            stdin
+            |> Option.map (fun input ->
+                let file = Path.GetTempFileName()
+                File.WriteAllText(file, input)
+                psi.FileName <- Environment.GetEnvironmentVariable "ComSpec"
+                psi.Arguments <- $"/s /c \"\"{pathToExe}\" {arguments} < \"{file}\"\""
+                file)
+#endif
 
         // When running tests, we want to roll forward to minor versions (including previews).
         psi.EnvironmentVariables["DOTNET_ROLL_FORWARD"] <- "LatestMajor"
@@ -92,9 +107,17 @@ module Commands =
         let readOutput = backgroundTask { return! p.StandardOutput.ReadToEndAsync() }
         let readErrors = backgroundTask { return! p.StandardError.ReadToEndAsync() }
 
+        if psi.RedirectStandardInput then
+            p.StandardInput.Write(stdin.Value: string)
+            p.StandardInput.Close()
+
         p.WaitForExit()
+        stdinFile |> Option.iter File.Delete
 
         p.ExitCode, readOutput.Result, readErrors.Result
+
+    let executeProcess pathToExe arguments workingDir =
+        executeProcessWithStdin None pathToExe arguments workingDir
 
     let getfullpath workDir (path:string) =
         let rooted =

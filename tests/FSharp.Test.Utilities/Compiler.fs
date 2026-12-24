@@ -2584,7 +2584,7 @@ $ code --diff {outFile} {expectedFile}
             arg
 
     /// Run an F# tool (FSI or FSC) as a subprocess. Shared helper for runFsiProcess / runFscProcess.
-    let private runToolProcess (toolPath: string) (args: string list) : ProcessResult =
+    let private runToolProcessIn (workDir: string) (stdin: string option) (toolPath: string) (args: string list) : ProcessResult =
         let quotedArgs = args |> List.map quoteArg |> String.concat " "
 #if NETCOREAPP
         let exe = TestFramework.initialConfig.DotNetExe
@@ -2593,12 +2593,19 @@ $ code --diff {outFile} {expectedFile}
         let exe = toolPath
         let arguments = quotedArgs
 #endif
-        let exitCode, stdout, stderr = Commands.executeProcess exe arguments (Directory.GetCurrentDirectory())
+        let exitCode, stdout, stderr = Commands.executeProcessWithStdin stdin exe arguments workDir
         { ExitCode = exitCode; StdOut = stdout; StdErr = stderr }
+
+    let private runToolProcess toolPath args =
+        runToolProcessIn (Directory.GetCurrentDirectory()) None toolPath args
 
     /// Run FSI as a subprocess with the given arguments. For CLI-level tests only (--help, exit codes, etc.).
     let runFsiProcess (args: string list) : ProcessResult =
         runToolProcess TestFramework.initialConfig.FSI args
+
+    /// Run FSI as a subprocess in `workDir`; `Some stdin` is written to its standard input, which is then closed.
+    let runFsiProcessIn (workDir: string) (stdin: string option) (args: string list) : ProcessResult =
+        runToolProcessIn workDir stdin TestFramework.initialConfig.FSI args
 
     /// Run FSC as a subprocess with the given arguments. For CLI-level tests only (missing files, exit codes, etc.).
     let runFscProcess (args: string list) : ProcessResult =

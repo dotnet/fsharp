@@ -1003,6 +1003,14 @@ type internal FsiCommandLineOptions(fsi: FsiEvaluationSessionHostConfig, argv: s
 
     let recordExplicitArg arg = explicitArgs <- explicitArgs @ [ arg ]
 
+    // Extensionless files are accepted so that shebang scripts can be run directly.
+    // A file named like an option (`--quiet`) still needs an explicit path (`./--quiet`).
+    let isScriptFile (name: string) =
+        IsScript name
+        || (not (name.StartsWithOrdinal "-")
+            && FileSystem.FileExistsShim name
+            && not (Path.HasExtension name))
+
     let executableFileNameWithoutExtension =
         lazy
             let getFsiCommandLine () =
@@ -1102,7 +1110,7 @@ type internal FsiCommandLineOptions(fsi: FsiEvaluationSessionHostConfig, argv: s
                         "script.fsx arg1 arg2 ...",
                         "",
                         OptionGeneral(
-                            (fun args -> args.Length > 0 && IsScript args[0]),
+                            (fun args -> args.Length > 0 && isScriptFile args[0]),
                             (fun args ->
                                 let scriptFile = args[0]
                                 let scriptArgs = List.tail args
@@ -1249,7 +1257,7 @@ type internal FsiCommandLineOptions(fsi: FsiEvaluationSessionHostConfig, argv: s
     /// Rather than start processing, just collect names, then process them.
     let sourceFiles =
         let collect name =
-            let fsx = IsScript name
+            let fsx = isScriptFile name
             inputFilesAcc <- inputFilesAcc @ [ (name, fsx) ] // O(n^2), but n small...
 
         try
@@ -1260,17 +1268,31 @@ type internal FsiCommandLineOptions(fsi: FsiEvaluationSessionHostConfig, argv: s
 
             let abbrevArgs = GetAbbrevFlagSet tcConfigB false
             // PostProcessCompilerArgs rewrites abbreviated flags like `-d 5` to `-d:5`.
-            // We must NOT apply that rewrite to user-script arguments that follow `--`,
-            // otherwise fsi.CommandLineArgs leaks the rewrite to scripts (see #10819).
-            // Split argv at the first `--`, post-process only the compiler-args prefix,
-            // and pass the suffix (including the `--` separator itself) through unmodified.
+            // It must NOT rewrite user-script arguments, otherwise fsi.CommandLineArgs leaks
+            // the rewrite to scripts (see #10819, #19214). Those start after the script file
+            // or at the first `--`, which is passed through unmodified.
+            // `-` and `/` options and `@` response files are not script positions, even with a script suffix.
+            // A root-level script such as `/app.fsx` also passes isSlashOpt, so only an option has a `:` or names no file.
+            let isSlashOption (arg: string) =
+                isSlashOpt arg && (arg.IndexOf ':' >= 0 || not (FileSystem.FileExistsShim arg))
+
+            let isScriptPositional (arg: string) =
+                not (arg.StartsWithOrdinal "-" || arg.StartsWithOrdinal "@" || isSlashOption arg)
+                && isScriptFile arg
+
+            let scriptArgsStart =
+                let rec loop i =
+                    if i >= argv.Length then argv.Length
+                    elif argv[i] = "--" then i
+                    elif isScriptPositional argv[i] then i + 1
+                    elif abbrevArgs.Contains argv[i] then loop (i + 2)
+                    else loop (i + 1)
+
+                loop 1
+
             let processedArgs =
-                match Array.tryFindIndex (fun (a: string) -> a = "--") argv with
-                | Some idx ->
-                    let prefix = argv[0 .. idx - 1]
-                    let suffix = argv[idx..]
-                    PostProcessCompilerArgs abbrevArgs prefix @ List.ofArray suffix
-                | None -> PostProcessCompilerArgs abbrevArgs argv
+                PostProcessCompilerArgs abbrevArgs argv[.. scriptArgsStart - 1]
+                @ List.ofArray argv[scriptArgsStart..]
 
             ParseCompilerOptions(collect, fsiCompilerOptions, List.tail processedArgs)
         with e ->
@@ -3808,11 +3830,38 @@ type FsiInteractionProcessor
     let ParseInteraction diagnosticOptions (tokenizer: LexFilter.LexFilter) =
         let mutable lastToken = Parser.ELSE // Any token besides SEMICOLON_SEMICOLON will do for initial value
 
+        // Lexer warnings are delayed until FinishPreprocessing has merged this interaction's #nowarn scopes.
+        // Errors are not delayed: the FSI logger stops processing at the first one.
+        let outerLogger = DiagnosticsThreadStatics.DiagnosticsLogger
+        let delayedWarnings = ResizeArray<PhasedDiagnostic>()
+
+        let commitDelayedWarnings () =
+            let filteringLogger =
+                GetDiagnosticsLoggerFilteringByScopedNowarn(diagnosticOptions, outerLogger)
+
+            let warnings = delayedWarnings.ToArray()
+            delayedWarnings.Clear()
+            warnings |> Array.iter filteringLogger.DiagnosticSink
+
+        let warningDelayingLogger =
+            { new DiagnosticsLogger("ParseInteractionDelayingWarnings") with
+                member _.DiagnosticSink diagnostic =
+                    if diagnostic.Severity = FSharpDiagnosticSeverity.Error then
+                        commitDelayedWarnings ()
+                        outerLogger.DiagnosticSink diagnostic
+                    else
+                        delayedWarnings.Add diagnostic
+
+                member _.ErrorCount = outerLogger.ErrorCount
+            }
+
         try
             if progress then
                 fprintfn fsiConsoleOutput.Out "In ParseInteraction..."
 
             let input =
+                use _ = UseDiagnosticsLogger warningDelayingLogger
+
                 reusingLexbufForParsing tokenizer.LexBuffer (fun () ->
                     let lexerWhichSavesLastToken _lexbuf =
                         let tok = tokenizer.GetToken()
@@ -3822,9 +3871,15 @@ type FsiInteractionProcessor
                     Parser.interaction lexerWhichSavesLastToken tokenizer.LexBuffer)
 
             FinishPreprocessing tokenizer.LexBuffer diagnosticOptions true []
+            commitDelayedWarnings ()
 
             Some input
         with e ->
+            // A warning promoted to an error raises here; that must not skip the recovery below.
+            try
+                commitDelayedWarnings ()
+            with StopProcessing ->
+                ()
             // On error, consume tokens until to ;; or EOF.
             // Caveat: Unless the error parse ended on ;; - so check the lastToken returned by the lexer function.
             // Caveat: What if this was a look-ahead? That's fine! Since we need to skip to the ;; anyway.

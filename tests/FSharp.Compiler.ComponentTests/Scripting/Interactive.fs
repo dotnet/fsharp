@@ -5,6 +5,7 @@ namespace Scripting
 open Xunit
 
 open System
+open System.IO
 open FSharp.Test.Compiler
 open FSharp.Test.ScriptHelpers
 open FSharp.Compiler.Interactive.Shell
@@ -36,6 +37,112 @@ module ``Interactive tests`` =
         |> withDiagnostics [
             (Warning 2304, Line 1, Col 3, Line 1, Col 13, "Functions with [<EntryPoint>] are not invoked in FSI. 'myFunc' was not invoked. Execute 'myFunc <args>' in order to invoke 'myFunc' with the appropriate string array of command line arguments.")
         ]
+
+    let private entryPointScript = "printfn \"Hello world\"\n\n[<EntryPoint>]\nlet main _ =\n    printfn \"main ran\"\n    0\n"
+
+    let private scenarioFiles =
+        [ "test_args.fsx", "printfn \"%s\" (String.concat \",\" fsi.CommandLineArgs)\n"
+          "test_args_d.fsx", "#if X\nprintfn \"X defined\"\n#endif\nprintfn \"%s\" (String.concat \",\" fsi.CommandLineArgs)\n"
+          "hello", "#!/usr/bin/env -S dotnet fsi\nprintfn \"Hello, World!\"\n"
+          "hello_args", "#!/usr/bin/env -S dotnet fsi\nprintfn \"%s\" (String.concat \",\" fsi.CommandLineArgs)\n"
+          "hello.txt", "printfn \"Hello, World!\"\n"
+          "s13350.fsx", entryPointScript
+          "s13350lib.fsx", entryPointScript
+          "s13350main.fsx", "#load \"s13350lib.fsx\"\nprintfn \"after\"\n"
+          "nowarn.fsx", "#nowarn \"1104\"\nlet ``@nowarn`` = 1\n"
+          "nowarn_off.fsx", "let ``@nowarn`` = 1\n"
+          "t13516.fs", "namespace rec FakeNamespaceName\n\nmodule AType =\n\n    type InnerType =\n        member x.AMethod: FakeNamespaceName.AType2 = { AField = \"test\" }\n\ntype AType2 = { AField: string }\n"
+          "l13516.fsx", "#load \"t13516.fs\"\nprintfn \"loaded\"\n"
+          "--quiet", "printfn \"WRONG\"\n"
+          "prelude.fsx", "printfn \"prelude\"\n"
+          "options.fsx", "" ]
+
+    let private countOccurrences (text: string) (part: string) =
+        (text.Length - text.Replace(part, "").Length) / part.Length
+
+    // FSI runs in the scenario directory, `{d}` in args; a null stdin leaves standard input inherited.
+    // stdoutOnce entries are '|'-separated and must each occur exactly once.
+    [<Theory>]
+    [<InlineData("{d}/test_args.fsx -r -f", null, 0, "test_args.fsx,-r,-f", null, null, null)>]
+    [<InlineData("{d}/test_args.fsx -d x -I y", null, 0, "test_args.fsx,-d,x,-I,y", null, null, null)>]
+    [<InlineData("-d:X {d}/test_args_d.fsx -r -f", null, 0, "X defined|test_args_d.fsx,-r,-f", null, null, null)>]
+    [<InlineData("-d X {d}/test_args_d.fsx -r -f", null, 0, "X defined|test_args_d.fsx,-r,-f", null, null, null)>]
+    [<InlineData("--exec {d}/hello", null, 0, "Hello, World!", null, null, null)>]
+    [<InlineData("{d}/hello", null, 0, "Hello, World!", null, null, null)>]
+    [<InlineData("{d}/hello_args a b", null, 0, "hello_args,a,b", null, null, null)>]
+    [<InlineData("--exec {d}/hello.txt", null, 1, null, "Hello, World!", "FS0226", null)>]
+    [<InlineData("--quiet test_args.fsx a", null, 0, "test_args.fsx,a", "WRONG", null, null)>]
+    [<InlineData("./--quiet", null, 0, "WRONG", null, null, null)>]
+    [<InlineData("/load:prelude.fsx -d X test_args_d.fsx -r", null, 0, "prelude|X defined|test_args_d.fsx,-r", null, null, null)>]
+    [<InlineData("/use:prelude.fsx -d X test_args_d.fsx -r", "#quit;;\n", 0, "prelude|X defined|test_args_d.fsx,-r", null, null, null)>]
+    [<InlineData("@options.fsx -d X test_args_d.fsx -r", null, 0, "X defined|test_args_d.fsx,-r", null, null, null)>]
+    [<InlineData("--exec {d}/s13350.fsx", null, 0, "Hello world", "main ran", "FS2304", null)>]
+    [<InlineData("--exec {d}/s13350main.fsx", null, 0, "Hello world|after", "main ran", "FS2304", null)>]
+    [<InlineData("--exec {d}/nowarn.fsx", null, 0, null, null, null, "FS1104")>]
+    [<InlineData("--use:{d}/nowarn.fsx", "#quit;;\n", 0, null, null, null, "FS1104")>]
+    [<InlineData("", "#nowarn \"1104\";;\nlet ``@nowarn`` = 1;;\n#quit;;\n", 0, null, null, null, "FS1104")>]
+    [<InlineData("--exec {d}/nowarn_off.fsx", null, 0, null, null, "FS1104", null)>]
+    [<InlineData("--use:{d}/nowarn_off.fsx", "#quit;;\n", 0, null, null, "FS1104", null)>]
+    [<InlineData("", "let ``@nowarn`` = 1;;\n#quit;;\n", 0, null, null, "FS1104", null)>]
+    [<InlineData("--warnaserror+", "let ``@x`` = ) 1 2;;\n#quit;;\n", 0, null, null, "FS1104", "FS0003")>]
+    [<InlineData("--exec {d}/l13516.fsx", null, 0, "loaded", null, null, "FS0039")>]
+    let ``FSI script run scenarios``
+        (args: string, stdin: string, exitCode: int, stdoutOnce: string, stdoutNever: string, stderrHas: string, stderrLacks: string) =
+        let dir = Path.Combine(Path.GetTempPath(), $"fsi_scenarios_{Guid.NewGuid():N}")
+        Directory.CreateDirectory dir |> ignore
+        try
+            for name, text in scenarioFiles do
+                File.WriteAllText(Path.Combine(dir, name), text)
+
+            let args =
+                args.Split([| ' ' |], StringSplitOptions.RemoveEmptyEntries)
+                |> Array.map _.Replace("{d}", dir)
+                |> Array.toList
+
+            let result = runFsiProcessIn dir (Option.ofObj stdin) ("--quiet" :: args)
+
+            let output = $"exit={result.ExitCode}\nstdout={result.StdOut}\nstderr={result.StdErr}"
+            Assert.True((result.ExitCode = exitCode), output)
+
+            match stdoutOnce with
+            | null -> ()
+            | parts ->
+                for part in parts.Split('|') do
+                    Assert.True((countOccurrences result.StdOut part = 1), $"expected '{part}' once in {output}")
+
+            match stdoutNever with
+            | null -> ()
+            | part -> Assert.False(result.StdOut.Contains(part), output)
+
+            match stderrHas with
+            | null -> ()
+            | part -> Assert.True(result.StdErr.Contains(part), output)
+
+            match stderrLacks with
+            | null -> ()
+            | part -> Assert.False((result.StdOut + result.StdErr).Contains(part), output)
+        finally
+            try Directory.Delete(dir, true) with _ -> ()
+
+    [<Fact>]
+    let ``FSI runs an existing root-level script named like an abbreviated option`` () =
+        let root = Path.GetPathRoot(Path.GetTempPath())
+        let script = Path.Combine(root, "r")
+
+        if File.Exists script then Assert.Skip $"{script} already exists"
+
+        try
+            File.WriteAllText(script, "printfn \"%s\" (String.concat \",\" fsi.CommandLineArgs)\n")
+        with :? UnauthorizedAccessException | :? IOException ->
+            Assert.Skip $"cannot create {script}"
+
+        try
+            let result = runFsiProcessIn root None [ "--quiet"; "/r"; "one"; "two" ]
+            let output = $"exit={result.ExitCode}\nstdout={result.StdOut}\nstderr={result.StdErr}"
+            Assert.True((result.ExitCode = 0), output)
+            Assert.Contains("/r,one,two", result.StdOut)
+        finally
+            File.Delete script
 
     [<Fact>]
     let ``RunScript preserves quit directives inside multiline strings`` () =

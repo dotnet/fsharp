@@ -10806,9 +10806,11 @@ and GenMethodForBinding
                 let mdef = mdef.With(customAttrs = ilCustomAttrs)
                 mdef
 
-        // Does the function have an explicit [<EntryPoint>] attribute?
+        // Does the function have an explicit [<EntryPoint>] attribute? FSI never invokes one, so there
+        // the script's top-level code keeps its implicit main@ entry point instead.
         let isExplicitEntryPoint =
-            ValHasWellKnownAttribute g WellKnownValAttributes.EntryPointAttribute v
+            not cenv.options.isInteractive
+            && ValHasWellKnownAttribute g WellKnownValAttributes.EntryPointAttribute v
 
         let mdef =
             mdef
@@ -11811,7 +11813,7 @@ and GenImplFile cenv (mgbuf: AssemblyBuilder) mainInfoOpt eenv (implFile: Checke
         //   Library file
         | None -> ".cctor"
         //   Final file, explicit entry point
-        | Some _ when hasExplicitEntryPoint -> ".cctor"
+        | Some _ when hasExplicitEntryPoint && not cenv.options.isInteractive -> ".cctor"
         //   Final file, implicit entry point
         | Some _ -> mainMethName
 
