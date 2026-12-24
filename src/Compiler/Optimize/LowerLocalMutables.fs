@@ -18,21 +18,21 @@ open FSharp.Compiler.TypeRelations
 
 type cenv =
     { g: TcGlobals
-      amap: Import.ImportMap }
+      amap: Import.ImportMap
+      freeVarOptions: FreeVarOptions }
 
     override _.ToString() = "<cenv>"
 
-/// Find all the mutable locals that escape a method, function or lambda expression
-let DecideEscapes syntacticArgs body =
-    let isMutableEscape v =
-        let passedIn = ListSet.contains valEq v syntacticArgs
-        not passedIn &&
-        v.IsMutable &&
-        v.ValReprInfo.IsNone &&
-        not (Optimizer.IsKnownOnlyMutableBeforeUse (mkLocalValRef v))
+let isMutableLocal (v: Val) =
+    v.IsMutable &&
+    v.ValReprInfo.IsNone &&
+    not (Optimizer.IsKnownOnlyMutableBeforeUse (mkLocalValRef v))
 
-    let frees = freeInExpr (CollectLocalsWithStackGuard()) body
-    frees.FreeLocals |> Zset.filter isMutableEscape
+/// Find all the mutable locals that escape a method, function or lambda expression
+let DecideEscapes cenv syntacticArgs body =
+    let passedIn v = ListSet.contains valEq v syntacticArgs
+    let frees = freeInExpr cenv.freeVarOptions body
+    frees.FreeLocals |> Zset.filter (passedIn >> not)
 
 /// Find all the mutable locals that escape a lambda expression, ignoring the arguments to the lambda
 let DecideLambda exprF cenv valReprInfo expr exprTy z =
@@ -45,7 +45,7 @@ let DecideLambda exprF cenv valReprInfo expr exprTy z =
         let args = Option.fold snoc args baseValOpt
         let syntacticArgs = Option.fold snoc args  ctorThisValOpt
 
-        let z = Zset.union z (DecideEscapes syntacticArgs body)
+        let z = Zset.union z (DecideEscapes cenv syntacticArgs body)
         let z = match exprF with Some f -> f z body | None -> z
         z
     | _ -> z
@@ -90,7 +90,7 @@ let DecideExpr cenv exprF noInterceptF z expr  =
         let CheckMethod z (TObjExprMethod(_, _attribs, _tps, vs, body, _m)) =
             let vs = List.concat vs
             let syntacticArgs = (match baseValOpt with Some x -> x :: vs | None -> vs)
-            let z = Zset.union z (DecideEscapes syntacticArgs body)
+            let z = Zset.union z (DecideEscapes cenv syntacticArgs body)
             exprF z body
 
         let CheckMethods z l = (z, l) ||> List.fold CheckMethod
@@ -108,7 +108,7 @@ let DecideExpr cenv exprF noInterceptF z expr  =
     | _ ->
         match TryGetRuntimeAsyncReturn g expr with
         | Some info ->
-            let z = Zset.union z (DecideEscapes [] info.Body)
+            let z = Zset.union z (DecideEscapes cenv [] info.Body)
             exprF z info.Body
         | None ->
             noInterceptF z expr
@@ -125,7 +125,7 @@ let DecideBindings cenv z binds = (z, binds) ||> List.fold (DecideBinding cenv)
 /// Find all the mutable locals to promote to reference cells in an implementation file
 let DecideImplFile g amap implFile =
 
-    let cenv = { g = g; amap = amap }
+    let cenv = { g = g; amap = amap; freeVarOptions = CollectFilteredLocalsWithStackGuardAndExprCache isMutableLocal }
 
     let folder =
       {ExprFolder0 with

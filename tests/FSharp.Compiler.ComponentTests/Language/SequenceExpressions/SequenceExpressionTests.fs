@@ -804,3 +804,122 @@ let all =
 """
         |> typecheck
         |> shouldSucceed
+
+    let yieldChain first count = String.concat "; " [ for i in first .. first + count - 1 -> $"yield {i}" ]
+
+    // https://github.com/dotnet/fsharp/issues/20887
+    [<Theory>]
+    [<InlineData("[", "]")>]
+    [<InlineData("[|", "|]")>]
+    [<InlineData("seq {", "}")>]
+    let ``Long sequence of yield statements type checks`` (opening: string, closing: string) =
+        FSharp $"module M\nlet xs = {opening} {yieldChain 0 3000} {closing}"
+        |> typecheck
+        |> shouldSucceed
+
+    [<Theory>]
+    [<InlineData("[", "]")>]
+    [<InlineData("[|", "|]")>]
+    [<InlineData("seq {", "}")>]
+    let ``Long sequence of yield statements runs optimized`` (opening: string, closing: string) =
+        FSharp $"""
+let run () =
+    let mutable calls = 0
+    let sum = {opening} yield (fun () -> calls <- calls + 1; calls - 1) (); {yieldChain 1 2999} {closing} |> Seq.sum
+    sum, calls
+printfn "%%A" (run ())"""
+        |> withOptimize
+        |> compileExeAndRun
+        |> shouldSucceed
+        |> withStdOutContains "(4498500, 1)"
+
+    // Each delayed suffix captures all the locals it yields, so the escape checks must not scan every capture.
+    [<Theory>]
+    [<InlineData("[", "]")>]
+    [<InlineData("[|", "|]")>]
+    [<InlineData("seq {", "}")>]
+    let ``Long sequence of yield statements of distinct locals runs optimized`` (opening: string, closing: string) =
+        let count = 2000
+        let lets = String.concat "\n" [ for i in 0 .. count - 1 -> $"    let x{i} = a + {i}" ]
+        let yields = String.concat "; " [ for i in 0 .. count - 1 -> $"yield x{i}" ]
+        FSharp $"""
+let f (a: int) =
+{lets}
+    {opening} {yields} {closing} |> Seq.sum
+printfn "%%d" (f 1)"""
+        |> withOptimize
+        |> compileExeAndRun
+        |> shouldSucceed
+        |> withStdOutContains "2001000"
+
+    [<Fact>]
+    let ``Long side-effecting prefix in a sequence expression runs optimized`` () =
+        let prefix = String.concat "; " (List.replicate 10000 "counter.Value <- counter.Value + 1")
+        FSharp $"""
+let run () =
+    let counter = ref 0
+    seq {{ {prefix}; yield counter.Value }} |> Seq.sum
+printfn "%%d" (run ())"""
+        |> withOptimize
+        |> compileExeAndRun
+        |> shouldSucceed
+        |> withStdOutContains "10000"
+
+    [<Fact>]
+    let ``Long let prefix in a sequence expression runs optimized`` () =
+        let count = 1000
+        let lets = String.concat "\n" [ for i in 1 .. count -> $"        let x{i} = x{i - 1} + 1" ]
+        FSharp $"""
+let run (x0: int) =
+    seq {{
+        yield x0
+{lets}
+        yield x{count} }} |> Seq.sum
+printfn "%%d" (run 0)"""
+        |> withOptimize
+        |> compileExeAndRun
+        |> shouldSucceed
+        |> withStdOutContains $"{count}"
+
+    [<Fact>]
+    let ``Long sequence mixing yield, yield!, if and for type checks`` () =
+        let elements =
+            [ for i in 0..1999 ->
+                match i % 4 with
+                | 0 -> $"yield {i}"
+                | 1 -> $"yield! [ {i} ]"
+                | 2 -> $"if {i} > 0 then yield {i}"
+                | _ -> "for j in 0 .. 1 do yield j" ]
+            |> List.map (sprintf "        %s")
+            |> String.concat "\n"
+        FSharp $"module M\nlet xs =\n    [\n{elements}\n    ]"
+        |> typecheck
+        |> shouldSucceed
+
+    [<Fact>]
+    let ``Deeply nested lambdas type check`` () =
+        let nested = Seq.fold (fun body _ -> $"(fun () -> {body}) ()") "0" [ 1..2000 ]
+        FSharp $"module M\nlet x = {nested}"
+        |> typecheck
+        |> shouldSucceed
+
+    // The capture is reported at its own lambda and at each enclosing sequence-expression lambda.
+    [<Theory>]
+    [<InlineData("let f (x: byref<int>) = ", "x", "", 406, 2, 27, 34, 36, 58, 43, 54)>]
+    [<InlineData("type B() =\n    abstract M: unit -> int\n    default _.M() = 1\ntype D() =\n    inherit B()\n    override _.M() = 2\n    member _.L() = ", "base.M()", "", 405, 8, 22, 29, 31, 60, 38, 56)>]
+    [<InlineData("type C() =\n    member this.L() = ", "this.MemberwiseClone().GetHashCode()", "", 405, 3, 25, 32, 34, 91, 41, 87)>]
+    [<InlineData("let f () =\n    try failwith \"x\"\n    with _ -> ", "reraise ()", "\nlet g () : int = try failwith \"x\" with _ -> reraise ()", 413, 4, 17, 24, 26, 57, 43, 53)>]
+    let ``Invalid capture by a lambda inside a long yield chain is reported`` (prefix: string, capture: string, suffix: string, code: int, line: int, c1: int, c2: int, c3: int, c4: int, c5: int, c6: int) =
+        let message =
+            match code with
+            | 406 -> "The byref-typed variable 'x' is used in an invalid way. Byrefs cannot be captured by closures or passed to inner functions."
+            | 405 -> "A protected member is called or 'base' is being used. This is only allowed in the direct implementation of members since they could escape their object scope."
+            | _ -> "Calls to 'reraise' may only occur directly in a handler of a try-with"
+        FSharp $"module M\n{prefix}[ yield 0; yield (fun () -> {capture}) (); {yieldChain 1 500} ]{suffix}"
+        |> typecheck
+        |> shouldFail
+        |> withDiagnostics [
+            (Error code, Line line, Col c1, Line line, Col c2, message)
+            (Error code, Line line, Col c3, Line line, Col c4, message)
+            (Error code, Line line, Col c5, Line line, Col c6, message)
+        ]

@@ -198,6 +198,8 @@ type cenv =
 
       stackGuard: StackGuard
 
+      freeVarOptions: FreeVarOptions
+
       g: TcGlobals
 
       amap: ImportMap
@@ -545,18 +547,11 @@ let CheckForByrefType cenv env ty check =
 /// For TObjExprMethod(v, e) nodes we always know the legitimate syntactic arguments.
 let CheckEscapes cenv allowProtected m syntacticArgs body = (* m is a range suited to error reporting *)
     if cenv.reportErrors then
-        let cantBeFree (v: Val) =
-           // If v is a syntactic argument, then it can be free since it was passed in.
-           // The following cannot be free:
-           //   a) BaseVal can never escape.
-           //   b) Byref typed values can never escape.
-           // Note that: Local mutables can be free, as they will be boxed later.
+        // 'cenv.freeVarOptions' collects only the locals that cannot be free (see 'CheckImplFile'),
+        // unless v is a syntactic argument, in which case it can be free since it was passed in.
+        let cantBeFree (v: Val) = not (ListSet.contains valEq v syntacticArgs)
 
-           // These checks must correspond to the tests governing the error messages below.
-           (v.IsBaseVal || isByrefLikeTy cenv.g m v.Type) &&
-           not (ListSet.contains valEq v syntacticArgs)
-
-        let frees = freeInExpr (CollectLocalsWithStackGuard()) body
+        let frees = freeInExpr cenv.freeVarOptions body
         let fvs   = frees.FreeLocals
 
         if not allowProtected && frees.UsesMethodLocalConstructs  then
@@ -890,7 +885,7 @@ let (|OptionalCoerce|) expr =
 let CheckNoReraise cenv freesOpt (body: Expr) =
     if cenv.reportErrors then
         // Avoid recomputing the free variables
-        let fvs = match freesOpt with None -> freeInExpr (CollectLocalsWithStackGuard()) body | Some fvs -> fvs
+        let fvs = match freesOpt with None -> freeInExpr cenv.freeVarOptions body | Some fvs -> fvs
         if fvs.UsesUnboundRethrow then
             errorR(Error(FSComp.SR.chkErrorContainsCallToRethrow(), body.Range))
 
@@ -2950,6 +2945,13 @@ let CheckImplFile (g, amap, reportErrors, infoReader, internalsVisibleToPaths, v
           boundVals = Dictionary<_, _>(100, HashIdentity.Structural)
           limitVals = Dictionary<_, _>(100, HashIdentity.Structural)
           stackGuard = StackGuard("CheckImplFile")
+          freeVarOptions =
+            // The following cannot be free:
+            //   a) BaseVal can never escape.
+            //   b) Byref typed values can never escape.
+            // Note that: Local mutables can be free, as they will be boxed later.
+            // These checks must correspond to the tests governing the error messages in 'CheckEscapes'.
+            CollectFilteredLocalsWithStackGuardAndExprCache (fun v -> v.IsBaseVal || isByrefLikeTy g v.Range v.Type)
           potentialUnboundUsesOfVals = Map.empty
           anonRecdTypes = StampMap.Empty
           usesQuotations = false

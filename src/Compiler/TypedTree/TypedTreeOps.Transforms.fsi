@@ -333,7 +333,7 @@ module internal SeqExprPatterns =
 
     /// Detect the outer 'Seq.delay' added for a construct 'seq { ... }'
     [<return: Struct>]
-    val (|SeqDelay|_|): TcGlobals -> Expr -> (Expr * TType) voption
+    val (|SeqDelay|_|): TcGlobals -> FreeVarOptions -> Expr -> (Expr * TType) voption
 
     /// Detect a 'Seq.empty' implicit in the implied 'else' branch of an 'if .. then' in a seq { ... }
     [<return: Struct>]

@@ -950,7 +950,13 @@ module internal ExprFreeVars =
         if opts.canCache then tryGetCacheValue cache else ValueNone
 
     let accFreeLocalVal opts v fvs =
-        if not opts.includeLocals || Zset.contains v fvs.FreeLocals then
+        if
+            not opts.includeLocals
+            || Zset.contains v fvs.FreeLocals
+            || (match opts.localFilter with
+                | Some localFilter -> not (localFilter v)
+                | None -> false)
+        then
             fvs
         else
             let ftyvs = accFreeTyvarsInVal opts v fvs.FreeTyvars
@@ -1315,7 +1321,16 @@ module internal ExprFreeVars =
     and freeInDecisionTree opts dtree =
         accFreeInDecisionTree opts dtree emptyFreeVars
 
-    and freeInExpr opts expr = accFreeInExpr opts expr emptyFreeVars
+    and freeInExpr opts expr =
+        match opts.exprCache with
+        | None -> accFreeInExpr opts expr emptyFreeVars
+        | Some cache ->
+            match cache.TryGetValue expr with
+            | true, fvs -> fvs
+            | _ ->
+                let fvs = accFreeInExpr opts expr emptyFreeVars
+                cache[expr] <- fvs
+                fvs
 
     // Note: these are only an approximation - they are currently used only by the optimizer
     let rec accFreeInModuleOrNamespace opts mexpr acc =
