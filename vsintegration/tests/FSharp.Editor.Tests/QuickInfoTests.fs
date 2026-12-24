@@ -662,6 +662,7 @@ match 4 with
     let private collectDocs (xml: string) =
         let items = ResizeArray<FSharp.Compiler.Text.TaggedText>()
         let collector = TextSanitizingCollector(items.Add) :> ITaggedTextCollector
+        collector.StartXMLDoc()
         (XmlDocumentation.XmlDocReader.TryCreate xml).Value.CollectSummary(collector, true)
         List.ofSeq items
 
@@ -680,9 +681,18 @@ match 4 with
                  "https://a.example/c",
                  "https://a.example/c",
                  "https://a.example/c")>]
+    [<InlineData("""<summary><see href="https://a.example/c"> Docs </see></summary>""", "Docs", "Docs", "https://a.example/c")>]
     [<InlineData("""<summary><see href="https://a.example/c">   </see></summary>""",
                  "https://a.example/c",
                  "https://a.example/c",
+                 "https://a.example/c")>]
+    [<InlineData("""<summary>Read<see href="https://a.example/c"> the docs </see>now.</summary>""",
+                 "Read the docs now.",
+                 "the docs",
+                 "https://a.example/c")>]
+    [<InlineData("""<summary>Read <see href="https://a.example/c"> the docs </see> now.</summary>""",
+                 "Read the docs now.",
+                 "the docs",
                  "https://a.example/c")>]
     [<InlineData("""<summary><see href="http://a.example">x</see></summary>""", "x", "x", "http://a.example/")>]
     [<InlineData("<summary>See <see href=\"https://a.example/c\">Worker\n    Services</see> for</summary>",
@@ -704,7 +714,9 @@ match 4 with
     [<InlineData("""<summary>Or <see langword="null"/>.</summary>""", "Or null.", null, null)>]
     let ``XML doc see href renders link text with its url`` (xml: string, expectedText: string, linkText: string, url: string) =
         let items = collectDocs xml
-        Assert.Contains(expectedText, items |> List.map _.Text |> String.concat "")
+        let text = items |> List.map _.Text |> String.concat ""
+        Assert.Contains(expectedText, text)
+        Assert.False(text.StartsWith(" ", System.StringComparison.Ordinal), text)
 
         let expectedLinks =
             match linkText with

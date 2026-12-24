@@ -32,6 +32,9 @@ type internal TextSanitizingCollector(collector, ?lineLimit: int) =
     let mutable endsWithLineBreak = false
     let mutable count = 0
     let mutable startXmlDoc = false
+    let mutable endsWithSpace = false
+    // a link's trailing space, emitted only if something other than a line break or a space follows
+    let mutable pendingSpace = false
 
     let addTaggedTextEntry (text: TaggedText) =
         match lineLimit with
@@ -40,8 +43,18 @@ type internal TextSanitizingCollector(collector, ?lineLimit: int) =
             collector (tagText "...")
             count <- count + 1
         | _ ->
+            if pendingSpace then
+                pendingSpace <- false
+
+                if
+                    text.Tag <> TextTag.LineBreak
+                    && not (text.Text.StartsWith(" ", StringComparison.Ordinal))
+                then
+                    collector (tagText " ")
+
             isEmpty <- false
             endsWithLineBreak <- text.Tag = TextTag.LineBreak
+            endsWithSpace <- text.Text.EndsWith(" ", StringComparison.Ordinal)
 
             if endsWithLineBreak then
                 count <- count + 1
@@ -87,9 +100,18 @@ type internal TextSanitizingCollector(collector, ?lineLimit: int) =
             | Some lineLimit when lineLimit < count -> ()
             | _ ->
                 match taggedText with
-                | :? ExternalLinkTaggedText ->
+                | :? ExternalLinkTaggedText as link ->
+                    let text = link.Text
+
+                    if
+                        not (startXmlDoc || isEmpty || endsWithLineBreak || endsWithSpace)
+                        && text.StartsWith(" ", StringComparison.Ordinal)
+                    then
+                        addTaggedTextEntry (tagText " ")
+
                     startXmlDoc <- false
-                    addTaggedTextEntry taggedText
+                    addTaggedTextEntry (ExternalLinkTaggedText(text.Trim(), link.Uri))
+                    pendingSpace <- text.EndsWith(" ", StringComparison.Ordinal)
                 | _ when taggedText.Tag = TextTag.Text -> reportTextLines taggedText.Text
                 | _ ->
                     // a keyword or a name that opens the doc is its first visible token, so the text after it keeps its space
@@ -167,9 +189,10 @@ module internal XmlDocumentation =
 
     let private tagLink (href: string) (innerText: string) =
         let text =
-            match String.Join(" ", innerText.Split((null: char array), StringSplitOptions.RemoveEmptyEntries)) with
-            | "" -> href
-            | text -> text
+            if String.IsNullOrWhiteSpace innerText then
+                href
+            else
+                Regex.Replace(innerText, @"\s+", " ")
 
         match Uri.TryCreate(href, UriKind.Absolute) with
         | true, uri when uri.Scheme = Uri.UriSchemeHttp || uri.Scheme = Uri.UriSchemeHttps ->
