@@ -762,7 +762,10 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                                     | _ -> ValueSome(struct (tref, tdef))
                                 | _ -> ValueNone
 
-                        loop (enclosingAndSelfTypeRefs tref)
+                        if allTypeDefsInProviderGeneratedAssemblies.ContainsKey tref then
+                            loop (enclosingAndSelfTypeRefs tref)
+                        else
+                            ValueNone
 
                     // Non-public provided definitions that refer back into a relocated subtree, such as closures capturing 'this',
                     // must be copied into every copy of that subtree, each copy referring to its own helpers.

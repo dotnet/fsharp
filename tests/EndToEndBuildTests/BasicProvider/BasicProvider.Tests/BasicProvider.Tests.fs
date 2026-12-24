@@ -113,6 +113,7 @@ type Matcher = BasicProvider.GenerativeMatcher
 
 [<Fact>]
 let ``Other generative types recognize the helpers of the duplicated generative type they refer to`` () =
+    // Matcher refers to one copy of GenerativeType only, so helpers of the other copies are foreign to it, as those copies are.
     let owner = Matcher.NewOwner()
     Assert.Contains(owner.GetType(), duplicatedRoots)
     let helper = owner.GetType().GetMethod("MakeHelper").Invoke(owner, [||])
