@@ -565,12 +565,7 @@ module MainModuleBuilder =
                     let dwFileType = 0x01 // REVIEW: HARDWIRED
                     let dwFileSubtype = 0x00 // REVIEW: HARDWIRED
                     let lwFileDate = 0x00L // REVIEW: HARDWIRED
-
-                    let ilProductVersion =
-                        match productVersionString with
-                        | AttributeHelpers.ILVersion v -> v
-                        | v -> ConvertProductVersionToILVersionInfo v
-
+                    let ilProductVersion = productVersionString |> ConvertProductVersionToILVersionInfo
                     (fileVersionInfo, ilProductVersion, dwFileFlagsMask, dwFileFlags, dwFileOS, dwFileType, dwFileSubtype, lwFileDate)
 
                 let vsVersionInfoResource =

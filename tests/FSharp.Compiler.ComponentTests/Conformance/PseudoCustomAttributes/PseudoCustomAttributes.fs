@@ -80,11 +80,12 @@ module ``PseudoCustomAttributes Test Cases`` =
         |> compileExeAndRun
         |> shouldSucceed
 
-    // FileVersionInfo reads managed metadata on Linux and macOS, so read the .rsrc StringFileInfo directly.
-    let private win32VersionStrings (dll: string) =
+    // FileVersionInfo reads managed metadata on Linux and macOS, so read the .rsrc version resource directly.
+    let private win32VersionResource (dll: string) =
         use pe = new PEReader(File.OpenRead dll)
         let rsrc = pe.PEHeaders.SectionHeaders |> Seq.find (fun h -> h.Name = ".rsrc")
-        let text = Encoding.Unicode.GetString(pe.GetSectionData(rsrc.VirtualAddress).GetContent() |> Seq.toArray)
+        let bytes = pe.GetSectionData(rsrc.VirtualAddress).GetContent() |> Seq.toArray
+        let text = Encoding.Unicode.GetString bytes
 
         let value (key: string) =
             match text.IndexOf(key + "\000", StringComparison.Ordinal) with
@@ -93,29 +94,46 @@ module ``PseudoCustomAttributes Test Cases`` =
                 let rest = text.Substring(i + key.Length).TrimStart '\000'
                 rest.Substring(0, rest.IndexOf '\000')
 
-        [ for k in [ "InternalName"; "OriginalFilename"; "ProductVersion"; "FileVersion" ] -> k, value k ]
+        let fixedInfo =
+            [ 0..4 .. bytes.Length - 4 ] |> List.find (fun i -> BitConverter.ToUInt32(bytes, i) = 0xFEEF04BDu)
+
+        let dotted ms ls =
+            let ms, ls = BitConverter.ToUInt32(bytes, fixedInfo + ms), BitConverter.ToUInt32(bytes, fixedInfo + ls)
+            $"%d{ms >>> 16}.%d{ms &&& 0xFFFFu}.%d{ls >>> 16}.%d{ls &&& 0xFFFFu}"
+
+        dict
+            [ for k in [ "InternalName"; "OriginalFilename"; "ProductVersion"; "FileVersion" ] do
+                  k, value k
+              "FixedFileVersion", dotted 8 12
+              "FixedProductVersion", dotted 16 20 ]
 
     // https://github.com/dotnet/fsharp/issues/12460
-    [<Fact>]
-    let ``Win32 version resource matches C#`` () =
+    [<Theory>]
+    [<InlineData("1.0.0", "1.0.0.0")>]
+    [<InlineData("1.0.*", "1.0.0.0")>]
+    [<InlineData("2.3.4.5-beta", "2.3.4.5")>]
+    let ``Win32 version resource matches C#`` (informationalVersion: string, fixedProductVersion: string) =
         let dll =
             FSharp
-                """
+                $"""
 namespace N
 open System.Reflection
 [<assembly: AssemblyVersion("1.0.0.0")>]
 [<assembly: AssemblyFileVersion("1.0.0.0")>]
-[<assembly: AssemblyInformationalVersion("1.0.0")>]
+[<assembly: AssemblyInformationalVersion("{informationalVersion}")>]
 do ()
 """
             |> asLibrary
             |> withName "lib"
+            |> ignoreWarnings
             |> compile
             |> shouldSucceed
             |> _.OutputPath.Value
 
-        let actual = dict (win32VersionStrings dll)
+        let actual = win32VersionResource dll
         Assert.Equal("lib.dll", actual["InternalName"])
         Assert.Equal("lib.dll", actual["OriginalFilename"])
-        Assert.Equal("1.0.0", actual["ProductVersion"])
+        Assert.Equal(informationalVersion, actual["ProductVersion"])
         Assert.Equal("1.0.0.0", actual["FileVersion"])
+        Assert.Equal("1.0.0.0", actual["FixedFileVersion"])
+        Assert.Equal(fixedProductVersion, actual["FixedProductVersion"])
