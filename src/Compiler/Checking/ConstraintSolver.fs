@@ -3582,7 +3582,7 @@ and ReportNoCandidatesError (csenv: ConstraintSolverEnv) (nUnnamedCallerArgs, nN
     let accessibleMeths = calledMethGroup |> List.filter (CalledMeth.GetMethod >> IsMethInfoAccessible amap m ad)
 
     let withCandidates (msgNum, msgText) =
-        let candidates = accessibleMeths |> List.map (fun cmeth -> NicePrint.richTextOfMethInfo infoReader m denv cmeth.Method)
+        let candidates = accessibleMeths |> List.map (fun cmeth -> NicePrint.richTextOfMethInfoForOverloadError infoReader m denv cmeth.Method)
         msgNum, RichText.concat [ msgText; RichText.mkText System.Environment.NewLine; FSComp.SR.csCandidates (formatCandidateList candidates) ]
 
     let namedArgUnassignedByAll =
@@ -3676,7 +3676,7 @@ and ReportNoCandidatesError (csenv: ConstraintSolverEnv) (nUnnamedCallerArgs, nN
                     Error (FSComp.SR.csMemberSignatureMismatchArityNamed(RichText.mkMethod methodName, (nReqd+nReqdNamed), nActual, nReqdNamed, signature), m)
 
     // One or more accessible, all the same arity, none correct
-    | cmeth :: cmeths2, _, _, (_ :: _, _), _ when not cmeth.HasCorrectArity && cmeths2 |> List.forall (fun cmeth2 -> cmeth.TotalNumUnnamedCalledArgs = cmeth2.TotalNumUnnamedCalledArgs) ->
+    | cmeth :: cmeths2, _, _, (_ :: _, _), _ when namedArgUnassignedByAll.IsNone && not cmeth.HasCorrectArity && cmeths2 |> List.forall (fun cmeth2 -> cmeth.TotalNumUnnamedCalledArgs = cmeth2.TotalNumUnnamedCalledArgs) ->
         Error (FSComp.SR.csMemberNotAccessible(RichText.mkMethod methodName, nUnnamedCallerArgs, RichText.mkMethod methodName, cmeth.TotalNumUnnamedCalledArgs), m)
     // Many methods, all with incorrect number of generic arguments
     | _, _, _, ([], cmeth :: _), _ ->

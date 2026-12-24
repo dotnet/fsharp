@@ -292,6 +292,17 @@ Candidates:
  - member Foo.A: b: decimal -> decimal
  - member Foo.A: b: int -> int"))
 
+          "4969-extension",
+          ("""
+open System.Linq
+let xs = [ 1 ]
+xs.Count<int, string>()
+""",
+           (Error 504, Line 4, Col 1, Line 4, Col 24, "Incorrect generic instantiation. No accessible member named 'Count' takes 2 generic arguments.
+Candidates:
+ - (extension) Enumerable.Count<'TSource>() : int
+ - (extension) Enumerable.Count<'TSource>(predicate: System.Func<'TSource,bool>) : int"))
+
           "9517",
           ("""
 type Assert =
@@ -304,6 +315,20 @@ Assert.IsTrue(x = 0.5)
 Candidates:
  - static member Assert.IsTrue: condition: bool * message: string -> unit
  - static member Assert.IsTrue: condition: bool -> unit"
+            + equalityHint "x"))
+
+          "9517-equal-arity",
+          ("""
+type T =
+    static member M(condition: bool) = ()
+    static member M(condition: string) = ()
+let x = 0.5
+T.M(x = 0.5)
+""",
+           (Error 508, Line 6, Col 1, Line 6, Col 13, "No accessible member or object constructor named 'M' takes 0 arguments. The named argument 'x' doesn't correspond to any argument or settable return property for any overload.
+Candidates:
+ - static member T.M: condition: bool -> unit
+ - static member T.M: condition: string -> unit"
             + equalityHint "x"))
 
           "9517-single",
@@ -388,7 +413,9 @@ Candidates:
 // https://github.com/dotnet/fsharp/issues/4969, https://github.com/dotnet/fsharp/issues/9517, https://github.com/dotnet/fsharp/issues/10564
 [<Theory>]
 [<InlineData("4969")>]
+[<InlineData("4969-extension")>]
 [<InlineData("9517")>]
+[<InlineData("9517-equal-arity")>]
 [<InlineData("9517-single")>]
 [<InlineData("9517-not-a-value")>]
 [<InlineData("9517-hint-names-reported-arg")>]

@@ -10926,17 +10926,17 @@ and TcMethodApplication
         TcMethodApplication_CheckArguments cenv env exprTy curriedCallerArgsOpt candidates preArgumentTypeCheckingCalledMethGroup callerObjArgTys ad mMethExpr mItem tpenv
 
     let withEqualityTestHint result =
-        let reportedNamedArg =
-            match preArgumentTypeCheckingCalledMethGroup with
-            | [] -> None
-            | [ cmeth ] -> cmeth.UnassignedNamedArgs |> List.tryHead |> Option.map _.Name
-            | cmeths ->
-                cmeths
-                |> List.map (fun cmeth -> cmeth.UnassignedNamedArgs |> List.map _.Name |> Set.ofList)
-                |> Set.intersectMany
-                |> Seq.tryHead
-
         let withHint text =
+            let reportedNamedArg =
+                match preArgumentTypeCheckingCalledMethGroup with
+                | [] -> None
+                | [ cmeth ] -> cmeth.UnassignedNamedArgs |> List.tryHead |> Option.map _.Name
+                | cmeths ->
+                    cmeths
+                    |> List.map (fun cmeth -> cmeth.UnassignedNamedArgs |> List.map _.Name |> Set.ofList)
+                    |> Set.intersectMany
+                    |> Seq.tryHead
+
             match reportedNamedArg with
             | Some name when not isCheckingAttributeCall ->
                 match env.NameEnv.eUnqualifiedItems.TryFind name with
