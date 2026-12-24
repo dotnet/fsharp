@@ -299,11 +299,23 @@
 {2}</value>
     <comment>Tooltip of an F# declaration in the Copilot Chat "#" picker, as Copilot shows a C# one. {0} is the kind of declaration (Class, Method, Field...), {1} the file name, {2} the declaration's name.</comment>
   </data>
+  <data name="ConvertToStructTuple" xml:space="preserve">
+    <value>Convert to struct tuple</value>
+  </data>
+  <data name="ConvertToReferenceTuple" xml:space="preserve">
+    <value>Convert to reference tuple</value>
+  </data>
   <data name="ExtractToLetBinding" xml:space="preserve">
     <value>Extract to let binding</value>
   </data>
   <data name="ExtractToLiteral" xml:space="preserve">
     <value>Extract to literal</value>
+  </data>
+  <data name="ConvertToStructAnonymousRecord" xml:space="preserve">
+    <value>Convert to struct anonymous record</value>
+  </data>
+  <data name="ConvertToReferenceAnonymousRecord" xml:space="preserve">
+    <value>Convert to reference anonymous record</value>
   </data>
   <data name="UnifiedSettingsIntelliSenseTitle" xml:space="preserve">
     <value>IntelliSense</value>
@@ -371,5 +383,8 @@
   </data>
   <data name="UnifiedSettingsOperationFailed" xml:space="preserve">
     <value>Unable to read or update the F# setting. See the Activity Log for details.</value>
+  </data>
+  <data name="ConversionNotApplied" xml:space="preserve">
+    <value>The conversion was not applied, because some uses of the value cannot be converted.</value>
   </data>
 </root>
