@@ -98,8 +98,9 @@ type env =
       /// Are we in an app expression (Expr.App)?
       isInAppExpr: bool
 
-      /// The function that the enclosing application or pipe applies, with the number of further arguments it receives there
-      appliedFunction: struct (Expr * int) voption
+      /// The function that the enclosing application or pipe applies, the number of further arguments it receives there,
+      /// and whether a pipe applies it. The result of a piped pipe is a closure even when it gets enough arguments.
+      appliedFunction: struct (Expr * int * bool) voption
 
       /// Are we expecting a  resumable code block etc
       resumableCode: Resumable
@@ -737,6 +738,7 @@ let isPartialApplication f argCount =
         | None -> false
     | _ -> false
 
+/// Is this the FSharp.Core '<|' operator?
 let isFSharpCorePipeLeft (g: TcGlobals) (vref: ValRef) =
     match vref.LogicalName, vref.TryDeclaringEntity with
     | "op_PipeLeft", Parent (tcref: TyconRef) -> not tcref.IsLocalRef && ccuEq tcref.nlr.Ccu g.fslibCcu
@@ -1554,10 +1556,10 @@ and CheckApplication cenv env expr (f, tyargs, argsl, m) ctxt =
     if not env.isInAppExpr then
         CheckTypeNoInnerByrefs cenv env m returnTy
 
-    let furtherArgCount =
+    let struct (furtherArgCount, isPiped) =
         match env.appliedFunction with
-        | ValueSome struct (appliedFunction, n) when obj.ReferenceEquals(appliedFunction, expr) -> n
-        | _ -> 0
+        | ValueSome struct (appliedFunction, n, isPiped) when obj.ReferenceEquals(appliedFunction, expr) -> struct (n, isPiped)
+        | _ -> struct (0, false)
 
     // A closure cannot hold a byref or byref-like argument. Values and address-of expressions are reported by their own checks.
     if cenv.reportErrors then
@@ -1571,7 +1573,11 @@ and CheckApplication cenv env expr (f, tyargs, argsl, m) ctxt =
                     errorR(Error(FSComp.SR.chkNoByrefAddressOfValueFromExpression(), arg.Range))
                 | _ -> ()
 
-    let env = { env with isInAppExpr = true; appliedFunction = tryPipedFunction g expr }
+    let pipedFunction =
+        tryPipedFunction g expr
+        |> ValueOption.map (fun struct (fExpr, n) -> struct (fExpr, (if isPiped then n else n + furtherArgCount), true))
+
+    let env = { env with isInAppExpr = true; appliedFunction = pipedFunction }
 
     CheckTypeInstNoByrefs cenv env m tyargs
 
@@ -1588,7 +1594,7 @@ and CheckApplication cenv env expr (f, tyargs, argsl, m) ctxt =
             | _ -> ()
         | _ -> ()
 
-    CheckExprNoByrefs cenv { env with appliedFunction = ValueSome struct (stripDebugPoints f, argsl.Length + furtherArgCount) } f
+    CheckExprNoByrefs cenv { env with appliedFunction = ValueSome struct (stripDebugPoints f, argsl.Length + furtherArgCount, false) } f
 
     let hasReceiver =
         match f with
