@@ -54,6 +54,21 @@ module Targets =
         | NoHelpersMatchedA of int
         | NoHelpersMatchedB
 
+    [<Struct; DefaultAugmentation(false)>]
+    type StructNoHelpers =
+        | StructNoHelpersA of a: int
+        | StructNoHelpersB
+
+    [<CompilationRepresentation(CompilationRepresentationFlags.UseNullAsTrueValue); DefaultAugmentation(false)>]
+    type NullNoHelpers =
+        | NullNoHelpersA
+        | NullNoHelpersB of int
+
+    [<CompilationRepresentation(CompilationRepresentationFlags.UseNullAsTrueValue); DefaultAugmentation(false)>]
+    type NullNoHelpersNullary =
+        | NullNoHelpersNullaryA
+        | NullNoHelpersNullaryB of int
+
     exception E of int
     exception MyException of string
     exception AliasException = QuotationLibrary.Library.CustomException
@@ -96,6 +111,9 @@ let private quotations : (string * (unit -> Expr)) list =
       "union match", (fun () -> <@@ fun u -> match u with Case1 x -> x | _ -> 0 @@>)
       "union case without helpers", (fun () -> <@@ NoHelpersA 1 @@>)
       "union match without helpers", (fun () -> <@@ fun u -> match u with NoHelpersMatchedA x -> x | NoHelpersMatchedB -> 0 @@>)
+      "struct nullary union case without helpers", (fun () -> <@@ StructNoHelpersB @@>)
+      "UseNullAsTrueValue union case without helpers", (fun () -> <@@ NullNoHelpersB 1 @@>)
+      "null union case without helpers", (fun () -> <@@ NullNoHelpersNullaryA @@>)
       "option Some", (fun () -> <@@ Some 1 @@>)
       "option None", (fun () -> <@@ (None: int option) @@>)
       "option match", (fun () -> <@@ fun (o: int option) -> match o with Some x -> x | None -> 0 @@>)

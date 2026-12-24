@@ -6102,7 +6102,7 @@ and GenQuotedMemberRoots cenv cgbuf eenv m quotedMembers =
 
                 yield! fieldGetterTokens
             ]
-        // Without makers, FSharpType.GetUnionCases needs the Tags class, kept by the [DynamicDependency] on the base constructor
+        // Without makers, FSharpType.GetUnionCases needs the Tags class, kept by the [DynamicDependency] on the union constructors
         | IlxUnionHasHelpers.NoHelpers ->
             [
                 for altIdx in 0 .. cuspec.AlternativesArray.Length - 1 do
