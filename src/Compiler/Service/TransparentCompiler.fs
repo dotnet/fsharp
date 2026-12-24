@@ -937,12 +937,19 @@ type internal TransparentCompiler
                         text
 
                         for reference in references do
+                            reference.Range.FileName
                             string reference.Range
 
                     for input in loadClosure.Inputs do
                         for diagnostic in input.MetaCommandDiagnostics do
                             string diagnostic.Number
-                            string diagnostic.Range
+                            diagnostic.FormatCore(false, false)
+
+                            match diagnostic.Range with
+                            | Some m ->
+                                m.FileName
+                                string m
+                            | None -> ()
 
                     yield! Option.toList loadClosure.SdkDirOverride
                 |]
@@ -1216,9 +1223,10 @@ type internal TransparentCompiler
                         }
         }
 
-    let ComputeBootstrapInfo (projectSnapshot: ProjectSnapshot) =
+    /// Appends the script closure's setup version to the key of a cache whose results hold the closure's diagnostics.
+    let WithScriptClosureSetupVersion (projectSnapshot: ProjectSnapshot) (key: ICacheKey<_, string>) =
         async {
-            // The bootstrap computation fetches the cached closure again and reports its diagnostics and failures.
+            // The cached computation fetches the closure again and reports its diagnostics and failures.
             let! loadClosureOpt =
                 async {
                     use _ = new CompilationGlobalsScope(DiscardErrorsLogger, BuildPhase.Parameter)
@@ -1229,15 +1237,19 @@ type internal TransparentCompiler
                         return None
                 }
 
-            let cacheKey =
-                let key = projectSnapshot.NoFileVersionsKey
-                let version = key.GetVersion() + scriptClosureSetupVersion loadClosureOpt
+            let version = key.GetVersion() + scriptClosureSetupVersion loadClosureOpt
 
+            return
                 { new ICacheKey<_, string> with
                     member _.GetKey() = key.GetKey()
                     member _.GetLabel() = key.GetLabel()
                     member _.GetVersion() = version
                 }
+        }
+
+    let ComputeBootstrapInfo (projectSnapshot: ProjectSnapshot) =
+        async {
+            let! cacheKey = WithScriptClosureSetupVersion projectSnapshot projectSnapshot.NoFileVersionsKey
 
             return!
                 caches.BootstrapInfo.Get(
@@ -2284,80 +2296,86 @@ type internal TransparentCompiler
         )
 
     let ComputeParseAndCheckProject (projectSnapshot: ProjectSnapshot) =
-        caches.ParseAndCheckProject.Get(
-            projectSnapshot.FullKey,
-            async {
-                use! _holder = Cancellable.UseToken()
+        async {
+            let! cacheKey = WithScriptClosureSetupVersion projectSnapshot projectSnapshot.FullKey
 
-                match! ComputeBootstrapInfo projectSnapshot with
-                | None, creationDiags ->
-                    return FSharpCheckProjectResults(projectSnapshot.ProjectFileName, None, keepAssemblyContents, creationDiags, None)
-                | Some bootstrapInfo, creationDiags ->
-                    let! snapshotWithSources = LoadSources bootstrapInfo projectSnapshot
+            return!
+                caches.ParseAndCheckProject.Get(
+                    cacheKey,
+                    async {
+                        use! _holder = Cancellable.UseToken()
 
-                    let! tcInfo, ilAssemRef, assemblyDataResult, checkedImplFiles, parseDiagnostics =
-                        ComputeProjectExtras bootstrapInfo snapshotWithSources false
+                        match! ComputeBootstrapInfo projectSnapshot with
+                        | None, creationDiags ->
+                            return
+                                FSharpCheckProjectResults(projectSnapshot.ProjectFileName, None, keepAssemblyContents, creationDiags, None)
+                        | Some bootstrapInfo, creationDiags ->
+                            let! snapshotWithSources = LoadSources bootstrapInfo projectSnapshot
 
-                    let diagnosticsOptions = bootstrapInfo.TcConfig.diagnosticsOptions
-                    let fileName = DummyFileNameForRangesWithoutASpecificLocation
+                            let! tcInfo, ilAssemRef, assemblyDataResult, checkedImplFiles, parseDiagnostics =
+                                ComputeProjectExtras bootstrapInfo snapshotWithSources false
 
-                    let topAttribs = tcInfo.topAttribs
-                    let tcState = tcInfo.tcState
-                    let tcEnvAtEnd = tcInfo.tcEnvAtEndOfFile
-                    let tcDiagnostics = tcInfo.TcDiagnostics
-                    let tcDependencyFiles = tcInfo.tcDependencyFiles
+                            let diagnosticsOptions = bootstrapInfo.TcConfig.diagnosticsOptions
+                            let fileName = DummyFileNameForRangesWithoutASpecificLocation
 
-                    let symbolEnv =
-                        SymbolEnv(bootstrapInfo.TcGlobals, tcInfo.tcState.Ccu, Some tcInfo.tcState.CcuSig, bootstrapInfo.TcImports)
-                        |> Some
+                            let topAttribs = tcInfo.topAttribs
+                            let tcState = tcInfo.tcState
+                            let tcEnvAtEnd = tcInfo.tcEnvAtEndOfFile
+                            let tcDiagnostics = tcInfo.TcDiagnostics
+                            let tcDependencyFiles = tcInfo.tcDependencyFiles
 
-                    let diagnostics =
-                        DiagnosticHelpers.CreateDiagnostics(
-                            diagnosticsOptions,
-                            true,
-                            fileName,
-                            Array.concat [| parseDiagnostics; tcDiagnostics |],
-                            suggestNamesForErrors,
-                            bootstrapInfo.TcConfig.flatErrors,
-                            symbolEnv
-                        )
+                            let symbolEnv =
+                                SymbolEnv(bootstrapInfo.TcGlobals, tcInfo.tcState.Ccu, Some tcInfo.tcState.CcuSig, bootstrapInfo.TcImports)
+                                |> Some
 
-                    let diagnostics = [| yield! creationDiags; yield! diagnostics |]
+                            let diagnostics =
+                                DiagnosticHelpers.CreateDiagnostics(
+                                    diagnosticsOptions,
+                                    true,
+                                    fileName,
+                                    Array.concat [| parseDiagnostics; tcDiagnostics |],
+                                    suggestNamesForErrors,
+                                    bootstrapInfo.TcConfig.flatErrors,
+                                    symbolEnv
+                                )
 
-                    let getAssemblyData () =
-                        match assemblyDataResult with
-                        | ProjectAssemblyDataResult.Available data -> Some data
-                        | _ -> None
+                            let diagnostics = [| yield! creationDiags; yield! diagnostics |]
 
-                    let symbolUses =
-                        tcInfo.sink |> Seq.rev |> Seq.map (fun sink -> sink.GetSymbolUses())
+                            let getAssemblyData () =
+                                match assemblyDataResult with
+                                | ProjectAssemblyDataResult.Available data -> Some data
+                                | _ -> None
 
-                    let details =
-                        (bootstrapInfo.TcGlobals,
-                         bootstrapInfo.TcImports,
-                         tcState.Ccu,
-                         tcState.CcuSig,
-                         Choice2Of2(async.Return symbolUses),
-                         topAttribs,
-                         getAssemblyData,
-                         ilAssemRef,
-                         tcEnvAtEnd.AccessRights,
-                         Some checkedImplFiles,
-                         Array.ofList tcDependencyFiles,
-                         None)
+                            let symbolUses =
+                                tcInfo.sink |> Seq.rev |> Seq.map (fun sink -> sink.GetSymbolUses())
 
-                    let results =
-                        FSharpCheckProjectResults(
-                            projectSnapshot.ProjectFileName,
-                            Some bootstrapInfo.TcConfig,
-                            keepAssemblyContents,
-                            diagnostics,
-                            Some details
-                        )
+                            let details =
+                                (bootstrapInfo.TcGlobals,
+                                 bootstrapInfo.TcImports,
+                                 tcState.Ccu,
+                                 tcState.CcuSig,
+                                 Choice2Of2(async.Return symbolUses),
+                                 topAttribs,
+                                 getAssemblyData,
+                                 ilAssemRef,
+                                 tcEnvAtEnd.AccessRights,
+                                 Some checkedImplFiles,
+                                 Array.ofList tcDependencyFiles,
+                                 None)
 
-                    return results
-            }
-        )
+                            let results =
+                                FSharpCheckProjectResults(
+                                    projectSnapshot.ProjectFileName,
+                                    Some bootstrapInfo.TcConfig,
+                                    keepAssemblyContents,
+                                    diagnostics,
+                                    Some details
+                                )
+
+                            return results
+                    }
+                )
+        }
 
     let tryGetSink (fileName: string) (projectSnapshot: ProjectSnapshot) =
         async {

@@ -1732,8 +1732,36 @@ let ``Script closure follows a change in a loaded file`` useTransparentCompiler 
         do! assertSameAsFreshChecker ()
     }
 
-[<Fact>]
-let ``Script closure follows saving an edited buffer of a loaded file`` () =
+[<Theory>]
+[<InlineData(false, "b.fsx", "#r \"DoesNotExist.dll\"\n", "c.fsx", "#r \"DoesNotExist.dll\"\n")>]
+[<InlineData(true, "b.fsx", "#r \"DoesNotExist.dll\"\n", "c.fsx", "#r \"DoesNotExist.dll\"\n")>]
+[<InlineData(false, "b.fsx", "#load \"missing1.fsx\"\n", "b.fsx", "#load \"missing2.fsx\"\n")>]
+[<InlineData(true, "b.fsx", "#load \"missing1.fsx\"\n", "b.fsx", "#load \"missing2.fsx\"\n")>]
+let ``Script closure diagnostics follow an edit that keeps their range`` useTransparentCompiler firstFile firstLine secondFile secondLine =
+    task {
+        let path = writeScriptsThatLoadEachOther ()
+        let checker = createCheckerReadingDisk useTransparentCompiler
+
+        let assertSameAsFreshChecker () =
+            task {
+                let! expected = checkProjectOfA (createCheckerReadingDisk useTransparentCompiler) path
+                let! actual = checkProjectOfA checker path
+                Assert.Equal<string[]>(expected, actual)
+            }
+
+        let originalTexts = dict [ for name, _ in scriptsThatLoadEachOther -> name, File.ReadAllText(path name) ]
+        File.WriteAllText(path firstFile, insertAfterFirstLine originalTexts[firstFile] firstLine)
+        do! assertSameAsFreshChecker ()
+
+        File.WriteAllText(path firstFile, originalTexts[firstFile])
+        File.WriteAllText(path secondFile, insertAfterFirstLine originalTexts[secondFile] secondLine)
+        do! assertSameAsFreshChecker ()
+    }
+
+[<Theory>]
+[<InlineData(true)>]
+[<InlineData(false)>]
+let ``Script closure follows saving an edited buffer of a loaded file`` addResolvedReference =
     task {
         let path = writeScriptsThatLoadEachOther ()
         let buffers = ConcurrentDictionary<string, string>()
@@ -1748,7 +1776,8 @@ let ``Script closure follows saving an edited buffer of a loaded file`` () =
         let checker = FSharpChecker.Create(useTransparentCompiler = true, documentSource = DocumentSource.Custom getSource)
         let! _ = checkProjectOfA checker path
 
-        let edited = insertAfterFirstLine (File.ReadAllText(path "b.fsx")) resolvedAndUnresolvedReferences
+        let references = if addResolvedReference then resolvedAndUnresolvedReferences else unresolvedReference
+        let edited = insertAfterFirstLine (File.ReadAllText(path "b.fsx")) references
         buffers[path "b.fsx"] <- edited
         let! _ = checkProjectOfA checker path
 
@@ -1772,7 +1801,7 @@ let ``Script closure is recomputed only when a loaded file changes`` () =
         File.WriteAllText(path "b.fsx", "module B\n#load \"c.fsx\"\nlet x = C.z + 1")
         let! _ = checkProjectOfA checker path
 
-        check "a.fsx" [ Requested; Started; Finished; Requested; Requested; Requested; Weakened; Requested; Started; Finished; Requested ]
+        check "a.fsx" [ Requested; Started; Finished; Requested; Requested; Requested; Requested; Requested; Weakened; Requested; Started; Finished; Requested; Requested ]
     }
 
 [<Fact>]
