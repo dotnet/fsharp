@@ -532,6 +532,21 @@ let main _ =
              keep &w
              s.[0] * 1000 + w |]
     arr.[0]""", 48099)>]
+    [<InlineData("callee retains address", """
+    (let mutable y = 48 in save &y)
+    let mutable w = 99
+    keep &w
+    NativePtr.read (NativePtr.ofNativeInt<int> saved) * 1000 + w""", 48099)>]
+    [<InlineData("callee returns address in record", """
+    let h = (let mutable y = 48 in wrap &y)
+    let mutable w = 99
+    keep &w
+    NativePtr.read (NativePtr.ofNativeInt<int> h.P) * 1000 + w""", 48099)>]
+    [<InlineData("callee returns address in array", """
+    let a = (let mutable y = 48 in wrapArray &y)
+    let mutable w = 99
+    keep &w
+    NativePtr.read (NativePtr.ofNativeInt<int> a.[0]) * 1000 + w""", 48099)>]
     let ``Issue_21077_AddressTakenLocalSlotReuse`` (_case: string, body: string, expected: int) =
         let source = $"""
 module Test
@@ -545,6 +560,21 @@ let keep (r: byref<int>) = r <- r + 0
 
 [<MethodImpl(MethodImplOptions.NoInlining)>]
 let combine (a: ReadOnlySpan<int>) (b: ReadOnlySpan<int>) = a.[0] * 1000 + b.[0]
+
+let addressOf (r: byref<int>) = NativePtr.toNativeInt (NativePtr.ofVoidPtr<int> (Unsafe.AsPointer(&r)))
+
+let mutable saved = 0n
+
+[<MethodImpl(MethodImplOptions.NoInlining)>]
+let save (r: byref<int>) = saved <- addressOf &r
+
+type Holder = {{ P: nativeint }}
+
+[<MethodImpl(MethodImplOptions.NoInlining)>]
+let wrap (r: byref<int>) = {{ P = addressOf &r }}
+
+[<MethodImpl(MethodImplOptions.NoInlining)>]
+let wrapArray (r: byref<int>) = [| addressOf &r |]
 
 [<MethodImpl(MethodImplOptions.NoInlining)>]
 let test (o: obj) (n: int) : int =
@@ -631,7 +661,11 @@ let receiverTemps () = string 1 + string 2 + string 3 + string 4 + string 5
   {
     
     .maxstack  8
-    .locals init (int32 V_0)"""
+    .locals init (int32 V_0,
+             int32 V_1,
+             int32 V_2,
+             int32 V_3,
+             int32 V_4)"""
             """
   .method public static int32  witnessCopy$W<T>(class [FSharp.Core]Microsoft.FSharp.Core.FSharpFunc`2<!!T,int32> op_Explicit,
                                                 !!T x) cil managed

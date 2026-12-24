@@ -3163,46 +3163,13 @@ let (|AddrOfLocal|_|) g expr =
     | Expr.Op(TOp.LValueOp(LAddrOf _, vref), _, _, _) when not (isByrefTy g vref.Type) -> ValueSome vref
     | _ -> ValueNone
 
-/// Whether a value of this type may carry an address (a byref, byref-like value or pointer).
-let canHoldAddress g m ty =
-    let ty = stripTyEqnsAndMeasureEqns g ty
-
-    isByrefLikeTy g m ty
-    || isTyparTy g ty
-    || typeEquiv g ty g.unativeint_ty
-    || (match tryTcrefOfAppTy g ty with
-        | ValueSome tcref ->
-            [ g.nativeptr_tcr; g.voidptr_tcr; g.ilsigptr_tcr; g.nativeint_tcr ]
-            |> List.exists (tyconRefEq g tcref)
-        | ValueNone -> false)
-
-/// A call whose result and arguments cannot hold an address, so a local address passed to it does not outlive the call.
-let isAddressConfiningCall g m expr args =
-    not (canHoldAddress g m (tyOfExpr g expr))
-    && args
-       |> List.forall (fun arg ->
-           match arg with
-           | AddrOfLocal g vref -> not (canHoldAddress g m vref.Type)
-           | _ -> not (canHoldAddress g m (tyOfExpr g arg)))
-
-/// Folds the non-byref values whose address may outlive its use into a set (see IlxGenEnv.addressTakenLocals).
+/// Folds the non-byref values whose address is taken into a set (see IlxGenEnv.addressTakenLocals).
 let AddressTakenLocalsFolder g =
     { ExprFolder0 with
         exprIntercept =
-            fun recurseF noInterceptF z expr ->
-                let foldArgs z args =
-                    args
-                    |> List.fold
-                        (fun z arg ->
-                            match arg with
-                            | AddrOfLocal g _ -> z
-                            | _ -> recurseF z arg)
-                        z
-
+            fun _recurseF noInterceptF z expr ->
                 match expr with
                 | AddrOfLocal g vref -> Zset.add vref.Deref z
-                | Expr.Op(TOp.ILCall _, _, args, m) when isAddressConfiningCall g m expr args -> foldArgs z args
-                | Expr.App(f, _, _, args, m) when isAddressConfiningCall g m expr args -> foldArgs (recurseF z f) args
                 | _ -> noInterceptF z expr
     }
 
