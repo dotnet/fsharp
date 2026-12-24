@@ -698,6 +698,8 @@ module QuickInfoXmlDocumentationCache =
     let private isolatedShellGlobals () =
         let globalProvider = globalProviderField().GetValue null
         let solutionEvents = solutionEventsField().GetValue null
+        // CreateFromSetSite only installs its provider when none is set.
+        globalProviderField().SetValue(null, null)
         solutionEventsField().SetValue(null, Lazy<Events.SolutionEvents>())
 
         { new IDisposable with
@@ -803,3 +805,23 @@ module QuickInfoXmlDocumentationCache =
         let shellGlobalsBefore = readShellGlobals ()
         Assert.Equal(0, appendDocumentationConcurrently ())
         Assert.Equal<obj list>(shellGlobalsBefore, readShellGlobals ())
+
+    [<Fact>]
+    let ``Issue 18738 - Regression test ignores an already sited global provider`` () =
+        let globalProvider = globalProviderField().GetValue null
+
+        let foreignProvider =
+            new ServiceProvider(
+                { new OLE.Interop.IServiceProvider with
+                    member _.QueryService(_, _, ppvObject) =
+                        ppvObject <- 0n
+                        VSConstants.E_NOINTERFACE
+                }
+            )
+
+        try
+            globalProviderField().SetValue(null, foreignProvider)
+            Assert.Equal(0, appendDocumentationConcurrently ())
+            Assert.Same(foreignProvider, globalProviderField().GetValue null)
+        finally
+            globalProviderField().SetValue(null, globalProvider)
