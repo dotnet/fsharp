@@ -86,6 +86,12 @@ let CompilePatternForMatch
     =
     let g = cenv.g
 
+    // CheckAndRewriteObjectCtor rejects a call to a join function in place of a construction expression.
+    let mayBeCtorBody =
+        match env.eCtorInfo with
+        | Some ctorInfo -> not ctorInfo.ctorIsImplicit
+        | None -> false
+
     let dtree, targets, joins =
         CompilePattern
             g
@@ -96,6 +102,7 @@ let CompilePatternForMatch
             mExpr
             mMatch
             warnOnUnused
+            (not mayBeCtorBody)
             actionOnFailure
             (inputVal, generalizedTypars, inputExprOpt)
             clauses
