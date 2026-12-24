@@ -10,6 +10,7 @@
 open System
 open System.Globalization
 open System.Text
+open System.Text.RegularExpressions
 
 open Internal.Utilities.Library
 open Internal.Utilities.Library.Extras
@@ -504,7 +505,15 @@ rule token (args: LexArgs) (skip: bool) = parse
          BIGNUM (removeUnderscores (lexemeTrimRight lexbuf 1), s.[s.Length-1..s.Length-1]) }
 
  | (int | xint | float) ident_char+
-       { fail args lexbuf (FSComp.SR.lexInvalidNumericLiteral()) (INT32(0,false)) }
+       { let s = lexeme lexbuf
+         let integerDotMember = Regex.Match(s, @"^(\d[\d_]*)\.(?![eE]\d|_\d)([\p{L}\p{Nl}_][\w']*)$")
+         let msg =
+             if integerDotMember.Success then
+                 let n, memberName = integerDotMember.Groups[1].Value, integerDotMember.Groups[2].Value
+                 FSComp.SR.lexNumericLiteralMemberAccess(s, n + ".", memberName, n, memberName)
+             else
+                 FSComp.SR.lexInvalidNumericLiteral()
+         fail args lexbuf msg (INT32(0,false)) }
 
  | char
      { let s = lexeme lexbuf
