@@ -547,16 +547,9 @@ let CheckForByrefType cenv env ty check =
 /// For TObjExprMethod(v, e) nodes we always know the legitimate syntactic arguments.
 let CheckEscapes cenv allowProtected m syntacticArgs body = (* m is a range suited to error reporting *)
     if cenv.reportErrors then
-        let cantBeFree (v: Val) =
-           // If v is a syntactic argument, then it can be free since it was passed in.
-           // The following cannot be free:
-           //   a) BaseVal can never escape.
-           //   b) Byref typed values can never escape.
-           // Note that: Local mutables can be free, as they will be boxed later.
-
-           // These checks must correspond to the tests governing the error messages below.
-           (v.IsBaseVal || isByrefLikeTy cenv.g m v.Type) &&
-           not (ListSet.contains valEq v syntacticArgs)
+        // 'cenv.freeVarOptions' collects only the locals that cannot be free (see 'CheckImplFile'),
+        // unless v is a syntactic argument, in which case it can be free since it was passed in.
+        let cantBeFree (v: Val) = not (ListSet.contains valEq v syntacticArgs)
 
         let frees = freeInExpr cenv.freeVarOptions body
         let fvs   = frees.FreeLocals
@@ -2952,7 +2945,13 @@ let CheckImplFile (g, amap, reportErrors, infoReader, internalsVisibleToPaths, v
           boundVals = Dictionary<_, _>(100, HashIdentity.Structural)
           limitVals = Dictionary<_, _>(100, HashIdentity.Structural)
           stackGuard = StackGuard("CheckImplFile")
-          freeVarOptions = CollectLocalsWithStackGuardAndExprCache()
+          freeVarOptions =
+            // The following cannot be free:
+            //   a) BaseVal can never escape.
+            //   b) Byref typed values can never escape.
+            // Note that: Local mutables can be free, as they will be boxed later.
+            // These checks must correspond to the tests governing the error messages in 'CheckEscapes'.
+            CollectFilteredLocalsWithStackGuardAndExprCache (fun v -> v.IsBaseVal || isByrefLikeTy g v.Range v.Type)
           potentialUnboundUsesOfVals = Map.empty
           anonRecdTypes = StampMap.Empty
           usesQuotations = false

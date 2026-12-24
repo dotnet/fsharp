@@ -118,6 +118,7 @@ module internal FreeTypeVars =
             templateReplacement: ((TyconRef -> bool) * Typars) option
             stackGuard: StackGuard option
             exprCache: Dictionary<Expr, FreeVars> option
+            localFilter: (Val -> bool) option
         }
 
         member this.WithTemplateReplacement(f, typars) =
@@ -138,6 +139,7 @@ module internal FreeTypeVars =
             templateReplacement = None
             stackGuard = None
             exprCache = None
+            localFilter = None
         }
 
     let CollectTyparsNoCaching =
@@ -153,6 +155,7 @@ module internal FreeTypeVars =
             templateReplacement = None
             stackGuard = None
             exprCache = None
+            localFilter = None
         }
 
     let CollectLocalsNoCaching =
@@ -168,6 +171,7 @@ module internal FreeTypeVars =
             templateReplacement = None
             stackGuard = None
             exprCache = None
+            localFilter = None
         }
 
     let CollectTyparsAndLocalsNoCaching =
@@ -183,6 +187,7 @@ module internal FreeTypeVars =
             templateReplacement = None
             stackGuard = None
             exprCache = None
+            localFilter = None
         }
 
     let CollectAll =
@@ -198,6 +203,7 @@ module internal FreeTypeVars =
             templateReplacement = None
             stackGuard = None
             exprCache = None
+            localFilter = None
         }
 
     let CollectTyparsAndLocalsImpl stackGuardOpt = // CollectAll
@@ -213,6 +219,7 @@ module internal FreeTypeVars =
             templateReplacement = None
             stackGuard = stackGuardOpt
             exprCache = None
+            localFilter = None
         }
 
     let CollectTyparsAndLocals = CollectTyparsAndLocalsImpl None
@@ -230,6 +237,12 @@ module internal FreeTypeVars =
     let CollectLocalsWithStackGuardAndExprCache () =
         { CollectLocalsWithStackGuard() with
             exprCache = Some(Dictionary(HashIdentity.Reference))
+        }
+
+    let CollectFilteredLocalsWithStackGuardAndExprCache localFilter =
+        { CollectLocalsWithStackGuardAndExprCache() with
+            canCache = false
+            localFilter = Some localFilter
         }
 
     let accFreeLocalTycon opts x acc =

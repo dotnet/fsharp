@@ -23,17 +23,16 @@ type cenv =
 
     override _.ToString() = "<cenv>"
 
+let isMutableLocal (v: Val) =
+    v.IsMutable &&
+    v.ValReprInfo.IsNone &&
+    not (Optimizer.IsKnownOnlyMutableBeforeUse (mkLocalValRef v))
+
 /// Find all the mutable locals that escape a method, function or lambda expression
 let DecideEscapes cenv syntacticArgs body =
-    let isMutableEscape v =
-        let passedIn = ListSet.contains valEq v syntacticArgs
-        not passedIn &&
-        v.IsMutable &&
-        v.ValReprInfo.IsNone &&
-        not (Optimizer.IsKnownOnlyMutableBeforeUse (mkLocalValRef v))
-
+    let passedIn v = ListSet.contains valEq v syntacticArgs
     let frees = freeInExpr cenv.freeVarOptions body
-    frees.FreeLocals |> Zset.filter isMutableEscape
+    frees.FreeLocals |> Zset.filter (passedIn >> not)
 
 /// Find all the mutable locals that escape a lambda expression, ignoring the arguments to the lambda
 let DecideLambda exprF cenv valReprInfo expr exprTy z =
@@ -126,7 +125,7 @@ let DecideBindings cenv z binds = (z, binds) ||> List.fold (DecideBinding cenv)
 /// Find all the mutable locals to promote to reference cells in an implementation file
 let DecideImplFile g amap implFile =
 
-    let cenv = { g = g; amap = amap; freeVarOptions = CollectLocalsWithStackGuardAndExprCache() }
+    let cenv = { g = g; amap = amap; freeVarOptions = CollectFilteredLocalsWithStackGuardAndExprCache isMutableLocal }
 
     let folder =
       {ExprFolder0 with

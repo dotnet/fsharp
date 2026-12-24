@@ -825,12 +825,45 @@ let all =
         FSharp $"""
 let run () =
     let mutable calls = 0
-    {opening} yield (fun () -> calls <- calls + 1; calls - 1) (); {yieldChain 1 2999} {closing} |> Seq.sum
+    let sum = {opening} yield (fun () -> calls <- calls + 1; calls - 1) (); {yieldChain 1 2999} {closing} |> Seq.sum
+    sum, calls
+printfn "%%A" (run ())"""
+        |> withOptimize
+        |> compileExeAndRun
+        |> shouldSucceed
+        |> withStdOutContains "(4498500, 1)"
+
+    // Each delayed suffix captures all the locals it yields, so the escape checks must not scan every capture.
+    [<Theory>]
+    [<InlineData("[", "]")>]
+    [<InlineData("[|", "|]")>]
+    [<InlineData("seq {", "}")>]
+    let ``Long sequence of yield statements of distinct locals runs optimized`` (opening: string, closing: string) =
+        let count = 2000
+        let lets = String.concat "\n" [ for i in 0 .. count - 1 -> $"    let x{i} = a + {i}" ]
+        let yields = String.concat "; " [ for i in 0 .. count - 1 -> $"yield x{i}" ]
+        FSharp $"""
+let f (a: int) =
+{lets}
+    {opening} {yields} {closing} |> Seq.sum
+printfn "%%d" (f 1)"""
+        |> withOptimize
+        |> compileExeAndRun
+        |> shouldSucceed
+        |> withStdOutContains "2001000"
+
+    [<Fact>]
+    let ``Long side-effecting prefix in a sequence expression runs optimized`` () =
+        let prefix = String.concat "; " (List.replicate 10000 "counter.Value <- counter.Value + 1")
+        FSharp $"""
+let run () =
+    let counter = ref 0
+    seq {{ {prefix}; yield counter.Value }} |> Seq.sum
 printfn "%%d" (run ())"""
         |> withOptimize
         |> compileExeAndRun
         |> shouldSucceed
-        |> withStdOutContains "4498500"
+        |> withStdOutContains "10000"
 
     [<Fact>]
     let ``Long sequence mixing yield, yield!, if and for type checks`` () =

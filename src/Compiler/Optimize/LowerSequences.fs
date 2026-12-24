@@ -102,7 +102,7 @@ let (|SeqElemTy|_|) g amap m ty =
 /// The analysis is done in two phases. The first phase determines the state variables and state labels (as Abstract IL code labels).
 /// We then allocate an integer pc for each state label and proceed with the second phase, which builds two related state machine
 /// expressions: one for 'MoveNext' and one for 'Dispose'.
-let ConvertSequenceExprToObject g amap (runtimeAsync: RuntimeAsyncUnwind option) overallExpr =
+let private ConvertSequenceExprToObjectCore g amap (runtimeAsync: RuntimeAsyncUnwind option) overallExpr =
     // Runtime-async sequences run cleanup and handlers inside 'generate'. While unwinding after a
     // fault or a dispose request, the jump table sends each 'pc' to its innermost pending finally or handler.
     let unwindTargets = System.Collections.Generic.Dictionary<ILCodeLabel, ILCodeLabel>()
@@ -488,11 +488,12 @@ let ConvertSequenceExprToObject g amap (runtimeAsync: RuntimeAsyncUnwind option)
                 // printfn "found sequential execution"
                 Some { res2 with
                         phase2 = (fun ctxt ->
+                          stackGuard.Guard(fun () ->
                             let generate2, dispose2, checkDispose2 = res2.phase2 ctxt
                             let generate = Expr.Sequential (expr1, generate2, NormalSeq, m)
                             let dispose = dispose2
                             let checkDispose = checkDispose2
-                            generate, dispose, checkDispose) }
+                            generate, dispose, checkDispose)) }
             | None -> None
 
         | Expr.Let (bind, bodyExpr, m, _)
@@ -873,3 +874,9 @@ let ConvertSequenceExprToObject g amap (runtimeAsync: RuntimeAsyncUnwind option)
             // printfn "FAILED: no compilation found! %s" (stringOfRange m)
             None
     | _ -> None
+
+let ConvertSequenceExprToObject g amap runtimeAsync overallExpr =
+    if IsPossibleSequenceExpr g overallExpr then
+        ConvertSequenceExprToObjectCore g amap runtimeAsync overallExpr
+    else
+        None

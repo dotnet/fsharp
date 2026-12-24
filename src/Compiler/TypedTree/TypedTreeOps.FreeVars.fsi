@@ -58,7 +58,8 @@ module internal FreeTypeVars =
           includeLocals: bool
           templateReplacement: ((TyconRef -> bool) * Typars) option
           stackGuard: StackGuard option
-          exprCache: Dictionary<Expr, FreeVars> option }
+          exprCache: Dictionary<Expr, FreeVars> option
+          localFilter: (Val -> bool) option }
 
         /// During backend code generation of state machines, register a template replacement for struct types.
         /// This may introduce new free variables related to the instantiation of the struct type.
@@ -81,6 +82,10 @@ module internal FreeTypeVars =
     /// Memoizes 'freeInExpr' by expression reference, so nested lambda bodies are walked once.
     /// The expressions must not change while the returned options are in use.
     val CollectLocalsWithStackGuardAndExprCache: unit -> FreeVarOptions
+
+    /// Like 'CollectLocalsWithStackGuardAndExprCache', but collects only the free locals satisfying the filter,
+    /// so the cached sets stay small when a pass only cares about a few locals. Bypasses the shared per-binding caches.
+    val CollectFilteredLocalsWithStackGuardAndExprCache: localFilter: (Val -> bool) -> FreeVarOptions
 
     val CollectTypars: FreeVarOptions
 

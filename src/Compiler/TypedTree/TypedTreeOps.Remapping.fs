@@ -950,7 +950,13 @@ module internal ExprFreeVars =
         if opts.canCache then tryGetCacheValue cache else ValueNone
 
     let accFreeLocalVal opts v fvs =
-        if not opts.includeLocals || Zset.contains v fvs.FreeLocals then
+        if
+            not opts.includeLocals
+            || Zset.contains v fvs.FreeLocals
+            || (match opts.localFilter with
+                | Some localFilter -> not (localFilter v)
+                | None -> false)
+        then
             fvs
         else
             let ftyvs = accFreeTyvarsInVal opts v fvs.FreeTyvars
