@@ -1030,3 +1030,13 @@ let d ((x, y): int * float, z: string) = 1uy
 let e ((p: int * float), z: string) = 1uy
 let b (p: (int * float) * string) = 1uy
 """
+
+[<Fact>]
+let ``Enum signature round trip has no FS0842`` () =
+    let impl = "module M\ntype Foo =\n    | F = 1\n    | G = 2\n"
+    Fsi (Fs impl |> printSignatures)
+    |> withAdditionalSourceFile (FsSource impl)
+    |> asLibrary
+    |> compile
+    |> shouldSucceed
+    |> withDiagnostics []
