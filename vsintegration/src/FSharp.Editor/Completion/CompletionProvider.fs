@@ -405,10 +405,12 @@ type internal FSharpCompletionProvider
             | true, keywordDescription -> Task.FromResult(CompletionDescription.FromText(keywordDescription))
             | false, _ -> Task.FromResult(CompletionDescription.Empty)
 
-    override _.GetChangeAsync(document, item, _, cancellationToken) : Task<CompletionChange> =
+    static member GetChangeAsyncAux(document: Document, item: Completion.CompletionItem, insertionPoint: OpenStatementInsertionPoint) =
         cancellableTask {
             use _logBlock =
                 Logger.LogBlockMessage document.Name LogEditorFunctionId.Completion_GetChangeAsync
+
+            let! cancellationToken = CancellableTask.getCancellationToken ()
 
             let fullName =
                 match item.Properties.TryGetValue FullNamePropName with
@@ -469,29 +471,36 @@ type internal FSharpCompletionProvider
                         |> ValueOption.map (fun x -> x.Split '.')
                         |> ValueOption.defaultValue [||]
 
-                    let insertionPoint =
-                        if settings.CodeFixes.AlwaysPlaceOpensAtTopLevel then
-                            OpenStatementInsertionPoint.TopLevel
-                        else
-                            OpenStatementInsertionPoint.Nearest
-
                     let ctx =
-                        ParsedInput.FindNearestPointToInsertOpenDeclaration
-                            (Line.fromZ line.LineNumber)
+                        ParsedInput.FindNearestPointToInsertOpenDeclarationAt
+                            (Position.fromZ line.LineNumber (item.Span.Start - line.Start))
                             parseResults.ParseTree
                             fullNameIdents
                             insertionPoint
 
                     let finalSourceText, changedSpanStartPos =
-                        OpenDeclarationHelper.insertOpenDeclaration textWithItemCommitted ctx ns
+                        OpenDeclarationHelper.insertOpenDeclaration parseResults.ParseTree textWithItemCommitted ctx ns
 
-                    let fullChangingSpan = TextSpan.FromBounds(changedSpanStartPos, item.Span.End)
+                    // Where no open can go above the use, as for an attribute on the header of a module, the name is qualified.
+                    if changedSpanStartPos > item.Span.Start then
+                        return CompletionChange.Create(TextChange(item.Span, $"{ns}.{nameInCode}"))
+                    else
+                        let fullChangingSpan = TextSpan.FromBounds(changedSpanStartPos, item.Span.End)
 
-                    let changedSpan =
-                        TextSpan.FromBounds(changedSpanStartPos, item.Span.End + (finalSourceText.Length - sourceText.Length))
+                        let changedSpan =
+                            TextSpan.FromBounds(changedSpanStartPos, item.Span.End + (finalSourceText.Length - sourceText.Length))
 
-                    let changedText = finalSourceText.ToString(changedSpan)
+                        let changedText = finalSourceText.ToString(changedSpan)
 
-                    return CompletionChange.Create(TextChange(fullChangingSpan, changedText)).WithNewPosition(Nullable(changedSpan.End))
+                        return CompletionChange.Create(TextChange(fullChangingSpan, changedText)).WithNewPosition(Nullable(changedSpan.End))
         }
+
+    override _.GetChangeAsync(document, item, _, cancellationToken) : Task<CompletionChange> =
+        let insertionPoint =
+            if settings.CodeFixes.AlwaysPlaceOpensAtTopLevel then
+                OpenStatementInsertionPoint.TopLevel
+            else
+                OpenStatementInsertionPoint.Nearest
+
+        FSharpCompletionProvider.GetChangeAsyncAux(document, item, insertionPoint)
         |> CancellableTask.start cancellationToken

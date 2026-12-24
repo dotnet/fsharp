@@ -21,8 +21,6 @@ open CancellableTasks
 type internal AddOpenCodeFixProvider [<ImportingConstructor>] (assemblyContentProvider: AssemblyContentProvider) =
     inherit CodeFixProvider()
 
-    static let br = Environment.NewLine
-
     let fixUnderscoresInMenuText (text: string) = text.Replace("_", "__")
 
     let qualifySymbolFix (context: CodeFixContext) (fullName, qualifier) =
@@ -32,54 +30,26 @@ type internal AddOpenCodeFixProvider [<ImportingConstructor>] (assemblyContentPr
             Changes = [ TextChange(context.Span, qualifier) ]
         }
 
-    let getOpenDeclaration (sourceText: SourceText) (ctx: InsertionContext) (ns: string) =
-        // insertion context counts from 2, make the world sane
-        let insertionLineNumber = ctx.Pos.Line - 2
-        let margin = String(' ', ctx.Pos.Column)
-
-        let getLineStr line =
-            sourceText.Lines[line].ToString().Trim()
-
-        let skipBlank line =
-            if getLineStr line = "" then line + 1 else line
-
-        let startLineNumber, openDeclaration =
-            match ctx.ScopeKind with
-            | ScopeKind.TopModule ->
-                match getLineStr insertionLineNumber with
-
-                // explicit top level module
-                | line when line.StartsWith "module" && not (line.EndsWith "=") ->
-                    skipBlank (insertionLineNumber + 1), $"{margin}open {ns}{br}{br}"
-
-                // nested module, shouldn't be here
-                | line when line.StartsWith "module" -> insertionLineNumber, $"{margin}open {ns}{br}{br}"
-
-                // implicit top level module
-                | _ -> insertionLineNumber, $"{margin}open {ns}{br}{br}"
-
-            | ScopeKind.Namespace
-            | ScopeKind.NestedModule ->
-                let pos = OpenDeclarationHelper.getInsertionPosition getLineStr ctx
-                skipBlank (Line.toZ pos.Line), $"{margin}open {ns}{br}{br}"
-            | ScopeKind.OpenDeclaration -> insertionLineNumber + 1, $"{margin}open {ns}{br}"
-            | ScopeKind.HashDirective -> insertionLineNumber + 1, $"open {ns}{br}{br}"
-
-        let start = sourceText.Lines[startLineNumber].Start
-        TextChange(TextSpan(start, 0), openDeclaration)
-
-    let openNamespaceFix ctx name ns multipleNames sourceText =
+    // An open below the use would not bring the name into scope, as for an attribute on the header of a module.
+    let tryOpenNamespaceFix (context: CodeFixContext) parseTree ctx name ns multipleNames sourceText =
         let displayText = $"open {ns}" + (if multipleNames then " (" + name + ")" else "")
-        let change = getOpenDeclaration sourceText ctx ns
 
-        {
-            Name = CodeFix.AddOpen
-            Message = fixUnderscoresInMenuText displayText
-            Changes = [ change ]
-        }
+        let change =
+            OpenDeclarationHelper.getOpenDeclarationChange parseTree sourceText ctx ns
+
+        if change.Span.Start > context.Span.Start then
+            None
+        else
+            Some
+                {
+                    Name = CodeFix.AddOpen
+                    Message = fixUnderscoresInMenuText displayText
+                    Changes = [ change ]
+                }
 
     let getSuggestionsAsCodeFixes
         (context: CodeFixContext)
+        (parseTree: ParsedInput)
         (sourceText: SourceText)
         (candidates: (InsertionContextEntity * InsertionContext) list)
         =
@@ -98,7 +68,7 @@ type internal AddOpenCodeFixProvider [<ImportingConstructor>] (assemblyContentPr
                 let multipleNames = names |> Array.length > 1
                 names |> Seq.map (fun (name, ctx) -> ns, name, ctx, multipleNames))
             |> Seq.concat
-            |> Seq.map (fun (ns, name, ctx, multipleNames) -> openNamespaceFix ctx name ns multipleNames sourceText)
+            |> Seq.choose (fun (ns, name, ctx, multipleNames) -> tryOpenNamespaceFix context parseTree ctx name ns multipleNames sourceText)
 
             candidates
             |> Seq.filter (fun (entity, _) -> not (entity.LastIdent.StartsWith "op_")) // Don't include qualified operator names. The resultant codefix won't compile because it won't be an infix operator anymore.
@@ -245,8 +215,8 @@ type internal AddOpenCodeFixProvider [<ImportingConstructor>] (assemblyContentPr
                                     OpenStatementInsertionPoint.Nearest
 
                             let createEntity =
-                                ParsedInput.TryFindInsertionContext
-                                    unresolvedIdentRange.StartLine
+                                ParsedInput.TryFindInsertionContextAt
+                                    unresolvedIdentRange.Start
                                     parseResults.ParseTree
                                     maybeUnresolvedIdents
                                     insertionPoint
@@ -271,7 +241,7 @@ type internal AddOpenCodeFixProvider [<ImportingConstructor>] (assemblyContentPr
 
                                     entity, insertionContext))
                             |> Seq.toList
-                            |> getSuggestionsAsCodeFixes context sourceText
+                            |> getSuggestionsAsCodeFixes context parseResults.ParseTree sourceText
                             |> Seq.tryHead))
 
                     |> ValueOption.ofOption

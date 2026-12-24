@@ -7,6 +7,7 @@ open Microsoft.VisualStudio.FSharp.Editor.CancellableTasks
 module CompletionProviderTests =
 
     open System
+    open System.Collections.Immutable
     open System.Linq
     open System.Threading
     open Microsoft.CodeAnalysis
@@ -148,6 +149,71 @@ module CompletionProviderTests =
             CompletionUtils.getDefaultCompletionListSpan (sourceText, caretPosition, documentId, filePath, [], None, CancellationToken.None)
 
         Assert.Equal(expected, sourceText.ToString(resultSpan))
+
+    let private verifyCommit
+        (fileContents: string, marker: string, getItem: Document * int -> CancellableTask<CompletionItem>, expected: string)
+        =
+        let caretPosition = fileContents.IndexOf(marker) + marker.Length
+        let sourceText = SourceText.From(fileContents)
+
+        let document =
+            RoslynTestHelpers.CreateSolution(fileContents)
+            |> RoslynTestHelpers.GetSingleDocument
+
+        let span =
+            CompletionUtils.getDefaultCompletionListSpan (
+                sourceText,
+                caretPosition,
+                document.Id,
+                filePath,
+                [],
+                None,
+                CancellationToken.None
+            )
+
+        let context =
+            let provider =
+                { new CompletionProvider() with
+                    member _.ProvideCompletionsAsync _ = Tasks.Task.CompletedTask
+                }
+
+            CompletionContext(provider, document, caretPosition, span, CompletionTrigger.Invoke, null, CancellationToken.None)
+
+        let change =
+            cancellableTask {
+                let! item = getItem (document, caretPosition)
+
+                // CompletionItem.WithSpan is obsolete: the context hands the item its span.
+                context.AddItem item
+
+                return!
+                    FSharpCompletionProvider.GetChangeAsyncAux(
+                        document,
+                        item,
+                        FSharp.Compiler.EditorServices.OpenStatementInsertionPoint.Nearest
+                    )
+            }
+            |> CancellableTask.start CancellationToken.None
+
+        Assert.Equal(expected, sourceText.WithChanges(change.Result.TextChange).ToString())
+
+    let VerifyCompletionWithOpen (fileContents: string, marker: string, itemName: string, expected: string) =
+        let findItem (document, caretPosition) =
+            cancellableTask {
+                let! items =
+                    FSharpCompletionProvider.ProvideCompletionsAsyncAux(
+                        document,
+                        caretPosition,
+                        AssemblyContentProvider().GetAllEntitiesInProjectAndReferencedAssemblies,
+                        false
+                    )
+
+                return
+                    items
+                    |> Seq.find (fun item -> item.DisplayText = itemName && item.Properties.ContainsKey "NamespaceToOpen")
+            }
+
+        verifyCommit (fileContents, marker, findItem, expected)
 
     [<Fact>]
     let ShouldTriggerCompletionAtCorrectMarkers () =
@@ -2174,3 +2240,57 @@ let _ =
                 ]
             |> Map.ofList
         )
+
+    [<Fact>]
+    let ``Completion that adds an open keeps it out of a nested module declared on one line`` () =
+        let fileContents =
+            """module Top
+let x = Console.WriteLine 42
+[<Obsolete>] module M = let y = 1
+"""
+
+        let expected =
+            """module Top
+
+open System
+
+let x = Console.WriteLine 42
+[<Obsolete>] module M = let y = 1
+"""
+
+        VerifyCompletionWithOpen(fileContents, "[<Obsol", "Obsolete", expected)
+
+    [<Fact>]
+    let ``Committing into an attribute on the header of a module qualifies the name, as no open can precede it`` () =
+        // Completion offers nothing there, so the item it offers elsewhere is built here.
+        let item =
+            CompletionItem.Create(
+                "Obsolete",
+                properties = ImmutableDictionary.CreateRange(dict [ "NamespaceToOpen", "System"; "FullName", "System.ObsoleteAttribute" ])
+            )
+
+        verifyCommit (
+            "[<Obsolete>] module Top\nlet x = 1\n",
+            "[<Obsol",
+            (fun _ -> CancellableTask.singleton item),
+            "[<System.Obsolete>] module Top\nlet x = 1\n"
+        )
+
+    [<Fact>]
+    let ``Completion in an attribute of a nested module keeps the open outside it`` () =
+        VerifyCompletionWithOpen(
+            "module Top\n[<Obsolete>] module M =\n    let y = 1\n",
+            "[<Obsol",
+            "Obsolete",
+            "module Top\n\nopen System\n\n[<Obsolete>] module M =\n    let y = 1\n"
+        )
+
+    [<Fact>]
+    let ``Completion that adds an open goes into a nested module declared on one line with an attribute for a use in its body`` () =
+        let fileContents = "module Top\n[<Obsolete>] module M = let y = Conso\n"
+        let margin = String.replicate 24 " "
+
+        let expected =
+            $"module Top\n[<Obsolete>] module M =\n{margin}open System\n\n{margin}let y = Console\n"
+
+        VerifyCompletionWithOpen(fileContents, "let y = Conso", "Console", expected)
