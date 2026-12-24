@@ -83,8 +83,6 @@ type LanguageServicePerformanceOptions =
     {
         EnableInMemoryCrossProjectReferences: bool
         TransparentCompilerCacheFactor: int
-        AllowStaleCompletionResults: bool
-        TimeUntilStaleCompletion: int
         EnableParallelReferenceResolution: bool
         EnableFastFindReferencesAndRename: bool
         EnablePartialTypeChecking: bool
@@ -97,8 +95,6 @@ type LanguageServicePerformanceOptions =
         {
             EnableInMemoryCrossProjectReferences = true
             TransparentCompilerCacheFactor = 100
-            AllowStaleCompletionResults = true
-            TimeUntilStaleCompletion = 2000 // In ms, so this is 2 seconds
             EnableParallelReferenceResolution = false
             EnableFastFindReferencesAndRename = true
             EnablePartialTypeChecking = true
@@ -145,6 +141,7 @@ type FormattingOptions =
 [<Shared; Export>]
 type EditorOptions private (reader: ISettingsReader option) =
     let cache = ConcurrentDictionary<Type, obj>()
+    let changed = Event<unit>()
 
     let register (value: 'T) = cache[typeof<'T>] <- value
 
@@ -202,8 +199,6 @@ type EditorOptions private (reader: ISettingsReader option) =
             {
                 EnableInMemoryCrossProjectReferences = boolean "performance.enableInMemoryCrossProjectReferences"
                 TransparentCompilerCacheFactor = integer "performance.transparentCompilerCacheFactor"
-                AllowStaleCompletionResults = boolean "performance.allowStaleCompletionResults"
-                TimeUntilStaleCompletion = integer "performance.timeUntilStaleCompletion"
                 EnableParallelReferenceResolution = boolean "performance.enableParallelReferenceResolution"
                 EnableFastFindReferencesAndRename = boolean "performance.enableFastFindReferencesAndRename"
                 EnablePartialTypeChecking = boolean "performance.enablePartialTypeChecking"
@@ -242,7 +237,10 @@ type EditorOptions private (reader: ISettingsReader option) =
 
     let subscription =
         reader
-        |> Option.map (fun reader -> UnifiedSettings.subscribeToChanges reader "languages.fsharp.*" (fun () -> refresh reader))
+        |> Option.map (fun reader ->
+            UnifiedSettings.subscribeToChanges reader "languages.fsharp.*" (fun () ->
+                refresh reader
+                changed.Trigger()))
 
     new() = new EditorOptions(None)
 
@@ -271,7 +269,11 @@ type EditorOptions private (reader: ISettingsReader option) =
     member _.Advanced = unbox<AdvancedOptions> cache[typeof<AdvancedOptions>]
     member _.Formatting = unbox<FormattingOptions> cache[typeof<FormattingOptions>]
 
-    member _.With value = register value
+    member internal _.SettingsChanged = changed.Publish
+
+    member _.With value =
+        register value
+        changed.Trigger()
 
     interface Microsoft.CodeAnalysis.Host.IWorkspaceService
 
@@ -294,12 +296,6 @@ module EditorOptionsExtensions =
 
         member this.IsFSharpCodeFixesUnusedDeclarationsEnabled =
             this.EditorOptions.CodeFixes.UnusedDeclarations
-
-        member this.IsFSharpStaleCompletionResultsEnabled =
-            this.EditorOptions.LanguageServicePerformance.AllowStaleCompletionResults
-
-        member this.FSharpTimeUntilStaleCompletion =
-            this.EditorOptions.LanguageServicePerformance.TimeUntilStaleCompletion
 
         member this.IsFSharpCodeFixesSimplifyNameEnabled =
             this.EditorOptions.CodeFixes.SimplifyName
