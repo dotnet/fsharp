@@ -72,6 +72,10 @@ type TrackIndexOrHardwareTrackIndex
 let after = 1""",
              [ Error 10, Line 3, Col 1, Line 3, Col 2, "Unexpected symbol '|' in type definition. Expected '=' or other token." ])
 
+            "16367 union without equals on one line",
+            ("module M\ntype X | A | B\nlet after = 1",
+             [ Error 10, Line 2, Col 8, Line 2, Col 9, "Unexpected symbol '|' in type definition. Expected '=' or other token." ])
+
             "17408 null bar type in binding",
             (nullBarBinding, [ Error 3927, Line 2, Col 16, Line 2, Col 29, nullBeforeBar ])
 
