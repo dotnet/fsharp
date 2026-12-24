@@ -449,6 +449,39 @@ let testStateMachine (bigRecord: BigRecord) =
         |> compile
         |> verifyIL [ ".override [runtime]System.Runtime.CompilerServices.IAsyncStateMachine::MoveNext" ]
 
+    // https://github.com/dotnet/fsharp/issues/18547
+    [<Fact>]
+    let ``Issue 18547 - big record in nested task is statically compilable with crossoptimize off`` () =
+        FSharp """
+module TestStateMachine
+
+type Thing =
+    { A: int; B: int; C: int; D: int; E: int; F: int; G: int; H: int
+      I: int; J: int; K: int; L: int; M: int; N: int; O: int }
+
+let thing () =
+    task {
+        match failwith "" with
+        | None -> return failwith ""
+        | Some _ ->
+
+        let blah = task { return failwith "" }
+
+        printfn "hi"
+
+        return
+            { A = failwith ""; B = failwith ""; C = failwith ""; D = failwith ""
+              H = failwith ""; F = failwith ""; G = failwith ""; I = failwith ""
+              E = failwith ""; J = failwith ""; K = failwith ""; L = failwith ""
+              M = failwith ""; N = failwith ""; O = failwith "" }
+            |> Ok
+    }
+"""
+        |> withOptimize
+        |> withOptions [ "--crossoptimize-"; "--warnaserror+:3511" ]
+        |> compile
+        |> shouldSucceed
+        |> verifyIL [ ".override [runtime]System.Runtime.CompilerServices.IAsyncStateMachine::MoveNext" ]
 
     [<Fact>] // https://github.com/dotnet/fsharp/issues/12839#issuecomment-1292310944
     let ``Tasks with a for loop over tuples are statically compilable``() =

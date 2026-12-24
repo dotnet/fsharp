@@ -123,6 +123,26 @@ let ``Issue 6036 - project check reports namespace-module collision`` () =
     diagnostic.Message
     |> shouldEqual "The name 'A.B' is used as both a namespace and a module in this assembly. Rename one of them to avoid the conflict."
 
+// https://github.com/dotnet/fsharp/issues/4664
+[<Fact>]
+let ``Issue 4664 - IsNamespace does not throw on namespace-module collision`` () =
+    let options =
+        createProjectOptions
+            [ "namespace N.Stages\ntype T = int"
+              "namespace N\nmodule Stages =\n    let x = 1" ]
+            []
+
+    let results = checker.ParseAndCheckProject(options) |> Async.RunSynchronouslyImmediate
+
+    let rec names (e: FSharpEntity) =
+        [ if not e.IsNamespace then e.LogicalName
+          for ne in e.NestedEntities do yield! names ne ]
+
+    results.AssemblySignature.Entities
+    |> Seq.collect names
+    |> List.ofSeq
+    |> shouldEqual [ "Stages"; "T" ]
+
 [<Collection(nameof NotThreadSafeResourceCollection)>]
 module ClearLanguageServiceRootCachesTest =
     [<Fact>]

@@ -354,6 +354,21 @@ let ``ExpressionDotting.Regression.Bug187799.Test6`` (markedSource: string, expe
     let info = Checker.getCompletionInfo markedSource
     assertHasItemWithNames [ expected ] info
 
+// https://github.com/dotnet/fsharp/issues/4965
+[<Fact>]
+let ``ExpressionDotting.Regression.Issue4965`` () =
+    let info =
+        Checker.getCompletionInfo
+            """
+let foo () =
+    let a = "a"
+    (a).Length.{caret} ""
+    ()
+"""
+
+    assertHasItemWithNames [ "CompareTo"; "ToString" ] info
+    assertHasNoItemsWithNames [ "Length" ] info
+
 [<Fact(Skip = "non-FCS: the in-process FSharp.Compiler.Service.Tests host does not deploy FSharp.Compiler.Interactive.Settings.dll beside the loaded compiler, so the script closure cannot reference it and the `fsi` InteractiveSession object is not bound on either runtime; a real fsi/VS host (SDK layout) surfaces fsi.CommandLineArgs.")>]
 let ``Fsx.Bug2530FsiObject`` () =
     let info = Checker.getCompletionInfo "fsi.{caret}"
