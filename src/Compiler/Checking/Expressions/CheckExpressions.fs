@@ -4859,6 +4859,16 @@ and TcLongIdentAppType kindOpt (cenv: cenv) newOk checkConstraints occ iwsam env
 
     | _, TyparKind.Type ->
         if postfix && tcref.Typars |> List.exists (fun tp -> match tp.Kind with TyparKind.Measure -> true | _ -> false) then
+            match args with
+            | [ SynType.LongIdent(SynLongIdent(argLid, _, _)) ] ->
+                let argRes = ResolveTypeLongIdent TcResultsSink.NoSink cenv.nameResolver ItemOccurrence.UseInType OpenQualified env.eNameResEnv ad argLid (TypeNameResolutionStaticArgsInfo.FromTyArgs 1) PermitDirectReferenceToGeneratedType.No
+                match argRes with
+                | Result(_, argTcref, _) when argTcref.TypeOrMeasureKind = TyparKind.Type && (match argTcref.Typars with [ tp ] -> tp.Kind = TyparKind.Type | _ -> false) ->
+                    let argText = richTextOfEntityRef argTcref
+                    let tyText = richTextOfEntityRef tcref
+                    error(Error(FSComp.SR.tcTypeUsedAsUnitOfMeasurePrefix(argText, tyText, tyText, argText, argText, tyText), m))
+                | _ -> ()
+            | _ -> ()
             error(Error(FSComp.SR.tcInvalidUnitsOfMeasurePrefix(), m))
         TcTypeApp cenv newOk checkConstraints occ env tpenv m tcref tinstEnclosing args inst
 
@@ -11743,8 +11753,11 @@ and TcNormalizedBinding declKind (cenv: cenv) env tpenv overallTy safeThisValOpt
             if (not isMutable || isThreadStatic) then
                 errorR(Error(FSComp.SR.tcVolatileFieldsMustBeMutable(), mBinding))
 
-        if isFixed && (declKind <> ExpressionBinding || isInline || isMutable) then
-            errorR(Error(FSComp.SR.tcFixedNotAllowed(), mBinding))
+        if isFixed then
+            if declKind <> ExpressionBinding then
+                errorR(Error(FSComp.SR.tcFixedNotAllowedInModuleOrClassLet(), mBinding))
+            elif isInline || isMutable then
+                errorR(Error(FSComp.SR.tcFixedNotAllowed(), mBinding))
 
         if (not declKind.CanBeDllImport || (match memberFlagsOpt with Some memberFlags -> memberFlags.IsInstance | _ -> false)) &&
             hasFlag valAttribFlags WellKnownValAttributes.DllImportAttribute then

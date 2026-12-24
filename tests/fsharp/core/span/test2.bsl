@@ -1,9 +1,9 @@
 
-test2.fsx(78,17,78,18): typecheck error FS0412: A type instantiation involves a byref type. This is not permitted by the rules of Common IL.
+test2.fsx(78,17,78,18): typecheck error FS0412: The byref-like type 'ReadOnlySpan<obj>' cannot be used as a type argument or field type here. Only byref-like structs and .NET type parameters declared with 'allows ref struct' accept byref-like types.
 
 test2.fsx(78,21,78,35): typecheck error FS0406: The byref-typed variable 'test' is used in an invalid way. Byrefs cannot be captured by closures or passed to inner functions.
 
-test2.fsx(78,21,78,35): typecheck error FS0412: A type instantiation involves a byref type. This is not permitted by the rules of Common IL.
+test2.fsx(78,21,78,35): typecheck error FS0412: The byref-like type 'ReadOnlySpan<obj>' cannot be used as a type argument or field type here. Only byref-like structs and .NET type parameters declared with 'allows ref struct' accept byref-like types.
 
 test2.fsx(78,21,78,35): typecheck error FS0406: The byref-typed variable 'test' is used in an invalid way. Byrefs cannot be captured by closures or passed to inner functions.
 
@@ -57,31 +57,31 @@ test2.fsx(194,14,194,15): typecheck error FS3209: The address of the variable 'y
 
 test2.fsx(198,13,198,19): typecheck error FS3229: This value can't be assigned because the target 'x' may refer to non-stack-local memory, while the expression being assigned is assessed to potentially refer to stack-local memory. This is to help prevent pointers to stack-bound memory escaping their scope.
 
-test2.fsx(203,26,203,27): typecheck error FS0412: A type instantiation involves a byref type. This is not permitted by the rules of Common IL.
+test2.fsx(203,26,203,27): typecheck error FS0412: The byref-like type 'Span`1.Enumerator<int>' cannot be used as a type argument or field type here. Only byref-like structs and .NET type parameters declared with 'allows ref struct' accept byref-like types.
 
-test2.fsx(203,26,203,27): typecheck error FS0412: A type instantiation involves a byref type. This is not permitted by the rules of Common IL.
+test2.fsx(203,26,203,27): typecheck error FS0412: The byref-like type 'Span`1.Enumerator<int>' cannot be used as a type argument or field type here. Only byref-like structs and .NET type parameters declared with 'allows ref struct' accept byref-like types.
 
 test2.fsx(203,26,203,27): typecheck error FS0406: The byref-typed variable 'inputSequence' is used in an invalid way. Byrefs cannot be captured by closures or passed to inner functions.
 
-test2.fsx(203,26,203,27): typecheck error FS0412: A type instantiation involves a byref type. This is not permitted by the rules of Common IL.
+test2.fsx(203,26,203,27): typecheck error FS0412: The byref-like type 'Span`1.Enumerator<int>' cannot be used as a type argument or field type here. Only byref-like structs and .NET type parameters declared with 'allows ref struct' accept byref-like types.
 
 test2.fsx(203,26,203,27): typecheck error FS0425: The type of a first-class function cannot contain byrefs
 
-test2.fsx(203,26,203,27): typecheck error FS0412: A type instantiation involves a byref type. This is not permitted by the rules of Common IL.
+test2.fsx(203,26,203,27): typecheck error FS0412: The byref-like type 'Span`1.Enumerator<int>' cannot be used as a type argument or field type here. Only byref-like structs and .NET type parameters declared with 'allows ref struct' accept byref-like types.
 
-test2.fsx(203,26,203,27): typecheck error FS0412: A type instantiation involves a byref type. This is not permitted by the rules of Common IL.
+test2.fsx(203,26,203,27): typecheck error FS0412: The byref-like type 'Span`1.Enumerator<int>' cannot be used as a type argument or field type here. Only byref-like structs and .NET type parameters declared with 'allows ref struct' accept byref-like types.
 
-test2.fsx(203,26,203,27): typecheck error FS0412: A type instantiation involves a byref type. This is not permitted by the rules of Common IL.
+test2.fsx(203,26,203,27): typecheck error FS0412: The byref-like type 'Span`1.Enumerator<int>' cannot be used as a type argument or field type here. Only byref-like structs and .NET type parameters declared with 'allows ref struct' accept byref-like types.
 
-test2.fsx(203,26,203,27): typecheck error FS0412: A type instantiation involves a byref type. This is not permitted by the rules of Common IL.
+test2.fsx(203,26,203,27): typecheck error FS0412: The byref-like type 'Span`1.Enumerator<int>' cannot be used as a type argument or field type here. Only byref-like structs and .NET type parameters declared with 'allows ref struct' accept byref-like types.
 
-test2.fsx(208,13,208,18): typecheck error FS0412: A type instantiation involves a byref type. This is not permitted by the rules of Common IL.
+test2.fsx(208,13,208,18): typecheck error FS0412: The byref-like type 'ReadOnlySpan<byte>' cannot be used as a type argument or field type here. Only byref-like structs and .NET type parameters declared with 'allows ref struct' accept byref-like types.
 
-test2.fsx(207,14,207,18): typecheck error FS0437: A type would store a byref typed value. This is not permitted by Common IL.
+test2.fsx(207,14,207,18): typecheck error FS0437: The type 'Nope' cannot store field 'Funcn' of type 'ReadOnlySpan<byte> -> int' because the field type uses a byref-like type where it is not permitted.
 
-test2.fsx(213,13,213,18): typecheck error FS0412: A type instantiation involves a byref type. This is not permitted by the rules of Common IL.
+test2.fsx(213,13,213,18): typecheck error FS0412: The byref-like type 'ReadOnlySpan<byte>' cannot be used as a type argument or field type here. Only byref-like structs and .NET type parameters declared with 'allows ref struct' accept byref-like types.
 
-test2.fsx(212,14,212,19): typecheck error FS0437: A type would store a byref typed value. This is not permitted by Common IL.
+test2.fsx(212,14,212,19): typecheck error FS0437: The type 'Nope2' cannot store field 'Funcn' of type 'Tests.FuncType' because the field type uses a byref-like type where it is not permitted.
 
 test2.fsx(221,18,221,23): typecheck error FS3228: The address of a value returned from the expression cannot be used at this point. This is to ensure the address of the local value does not escape its scope.
 

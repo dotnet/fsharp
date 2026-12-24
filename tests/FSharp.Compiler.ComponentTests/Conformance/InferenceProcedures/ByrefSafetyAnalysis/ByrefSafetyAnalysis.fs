@@ -58,8 +58,8 @@ module ByrefSafetyAnalysis =
             (Error 3209, Line 53, Col 10, Line 53, Col 11, "The address of the variable 'y' or a related expression cannot be used at this point. This is to ensure the address of the local value does not escape its scope.")
             (Error 3228, Line 63, Col 14, Line 63, Col 29, "The address of a value returned from the expression cannot be used at this point. This is to ensure the address of the local value does not escape its scope.")
             (Error 3228, Line 71, Col 14, Line 71, Col 29, "The address of a value returned from the expression cannot be used at this point. This is to ensure the address of the local value does not escape its scope.")
-            (Error 412, Line 77, Col 13, Line 77, Col 14, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
-            (Error 412, Line 77, Col 17, Line 77, Col 29, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
+            (Error 412, Line 77, Col 13, Line 77, Col 14, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
+            (Error 412, Line 77, Col 17, Line 77, Col 29, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
             (Error 421, Line 77, Col 28, Line 77, Col 29, "The address of the variable 'x' cannot be used at this point")
             (Error 425, Line 77, Col 17, Line 77, Col 29, "The type of a first-class function cannot contain byrefs")
             (Error 3209, Line 96, Col 53, Line 96, Col 54, "The address of the variable 'x' or a related expression cannot be used at this point. This is to ensure the address of the local value does not escape its scope.")
@@ -67,47 +67,47 @@ module ByrefSafetyAnalysis =
             (Error 438, Line 117, Col 23, Line 117, Col 33, "Duplicate method. The method 'TestMethod' has the same name and signature as another method in type 'NegativeTests.TestNegativeOverloading'.")
             (Error 438, Line 115, Col 23, Line 115, Col 33, "Duplicate method. The method 'TestMethod' has the same name and signature as another method in type 'NegativeTests.TestNegativeOverloading'.")
             (Error 438, Line 113, Col 23, Line 113, Col 33, "Duplicate method. The method 'TestMethod' has the same name and signature as another method in type 'NegativeTests.TestNegativeOverloading'.")
-            (Error 412, Line 121, Col 18, Line 121, Col 22, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
-            (Error 412, Line 123, Col 18, Line 123, Col 23, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
+            (Error 412, Line 121, Col 18, Line 121, Col 22, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
+            (Error 412, Line 123, Col 18, Line 123, Col 23, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
             (Error 3301, Line 125, Col 9, Line 125, Col 14, "The function or method has an invalid return type 'byref<int> * int'. This is not permitted by the rules of Common IL.")
-            (Error 412, Line 125, Col 34, Line 125, Col 39, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
+            (Error 412, Line 125, Col 34, Line 125, Col 39, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
             (Error 418, Line 125, Col 35, Line 125, Col 36, "The byref typed value 'x' cannot be used at this point")
             (Error 3301, Line 127, Col 9, Line 127, Col 14, "The function or method has an invalid return type 'byref<int> -> unit'. This is not permitted by the rules of Common IL.")
-            (Error 412, Line 129, Col 14, Line 129, Col 15, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
+            (Error 412, Line 129, Col 14, Line 129, Col 15, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
             (Error 3300, Line 131, Col 17, Line 131, Col 18, "The parameter 'x' has an invalid type '(byref<int> -> unit) * int'. This is not permitted by the rules of Common IL.")
             (Error 3300, Line 133, Col 17, Line 133, Col 18, "The parameter 'x' has an invalid type 'byref<int> -> unit'. This is not permitted by the rules of Common IL.")
             (Error 3300, Line 133, Col 41, Line 133, Col 42, "The parameter 'y' has an invalid type 'byref<int> * int'. This is not permitted by the rules of Common IL.")
             (Error 3300, Line 139, Col 36, Line 139, Col 39, "The parameter 'tup' has an invalid type 'inref<int> * int'. This is not permitted by the rules of Common IL.")
-            (Error 412, Line 140, Col 13, Line 140, Col 33, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
+            (Error 412, Line 140, Col 13, Line 140, Col 33, "The byref type 'inref<int>' cannot be used as a type argument or field type here.")
             (Error 3300, Line 142, Col 37, Line 142, Col 38, "The parameter 'x' has an invalid type 'byref<int> -> unit'. This is not permitted by the rules of Common IL.")
             (Error 3300, Line 144, Col 37, Line 144, Col 38, "The parameter 'x' has an invalid type 'byref<int> option'. This is not permitted by the rules of Common IL.")
             (Error 3300, Line 146, Col 17, Line 146, Col 18, "The parameter 'x' has an invalid type 'byref<int> option'. This is not permitted by the rules of Common IL.")
-            (Error 412, Line 151, Col 13, Line 151, Col 14, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
-            (Error 412, Line 151, Col 17, Line 151, Col 30, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
+            (Error 412, Line 151, Col 13, Line 151, Col 14, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
+            (Error 412, Line 151, Col 17, Line 151, Col 30, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
             (Error 3301, Line 154, Col 9, Line 154, Col 15, "The function or method has an invalid return type 'byref<int> -> unit'. This is not permitted by the rules of Common IL.")
-            (Error 412, Line 155, Col 9, Line 155, Col 22, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
-            (Error 412, Line 158, Col 13, Line 158, Col 14, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
-            (Error 412, Line 160, Col 13, Line 160, Col 26, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
-            (Error 412, Line 165, Col 9, Line 165, Col 22, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
-            (Error 412, Line 169, Col 13, Line 169, Col 14, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
-            (Error 412, Line 169, Col 17, Line 169, Col 28, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
+            (Error 412, Line 155, Col 9, Line 155, Col 22, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
+            (Error 412, Line 158, Col 13, Line 158, Col 14, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
+            (Error 412, Line 160, Col 13, Line 160, Col 26, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
+            (Error 412, Line 165, Col 9, Line 165, Col 22, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
+            (Error 412, Line 169, Col 13, Line 169, Col 14, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
+            (Error 412, Line 169, Col 17, Line 169, Col 28, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
             (Error 3301, Line 172, Col 9, Line 172, Col 15, "The function or method has an invalid return type 'int -> byref<int> -> unit'. This is not permitted by the rules of Common IL.")
-            (Error 412, Line 173, Col 9, Line 173, Col 20, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
-            (Error 412, Line 176, Col 13, Line 176, Col 14, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
-            (Error 412, Line 178, Col 13, Line 178, Col 24, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
-            (Error 412, Line 183, Col 9, Line 183, Col 20, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
-            (Error 412, Line 187, Col 13, Line 187, Col 14, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
-            (Error 412, Line 187, Col 17, Line 187, Col 32, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
+            (Error 412, Line 173, Col 9, Line 173, Col 20, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
+            (Error 412, Line 176, Col 13, Line 176, Col 14, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
+            (Error 412, Line 178, Col 13, Line 178, Col 24, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
+            (Error 412, Line 183, Col 9, Line 183, Col 20, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
+            (Error 412, Line 187, Col 13, Line 187, Col 14, "The byref type 'inref<int>' cannot be used as a type argument or field type here.")
+            (Error 412, Line 187, Col 17, Line 187, Col 32, "The byref type 'inref<int>' cannot be used as a type argument or field type here.")
             (Error 425, Line 187, Col 17, Line 187, Col 32, "The type of a first-class function cannot contain byrefs")
-            (Error 412, Line 191, Col 13, Line 191, Col 14, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
-            (Error 412, Line 193, Col 13, Line 193, Col 28, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
-            (Error 412, Line 198, Col 9, Line 198, Col 24, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
+            (Error 412, Line 191, Col 13, Line 191, Col 14, "The byref type 'inref<int>' cannot be used as a type argument or field type here.")
+            (Error 412, Line 193, Col 13, Line 193, Col 28, "The byref type 'inref<int>' cannot be used as a type argument or field type here.")
+            (Error 412, Line 198, Col 9, Line 198, Col 24, "The byref type 'inref<int>' cannot be used as a type argument or field type here.")
             (Error 3301, Line 201, Col 9, Line 201, Col 15, "The function or method has an invalid return type 'byref<int> * int'. This is not permitted by the rules of Common IL.")
-            (Error 412, Line 203, Col 10, Line 203, Col 15, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
+            (Error 412, Line 203, Col 10, Line 203, Col 15, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
             (Error 421, Line 203, Col 11, Line 203, Col 12, "The address of the variable 'x' cannot be used at this point")
-            (Error 412, Line 206, Col 9, Line 206, Col 18, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
-            (Error 412, Line 210, Col 13, Line 210, Col 14, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
-            (Error 412, Line 210, Col 17, Line 210, Col 26, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
+            (Error 412, Line 206, Col 9, Line 206, Col 18, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
+            (Error 412, Line 210, Col 13, Line 210, Col 14, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
+            (Error 412, Line 210, Col 17, Line 210, Col 26, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
         ]
 
     // SOURCE=Migrated03.fs SCFLAGS="--test:ErrorRanges"                                  # Migrated03.fs
@@ -809,8 +809,8 @@ type outref<'T> with
         |> withDiagnostics [
             (Error 3300, Line 5, Col 18, Line 5, Col 19, "The parameter 'f' has an invalid type 'byref<int> -> 'a'. This is not permitted by the rules of Common IL.")
             (Error 424, Line 7, Col 6, Line 7, Col 13, "The address of an array element cannot be used at this point")
-            (Error 412, Line 9, Col 19, Line 9, Col 20, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
-            (Error 412, Line 11, Col 19, Line 11, Col 20, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
+            (Error 412, Line 9, Col 19, Line 9, Col 20, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
+            (Error 412, Line 11, Col 19, Line 11, Col 20, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
         ]
 
     // SOURCE=E_ByrefAsGenericArgument01.fs SCFLAGS="--test:ErrorRanges"                  # E_ByrefAsGenericArgument01.fs
@@ -823,8 +823,8 @@ type outref<'T> with
         |> shouldFail
         |> withDiagnostics [
             (Error 431, Line 9, Col 5, Line 9, Col 9, "A byref typed value would be stored here. Top-level let-bound byref values are not permitted.")
-            (Error 412, Line 9, Col 5, Line 9, Col 9, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
-            (Error 412, Line 9, Col 30, Line 9, Col 32, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
+            (Error 412, Line 9, Col 5, Line 9, Col 9, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
+            (Error 412, Line 9, Col 30, Line 9, Col 32, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
         ]
 
     // NoMT SOURCE=ByrefInFSI1.fsx FSIMODE=PIPE COMPILE_ONLY=1                            # ByrefInFSI1.fsx
@@ -882,9 +882,9 @@ type outref<'T> with
         |> compile
         |> shouldFail
         |> withDiagnostics [
-            (Error 412, Line 11, Col 17, Line 11, Col 27, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
-            (Error 437, Line 10, Col 6, Line 10, Col 9, "A type would store a byref typed value. This is not permitted by Common IL.")
-            (Error 412, Line 11, Col 50, Line 11, Col 54, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
+            (Error 412, Line 11, Col 17, Line 11, Col 27, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
+            (Error 437, Line 10, Col 6, Line 10, Col 9, "The type 'Foo' cannot store the byref value of field 'm_byrefOpt' of type 'byref<int> option'. F# does not support byref fields.")
+            (Error 412, Line 11, Col 50, Line 11, Col 54, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
         ]
 
     // SOURCE=E_SetFieldToByref02.fs        SCFLAGS="--test:ErrorRanges"                  # E_SetFieldToByref02.fs
@@ -908,8 +908,8 @@ type outref<'T> with
         |> shouldFail
         |> withDiagnostics [
             (Warning 1178, Line 8, Col 6, Line 8, Col 21, "The struct, record or union type 'RecordWithByref' is not structurally comparable because the type 'byref<int>' does not satisfy the 'comparison' constraint. Consider adding the 'NoComparison' attribute to the type 'RecordWithByref' to clarify that the type is not comparable")
-            (Error 412, Line 8, Col 25, Line 8, Col 26, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
-            (Error 437, Line 8, Col 6, Line 8, Col 21, "A type would store a byref typed value. This is not permitted by Common IL.")
+            (Error 412, Line 8, Col 25, Line 8, Col 26, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
+            (Error 437, Line 8, Col 6, Line 8, Col 21, "The type 'RecordWithByref' cannot store the byref value of field 'A' of type 'byref<int>'. F# does not support byref fields.")
         ]
 
     // SOURCE=E_SetFieldToByref04.fs        SCFLAGS="--test:ErrorRanges"                  # E_SetFieldToByref04.fs
@@ -921,9 +921,9 @@ type outref<'T> with
         |> compile
         |> shouldFail
         |> withDiagnostics [
-            (Error 412, Line 14, Col 28, Line 14, Col 37, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
+            (Error 412, Line 14, Col 28, Line 14, Col 37, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
             (Error 421, Line 14, Col 29, Line 14, Col 30, "The address of the variable 'x' cannot be used at this point")
-            (Error 412, Line 19, Col 20, Line 19, Col 53, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
+            (Error 412, Line 19, Col 20, Line 19, Col 53, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
         ]
 
     // SOURCE=E_SetFieldToByref05.fs        SCFLAGS="--test:ErrorRanges"                  # E_SetFieldToByref05.fs
@@ -936,9 +936,9 @@ type outref<'T> with
         |> shouldFail
         |> withDiagnostics [
             (Warning 1178, Line 8, Col 6, Line 8, Col 17, "The struct, record or union type 'DUWithByref' is not structurally comparable because the type 'byref<int>' does not satisfy the 'comparison' constraint. Consider adding the 'NoComparison' attribute to the type 'DUWithByref' to clarify that the type is not comparable")
-            (Error 412, Line 9, Col 18, Line 9, Col 28, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
-            (Error 437, Line 8, Col 6, Line 8, Col 17, "A type would store a byref typed value. This is not permitted by Common IL.")
-            (Error 412, Line 9, Col 7, Line 9, Col 8, "A type instantiation involves a byref type. This is not permitted by the rules of Common IL.")
+            (Error 412, Line 9, Col 18, Line 9, Col 28, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
+            (Error 437, Line 8, Col 6, Line 8, Col 17, "The type 'DUWithByref' cannot store the byref value of field 'Item2' of type 'byref<int>'. F# does not support byref fields.")
+            (Error 412, Line 9, Col 7, Line 9, Col 8, "The byref type 'byref<int>' cannot be used as a type argument or field type here.")
         ]
 
     // SOURCE=E_FirstClassFuncTakesByref.fs SCFLAGS="--test:ErrorRanges --flaterrors"     # E_FirstClassFuncTakesByref.fs
