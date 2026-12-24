@@ -65,7 +65,12 @@ module internal IncrementalBuild =
                 if entered.IsCompleted then
                     releaseIfTaken entered
                 else
-                    entered.ContinueWith(releaseIfTaken, Tasks.TaskContinuationOptions.ExecuteSynchronously)
+                    entered.ContinueWith(
+                        releaseIfTaken,
+                        CancellationToken.None,
+                        Tasks.TaskContinuationOptions.ExecuteSynchronously,
+                        Tasks.TaskScheduler.Default
+                    )
                     |> ignore
         }
 

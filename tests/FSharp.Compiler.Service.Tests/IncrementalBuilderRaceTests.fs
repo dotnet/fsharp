@@ -185,12 +185,18 @@ let ``Cancellation does not block on an acquisition that is still pending`` () =
         entered
 
     let cancelled = IncrementalBuild.withLock enterThenCancel (fun () -> released.Release() |> ignore) (async { failwith "Ran under a cancelled token" })
-    let task = Async.StartAsTask(cancelled, cancellationToken = cts.Token)
 
-    try
-        (task :> Task).ContinueWith(ignore).Wait timeout |> shouldBeTrue
-        task.IsCanceled |> shouldBeTrue
-    finally
-        semaphore.Release() |> ignore
+    // The caller's scheduler stays busy until the lock is freed, so the release must not be queued to it.
+    let freedWhileCallerBusy () =
+        let task = Async.StartImmediateAsTask(cancelled, cts.Token)
 
-    released.Wait timeout |> shouldBeTrue
+        try
+            (task :> Task).ContinueWith(ignore, TaskScheduler.Default).Wait timeout |> shouldBeTrue
+            task.IsCanceled |> shouldBeTrue
+        finally
+            Task.Run(fun () -> semaphore.Release() |> ignore).Wait()
+
+        released.Wait timeout
+
+    let exclusive = ConcurrentExclusiveSchedulerPair().ExclusiveScheduler
+    Task.Factory.StartNew(freedWhileCallerBusy, CancellationToken.None, TaskCreationOptions.None, exclusive).Result |> shouldBeTrue
