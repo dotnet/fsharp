@@ -5066,7 +5066,11 @@ and OptimizeBinding cenv isRec env (TBind(vref, expr, spBind)) =
             // site), which is why diagnostics depending on a complete environment are suppressed.
             let cenv =
                 if vref.InlineInfo.ShouldInline then
-                    { cenv with optimizing = false; exportingMustInline = cenv.exportingMustInline || valMustBeInlined cenv env (mkLocalValRef vref) }
+                    let mustInline =
+                        cenv.exportingMustInline
+                        || valMustBeInlined cenv env (mkLocalValRef vref)
+                        || ExprNeedsForcedInlining cenv env expr
+                    { cenv with optimizing = false; exportingMustInline = mustInline }
                 else
                     cenv
             let arityInfo = InferValReprInfoOfBinding g AllowTypeDirectedDetupling.No vref expr

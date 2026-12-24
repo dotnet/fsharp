@@ -293,7 +293,10 @@ type Two() =
         """
 module State
 
+#nowarn "9"
+
 open System.Threading
+open Microsoft.FSharp.NativeInterop
 
 let mutable value = "ok"
 let mutable counter = 0
@@ -342,6 +345,15 @@ module Forced =
     let inline nested () =
         let inline g () = get ()
         g ()
+
+module Frame =
+    let mutable value = "frame"
+    let inline get () = Volatile.Read(&value)
+
+    let inline withBuffer () =
+        let p = NativePtr.stackalloc<byte> 1
+        NativePtr.write p 1uy
+        get () + string (NativePtr.read p)
 """
 
     let private issue20912App call =
@@ -383,6 +395,7 @@ let main _ =
     [<InlineData("apply State.readNI", "ok", "--optimize+", false, "", "ldsflda")>]
     [<InlineData("State.Forced.read ()", "forced", "--optimize+", false, "call       string [Lib]State/Forced::get()", "ldsflda")>]
     [<InlineData("State.Forced.nested ()", "forced", "--optimize+", false, "call       string [Lib]State/Forced::get()", "ldsflda")>]
+    [<InlineData("State.Frame.withBuffer ()", "frame1", "--optimize+", false, "call       string [Lib]State/Frame::get()", "ldsflda")>]
     let ``Issue 20912 - address of module mutable in cross-assembly inline``
         (call: string, expected: string, exeOptimization: string, sameAssembly: bool, ilPresent: string, ilAbsent: string)
         =
