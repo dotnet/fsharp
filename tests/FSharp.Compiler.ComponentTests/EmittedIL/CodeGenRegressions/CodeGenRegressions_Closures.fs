@@ -206,6 +206,14 @@ let f () =
     a, b, n
 printfn "r=%A" (f ())""",
             "r=(320, 707, 7)"
+
+            """let f (c: bool) =
+    let a, b = if c then 1, 2 else 3, 4
+    let o = { new KeepInt([ 1 ] |> List.map (fun i -> i + a + b) |> List.head) with member _.ToString() = "" }
+    let o2 = { new KeepInt({ new KeepInt(a * 10 + b) with member _.ToString() = "" }.M()) with member _.ToString() = "" }
+    o.M(), o2.M()
+printfn "r=%A %A" (f true) (f false)""",
+            "r=(4, 12) (8, 34)"
 #if NETCOREAPP
             """let f () =
     let mutable s = System.Span<int>([| 1; 2; 3 |])

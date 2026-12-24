@@ -830,6 +830,10 @@ type KeepR =
     [<InlineData("let f2 (s: System.Span<int>) (x: int) = s.Length + x\nlet d (arr: int[]) = arr |> Array.sumBy (f2 (System.Span<int>(arr)))", 3228)>]
     [<InlineData("let f2 (s: System.Span<int>) (x: int) = s.Length + x\nlet e (arr: int[]) = let h = (<|) (f2 (System.Span<int>(arr))) in h 1", 3228)>]
     [<InlineData("let f2 (s: System.Span<int>) (x: int) = s.Length + x\nlet k (arr: int[]) = [ 1; 2 ] |> List.map ((<|) (f2 (System.Span<int>(arr))))", 3228)>]
+    [<InlineData("let f3 (s: System.Span<int>) (x: int) (y: int) = s.Length + x + y\nlet g (arr: int[]) = 1 |> f3 (System.Span<int>(arr))", 3228)>]
+    [<InlineData("let f3 (s: System.Span<int>) (x: int) (y: int) = s.Length + x + y\nlet g (args: int * int) (arr: int[]) = args ||> f3 (System.Span<int>(arr))", 0)>]
+    [<InlineData("let f3 (s: System.Span<int>) (x: int) (y: int) = s.Length + x + y\nlet g (args: int * int) (arr: int[]) = f3 (System.Span<int>(arr)) <|| args", 3228)>]
+    [<InlineData("let f4 (s: System.Span<int>) (x: int) (y: int) (z: int) = s.Length + x + y + z\nlet g (args: int * int * int) (arr: int[]) = args |||> f4 (System.Span<int>(arr))", 0)>]
 #endif
     let ``Issue_21081_ByrefEscapingIntoClosure`` (body: string) (expectedError: int) =
         let source = FSharp(issue21081Prelude + body) |> asLibrary |> ignoreWarnings
