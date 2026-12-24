@@ -566,6 +566,8 @@ module Functions =
         | Case1 of int
         | Case2 of string * int
         | Case3
+    [<Struct>] type SR = { SX: int }
+    [<Struct>] type SU = SA of a: int | SB of b: string
     exception E of int
     exception MyException of string
     let inline add (a: ^T) (b: ^T) : ^T = a + b
@@ -611,6 +613,10 @@ let viaInline () = inlined "s"
     [<InlineData("Case2(\"x\", 1)", "method class Test/Functions/U Test/Functions/U::get_Case3()")>]
     [<InlineData("Case2(\"x\", 1)", "method instance string Test/Functions/U/Case2::get_Item1()")>]
     [<InlineData("fun u -> match u with Case1 x -> x | _ -> 0", "method instance int32 Test/Functions/U/Case1::get_Item()")>]
+    [<InlineData("{ SX = 1 }.SX", "method instance void Test/Functions/SR::.ctor(int32)")>]
+    [<InlineData("{ SX = 1 }.SX", "method instance int32 Test/Functions/SR::get_SX()")>]
+    [<InlineData("SA 1", "method valuetype Test/Functions/SU Test/Functions/SU::NewSA(int32)")>]
+    [<InlineData("SA 1", "method valuetype Test/Functions/SU Test/Functions/SU::NewSB(string)")>]
     let ``QuotationTrimRoots - quoted members are rooted at the quotation site`` (quoted: string, expectedToken: string) =
         FSharp $"{quotationTrimRootsSource}\nlet q () = <@@ {quoted} @@>"
         |> asLibrary

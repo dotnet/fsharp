@@ -97,6 +97,9 @@ let run (excluded: string list) =
     // Only G(string) is called directly, so the quotation must still bind G(int) after trimming.
     [ if Target.G "s" <> "s" then
           "direct overload call"
+      for name in excluded do
+          if not (List.exists (fst >> (=) name) quotations) then
+              $"excluded quotation {name} does not exist"
       for name, quotation in quotations do
           if not (List.contains name excluded) then
               match (try quotation () |> ignore; None with e -> Some e.Message) with
