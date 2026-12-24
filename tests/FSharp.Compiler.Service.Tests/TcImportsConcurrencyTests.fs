@@ -33,7 +33,12 @@ type private ReadRun(names: string list, parties: int) =
 
     member val Reads = ConcurrentDictionary<string, int>()
 
+    /// Called on every read in the run, before its barrier
+    member val BeforeRead: string -> unit = ignore with get, set
+
     member run.OnRead name =
+        run.BeforeRead name
+
         match barriers.TryGetValue name with
         | true, barrier ->
             run.Reads.AddOrUpdate(name, 1, (fun _ n -> n + 1)) |> ignore
@@ -71,15 +76,22 @@ let private buildTcImportsWith implicitlyResolveAssemblies configure =
 let private buildTcImports implicitlyResolveAssemblies =
     buildTcImportsWith implicitlyResolveAssemblies ignore
 
-/// Another project's imports over the same framework base
+/// Another project's imports over the same framework base, importing its own non-framework references
 let private buildSiblingTcImportsWith (tcImports: TcImports) (configure: TcConfigBuilder -> unit) =
     let builder = getArbitraryTcConfigBuilder ()
     builder.legacyReferenceResolver <- SimulatedMSBuildReferenceResolver.getResolver ()
     builder.implicitlyResolveAssemblies <- true
     configure builder
-    let tcConfigP = TcConfigProvider.Constant(TcConfig.Create(builder, validate = false))
+    let tcConfig = TcConfig.Create(builder, validate = false)
+    let _, nonFrameworkReferences, knownUnresolved = TcAssemblyResolutions.SplitNonFoundationalResolutions tcConfig
 
-    TcImports.BuildNonFrameworkTcImports(tcConfigP, tcImports.Base.Value, [], [], new DependencyProvider())
+    TcImports.BuildNonFrameworkTcImports(
+        TcConfigProvider.Constant tcConfig,
+        tcImports.Base.Value,
+        nonFrameworkReferences,
+        knownUnresolved,
+        new DependencyProvider()
+    )
     |> Async.RunSynchronously
 
 /// Holds the first import of `name` for 3 s after its binary is registered and before its ccu is
@@ -119,6 +131,15 @@ let private argumentTypeCcu (ccu: CcuThunk) moduleName valName =
 
     match modul.ModuleOrNamespaceType.AllValsByLogicalName[valName].Type with
     | TType_fun(TType_app(tcref, _, _), _, _) -> tcref.nlr.Ccu
+    | ty -> failwith $"unexpected type %A{ty}"
+
+/// The ccu the type of field `typeName.fieldName` in `moduleName` refers to, as LibA's `T.Z` refers to LibZ
+let private fieldTypeCcu (ccu: CcuThunk) moduleName typeName fieldName =
+    let modul = ccu.Contents.ModuleOrNamespaceType.AllEntitiesByLogicalMangledName[moduleName]
+    let tycon = modul.ModuleOrNamespaceType.AllEntitiesByLogicalMangledName[typeName]
+
+    match (tycon.GetFieldByName fieldName).Value.FormalType with
+    | TType_app(tcref, _, _) -> tcref.nlr.Ccu
     | ty -> failwith $"unexpected type %A{ty}"
 
 let private withTempDir (test: string -> unit) =
@@ -337,9 +358,8 @@ let ``An orphan fixup waiting for an assembly being loaded leaves it fixed up wh
 
             release.Set()
 
-        // Holds LibA's import after its read and before its ccu is registered, until LibC's import blocks in its
-        // orphan fixup of LibB, which waits for LibA. LibA's load imports LibZ after fixing up orphans, still
-        // within that load.
+        // Holds LibA's import after its read and before its ccu is registered, until LibC's load blocks waiting for
+        // LibA's. LibA's load imports LibZ after fixing up orphans, still within that load.
         let loader =
             { new IXmlDocumentationInfoLoader with
                 member _.TryLoad assemblyFileName =
@@ -347,7 +367,6 @@ let ``An orphan fixup waiting for an assembly being loaded leaves it fixed up wh
                     | "LibA" when Interlocked.Exchange(&holds.contents, 0) = 1 ->
                         held.Set()
                         release.Wait(TimeSpan.FromSeconds 30.) |> ignore
-                    | "LibC" -> Task.Run(Action releaseOnceBlocked) |> ignore
                     | "LibZ" -> fixedUpByLibALoad.Add(refersToLoadedLibA libBCcu.Value.Value)
                     | _ -> ()
 
@@ -374,6 +393,7 @@ let ``An orphan fixup waiting for an assembly being loaded leaves it fixed up wh
                     fun () ->
                         Assert.True(held.Wait(TimeSpan.FromSeconds 30.), "LibA was not imported")
                         libCThread.Value <- Thread.CurrentThread
+                        Task.Run(Action releaseOnceBlocked) |> ignore
                         findCcu tcImports "LibC" |> ignore
                 ]
 
@@ -425,35 +445,85 @@ let ``Implicitly loading a file whose assembly refers to the file's name returns
 [<Theory>]
 [<InlineData("loaded")>]
 [<InlineData("resolvable")>]
-let ``A system assembly referring to an assembly only the project loads or resolves is imported in the project``
-    (dependency: string)
+[<InlineData("loadedOverBaseCopy")>]
+[<InlineData("promotedBySibling")>]
+[<InlineData("transitivelyResolvable")>]
+[<InlineData("typeProvider")>]
+let ``A system assembly is imported in the project unless the framework base binds what it refers to as the project does``
+    (case: string)
     =
     withTempDir (fun dir ->
         // A reference pack directory makes any assembly in it a system assembly
         let sysDir = Path.Combine(dir, "Microsoft.NETCore.App.Ref")
         let depDir = Path.Combine(dir, "deps")
-        Directory.CreateDirectory sysDir |> ignore
-        Directory.CreateDirectory depDir |> ignore
-        let libDep = compileLibrary depDir "LibDep" "module LibDep\ntype T = { X: int }\n" []
-        compileLibrary sysDir "LibSys" "module LibSys\nlet f (t: LibDep.T) = t.X\n" [ libDep ] |> ignore
+        let ownDir = Path.Combine(dir, "own")
+        let leafDir = Path.Combine(dir, "leaf")
+
+        for d in [ sysDir; depDir; ownDir; leafDir ] do
+            Directory.CreateDirectory d |> ignore
+
+        // Only the project resolves LibLeaf, which LibDep refers to in the transitive case
+        let libLeaf = compileLibrary leafDir "LibLeaf" "module LibLeaf\ntype U = { Y: int }\n" []
+
+        let depSource, depReferences =
+            if case = "transitivelyResolvable" then
+                "module LibDep\ntype T = { X: int; L: LibLeaf.U }\n", [ libLeaf ]
+            else
+                "module LibDep\ntype T = { X: int }\n", []
+
+        let libDep = compileLibrary depDir "LibDep" depSource depReferences
+        let ownLibDep = compileLibrary ownDir "LibDep" depSource depReferences
+
+        let providerAttribute =
+            if case = "typeProvider" then
+                "[<assembly: FSharp.Core.CompilerServices.TypeProviderAssembly>]\ndo ()\n"
+            else
+                ""
+
+        compileLibrary sysDir "LibSys" $"module LibSys\n{providerAttribute}let f (t: LibDep.T) = t.X\n" [ libDep ]
+        |> ignore
+
+        let configure references includes (builder: TcConfigBuilder) =
+            for r in references do
+                builder.AddReferencedAssemblyByPath(range0, r)
+
+            for d in includes do
+                builder.AddIncludePath(range0, d, d)
+
+        let framework includes = buildTcImportsWith true (configure [] includes)
 
         let tcImports =
-            if dependency = "loaded" then
-                buildTcImportsWith true (fun builder ->
-                    builder.AddReferencedAssemblyByPath(range0, libDep)
-                    builder.AddIncludePath(range0, sysDir, sysDir))
-            else
-                // Only this project's include paths reach LibDep, which nothing has loaded yet
-                let framework = buildTcImportsWith true (fun builder -> builder.AddIncludePath(range0, sysDir, sysDir))
+            match case with
+            | "loaded" -> buildTcImportsWith true (configure [ libDep ] [ sysDir ])
+            | "resolvable" -> buildSiblingTcImportsWith (framework [ sysDir ]) (configure [] [ sysDir; depDir ])
+            | "loadedOverBaseCopy" ->
+                let framework = framework [ sysDir; depDir ]
+                findCcu framework.Base.Value "LibDep" |> resolvedCcu |> ignore
+                buildSiblingTcImportsWith framework (configure [ ownLibDep ] [ sysDir ])
+            | "promotedBySibling" ->
+                let framework = framework [ sysDir; depDir ]
 
-                buildSiblingTcImportsWith framework (fun builder ->
-                    builder.AddIncludePath(range0, sysDir, sysDir)
-                    builder.AddIncludePath(range0, depDir, depDir))
+                findCcu (buildSiblingTcImportsWith framework (configure [] [ sysDir; depDir ])) "LibSys"
+                |> resolvedCcu
+                |> ignore
+
+                Assert.Equal(1, importCount framework.Base.Value "LibSys")
+                buildSiblingTcImportsWith framework (configure [ ownLibDep ] [ sysDir ])
+            | "transitivelyResolvable" ->
+                buildSiblingTcImportsWith (framework [ sysDir; depDir ]) (configure [] [ sysDir; depDir; leafDir ])
+            | _ -> buildSiblingTcImportsWith (framework [ sysDir; depDir ]) (configure [] [ sysDir; depDir ])
 
         let libSys = resolvedCcu (findCcu tcImports "LibSys")
 
-        Assert.Equal(0, importCount tcImports.Base.Value "LibSys")
-        Assert.False((argumentTypeCcu libSys "LibSys" "f").IsUnresolvedReference))
+        if case <> "promotedBySibling" then
+            Assert.Equal(0, importCount tcImports.Base.Value "LibSys")
+
+        let projectLibDep = (resolvedCcu (findCcu tcImports "LibDep")).FileName
+
+        if case = "loadedOverBaseCopy" || case = "promotedBySibling" then
+            Assert.Equal(Some ownLibDep, projectLibDep)
+
+        Assert.Equal(projectLibDep, (argumentTypeCcu libSys "LibSys" "f").FileName))
 
 [<Fact>]
 let ``An assembly rebuilt after its identity was read is imported as rebuilt`` () =
@@ -474,3 +544,203 @@ let ``An assembly rebuilt after its identity was read is imported as rebuilt`` (
         let libR = resolvedCcu (findCcu tcImports "LibR")
         let modul = libR.Contents.ModuleOrNamespaceType.AllEntitiesByLogicalMangledName["LibR"]
         Assert.True(modul.ModuleOrNamespaceType.AllValsByLogicalName.ContainsKey "after"))
+
+let private subDir dir (name: string) =
+    Directory.CreateDirectory(Path.Combine(dir, name)).FullName
+
+let private copyAs (file: string) dir name =
+    let path = Path.Combine(dir, name)
+    File.Copy(file, path)
+    path
+
+[<Fact>]
+let ``Concurrent loads of a file holding an assembly under another name and of that assembly resolve it`` () =
+    withTempDir (fun dir ->
+        let src, lib = subDir dir "src", subDir dir "lib"
+        let bar = compileLibrary src "Bar" "module Bar\nlet x = 1\n" []
+        copyAs bar lib "Bar.dll" |> ignore
+        copyAs bar lib "Foo.dll" |> ignore
+        let held = new ManualResetEventSlim()
+        let readingBar = new ManualResetEventSlim()
+
+        let tcImports =
+            buildTcImportsWith true (fun builder ->
+                builder.AddIncludePath(range0, lib, lib)
+                builder.xmlDocInfoLoader <- Some(holdingImportOf "Foo" held))
+
+        // The project's load of Bar.dll reads it until the base's load of Foo.dll has registered assembly Bar
+        let run = ReadRun([], 1)
+
+        run.BeforeRead <-
+            fun name ->
+                if name = "Bar" then
+                    readingBar.Set()
+                    held.Wait(TimeSpan.FromSeconds 5.) |> ignore
+
+        let resolved = ConcurrentBag<bool>()
+
+        runWithReadBarrier
+            run
+            [
+                fun () -> resolved.Add (findCcu tcImports "Bar").IsResolvedCcu
+                fun () ->
+                    Assert.True(readingBar.Wait(TimeSpan.FromSeconds 30.), "Bar.dll was not read")
+                    findCcu tcImports.Base.Value "Foo" |> ignore
+            ]
+        |> ignore
+
+        Assert.Equal<bool>([ true ], resolved))
+
+[<Fact>]
+let ``A project's import referring to an assembly the framework base is still fixing up sees it fixed up`` () =
+    withTempDir (fun dir ->
+        compileLibs dir |> ignore
+        let tcImports = buildTcImportsWith true (fun builder -> builder.AddIncludePath(range0, dir, dir))
+        let baseReadingLibZ = new ManualResetEventSlim()
+        let projectDone = new ManualResetEventSlim()
+
+        // The base's import of LibA reads LibZ to fix up LibA's reference to it, after LibA's ccu is registered
+        let run = ReadRun([], 1)
+
+        run.BeforeRead <-
+            fun name ->
+                if name = "LibZ" && not baseReadingLibZ.IsSet then
+                    baseReadingLibZ.Set()
+                    projectDone.Wait(TimeSpan.FromSeconds 5.) |> ignore
+
+        let libZResolved = ConcurrentBag<bool>()
+
+        runWithReadBarrier
+            run
+            [
+                fun () -> findCcu tcImports.Base.Value "LibA" |> ignore
+                fun () ->
+                    Assert.True(baseReadingLibZ.Wait(TimeSpan.FromSeconds 30.), "LibZ was not read")
+                    let libA = argumentTypeCcu (resolvedCcu (findCcu tcImports "LibB")) "LibB" "f"
+                    libZResolved.Add(not (fieldTypeCcu libA "LibA" "T" "Z").IsUnresolvedReference)
+                    projectDone.Set()
+            ]
+        |> ignore
+
+        Assert.Equal<bool>([ true ], libZResolved))
+
+[<Fact>]
+let ``Concurrent loads of two files whose assemblies refer to each other's file names return`` () =
+    withTempDir (fun dir ->
+        let src, lib = subDir dir "src", subDir dir "lib"
+        let foo = compileLibrary src "Foo" "module Foo\ntype T = { X: int }\n" []
+        let baz = compileLibrary src "Baz" "module Baz\ntype T = { X: int }\n" []
+        // Foo.dll holds Bar, which refers to Baz; Baz.dll holds Qux, which refers to Foo
+        copyAs (compileLibrary src "Bar" "module Bar\nlet f (t: Baz.T) = t.X\n" [ baz ]) lib "Foo.dll" |> ignore
+        copyAs (compileLibrary src "Qux" "module Qux\nlet f (t: Foo.T) = t.X\n" [ foo ]) lib "Baz.dll" |> ignore
+        let registered = new Barrier(2)
+        let imported = ConcurrentDictionary<string, unit>()
+
+        // Each file's first import waits, once registered, until the other's is registered too
+        let loader =
+            { new IXmlDocumentationInfoLoader with
+                member _.TryLoad assemblyFileName =
+                    let file = Path.GetFileName assemblyFileName
+
+                    if (file = "Foo.dll" || file = "Baz.dll") && imported.TryAdd(file, ()) then
+                        registered.SignalAndWait(TimeSpan.FromSeconds 5.) |> ignore
+
+                    None }
+
+        let tcImports =
+            buildTcImportsWith true (fun builder ->
+                builder.AddIncludePath(range0, lib, lib)
+                builder.xmlDocInfoLoader <- Some loader)
+
+        runWithReadBarrier (ReadRun([], 1)) [ for name in [ "Foo"; "Baz" ] -> fun () -> findCcu tcImports name |> ignore ]
+        |> ignore
+
+        Assert.Equal(1, importCount tcImports "Bar")
+        Assert.Equal(1, importCount tcImports "Qux"))
+
+type private UnstampedFileSystem() =
+    inherit DefaultFileSystem()
+
+    override _.GetLastWriteTimeShim _ = raise (NotSupportedException "no write times")
+
+/// A host's reader, supplying assemblies without the file system
+let private bytesReader =
+    { new Shim.IAssemblyReader with
+        member _.GetILModuleReader(fileName, options) =
+            OpenILModuleReaderFromBytes fileName (File.ReadAllBytes fileName) options }
+
+[<Fact>]
+let ``An implicit load imports an assembly whose write time the file system cannot supply`` () =
+    let tcImports = buildTcImports true
+    let originalFileSystem, originalReader = FileSystem, Shim.AssemblyReader
+    FileSystem <- UnstampedFileSystem()
+    Shim.AssemblyReader <- bytesReader
+
+    try
+        Assert.True((findCcu tcImports unloadedNames.Head).IsResolvedCcu)
+    finally
+        FileSystem <- originalFileSystem
+        Shim.AssemblyReader <- originalReader
+
+[<Theory>]
+[<InlineData("registeredUnderAnotherName")>]
+[<InlineData("renamedOwnCopy")>]
+[<InlineData("unrelatedFileOfThatName")>]
+[<InlineData("ownCopyNotYetResolved")>]
+let ``A sibling's own copy of an assembly the framework base loaded implicitly takes precedence`` (case: string) =
+    withTempDir (fun dir ->
+        let src, baseDir, ownDir = subDir dir "src", subDir dir "base", subDir dir "own"
+        let foo = compileLibrary src "Foo" "module Foo\nlet x = 1\n" []
+        let bar = compileLibrary src "Bar" "module Bar\nlet x = 1\n" []
+        let other = compileLibrary src "Other" "module Other\nlet x = 1\n" []
+        let reference path (builder: TcConfigBuilder) = builder.AddReferencedAssemblyByPath(range0, path)
+
+        // The base loads Foo.dll, which holds Bar in the first case and Foo otherwise
+        let baseFile =
+            copyAs (if case = "registeredUnderAnotherName" then bar else foo) baseDir "Foo.dll"
+
+        let tcImports = buildTcImportsWith true (fun builder -> builder.AddIncludePath(range0, baseDir, baseDir))
+        findCcu tcImports.Base.Value "Foo" |> ignore
+
+        let name, configure, expected =
+            match case with
+            | "registeredUnderAnotherName" ->
+                let own = copyAs bar ownDir "Bar.dll"
+                "Bar", reference own, own
+            | "renamedOwnCopy" ->
+                let own = copyAs foo ownDir "Renamed.dll"
+                "Foo", reference own, own
+            | "unrelatedFileOfThatName" -> "Foo", reference (copyAs other ownDir "Foo.dll"), baseFile
+            | _ ->
+                let own = copyAs foo ownDir "Foo.dll"
+                "Foo", (fun builder -> builder.AddIncludePath(range0, ownDir, ownDir)), own
+
+        let sibling = buildSiblingTcImportsWith tcImports configure
+        Assert.Equal(Some expected, (resolvedCcu (findCcu sibling name)).FileName))
+
+[<Fact>]
+let ``A project's reference left unresolved is fixed up when a sibling loads its assembly into their framework base`` () =
+    withTempDir (fun dir ->
+        let sysDir = Path.Combine(dir, "Microsoft.NETCore.App.Ref")
+        Directory.CreateDirectory sysDir |> ignore
+        let libA = compileLibrary sysDir "LibA" "module LibA\ntype T = { X: int }\n" []
+        let libB = compileLibrary dir "LibB" "module LibB\nlet f (t: LibA.T) = t.X\n" [ libA ]
+        let includeSysDir (builder: TcConfigBuilder) = builder.AddIncludePath(range0, sysDir, sysDir)
+
+        // LibB's reference to LibA stays an orphan fixup while LibA cannot be resolved
+        let hiddenLibA = libA + ".hidden"
+        File.Move(libA, hiddenLibA)
+
+        let tcImports =
+            buildTcImportsWith true (fun builder ->
+                builder.AddReferencedAssemblyByPath(range0, libB)
+                includeSysDir builder)
+
+        File.Move(hiddenLibA, libA)
+        let libBCcu = resolvedCcu (findCcu tcImports "LibB")
+        Assert.False(refersToLoadedLibA libBCcu)
+
+        findCcu (buildSiblingTcImportsWith tcImports includeSysDir) "LibA" |> resolvedCcu |> ignore
+
+        Assert.Equal(1, importCount tcImports.Base.Value "LibA")
+        Assert.True(refersToLoadedLibA libBCcu))
