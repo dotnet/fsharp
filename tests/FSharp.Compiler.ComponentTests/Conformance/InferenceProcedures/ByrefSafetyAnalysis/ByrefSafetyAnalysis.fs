@@ -820,6 +820,7 @@ type KeepR =
     [<InlineData("let mk (arr: int[]) = { new KeepR(&arr.[0]) with member _.ToString() = \"\" }", 0)>]
 #if NETCOREAPP
     [<InlineData("let passWrite (arr: nativeint[]) (v: nativeint) = applyW (writeByref &(System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference arr)) v", 3228)>]
+    [<InlineData("let useSpan (s: System.Span<nativeint>) (v: nativeint) = s.[0] <- v; v\nlet f (arr: nativeint[]) = applyW (useSpan (System.Span<nativeint>(arr))) 7n", 3228)>]
     [<InlineData("type KeepS =\n    val L: int\n    new (s: System.Span<int>) = { L = s.Length }\nlet mk (s: System.Span<int>) = { new KeepS(s) with member _.ToString() = \"\" }", 0)>]
     [<InlineData("type KeepS =\n    val L: int\n    new (s: System.Span<int>) = { L = s.Length }\nlet mk (arr: int[]) = { new KeepS(System.Span<int>(arr)) with member _.ToString() = \"\" }", 0)>]
 #endif

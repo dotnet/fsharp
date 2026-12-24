@@ -3246,9 +3246,10 @@ let exprMayLocalloc expr =
                         || noInterceptF false expr)
             }
 
-/// A closure field cannot hold a byref or byref-like value, so the closure constructor of an object expression takes
-/// such a local or parameter as an argument that only its base-constructor call uses. Struct 'this' is instead copied.
-let IsObjExprCtorArgOnlyFreeVar g (fv: Val) =
+/// A closure field cannot hold a byref or byref-like value. An object-expression closure takes such a local or
+/// parameter as a constructor argument that only its base-constructor call uses; other closures cannot capture it.
+/// Struct 'this' is instead copied.
+let IsStackOnlyFreeVar g (fv: Val) =
     isByrefLikeTy g fv.Range fv.Type && not fv.IsMemberThisVal
 
 let rec GenExpr cenv cgbuf eenv (expr: Expr) sequel =
@@ -7179,8 +7180,11 @@ and GenObjectExpr cenv cgbuf eenvouter objExpr (baseType, baseValOpt, basecall, 
     CountClosure()
     GenWitnessArgsFromWitnessInfos cenv cgbuf eenvouter m cloinfo.cloWitnessInfos
 
-    for fv in cloinfo.cloFreeVars do
-        if IsObjExprCtorArgOnlyFreeVar g fv then
+    let ilCloFreeVarsOfVals =
+        Array.sub ilCloAllFreeVars cloinfo.cloWitnessInfos.Length cloinfo.cloFreeVars.Length
+
+    for fv, ilFv in Seq.zip cloinfo.cloFreeVars ilCloFreeVarsOfVals do
+        if ilFv.fvCtorArgOnly then
             GenGetLocalVal cenv cgbuf eenvouter m fv None
         else
             GenGetFreeVarForClosure cenv cgbuf eenvouter m fv
@@ -7946,6 +7950,11 @@ and GetIlxClosureFreeVars cenv m (thisVars: ValRef list) boxity eenv takenNames 
     // Allocate storage in the environment for the witnesses
     let eenvinner = eenvinner |> AddStorageForLocalWitnesses ilCloWitnessStorage
 
+    let isObjExprClosure =
+        match expr with
+        | Expr.Obj(_, ty, _, _, _, _, _) -> not (isDelegateTy g ty)
+        | _ -> false
+
     let ilCloFreeVars, ilCloFreeVarStorage =
         let names = cloFreeVars |> List.map nameOfVal |> ChooseFreeVarNames takenNames
 
@@ -7957,16 +7966,15 @@ and GetIlxClosureFreeVars cenv m (thisVars: ValRef list) boxity eenv takenNames 
                 | Env(_, _, localCloInfo) -> localCloInfo
                 | _ -> None
 
-            match expr with
-            | Expr.Obj(_, ty, _, _, _, _, _) when not (isDelegateTy g ty) && IsObjExprCtorArgOnlyFreeVar g fv ->
+            if IsStackOnlyFreeVar g fv && isObjExprClosure then
                 let ilFv =
                     { mkILFreeVar (nm, fv.IsCompilerGenerated, GenType cenv m eenvinner.tyenv fv.Type) with
                         fvCtorArgOnly = true
                     }
 
                 ilFv, (fv, Arg(ilCloWitnessFreeVars.Length + i + 1))
-            | _ ->
-                if isByrefTy g fv.Type && not fv.IsMemberThisVal then
+            else
+                if IsStackOnlyFreeVar g fv then
                     errorR (Error(FSComp.SR.chkNoByrefAddressOfValueFromExpression (), m))
 
                 let ilFv =
