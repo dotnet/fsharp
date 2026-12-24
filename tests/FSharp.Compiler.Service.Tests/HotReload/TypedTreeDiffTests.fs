@@ -3,6 +3,8 @@ namespace FSharp.Compiler.Service.Tests.HotReload
 open System
 open System.IO
 open System.Reflection
+open System.Reflection.Metadata
+open System.Reflection.PortableExecutable
 open Microsoft.FSharp.Reflection
 open Xunit
 
@@ -10,6 +12,9 @@ open Internal.Utilities.Library
 
 open FSharp.Compiler.CodeAnalysis
 open FSharp.Compiler.Diagnostics
+open FSharp.Compiler.HotReload
+open FSharp.Compiler.HotReload.MemberSignatures
+open FSharp.Compiler.HotReloadMetadataIdentity
 open FSharp.Compiler.Text
 open FSharp.Compiler.TypedTree
 open FSharp.Compiler.TypedTreeBasics
@@ -110,6 +115,16 @@ type private DiffTestHarness(?otherOptions: string array) =
                     failwithf "Could not locate Library implementation file. Available files: %A" names
 
         tcGlobals, implFile
+
+    member _.ReadDefinitions() =
+        let diagnostics, error =
+            checker.Compile(Array.append [| "fsc.exe" |] args)
+            |> Async.RunSynchronouslyImmediate
+
+        Assert.True(error.IsNone && File.Exists dllPath, $"{diagnostics}")
+        use stream = File.OpenRead dllPath
+        use reader = new PEReader(stream)
+        readDefinitionTokens (reader.GetMetadataReader())
 
     member _.Diff baseline updated =
         let tcGlobals, baselineImpl = baseline
@@ -215,6 +230,39 @@ module private Sources =
         )
 
 type TypedTreeDiffTests() =
+
+    [<Theory>]
+    [<InlineData("type C<'T>() =\n    member _.N<'U>(x: 'T, y: 'U) = ignore 1; y", "Library.C`1", "N")>]
+    [<InlineData("type C<'T>() =\n    member _.U() = ignore 1", "Library.C`1", "U")>]
+    [<InlineData("type Q<[<Measure>] 'u, 'T>() =\n    member _.M<'V>(x: float<'u>, v: 'V) = ignore 1; v", "Library.Q`1", "M")>]
+    [<InlineData("type System.String with member s.Foo() = 1", "Library", "String.Foo")>]
+    [<InlineData("let g (u: unit) = 1", "Library", "g")>]
+    [<InlineData("let f (xs: int list) = List.map (fun x -> x + 1) xs", "Library", "f")>]
+    [<InlineData("let t () = task { return 1 }", "Library", "t")>]
+    [<InlineData("let s () = seq { yield 1 }", "Library", "s")>]
+    [<InlineData("let o () = { new obj() with override _.GetHashCode() = 1 }", "Library", "o")>]
+    member _.``A body edit resolves the emitted method`` (declaration: string, owner: string, name: string) =
+        use harness = new DiffTestHarness()
+        let source = Sources.moduleHeader + declaration
+        harness.Rewrite source
+        let definitions = harness.ReadDefinitions()
+        let g, baseline = harness.Compile()
+        harness.Rewrite(source.Replace(" 1", " 2"))
+        let _, updated = harness.Compile()
+        let assembly file =
+            CheckedAssemblyAfterOptimization [ { ImplFile = file; OptimizeDuringCodeGen = fun _ -> id } ]
+
+        let committed = assembly baseline
+        let diff = DeltaBuilder.diffImplementations g committed (assembly updated)
+        Assert.Empty diff.RudeEdits
+        let values = valsByStamp committed
+        let signatureOf stamp = tryMemberSignature g values[stamp]
+        let expected =
+            definitions.Methods.Keys
+            |> Seq.filter (fun key -> key.DeclaringType = owner && key.Name = name)
+            |> Seq.exactlyOne
+
+        Assert.Equal(Ok [ expected ], DeltaBuilder.resolveUpdatedMethods definitions signatureOf diff.SemanticEdits)
 
     [<Theory>]
     [<InlineData("exception E of int", "exception E of string")>]
