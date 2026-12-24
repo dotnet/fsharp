@@ -1004,9 +1004,12 @@ type internal FsiCommandLineOptions(fsi: FsiEvaluationSessionHostConfig, argv: s
     let recordExplicitArg arg = explicitArgs <- explicitArgs @ [ arg ]
 
     // Extensionless files are accepted so that shebang scripts can be run directly.
-    let isScriptFile name =
+    // A file named like an option (`--quiet`) still needs an explicit path (`./--quiet`).
+    let isScriptFile (name: string) =
         IsScript name
-        || (FileSystem.FileExistsShim name && not (Path.HasExtension name))
+        || (not (name.StartsWithOrdinal "-")
+            && FileSystem.FileExistsShim name
+            && not (Path.HasExtension name))
 
     let executableFileNameWithoutExtension =
         lazy
@@ -1268,18 +1271,18 @@ type internal FsiCommandLineOptions(fsi: FsiEvaluationSessionHostConfig, argv: s
             // It must NOT rewrite user-script arguments, otherwise fsi.CommandLineArgs leaks
             // the rewrite to scripts (see #10819, #19214). Those start after the script file
             // or at the first `--`, which is passed through unmodified.
+            // `-` and `/` options and `@` response files are not script positions, even with a script suffix.
+            let isScriptPositional (arg: string) =
+                not (arg.StartsWithOrdinal "-" || arg.StartsWithOrdinal "@" || isSlashOpt arg)
+                && isScriptFile arg
+
             let scriptArgsStart =
                 let rec loop i =
-                    if i >= argv.Length then
-                        argv.Length
-                    elif argv[i] = "--" then
-                        i
-                    elif abbrevArgs.Contains argv[i] then
-                        loop (i + 2)
-                    elif not (argv[i].StartsWithOrdinal "-") && isScriptFile argv[i] then
-                        i + 1
-                    else
-                        loop (i + 1)
+                    if i >= argv.Length then argv.Length
+                    elif argv[i] = "--" then i
+                    elif abbrevArgs.Contains argv[i] then loop (i + 2)
+                    elif isScriptPositional argv[i] then i + 1
+                    else loop (i + 1)
 
                 loop 1
 

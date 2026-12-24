@@ -52,12 +52,15 @@ module ``Interactive tests`` =
           "nowarn.fsx", "#nowarn \"1104\"\nlet ``@nowarn`` = 1\n"
           "nowarn_off.fsx", "let ``@nowarn`` = 1\n"
           "t13516.fs", "namespace rec FakeNamespaceName\n\nmodule AType =\n\n    type InnerType =\n        member x.AMethod: FakeNamespaceName.AType2 = { AField = \"test\" }\n\ntype AType2 = { AField: string }\n"
-          "l13516.fsx", "#load \"t13516.fs\"\nprintfn \"loaded\"\n" ]
+          "l13516.fsx", "#load \"t13516.fs\"\nprintfn \"loaded\"\n"
+          "--quiet", "printfn \"WRONG\"\n"
+          "prelude.fsx", "printfn \"prelude\"\n"
+          "options.fsx", "" ]
 
     let private countOccurrences (text: string) (part: string) =
         (text.Length - text.Replace(part, "").Length) / part.Length
 
-    // `{d}` in args is the scenario directory; a null stdin leaves standard input inherited.
+    // FSI runs in the scenario directory, `{d}` in args; a null stdin leaves standard input inherited.
     // stdoutOnce entries are '|'-separated and must each occur exactly once.
     [<Theory>]
     [<InlineData("{d}/test_args.fsx -r -f", null, 0, "test_args.fsx,-r,-f", null, null, null)>]
@@ -68,6 +71,10 @@ module ``Interactive tests`` =
     [<InlineData("{d}/hello", null, 0, "Hello, World!", null, null, null)>]
     [<InlineData("{d}/hello_args a b", null, 0, "hello_args,a,b", null, null, null)>]
     [<InlineData("--exec {d}/hello.txt", null, 1, null, "Hello, World!", "FS0226", null)>]
+    [<InlineData("--quiet test_args.fsx a", null, 0, "test_args.fsx,a", "WRONG", null, null)>]
+    [<InlineData("/load:prelude.fsx -d X test_args_d.fsx -r", null, 0, "prelude|X defined|test_args_d.fsx,-r", null, null, null)>]
+    [<InlineData("/use:prelude.fsx -d X test_args_d.fsx -r", "#quit;;\n", 0, "prelude|X defined|test_args_d.fsx,-r", null, null, null)>]
+    [<InlineData("@options.fsx -d X test_args_d.fsx -r", null, 0, "X defined|test_args_d.fsx,-r", null, null, null)>]
     [<InlineData("--exec {d}/s13350.fsx", null, 0, "Hello world", "main ran", "FS2304", null)>]
     [<InlineData("--exec {d}/s13350main.fsx", null, 0, "Hello world|after", "main ran", "FS2304", null)>]
     [<InlineData("--exec {d}/nowarn.fsx", null, 0, null, null, null, "FS1104")>]
@@ -91,10 +98,7 @@ module ``Interactive tests`` =
                 |> Array.map _.Replace("{d}", dir)
                 |> Array.toList
 
-            let result =
-                match stdin with
-                | null -> runFsiProcess ("--quiet" :: args)
-                | input -> runFsiProcessWithStdin input ("--quiet" :: args)
+            let result = runFsiProcessIn dir (Option.ofObj stdin) ("--quiet" :: args)
 
             let output = $"exit={result.ExitCode}\nstdout={result.StdOut}\nstderr={result.StdErr}"
             Assert.True((result.ExitCode = exitCode), output)
