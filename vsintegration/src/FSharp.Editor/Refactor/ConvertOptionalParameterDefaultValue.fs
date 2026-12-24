@@ -997,7 +997,7 @@ type internal FSharpConvertOptionalParameterDefaultValueRefactoring [<ImportingC
                             && not (SymbolHelpers.hasDependentsInOtherLanguages memberUse document)
                         then
                             let! isConstrained =
-                                SymbolHelpers.isNamedByMemberConstraint parameter.MemberName.idText document.Project.Solution
+                                SymbolHelpers.isNamedByMemberConstraint parameter.MemberName.idText checkResults document.Project.Solution
 
                             if not isConstrained then
                                 List.iter context.RegisterRefactoring actions

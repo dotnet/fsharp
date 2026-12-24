@@ -578,6 +578,13 @@ type C =
 let inline call (t: ^T) =
     ((^T) : (static member M : int -> int) 2)""",
              "x:")>]
+[<InlineData("member constraint of a referenced assembly",
+             """open System.Runtime.InteropServices
+
+type V(a: float) =
+    member _.A = a
+    static member DivideByInt(v: V, [<Optional; DefaultParameterValue(1)>] n: int) = V(v.A / float n)""",
+             "n:")>]
 [<InlineData("member constraint naming a member with '?'",
              """type C =
     static member M(?x: int) = defaultArg x 7

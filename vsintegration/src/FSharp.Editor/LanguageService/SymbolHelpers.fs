@@ -8,6 +8,7 @@ open System.Collections.Generic
 open System.Collections.Immutable
 open System.IO
 open System.Text.RegularExpressions
+open System.Threading
 open System.Threading.Tasks
 
 open Microsoft.CodeAnalysis
@@ -146,9 +147,24 @@ module internal SymbolHelpers =
             |> Seq.exists (fun project -> not project.IsFSharp)
         | _ -> false
 
-    /// Whether a member constraint in the solution names the member. A caller such as `(^T: (static member M: int -> int) 2)`
-    /// states the signature of the member, and no use of the member leads to it.
-    let isNamedByMemberConstraint (memberName: string) (solution: Solution) =
+    let private constrainsMember (memberName: string) (mfv: FSharpMemberOrFunctionOrValue) =
+        mfv.GenericParameters
+        |> Seq.exists (fun parameter ->
+            parameter.Constraints
+            |> Seq.exists (fun requirement ->
+                requirement.IsMemberConstraint
+                && String.Equals(requirement.MemberConstraintData.MemberName, memberName, StringComparison.Ordinal)))
+
+    let rec private declaresMemberConstraint (memberName: string) (cancellationToken: CancellationToken) (entity: FSharpEntity) =
+        cancellationToken.ThrowIfCancellationRequested()
+
+        Seq.exists (constrainsMember memberName) (entity.TryGetMembersFunctionsAndValues())
+        || Seq.exists (declaresMemberConstraint memberName cancellationToken) entity.NestedEntities
+
+    /// Whether a member constraint in the solution, or in a referenced F# assembly such as the one of `List.average`, names
+    /// the member. A caller such as `(^T: (static member M: int -> int) 2)` states the signature of the member, and no use
+    /// of the member leads to it.
+    let isNamedByMemberConstraint (memberName: string) (checkResults: FSharpCheckFileResults) (solution: Solution) =
         cancellableTask {
             let! cancellationToken = CancellableTask.getCancellationToken ()
 
@@ -156,7 +172,11 @@ module internal SymbolHelpers =
             let memberConstraint =
                 Regex($@"\(\s*(static\s+)?member\s+(``)?{Regex.Escape memberName}(``)?\s*:")
 
-            let mutable isNamed = false
+            let mutable isNamed =
+                checkResults.ProjectContext.GetReferencedAssemblies()
+                |> Seq.exists (fun assembly ->
+                    assembly.IsFSharp
+                    && Seq.exists (declaresMemberConstraint memberName cancellationToken) assembly.Contents.Entities)
 
             for project in solution.Projects |> Seq.filter _.IsFSharp do
                 for document in project.Documents do
