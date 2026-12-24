@@ -304,6 +304,7 @@ System.Console.WriteLine(format="Hello, {0}",arg0="World")
     [<InlineData("this.Pa(1, true, false)", "this.Pa(1, true, false", "a rest")>]
     [<InlineData("this.Pa(1, \"\", [| 2 |])", "this.Pa(1, \"\", [| 2 |]", "a b rest")>]
     [<InlineData("this.Nm(0, a = 1)", "this.Nm(0, a", "x a c")>]
+    [<InlineData("this.Tc(0, b = true, ", "this.Tc(0, b = true, ", "a b c")>]
     let ``Selected overload with named arguments`` (call: string, marker: string, expectedParameters: string) =
         let fileContents =
             $"""
@@ -320,6 +321,8 @@ type Foo() =
     member _.Pa(a: int, b: string, [<System.ParamArray>] rest: int[]) = ()
     member _.Nm(a: int, ?b: string) = ()
     member _.Nm(x: int, ?a: int, ?c: int) = ()
+    member _.Tc(a: int, ?b: bool, ?c: bool) = ()
+    member _.Tc(a: int, x: string, ?b: bool, ?c: bool) = ()
     member this.Test() =
         {call}
 """

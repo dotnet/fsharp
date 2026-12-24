@@ -295,7 +295,10 @@ type internal FSharpSignatureHelpProvider [<ImportingConstructor>] (serviceProvi
                         |> Array.filter (fun a -> not a.IsNamedArgument)
                         |> Array.map (fun a -> checkFileResults.TryGetCapturedType a.ArgumentRange)
 
-                    let positionalArgCount = argumentCount - namedArgs.Length
+                    let positionalArgCount =
+                        paramLocations.NamedParamNames
+                        |> Array.tryFindIndex Option.isSome
+                        |> Option.defaultValue argumentCount
 
                     let score (m: MethodGroupItem) =
                         let parameters = parametersOf m
