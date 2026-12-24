@@ -197,7 +197,9 @@ let rec tryTypeAt (isType: SynType -> bool) (position: pos) (ty: SynType) =
                 |> Seq.tryPickV (function
                     | SynTupleTypeSegment.Type element -> tryTypeAt isType position element
                     | _ -> ValueNone)
-            | SynType.AnonRecd(fields = fields) -> fields |> Seq.tryPickV (fun (_, fieldType) -> tryTypeAt isType position fieldType)
+            | SynType.AnonRecd(fields = fields) ->
+                fields
+                |> Seq.tryPickV (fun (_, fieldType) -> tryTypeAt isType position fieldType)
             | _ -> ValueNone
 
         match inner with
