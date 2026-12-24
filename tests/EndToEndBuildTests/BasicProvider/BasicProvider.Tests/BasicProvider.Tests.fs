@@ -38,6 +38,10 @@ let ``Can access properties of generative provider 4`` () =
     Assert.Equal(obj.Property4, 4)
 
 
+module private PrivateModule =
+    type Private1 = BasicProvider.GenerativeType
+    type Private2 = BasicProvider.GenerativeType
+
 type Duplicated1 = BasicProvider.GenerativeType
 type Duplicated2 = BasicProvider.GenerativeType
 
@@ -114,6 +118,28 @@ let ``Non-public helpers nested in public types are copied with each duplicated 
     Assert.Equal("revealed", Duplicated1().RevealViaUtilHelperAndRevealer())
     Assert.Equal("revealed", Duplicated2().RevealViaUtilHelperAndRevealer())
     Assert.Equal("revealed", OtherModule.Duplicated3().RevealViaUtilHelperAndRevealer())
+
+[<Fact>]
+let ``Members of types staying in place are specialized for each duplicated generative type naming them`` () =
+    let d1, d2, d3 = Duplicated1(), Duplicated2(), OtherModule.Duplicated3()
+    Assert.Same(d1, d1.RevealOwnerViaUtilHelper())
+    Assert.Same(d2, d2.RevealOwnerViaUtilHelper())
+    Assert.Same(d3, d3.RevealOwnerViaUtilHelper())
+    Assert.Same(d1, d1.AcceptedByMatcher())
+    Assert.Same(d2, d2.AcceptedByMatcher())
+    Assert.Same(d3, d3.AcceptedByMatcher())
+
+[<Fact>]
+let ``Copies of a duplicated generative type in a private module stay accessible to their helpers`` () =
+    let p1, p2 = PrivateModule.Private1(), PrivateModule.Private2()
+    Assert.Equal("secret", p1.RevealViaUtilHelper())
+    Assert.Equal("secret", p2.RevealViaUtilHelper())
+    Assert.Same(p1, p1.RevealOwnerViaUtilHelper())
+    Assert.Same(p2, p2.RevealOwnerViaUtilHelper())
+    Assert.Same(p1, p1.AcceptedByMatcher())
+    Assert.Same(p2, p2.AcceptedByMatcher())
+    Assert.Equal("meth", p1.CallOwnerViaUtilHelper())
+    Assert.Equal("meth", p2.CallOwnerViaUtilHelper())
 
 type Matcher = BasicProvider.GenerativeMatcher
 

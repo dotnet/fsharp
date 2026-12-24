@@ -106,7 +106,8 @@ type BasicGenerativeProvider (config : TypeProviderConfig) as this =
         t.AddMember ctor
         t.AddMember(ProvidedProperty("MyProperty", typeof<string>, getterCode = fun _ -> <@@ "inst" @@>))
         t.AddMember(ProvidedProperty("MyStaticProperty", typeof<string>, isStatic = true, getterCode = fun _ -> <@@ "static" @@>))
-        t.AddMember(ProvidedMethod("MyMethod", [], typeof<string>, invokeCode = fun _ -> <@@ "meth" @@>))
+        let myMethod = ProvidedMethod("MyMethod", [], typeof<string>, invokeCode = fun _ -> <@@ "meth" @@>)
+        t.AddMember myMethod
         t.AddMember(ProvidedMethod("Self", [], t, invokeCode = fun args -> args.[0]))
         t.AddMember(ProvidedMethod("SelfViaClosure", [], typeof<obj>, invokeCode = fun args ->
             let captureThis = Expr.Lambda(Var("i", typeof<int>), Expr.Coerce(args.[0], typeof<obj>))
@@ -136,6 +137,14 @@ type BasicGenerativeProvider (config : TypeProviderConfig) as this =
         util.AddMember utilSecret
         let utilHelperReveal = ProvidedMethod("Reveal", [], typeof<string>, invokeCode = fun _ -> Expr.Call(utilSecret, []))
         utilHelper.AddMember utilHelperReveal
+        // Private members whose signature names the duplicated type, called from the copied helper
+        let utilSecretOwner = ProvidedMethod("SecretOwner", [ ProvidedParameter("owner", t) ], typeof<obj>, isStatic = true, invokeCode = fun args -> Expr.Coerce(args.[0], typeof<obj>))
+        utilSecretOwner.SetMethodAttrs(MethodAttributes.Private ||| MethodAttributes.Static)
+        util.AddMember utilSecretOwner
+        let utilHelperRevealOwner = ProvidedMethod("RevealOwner", [ ProvidedParameter("owner", t) ], typeof<obj>, invokeCode = fun args -> Expr.Call(utilSecretOwner, [ args.[1] ]))
+        utilHelper.AddMember utilHelperRevealOwner
+        let utilHelperCallOwner = ProvidedMethod("CallOwner", [ ProvidedParameter("owner", t) ], typeof<string>, invokeCode = fun args -> Expr.Call(args.[1], myMethod, []))
+        utilHelper.AddMember utilHelperCallOwner
         // A top-level non-public helper used by the nested one
         let revealer = ProvidedTypeDefinition(asm, ns, "GenerativeRevealer", Some typeof<obj>, isErased=false)
         revealer.SetAttributes(TypeAttributes.NotPublic ||| TypeAttributes.Class)
@@ -150,8 +159,16 @@ type BasicGenerativeProvider (config : TypeProviderConfig) as this =
         t.AddMember(ProvidedMethod("MakeUtilHelper", [], typeof<obj>, invokeCode = fun args -> Expr.Coerce(Expr.NewObject(utilHelperCtor, [ args.[0] ]), typeof<obj>)))
         t.AddMember(ProvidedMethod("RevealViaUtilHelper", [], typeof<string>, invokeCode = fun args -> Expr.Call(Expr.NewObject(utilHelperCtor, [ args.[0] ]), utilHelperReveal, [])))
         t.AddMember(ProvidedMethod("RevealViaUtilHelperAndRevealer", [], typeof<string>, invokeCode = fun args -> Expr.Call(Expr.NewObject(utilHelperCtor, [ args.[0] ]), utilHelperRevealViaRevealer, [ args.[0] ])))
+        t.AddMember(ProvidedMethod("RevealOwnerViaUtilHelper", [], typeof<obj>, invokeCode = fun args -> Expr.Call(Expr.NewObject(utilHelperCtor, [ args.[0] ]), utilHelperRevealOwner, [ args.[0] ])))
+        t.AddMember(ProvidedMethod("CallOwnerViaUtilHelper", [], typeof<string>, invokeCode = fun args -> Expr.Call(Expr.NewObject(utilHelperCtor, [ args.[0] ]), utilHelperCallOwner, [ args.[0] ])))
         // Another generated type consuming the helper of the duplicated type
         let matcher = ProvidedTypeDefinition(asm, ns, "GenerativeMatcher", Some typeof<obj>, isErased=false)
+        // Public members whose signature names the duplicated type, called from the duplicated type
+        let matcherEcho = ProvidedMethod("Echo", [ ProvidedParameter("owner", t) ], typeof<obj>, isStatic = true, invokeCode = fun args -> Expr.Coerce(args.[0], typeof<obj>))
+        matcher.AddMember matcherEcho
+        let matcherAccept = ProvidedMethod("Accept", [ ProvidedParameter("owner", t) ], typeof<obj>, isStatic = true, invokeCode = fun args -> Expr.Call(matcherEcho, [ args.[0] ]))
+        matcher.AddMember matcherAccept
+        t.AddMember(ProvidedMethod("AcceptedByMatcher", [], typeof<obj>, invokeCode = fun args -> Expr.Call(matcherAccept, [ args.[0] ])))
         matcher.AddMember(ProvidedMethod("CastHelper", [ ProvidedParameter("value", typeof<obj>) ], typeof<obj>, isStatic = true, invokeCode = fun args -> Expr.Coerce(Expr.Coerce(args.[0], helper), typeof<obj>)))
         matcher.AddMember(ProvidedMethod("NewOwner", [], typeof<obj>, isStatic = true, invokeCode = fun _ -> Expr.Coerce(Expr.NewObject(ctor, []), typeof<obj>)))
         asm.AddTypes [ t; proxy; helper; util; revealer; matcher ]

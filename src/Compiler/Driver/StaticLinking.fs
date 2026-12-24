@@ -525,6 +525,22 @@ let rec implantTypeDef ilGlobals isNested (tdefs: ILTypeDefs) (enc: string list)
         let htd = htd.With(nestedTypes = implantTypeDef ilGlobals true htd.NestedTypes t td)
         mkILTypeDefs (ltdefs @ [ htd ] @ rtdefs)
 
+/// Apply 'f' to the existing (nested) type definition at path 'path' in 'tdefs', and 'g' to those enclosing it.
+let rec updateTypeDefAt (g: ILTypeDef -> ILTypeDef) (f: ILTypeDef -> ILTypeDef) (tdefs: ILTypeDefs) (path: string list) =
+    match path with
+    | [] -> tdefs
+    | h :: t ->
+        mkILTypeDefs
+            [
+                for td in tdefs do
+                    if td.Name <> h then
+                        td
+                    elif t.IsEmpty then
+                        f td
+                    else
+                        (g td).With(nestedTypes = updateTypeDefAt g f td.NestedTypes t)
+            ]
+
 // Compute a static linker. This only captures tcImports (a large data structure) if
 // static linking is enabled. Normally this is not the case, which lets us collect tcImports
 // prior to this point.
@@ -654,7 +670,7 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                         printfn "Have [<Generate>] root '%s'" ilOrigTyRef.QualifiedName
 
                 // Build the ILTypeDefs for generated types, starting with the roots
-                let generatedILTypeDefs, helperCopiesInPlace =
+                let generatedILTypeDefs, helperCopiesInPlace, specializedMembers =
                     let asNestedTypeDef (tdef: ILTypeDef) =
                         tdef.WithAccess(
                             match tdef.Access with
@@ -912,6 +928,83 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                                     (helper, helperTgtTyRef, tdef)
                             ]
 
+                    // Members of other definitions, whose signature names a definition that this copy relocates elsewhere than
+                    // 'staticLinkMap' does, get a specialization matching the references from the copy. Each specialization
+                    // goes where 'staticLinkMap' puts its definition, or in place.
+                    let specializedMembers (rootStaticLinkMap: Collections.Generic.IDictionary<ILTypeRef, ILTypeRef>) =
+                        let specialized =
+                            Collections.Generic.HashSet<ILTypeRef>(
+                                seq {
+                                    for KeyValue(tref, tgt) in rootStaticLinkMap do
+                                        match staticLinkMap.TryGetValue tref with
+                                        | true, v when v = tgt -> ()
+                                        | _ -> tref
+                                },
+                                HashIdentity.Structural
+                            )
+
+                        let tryFindLocation tref =
+                            if rootStaticLinkMap.ContainsKey tref then
+                                ValueNone
+                            elif isRelocated tref then
+                                match staticLinkMap.TryGetValue tref with
+                                | true, tgt -> ValueSome(ValueSome tgt)
+                                | _ -> ValueNone
+                            elif enclosingAndSelfTypeRefs tref |> List.exists isRelocated then
+                                ValueNone
+                            else
+                                ValueSome ValueNone
+
+                        [
+                            if specialized.Count > 0 then
+                                for KeyValue(tref, tdef) in allTypeDefsInProviderGeneratedAssemblies do
+                                    match tryFindLocation tref with
+                                    | ValueNone -> ()
+                                    | ValueSome tgt ->
+                                        let namesSpecialized ty =
+                                            let mutable found = false
+
+                                            ty
+                                            |> Morphs.morphILTypeRefsInILType (fun r ->
+                                                found <- found || specialized.Contains(qualifyLocalTypeRef tref.Scope r)
+                                                r)
+                                            |> ignore
+
+                                            found
+
+                                        let mdefs =
+                                            [
+                                                for mdef in tdef.Methods do
+                                                    if
+                                                        not mdef.IsAbstract
+                                                        && (namesSpecialized mdef.Return.Type
+                                                            || mdef.Parameters |> List.exists (fun p -> namesSpecialized p.Type))
+                                                    then
+                                                        mdef
+                                            ]
+
+                                        let fdefs =
+                                            [
+                                                for fdef in tdef.Fields.AsList() do
+                                                    if namesSpecialized fdef.FieldType then
+                                                        fdef
+                                            ]
+
+                                        if not (mdefs.IsEmpty && fdefs.IsEmpty) then
+                                            let tdef =
+                                                tdef.With(
+                                                    methods = mkILMethods mdefs,
+                                                    fields = mkILFields fdefs,
+                                                    nestedTypes = emptyILTypeDefs,
+                                                    methodImpls = emptyILMethodImpls,
+                                                    properties = emptyILProperties,
+                                                    events = emptyILEvents
+                                                )
+                                                |> morphTypeDef tref rootStaticLinkMap
+
+                                            (tref, tgt, tdef.Methods.AsList(), tdef.Fields.AsList())
+                        ]
+
                     // Morph each root separately: two [<Generate>] declarations of one provided type need their own IL.
                     [
                         for ProviderGeneratedType(_, ilTgtTyRef, _) as node in tcImports.ProviderGeneratedTypeRoots do
@@ -954,26 +1047,66 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                                             ]
                                 )
 
-                            ((ilTgtTyRef, ilTypeDef),
+                            let specializedMembers = specializedMembers rootStaticLinkMap
+
+                            // Helper copies in place and specialized members refer to this copy from outside its enclosing types.
+                            let referencedFromOutside =
+                                not (helpersInPlace.IsEmpty && specializedMembers.IsEmpty)
+
+                            ((ilTgtTyRef, ilTypeDef, referencedFromOutside),
                              [
                                  for helper, _, _ as copy in helpersInPlace do
                                      (helper, copyOf copy)
-                             ])
+                             ],
+                             specializedMembers)
                     ]
-                    |> List.unzip
+                    |> List.unzip3
 
                 let helperCopiesInPlace = List.concat helperCopiesInPlace
+
+                let specializedMembers = List.concat specializedMembers
+
+                let specializedMembersRelocated =
+                    [
+                        for _, tgt, mdefs, fdefs in specializedMembers do
+                            match tgt with
+                            | ValueSome tgt -> (tgt, mdefs, fdefs)
+                            | ValueNone -> ()
+                    ]
+
+                let withMembers mdefs fdefs (tdef: ILTypeDef) =
+                    tdef.With(
+                        methods = mkILMethods [ yield! tdef.Methods.AsList(); yield! mdefs ],
+                        fields = mkILFields [ yield! tdef.Fields.AsList(); yield! fdefs ]
+                    )
+
+                let pathOf (tref: ILTypeRef) = [ yield! tref.Enclosing; tref.Name ]
+
+                let withAssemblyAccess (tdef: ILTypeDef) =
+                    match tdef.Access with
+                    | ILTypeDefAccess.Nested(ILMemberAccess.Private | ILMemberAccess.Family | ILMemberAccess.FamilyAndAssembly | ILMemberAccess.CompilerControlled) ->
+                        tdef.WithAccess(ILTypeDefAccess.Nested ILMemberAccess.Assembly)
+                    | _ -> tdef
 
                 // Implant all the generated type definitions into the ilxMainModule (generating a new ilxMainModule)
                 let ilxMainModule =
 
                     let newTypeDefs =
                         (ilxMainModule.TypeDefs, generatedILTypeDefs)
-                        ||> List.fold (fun acc (ilTgtTyRef, td) ->
+                        ||> List.fold (fun acc (ilTgtTyRef, td, referencedFromOutside) ->
                             if debugStaticLinking then
                                 printfn "implanting '%s' at '%s'" td.Name ilTgtTyRef.QualifiedName
 
-                            implantTypeDef ilGlobals false acc ilTgtTyRef.Enclosing td)
+                            let acc = implantTypeDef ilGlobals false acc ilTgtTyRef.Enclosing td
+
+                            if referencedFromOutside then
+                                updateTypeDefAt withAssemblyAccess withAssemblyAccess acc ilTgtTyRef.Enclosing
+                            else
+                                acc)
+
+                    let newTypeDefs =
+                        (newTypeDefs, specializedMembersRelocated)
+                        ||> List.fold (fun tdefs (tgt, mdefs, fdefs) -> updateTypeDefAt id (withMembers mdefs fdefs) tdefs (pathOf tgt))
 
                     { ilxMainModule with
                         TypeDefs = newTypeDefs
@@ -1017,6 +1150,13 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                                              implantTypeDef ilGlobals true tdefs helper.Enclosing copy
                                          else
                                              tdefs)
+                                     |> fun tdefs ->
+                                         (tdefs, specializedMembers)
+                                         ||> List.fold (fun tdefs (tref, tgt, mdefs, fdefs) ->
+                                             if tgt.IsNone && tref.Scope = ilOrigScopeRef then
+                                                 updateTypeDefAt id (withMembers mdefs fdefs) tdefs (pathOf tref)
+                                             else
+                                                 tdefs)
                              }))
 
                 providerGeneratedILModules, ilxMainModule
