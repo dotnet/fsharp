@@ -2518,11 +2518,14 @@ let CheckRecdField isUnion cenv env (tycon: Tycon) (rfield: RecdField) =
     else
         CheckTypeNoByrefs cenv env m fieldTy
         if cenv.reportErrors then
-            let containsByref = ref false
-            CheckForByrefType cenv env fieldTy (fun () -> containsByref.Value <- true)
-            let message: RichText * RichText * RichText -> int * RichText =
-                if containsByref.Value then FSComp.SR.chkCantStoreByrefValue else FSComp.SR.chkCantStoreByrefLikeValue
-            CheckForByrefLikeType cenv env m fieldTy (storeError message)
+            CheckForByrefLikeType cenv env m fieldTy (fun () ->
+                let containsByref = ref false
+                CheckForByrefType cenv env fieldTy (fun () -> containsByref.Value <- true)
+                let message: RichText * RichText * RichText -> int * RichText =
+                    if containsByref.Value then FSComp.SR.chkCantStoreByrefValue
+                    elif isByrefLikeTy g m fieldTy then FSComp.SR.chkCantStoreByrefLikeValue
+                    else FSComp.SR.chkCantStoreNestedByrefLikeValue
+                storeError message ())
 
     CheckAttribs cenv env rfield.PropertyAttribs
     CheckAttribs cenv env rfield.FieldAttribs

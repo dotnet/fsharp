@@ -52,6 +52,11 @@
         <target state="new">The type '{0}' cannot store the byref-like value of field '{1}' of type '{2}'. Only byref-like structs ([&lt;IsByRefLike; Struct&gt;]) can contain byref-like fields.</target>
         <note />
       </trans-unit>
+      <trans-unit id="chkCantStoreNestedByrefLikeValue">
+        <source>The type '{0}' cannot store field '{1}' of type '{2}' because the field type uses a byref-like type where it is not permitted.</source>
+        <target state="new">The type '{0}' cannot store field '{1}' of type '{2}' because the field type uses a byref-like type where it is not permitted.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="chkConstructorWithArgumentsOnStaticClasses">
         <source>If a type uses both [&lt;Sealed&gt;] and [&lt;AbstractClass&gt;] attributes, it means it is static. Constructor with arguments is not allowed.</source>
         <target state="translated">Se un tipo usa entrambi gli attributi [&lt;Sealed&gt;] e [&lt;AbstractClass&gt;], significa che è statico. Costruttore con argomenti non consentito.</target>

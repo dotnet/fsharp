@@ -77,11 +77,11 @@ test2.fsx(203,26,203,27): typecheck error FS0412: The byref-like type 'Span`1.En
 
 test2.fsx(208,13,208,18): typecheck error FS0412: The byref-like type 'ReadOnlySpan<byte>' cannot be used as a type argument or field type here. Only byref-like structs and .NET type parameters declared with 'allows ref struct' accept byref-like types.
 
-test2.fsx(207,14,207,18): typecheck error FS0437: The type 'Nope' cannot store the byref-like value of field 'Funcn' of type 'ReadOnlySpan<byte> -> int'. Only byref-like structs ([<IsByRefLike; Struct>]) can contain byref-like fields.
+test2.fsx(207,14,207,18): typecheck error FS0437: The type 'Nope' cannot store field 'Funcn' of type 'ReadOnlySpan<byte> -> int' because the field type uses a byref-like type where it is not permitted.
 
 test2.fsx(213,13,213,18): typecheck error FS0412: The byref-like type 'ReadOnlySpan<byte>' cannot be used as a type argument or field type here. Only byref-like structs and .NET type parameters declared with 'allows ref struct' accept byref-like types.
 
-test2.fsx(212,14,212,19): typecheck error FS0437: The type 'Nope2' cannot store the byref-like value of field 'Funcn' of type 'Tests.FuncType'. Only byref-like structs ([<IsByRefLike; Struct>]) can contain byref-like fields.
+test2.fsx(212,14,212,19): typecheck error FS0437: The type 'Nope2' cannot store field 'Funcn' of type 'Tests.FuncType' because the field type uses a byref-like type where it is not permitted.
 
 test2.fsx(221,18,221,23): typecheck error FS3228: The address of a value returned from the expression cannot be used at this point. This is to ensure the address of the local value does not escape its scope.
 
