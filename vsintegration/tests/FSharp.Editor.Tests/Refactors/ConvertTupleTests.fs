@@ -230,7 +230,6 @@ let total = sum struct (1, 2)
 
     Assert.Equal(structs, refactored reference marker)
 
-
 [<Theory>]
 [<InlineData("""
 let pair = (1, 2)
