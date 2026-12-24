@@ -4,8 +4,11 @@ namespace CompilerOptions.Fsc
 
 open Xunit
 open FSharp.Compiler.CompilerOptions
+open FSharp.Test
 open FSharp.Test.Compiler
 
+// ``fsc --consolecolors switch`` mutates the global enableConsoleColoring, which the help baseline tests read.
+[<Collection(nameof NotThreadSafeResourceCollection)>]
 module FscOptionTests =
 
     // --parseonly
