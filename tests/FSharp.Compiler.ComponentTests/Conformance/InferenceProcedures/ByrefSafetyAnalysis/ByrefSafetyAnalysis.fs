@@ -1111,6 +1111,8 @@ let f () : byref<int> =
     &W.Elem(w.Arr)""", 0)>]
     [<InlineData("11.0", "    member this.GetX() : byref<int> = &(W.Id(&this)).X", 0)>]
     [<InlineData("11.0", "    member this.GetX() : byref<int> = let r = &W.Id(&this) in &r.X", 0)>]
+    [<InlineData("default", "    member this.GetX() : byref<int> = &(W.Id(&this)).X", 0)>]
+    [<InlineData("default", "    member this.GetX() : byref<int> = let r = &W.Id(&this) in &r.X", 0)>]
     let ``Issue 21106 - struct member cannot return a byref into its receiver`` (langVersion: string, decl: string, expectedError: int) =
         FSharp $"""
 module Repro
