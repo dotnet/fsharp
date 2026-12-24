@@ -599,24 +599,67 @@ module internal SignatureOps =
             let tab1 = mty1.AllEntitiesByLogicalMangledName
             let tab2 = mty2.AllEntitiesByLogicalMangledName
 
+            // Clashing modules and namespaces are merged. A clashing type is kept unchanged and wins over a module
+            // or namespace, because union cases, fields, members and values refer to it by stamp. The losing module
+            // or namespace is kept after all types, so lookups still find the type but its contents remain in the
+            // signature. Hence a name maps to a module or namespace only if no type has that name.
+            let isTypeName (tab: NameMap<Entity>) name =
+                match tab.TryGetValue name with
+                | true, e -> not e.IsModuleOrNamespace
+                | _ -> false
+
+            let tryFindModuleOrNamespace (mty: ModuleOrNamespaceType) (tab: NameMap<Entity>) name =
+                match tab.TryGetValue name with
+                | true, e when e.IsModuleOrNamespace -> ValueSome e
+                | true, _ ->
+                    mty.AllEntities
+                    |> Seq.tryFind (fun e -> e.IsModuleOrNamespace && e.LogicalName = name)
+                    |> ValueOption.ofOption
+                | _ -> ValueNone
+
+            let isShadowed (e: Entity) =
+                isTypeName tab1 e.LogicalName || isTypeName tab2 e.LogicalName
+
+            let merge (e1: Entity) =
+                match tryFindModuleOrNamespace mty2 tab2 e1.LogicalName with
+                | ValueSome e2 -> CombineEntities path e1 e2
+                | ValueNone -> e1
+
+            let isOnlyIn2 (e2: Entity) =
+                (tryFindModuleOrNamespace mty1 tab1 e2.LogicalName).IsNone
+
             let entities =
                 [
                     for e1 in mty1.AllEntities do
                         match tab2.TryGetValue e1.LogicalName with
-                        | true, e2 -> yield CombineEntities path e1 e2
-                        | _ -> yield e1
+                        | true, e2 when obj.ReferenceEquals(tab1[e1.LogicalName], e1) -> ReportDuplicateEntity path e1 e2
+                        | _ -> ()
+
+                        if not e1.IsModuleOrNamespace then
+                            yield e1
+                        elif not (isShadowed e1) then
+                            yield merge e1
 
                     for e2 in mty2.AllEntities do
-                        match tab1.TryGetValue e2.LogicalName with
-                        | true, _ -> ()
-                        | _ -> yield e2
+                        if not e2.IsModuleOrNamespace then
+                            yield e2
+                        elif not (isShadowed e2) && isOnlyIn2 e2 then
+                            yield e2
+
+                    for e1 in mty1.AllEntities do
+                        if e1.IsModuleOrNamespace && isShadowed e1 then
+                            yield merge e1
+
+                    for e2 in mty2.AllEntities do
+                        if e2.IsModuleOrNamespace && isShadowed e2 && isOnlyIn2 e2 then
+                            yield e2
                 ]
 
             let vals = QueueList.append mty1.AllValsAndMembers mty2.AllValsAndMembers
 
             ModuleOrNamespaceType(kind, vals, QueueList.ofList entities)
 
-        and CombineEntities path (entity1: Entity) (entity2: Entity) =
+        and ReportDuplicateEntity path (entity1: Entity) (entity2: Entity) =
 
             let path2 = path @ [ entity2.DemangledModuleOrNamespaceName ]
 
@@ -658,6 +701,10 @@ module internal SignatureOps =
                         entity2.Range
                     )
                 )
+
+        and CombineEntities path (entity1: Entity) (entity2: Entity) =
+
+            let path2 = path @ [ entity2.DemangledModuleOrNamespaceName ]
 
             entity1
             |> Construct.NewModifiedTycon(fun data1 ->

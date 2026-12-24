@@ -117,6 +117,26 @@ module NamespacesBasic =
         |> withDiagnosticMessageMatches "Two type definitions named 'DU' occur in namespace"
         |> ignore
 
+    // https://github.com/dotnet/fsharp/issues/16970
+    [<Fact>]
+    let ``Issue 16970 - each duplicate type in namespace fragments is reported once`` () =
+        FSharp """
+namespace Lib
+type T = A
+namespace Lib
+type T = B
+namespace Lib
+type T = C
+namespace Lib
+type T = D
+"""
+        |> typecheck
+        |> shouldFail
+        |> withDiagnostics [
+            (ErrorType.Error 249, Line 5, Col 6, Line 5, Col 7, "Two type definitions named 'T' occur in namespace 'Lib' in two parts of this assembly")
+            (ErrorType.Error 249, Line 7, Col 6, Line 7, Col 7, "Two type definitions named 'T' occur in namespace 'Lib' in two parts of this assembly")
+        ]
+
     // SOURCE=E_ModuleCollision01.fs
     // <Expects id="FS0037" status="error" span="(13,1)">Duplicate definition of type, exception or module 'B'
     [<Fact>]
