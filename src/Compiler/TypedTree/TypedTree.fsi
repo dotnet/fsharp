@@ -807,9 +807,6 @@ type Entity =
     /// These two bits represents the on-demand analysis about whether the entity is assumed to be a readonly struct
     member TryIsAssumedReadOnly: bool voption
 
-    /// Indicates no further members can be added to this entity's augmentation
-    member IsAugmentationClosed: bool
-
     /// The on-demand analysis about whether the entity has the IsByRefLike attribute
     member TryIsByRefLike: bool voption
 
@@ -2809,9 +2806,6 @@ type EntityRef =
 
     /// The on-demand analysis about whether the entity is assumed to be a readonly struct
     member TryIsAssumedReadOnly: bool voption
-
-    /// Indicates no further members can be added to this entity's augmentation
-    member IsAugmentationClosed: bool
 
     /// The on-demand analysis about whether the entity has the IsByRefLike attribute
     member TryIsByRefLike: bool voption

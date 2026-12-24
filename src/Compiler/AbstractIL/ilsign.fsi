@@ -20,6 +20,5 @@ type ILStrongNameSigner =
     static member OpenKeyPairFile: byte array -> ILStrongNameSigner
     static member OpenKeyContainer: string -> ILStrongNameSigner
     member IsFullySigned: bool
-    member PublicKey: byte array
     member SignatureSize: int
     member SignStream: Stream -> unit

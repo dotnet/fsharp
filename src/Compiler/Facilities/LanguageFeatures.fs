@@ -65,6 +65,7 @@ type LanguageFeature =
     | ErrorOnBitwiseOpsOnNonIntegralEnums
     | OptimizeClosureIfNotInlined
     | ReraiseInComputationExpressions
+    | ErrorOnDuplicateSignatureMembers
     | ConstantInterpolatedStrings
 
 /// LanguageVersion management
@@ -165,6 +166,7 @@ type LanguageVersion(versionText, ?disabledFeaturesArray: LanguageFeature array)
                 // F# preview
                 // Unfinished features that still need work before they can be assigned a release language version.
                 LanguageFeature.FromEndSlicing, previewVersion // Unfinished features --- needs work
+                LanguageFeature.ErrorOnDuplicateSignatureMembers, previewVersion
                 LanguageFeature.ConstantInterpolatedStrings, previewVersion
             ]
 
@@ -310,6 +312,7 @@ type LanguageVersion(versionText, ?disabledFeaturesArray: LanguageFeature array)
         | LanguageFeature.ErrorOnBitwiseOpsOnNonIntegralEnums -> FSComp.SR.featureErrorOnBitwiseOpsOnNonIntegralEnums ()
         | LanguageFeature.OptimizeClosureIfNotInlined -> FSComp.SR.featureOptimizeClosureIfNotInlined ()
         | LanguageFeature.ReraiseInComputationExpressions -> FSComp.SR.featureReraiseInComputationExpressions ()
+        | LanguageFeature.ErrorOnDuplicateSignatureMembers -> FSComp.SR.featureErrorOnDuplicateSignatureMembers ()
         | LanguageFeature.ConstantInterpolatedStrings -> FSComp.SR.featureConstantInterpolatedStrings ()
 
     /// Get a version string associated with the given feature.
