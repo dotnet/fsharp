@@ -1480,7 +1480,7 @@ notAFunctionButMaybeIndexer2,"This expression is not a function and cannot be ap
 3217,notAFunctionButMaybeIndexerErrorCode,""
 notAFunctionButMaybeDeclaration,"This value is not a function and cannot be applied. Did you forget to terminate a declaration?"
 notAFunctionArgNeedsParens,"If '%s' and the arguments after it are one function call, put them in parentheses."
-notAFunctionNegativeArgHint,"The argument '%s' is a negative number. For subtraction, put a space after '-'."
+notAFunctionNegativeArgHint,"The argument '%s' is a unary negation. For subtraction, put a space after '-'."
 functionExpectedWithType,"This expression is a function, but a value of type '%s' is expected here."
 typeMismatchFunctionMayNeedArgs,"The type '%s' is a function type. A function call may be missing arguments."
 3219,pickleUnexpectedNonZero,"An error occurred while reading the F# metadata of assembly '%s'. A reserved construct was utilized. You may need to upgrade your F# compiler or use an earlier version of the assembly that doesn't make use of a specific construct."

@@ -688,7 +688,8 @@ let (|NegativeNumber|_|) synConst =
 /// 'argDomainTy' is the parameter type that received the last argument of 'synLeftExpr', if known.
 let NotAFunctionHintOfSyntax g (env: TcEnv) argDomainTy synLeftExprOpt synArg =
     match synLeftExprOpt, synArg with
-    | _, SynExpr.Const(NegativeNumber argText, _) -> ValueSome(NotAFunctionHint.NegativeArg argText)
+    | _, SynExpr.Const(NegativeNumber argText, m) when m.StartLine = m.EndLine && m.EndColumn - m.StartColumn = argText.Length ->
+        ValueSome(NotAFunctionHint.NegativeArg argText)
     | _, SynExpr.App(_, false, SingleIdent opId, (LongOrSingleIdent(false, SynLongIdent(id = lid), None, _) as operand), _)
         when opId.idText = "op_UnaryNegation" && posEq opId.idRange.End operand.Range.Start ->
         ValueSome(NotAFunctionHint.NegativeArg("-" + textOfLid lid))

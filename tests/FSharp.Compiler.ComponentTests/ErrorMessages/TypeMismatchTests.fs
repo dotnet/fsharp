@@ -491,12 +491,16 @@ let f () : string = struct(1, 2)
     [<InlineData("let f (a:int) = a\nf 1 2", 3, "parentheses", false)>]
     [<InlineData("let multiply (a:int) (b:int) = a * b\nlet k = 3\nmultiply 5 k 5 10", 3, "parentheses", false)>]
     [<InlineData("let apply (g: int -> int) = g 0\nlet incr x = x + 1\nlet r = apply incr 5", 3, "parentheses", false)>]
-    [<InlineData("let f (list: int list) =\n    let l = List.length list\n    list[1 .. l -2]", 3, "'-2' is a negative number", true)>]
-    [<InlineData("let argv = [| \"a\" |]\nlet n = argv.Length -1", 3, "'-1' is a negative number", true)>]
-    [<InlineData("let xs = [1; 2]\nlet n = List.length xs -1", 3, "'-1' is a negative number", true)>]
-    [<InlineData("let x = 3.0\nlet r = x -1.0", 3, "'-1\\.0' is a negative number", true)>]
-    [<InlineData("let l = 5\nlet x = 2\nlet r = l -x", 3, "negative", true)>]
-    [<InlineData("let l = 5\nlet r = l (-2)", 3, "negative", false)>]
+    [<InlineData("let f (list: int list) =\n    let l = List.length list\n    list[1 .. l -2]", 3, "'-2' is a unary negation", true)>]
+    [<InlineData("let argv = [| \"a\" |]\nlet n = argv.Length -1", 3, "'-1' is a unary negation", true)>]
+    [<InlineData("let xs = [1; 2]\nlet n = List.length xs -1", 3, "'-1' is a unary negation", true)>]
+    [<InlineData("let x = 3.0\nlet r = x -1.0", 3, "'-1\\.0' is a unary negation", true)>]
+    [<InlineData("let l = 5\nlet x = 2\nlet r = l -x", 3, "'-x' is a unary negation", true)>]
+    [<InlineData("let l = 5\nlet r = l (-2)", 3, "negat", false)>]
+    [<InlineData("let y = -2\nlet r = 5 -y", 3, "'-y' is a unary negation", true)>]
+    [<InlineData("let x = 5\nlet r = x 0xffffffff", 3, "negat", false)>]
+    [<InlineData("let x = 5\nlet r = x 0b11111111y", 3, "negat", false)>]
+    [<InlineData("let xs: int list = []\nlet ys: (int -> int) list = xs", 1, "function type", false)>]
     let ``Function application hints`` (source: string) (errorNumber: int) (hint: string) (hintExpected: bool) =
         FSharp source
         |> typecheck

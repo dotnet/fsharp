@@ -848,8 +848,8 @@
         <note />
       </trans-unit>
       <trans-unit id="notAFunctionNegativeArgHint">
-        <source>The argument '{0}' is a negative number. For subtraction, put a space after '-'.</source>
-        <target state="new">The argument '{0}' is a negative number. For subtraction, put a space after '-'.</target>
+        <source>The argument '{0}' is a unary negation. For subtraction, put a space after '-'.</source>
+        <target state="new">The argument '{0}' is a unary negation. For subtraction, put a space after '-'.</target>
         <note />
       </trans-unit>
       <trans-unit id="optFailedToInlineSuggestedValue">

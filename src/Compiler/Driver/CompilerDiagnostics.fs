@@ -795,9 +795,7 @@ type Exception with
                     os.Append(ConstraintSolverTypesNotInEqualityRelation2E(), ty1Text, ty2Text)
 
                     if isFunctionMissingArgs denv.g ty1 ty2 then
-                        appendFunctionMissingArgsHint ty2Text
-                    elif isFunctionMissingArgs denv.g ty2 ty1 then
-                        appendFunctionMissingArgsHint ty1Text)
+                        appendFunctionMissingArgsHint ty2Text)
 
             if m.StartLine <> m2.StartLine then
                 os.Append(SeeAlsoE().Format(stringOfRange m))
