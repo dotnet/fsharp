@@ -747,6 +747,11 @@ module FsiTests =
             let outer = lib "dir4" "Outer" [ inner; "--staticlink:Inner" ] "module Outer\ntype W = { S: Inner.S }\ntype V = { N: int }"
             lib "dir1" "PInner" [ outer ] "module PInner\nlet make () : Inner.S = { Y = 3 }" |> ignore
             lib "dir1" "POuter" [ outer ] "module POuter\nlet make () : Outer.V = { N = 4 }" |> ignore
+            // dir5\Real.dll is assembly Renamed, whose signature references the Real it is named after.
+            let real = lib "real" "Real" [] "module Real\ntype S = { Y: int }"
+            let renamed = lib "renamed" "Renamed" [ real ] "module Renamed\ntype W = { S: Real.S }"
+            IO.File.Copy(renamed.Substring "-r:".Length, IO.Path.Combine(root.CreateSubdirectory("dir5").FullName, "Real.dll"))
+            lib "dir1" "PReal" [ real ] "module PReal\nlet make () : Real.S = { Y = 3 }" |> ignore
             root.FullName
 
     let private directives dirName dlls =
@@ -828,3 +833,10 @@ module FsiTests =
         runFsiScript [ "--typecheck-only" ] (directives "dir1" [ "P1" ] + ";;\n" + directives "dir3" [] + directives "dir2" [ "Q" ] + ";;\nlet a = (P1.make ()).X + Q.y\n")
         |> outputOfSuccess
         |> ignore
+
+    // Importing Real.dll, which holds another assembly, looks up Real again from the import's own fixups.
+    [<Fact>]
+    let ``issue 20966 - implicit load of a file holding another assembly that references the requested one does not deadlock`` () =
+        let _, output =
+            runFsiScript [] (directives "dir1" [ "PReal" ] + ";;\n" + directives "dir5" [] + directives "dir2" [ "Q" ] + ";;\nprintfn \"a=%d\" (PReal.make ()).Y\n")
+        Assert.Contains("You must add a reference to assembly 'Real'", output)

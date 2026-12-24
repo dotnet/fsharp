@@ -1437,8 +1437,6 @@ and [<Sealed>] TcImports
     /// silently mix their ccus
     let stamp = newStamp ()
 
-    let implicitLoadLocks = ConcurrentDictionary<string, obj>(StringComparer.Ordinal)
-
     //---- Start protected by tciLock -------
     let mutable resolutions = initialResolutions
     let mutable dllInfos: ImportedBinary list = []
@@ -1476,13 +1474,6 @@ and [<Sealed>] TcImports
     let hasUnresolved (thunks: CcuThunk[]) =
         thunks |> Array.exists _.IsUnresolvedReference
 
-    /// Call after the first run of `fixup`, so no pass can run it concurrently with that run.
-    let queueOrphanFixup (thunks: CcuThunk[]) fixup =
-        if hasUnresolved thunks then
-            tciLock.AcquireLock(fun tcitok ->
-                RequireTcImportsLock(tcitok, ccuThunks)
-                ccuThunks.Add(thunks, fixup))
-
     /// Puts the still unresolved entries back into ccuThunks. With `retry`, it returns them instead when a ccu
     /// was registered since `registrationsAtStart`, as that ccu may resolve them.
     let requeueUnresolved retry registrationsAtStart (contents: (CcuThunk[] * (unit -> unit))[]) =
@@ -1498,31 +1489,63 @@ and [<Sealed>] TcImports
                 ValueNone)
 
     // The fixups run outside tciLock: they can import assemblies on pool threads that take the lock.
-    // Concurrent and nested passes see an empty queue, so each pass retries its own entries after registrations.
+    // Entries out of the queue belong to one pass, which retries them after registrations other passes could not apply.
+    let rec runFixups (contents: (CcuThunk[] * (unit -> unit))[], registrationsAtStart) =
+        let mutable completed = false
+
+        try
+            for thunks, func in contents do
+                if hasUnresolved thunks then
+                    func ()
+
+            completed <- true
+        finally
+            if not completed then
+                requeueUnresolved false registrationsAtStart contents |> ignore
+
+        match requeueUnresolved true registrationsAtStart contents with
+        | ValueSome retry -> runFixups retry
+        | ValueNone -> ()
+
     let fixupOrphanCcus () =
-        let rec fixup (contents: (CcuThunk[] * (unit -> unit))[], registrationsAtStart) =
-            let mutable completed = false
-
-            try
-                for thunks, func in contents do
-                    if hasUnresolved thunks then
-                        func ()
-
-                completed <- true
-            finally
-                if not completed then
-                    requeueUnresolved false registrationsAtStart contents |> ignore
-
-            match requeueUnresolved true registrationsAtStart contents with
-            | ValueSome retry -> fixup retry
-            | ValueNone -> ()
-
         tciLock.AcquireLock(fun tcitok ->
             RequireTcImportsLock(tcitok, ccuThunks)
             let contents = ccuThunks.ToArray()
             ccuThunks <- ResizeArray()
             contents, ccuRegistrations)
-        |> fixup
+        |> runFixups
+
+    /// Runs a metadata object's fixup for the first time and queues it while it remains unresolved.
+    let fixupAndQueue (thunks: CcuThunk[]) fixup =
+        tciLock.AcquireLock(fun tcitok ->
+            RequireTcImportsLock(tcitok, ccuThunks)
+            [| thunks, fixup |], ccuRegistrations)
+        |> runFixups
+
+    // Other flows wait for and reuse an in-flight implicit load of a name. The flow running it gets no result
+    // instead, as its pool-thread fixups can ask again for a name the load did not register.
+    let implicitLoadsInFlight =
+        ConcurrentDictionary<string, Threading.Tasks.Task<unit>>(StringComparer.Ordinal)
+
+    let implicitLoadsOfThisFlow = Threading.AsyncLocal<string list voption>()
+
+    let loadImplicitlyOnce assemblyName load =
+        let ofThisFlow = implicitLoadsOfThisFlow.Value |> ValueOption.defaultValue []
+
+        if not (List.contains assemblyName ofThisFlow) then
+            let owned = Threading.Tasks.TaskCompletionSource<unit>()
+
+            match implicitLoadsInFlight.GetOrAdd(assemblyName, owned.Task) with
+            | inFlight when not (obj.ReferenceEquals(inFlight, owned.Task)) -> inFlight.Wait()
+            | _ ->
+                implicitLoadsOfThisFlow.Value <- ValueSome(assemblyName :: ofThisFlow)
+
+                try
+                    load ()
+                finally
+                    implicitLoadsOfThisFlow.Value <- ValueSome ofThisFlow
+                    implicitLoadsInFlight.TryRemove assemblyName |> ignore
+                    owned.SetResult()
 
     let availableToOptionalCcu =
         function
@@ -2495,9 +2518,8 @@ and [<Sealed>] TcImports
                                 data.OptionalFixup(fun nm -> availableToOptionalCcu (tcImports.FindCcu(ctok, m, nm, lookupOnly = false)))
                                 |> ignore
 
-                            fixupThunk ()
                             // Make a note of all ccuThunks that may still need to be fixed up when other dlls are loaded
-                            queueOrphanFixup data.FixupThunks fixupThunk
+                            fixupAndQueue data.FixupThunks fixupThunk
                             Some data.RawData)
 
                 let ccuinfo =
@@ -2553,8 +2575,7 @@ and [<Sealed>] TcImports
                         data.OptionalFixup(fun nm -> availableToOptionalCcu (tcImports.FindCcu(ctok, m, nm, lookupOnly = false)))
                         |> ignore
 
-                    fixupThunk ()
-                    queueOrphanFixup data.FixupThunks fixupThunk)
+                    fixupAndQueue data.FixupThunks fixupThunk)
 #if !NO_TYPEPROVIDERS
             ccuRawDataAndInfos |> List.iter (fun (_, _, phase2) -> phase2 ())
 #endif
@@ -2877,8 +2898,7 @@ and [<Sealed>] TcImports
                 tcImports.TryFindExistingFullyQualifiedPathBySimpleAssemblyName assemblyName
                 |> Option.defaultValue (assemblyName + ".dll")
 
-            // Serializes loads of one name, so concurrent fixups get the same ccu
-            lock (implicitLoadLocks.GetOrAdd(assemblyName, fun _ -> obj ())) (fun () ->
+            loadImplicitlyOnce assemblyName (fun () ->
                 if not (tcImports.IsAlreadyRegistered assemblyName) && not (tryFile dllPath) then
                     tryFile (assemblyName + ".exe") |> ignore)
 
