@@ -133,6 +133,8 @@ module Limit =
         | ByRefOfStackReferringSpanLike = 0b00101
         | SpanLike                      = 0b01000
         | StackReferringSpanLike        = 0b10000
+        /// The by-ref part of the limit comes only from a struct member's receiver, whose contents belong to the caller.
+        | StructThisAddress             = 0b100000
 
     [<Struct>]
     type Limit =
@@ -173,15 +175,24 @@ module Limit =
             else
                 limit2
 
-        match isLimited1, isLimited2 with
-        | false, false ->
-            { scope = 0; flags = limit1.flags ||| limit2.flags }
-        | true, true ->
-            { scope = Math.Max(limit1.scope, limit2.scope); flags = limit1.flags ||| limit2.flags }
-        | true, false ->
-            { limit1 with flags = limit1.flags ||| limit2.flags }
-        | false, true ->
-            { limit2 with flags = limit1.flags ||| limit2.flags }
+        let combined =
+            match isLimited1, isLimited2 with
+            | false, false ->
+                { scope = 0; flags = limit1.flags ||| limit2.flags }
+            | true, true ->
+                { scope = Math.Max(limit1.scope, limit2.scope); flags = limit1.flags ||| limit2.flags }
+            | true, false ->
+                { limit1 with flags = limit1.flags ||| limit2.flags }
+            | false, true ->
+                { limit2 with flags = limit1.flags ||| limit2.flags }
+
+        let isStructThisAddressOrUnlimited isLimited limit =
+            not isLimited || HasLimitFlag LimitFlags.StructThisAddress limit
+
+        if isStructThisAddressOrUnlimited isLimited1 limit1 && isStructThisAddressOrUnlimited isLimited2 limit2 then
+            combined
+        else
+            { combined with flags = combined.flags &&& ~~~LimitFlags.StructThisAddress }
 
     let CombineLimits limits =
         (NoLimit, limits)
@@ -247,7 +258,7 @@ let GetLimitVal cenv env m (v: Val) =
                 { scope = 1; flags = LimitFlags.None }
             elif v.IsMemberThisVal && isByrefTy cenv.g v.Type && cenv.g.langVersion.SupportsFeature LanguageFeature.ByrefScopeOfStructThis then
                 // A struct member may not return a byref into its own receiver, which may live on the caller's stack.
-                { scope = 1; flags = LimitFlags.None }
+                { scope = 1; flags = LimitFlags.StructThisAddress }
             else
                 NoLimit
 
@@ -263,14 +274,15 @@ let GetLimitVal cenv env m (v: Val) =
 
     elif isByrefTy cenv.g v.Type then
         let isByRefOfSpanLike = isSpanLikeTy cenv.g m (destByrefTy cenv.g v.Type)
+        let structThisAddress = limit.flags &&& LimitFlags.StructThisAddress
 
         if isByRefOfSpanLike then
             if HasLimitFlag LimitFlags.ByRefOfStackReferringSpanLike limit then
                 { limit with flags = LimitFlags.ByRefOfStackReferringSpanLike }
             else
-                { limit with flags = LimitFlags.ByRefOfSpanLike }
+                { limit with flags = LimitFlags.ByRefOfSpanLike ||| structThisAddress }
         else
-            { limit with flags = LimitFlags.ByRef }
+            { limit with flags = LimitFlags.ByRef ||| structThisAddress }
 
     else
         { limit with flags = LimitFlags.None }
@@ -1104,6 +1116,8 @@ and CheckCallLimitArgs cenv env m returnTy limitArgs (ctxt: PermitByRefExpr) =
         if isCallLimited then
             errorR(Error(FSComp.SR.chkNoByrefLikeFunctionCall(), m))
 
+    let structThisAddress = limitArgs.flags &&& LimitFlags.StructThisAddress
+
     if isReturnLimitedByRef then
         if isSpanLikeTy cenv.g m (destByrefTy cenv.g returnTy) then
             let isStackReferring =
@@ -1112,9 +1126,9 @@ and CheckCallLimitArgs cenv env m returnTy limitArgs (ctxt: PermitByRefExpr) =
             if isStackReferring then
                 { limitArgs with flags = LimitFlags.ByRefOfStackReferringSpanLike }
             else
-                { limitArgs with flags = LimitFlags.ByRefOfSpanLike }
+                { limitArgs with flags = LimitFlags.ByRefOfSpanLike ||| structThisAddress }
         else
-            { limitArgs with flags = LimitFlags.ByRef }
+            { limitArgs with flags = LimitFlags.ByRef ||| structThisAddress }
 
     elif isReturnLimitedSpanLike then
         { scope = 1; flags = LimitFlags.StackReferringSpanLike }
@@ -2037,24 +2051,18 @@ and CheckExprsPermitByRefLike cenv env exprs : Limit =
 
 /// Check the object of a field read. The value read is a copy, so it never refers to the object's own storage.
 /// A byref-like value read may still refer to whatever the object refers to, so it keeps the object's limit,
-/// except when read straight from a struct's `this`, whose contents come from the caller.
+/// except when read through an address of a struct's `this`, whose contents come from the caller.
 and CheckFieldGetArgs cenv env m fieldValue args : Limit =
     let g = cenv.g
-    let rec isAddressIntoStructThis expr =
-        match stripDebugPoints expr with
-        | Expr.Val (vref, _, _) -> vref.IsMemberThisVal && isByrefTy g vref.Type
-        | Expr.Op (TOp.ValFieldGetAddr _, _, [ obj ], _)
-        | Expr.Op (TOp.ILAsm ([ I_ldflda _ ], _), _, [ obj ], _) -> isAddressIntoStructThis obj
-        | _ -> false
     let limit = CheckExprsPermitByRefLike cenv env args
     if not (g.langVersion.SupportsFeature LanguageFeature.ByrefScopeOfStructThis) then
         limit
     elif not (isByrefLikeTy g m (tyOfExpr g fieldValue)) then
         NoLimit
+    elif HasLimitFlag LimitFlags.StructThisAddress limit then
+        { scope = 0; flags = limit.flags &&& ~~~LimitFlags.StructThisAddress }
     else
-        match args with
-        | [ obj ] when isAddressIntoStructThis obj -> { limit with scope = 0 }
-        | _ -> limit
+        limit
 
 and CheckExprPermitByRefLike cenv env expr : Limit =
     CheckExpr cenv env expr PermitByRefExpr.Yes

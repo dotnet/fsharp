@@ -1048,6 +1048,37 @@ type Inner =
 type Outer =
     val In: Inner
     member this.First : byref<int> = &head this.In.P""", 0)>]
+    [<InlineData("preview", """
+[<Struct; IsByRefLike>]
+type Inner =
+    val Span: System.Span<int>
+[<Struct; IsByRefLike>]
+type Outer =
+    val In: Inner
+    static member Id(x: inref<Outer>) : inref<Outer> = &x
+    static member Head(s: System.Span<int>) : byref<int> = &s.[0]
+    static member HeadIn(i: Inner) : byref<int> = &i.Span.[0]
+    member this.First : byref<int> = &Outer.Head(this.In.Span)
+    member this.Second : byref<int> = &Outer.HeadIn((Outer.Id(&this)).In)""", 0)>]
+    [<InlineData("preview", """
+let head (s: System.Span<int>) : byref<int> = &s.[0]
+[<Struct; IsByRefLike>]
+type R =
+    val P: System.Span<int>
+    static member Id(x: inref<R>) : inref<R> = &x
+    member this.First : byref<int> = &head (R.Id(&this)).P""", 0)>]
+    [<InlineData("preview", """
+let head (s: System.Span<int>) : byref<int> = &s.[0]
+[<Struct; IsByRefLike>]
+type R =
+    val P: System.Span<int>
+    member this.First : byref<int> = let self = &this in &head self.P""", 3232)>]
+    [<InlineData("preview", """
+[<Struct; IsByRefLike>]
+type S =
+    val mutable X: int
+    static member Id(x: byref<S>) : byref<S> = &x
+    member this.GetX() : byref<int> = &(S.Id(&this)).X""", 3228)>]
 #endif
     [<InlineData("preview", """
 [<Struct>]
@@ -1061,7 +1092,7 @@ let f () : byref<int> =
     &W.Elem(w.Arr)""", 0)>]
     [<InlineData("11.0", "    member this.GetX() : byref<int> = &(W.Id(&this)).X", 0)>]
     [<InlineData("11.0", "    member this.GetX() : byref<int> = let r = &W.Id(&this) in &r.X", 0)>]
-    let ``StructThisEscape`` (langVersion: string, decl: string, expectedError: int) =
+    let ``Issue 21106 - struct member cannot return a byref into its receiver`` (langVersion: string, decl: string, expectedError: int) =
         FSharp $"""
 module Repro
 open System.Runtime.CompilerServices
@@ -1079,12 +1110,16 @@ type W =
         |> typecheck
         |> fun result ->
             if expectedError = 0 then
-                shouldSucceed result
+                shouldSucceed result |> ignore
             else
-                result |> shouldFail |> withErrorCode expectedError
+                let errorCodes =
+                    (shouldFail result).Output.Diagnostics
+                    |> List.choose (fun d -> match d.Error with Error code -> Some code | _ -> None)
+                    |> List.distinct
+                Assert.Equal<int list>([ expectedError ], errorCodes)
 
     [<Fact>]
-    let ``StructThisEscape - static member returning a field address of a heap struct runs`` () =
+    let ``Issue 21106 - static member returning a field address of a heap struct runs`` () =
         FSharp """
 [<Struct>]
 type W =
@@ -1127,7 +1162,7 @@ let main _ =
     [<Theory>]
     [<InlineData("11.0")>]
     [<InlineData("preview")>]
-    let ``StructThisEscape - ref field of a local ref struct cannot escape`` (langVersion: string) =
+    let ``Issue 21106 - ref field of a local ref struct cannot escape`` (langVersion: string) =
         let csLib =
             CSharp """
 public ref struct H
@@ -1156,7 +1191,7 @@ let f () : byref<int> =
     [<Theory>]
     [<InlineData("11.0")>]
     [<InlineData("preview")>]
-    let ``StructThisEscape - span field of a local wrapper cannot escape`` (langVersion: string) =
+    let ``Issue 21106 - span field of a local wrapper cannot escape`` (langVersion: string) =
         FSharp """
 module Repro
 open System
