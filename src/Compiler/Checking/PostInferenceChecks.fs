@@ -133,7 +133,7 @@ module Limit =
         | ByRefOfStackReferringSpanLike = 0b00101
         | SpanLike                      = 0b01000
         | StackReferringSpanLike        = 0b10000
-        /// The by-ref part of the limit comes only from a struct member's receiver, whose contents belong to the caller.
+        /// The by-ref part of the limit comes only from a struct member's receiver or caller-supplied byrefs, whose contents belong to the caller.
         | StructThisAddress             = 0b100000
 
     [<Struct>]
