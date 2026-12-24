@@ -264,6 +264,21 @@ type Money() =
             "M:Docs.Money.op_Implicit(Docs.Money,System.Int32)"
             "M:Docs.Money.op_Explicit``1(``0)" ] |]
        [| """
+type T() =
+    /// A.
+    [<CompiledName("Conv")>]
+    static member A(x: int) : string = ""
+    /// B.
+    [<CompiledName("Conv")>]
+    static member B(x: int) : int = 0"""
+          [ "M:Docs.T.Conv(System.Int32)~System.String"; "M:Docs.T.Conv(System.Int32)~System.Int32" ] |]
+       [| """
+#nowarn "3535"
+type IConv<'T> =
+    /// Slot.
+    static abstract op_Explicit: int -> 'T"""
+          [ "M:Docs.IConv`1.op_Explicit(System.Int32)" ] |]
+       [| """
 type B() =
     /// Slot.
     abstract M: int -> int

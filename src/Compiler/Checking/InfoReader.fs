@@ -1288,8 +1288,16 @@ let rec GetXmlDocSigOfMethInfo (infoReader: InfoReader)  m (minfo: MethInfo) =
             let normalizedName = ilminfo.ILName.Replace(".", "#")
 
             // Must agree with XmlDocSigOfVal for F# libraries compiled without interface data.
+            let isConversionOp =
+                IsConversionOpCompiledName mdef.Name
+                && mdef.IsStatic
+                && mdef.Parameters.Length = 1
+                && mdef.GenericParams.IsEmpty
+                // F# extension members ('Type.op_Explicit.Static') are not special-name methods
+                && (mdef.IsSpecialName || mdef.Name.IndexOf('.') >= 0)
+
             let retTyEnc =
-                if IsConversionOpCompiledName mdef.Name && mdef.IsStatic && mdef.Parameters.Length = 1 && mdef.GenericParams.IsEmpty then
+                if isConversionOp then
                     retTyEncOf mdef
                 else
                     let differsOnlyByReturnType (mdef2: ILMethodDef) =

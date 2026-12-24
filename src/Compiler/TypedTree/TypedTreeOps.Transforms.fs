@@ -131,7 +131,12 @@ module internal XmlDocSignatures =
         name = "op_Explicit" || name = "op_Implicit" || name = "op_CheckedExplicit"
 
     let IsConversionOpCompiledName (name: string) =
-        name.Split('.') |> Array.exists IsConversionOpName
+        match name.Split('.') with
+        | [| op |] -> IsConversionOpName op
+        | parts ->
+            parts.Length >= 3
+            && parts[parts.Length - 1] = "Static"
+            && IsConversionOpName parts[parts.Length - 2]
 
     let XmlDocRetTyEnc g (gtpsType, gtpsMethod) retTy =
         match retTy with
@@ -225,10 +230,10 @@ module internal XmlDocSignatures =
         struct (prefix + prependPath path name + genArity + args, prefix, name, (parentTypars, methTypars), retTy, argTys.Length)
 
     /// Vals among 'candidates' whose doc ID would collide with a same-named val that differs only by return type.
-    let private valsDifferingOnlyByReturnType g (candidates: Val seq) =
+    let private valsDifferingOnlyByReturnType (g: TcGlobals) (candidates: Val seq) =
         let result = HashSet<Val>(HashIdentity.Reference)
 
-        for _, sameName in candidates |> Seq.groupBy _.LogicalName do
+        for _, sameName in candidates |> Seq.groupBy (fun v -> v.CompiledName g.CompilerGlobalState) do
             if Seq.length sameName > 1 then
                 let encoded =
                     sameName
@@ -271,7 +276,10 @@ module internal XmlDocSignatures =
             let overloaded =
                 returnTypeOverloadedExtensions.GetValue(
                     v.DeclaringEntity.Deref,
-                    fun modul -> valsDifferingOnlyByReturnType g modul.ModuleOrNamespaceType.AllValsAndMembers
+                    fun modul ->
+                        modul.ModuleOrNamespaceType.AllValsAndMembers
+                        |> Seq.filter _.IsExtensionMember
+                        |> valsDifferingOnlyByReturnType g
                 )
 
             overloaded.Contains v
@@ -290,6 +298,7 @@ module internal XmlDocSignatures =
         elif
             IsConversionOpCompiledName name
             && isStaticInIL
+            && not v.IsDispatchSlot
             && methTypars.IsEmpty
             && argCount = 1
         then

@@ -299,6 +299,17 @@ type Parser() =
     member this.op_Implicit(s: string) : int = 0
     /// Two args, not a conversion.
     static member op_Implicit(p: Parser, n: int) : int = 0
+    /// Same compiled name, string.
+    [<CompiledName("Conv")>]
+    static member A(x: int) : string = ""
+    /// Same compiled name, int.
+    [<CompiledName("Conv")>]
+    static member B(x: int) : int = 0
+
+#nowarn "3535"
+type IConv<'T> =
+    /// Slot, not special-name.
+    static abstract op_Explicit: int -> 'T
 
 module Ext =
     type Parser with
@@ -335,6 +346,9 @@ module Ext =
 
         xmlDocSigs ["Docs"; "Parser"]
         |> shouldEqual (generatedIds |> Set.filter _.StartsWith("M:Docs.Parser.", System.StringComparison.Ordinal))
+
+        xmlDocSigs ["Docs"; "IConv`1"] |> shouldEqual (set [ "M:Docs.IConv`1.op_Explicit(System.Int32)" ])
+        generatedIds |> Set.contains "M:Docs.IConv`1.op_Explicit(System.Int32)" |> shouldEqual true
 
         // The generated ID keeps the '.' of the compiled extension name; the IL path encodes it as '#'.
         xmlDocSigs ["Docs"; "Ext"]
