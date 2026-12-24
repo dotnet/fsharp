@@ -3252,6 +3252,61 @@ let exprMayLocalloc expr =
 let IsStackOnlyFreeVar g (fv: Val) =
     isByrefLikeTy g fv.Range fv.Type && not fv.IsMemberThisVal
 
+/// The base-constructor call of an object expression runs in the closure constructor. A mutable local that it uses is
+/// bound to its address outside the object expression, so the call reads and writes the original location rather than
+/// a copy in a closure field.
+let TryBindBaseCallAddresses g eenv objExpr =
+    match objExpr with
+    | Expr.Obj(uniq, ty, basev, basecall, overrides, iimpls, m) ->
+        let isAddressable (v: Val) =
+            v.IsMutable
+            && not (isByrefTy g v.Type)
+            && (match StorageForVal m v eenv with
+                | Local(_, _, None)
+                | Arg _
+                | Env(_, _, None) -> true
+                | _ -> false)
+
+        let addressed =
+            (freeInExpr (CollectLocalsWithStackGuard()) basecall).FreeLocals
+            |> Zset.elements
+            |> List.filter isAddressable
+            |> List.map (fun v ->
+                let addrv, _, bind =
+                    mkCompGenLocalAndInvisibleBind g v.LogicalName m (mkValAddr m false (mkLocalValRef v))
+
+                v, mkLocalValRef addrv, bind)
+
+        if addressed.IsEmpty then
+            None
+        else
+            let addrOf =
+                ValMap.OfList(addressed |> List.map (fun (v, addrvref, _) -> v, addrvref))
+
+            let rwenv =
+                {
+                    PreIntercept =
+                        Some(fun rewrite expr ->
+                            match expr with
+                            | Expr.Val(vref, _, m) when addrOf.ContainsVal vref.Deref -> Some(mkAddrGet m addrOf[vref.Deref])
+                            | Expr.Op(TOp.LValueOp(op, vref), _, args, m) when addrOf.ContainsVal vref.Deref ->
+                                match op, args with
+                                | LAddrOf _, [] -> Some(exprForValRef m addrOf[vref.Deref])
+                                | LSet, [ arg ] -> Some(mkAddrSet m addrOf[vref.Deref] (rewrite arg))
+                                | _ -> error (InternalError("Unexpected use of a mutable value in a base-constructor call", m))
+                            | _ -> None)
+                    PostTransform = fun _ -> None
+                    PreInterceptBinding = None
+                    RewriteQuotations = false
+                    StackGuard = StackGuard("BindBaseCallAddresses")
+                }
+
+            let objExpr =
+                Expr.Obj(uniq, ty, basev, RewriteExpr rwenv basecall, overrides, iimpls, m)
+
+            Some(mkLetsBind m (addressed |> List.map (fun (_, _, bind) -> bind)) objExpr)
+    | _ -> None
+
 let rec GenExpr cenv cgbuf eenv (expr: Expr) sequel =
     cenv.stackGuard.Guard(fun () ->
 
@@ -3507,7 +3562,9 @@ and GenExprAux (cenv: cenv) (cgbuf: CodeGenBuffer) eenv expr (sequel: sequel) =
         | Expr.Obj(_, ty, _, _, [ meth ], [], m) when isDelegateTy g ty -> GenDelegateExpr cenv cgbuf eenv expr (meth, m) sequel
 
         | Expr.Obj(_, ty, basev, basecall, overrides, interfaceImpls, m) ->
-            GenObjectExpr cenv cgbuf eenv expr (ty, basev, basecall, overrides, interfaceImpls, m) sequel
+            match TryBindBaseCallAddresses g eenv expr with
+            | Some expr -> GenExpr cenv cgbuf eenv expr sequel
+            | None -> GenObjectExpr cenv cgbuf eenv expr (ty, basev, basecall, overrides, interfaceImpls, m) sequel
 
         | Expr.Quote(ast, conv, _, m, ty) -> GenQuotation cenv cgbuf eenv (ast, conv, m, ty) sequel
 

@@ -98,6 +98,9 @@ type env =
       /// Are we in an app expression (Expr.App)?
       isInAppExpr: bool
 
+      /// The range of the function argument of the enclosing pipe application, if any
+      pipedFunctionRange: range voption
+
       /// Are we expecting a  resumable code block etc
       resumableCode: Resumable
     }
@@ -717,6 +720,25 @@ let rec mkArgsForAppliedExpr isBaseCall argsl x =
     // step through subsumption coercions
     | Expr.Op (TOp.Coerce, _, [f], _) -> mkArgsForAppliedExpr isBaseCall argsl f
     | _  -> []
+
+/// Is this an application of a named F# function to fewer arguments than its arity, i.e. one that builds a closure?
+let rec isPartialApplication argsl x =
+    match stripDebugPoints (stripExpr x) with
+    | Expr.Val (vref, _, _) ->
+        match vref.ValReprInfo with
+        | Some valReprInfo -> List.length argsl < valReprInfo.AritiesOfArgs.Length
+        | None -> false
+    | Expr.App (f, _fty, _tyargs, [], _) -> isPartialApplication argsl f
+    | Expr.Op (TOp.Coerce, _, [f], _) -> isPartialApplication argsl f
+    | _ -> false
+
+/// The range of the function applied by a pipe, which the optimizer always applies directly rather than as a closure
+let pipedFunctionRange g expr =
+    match expr with
+    | OpPipeRight g (_, _, fExpr, _)
+    | OpPipeRight2 g (_, _, _, fExpr, _)
+    | OpPipeRight3 g (_, _, _, _, fExpr, _) -> ValueSome (stripDebugPoints fExpr).Range
+    | _ -> ValueNone
 
 /// Check if a type argument is an interface with unimplemented static abstract members
 /// when used with a type parameter that has interface constraints.
@@ -1520,7 +1542,17 @@ and CheckApplication cenv env expr (f, tyargs, argsl, m) ctxt =
     if not env.isInAppExpr then
         CheckTypeNoInnerByrefs cenv env m returnTy
 
-    let env = { env with isInAppExpr = true }
+    // A closure cannot hold a byref or byref-like argument. Values and address-of expressions are reported by their own checks.
+    if cenv.reportErrors && env.pipedFunctionRange <> ValueSome m && isPartialApplication argsl f then
+        for arg in argsl do
+            match stripDebugPoints arg with
+            | Expr.Val _
+            | Expr.Op (TOp.LValueOp (LAddrOf _, _), _, _, _) -> ()
+            | _ when isByrefLikeTy g arg.Range (tyOfExpr g arg) ->
+                errorR(Error(FSComp.SR.chkNoByrefAddressOfValueFromExpression(), arg.Range))
+            | _ -> ()
+
+    let env = { env with isInAppExpr = true; pipedFunctionRange = pipedFunctionRange g expr }
 
     CheckTypeInstNoByrefs cenv env m tyargs
 
@@ -2985,6 +3017,7 @@ let CheckImplFile (g, amap, reportErrors, infoReader, internalsVisibleToPaths, v
           external=false
           returnScope = 0
           isInAppExpr = false
+          pipedFunctionRange = ValueNone
           resumableCode = Resumable.None }
 
     CheckImplFileContents cenv env implFileTy implFileContents

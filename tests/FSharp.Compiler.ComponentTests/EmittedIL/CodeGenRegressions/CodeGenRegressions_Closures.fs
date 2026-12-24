@@ -182,6 +182,29 @@ type S(test: obj) =
     member _.Test() = { new Class(test) with member _.ToString() = "" }
 printfn "r=%O" (S("hello").Test().T)""",
             "r=hello"
+
+            """let f () =
+    let mutable n = 1
+    let r = &n
+    ({ new KeepInt((r <- 2; n)) with member _.ToString() = "" }).M() * 10 + n
+printfn "r=%d" (f ())""",
+            "r=22"
+#if NETCOREAPP
+            """let f () =
+    let mutable s = System.Span<int>([| 1; 2; 3 |])
+    let n = ({ new KeepInt((s <- s.Slice(1); s.Length)) with member _.ToString() = "" }).M()
+    n * 10 + s.Length
+printfn "r=%d" (f ())""",
+            "r=22"
+
+            """let slice (p: byref<System.Span<int>>) = p <- p.Slice(1); p.Length
+let f () =
+    let mutable s = System.Span<int>([| 1; 2; 3 |])
+    let n = ({ new KeepInt(slice &s) with member _.ToString() = "" }).M()
+    n * 10 + s.Length
+printfn "r=%d" (f ())""",
+            "r=22"
+#endif
         ]
         |> Seq.collect (fun (body, expected) ->
             [

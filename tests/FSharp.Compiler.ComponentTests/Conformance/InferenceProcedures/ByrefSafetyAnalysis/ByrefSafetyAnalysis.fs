@@ -825,17 +825,13 @@ type KeepR =
     [<InlineData("type KeepS =\n    val L: int\n    new (s: System.Span<int>) = { L = s.Length }\nlet mk (arr: int[]) = { new KeepS(System.Span<int>(arr)) with member _.ToString() = \"\" }", 0)>]
 #endif
     let ``Issue_21081_ByrefEscapingIntoClosure`` (body: string) (expectedError: int) =
-        let result =
-            FSharp(issue21081Prelude + body)
-            |> asLibrary
-            |> withOptimization false
-            |> ignoreWarnings
-            |> compile
+        let source = FSharp(issue21081Prelude + body) |> asLibrary |> ignoreWarnings
 
-        if expectedError = 0 then
-            result |> shouldSucceed |> ignore
-        else
-            result |> shouldFail |> withErrorCode expectedError |> ignore
+        for result in [ typecheck source; compile (withOptimization false source); compile (withOptimization true source) ] do
+            if expectedError = 0 then
+                result |> shouldSucceed |> ignore
+            else
+                result |> shouldFail |> withErrorCode expectedError |> ignore
 
 
     // SOURCE=E_ByrefAsArrayElement.fs SCFLAGS="--test:ErrorRanges"                       # E_ByrefAsArrayElement.fs
