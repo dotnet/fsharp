@@ -337,6 +337,11 @@ module Srtp =
     let inline readFlag< ^T when ^T: (static member Id: string -> string)> flag =
         (^T: (static member Id: string -> string) (if flag then Volatile.Read(&value) else "no"))
 
+    let mutable other = "other"
+
+    let inline pick< ^T when ^T: (static member Id: string -> string)> flag =
+        (^T: (static member Id: string -> string) (if flag then Volatile.Read(&value) else Volatile.Read(&other)))
+
 module Forced =
     let mutable value = "forced"
     let inline get () = Volatile.Read(&value)
@@ -431,6 +436,7 @@ let main _ =
     [<Theory>]
     [<InlineData("State.Srtp.readDirect<T> ()")>]
     [<InlineData("State.Srtp.readYes<T> ()")>]
+    [<InlineData("State.Srtp.pick<T> false")>]
     let ``Issue 20912 - must-inline cross-assembly body taking address of module mutable warns`` (call: string) =
         for realSig in [ false; true ] do
             FSharp(issue20912App call)

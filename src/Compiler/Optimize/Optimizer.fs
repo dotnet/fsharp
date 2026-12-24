@@ -461,8 +461,9 @@ type cenv =
       signatureNarrowedVals: Zset<Val>
 
       /// Inline functions from another assembly whose copied bodies took the address of a module-level mutable,
-      /// keyed by that mutable. Reported once optimization shows the address-taking code survived.
-      inlinedFieldAddressTakers: Dictionary<Stamp, string>
+      /// keyed by that mutable, with the range they were copied to. Reported once optimization shows the
+      /// address-taking code survived.
+      inlinedFieldAddressTakers: Dictionary<Stamp, ResizeArray<struct (range * string)>>
     }
 
     override x.ToString() = "<cenv>"
@@ -1539,28 +1540,32 @@ let usesMethodLocalConstructsOrProtectedField cenv (fvs: FreeVars) expr =
     fvs.UsesMethodLocalConstructs
     || (fvs.ContainsILFieldAccess && AccessibilityLogic.exprReferencesProtectedILField cenv.amap expr)
 
-/// The first module-level mutable whose address the expression takes, considering only other assemblies'
-/// unless includeLocal.
-let tryFindAddressOfStaticField g includeLocal expr =
-    let folder =
+[<return: Struct>]
+let (|AddressOfStaticField|_|) g includeLocal expr =
+    match expr with
+    | Expr.Op(TOp.LValueOp(LAddrOf _, vref), _, _, m) when
+        (includeLocal || not vref.IsLocalRef) && IsCompiledAsStaticPropertyWithField g vref.Deref
+        ->
+        ValueSome(struct (vref, m))
+    | _ -> ValueNone
+
+/// Folds over each module-level mutable whose address the expression takes, considering only other
+/// assemblies' unless includeLocal.
+let foldAddressesOfStaticFields g includeLocal folder state expr =
+    let exprFolder =
         { ExprFolder0 with
             exprIntercept =
-                fun _recurseF noInterceptF found e ->
-                    match found, e with
-                    | ValueSome _, _ -> found
-                    | _, Expr.Op(TOp.LValueOp(LAddrOf _, vref), _, _, _) when
-                        (includeLocal || not vref.IsLocalRef)
-                        && IsCompiledAsStaticPropertyWithField g vref.Deref
-                        ->
-                        ValueSome vref
-                    | _ -> noInterceptF found e }
+                fun _recurseF noInterceptF acc e ->
+                    match e with
+                    | AddressOfStaticField g includeLocal (vref, m) -> folder acc vref m
+                    | _ -> noInterceptF acc e }
 
-    FoldExpr folder ValueNone expr
+    FoldExpr exprFolder state expr
 
 /// True if the expression takes the address of a module-level mutable whose internal backing field is
 /// inaccessible where the expression may end up: another assembly's, or any in an exported must-inline body.
 let takesAddressOfInaccessibleStaticField cenv expr =
-    (tryFindAddressOfStaticField cenv.g cenv.exportingMustInline expr).IsSome
+    foldAddressesOfStaticFields cenv.g cenv.exportingMustInline (fun _ _ _ -> true) false expr
 
 /// Hide information because of a "let ... in ..." or "let rec ... in ... "
 let AbstractExprInfoByVars (cenv: cenv) (boundVars: Val list, boundTyVars) ivalue =
@@ -3686,9 +3691,17 @@ and TryOptimizeVal cenv env (vOpt: ValRef option, shouldInline, inlineIfLambda, 
         else
             match vOpt with
             | Some vref when shouldInline && not vref.IsLocalRef ->
-                match tryFindAddressOfStaticField g false expr with
-                | ValueSome field -> cenv.inlinedFieldAddressTakers[field.Deref.Stamp] <- vref.DisplayName
-                | ValueNone -> ()
+                let record () (field: ValRef) _ =
+                    let takers =
+                        match cenv.inlinedFieldAddressTakers.TryGetValue field.Deref.Stamp with
+                        | true, takers -> takers
+                        | _ ->
+                            let takers = ResizeArray()
+                            cenv.inlinedFieldAddressTakers[field.Deref.Stamp] <- takers
+                            takers
+                    takers.Add(struct (m, vref.DisplayName))
+
+                foldAddressesOfStaticFields g false record () expr
             | _ -> ()
 
             let exprCopy = CopyExprForInlining cenv inlineIfLambda expr m
@@ -5389,16 +5402,23 @@ and OptimizeImplFileInternal cenv env isIncrementalFragment hidden implFile =
 /// Warn where code copied from another assembly's inline function still takes the address of a module-level
 /// mutable after specialization and simplification; its internal backing field is inaccessible here.
 let ReportSurvivingInlinedFieldAddresses cenv implFile =
+    let report (field: ValRef) m =
+        match cenv.inlinedFieldAddressTakers.TryGetValue field.Deref.Stamp with
+        | true, takers ->
+            let struct (_, inlineName) =
+                takers
+                |> Seq.tryFind (fun struct (takerRange, _) -> Range.equals takerRange m)
+                |> Option.defaultValue takers[0]
+
+            warning(Error(FSComp.SR.optInlineTakesInaccessibleFieldAddress(inlineName, field.DisplayName), m))
+        | _ -> ()
+
     let folder =
         { ExprFolder0 with
             exprIntercept =
                 fun _recurseF noInterceptF () e ->
                     match e with
-                    | Expr.Op(TOp.LValueOp(LAddrOf _, vref), _, _, m) when not vref.IsLocalRef ->
-                        match cenv.inlinedFieldAddressTakers.TryGetValue vref.Deref.Stamp with
-                        | true, inlineName ->
-                            warning(Error(FSComp.SR.optInlineTakesInaccessibleFieldAddress(inlineName, vref.DisplayName), m))
-                        | _ -> ()
+                    | AddressOfStaticField cenv.g false (field, m) -> report field m
                     | _ -> noInterceptF () e }
 
     FoldImplFile folder () implFile
@@ -5433,7 +5453,7 @@ let OptimizeImplFile (settings, ccu, tcGlobals: TcGlobals, tcVal, importMap, opt
           forcedInlineVals = Dictionary<Stamp, bool>()
           signatureHidingInfo = SignatureHidingInfo.Empty
           signatureNarrowedVals = Zset.empty valOrder
-          inlinedFieldAddressTakers = Dictionary<Stamp, string>()
+          inlinedFieldAddressTakers = Dictionary<Stamp, ResizeArray<struct (range * string)>>()
         }
 
     let env, implFileR, minfo, hidden = OptimizeImplFileInternal cenv optEnv isIncrementalFragment hidden mimpls
