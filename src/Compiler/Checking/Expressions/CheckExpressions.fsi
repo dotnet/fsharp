@@ -35,7 +35,15 @@ exception BakedInMemberConstraintName of string * range
 
 exception FunctionExpected of DisplayEnv * TType * range
 
-exception NotAFunction of DisplayEnv * TType * range * range
+/// A syntactic reason why an argument was applied to a non-function value.
+[<RequireQualifiedAccess>]
+type NotAFunctionHint =
+    /// 'f a g b' where 'g' is a function: 'g b' was probably meant as one argument.
+    | ArgNeedsParens of funcName: string
+    /// 'x -1' or 'x -y': a subtraction written without a space after '-'.
+    | NegativeArg of argText: string
+
+exception NotAFunction of DisplayEnv * TType * range * range * NotAFunctionHint voption
 
 exception NotAFunctionButIndexer of DisplayEnv * TType * string option * range * range
 

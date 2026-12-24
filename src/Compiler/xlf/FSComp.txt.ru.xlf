@@ -582,6 +582,11 @@
         <target state="translated">Недопустимая директива "#{0} {1}"</target>
         <note />
       </trans-unit>
+      <trans-unit id="functionExpectedWithType">
+        <source>This expression is a function, but a value of type '{0}' is expected here.</source>
+        <target state="new">This expression is a function, but a value of type '{0}' is expected here.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="ifExpressionTuple">
         <source>The 'if' expression needs to return a tuple of length {0} of type\n    {1}    \nto satisfy context type requirements. It currently returns a tuple of length {2} of type\n    {3}    \n</source>
         <target state="translated">Выражение "if" должно возвращать кортеж длиной {0} типа\n    {1}    \nдля соответствия требованиям к типу контекста. В настоящее время возвращается кортеж длиной {2} типа\n    {3}    \n</target>
@@ -827,6 +832,11 @@
         <target state="translated">Заголовок ресурса некорректен начиная со смещения {0}.</target>
         <note />
       </trans-unit>
+      <trans-unit id="notAFunctionArgNeedsParens">
+        <source>If '{0}' and the arguments after it are one function call, put them in parentheses.</source>
+        <target state="new">If '{0}' and the arguments after it are one function call, put them in parentheses.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="notAFunctionButMaybeIndexer2">
         <source>This expression is not a function and cannot be applied. Did you intend to access the indexer via 'expr[index]'?</source>
         <target state="translated">Это выражение не является функцией, и применить его невозможно. Вы хотели обратиться к индексатору с помощью "expr[index]"?</target>
@@ -835,6 +845,11 @@
       <trans-unit id="notAFunctionButMaybeIndexerWithName2">
         <source>This value is not a function and cannot be applied. Did you intend to access the indexer via '{0}[index]'?</source>
         <target state="translated">Это значение не является функцией, и применить его невозможно. Вы хотели обратиться к индексатору с помощью "{0}[index]"?</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="notAFunctionNegativeArgHint">
+        <source>The argument '{0}' is a unary negation. For subtraction, put a space after '-'.</source>
+        <target state="new">The argument '{0}' is a unary negation. For subtraction, put a space after '-'.</target>
         <note />
       </trans-unit>
       <trans-unit id="optFailedToInlineSuggestedValue">
@@ -1780,6 +1795,11 @@
       <trans-unit id="tooManyMethodsInDotNetTypeWritingAssembly">
         <source>The type '{0}' has too many methods. Found: '{1}', maximum: '{2}'</source>
         <target state="translated">Тип '{0}' имеет слишком много методов. Найдено: '{1}', максимально: '{2}'</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="typeMismatchFunctionMayNeedArgs">
+        <source>The type '{0}' is a function type. A function call may be missing arguments.</source>
+        <target state="new">The type '{0}' is a function type. A function call may be missing arguments.</target>
         <note />
       </trans-unit>
       <trans-unit id="typrelInterfaceMemberNoMostSpecificImplementation">

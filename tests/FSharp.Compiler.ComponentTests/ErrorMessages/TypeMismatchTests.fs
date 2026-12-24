@@ -481,3 +481,45 @@ let f () : string = struct(1, 2)
         |> shouldFail
         |> withDiagnosticMessageMatches "but is a tuple of type"
 
+    // https://github.com/dotnet/fsharp/issues/1107, 5132, 5475, 13014
+    [<Theory>]
+    [<InlineData("let foo a b = a + b\nlet c = foo 10\nlet d = c + 10", 1, "function type", true)>]
+    [<InlineData("let foo a b = a + b\nlet c : int = foo 10", 1, "function type", true)>]
+    [<InlineData("let minusOne x = x -1\nlet y = 2 + minusOne 3", 1, "function type", false)>]
+    [<InlineData("let x = Seq.init (fun x -> Result.Ok x)", 2, "value of type 'int'", true)>]
+    [<InlineData("let add a b = a + b\nlet multiply (a:int) (b:int) = a * b\nmultiply 5 add 5 10", 3, "'add'.*parentheses", true)>]
+    [<InlineData("let f (a:int) = a\nf 1 2", 3, "parentheses", false)>]
+    [<InlineData("let multiply (a:int) (b:int) = a * b\nlet k = 3\nmultiply 5 k 5 10", 3, "parentheses", false)>]
+    [<InlineData("let apply (g: int -> int) = g 0\nlet incr x = x + 1\nlet r = apply incr 5", 3, "parentheses", false)>]
+    [<InlineData("let f (list: int list) =\n    let l = List.length list\n    list[1 .. l -2]", 3, "'-2' is a unary negation", true)>]
+    [<InlineData("let argv = [| \"a\" |]\nlet n = argv.Length -1", 3, "'-1' is a unary negation", true)>]
+    [<InlineData("let xs = [1; 2]\nlet n = List.length xs -1", 3, "'-1' is a unary negation", true)>]
+    [<InlineData("let x = 3.0\nlet r = x -1.0", 3, "'-1\\.0' is a unary negation", true)>]
+    [<InlineData("let l = 5\nlet x = 2\nlet r = l -x", 3, "'-x' is a unary negation", true)>]
+    [<InlineData("let l = 5\nlet r = l (-2)", 3, "negat", false)>]
+    [<InlineData("let y = -2\nlet r = 5 -y", 3, "'-y' is a unary negation", true)>]
+    [<InlineData("let x = 5\nlet r = x 0xffffffff", 3, "negat", false)>]
+    [<InlineData("let x = 5\nlet r = x 0b11111111y", 3, "negat", false)>]
+    [<InlineData("let x = 5\nlet r = x 0x80y", 3, "negat", false)>]
+    [<InlineData("let x = 5\nlet r = x 0x8000s", 3, "negat", false)>]
+    [<InlineData("let x = 5\nlet r = x 0x80000000l", 3, "negat", false)>]
+    [<InlineData("let x = 5\nlet r = x 0xD0000000", 3, "negat", false)>]
+    [<InlineData("let g (x: int) = x\nlet fs = [ g ]\nlet a: int list = fs", 1, "function type", true)>]
+    [<InlineData("let xs: int list = []\nlet ys: (int -> int) list = xs", 1, "function type", false)>]
+    let ``Function application hints`` (source: string) (errorNumber: int) (hint: string) (hintExpected: bool) =
+        FSharp source
+        |> typecheck
+        |> shouldFail
+        |> withErrorCode errorNumber
+        |> if hintExpected then withDiagnosticMessageMatches hint else withDiagnosticMessageDoesntMatch hint
+
+    [<Fact>]
+    let ``Function application hints - 5475 rewrite typechecks`` () =
+        FSharp """
+let add a b = a + b
+let multiply (a:int) (b:int) = a * b
+let r = multiply 5 (add 5 10)
+        """
+        |> typecheck
+        |> shouldSucceed
+

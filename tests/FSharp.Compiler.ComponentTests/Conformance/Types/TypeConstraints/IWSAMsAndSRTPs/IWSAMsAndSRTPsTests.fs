@@ -435,7 +435,7 @@ let main _ =
         |> withRealInternalSignature realsig
         |> compile
         |> shouldFail
-        |> withErrorMessage "This function takes too many arguments, or is used in a context where a function is not expected"
+        |> withErrorMessage "This expression is a function, but a value of type 'System.Func<int,int>' is expected here."
 
     [<InlineData(true)>]        // RealSig
     [<InlineData(false)>]       // Regular
@@ -446,7 +446,7 @@ let main _ =
         |> withRealInternalSignature realsig
         |> compile
         |> shouldFail
-        |> withErrorMessage "This function takes too many arguments, or is used in a context where a function is not expected"
+        |> withErrorMessage "This expression is a function, but a value of type 'System.Linq.Expressions.Expression<System.Func<int,int>>' is expected here."
 
     [<InlineData(true)>]        // RealSig
     [<InlineData(false)>]       // Regular
