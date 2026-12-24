@@ -272,3 +272,182 @@ Known type of argument: string
 Available overloads:
  - static member Lookup.Item: key: float -> string with get // Argument 'key' doesn't match
  - static member Lookup.Item: key: int -> string with get // Argument 'key' doesn't match") ]
+
+let private equalityHint name =
+    $"\nIf '=' is an equality test, put the expression in parentheses: '({name} = ...)'"
+
+let private noCandidatesCases =
+    Map
+        [ "4969",
+          ("""
+type Foo() =
+  member x.A b = 1 + b
+  member x.A b = 1m + b
+
+let foo = Foo()
+foo.A<int> 1
+""",
+           (Error 504, Line 7, Col 1, Line 7, Col 13, "Incorrect generic instantiation. No accessible member named 'A' takes 1 generic arguments.
+Candidates:
+ - member Foo.A: b: decimal -> decimal
+ - member Foo.A: b: int -> int"))
+
+          "4969-extension",
+          ("""
+open System.Linq
+let xs = [ 1 ]
+xs.Count<int, string>()
+""",
+           (Error 504, Line 4, Col 1, Line 4, Col 24, "Incorrect generic instantiation. No accessible member named 'Count' takes 2 generic arguments.
+Candidates:
+ - (extension) Enumerable.Count<'TSource>() : int
+ - (extension) Enumerable.Count<'TSource>(predicate: System.Func<'TSource,bool>) : int"))
+
+          "9517",
+          ("""
+type Assert =
+    static member IsTrue(condition: bool) = ()
+    static member IsTrue(condition: bool, message: string) = ()
+let x = 0.5
+Assert.IsTrue(x = 0.5)
+""",
+           (Error 508, Line 6, Col 1, Line 6, Col 23, "No accessible member or object constructor named 'IsTrue' takes 0 arguments. The named argument 'x' doesn't correspond to any argument or settable return property for any overload.
+Candidates:
+ - static member Assert.IsTrue: condition: bool * message: string -> unit
+ - static member Assert.IsTrue: condition: bool -> unit"
+            + equalityHint "x"))
+
+          "9517-equal-arity",
+          ("""
+type T =
+    static member M(condition: bool) = ()
+    static member M(condition: string) = ()
+let x = 0.5
+T.M(x = 0.5)
+""",
+           (Error 508, Line 6, Col 1, Line 6, Col 13, "No accessible member or object constructor named 'M' takes 0 arguments. The named argument 'x' doesn't correspond to any argument or settable return property for any overload.
+Candidates:
+ - static member T.M: condition: bool -> unit
+ - static member T.M: condition: string -> unit"
+            + equalityHint "x"))
+
+          "9517-single",
+          ("""
+type TryOut =
+    static member Works(condition: bool) = ()
+let x = 0.5
+TryOut.Works(x = 0.5)
+""",
+           (Error 495, Line 5, Col 14, Line 5, Col 15, "The member or object constructor 'Works' has no argument or settable return property 'x'. The required signature is static member TryOut.Works: condition: bool -> unit."
+            + equalityHint "x"))
+
+          "9517-not-a-value",
+          ("""
+type TryOut =
+    static member Works(condition: bool) = ()
+TryOut.Works(y = true)
+""",
+           (Error 495, Line 4, Col 14, Line 4, Col 15, "The member or object constructor 'Works' has no argument or settable return property 'y'. The required signature is static member TryOut.Works: condition: bool -> unit."))
+
+          "9517-explicit-optional",
+          ("""
+type T =
+    static member M(?condition: bool) = ()
+let x = true
+T.M(?x = Some true)
+""",
+           (Error 495, Line 5, Col 6, Line 5, Col 7, "The member or object constructor 'M' has no argument or settable return property 'x'. The required signature is static member T.M: ?condition: bool -> unit."))
+
+          "9517-escaped-name",
+          ("""
+type TryOut =
+    static member Works(condition: bool) = ()
+let ``open`` = 0.5
+TryOut.Works(``open`` = 0.5)
+""",
+           (Error 495, Line 5, Col 14, Line 5, Col 22, "The member or object constructor 'Works' has no argument or settable return property 'open'. The required signature is static member TryOut.Works: condition: bool -> unit."
+            + equalityHint "``open``"))
+
+          "9517-hint-names-reported-arg",
+          ("""
+type Assert =
+    static member IsTrue(condition: bool) = ()
+    static member IsTrue(condition: bool, message: string) = ()
+let b = 1
+Assert.IsTrue(b = 1, a = 2)
+""",
+           (Error 508, Line 6, Col 1, Line 6, Col 28, "No accessible member or object constructor named 'IsTrue' takes 0 arguments. The named argument 'a' doesn't correspond to any argument or settable return property for any overload.
+Candidates:
+ - static member Assert.IsTrue: condition: bool * message: string -> unit
+ - static member Assert.IsTrue: condition: bool -> unit"))
+
+          "9517-attribute",
+          ("""
+type MyAttribute(condition: bool) =
+    inherit System.Attribute()
+let x = 1
+[<My(x = 1)>]
+let f () = ()
+""",
+           (Error 495, Line 5, Col 6, Line 5, Col 7, "The object constructor 'MyAttribute' has no argument or settable return property 'x'. The required signature is new: condition: bool -> MyAttribute."))
+
+          "10564",
+          ("""
+type D(year: int, month: int, day: int) =
+    new() = D(0, 0, 0)
+D(year = "2020")
+""",
+           (Error 507, Line 4, Col 1, Line 4, Col 17, "No accessible member or object constructor named 'D' takes 0 arguments. Note the call to this member also provides 1 named arguments.
+Candidates:
+ - new: unit -> D
+ - new: year: int * month: int * day: int -> D"))
+
+          "10564-506",
+          ("""
+type T() =
+    member _.M(a: int) = ()
+    static member M(a: int, b: int) = ()
+    member private _.M(a: string, b: int) = ()
+let t = T()
+t.M(1, 2)
+""",
+           (Error 506, Line 7, Col 1, Line 7, Col 10, "No accessible member or object constructor named 'M' takes 2 arguments
+Candidates:
+ - member T.M: a: int -> unit
+ - static member T.M: a: int * b: int -> unit"))
+
+          "10564-508",
+          ("""
+type U() =
+    member _.N(a: int) = ()
+    member _.N(a: int, b: int) = ()
+    member private _.N(a: int, b: string) = ()
+U().N(1, q = 2)
+""",
+           (Error 508, Line 6, Col 1, Line 6, Col 16, "No accessible member or object constructor named 'N' takes 1 arguments. The named argument 'q' doesn't correspond to any argument or settable return property for any overload.
+Candidates:
+ - member U.N: a: int * b: int -> unit
+ - member U.N: a: int -> unit")) ]
+
+// https://github.com/dotnet/fsharp/issues/4969, https://github.com/dotnet/fsharp/issues/9517, https://github.com/dotnet/fsharp/issues/10564
+[<Theory>]
+[<InlineData("4969")>]
+[<InlineData("4969-extension")>]
+[<InlineData("9517")>]
+[<InlineData("9517-equal-arity")>]
+[<InlineData("9517-single")>]
+[<InlineData("9517-not-a-value")>]
+[<InlineData("9517-explicit-optional")>]
+[<InlineData("9517-escaped-name")>]
+[<InlineData("9517-hint-names-reported-arg")>]
+[<InlineData("9517-attribute")>]
+[<InlineData("10564")>]
+[<InlineData("10564-506")>]
+[<InlineData("10564-508")>]
+let ``Method call errors name the problem and list accessible candidates`` (case: string) =
+    let source, diagnostic = noCandidatesCases[case]
+
+    FSharp source
+    |> typecheck
+    |> shouldFail
+    |> withDiagnostics [ diagnostic ]

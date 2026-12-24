@@ -10925,7 +10925,37 @@ and TcMethodApplication
     let unnamedCurriedCallerArgs, namedCurriedCallerArgs, lambdaVars, returnTy, tpenv =
         TcMethodApplication_CheckArguments cenv env exprTy curriedCallerArgsOpt candidates preArgumentTypeCheckingCalledMethGroup callerObjArgTys ad mMethExpr mItem tpenv
 
+    let withEqualityTestHint result =
+        let withHint text =
+            let reportedNamedArg =
+                match preArgumentTypeCheckingCalledMethGroup with
+                | [] -> None
+                | [ cmeth ] -> cmeth.UnassignedNamedArgs |> List.tryHead
+                | cmeth :: _ as cmeths ->
+                    cmeths
+                    |> List.map (fun cmeth -> cmeth.UnassignedNamedArgs |> List.map _.Name |> Set.ofList)
+                    |> Set.intersectMany
+                    |> Seq.tryHead
+                    |> Option.bind (fun name -> cmeth.UnassignedNamedArgs |> List.tryFind (fun arg -> arg.Name = name))
+
+            match reportedNamedArg with
+            | Some arg when not isCheckingAttributeCall && not arg.CallerArg.IsExplicitOptional ->
+                match env.NameEnv.eUnqualifiedItems.TryFind arg.Name with
+                | Some(Item.Value _) ->
+                    Some(RichText.concat [ text; RichText.mkText Environment.NewLine; FSComp.SR.csNamedArgumentMayBeEqualityTest(RichText.mkParameter (NormalizeIdentifierBackticks arg.Name)) ])
+                | _ -> None
+            | _ -> None
+
+        // FS0495 and FS0508 report the named argument that no overload can assign
+        match result with
+        | ErrorResult(warns, DiagnosticWithText(495 | 508 as n, text, m)) ->
+            withHint text |> Option.map (fun text -> ErrorResult(warns, DiagnosticWithText(n, text, m))) |> Option.defaultValue result
+        | ErrorResult(warns, DiagnosticWithSuggestions(495 as n, text, m, id, suggestions)) ->
+            withHint text |> Option.map (fun text -> ErrorResult(warns, DiagnosticWithSuggestions(n, text, m, id, suggestions))) |> Option.defaultValue result
+        | _ -> result
+
     let uniquelyResolved =
+        let uniquelyResolved = withEqualityTestHint uniquelyResolved
         match uniquelyResolved with
         | ErrorResult _ -> RecordFailedMethodApplication cenv env ad afterResolution preArgumentTypeCheckingCalledMethGroup
         | _ -> ()
@@ -10985,7 +11015,7 @@ and TcMethodApplication
             match errors with
             | ErrorResult(warns, UnresolvedOverloading(denvErr, callerArgsErr, failure, _mWide)) ->
                 ErrorResult(warns, UnresolvedOverloading(denvErr, callerArgsErr, failure, mItem))
-            | other -> other
+            | other -> withEqualityTestHint other
 
         match afterResolution, result with
         | AfterResolution.DoNothing, _ -> ()

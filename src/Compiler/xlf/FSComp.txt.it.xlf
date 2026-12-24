@@ -207,6 +207,11 @@
         <target state="new">Neither candidate is strictly more concrete than the other:\n{0}</target>
         <note />
       </trans-unit>
+      <trans-unit id="csNamedArgumentMayBeEqualityTest">
+        <source>If '=' is an equality test, put the expression in parentheses: '({0} = ...)'</source>
+        <target state="new">If '=' is an equality test, put the expression in parentheses: '({0} = ...)'</target>
+        <note />
+      </trans-unit>
       <trans-unit id="csNoOverloadsFoundArgumentsPrefixPlural">
         <source>Known types of arguments: {0}</source>
         <target state="translated">Tipi di argomenti noti: {0}</target>
