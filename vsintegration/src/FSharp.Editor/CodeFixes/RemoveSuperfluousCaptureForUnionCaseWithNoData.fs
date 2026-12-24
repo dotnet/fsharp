@@ -56,6 +56,7 @@ type internal RemoveSuperfluousCaptureForUnionCaseWithNoDataCodeFixProvider [<Im
                         ->
                         [
                             lid.Range
+                            (List.last lid.IdentsWithTrivia).Range
                             yield! extraId |> Option.map _.idRange |> Option.toList
                             match typarDecls with
                             | Some(SynValTyparDecls(Some decls, _)) -> decls.Range

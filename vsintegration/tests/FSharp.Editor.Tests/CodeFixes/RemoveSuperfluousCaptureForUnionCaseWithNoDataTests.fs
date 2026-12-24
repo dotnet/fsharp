@@ -169,6 +169,7 @@ let [<Literal>] L = 1
 
 module M =
     let [<Literal>] L = 1
+    let [<Literal>] op_Addition = 1
 
 """
 
@@ -179,6 +180,7 @@ module M =
 [<InlineData("let f x = match x with | L x -> () | _ -> ()", "let f x = match x with | L -> () | _ -> ()")>]
 [<InlineData("let f x = match x with | (L _) -> () | _ -> ()", "let f x = match x with | (L) -> () | _ -> ()")>]
 [<InlineData("let f x = match x with | M.L (x, y) -> () | _ -> ()", "let f x = match x with | M.L -> () | _ -> ()")>]
+[<InlineData("let f x = match x with | M.(+) y -> () | _ -> ()", "let f x = match x with | M.(+) -> () | _ -> ()")>]
 [<InlineData("let f x = match x with | System.Int32.MaxValue x -> () | _ -> ()",
              "let f x = match x with | System.Int32.MaxValue -> () | _ -> ()")>]
 [<InlineData("let f x = match x with | System.StringComparison.Ordinal x -> () | _ -> ()",
