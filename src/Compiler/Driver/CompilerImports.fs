@@ -1437,7 +1437,7 @@ and [<Sealed>] TcImports
     /// silently mix their ccus
     let stamp = newStamp ()
 
-    let implicitLoads = ConcurrentDictionary<string, obj>(StringComparer.Ordinal)
+    let implicitLoadLocks = ConcurrentDictionary<string, obj>(StringComparer.Ordinal)
 
     //---- Start protected by tciLock -------
     let mutable resolutions = initialResolutions
@@ -2877,9 +2877,8 @@ and [<Sealed>] TcImports
                 tcImports.TryFindExistingFullyQualifiedPathBySimpleAssemblyName assemblyName
                 |> Option.defaultValue (assemblyName + ".dll")
 
-            // Concurrent fixup passes can ask for the same assembly. A second one waits outside tciLock and
-            // reuses the first one's registration, so both get the same ccu.
-            lock (implicitLoads.GetOrAdd(assemblyName, fun _ -> obj ())) (fun () ->
+            // Serializes loads of one name, so concurrent fixups get the same ccu
+            lock (implicitLoadLocks.GetOrAdd(assemblyName, fun _ -> obj ())) (fun () ->
                 if not (tcImports.IsAlreadyRegistered assemblyName) && not (tryFile dllPath) then
                     tryFile (assemblyName + ".exe") |> ignore)
 

@@ -41,7 +41,7 @@ let private newCcu name =
           XmlDocumentationInfo = None }
     )
 
-/// (#20966) Concurrent orphan fixup passes can fix a thunk again to the ccu it already has.
+/// (#20966) Fixing a thunk again to the ccu it already has is harmless; a different ccu is still an internal error.
 [<Fact>]
 let ``A ccu thunk can be fixed up again to the same target but not to another`` () =
     let logger = CapturingDiagnosticsLogger "Fixup"
