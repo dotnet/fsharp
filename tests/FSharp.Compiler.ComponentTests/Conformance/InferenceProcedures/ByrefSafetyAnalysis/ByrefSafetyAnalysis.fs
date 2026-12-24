@@ -1081,6 +1081,7 @@ let main args =
     [<InlineData("let g (s: TaggedRo<m>) = id s", 412)>]
     [<InlineData("let g (r: TaggedR<m>) = let t = r in fun () -> rSize t", 406)>]
     [<InlineData("let l = ResizeArray<TaggedSpan<m>>()", 412)>]
+    [<InlineData("type Eq<'T when 'T: equality>() = class end\n[<MeasureAnnotatedAbbreviation>] type A<[<Measure>] 'u> = B<'u>\nand H = { F: Eq<A<m>> }\nand [<MeasureAnnotatedAbbreviation>] B<[<Measure>] 'u> = Span<int>\nlet useA (s: A<m>) = 0\nlet g (s: A<m>) = let t = s in fun () -> useA t", 406)>]
     let ``Issue20907 - invalid use of measure-annotated byref-like abbreviation`` (code: string, error: int) =
         FSharp (measureTaggedPrelude + code)
         |> asExe
@@ -1096,6 +1097,15 @@ let main args =
     let ``Issue20907 - valid use of measure-annotated abbreviation`` (code: string) =
         FSharp (measureTaggedPrelude + code)
         |> asExe
+        |> withNoWarn 988
+        |> compileExeAndRun
+        |> shouldSucceed
+
+    [<Fact>]
+    let ``Issue20907 - measure-annotated Span abbreviation is not byref-like before F# 11.2`` () =
+        FSharp (measureTaggedPrelude + "let f (s: TaggedSpan<m>) = ignore s; 42\nif f Unchecked.defaultof<TaggedSpan<m>> <> 42 then failwith \"unexpected\"")
+        |> asExe
+        |> withLangVersion "11.0"
         |> withNoWarn 988
         |> compileExeAndRun
         |> shouldSucceed

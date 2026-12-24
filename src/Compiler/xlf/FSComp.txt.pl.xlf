@@ -322,6 +322,11 @@
         <target state="translated">Zwracane wartości logiczne i zwracane częściowe wzorce aktywne kierowane do typu zwrotnego</target>
         <note />
       </trans-unit>
+      <trans-unit id="featureByrefLikeMeasureAnnotatedAbbreviations">
+        <source>byref-like checks for measure-annotated abbreviations of byref-like types</source>
+        <target state="new">byref-like checks for measure-annotated abbreviations of byref-like types</target>
+        <note />
+      </trans-unit>
       <trans-unit id="featureChkTailCallAttrOnNonRec">
         <source>Raises warnings if the 'TailCall' attribute is used on non-recursive functions.</source>
         <target state="translated">Zgłasza ostrzeżenia, jeśli atrybut „TailCall” jest używany w funkcjach niekursywnych.</target>

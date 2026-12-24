@@ -322,6 +322,11 @@
         <target state="translated">Částečné aktivní vzory vracející logickou hodnotu a směrované návratovým typem</target>
         <note />
       </trans-unit>
+      <trans-unit id="featureByrefLikeMeasureAnnotatedAbbreviations">
+        <source>byref-like checks for measure-annotated abbreviations of byref-like types</source>
+        <target state="new">byref-like checks for measure-annotated abbreviations of byref-like types</target>
+        <note />
+      </trans-unit>
       <trans-unit id="featureChkTailCallAttrOnNonRec">
         <source>Raises warnings if the 'TailCall' attribute is used on non-recursive functions.</source>
         <target state="translated">Vyvolá upozornění, pokud je atribut TailCall použit u nerekurzivních funkcí.</target>

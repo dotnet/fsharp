@@ -1450,15 +1450,17 @@ module internal ByrefAndSpanHelpers =
            | _ ->
                let res =
                    match tcref.TypeReprInfo with
-                   | TMeasureableRepr reprTy -> isByrefLikeMeasureableRepr g m [ tcref ] reprTy
+                   | TMeasureableRepr reprTy when g.langVersion.SupportsFeature LanguageFeature.ByrefLikeMeasureAnnotatedAbbreviations ->
+                       isByrefLikeMeasureableRepr g m [ tcref ] reprTy
                    | _ ->
                        isByrefTyconRef g tcref
                        || (isStructTyconRef tcref
                            && TyconRefHasAttributeByName m tname_IsByRefLikeAttribute tcref)
 
-               // The representation of a type being checked may not be established yet, e.g. for a measure-annotated abbreviation.
+               // Within a recursive group, a type or the abbreviations it refers to may not have their representation yet.
                match tcref.TypeReprInfo with
-               | TNoRepr -> ()
+               | TNoRepr
+               | TMeasureableRepr _ -> ()
                | _ -> tcref.SetIsByRefLike res
 
                res
@@ -1469,7 +1471,7 @@ module internal ByrefAndSpanHelpers =
         | TType_app(tcref, _, _) ->
             match tcref.TypeReprInfo with
             | _ when List.exists (tyconRefEq g tcref) visited -> false
-            | TMeasureableRepr reprTy when tcref.TryIsByRefLike.IsNone -> isByrefLikeMeasureableRepr g m (tcref :: visited) reprTy
+            | TMeasureableRepr reprTy -> isByrefLikeMeasureableRepr g m (tcref :: visited) reprTy
             | _ -> isByrefLikeTyconRef g m tcref
         | _ -> false
 
