@@ -56,13 +56,16 @@ type StringExtensions =
     static member A(x: int) = 0
 let intExtension = 1.A()
 let s = 1.ToString()
-let t = 1.Foo'()""",
+let t = 1.Foo'()
+let u = 1._foo()""",
              [ Error 3926, Line 7, Col 20, Line 7, Col 23,
                "'1.A' is read as the numeric literal '1.' followed by 'A'. To access a member of an integer literal, put it in parentheses: '(1).A'."
                Error 3926, Line 8, Col 9, Line 8, Col 19,
                "'1.ToString' is read as the numeric literal '1.' followed by 'ToString'. To access a member of an integer literal, put it in parentheses: '(1).ToString'."
                Error 3926, Line 9, Col 9, Line 9, Col 15,
-               "'1.Foo'' is read as the numeric literal '1.' followed by 'Foo''. To access a member of an integer literal, put it in parentheses: '(1).Foo''." ])
+               "'1.Foo'' is read as the numeric literal '1.' followed by 'Foo''. To access a member of an integer literal, put it in parentheses: '(1).Foo''."
+               Error 3926, Line 10, Col 9, Line 10, Col 15,
+               "'1._foo' is read as the numeric literal '1.' followed by '_foo'. To access a member of an integer literal, put it in parentheses: '(1)._foo'." ])
 
             "16367 union without equals",
             ("""module M
