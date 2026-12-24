@@ -96,3 +96,13 @@ let ``Qualifies the name in an attribute on the header of a module, where no ope
         ],
         codeFix |> allFixes "[<Obsolete>] module Top\nlet x = 1\n" (modeOf false)
     )
+
+[<Fact>]
+let ``Offers the open of a System module first when its name holds a space`` () =
+    let code =
+        "namespace Alpha\n\nmodule Tools =\n    let zebraHelper = 1\n\nnamespace System\n\nmodule ``Shared Tools`` =\n    let zebraHelper = 1\n\nnamespace Consumer\n\nmodule Use =\n    let value = zebraHelper\n"
+
+    Assert.Equal<string list>(
+        [ "open System.``Shared Tools``"; "open Alpha.Tools" ],
+        codeFix |> openFixes code (modeOf false) |> List.map _.Message
+    )

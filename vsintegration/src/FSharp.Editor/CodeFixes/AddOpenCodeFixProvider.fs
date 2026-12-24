@@ -40,7 +40,14 @@ type internal AddOpenCodeFixProvider [<ImportingConstructor>] (assemblyContentPr
         (if isInSystem then 0 else 1), sortText
 
     let openOrder (declaration: string) =
-        systemFirst (declaration.AsSpan(declaration.LastIndexOf ' ' + 1)) declaration
+        // A name in double backticks may hold spaces, so what follows the keywords is the name.
+        let keywords =
+            if declaration.StartsWith("open type ", StringComparison.Ordinal) then
+                "open type "
+            else
+                "open "
+
+        systemFirst (declaration.AsSpan keywords.Length) declaration
 
     let qualificationOrder (fullName: string) =
         systemFirst (fullName.AsSpan()) fullName
