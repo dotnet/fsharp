@@ -123,4 +123,4 @@ When your pull request has had the feedback addressed, and it has been signed of
 
 ## Code of conduct
 
-See [CODE-OF-CONDUCT.md](./CODE-OF-CONDUCT.md)
+See [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md)

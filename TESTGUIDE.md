@@ -102,7 +102,7 @@ The F# tests are split as follows:
 
 * [FSharp.Compiler.ComponentTests](tests/FSharp.Compiler.ComponentTests) - Validation of compiler APIs and language conformance. This is the primary test suite for compiler functionality.
 
-* [VisualFSharp.UnitTests](vsintegration/tests/unittests) - Validation of a wide range of behaviors in the F# Visual Studio project system and language service (including the legacy one).
+* [VisualFSharp.UnitTests](vsintegration/tests/UnitTests) - Validation of a wide range of behaviors in the F# Visual Studio project system and language service (including the legacy one).
 
 * [FSharp.Editor.Tests](vsintegration/tests/FSharp.Editor.Tests) - Visual F# Tools IDE Test Suite.
 
