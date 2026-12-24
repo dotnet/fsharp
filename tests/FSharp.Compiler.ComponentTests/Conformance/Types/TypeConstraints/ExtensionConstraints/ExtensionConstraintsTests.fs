@@ -89,7 +89,9 @@ Helper.toInvocable (fun (args: obj[]) -> box args.Length)"""
         Assert.Empty errors
 
         match result with
-        | Result.Ok (Some value) -> Assert.IsType<System.Func<obj, obj[], obj>>(value.ReflectionValue) |> ignore
+        | Result.Ok (Some value) ->
+            Assert.IsType<System.Func<obj, obj[], obj>>(value.ReflectionValue) |> ignore
+            Assert.NotEmpty(script.Fsi.FormatValue(value.ReflectionValue, value.ReflectionType))
         | Result.Ok None -> failwith "Expected a value"
         | Result.Error ex -> raise ex
 

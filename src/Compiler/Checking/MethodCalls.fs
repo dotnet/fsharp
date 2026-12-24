@@ -1098,7 +1098,7 @@ let BuildFSharpMethodApp g m (vref: ValRef) vExpr vexprty (args: Exprs) =
     retTy
 
 /// Build a call to an F# method.
-let BuildFSharpMethodCall g m (ty, vref: ValRef) valUseFlags minst args =
+let BuildFSharpMethodCall g amap m (ty, vref: ValRef) valUseFlags minst args =
     let vExpr = Expr.Val (vref, valUseFlags, m)
     let vExprTy = vref.Type
     let tpsorig, tau =  vref.GeneralizedType
@@ -1109,18 +1109,28 @@ let BuildFSharpMethodCall g m (ty, vref: ValRef) valUseFlags minst args =
             // An instance member's receiver fixes them, so take them from the support type.
             // A static member's parameters may mention them in any shape (e.g. FSharpFunc<'Input[], _>),
             // so keep what trait solving chose, except for typars absent from the member's signature,
-            // which trait solving cannot determine.
+            // which trait solving cannot determine. If mixing the two breaks a constraint between the
+            // enclosing typars (e.g. 'P :> I<'T>), use the support type's arguments for all of them.
             let parentTyArgs = argsOfAppTy g ty
+            let supportInst () = parentTyArgs @ List.skip parentTyArgs.Length minst
             if List.length minst < parentTyArgs.Length then
                 error(InternalError("BuildFSharpMethodCall: minst shorter than enclosing type args for extension member", m))
-            elif vref.IsInstanceMember then
-                parentTyArgs @ List.skip parentTyArgs.Length minst
+            elif vref.IsInstanceMember || tpsorig.Length <> minst.Length then
+                supportInst ()
             else
                 let sigTypars = (freeInType CollectTyparsNoCaching tau).FreeTypars
-                minst |> List.mapi (fun i ty ->
-                    match List.tryItem i tpsorig with
-                    | Some tp when i < parentTyArgs.Length && not (sigTypars.Contains tp) -> parentTyArgs[i]
-                    | _ -> ty)
+                let undetermined = tpsorig |> List.mapi (fun i tp -> i < parentTyArgs.Length && not (sigTypars.Contains tp))
+                let mixedInst = List.map3 (fun isUndet parentTy ty -> if isUndet then parentTy else ty) undetermined (supportInst ()) minst
+                let satisfiesParentConstraints inst =
+                    let tpinst = mkTyparInst tpsorig inst
+                    List.zip tpsorig inst
+                    |> List.take parentTyArgs.Length
+                    |> List.forall (fun (tp, ty) ->
+                        tp.Constraints |> List.forall (function
+                            | TyparConstraint.CoercesTo(reqTy, _) -> TypeDefinitelySubsumesTypeNoCoercion 0 g amap m (instType tpinst reqTy) ty
+                            | _ -> true))
+                if not (List.contains true undetermined) || satisfiesParentConstraints mixedInst then mixedInst
+                else supportInst ()
         else
             argsOfAppTy g ty @ minst
     if tpsorig.Length <> vtinst.Length then error(InternalError("BuildFSharpMethodCall: unexpected List.length mismatch", m))
@@ -1149,7 +1159,7 @@ let rec MakeMethInfoCall (amap: ImportMap) m (minfo: MethInfo) minst args static
         BuildILMethInfoCall g amap m isProp ilminfo valUseFlags minst  direct args |> fst
 
     | FSMeth(g, ty, vref, _) ->
-        BuildFSharpMethodCall g m (ty, vref) valUseFlags minst args |> fst
+        BuildFSharpMethodCall g amap m (ty, vref) valUseFlags minst args |> fst
 
     | MethInfoWithModifiedReturnType(mi,_) -> MakeMethInfoCall amap m mi minst args staticTyOpt
 
