@@ -331,6 +331,11 @@ type C() =
     static member M(?x: int) = 0
     static member M([<Struct>] ?x: string) = 1""",
              "?x: int")>]
+[<InlineData("member constraint of a referenced assembly",
+             """type V(a: float) =
+    member _.A = a
+    static member DivideByInt(v: V, ?n: int) = V(v.A / float (defaultArg n 1))""",
+             "?n")>]
 [<InlineData("overload of a more derived type that would take the call",
              """type C() =
     static member M(a: obj, ?x: int) = 0
