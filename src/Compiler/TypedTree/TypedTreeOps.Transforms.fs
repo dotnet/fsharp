@@ -72,7 +72,13 @@ module internal XmlDocSignatures =
         | TType_app(_, _, _nullness) when isArrayTy g ty ->
             let tcref, tinst = destAppTy g ty
             let rank = rankOfArrayTyconRef g tcref
-            let arraySuffix = "[" + String.concat ", " (List.replicate (rank - 1) "0:") + "]"
+
+            let arraySuffix =
+                if rank = 1 then
+                    "[]"
+                else
+                    "[" + String.concat "," (List.replicate rank "0:") + "]"
+
             typeEnc g (gtpsType, gtpsMethod) (List.head tinst) + arraySuffix
 
         | TType_ucase(_, tinst)
@@ -256,8 +262,10 @@ module internal XmlDocSignatures =
     let private returnTypeOverloadedMembers =
         System.Runtime.CompilerServices.ConditionalWeakTable<Entity, HashSet<Val>>()
 
-    let private returnTypeOverloadedExtensions =
+    let private returnTypeOverloadedModuleVals =
         System.Runtime.CompilerServices.ConditionalWeakTable<Entity, HashSet<Val>>()
+
+    let private isCompiledAsModuleMethod (v: Val) = v.IsExtensionMember || not v.IsMember
 
     let private isOverloadedOnlyByReturnType g (v: Val) =
         if v.IsMember && not v.IsExtensionMember then
@@ -272,13 +280,13 @@ module internal XmlDocSignatures =
                 )
 
             overloaded.Contains v
-        elif v.IsExtensionMember && v.HasDeclaringEntity then
+        elif isCompiledAsModuleMethod v && v.HasDeclaringEntity then
             let overloaded =
-                returnTypeOverloadedExtensions.GetValue(
+                returnTypeOverloadedModuleVals.GetValue(
                     v.DeclaringEntity.Deref,
                     fun modul ->
                         modul.ModuleOrNamespaceType.AllValsAndMembers
-                        |> Seq.filter _.IsExtensionMember
+                        |> Seq.filter isCompiledAsModuleMethod
                         |> valsDifferingOnlyByReturnType g
                 )
 

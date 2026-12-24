@@ -1296,6 +1296,19 @@ let rec GetXmlDocSigOfMethInfo (infoReader: InfoReader)  m (minfo: MethInfo) =
                 // F# extension members ('Type.op_Explicit.Static') are not special-name methods
                 && (mdef.IsSpecialName || mdef.Name.IndexOf('.') >= 0)
 
+            let tdef = formalTypeInfo.RawMetadata
+
+            // Property and event accessors are documented by their 'P:'/'E:' IDs, so never compete for an 'M:' ID.
+            let isAccessor (mdef2: ILMethodDef) =
+                let isRefTo (mref: ILMethodRef) =
+                    mref.Name = mdef2.Name
+                    && mref.ArgTypes = mdef2.ParameterTypes
+                    && mref.ReturnType = mdef2.Return.Type
+
+                tdef.Properties.AsList() |> List.exists (fun p -> Option.exists isRefTo p.GetMethod || Option.exists isRefTo p.SetMethod)
+                || tdef.Events.AsList() |> List.exists (fun e ->
+                    isRefTo e.AddMethod || isRefTo e.RemoveMethod || Option.exists isRefTo e.FireMethod || List.exists isRefTo e.OtherMethods)
+
             let retTyEnc =
                 if isConversionOp then
                     retTyEncOf mdef
@@ -1305,13 +1318,26 @@ let rec GetXmlDocSigOfMethInfo (infoReader: InfoReader)  m (minfo: MethInfo) =
                         && mdef2.GenericParams.Length = mdef.GenericParams.Length
                         && argsEncOf mdef2 = argsEnc
                         && retTyEncOf mdef2 <> retTyEncOf mdef
+                        && not (isAccessor mdef2)
 
-                    if formalTypeInfo.RawMetadata.Methods.FindByName mdef.Name |> List.exists differsOnlyByReturnType then
+                    if tdef.Methods.FindByName mdef.Name |> List.exists differsOnlyByReturnType && not (isAccessor mdef) then
                         retTyEncOf mdef
                     else
                         ""
 
-            Some (ccuFileName, "M:"+actualTypeName+"."+normalizedName+genericArity+argsEnc+retTyEnc)
+            let legacySig = "M:"+actualTypeName+"."+normalizedName+genericArity+argsEnc
+            let docSig = legacySig + retTyEnc
+
+            // XML files written by older F# compilers have no '~ReturnType' suffix.
+            let hasDoc xmlDocSig =
+                match ilminfo.DeclaringTyconRef with
+                | ERefNonLocal nlref -> (TryFindXmlDocByAssemblyNameAndSig infoReader nlref.Ccu.AssemblyName xmlDocSig).IsSome
+                | ERefLocal _ -> false
+
+            if retTyEnc <> "" && not (hasDoc docSig) && hasDoc legacySig then
+                Some (ccuFileName, legacySig)
+            else
+                Some (ccuFileName, docSig)
 
     | MethInfoWithModifiedReturnType(mi,_) -> GetXmlDocSigOfMethInfo infoReader m mi
     | DefaultStructCtor(g, ty) ->

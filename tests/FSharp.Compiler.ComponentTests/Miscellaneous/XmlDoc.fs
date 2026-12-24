@@ -88,7 +88,7 @@ module XmlDocSigParserTests =
            [| "M:Docs.Money.op_Explicit(Docs.Money)~System.Int32"; [ "Docs"; "Money" ]; "op_Explicit"; 0; "Method" |]
            [| "M:Docs.Money.op_Explicit(Docs.Money)~System.Collections.Generic.List{System.Int32}"; [ "Docs"; "Money" ]; "op_Explicit"; 0; "Method" |]
            [| "M:Docs.Money.op_Explicit(Docs.Money)~System.Int32[]"; [ "Docs"; "Money" ]; "op_Explicit"; 0; "Method" |]
-           [| "M:Docs.Money.op_Explicit(Docs.Money)~System.Int32[0:, 0:]"; [ "Docs"; "Money" ]; "op_Explicit"; 0; "Method" |]
+           [| "M:Docs.Money.op_Explicit(Docs.Money)~System.Int32[0:,0:]"; [ "Docs"; "Money" ]; "op_Explicit"; 0; "Method" |]
            [| "M:Docs.Money.op_Explicit(Docs.Money)~Docs.My Type-1"; [ "Docs"; "Money" ]; "op_Explicit"; 0; "Method" |] |]
 
     [<Theory>]
@@ -272,6 +272,28 @@ type T() =
     [<CompiledName("Conv")>]
     static member B(x: int) : int = 0"""
           [ "M:Docs.T.Conv(System.Int32)~System.String"; "M:Docs.T.Conv(System.Int32)~System.Int32" ] |]
+       [| """
+module Funcs =
+    /// A.
+    [<CompiledName("Conv")>]
+    let a (x: int) : string = ""
+    /// B.
+    [<CompiledName("Conv")>]
+    let b (x: int) : int = 0
+    /// Only one.
+    let c (x: int) : int = 0"""
+          [ "M:Docs.Funcs.Conv(System.Int32)~System.String"; "M:Docs.Funcs.Conv(System.Int32)~System.Int32"; "M:Docs.Funcs.c(System.Int32)" ] |]
+       [| """
+type Money() =
+    /// To 2D.
+    static member op_Explicit(m: Money) : int[,] = Array2D.zeroCreate 0 0
+    /// From 3D.
+    static member op_Implicit(m: int[,,]) : Money = Money()
+    /// To 1D.
+    static member op_Explicit(m: Money) : int[] = [||]"""
+          [ "M:Docs.Money.op_Explicit(Docs.Money)~System.Int32[0:,0:]"
+            "M:Docs.Money.op_Implicit(System.Int32[0:,0:,0:])~Docs.Money"
+            "M:Docs.Money.op_Explicit(Docs.Money)~System.Int32[]" ] |]
        [| """
 #nowarn "3535"
 type IConv<'T> =
