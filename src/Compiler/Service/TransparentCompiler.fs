@@ -236,12 +236,15 @@ module private TypeCheckingGraphProcessing =
     /// <summary>
     /// Process a graph of items.
     /// A version of 'GraphProcessing.processGraph' with a signature specific to type-checking.
+    /// The final fold reports the diagnostics of the finishers once, into the returned TcInfo. In it, the
+    /// ArtificialImplFile node of each signature in standInPositions stands in for the unchecked implementation file,
+    /// at that file's position.
     /// </summary>
     let processTypeCheckingGraph
         (graph: Graph<NodeToTypeCheck>)
         (work: NodeToTypeCheck -> TcInfo -> Async<Finisher<NodeToTypeCheck, TcInfo, PartialResult>>)
         (emptyState: TcInfo)
-        (includeArtificialImplFiles: bool)
+        (standInPositions: Map<FileIndex, FileIndex>)
         : Async<(int * PartialResult) list * TcInfo> =
         async {
 
@@ -272,32 +275,34 @@ module private TypeCheckingGraphProcessing =
 
             let! results = processGraphAsync graph workWrapper
 
-            let finalFileResults, state =
-                (([], emptyState),
-                 results
-                 |> Array.choose (fun (item, res) ->
-                     match item with
-                     | NodeToTypeCheck.ArtificialImplFile _ -> None
-                     | NodeToTypeCheck.PhysicalFile file -> Some(file, res)))
-                ||> Array.fold (fun (fileResults, state) (item, (_, Finisher(finisher = finisher))) ->
-                    let fileResult, state = finisher state
-                    (item, fileResult) :: fileResults, state)
+            let finalFold () =
+                let finalFoldLogger = CapturingDiagnosticsLogger("FinalFold")
+                use _ = new CompilationGlobalsScope(finalFoldLogger, BuildPhase.TypeCheck)
 
-            // When the implementation files that have a signature file were not type checked, their ArtificialImplFile
-            // nodes stand in for them: they add the signature to the implementation environment.
-            // They come after the physical files, so the signatures they need are in the state.
-            let state =
-                if includeArtificialImplFiles then
-                    results
-                    |> Array.choose (fun (item, (_, finisher)) ->
+                let finalFileResults, state =
+                    (([], emptyState),
+                     results
+                     |> Array.choose (fun (item, (_, finisher)) ->
+                         match item with
+                         | NodeToTypeCheck.PhysicalFile file -> Some(file, (item, finisher))
+                         | NodeToTypeCheck.ArtificialImplFile sigFile ->
+                             standInPositions
+                             |> Map.tryFind sigFile
+                             |> Option.map (fun implFile -> implFile, (item, finisher)))
+                     |> Array.sortBy (fun (position, (item, _)) -> position, item))
+                    ||> Array.fold (fun (fileResults, state) (_, (item, Finisher(finisher = finisher))) ->
+                        let fileResult, state = finisher state
+
                         match item with
-                        | NodeToTypeCheck.ArtificialImplFile _ -> Some finisher
-                        | NodeToTypeCheck.PhysicalFile _ -> None)
-                    |> Array.fold (fun state (Finisher(finisher = finisher)) -> finisher state |> snd) state
-                else
-                    state
+                        | NodeToTypeCheck.PhysicalFile file -> (file, fileResult) :: fileResults, state
+                        | NodeToTypeCheck.ArtificialImplFile _ -> fileResults, state)
 
-            return finalFileResults, state
+                finalFileResults,
+                { state with
+                    tcDiagnosticsRev = List.toArray finalFoldLogger.Diagnostics :: state.tcDiagnosticsRev
+                }
+
+            return finalFold ()
         }
 
 type CacheSizes =
@@ -1423,6 +1428,23 @@ type internal TransparentCompiler
             | _ -> None)
         |> Set
 
+    /// The signatures whose implementation file is not type checked, with the position of that implementation:
+    /// the one of the implementation file, or of the signature when the project has no implementation for it.
+    let getStandInPositions (projectSnapshot: ProjectSnapshotBase<_>) (checkedFiles: Graph<FileIndex>) : Map<FileIndex, FileIndex> =
+        let fileNames = List.toArray projectSnapshot.SourceFileNames
+
+        Map
+            [
+                for sigIdx, fileName in Seq.indexed fileNames do
+                    if fileName.EndsWith(".fsi", StringComparison.Ordinal) then
+                        let implFileName = fileName.Substring(0, fileName.Length - 1)
+
+                        match Array.tryFindIndex (fun name -> name = implFileName) fileNames with
+                        | Some implIdx when checkedFiles.ContainsKey implIdx -> ()
+                        | Some implIdx -> sigIdx, implIdx
+                        | None -> sigIdx, sigIdx
+            ]
+
     let removeImplFilesThatHaveSignatures keepLastFile (projectSnapshot: ProjectSnapshotBase<_>) (graph: Graph<FileIndex>) =
 
         let removeIndexes = getImplFilesThatHaveSignatures projectSnapshot
@@ -1796,7 +1818,7 @@ type internal TransparentCompiler
                         graph
                         (processGraphNode projectSnapshot bootstrapInfo dependencyFiles false)
                         bootstrapInfo.InitialTcInfo
-                        false
+                        (getStandInPositions projectSnapshot dependencyFiles)
 
                 let lastResult = results |> List.head |> snd
 
@@ -1986,7 +2008,7 @@ type internal TransparentCompiler
                         graph
                         (processGraphNode projectSnapshot bootstrapInfo dependencyFiles true)
                         bootstrapInfo.InitialTcInfo
-                        false
+                        Map.empty
 
                 return results, tcInfo, parseDiagnostics
             }
@@ -2017,7 +2039,7 @@ type internal TransparentCompiler
                     graph
                     (processGraphNode projectSnapshot bootstrapInfo dependencyFiles false)
                     bootstrapInfo.InitialTcInfo
-                    true
+                    (getStandInPositions projectSnapshot dependencyFiles)
 
             return results, tcInfo, parseDiagnostics
         }
