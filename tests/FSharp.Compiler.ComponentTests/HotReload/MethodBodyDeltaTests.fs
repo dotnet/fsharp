@@ -189,6 +189,49 @@ let ``A body edit applies through the runtime for two generations`` () =
 #endif
 
 [<Fact>]
+let ``The PDB delta preserves local scopes and imports for the updated method`` () =
+    let source value = (concatSource value).Replace("module Sample", "module Sample\nopen System\nlet other () = 0")
+    let original = compileImage "BodyEditScopes" (source 42)
+    let updated = compileImage "BodyEditScopes" (source 43)
+    let baseline = baselineOf original
+    let delta = emitted baseline updated [ "getValue" ]
+    let methodRow = baselineToken baseline original "getValue" &&& 0xFFFFFF
+    let methodHandle = MetadataTokens.MethodDefinitionHandle methodRow
+
+    let scopes (reader: MetadataReader) =
+        [
+            for handle in reader.GetLocalScopes methodHandle do
+                let scope = reader.GetLocalScope handle
+                let variables =
+                    [
+                        for variableHandle in scope.GetLocalVariables() do
+                            let variable = reader.GetLocalVariable variableHandle
+                            reader.GetString variable.Name, variable.Index, variable.Attributes
+                    ]
+
+                let imports = reader.GetImportScope scope.ImportScope
+                let targets =
+                    [
+                        for import in imports.GetImports() do
+                            match import.Kind with
+                            | ImportDefinitionKind.ImportNamespace -> yield System.Text.Encoding.UTF8.GetString(reader.GetBlobBytes import.TargetNamespace)
+                            | ImportDefinitionKind.ImportType -> yield string (MetadataTokens.GetToken import.TargetType)
+                            | kind -> failwith $"Unexpected import {kind}"
+                    ]
+
+                scope.StartOffset, scope.Length, variables, targets
+        ]
+
+    use fresh = MetadataReaderProvider.FromPortablePdbImage(ImmutableArray.Create<byte>(updated.Pdb))
+    use provider = MetadataReaderProvider.FromPortablePdbImage(ImmutableArray.Create<byte>(Option.get delta.Pdb))
+    let reader = provider.GetMetadataReader()
+    let expected = scopes (fresh.GetMetadataReader())
+    Assert.NotEmpty expected
+    Assert.True(methodRow > 1)
+    Assert.True((expected = scopes reader))
+    Assert.Equal<int list>([ 0x31000000 ||| methodRow ], reader.GetEditAndContinueMapEntries() |> Seq.map MetadataTokens.GetToken |> Seq.toList)
+
+[<Fact>]
 let ``A body edit keeps the method token and chains rows and generations`` () =
     let original = compileImage "BodyEditLayout" (concatSource 42)
     let baseline = baselineOf original

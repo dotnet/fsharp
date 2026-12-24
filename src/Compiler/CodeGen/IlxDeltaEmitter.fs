@@ -588,6 +588,8 @@ type private ReferenceRemapper
 
             (rowOf token <<< 2) ||| tag
 
+    member _.CodedIndex coded = remapCodedIndex coded
+
     member _.Entity freshToken = remapEntity freshToken
 
     member _.Signature(blob: byte[]) =
@@ -901,9 +903,107 @@ let private pdbContentIdProvider =
         let bytes = content |> Seq.collect _.GetBytes() |> Seq.toArray
         BlobContentId.FromHash(ImmutableArray.Create<byte>(sha256.ComputeHash bytes)))
 
+let private copyConstantSignature (freshPdb: MetadataReader) (references: ReferenceRemapper) (signature: BlobHandle) =
+    let mutable reader = freshPdb.GetBlobReader signature
+    let blob = BlobBuilder()
+    let mutable code = reader.ReadByte()
+
+    // Custom modifiers and class or value types carry TypeDefOrRef indices.
+    while code = 0x1Fuy || code = 0x20uy do
+        blob.WriteByte code
+        blob.WriteCompressedInteger(references.CodedIndex(reader.ReadCompressedInteger()))
+        code <- reader.ReadByte()
+
+    blob.WriteByte code
+
+    match code with
+    | 0x11uy
+    | 0x12uy -> blob.WriteCompressedInteger(references.CodedIndex(reader.ReadCompressedInteger()))
+    | _ -> ()
+
+    // An enum constant has a type index after its primitive value.
+    let size =
+        match code with
+        | 0x02uy
+        | 0x04uy
+        | 0x05uy -> 1
+        | 0x03uy
+        | 0x06uy
+        | 0x07uy -> 2
+        | 0x08uy
+        | 0x09uy -> 4
+        | 0x0Auy
+        | 0x0Buy -> 8
+        | _ -> reader.RemainingBytes
+
+    blob.WriteBytes(reader.ReadBytes size)
+
+    if reader.RemainingBytes > 0 then
+        blob.WriteCompressedInteger(references.CodedIndex(reader.ReadCompressedInteger()))
+
+    blob
+
+let private copyImports (freshPdb: MetadataReader) (metadata: MetadataBuilder) (references: ReferenceRemapper) (scope: ImportScope) =
+    let blob = BlobBuilder()
+
+    for import in scope.GetImports() do
+        blob.WriteByte(byte import.Kind)
+
+        match import.Kind with
+        | ImportDefinitionKind.ImportNamespace ->
+            let target = metadata.GetOrAddBlob(freshPdb.GetBlobBytes import.TargetNamespace)
+            blob.WriteCompressedInteger(MetadataTokens.GetHeapOffset target)
+        | ImportDefinitionKind.ImportType ->
+            let token = references.Entity(entityToken import.TargetType)
+            blob.WriteCompressedInteger(CodedIndex.TypeDefOrRef(MetadataTokens.EntityHandle token))
+        | kind -> refuse (BodyEditRefusal.UnsupportedConstruct $"a portable PDB import of kind {kind}")
+
+    metadata.GetOrAddBlob blob
+
+let private copyLocalScopes (freshPdb: MetadataReader) (metadata: MetadataBuilder) (references: ReferenceRemapper) methods =
+    let imports = Dictionary<ImportScopeHandle, ImportScopeHandle>()
+
+    let rec addImportScope (handle: ImportScopeHandle) =
+        match imports.TryGetValue handle with
+        | _ when handle.IsNil -> handle
+        | true, added -> added
+        | _ ->
+            let scope = freshPdb.GetImportScope handle
+            let parent = addImportScope scope.Parent
+
+            let added =
+                metadata.AddImportScope(parent, copyImports freshPdb metadata references scope)
+
+            imports[handle] <- added
+            added
+
+    for (emitted: EmittedMethod), _ in methods do
+        for handle in freshPdb.GetLocalScopes emitted.FreshHandle do
+            let scope = freshPdb.GetLocalScope handle
+
+            metadata.AddLocalScope(
+                MetadataTokens.MethodDefinitionHandle emitted.Row,
+                addImportScope scope.ImportScope,
+                MetadataTokens.LocalVariableHandle(metadata.GetRowCount TableIndex.LocalVariable + 1),
+                MetadataTokens.LocalConstantHandle(metadata.GetRowCount TableIndex.LocalConstant + 1),
+                scope.StartOffset,
+                scope.Length
+            )
+            |> ignore
+
+            for variableHandle in scope.GetLocalVariables() do
+                let variable = freshPdb.GetLocalVariable variableHandle
+                let name = metadata.GetOrAddString(freshPdb.GetString variable.Name)
+                metadata.AddLocalVariable(variable.Attributes, variable.Index, name) |> ignore
+
+            for constantHandle in scope.GetLocalConstants() do
+                let constant = freshPdb.GetLocalConstant constantHandle
+                let name = metadata.GetOrAddString(freshPdb.GetString constant.Name)
+                let signature = copyConstantSignature freshPdb references constant.Signature
+                metadata.AddLocalConstant(name, metadata.GetOrAddBlob signature) |> ignore
+
 // MethodDebugInformation rows must follow the metadata delta’s EncMap order.
-let private emitPdbDelta (freshPdb: MetadataReader) (methods: (EmittedMethod * int) list) =
-    let metadata = MetadataBuilder()
+let private buildPdbDelta (freshPdb: MetadataReader) (metadata: MetadataBuilder) (methods: (EmittedMethod * int) list) =
     let documents = Dictionary<DocumentHandle, DocumentHandle>()
 
     let addDocument (handle: DocumentHandle) =
@@ -958,13 +1058,14 @@ let private emitPdbDelta (freshPdb: MetadataReader) (methods: (EmittedMethod * i
 
         metadata.AddEncMapEntry(MetadataTokens.EntityHandle((0x31 <<< 24) ||| emitted.Row))
 
+    metadata
+
+let private serializePdbDelta (metadata: MetadataBuilder) (typeSystemRows: int[]) =
+    typeSystemRows[int TableIndex.EncLog] <- 0
+    typeSystemRows[int TableIndex.EncMap] <- 0
+
     let builder =
-        PortablePdbBuilder(
-            metadata,
-            ImmutableArray.Create<int>(Array.zeroCreate MetadataTokens.TableCount),
-            MethodDefinitionHandle(),
-            pdbContentIdProvider
-        )
+        PortablePdbBuilder(metadata, ImmutableArray.Create<int>(typeSystemRows), MethodDefinitionHandle(), pdbContentIdProvider)
 
     let blob = BlobBuilder()
     builder.Serialize blob |> ignore
@@ -1368,6 +1469,19 @@ type private Emission(request: MethodBodyDeltaRequest, original: PEReader, fresh
         let currentCounts =
             Array.init DeltaTokens.TableCount (fun index -> currentRowCount baseline (TableName.FromIndex index))
 
+        let debugMetadata =
+            baseline.PortablePdb
+            |> Option.map (fun _ ->
+                let pdbBytes = validateFreshPdb request.Image request.Pdb
+
+                use provider =
+                    MetadataReaderProvider.FromPortablePdbImage(ImmutableCollectionsMarshal.AsImmutableArray pdbBytes)
+
+                let freshPdb = provider.GetMetadataReader()
+                let metadata = MetadataBuilder()
+                copyLocalScopes freshPdb metadata references methods
+                buildPdbDelta freshPdb metadata methods)
+
         let metadataDelta =
             emitWithTypeDefinitions
                 (originalReader.GetString moduleDef.Name)
@@ -1404,14 +1518,8 @@ type private Emission(request: MethodBodyDeltaRequest, original: PEReader, fresh
                 currentCounts
 
         let pdb =
-            baseline.PortablePdb
-            |> Option.map (fun _ ->
-                let pdbBytes = validateFreshPdb request.Image request.Pdb
-
-                use provider =
-                    MetadataReaderProvider.FromPortablePdbImage(ImmutableCollectionsMarshal.AsImmutableArray pdbBytes)
-
-                emitPdbDelta (provider.GetMetadataReader()) methods)
+            debugMetadata
+            |> Option.map (fun metadata -> serializePdbDelta metadata (Array.copy metadataDelta.TableRowCounts))
 
         let added = Array.zeroCreate DeltaTokens.TableCount
 
