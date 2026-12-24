@@ -558,7 +558,7 @@ let ApplyAllOptimizations
     let assemblyOptData = Optimizer.UnionOptimizationInfos implFileOptDatas
     let tassembly = CheckedAssemblyAfterOptimization implFiles
     PrintWholeAssemblyImplementation tcConfig outfile "pass-end" (implFiles |> List.map (fun implFile -> implFile.ImplFile))
-    ReportTime tcConfig "Ending Optimizations"
+    ReportTime tcConfig "Check optimization errors"
     tassembly, assemblyOptData, optEnvFirstLoop
 
 //----------------------------------------------------------------------------

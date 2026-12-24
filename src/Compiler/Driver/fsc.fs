@@ -680,7 +680,7 @@ let main1
         TypeCheck(ctok, tcConfig, tcImports, tcGlobals, diagnosticsLogger, assemblyName, tcEnv0, openDecls0, inputs, exiter)
 
     AbortOnError(diagnosticsLogger, exiter)
-    ReportTime tcConfig "Typechecked"
+    ReportTime tcConfig "Check assembly attributes"
 
     Args(
         ctok,
