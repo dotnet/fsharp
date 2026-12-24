@@ -182,11 +182,10 @@ module internal PrintUtilities =
     /// <param name="tcref"></param>
     /// <param name="demangledPath">
     /// Used in the case the TyconRef is a nested type from another assembly which has generic type parameters in the path.
-    /// For example: System.Collections.Immutable.ImmutableArray&gt;'T&lt;.Builder
-    /// Lead to access path: System.Collections.Immutable.ImmutableArray`1
-    /// ImmutableArray`1 will be transformed to ImmutableArray&gt;'t&lt;
+    /// For example: System.Collections.Immutable.ImmutableArray&lt;'T&gt;.Builder
+    /// has access path System.Collections.Immutable.ImmutableArray`1; each segment is paired with the layouts of its type arguments.
     /// </param>
-    let layoutTyconRefImpl isAttribute (denv: DisplayEnv) (tcref: TyconRef) (demangledPath: string list option) =
+    let layoutTyconRefImpl isAttribute (denv: DisplayEnv) (tcref: TyconRef) (demangledPath: (string * Layout list) list option) =
 
         let prefix, denv = usePrefix denv tcref
         let isArray = not prefix && isArrayTyconRef denv.g tcref
@@ -219,19 +218,34 @@ module internal PrintUtilities =
         if denv.shortTypeNames then
             tyconTextL
         else
-            let path =
-                match demangledPath with
-                | Some path -> path
-                | None when denv.includeStaticParametersInTypeNames -> tcref.CompilationPath.DemangledPath
-                | None ->
-                    tcref.CompilationPath.DemangledPath
-                    |> List.map (fun s ->
-                        let i = s.IndexOf(',')
-                        if i <> -1 then s.Substring(0, i)+"<...>" // apparently has static params, shorten
-                        else s)
+            match demangledPath with
+            | Some segments ->
+                let shownCount = (trimmedPathByDisplayEnv denv (List.map fst segments)).Length
+                let layoutSegment (segment: string, genericArgsL) =
+                    match genericArgsL with
+                    | [] -> wordL (tagUnknownEntity segment)
+                    | _ ->
+                        wordL (tagUnknownEntity (segment.Substring(0, segment.IndexOf('`'))))
+                        ^^ SepL.leftAngle ^^ sepListL SepL.comma genericArgsL ^^ RightL.rightAngle
 
-            let pathText = trimPathByDisplayEnv denv path
-            if String.IsNullOrEmpty(pathText) then tyconTextL else leftL (tagUnknownEntity pathText) ^^ tyconTextL
+                let pathL =
+                    (emptyL, List.skip (segments.Length - shownCount) segments)
+                    ||> List.fold (fun accL segment -> accL ^^ layoutSegment segment ^^ SepL.dot)
+
+                pathL ^^ tyconTextL
+            | None ->
+                let path =
+                    if denv.includeStaticParametersInTypeNames then
+                        tcref.CompilationPath.DemangledPath
+                    else
+                        tcref.CompilationPath.DemangledPath
+                        |> List.map (fun s ->
+                            let i = s.IndexOf(',')
+                            if i <> -1 then s.Substring(0, i)+"<...>" // apparently has static params, shorten
+                            else s)
+
+                let pathText = trimPathByDisplayEnv denv path
+                if String.IsNullOrEmpty(pathText) then tyconTextL else leftL (tagUnknownEntity pathText) ^^ tyconTextL
 
     let layoutBuiltinAttribute (denv: DisplayEnv) (attrib: BuiltinAttribInfo) =
         let tcref = attrib.TyconRef
@@ -997,26 +1011,23 @@ module PrintTypes =
             let prefix, denv = usePrefix denv tc
             let demangledCompilationPathOpt, args =
                 let path = tc.CompilationPath.DemangledPath
-                if denv.shortTypeNames || not (path |> List.exists (fun s -> s.IndexOf('`') >= 0)) then
+                if not (path |> List.exists (fun s -> s.IndexOf('`') >= 0)) then
                     None, args
                 else
                     let path, skip =
                         (0, path)
-                        ||> List.mapFold (fun skip path ->
-                            // Verify the path does not contain a generic parameter count.
-                            // For example Foo`3 indicates that there are three parameters in args that belong to this path.
-                            let m = genericArityRegex.Match(path)
+                        ||> List.mapFold (fun skip segment ->
+                            // Foo`3 indicates that there are three parameters in args that belong to this segment.
+                            let m = genericArityRegex.Match(segment)
                             if not m.Success then
-                                path, skip
+                                (segment, []), skip
                             else
                                 let take = m.Value.Replace("`", "") |> int
-                                let genericArgs =
+                                let genericArgsL =
                                     List.skip skip args
                                     |> List.take take
-                                    |> List.map (layoutTypeWithInfoAndPrec denv env 2 >> showL)
-                                    |> String.concat ","
-                                    |> sprintf "<%s>"
-                                String.Concat(path.Substring(0, m.Index), genericArgs), (skip + take)
+                                    |> List.map (layoutTypeWithInfoAndPrec denv env 2)
+                                (segment, genericArgsL), (skip + take)
                         )
 
                     if skip = 0 then None, args else Some path, List.skip skip args

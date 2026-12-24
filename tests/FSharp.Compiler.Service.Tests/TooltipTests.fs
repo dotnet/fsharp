@@ -449,6 +449,11 @@ let ``Tooltip signature text`` (source: string, expected: string) =
     |> Assert.shouldBeEquivalentTo expected
 
 [<Fact>]
+let ``Enclosing type arguments keep their classification`` () =
+    Checker.getTooltip "module M\ntype MyType() = class end\nlet e{caret} = System.Collections.Generic.List<MyType>().GetEnumerator()"
+    |> assertNameTagInTooltip TextTag.Class "MyType"
+
+[<Fact>]
 let ``IL enum tooltip has no Struct attribute`` () =
     Checker.getTooltip "module M\nlet d = System.DayOfWeek{caret}.Monday"
     |> assertAndGetSingleToolTipText

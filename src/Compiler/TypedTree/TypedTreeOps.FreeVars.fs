@@ -1650,17 +1650,19 @@ module internal MemberRepresentation =
         | [] -> p2
         | _ :: t1 -> firstRem t1 (List.tail p2)
 
-    let trimPathByDisplayEnv denv path =
-        let findOpenedNamespace openedPath =
+    let trimmedPathByDisplayEnv denv path =
+        denv.openTopPathsSorted.Force()
+        |> List.tryPick (fun openedPath ->
             if firstEq openedPath path then
-                let t2 = firstRem openedPath path
-                if t2 <> [] then Some(textOfPath t2 + ".") else Some("")
+                Some(firstRem openedPath path)
             else
-                None
+                None)
+        |> Option.defaultValue path
 
-        match List.tryPick findOpenedNamespace (denv.openTopPathsSorted.Force()) with
-        | Some s -> s
-        | None -> if isNil path then "" else textOfPath path + "."
+    let trimPathByDisplayEnv denv path =
+        match trimmedPathByDisplayEnv denv path with
+        | [] -> ""
+        | path -> textOfPath path + "."
 
     let superOfTycon (g: TcGlobals) (tycon: Tycon) =
         match tycon.TypeContents.tcaug_super with

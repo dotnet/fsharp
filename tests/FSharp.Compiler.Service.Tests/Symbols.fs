@@ -1038,7 +1038,7 @@ type MyClass() =
                 m.LogicalName.StartsWith("get_") || m.LogicalName.StartsWith("set_")))
 
 module GetValSignatureText =
-    let private assertSignature (expected:string) source (lineNumber, column, line, identifier) =
+    let private assertSignatureWith (adjustContext: FSharpDisplayContext -> FSharpDisplayContext) (expected:string) source (lineNumber, column, line, identifier) =
         let _, checkResults = getParseAndCheckResults source
         let symbolUseOpt = checkResults.GetSymbolUseAtLocation(lineNumber, column, line, [ identifier ])
         match symbolUseOpt with
@@ -1047,11 +1047,21 @@ module GetValSignatureText =
             match symbolUse.Symbol with
             | :? FSharpMemberOrFunctionOrValue as mfv ->
                 let expected = expected.Replace("\r", "")
-                let signature = mfv.GetValSignatureText(symbolUse.DisplayContext, symbolUse.Range)
+                let signature = mfv.GetValSignatureText(adjustContext symbolUse.DisplayContext, symbolUse.Range)
                 if expected <> signature.Value then
                     printfn $"Expected:\n{expected}\n\n\nActual:\n{signature.Value}"
                 Assert.Equal(expected, signature.Value)
             | symbol -> failwith $"Expected FSharpMemberOrFunctionOrValue, got %A{symbol}"
+
+    let private assertSignature = assertSignatureWith id
+
+    [<Fact>]
+    let ``Short type names drop enclosing type arguments`` () =
+        assertSignatureWith
+            _.WithShortTypeNames(true)
+            "val a: x: KeyCollection -> unit"
+            "let a (x: System.Collections.Generic.Dictionary<int, string>.KeyCollection) = ()"
+            (1, 4, "let a (x: System.Collections.Generic.Dictionary<int, string>.KeyCollection) = ()", "a")
 
     [<Fact>]
     let ``Signature text for let binding`` () =

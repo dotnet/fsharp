@@ -377,6 +377,9 @@ module internal MemberRepresentation =
 
     val qualifiedInterfaceImplementationName: TcGlobals -> TType -> string -> string
 
+    /// The part of the path not covered by an opened namespace or module.
+    val trimmedPathByDisplayEnv: DisplayEnv -> string list -> string list
+
     val trimPathByDisplayEnv: DisplayEnv -> string list -> string
 
     val prefixOfStaticReq: TyparStaticReq -> string
