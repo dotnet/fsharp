@@ -74,7 +74,8 @@ type InlayTypeHints(parseResults: FSharpParseFileResults, symbol: FSharpMemberOr
         let isNotAnnotatedManually =
             not (
                 parseResults.IsTypeAnnotationGivenAtPosition adjustedRangeStart
-                || parseResults.IsTypeAnnotationGivenAtPosition symbolUse.Range.Start
+                || isOptionalParameter
+                   && parseResults.IsTypeAnnotationGivenAtPosition symbolUse.Range.Start
             )
 
         let isNotAfterDot = symbolUse.IsFromDefinition && not symbol.IsMemberThisValue
