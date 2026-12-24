@@ -197,24 +197,9 @@
         <target state="translated">Mostra i nodi struttura e comprimibili per il codice F#</target>
         <note />
       </trans-unit>
-      <trans-unit id="Time_until_stale_completion">
-        <source>Time until stale results are used (in milliseconds)</source>
-        <target state="translated">Intervallo di utilizzo dei risultati non aggiornati (in millisecondi)</target>
-        <note />
-      </trans-unit>
-      <trans-unit id="IntelliSense_Performance">
-        <source>IntelliSense Performance Options</source>
-        <target state="translated">Opzioni per le prestazioni IntelliSense</target>
-        <note />
-      </trans-unit>
       <trans-unit id="Project_Performance">
         <source>F# Project and Caching Performance Options</source>
         <target state="translated">Opzioni per le prestazioni di memorizzazione nella cache e progetti F#</target>
-        <note />
-      </trans-unit>
-      <trans-unit id="Enable_Stale_IntelliSense_Results">
-        <source>Enable stale data for IntelliSense features</source>
-        <target state="translated">Abilita dati non aggiornati per le funzionalità IntelliSense</target>
         <note />
       </trans-unit>
       <trans-unit id="Tooltip_in_memory_cross_project_references">

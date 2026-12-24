@@ -197,24 +197,9 @@
         <target state="translated">F# kodu için ana hattı ve daraltılabilir düğümleri göster</target>
         <note />
       </trans-unit>
-      <trans-unit id="Time_until_stale_completion">
-        <source>Time until stale results are used (in milliseconds)</source>
-        <target state="translated">Eski sonuçların kullanılması için geçecek süre (milisaniye cinsinden)</target>
-        <note />
-      </trans-unit>
-      <trans-unit id="IntelliSense_Performance">
-        <source>IntelliSense Performance Options</source>
-        <target state="translated">IntelliSense Performans Seçenekleri</target>
-        <note />
-      </trans-unit>
       <trans-unit id="Project_Performance">
         <source>F# Project and Caching Performance Options</source>
         <target state="translated">F# Proje ve Önbelleğe Alma Performansı Seçenekleri</target>
-        <note />
-      </trans-unit>
-      <trans-unit id="Enable_Stale_IntelliSense_Results">
-        <source>Enable stale data for IntelliSense features</source>
-        <target state="translated">IntelliSense özellikleri için eski verileri etkinleştir</target>
         <note />
       </trans-unit>
       <trans-unit id="Tooltip_in_memory_cross_project_references">
