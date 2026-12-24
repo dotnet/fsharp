@@ -10930,18 +10930,19 @@ and TcMethodApplication
             let reportedNamedArg =
                 match preArgumentTypeCheckingCalledMethGroup with
                 | [] -> None
-                | [ cmeth ] -> cmeth.UnassignedNamedArgs |> List.tryHead |> Option.map _.Name
-                | cmeths ->
+                | [ cmeth ] -> cmeth.UnassignedNamedArgs |> List.tryHead
+                | cmeth :: _ as cmeths ->
                     cmeths
                     |> List.map (fun cmeth -> cmeth.UnassignedNamedArgs |> List.map _.Name |> Set.ofList)
                     |> Set.intersectMany
                     |> Seq.tryHead
+                    |> Option.bind (fun name -> cmeth.UnassignedNamedArgs |> List.tryFind (fun arg -> arg.Name = name))
 
             match reportedNamedArg with
-            | Some name when not isCheckingAttributeCall ->
-                match env.NameEnv.eUnqualifiedItems.TryFind name with
+            | Some arg when not isCheckingAttributeCall && not arg.CallerArg.IsExplicitOptional ->
+                match env.NameEnv.eUnqualifiedItems.TryFind arg.Name with
                 | Some(Item.Value _) ->
-                    Some(RichText.concat [ text; RichText.mkText Environment.NewLine; FSComp.SR.csNamedArgumentMayBeEqualityTest(RichText.mkParameter name) ])
+                    Some(RichText.concat [ text; RichText.mkText Environment.NewLine; FSComp.SR.csNamedArgumentMayBeEqualityTest(RichText.mkParameter (NormalizeIdentifierBackticks arg.Name)) ])
                 | _ -> None
             | _ -> None
 

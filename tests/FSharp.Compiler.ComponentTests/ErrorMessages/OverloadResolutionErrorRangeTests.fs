@@ -349,6 +349,25 @@ TryOut.Works(y = true)
 """,
            (Error 495, Line 4, Col 14, Line 4, Col 15, "The member or object constructor 'Works' has no argument or settable return property 'y'. The required signature is static member TryOut.Works: condition: bool -> unit."))
 
+          "9517-explicit-optional",
+          ("""
+type T =
+    static member M(?condition: bool) = ()
+let x = true
+T.M(?x = Some true)
+""",
+           (Error 495, Line 5, Col 6, Line 5, Col 7, "The member or object constructor 'M' has no argument or settable return property 'x'. The required signature is static member T.M: ?condition: bool -> unit."))
+
+          "9517-escaped-name",
+          ("""
+type TryOut =
+    static member Works(condition: bool) = ()
+let ``open`` = 0.5
+TryOut.Works(``open`` = 0.5)
+""",
+           (Error 495, Line 5, Col 14, Line 5, Col 22, "The member or object constructor 'Works' has no argument or settable return property 'open'. The required signature is static member TryOut.Works: condition: bool -> unit."
+            + equalityHint "``open``"))
+
           "9517-hint-names-reported-arg",
           ("""
 type Assert =
@@ -418,6 +437,8 @@ Candidates:
 [<InlineData("9517-equal-arity")>]
 [<InlineData("9517-single")>]
 [<InlineData("9517-not-a-value")>]
+[<InlineData("9517-explicit-optional")>]
+[<InlineData("9517-escaped-name")>]
 [<InlineData("9517-hint-names-reported-arg")>]
 [<InlineData("9517-attribute")>]
 [<InlineData("10564")>]
