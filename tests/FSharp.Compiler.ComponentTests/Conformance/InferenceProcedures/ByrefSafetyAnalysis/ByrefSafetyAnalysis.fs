@@ -1397,6 +1397,73 @@ let tryRead (s: byref<Span<int>>) =
     let mutable v = 0
     if Lib.TryRead(&s, &v) then v else 0
 """             []
+            case "preview" """
+module M
+open System
+let alias () =
+    let mutable x = 1
+    let s = Span<int>(&x)
+    let r = &s[0]
+    let r2 = &r
+    r2 + 1
+let aliasReturned () : Span<int> =
+    let mutable x = 1
+    let s = Span<int>(&x)
+    let r = &s[0]
+    let r2 = &r
+    Span<int>(&r2)
+"""             [ 15, 5, 15, 19 ]
+            case "preview" """
+module M
+open System
+let pick (arr: int[]) : Span<int> =
+    let mutable x = 1
+    Span<int>(&Lib.Pick(Span<int>(&x), &arr[0]))
+"""             []
+            case "preview" """
+module M
+open System
+type Base() =
+    member _.View(r: byref<int>) : Span<int> = Span<int>(&r)
+type Derived() =
+    inherit Base()
+    member _.Leak() : Span<int> =
+        let mutable x = 1
+        base.View(&x)
+type CsDerived() =
+    inherit CsBase()
+    member _.Leak(dst: byref<Span<int>>) =
+        let mutable x = 1
+        base.Set(&dst, Span<int>(&x))
+"""             [ 10, 9, 10, 22; 15, 9, 15, 38 ]
+            case "preview" """
+module M
+open System
+let pass (s: byref<Span<int>>) : byref<Span<int>> = &s
+let mutateAfterAlias () : Span<int> =
+    let mutable x = 1
+    let mutable s = Span<int>()
+    let r = &pass &s
+    s <- Span<int>(&x)
+    r
+"""             [ 10, 5, 10, 6 ]
+            case "preview" """
+module M
+open System
+let heapOut (n: outref<int>) (arr: 'T[]) : Span<'T> =
+    n <- 0
+    Span<'T>(arr)
+let useGeneric (arr: int[]) : Span<int> =
+    let mutable n = 0
+    heapOut &n arr
+type G<'T>() =
+    member _.HeapOut(n: outref<int>, arr: 'T[]) : Span<'T> =
+        n <- 0
+        Span<'T>(arr)
+let useGenericMember (g: G<int>) (arr: int[]) : Span<int> =
+    let mutable n = 0
+    g.HeapOut(&n, arr)
+"""             []
             case "11.0" """module M
 open System
 let direct () : Span<int> =
@@ -1419,7 +1486,9 @@ public static class Lib {
     public static Span<int> Copy(scoped ref Span<int> s) => s;
     public static Span<int> ScopedAddr(scoped ref int x) => default;
     public static bool TryRead(ref Span<int> s, ref int result) { result = s.Length; return true; }
+    public static ref int Pick(scoped Span<int> ignored, ref int value) => ref value;
 }
+public class CsBase { public void Set(ref Span<int> dst, Span<int> src) { dst = src; } }
 public class Inst {
     public Span<int> Out(out int x) { x = 0; return default; }
     public Span<int> Scoped(scoped ref int x) => default;
