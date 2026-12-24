@@ -637,6 +637,11 @@ type internal ReadLineConsole() =
                     match interrupt with
                     | Some interrupt ->
                         interrupt ()
+
+                        // The handler's message goes to stderr, which may be redirected or not yet hooked up.
+                        if Console.CursorLeft <> 0 then
+                            Console.WriteLine()
+
                         null
                     | None ->
                         Console.Write("\n" + x.Prompt)
