@@ -263,6 +263,7 @@ let processRecord (recd:MyRecordFullOfWrongStuff<Span<Span<Uri>>>) =
     [<InlineData("let y (s: seq<Span<int>>) = ()")>]
     [<InlineData("let z (r: byref<Span<int>>) = ()")>]
     [<InlineData("let m () = C.M<Span<int>>()")>]
+    [<InlineData("let m () = C.M<Action<Span<int>>>()")>]
     [<InlineData("let m () = G<Span<int>>.M()")>]
     [<InlineData("let a (x: Action<TypedReference>) = ()")>]
     [<InlineData("let a (x: Action<ArgIterator>) = ()")>]
