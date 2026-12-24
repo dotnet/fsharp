@@ -109,6 +109,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Reference Include="System.ComponentModel.Composition" />
     <Reference Include="System.Runtime.Caching" />
   </ItemGroup>
 
