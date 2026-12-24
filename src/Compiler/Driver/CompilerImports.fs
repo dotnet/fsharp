@@ -1302,6 +1302,71 @@ let TcGlobalsForTcConfig (tcConfig: TcConfig) (g: TcGlobals) =
                     )
             )
 
+// Other flows wait for and reuse an in-flight implicit load of a name. The flow running it gets no result
+// instead, as its pool-thread fixups can ask again for a name the load did not register.
+[<Sealed>]
+type ImplicitLoads() =
+    let inFlight =
+        ConcurrentDictionary<string, Threading.Tasks.Task<unit>>(StringComparer.Ordinal)
+
+    let ofThisFlow = Threading.AsyncLocal<string list voption>()
+
+    // Edges from an in-flight load to the loads it cannot finish before: those nested in it and those it waits for.
+    // A flow does not wait when its edge would close a cycle, as no load in that cycle could finish.
+    // Locking this list also makes claiming a load in inFlight atomic with the cycle check.
+    let dependencies = ResizeArray<struct (string * string)>()
+
+    static member DependsOn(dependencies: ResizeArray<struct (string * string)>, target: string, name: string) =
+        let visited = HashSet<string>(StringComparer.Ordinal)
+
+        let rec dependsOn name =
+            name = target
+            || visited.Add name
+               && dependencies
+                  |> Seq.exists (fun struct (dependent, dependency) -> dependent = name && dependsOn dependency)
+
+        dependsOn name
+
+    member _.LoadOnce(assemblyName: string, load: unit -> unit) =
+        let outerLoads = ofThisFlow.Value |> ValueOption.defaultValue []
+
+        if not (List.contains assemblyName outerLoads) then
+            let owned = Threading.Tasks.TaskCompletionSource<unit>()
+
+            let running, edge =
+                lock dependencies (fun () ->
+                    let running = inFlight.GetOrAdd(assemblyName, owned.Task)
+
+                    match outerLoads with
+                    | [] -> ValueSome running, ValueNone
+                    | outer :: _ when
+                        not (obj.ReferenceEquals(running, owned.Task))
+                        && ImplicitLoads.DependsOn(dependencies, outer, assemblyName)
+                        ->
+                        ValueNone, ValueNone
+                    | outer :: _ ->
+                        let edge = struct (outer, assemblyName)
+                        dependencies.Add edge
+                        ValueSome running, ValueSome edge)
+
+            try
+                match running with
+                | ValueNone -> ()
+                | ValueSome running when not (obj.ReferenceEquals(running, owned.Task)) -> running.Wait()
+                | ValueSome _ ->
+                    ofThisFlow.Value <- ValueSome(assemblyName :: outerLoads)
+
+                    try
+                        load ()
+                    finally
+                        ofThisFlow.Value <- ValueSome outerLoads
+                        inFlight.TryRemove assemblyName |> ignore
+                        owned.SetResult()
+            finally
+                match edge with
+                | ValueSome edge -> lock dependencies (fun () -> dependencies.Remove edge |> ignore)
+                | ValueNone -> ()
+
 //----------------------------------------------------------------------------
 // TcImports
 //--------------------------------------------------------------------------
@@ -1522,62 +1587,7 @@ and [<Sealed>] TcImports
             [| thunks, fixup |], ccuRegistrations)
         |> runFixups
 
-    // Other flows wait for and reuse an in-flight implicit load of a name. The flow running it gets no result
-    // instead, as its pool-thread fixups can ask again for a name the load did not register.
-    let implicitLoadsInFlight =
-        ConcurrentDictionary<string, Threading.Tasks.Task<unit>>(StringComparer.Ordinal)
-
-    let implicitLoadsOfThisFlow = Threading.AsyncLocal<string list voption>()
-
-    // Edges from an in-flight load to the loads it cannot finish before: those nested in it and those it waits for.
-    // A flow does not wait when its edge would close a cycle, as no load in that cycle could finish.
-    // Locking this list also makes claiming a load in implicitLoadsInFlight atomic with the cycle check.
-    let implicitLoadDependencies = ResizeArray<struct (string * string)>()
-
-    let rec implicitLoadDependsOn target name =
-        name = target
-        || implicitLoadDependencies
-           |> Seq.exists (fun struct (dependent, dependency) -> dependent = name && implicitLoadDependsOn target dependency)
-
-    let loadImplicitlyOnce assemblyName load =
-        let ofThisFlow = implicitLoadsOfThisFlow.Value |> ValueOption.defaultValue []
-
-        if not (List.contains assemblyName ofThisFlow) then
-            let owned = Threading.Tasks.TaskCompletionSource<unit>()
-
-            let inFlight, edge =
-                lock implicitLoadDependencies (fun () ->
-                    let inFlight = implicitLoadsInFlight.GetOrAdd(assemblyName, owned.Task)
-
-                    match ofThisFlow with
-                    | [] -> ValueSome inFlight, ValueNone
-                    | outer :: _ when
-                        not (obj.ReferenceEquals(inFlight, owned.Task))
-                        && implicitLoadDependsOn outer assemblyName
-                        ->
-                        ValueNone, ValueNone
-                    | outer :: _ ->
-                        let edge = struct (outer, assemblyName)
-                        implicitLoadDependencies.Add edge
-                        ValueSome inFlight, ValueSome edge)
-
-            try
-                match inFlight with
-                | ValueNone -> ()
-                | ValueSome inFlight when not (obj.ReferenceEquals(inFlight, owned.Task)) -> inFlight.Wait()
-                | ValueSome _ ->
-                    implicitLoadsOfThisFlow.Value <- ValueSome(assemblyName :: ofThisFlow)
-
-                    try
-                        load ()
-                    finally
-                        implicitLoadsOfThisFlow.Value <- ValueSome ofThisFlow
-                        implicitLoadsInFlight.TryRemove assemblyName |> ignore
-                        owned.SetResult()
-            finally
-                match edge with
-                | ValueSome edge -> lock implicitLoadDependencies (fun () -> implicitLoadDependencies.Remove edge |> ignore)
-                | ValueNone -> ()
+    let implicitLoads = ImplicitLoads()
 
     let availableToOptionalCcu =
         function
@@ -2930,9 +2940,12 @@ and [<Sealed>] TcImports
                 tcImports.TryFindExistingFullyQualifiedPathBySimpleAssemblyName assemblyName
                 |> Option.defaultValue (assemblyName + ".dll")
 
-            loadImplicitlyOnce assemblyName (fun () ->
-                if not (tcImports.IsAlreadyRegistered assemblyName) && not (tryFile dllPath) then
-                    tryFile (assemblyName + ".exe") |> ignore)
+            implicitLoads.LoadOnce(
+                assemblyName,
+                fun () ->
+                    if not (tcImports.IsAlreadyRegistered assemblyName) && not (tryFile dllPath) then
+                        tryFile (assemblyName + ".exe") |> ignore
+            )
 
 #if !NO_TYPEPROVIDERS
     member tcImports.TryFindProviderGeneratedAssemblyByName(ctok, assemblyName: string) : Assembly option =
