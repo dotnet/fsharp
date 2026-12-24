@@ -2,10 +2,21 @@
 
 namespace FSharp.Editor.Tests
 
+open System
+open System.Reflection
+open System.Runtime.InteropServices
+open System.Runtime.Remoting
+open System.Runtime.Remoting.Messaging
+open System.Runtime.Remoting.Proxies
 open System.Threading
+open System.Threading.Tasks
+open Microsoft.VisualStudio
 open Microsoft.VisualStudio.FSharp.Editor
 open Microsoft.VisualStudio.FSharp.Editor.QuickInfo
+open Microsoft.VisualStudio.Shell
+open Microsoft.VisualStudio.Shell.Interop
 open Xunit
+open FSharp.Test
 open FSharp.Editor.Tests.Helpers
 open Microsoft.VisualStudio.FSharp.Editor.CancellableTasks
 
@@ -658,3 +669,159 @@ match 4 with
 
         Assert.Contains(expected, actual)
         ()
+
+// ServiceProvider.GlobalProvider and the SolutionEvents singleton are process-wide, so no other test may observe the stubs installed here.
+[<Collection(nameof NotThreadSafeResourceCollection)>]
+module QuickInfoXmlDocumentationCache =
+
+    let private staticField (owner: Type) name =
+        match owner.GetField(name, BindingFlags.NonPublic ||| BindingFlags.Static) with
+        | null -> failwith $"{owner.FullName}.{name} not found"
+        | field -> field
+
+    let private globalProviderField () =
+        staticField typeof<ServiceProvider> "globalProvider"
+
+    let private solutionEventsField () =
+        staticField typeof<Events.SingletonEventSource<Events.SolutionEvents>> "_instance"
+
+    let private readShellGlobals () =
+        let solutionEvents =
+            solutionEventsField().GetValue null :?> Lazy<Events.SolutionEvents>
+
+        [
+            globalProviderField().GetValue null
+            box solutionEvents
+            box solutionEvents.IsValueCreated
+        ]
+
+    let private isolatedShellGlobals () =
+        let globalProvider = globalProviderField().GetValue null
+        let solutionEvents = solutionEventsField().GetValue null
+        // CreateFromSetSite only installs its provider when none is set.
+        globalProviderField().SetValue(null, null)
+        solutionEventsField().SetValue(null, Lazy<Events.SolutionEvents>())
+
+        { new IDisposable with
+            member _.Dispose() =
+                globalProviderField().SetValue(null, globalProvider)
+                solutionEventsField().SetValue(null, solutionEvents)
+        }
+
+    let private appendDocumentationConcurrently () =
+        use _ = isolatedShellGlobals ()
+        let timeout = TimeSpan.FromSeconds 5.
+        use bothMissed = new Barrier(2)
+        use firstCached = new ManualResetEventSlim()
+        let arrivals = ref 0
+        let failedWaits = ref 0
+
+        let require waitSucceeded =
+            if not waitSucceeded then
+                Interlocked.Increment failedWaits |> ignore
+
+        let index =
+            { new IVsXMLMemberIndex with
+                member _.BuildMemberIndex() = VSConstants.S_OK
+
+                member _.ParseMemberSignature(_, _) =
+                    firstCached.Set()
+                    VSConstants.E_FAIL
+
+                member _.GetMemberXML(_, _) = VSConstants.E_NOTIMPL
+                member _.GetMemberDataFromXML(_, _) = VSConstants.E_NOTIMPL
+            }
+
+        let service =
+            { new IVsXMLMemberIndexService with
+                member _.CreateXMLMemberIndex(_, idx) =
+                    bothMissed.SignalAndWait timeout |> require
+
+                    if Interlocked.Increment arrivals = 2 then
+                        firstCached.Wait timeout |> require
+
+                    idx <- index
+                    VSConstants.S_OK
+
+                member _.GetMemberDataFromXML(_, _) = VSConstants.E_NOTIMPL
+            }
+
+        // Provider's constructor subscribes to SolutionEvents, which needs SVsSolution from a sited global service provider.
+        let stub =
+            { new RealProxy(typeof<IVsSolution>) with
+                member _.Invoke msg =
+                    let call = msg :?> IMethodCallMessage
+                    let returnType = (call.MethodBase :?> MethodInfo).ReturnType
+
+                    let result =
+                        if returnType = typeof<int> then
+                            box VSConstants.S_OK
+                        elif returnType.IsValueType then
+                            Activator.CreateInstance returnType
+                        else
+                            null
+
+                    ReturnMessage(result, call.Args, call.ArgCount, null, call)
+              interface IRemotingTypeInfo with
+                  member _.TypeName = null
+
+                  member _.TypeName
+                      with set _ = ()
+
+                  member _.CanCastTo(_, _) = true
+            }
+                .GetTransparentProxy()
+
+        use _ =
+            ServiceProvider.CreateFromSetSite(
+                { new OLE.Interop.IServiceProvider with
+                    member _.QueryService(guidService, _, ppvObject) =
+                        if
+                            guidService = typeof<SVsSolution>.GUID
+                            || guidService = typeof<SVsActivityLog>.GUID
+                        then
+                            ppvObject <- Marshal.GetIUnknownForObject stub
+                            VSConstants.S_OK
+                        else
+                            ppvObject <- 0n
+                            VSConstants.E_NOINTERFACE
+                }
+            )
+
+        let builder = XmlDocumentation.Provider(service) :> IDocumentationBuilder
+        let collector = TextSanitizingCollector(ignore) :> ITaggedTextCollector
+
+        let appendDocumentation () =
+            builder.AppendDocumentation(collector, collector, "A.dll", "M:A.B", false, false, false, None)
+
+        let start () =
+            Task.Factory.StartNew(Action appendDocumentation, TaskCreationOptions.LongRunning)
+
+        [| start (); start () |] |> Task.WaitAll
+        failedWaits.Value
+
+    [<Fact>]
+    let ``Issue 18738 - Concurrent AppendDocumentation for the same assembly does not throw`` () =
+        let shellGlobalsBefore = readShellGlobals ()
+        Assert.Equal(0, appendDocumentationConcurrently ())
+        Assert.Equal<obj list>(shellGlobalsBefore, readShellGlobals ())
+
+    [<Fact>]
+    let ``Issue 18738 - Regression test ignores an already sited global provider`` () =
+        let globalProvider = globalProviderField().GetValue null
+
+        let foreignProvider =
+            new ServiceProvider(
+                { new OLE.Interop.IServiceProvider with
+                    member _.QueryService(_, _, ppvObject) =
+                        ppvObject <- 0n
+                        VSConstants.E_NOINTERFACE
+                }
+            )
+
+        try
+            globalProviderField().SetValue(null, foreignProvider)
+            Assert.Equal(0, appendDocumentationConcurrently ())
+            Assert.Same(foreignProvider, globalProviderField().GetValue null)
+        finally
+            globalProviderField().SetValue(null, globalProvider)
