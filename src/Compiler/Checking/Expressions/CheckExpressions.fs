@@ -666,30 +666,41 @@ let UnifyFunctionTypeAndRecover extraInfo (cenv: cenv) denv mFunExpr ty =
         let resultTy = NewInferenceType g
         domainTy, resultTy
 
-/// The source text of a negative numeric literal, e.g. '-1L' or '-1.0'.
+/// The source text of a numeric literal written with a leading '-', e.g. '-1L' or '-1.0'.
+/// A hex, octal or binary literal such as '0xFFFFFFFF' can also decode to a negative value, but its
+/// width is never below the shortest negative hex spelling of its type ('0x80000000'), so only a
+/// shorter decimal spelling that exactly fills the literal's range proves a written minus.
 [<return: Struct>]
-let (|NegativeNumber|_|) synConst =
+let (|WrittenNegativeNumber|_|) synExpr =
     let floatText (text: string) = if text.IndexOfAny [| '.'; 'E' |] >= 0 then text else text + ".0"
     let invariant = System.Globalization.CultureInfo.InvariantCulture
 
-    match synConst with
-    | SynConst.SByte n when n < 0y -> ValueSome(string n + "y")
-    | SynConst.Int16 n when n < 0s -> ValueSome(string n + "s")
-    | SynConst.Int32 n when n < 0 -> ValueSome(string n)
-    | SynConst.Int64 n when n < 0L -> ValueSome(string n + "L")
-    | SynConst.IntPtr n when n < 0L -> ValueSome(string n + "n")
-    | SynConst.Single n when n < 0.0f -> ValueSome(floatText (n.ToString("R", invariant)) + "f")
-    | SynConst.Double n when n < 0.0 -> ValueSome(floatText (n.ToString("R", invariant)))
-    | SynConst.Decimal n when n < 0M -> ValueSome(string n + "M")
-    | SynConst.UserNum(value, suffix) when value.StartsWithOrdinal "-" -> ValueSome(value + suffix)
+    match synExpr with
+    | SynExpr.Const(synConst, m) when m.StartLine = m.EndLine ->
+        let textAndShortestHexWidth =
+            match synConst with
+            | SynConst.SByte n when n < 0y -> ValueSome(string n + "y", "0x80y".Length)
+            | SynConst.Int16 n when n < 0s -> ValueSome(string n + "s", "0x8000s".Length)
+            | SynConst.Int32 n when n < 0 -> ValueSome(string n, "0x80000000".Length)
+            | SynConst.Int64 n when n < 0L -> ValueSome(string n + "L", "0x8000000000000000L".Length)
+            | SynConst.IntPtr n when n < 0L -> ValueSome(string n + "n", "0x8000000000000000n".Length)
+            | SynConst.Single n when n < 0.0f -> ValueSome(floatText (n.ToString("R", invariant)) + "f", "0x80000000lf".Length)
+            | SynConst.Double n when n < 0.0 -> ValueSome(floatText (n.ToString("R", invariant)), "0x8000000000000000LF".Length)
+            | SynConst.Decimal n when n < 0M -> ValueSome(string n + "M", Int32.MaxValue)
+            | SynConst.UserNum(value, suffix) when value.StartsWithOrdinal "-" -> ValueSome(value + suffix, Int32.MaxValue)
+            | _ -> ValueNone
+
+        match textAndShortestHexWidth with
+        | ValueSome(text, shortestHexWidth) when text.Length < shortestHexWidth && m.EndColumn - m.StartColumn = text.Length ->
+            ValueSome text
+        | _ -> ValueNone
     | _ -> ValueNone
 
 /// Explains a syntactic shape behind applying 'synArg' to a non-function.
 /// 'argDomainTy' is the parameter type that received the last argument of 'synLeftExpr', if known.
 let NotAFunctionHintOfSyntax g (env: TcEnv) argDomainTy synLeftExprOpt synArg =
     match synLeftExprOpt, synArg with
-    | _, SynExpr.Const(NegativeNumber argText, m) when m.StartLine = m.EndLine && m.EndColumn - m.StartColumn = argText.Length ->
-        ValueSome(NotAFunctionHint.NegativeArg argText)
+    | _, WrittenNegativeNumber argText -> ValueSome(NotAFunctionHint.NegativeArg argText)
     | _, SynExpr.App(_, false, SingleIdent opId, (LongOrSingleIdent(false, SynLongIdent(id = lid), None, _) as operand), _)
         when opId.idText = "op_UnaryNegation" && posEq opId.idRange.End operand.Range.Start ->
         ValueSome(NotAFunctionHint.NegativeArg("-" + textOfLid lid))

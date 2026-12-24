@@ -500,6 +500,11 @@ let f () : string = struct(1, 2)
     [<InlineData("let y = -2\nlet r = 5 -y", 3, "'-y' is a unary negation", true)>]
     [<InlineData("let x = 5\nlet r = x 0xffffffff", 3, "negat", false)>]
     [<InlineData("let x = 5\nlet r = x 0b11111111y", 3, "negat", false)>]
+    [<InlineData("let x = 5\nlet r = x 0x80y", 3, "negat", false)>]
+    [<InlineData("let x = 5\nlet r = x 0x8000s", 3, "negat", false)>]
+    [<InlineData("let x = 5\nlet r = x 0x80000000l", 3, "negat", false)>]
+    [<InlineData("let x = 5\nlet r = x 0xD0000000", 3, "negat", false)>]
+    [<InlineData("let g (x: int) = x\nlet fs = [ g ]\nlet a: int list = fs", 1, "function type", true)>]
     [<InlineData("let xs: int list = []\nlet ys: (int -> int) list = xs", 1, "function type", false)>]
     let ``Function application hints`` (source: string) (errorNumber: int) (hint: string) (hintExpected: bool) =
         FSharp source
