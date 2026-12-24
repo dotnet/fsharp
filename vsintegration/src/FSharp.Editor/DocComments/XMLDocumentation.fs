@@ -23,11 +23,18 @@ type internal ITaggedTextCollector =
     abstract IsEmpty: bool
     abstract StartXMLDoc: unit -> unit
 
+type internal ExternalLinkTaggedText(text: string, uri: Uri) =
+    inherit TaggedText(TextTag.Text, text)
+    member _.Uri = uri
+
 type internal TextSanitizingCollector(collector, ?lineLimit: int) =
     let mutable isEmpty = true
     let mutable endsWithLineBreak = false
     let mutable count = 0
     let mutable startXmlDoc = false
+    let mutable endsWithSpace = false
+    // a link's trailing space, emitted only if something other than a line break or a space follows
+    let mutable pendingSpace = false
 
     let addTaggedTextEntry (text: TaggedText) =
         match lineLimit with
@@ -36,8 +43,18 @@ type internal TextSanitizingCollector(collector, ?lineLimit: int) =
             collector (tagText "...")
             count <- count + 1
         | _ ->
+            if pendingSpace then
+                pendingSpace <- false
+
+                if
+                    text.Tag <> TextTag.LineBreak
+                    && not (text.Text.StartsWith(" ", StringComparison.Ordinal))
+                then
+                    collector (tagText " ")
+
             isEmpty <- false
             endsWithLineBreak <- text.Tag = TextTag.LineBreak
+            endsWithSpace <- text.Text.EndsWith(" ", StringComparison.Ordinal)
 
             if endsWithLineBreak then
                 count <- count + 1
@@ -82,8 +99,20 @@ type internal TextSanitizingCollector(collector, ?lineLimit: int) =
             match lineLimit with
             | Some lineLimit when lineLimit < count -> ()
             | _ ->
-                match taggedText.Tag with
-                | TextTag.Text -> reportTextLines taggedText.Text
+                match taggedText with
+                | :? ExternalLinkTaggedText as link ->
+                    let text = link.Text
+
+                    if
+                        not (startXmlDoc || isEmpty || endsWithLineBreak || endsWithSpace)
+                        && text.StartsWith(" ", StringComparison.Ordinal)
+                    then
+                        addTaggedTextEntry (tagText " ")
+
+                    startXmlDoc <- false
+                    addTaggedTextEntry (ExternalLinkTaggedText(text.Trim(), link.Uri))
+                    pendingSpace <- text.EndsWith(" ", StringComparison.Ordinal)
+                | _ when taggedText.Tag = TextTag.Text -> reportTextLines taggedText.Text
                 | _ ->
                     // a keyword or a name that opens the doc is its first visible token, so the text after it keeps its space
                     if taggedText.Tag <> TextTag.LineBreak then
@@ -158,6 +187,18 @@ module internal XmlDocumentation =
     open System.Xml
     open System.Xml.Linq
 
+    let private tagLink (href: string) (innerText: string) =
+        let text =
+            if String.IsNullOrWhiteSpace innerText then
+                href
+            else
+                Regex.Replace(innerText, @"\s+", " ")
+
+        match Uri.TryCreate(href, UriKind.Absolute) with
+        | true, uri when uri.Scheme = Uri.UriSchemeHttp || uri.Scheme = Uri.UriSchemeHttps ->
+            ExternalLinkTaggedText(text, uri) :> TaggedText
+        | _ -> tagText text
+
     let rec private WriteElement (collector: ITaggedTextCollector) (n: XNode) =
         match n.NodeType with
         | XmlNodeType.Text -> WriteText collector (n :?> XText)
@@ -167,8 +208,11 @@ module internal XmlDocumentation =
             match el.Name.LocalName with
             | "see"
             | "seealso" ->
-                for attr in el.Attributes() do
-                    WriteAttribute collector attr "cref" (WriteTypeName collector)
+                match el.Attribute(XName.op_Implicit "href") with
+                | null ->
+                    for attr in el.Attributes() do
+                        WriteAttribute collector attr "cref" (WriteTypeName collector)
+                | href -> collector.Add(tagLink href.Value el.Value)
             | "paramref"
             | "typeref" ->
                 for attr in el.Attributes() do
