@@ -159,9 +159,11 @@ let ``A cancelled queued waiter leaves the lock with its holder`` () =
     use cts = new CancellationTokenSource()
 
     // The semaphore starts held, so the acquisition queues before it is cancelled.
+    // Settling it here makes withLock decide whether to release before the count is checked.
     let queueThenCancel (ct: CancellationToken) =
         let entered = semaphore.WaitAsync ct
         cts.Cancel()
+        entered.ContinueWith(ignore).Wait timeout |> shouldBeTrue
         entered
 
     let waiting = IncrementalBuild.withLock queueThenCancel (fun () -> semaphore.Release() |> ignore) (async { failwith "Ran without the lock" })
@@ -187,16 +189,22 @@ let ``Cancellation does not block on an acquisition that is still pending`` () =
     let cancelled = IncrementalBuild.withLock enterThenCancel (fun () -> released.Release() |> ignore) (async { failwith "Ran under a cancelled token" })
 
     // The caller's scheduler stays busy until the lock is freed, so the release must not be queued to it.
+    let started = TaskCompletionSource<Task<unit>>()
+
     let freedWhileCallerBusy () =
-        let task = Async.StartImmediateAsTask(cancelled, cts.Token)
-
-        try
-            (task :> Task).ContinueWith(ignore, TaskScheduler.Default).Wait timeout |> shouldBeTrue
-            task.IsCanceled |> shouldBeTrue
-        finally
-            Task.Run(fun () -> semaphore.Release() |> ignore).Wait()
-
+        started.SetResult(Async.StartImmediateAsTask(cancelled, cts.Token))
         released.Wait timeout
 
     let exclusive = ConcurrentExclusiveSchedulerPair().ExclusiveScheduler
-    Task.Factory.StartNew(freedWhileCallerBusy, CancellationToken.None, TaskCreationOptions.None, exclusive).Result |> shouldBeTrue
+    let worker = Task.Factory.StartNew(freedWhileCallerBusy, CancellationToken.None, TaskCreationOptions.None, exclusive)
+
+    try
+        started.Task.Wait timeout |> shouldBeTrue
+        let task = started.Task.Result
+        (task :> Task).ContinueWith(ignore, TaskScheduler.Default).Wait timeout |> shouldBeTrue
+        task.IsCanceled |> shouldBeTrue
+    finally
+        semaphore.Release() |> ignore
+        worker.Wait timeout |> ignore
+
+    worker.Result |> shouldBeTrue
