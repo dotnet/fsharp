@@ -93,24 +93,36 @@ module private NamespaceModuleConversion =
             ValueSome head.idText
         | _ -> ValueNone
 
-    let private declaredNames (decls: SynModuleDecl list) =
-        HashSet<string>(
-            seq {
-                for decl in decls do
-                    match decl with
-                    | SynModuleDecl.NestedModule(moduleInfo = info) -> (List.last info.LongIdent).idText
-                    | SynModuleDecl.ModuleAbbrev(ident = ident) -> ident.idText
-                    | SynModuleDecl.Types(typeDefns = typeDefns) ->
-                        for SynTypeDefn(typeInfo = info) in typeDefns do
-                            (List.last info.LongIdent).idText
-                    | _ -> ()
-            },
-            StringComparer.Ordinal
-        )
+    let private isAutoOpen (SynComponentInfo(attributes = attributeLists)) =
+        attributeLists
+        |> List.exists (fun attributeList ->
+            attributeList.Attributes
+            |> List.exists (fun attribute ->
+                match (List.last attribute.TypeName.LongIdent).idText with
+                | "AutoOpen"
+                | "AutoOpenAttribute" -> true
+                | _ -> false))
+
+    // The names of an `[<AutoOpen>]` module are in scope beside it as well.
+    let rec private declaredNames (decls: SynModuleDecl list) : string seq =
+        seq {
+            for decl in decls do
+                match decl with
+                | SynModuleDecl.NestedModule(moduleInfo = info; decls = nested) ->
+                    (List.last info.LongIdent).idText
+
+                    if isAutoOpen info then
+                        yield! declaredNames nested
+                | SynModuleDecl.ModuleAbbrev(ident = ident) -> ident.idText
+                | SynModuleDecl.Types(typeDefns = typeDefns) ->
+                    for SynTypeDefn(typeInfo = info) in typeDefns do
+                        (List.last info.LongIdent).idText
+                | _ -> ()
+        }
 
     // In a recursive module the opens see what the module declares, so a declaration can capture an open's path.
     let private opensStayResolved (opens: SynModuleDecl list) (declarations: SynModuleDecl list) =
-        let names = declaredNames declarations
+        let names = HashSet<string>(declaredNames declarations, StringComparer.Ordinal)
 
         opens
         |> List.forall (fun decl ->

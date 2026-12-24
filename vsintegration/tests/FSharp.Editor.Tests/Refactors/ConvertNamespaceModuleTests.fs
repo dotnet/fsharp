@@ -500,6 +500,8 @@ module C =
 [<InlineData("namespace A.B\n\nopen System\n\nmodule rec C =\n    [<RequireQualifiedAccess>]\n    module System =\n        let y = 2\n\n    let x = 1\n",
              "namespace")>]
 [<InlineData("namespace rec A.B\n\nopen System\n\nmodule C =\n    type System =\n        { Y: int }\n\n    let x = 1\n", "namespace")>]
+[<InlineData("namespace rec A\n\nopen X\n\nmodule M =\n    [<AutoOpen>]\n    module Inner =\n        module X =\n            let y = 2\n\n    let x = 1\n",
+             "namespace")>]
 let ``No action`` (code: string, marker: string) = Assert.Empty(actionsAt code marker)
 
 [<Fact>]
