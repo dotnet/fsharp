@@ -128,3 +128,12 @@ module HeyHo =
     let ``a backticked identifier highlights no more than its name when the pattern spells it in more characters`` () =
         // "o" with a combining diaeresis is canonically equivalent to "\u00f6", but one character longer.
         Assert.Equal<string>([ "\u00f6!" ], highlightedTextIn "module M\nlet ``\u00f6!`` = 1" "\u00f6!" "o\u0308!")
+
+    [<Theory>]
+    [<InlineData("\u00f6!tail", "o\u0308!", "\u00f6!")>]
+    [<InlineData("\u00f6tail", "o\u0308t", "\u00f6t")>]
+    [<InlineData("o\u0308!tail", "\u00f6!", "o\u0308!")>]
+    let ``a highlight covers just what matched when the pattern spells the characters the other way``
+        (name: string, pattern: string, expected: string)
+        =
+        Assert.Equal<string>([ expected ], highlightedTextIn $"module M\nlet ``{name}`` = 1" name pattern)

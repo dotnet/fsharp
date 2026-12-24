@@ -9,6 +9,7 @@ open System.Collections.Immutable
 open System.Collections.Concurrent
 open System.Threading.Tasks
 open System.Globalization
+open System.Text
 
 open Microsoft.CodeAnalysis
 open Microsoft.CodeAnalysis.ExternalAccess.FSharp.Navigation
@@ -55,9 +56,9 @@ type internal FSharpNavigableItemsCache
         | _ -> ValueNone
 
     member _.CreateMatcherFor(searchPattern: string) =
-        let patternMatcher =
+        let createPatternMatcher (pattern: string) =
             patternMatcherFactory.CreatePatternMatcher(
-                searchPattern,
+                pattern,
                 PatternMatcherCreationOptions(
                     cultureInfo = CultureInfo.CurrentUICulture,
                     flags =
@@ -69,8 +70,7 @@ type internal FSharpNavigableItemsCache
 
         // The results window highlights spans of the name, but the matcher reports them in the candidate it was
         // given, which carries the container before the name: keep the ones inside the name, at its own offsets.
-        // The matcher compares canonically equivalent text, so a span can run past a name that spells the same
-        // characters in fewer code units: it is cut to the name.
+        // A name that mixes composed and decomposed characters can be shorter than a span: it is cut to the name.
         let spansOfName (name: string) (offset: int) (m: PatternMatch) =
             [|
                 for span in m.MatchedSpans do
@@ -83,10 +83,23 @@ type internal FSharpNavigableItemsCache
             |> ImmutableArray.CreateRange
             |> m.WithMatchedSpans
 
+        // Canonically equivalent text matches, but a match is as long as the pattern: the pattern is spelled as the
+        // name is, composed or decomposed, so that the highlight covers just what matched.
+        let composed = searchPattern.Normalize NormalizationForm.FormC
+        let decomposed = searchPattern.Normalize NormalizationForm.FormD
+        let composedMatcher = createPatternMatcher composed
+        let decomposedMatcher = lazy (createPatternMatcher decomposed)
+
         fun (item: NavigableItem) ->
             // PatternMatcher will not match operators and some backtick escaped identifiers.
             // To handle them, we fall back to simple substring match.
             let name = item.Name
+
+            let struct (searchPattern, patternMatcher) =
+                if composed = decomposed || name.IsNormalized NormalizationForm.FormC then
+                    struct (composed, composedMatcher)
+                else
+                    struct (decomposed, decomposedMatcher.Value)
 
             if item.NeedsBackticks then
                 let matchedSpan start =
