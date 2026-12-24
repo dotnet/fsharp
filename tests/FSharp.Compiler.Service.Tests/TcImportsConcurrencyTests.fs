@@ -447,6 +447,7 @@ let ``Implicitly loading a file whose assembly refers to the file's name returns
 [<InlineData("resolvable")>]
 [<InlineData("loadedOverBaseCopy")>]
 [<InlineData("promotedBySibling")>]
+[<InlineData("promotedThroughAnotherSystemAssemblyBySibling")>]
 [<InlineData("transitivelyResolvable")>]
 [<InlineData("typeProvider")>]
 let ``A system assembly is imported in the project unless the framework base binds what it refers to as the project does``
@@ -480,8 +481,11 @@ let ``A system assembly is imported in the project unless the framework base bin
             else
                 ""
 
-        compileLibrary sysDir "LibSys" $"module LibSys\n{providerAttribute}let f (t: LibDep.T) = t.X\n" [ libDep ]
-        |> ignore
+        let libSys =
+            compileLibrary sysDir "LibSys" $"module LibSys\n{providerAttribute}let f (t: LibDep.T) = t.X\ntype S = {{ V: int }}\n" [ libDep ]
+
+        // LibSys2 refers to LibSys only, which refers to LibDep
+        compileLibrary sysDir "LibSys2" "module LibSys2\nlet g (s: LibSys.S) = s.V\n" [ libSys ] |> ignore
 
         let configure references includes (builder: TcConfigBuilder) =
             for r in references do
@@ -500,27 +504,37 @@ let ``A system assembly is imported in the project unless the framework base bin
                 let framework = framework [ sysDir; depDir ]
                 findCcu framework.Base.Value "LibDep" |> resolvedCcu |> ignore
                 buildSiblingTcImportsWith framework (configure [ ownLibDep ] [ sysDir ])
-            | "promotedBySibling" ->
+            | "promotedBySibling"
+            | "promotedThroughAnotherSystemAssemblyBySibling" ->
                 let framework = framework [ sysDir; depDir ]
+                let promoted = if case = "promotedBySibling" then "LibSys" else "LibSys2"
 
-                findCcu (buildSiblingTcImportsWith framework (configure [] [ sysDir; depDir ])) "LibSys"
+                findCcu (buildSiblingTcImportsWith framework (configure [] [ sysDir; depDir ])) promoted
                 |> resolvedCcu
                 |> ignore
 
-                Assert.Equal(1, importCount framework.Base.Value "LibSys")
-                buildSiblingTcImportsWith framework (configure [ ownLibDep ] [ sysDir ])
+                Assert.Equal(1, importCount framework.Base.Value promoted)
+                let tcImports = buildSiblingTcImportsWith framework (configure [ ownLibDep ] [ sysDir ])
+
+                if promoted = "LibSys2" then
+                    let baseLibSys2 = resolvedCcu (findCcu framework.Base.Value promoted)
+                    Assert.NotSame(baseLibSys2.Contents, (resolvedCcu (findCcu tcImports promoted)).Contents)
+
+                tcImports
             | "transitivelyResolvable" ->
                 buildSiblingTcImportsWith (framework [ sysDir; depDir ]) (configure [] [ sysDir; depDir; leafDir ])
             | _ -> buildSiblingTcImportsWith (framework [ sysDir; depDir ]) (configure [] [ sysDir; depDir ])
 
         let libSys = resolvedCcu (findCcu tcImports "LibSys")
 
-        if case <> "promotedBySibling" then
+        let promotedBySibling = case.StartsWith("promoted", StringComparison.Ordinal)
+
+        if not promotedBySibling then
             Assert.Equal(0, importCount tcImports.Base.Value "LibSys")
 
         let projectLibDep = (resolvedCcu (findCcu tcImports "LibDep")).FileName
 
-        if case = "loadedOverBaseCopy" || case = "promotedBySibling" then
+        if case = "loadedOverBaseCopy" || promotedBySibling then
             Assert.Equal(Some ownLibDep, projectLibDep)
 
         Assert.Equal(projectLibDep, (argumentTypeCcu libSys "LibSys" "f").FileName))

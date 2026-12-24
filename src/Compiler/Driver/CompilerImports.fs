@@ -1325,6 +1325,7 @@ type ImplicitLoadLock() =
         | ValueSome h -> obj.ReferenceEquals(h, this)
         | ValueNone -> false
 
+    /// Runs load holding the lock, or not at all if this flow is already loading assemblyName into layer
     member this.Run(layer: int64, assemblyName: string, load) =
         if this.IsHeld then
             runOnce layer assemblyName load
@@ -1344,6 +1345,9 @@ type ImplicitLoadLock() =
         if this.IsHeld then
             pending[assemblyName] <- ()
 
+    member _.IsPending assemblyName = pending.ContainsKey assemblyName
+
+    /// Waits for the load in flight that registered assemblyName, unless this flow is part of it
     member this.AwaitPending assemblyName =
         if pending.ContainsKey assemblyName && not this.IsHeld then
             gate.Wait()
@@ -1352,7 +1356,7 @@ type ImplicitLoadLock() =
 /// What a layer binds an assembly name to
 [<RequireQualifiedAccess; Struct>]
 type AssemblyBinding =
-    | Registered of layer: int64 * file: string
+    | Registered of layer: int64 * file: string * implicitly: bool
     | Resolved of path: string
     | Unbound
 
@@ -1573,14 +1577,14 @@ and [<Sealed>] TcImports
     // Each thunk stays queued until it is resolved, so a pass running alongside another, or after a registration
     // that another pass missed, still sees it. The fixups run outside tciLock: they can implicitly load an
     // assembly, which waits for a load in flight. Overlapping fixups of a thunk are made atomic in FixupUnresolvedThunks.
-    let fixupOrphanCcus () =
+    let fixupOrphanCcusOf (isAffected: CcuThunk -> bool) =
         let contents =
             tciLock.AcquireLock(fun tcitok ->
                 RequireTcImportsLock(tcitok, ccuThunks)
                 ccuThunks.ToArray())
 
         for ccuThunk, func in contents do
-            if ccuThunk.IsUnresolvedReference then
+            if ccuThunk.IsUnresolvedReference && isAffected ccuThunk then
                 func ()
 
         tciLock.AcquireLock(fun tcitok ->
@@ -1588,6 +1592,8 @@ and [<Sealed>] TcImports
 
             ccuThunks.RemoveAll(fun (ccuThunk, _) -> not ccuThunk.IsUnresolvedReference)
             |> ignore)
+
+    let fixupOrphanCcus () = fixupOrphanCcusOf (fun _ -> true)
 
     static let ccuHasType (ccu: CcuThunk) (nsname: string list) (tname: string) (publicOnly: bool) =
         let matchNameSpace (entityOpt: Entity option) n =
@@ -1656,7 +1662,7 @@ and [<Sealed>] TcImports
 
     member _.IsDisposed = disposal.IsDisposed
 
-    member _.FixupOrphanCcus() = fixupOrphanCcus ()
+    member _.FixupOrphanCcusOf isAffected = fixupOrphanCcusOf isAffected
 
     member _.RegisteredImplicitly(assemblyName: string) =
         implicitlyRegistered.ContainsKey assemblyName
@@ -1735,7 +1741,7 @@ and [<Sealed>] TcImports
         match
             tcImports.TryFindRegistered(ctok, _.DllTable, (fun dll -> Some dll.FileName), assemblyName, await = false, decide = false)
         with
-        | Some(struct (owner, dll)) -> AssemblyBinding.Registered(owner.Stamp, dll.FileName)
+        | Some(struct (owner, dll)) -> AssemblyBinding.Registered(owner.Stamp, dll.FileName, owner.RegisteredImplicitly assemblyName)
         | None ->
             match
                 tcImports.TryFindExistingFullyQualifiedPathBySimpleAssemblyName(ctok, assemblyName)
@@ -1760,7 +1766,8 @@ and [<Sealed>] TcImports
 
                        binding = tcImports.BindingOf(ctok, aref.Name)
                        && (match binding with
-                           | AssemblyBinding.Resolved path -> sharesFile path
+                           | AssemblyBinding.Resolved path
+                           | AssemblyBinding.Registered(_, path, true) -> sharesFile path
                            | _ -> true)))
 
         sharesFile fileName
@@ -1806,7 +1813,7 @@ and [<Sealed>] TcImports
                 ])
 
         for dependent in live do
-            dependent.FixupOrphanCcus()
+            dependent.FixupOrphanCcusOf(fun thunk -> implicitLoadLock.IsPending thunk.AssemblyName)
 
     member _.GetDllInfos() : ImportedBinary list =
         tciLock.AcquireLock(fun tcitok ->
