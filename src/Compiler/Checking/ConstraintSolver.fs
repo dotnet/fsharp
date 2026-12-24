@@ -4236,21 +4236,22 @@ let AddCxTypeEqualsType contextInfo denv css m expected actual =
         ErrorD
     |> RaiseOperationResult
 
-let private SolvedReportingWarnings f trace =
+let UndoIfFailed f =
+    let trace = Trace.New()
     let res =
         try
             f trace
             |> CheckNoErrorsAndGetWarnings
         with e -> None
     match res with
-    | None -> false
+    | None ->
+        // Don't report warnings if we failed
+        trace.Undo()
+        false
     | Some (warns, _) ->
+        // Report warnings if we succeeded
         ReportWarnings warns
         true
-
-let UndoIfFailed f =
-    let trace = Trace.New()
-    SolvedReportingWarnings f trace || (trace.Undo(); false)
 
 let UndoIfFailedOrWarnings f =
     let trace = Trace.New()
@@ -4294,10 +4295,15 @@ let AddCxTypeMustSubsumeTypeUndoIfFailed denv css m ty1 ty2 =
         SolveTypeSubsumesTypeKeepAbbrevs csenv 0 m (WithTrace trace) None ty1 ty2)
 
 let AddCxTypeMustSubsumeTypeWithTrace denv css m trace ty1 ty2 =
-    trace |> SolvedReportingWarnings (fun trace ->
-        let csenv = MakeConstraintSolverEnv ContextInfo.NoContext css m denv
-        let csenv = { csenv with ErrorOnFailedMemberConstraintResolution = true }
-        SolveTypeSubsumesTypeKeepAbbrevs csenv 0 m (WithTrace trace) None ty1 ty2)
+    let csenv = MakeConstraintSolverEnv ContextInfo.NoContext css m denv
+    let csenv = { csenv with ErrorOnFailedMemberConstraintResolution = true }
+    try
+        SolveTypeSubsumesTypeKeepAbbrevs csenv 0 m (WithTrace trace) None ty1 ty2
+        |> CheckNoErrorsAndGetWarnings
+        |> Option.map fst
+    with
+    | :? System.OperationCanceledException -> reraise ()
+    | _ -> None
 
 let AddCxTypeMustSubsumeTypeMatchingOnlyUndoIfFailed denv css m extraRigidTypars ty1 ty2 =
     UndoIfFailed (fun trace ->

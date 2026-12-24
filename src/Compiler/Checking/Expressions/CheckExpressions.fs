@@ -3415,12 +3415,17 @@ let AnalyzeArbitraryExprAsEnumerable (cenv: cenv) (env: TcEnv) localAlloc m expr
         | [[]] -> false
         | _ -> true
 
-    let tryTypeWithTrace trace (exprToSearchForGetEnumeratorAndItem, tyToSearchForGetEnumeratorAndItem) =
+    let tryTypeWithTrace trace (deferredWarnings: ResizeArray<exn>) (exprToSearchForGetEnumeratorAndItem, tyToSearchForGetEnumeratorAndItem) =
         // The extended type's type parameters are method type parameters of an extension member, so link them to the receiver
         let extensionAppliesTo (minfo: MethInfo) minst objTy =
             not minfo.IsExtensionMember ||
             match minfo.GetObjArgTypes(cenv.amap, m, minst) with
-            | [ thisTy ] -> AddCxTypeMustSubsumeTypeWithTrace env.DisplayEnv cenv.css m trace thisTy objTy
+            | [ thisTy ] ->
+                match AddCxTypeMustSubsumeTypeWithTrace env.DisplayEnv cenv.css m trace thisTy objTy with
+                | Some warns ->
+                    deferredWarnings.AddRange warns
+                    true
+                | None -> false
             | _ -> true
 
         match findMethInfo true m "GetEnumerator" tyToSearchForGetEnumeratorAndItem with
@@ -3530,9 +3535,15 @@ let AnalyzeArbitraryExprAsEnumerable (cenv: cenv) (env: TcEnv) localAlloc m expr
 
         Result(enumeratorVar, enumeratorExpr, getEnumeratorRetTy, enumElemTy, getEnumExpr, getEnumTy, guardExpr, guardTy, currentExpr)
 
-    // A failed pattern attempt undoes its receiver constraints so the seq<_>/IEnumerable probes start afresh
+    // A failed pattern attempt undoes its receiver constraints and drops their warnings so the seq<_>/IEnumerable probes start afresh
     let tryType exprAndTy =
-        NoTrace.CollectThenUndoOrCommit (function Result _ -> true | Exception _ -> false) (fun trace -> tryTypeWithTrace trace exprAndTy)
+        let deferredWarnings = ResizeArray()
+        let res =
+            NoTrace.CollectThenUndoOrCommit (function Result _ -> true | Exception _ -> false) (fun trace -> tryTypeWithTrace trace deferredWarnings exprAndTy)
+        match res with
+        | Result _ -> ReportWarnings (List.ofSeq deferredWarnings)
+        | Exception _ -> ()
+        res
 
     // First try the original known static type
     match (if isArray1DTy g exprTy then Exception (Failure "") else tryType (expr, exprTy)) with
