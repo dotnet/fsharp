@@ -425,6 +425,10 @@ type cenv =
 
       inlineBaseCallsForExport: bool
 
+      /// Preparing the body of an inline function for export that consumers must inline, e.g. to resolve
+      /// its traits, so it cannot itself be called instead.
+      exportingMustInline: bool
+
       scope: CcuThunk
 
       localInternalVals: Dictionary<Stamp, ValInfo>
@@ -452,6 +456,14 @@ type cenv =
       forcedInlineVals: Dictionary<Stamp, bool>
 
       signatureHidingInfo: SignatureHidingInfo
+
+      /// Vals the signature makes non-public, although public in the implementation.
+      signatureNarrowedVals: Zset<Val>
+
+      /// Inline functions from another assembly whose copied bodies took the address of a module-level mutable,
+      /// keyed by that mutable, with the range they were copied to. Reported once optimization shows the
+      /// address-taking code survived.
+      inlinedFieldAddressTakers: Dictionary<Stamp, ResizeArray<struct (range * string)>>
     }
 
     override x.ToString() = "<cenv>"
@@ -1527,6 +1539,33 @@ let AbstractOptimizationInfoToEssentials =
 let usesMethodLocalConstructsOrProtectedField cenv (fvs: FreeVars) expr =
     fvs.UsesMethodLocalConstructs
     || (fvs.ContainsILFieldAccess && AccessibilityLogic.exprReferencesProtectedILField cenv.amap expr)
+
+[<return: Struct>]
+let (|AddressOfStaticField|_|) g includeLocal expr =
+    match expr with
+    | Expr.Op(TOp.LValueOp(LAddrOf _, vref), _, _, m) when
+        (includeLocal || not vref.IsLocalRef) && IsCompiledAsStaticPropertyWithField g vref.Deref
+        ->
+        ValueSome(struct (vref, m))
+    | _ -> ValueNone
+
+/// Folds over each module-level mutable whose address the expression takes, considering only other
+/// assemblies' unless includeLocal.
+let foldAddressesOfStaticFields g includeLocal folder state expr =
+    let exprFolder =
+        { ExprFolder0 with
+            exprIntercept =
+                fun _recurseF noInterceptF acc e ->
+                    match e with
+                    | AddressOfStaticField g includeLocal (vref, m) -> folder acc vref m
+                    | _ -> noInterceptF acc e }
+
+    FoldExpr exprFolder state expr
+
+/// True if the expression takes the address of a module-level mutable whose internal backing field is
+/// inaccessible where the expression may end up: another assembly's, or any in an exported must-inline body.
+let takesAddressOfInaccessibleStaticField cenv expr =
+    foldAddressesOfStaticFields cenv.g cenv.exportingMustInline (fun _ _ _ -> true) false expr
 
 /// Hide information because of a "let ... in ..." or "let rec ... in ... "
 let AbstractExprInfoByVars (cenv: cenv) (boundVars: Val list, boundTyVars) ivalue =
@@ -2741,6 +2780,29 @@ let shouldForceInlineInDebug cenv env (vref: ValRef) : bool =
 
     HasForcedInlineBody cenv env vref
 
+/// A trait-constrained function cannot be called; it must be inlined to resolve its traits.
+let valHasTraitConstraints g (vref: ValRef) =
+    let tps, _ = tryDestForallTy g vref.Type
+    not (List.isEmpty (GetTraitConstraintInfosOfTypars g tps))
+
+/// When preparing an inline body for export, a call left in it must be callable by its consumers.
+let isCallableFromExportedInline cenv (vref: ValRef) =
+    cenv.optimizing
+    || (vref.Accessibility.IsPublic
+        && not (cenv.signatureHidingInfo.HiddenVals.Contains vref.Deref)
+        && not (cenv.signatureNarrowedVals.Contains vref.Deref))
+
+let valMustBeInlined cenv env (vref: ValRef) =
+    valHasTraitConstraints cenv.g vref || shouldForceInlineInDebug cenv env vref
+
+/// An inline function whose body takes the address of a module-level mutable is called rather than inlined
+/// where that field is inaccessible, unless it can only be inlined.
+let shouldCallInlineTakingFieldAddress cenv env (vref: ValRef) body =
+    (not vref.IsLocalRef || cenv.exportingMustInline)
+    && isCallableFromExportedInline cenv vref
+    && not (valMustBeInlined cenv env vref)
+    && takesAddressOfInaccessibleStaticField cenv body
+
 /// `let p = f a b`, p an [<InlineIfLambda>] parameter binding whose right-hand side is an under-applied
 /// call to a known-arity value.
 [<return: Struct>]
@@ -3623,7 +3685,25 @@ and TryOptimizeVal cenv env (vOpt: ValRef option, shouldInline, inlineIfLambda, 
         let fvs = freeInExpr CollectLocals expr
         if usesMethodLocalConstructsOrProtectedField cenv fvs expr then
             None
+        // An [<InlineIfLambda>] callback can always be called instead.
+        elif not shouldInline && takesAddressOfInaccessibleStaticField cenv expr then
+            None
         else
+            match vOpt with
+            | Some vref when shouldInline && not vref.IsLocalRef ->
+                let record () (field: ValRef) _ =
+                    let takers =
+                        match cenv.inlinedFieldAddressTakers.TryGetValue field.Deref.Stamp with
+                        | true, takers -> takers
+                        | _ ->
+                            let takers = ResizeArray()
+                            cenv.inlinedFieldAddressTakers[field.Deref.Stamp] <- takers
+                            takers
+                    takers.Add(struct (m, vref.DisplayName))
+
+                foldAddressesOfStaticFields g false record () expr
+            | _ -> ()
+
             let exprCopy = CopyExprForInlining cenv inlineIfLambda expr m
             Some exprCopy
 
@@ -3665,7 +3745,17 @@ and OptimizeVal cenv env expr (v: ValRef, m) =
 
     let valInfoForVal = GetInfoForVal cenv env m v
 
-    match TryOptimizeVal cenv env (Some v, v.ShouldInline, v.InlineIfLambda, valInfoForVal.ValExprInfo, m) with
+    let callInstead =
+        v.ShouldInline
+        && match stripValue valInfoForVal.ValExprInfo with
+           | CurriedLambdaValue (_, _, _, body, _) -> shouldCallInlineTakingFieldAddress cenv env v body
+           | _ -> false
+
+    let inlined =
+        if callInstead then None
+        else TryOptimizeVal cenv env (Some v, v.ShouldInline, v.InlineIfLambda, valInfoForVal.ValExprInfo, m)
+
+    match inlined with
     | Some e ->
        // don't reoptimize inlined lambdas until they get applied to something
        match e with
@@ -3684,7 +3774,7 @@ and OptimizeVal cenv env expr (v: ValRef, m) =
     | None ->
        // As in GetInfoForLocalValue: a failed inline is only an error when optimizing for this
        // site, not when the body is merely being prepared for export.
-       if cenv.optimizing && cenv.settings.alwaysInline then
+       if cenv.optimizing && cenv.settings.alwaysInline && not callInstead then
            if v.ShouldInline then
                 match valInfoForVal.ValExprInfo with
                 | UnknownValue -> error(Error(FSComp.SR.optFailedToInlineValue(richTextOfValName g v.Deref), m))
@@ -4017,9 +4107,7 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
              || (not alwaysInline
                  && vref.ShouldInline
                  && not (shouldForceInlineInDebug cenv env vref)) ->
-        let hasNoTraits =
-            let tps, _ = tryDestForallTy g vref.Type
-            GetTraitConstraintInfosOfTypars g tps |> List.isEmpty
+        let hasNoTraits = not (valHasTraitConstraints g vref)
 
         // Direct-calling an SRTP callee is only safe when every tyarg is a bare typar: then the
         // callee's SRTP constraints land on the caller's own typars and IlxGen rewrites the
@@ -4033,10 +4121,9 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
         // only emit a direct call if the callee is publicly accessible. Non-public vals
         // (e.g. in internal modules, or hidden by .fsi) can't be called by consumers,
         // so route those through the specialization path which inlines the body.
-        let isHiddenBySignature = cenv.signatureHidingInfo.HiddenVals.Contains vref.Deref
         let canCallDirectly =
             not mustInlineRuntimeAsync &&
-            (cenv.optimizing || (vref.Accessibility.IsPublic && not isHiddenBySignature)) &&
+            isCallableFromExportedInline cenv vref &&
             (hasNoTraits || (allTyargsAreBareTypars && vref.ValReprInfo.IsSome))
 
         let argEnv =
@@ -4246,6 +4333,7 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
           // Not inlining lambda near, size too big:
           else false
             ) &&
+        not (takesAddressOfInaccessibleStaticField cenv f2) &&
         // Inlining by size must not decide whether a suspension is legal. Last, because it searches the expressions.
         not (containsRuntimeAsyncCode f2) &&
         (env.noRuntimeAsyncCode || not (List.exists containsRuntimeAsyncCode args))) ->
@@ -4996,7 +5084,15 @@ and OptimizeBinding cenv isRec env (TBind(vref, expr, spBind)) =
             let env = if vref.IsCompilerGenerated && Option.isSome env.latestBoundId then env else {env with latestBoundId=Some vref.Id} 
             // Bodies of inline bindings are prepared for export (optimized later, at the expansion
             // site), which is why diagnostics depending on a complete environment are suppressed.
-            let cenv = if vref.InlineInfo.ShouldInline then { cenv with optimizing=false} else cenv
+            let cenv =
+                if vref.InlineInfo.ShouldInline then
+                    let mustInline =
+                        cenv.exportingMustInline
+                        || valMustBeInlined cenv env (mkLocalValRef vref)
+                        || ExprNeedsForcedInlining cenv env expr
+                    { cenv with optimizing = false; exportingMustInline = mustInline }
+                else
+                    cenv
             let arityInfo = InferValReprInfoOfBinding g AllowTypeDirectedDetupling.No vref expr
             let exprOptimized, einfo = OptimizeLambdas (Some vref) cenv env arityInfo expr vref.Type
             let size = localVarSize
@@ -5133,11 +5229,16 @@ and OptimizeModuleExprWithSig cenv env mty def  =
         // bindings.
         // This only walks structural elements (Val/Entity declarations), not expressions,
         // so it gives the same result before and after optimization.
-        let _renaming, hidden as rpi = ComputeRemappingFromImplementationToSignature g def mty
+        let renaming, hidden as rpi = ComputeRemappingFromImplementationToSignature g def mty
 
         // Make hiding info available during optimization so TryInlineApplication
         // can avoid emitting direct calls to vals hidden by signature.
-        let cenv = { cenv with signatureHidingInfo = hidden }
+        let narrowed =
+            (Zset.empty valOrder, renaming.RepackagedVals)
+            ||> List.fold (fun acc (implVal, sigVal) ->
+                if implVal.Accessibility.IsPublic && not sigVal.Accessibility.IsPublic then Zset.add implVal.Deref acc else acc)
+
+        let cenv = { cenv with signatureHidingInfo = hidden; signatureNarrowedVals = narrowed }
 
         // Optimize the module implementation
         let (def, info), (_env, bindInfosColl) = OptimizeModuleContents cenv (env, []) def
@@ -5298,6 +5399,30 @@ and OptimizeImplFileInternal cenv env isIncrementalFragment hidden implFile =
 
     env, implFileR, minfo, hidden
 
+/// Warn where code copied from another assembly's inline function still takes the address of a module-level
+/// mutable after specialization and simplification; its internal backing field is inaccessible here.
+let ReportSurvivingInlinedFieldAddresses cenv implFile =
+    let report (field: ValRef) m =
+        match cenv.inlinedFieldAddressTakers.TryGetValue field.Deref.Stamp with
+        | true, takers ->
+            let struct (_, inlineName) =
+                takers
+                |> Seq.tryFind (fun struct (takerRange, _) -> Range.equals takerRange m)
+                |> Option.defaultValue takers[0]
+
+            warning(Error(FSComp.SR.optInlineTakesInaccessibleFieldAddress(inlineName, field.DisplayName), m))
+        | _ -> ()
+
+    let folder =
+        { ExprFolder0 with
+            exprIntercept =
+                fun _recurseF noInterceptF () e ->
+                    match e with
+                    | AddressOfStaticField cenv.g false (field, m) -> report field m
+                    | _ -> noInterceptF () e }
+
+    FoldImplFile folder () implFile
+
 /// Entry point
 let OptimizeImplFile (settings, ccu, tcGlobals: TcGlobals, tcVal, importMap, optEnv, isIncrementalFragment, emitTailcalls, hidden, mimpls: CheckedImplFile) =
     let traitCtxt =
@@ -5316,6 +5441,7 @@ let OptimizeImplFile (settings, ccu, tcGlobals: TcGlobals, tcVal, importMap, opt
           amap=importMap
           optimizing=true
           inlineBaseCallsForExport=false
+          exportingMustInline=false
           localInternalVals=Dictionary<Stamp, ValInfo>(10000)
           pendingRecGroupVals=Dictionary<Stamp, unit -> unit>()
           emitTailcalls=emitTailcalls
@@ -5326,9 +5452,14 @@ let OptimizeImplFile (settings, ccu, tcGlobals: TcGlobals, tcVal, importMap, opt
           specializedInlineVals = HashMultiMap(HashIdentity.Structural, true)
           forcedInlineVals = Dictionary<Stamp, bool>()
           signatureHidingInfo = SignatureHidingInfo.Empty
+          signatureNarrowedVals = Zset.empty valOrder
+          inlinedFieldAddressTakers = Dictionary<Stamp, ResizeArray<struct (range * string)>>()
         }
 
     let env, implFileR, minfo, hidden = OptimizeImplFileInternal cenv optEnv isIncrementalFragment hidden mimpls
+
+    if cenv.inlinedFieldAddressTakers.Count > 0 then
+        ReportSurvivingInlinedFieldAddresses cenv implFileR
 
     // Accumulate only in the batch path (isIncrementalFragment = false), where IlxGen binds each file's
     // signature vals across files — matching these signatures. The incremental (FSI) path binds contents

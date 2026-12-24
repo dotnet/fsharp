@@ -847,6 +847,11 @@
         <target state="new">An inline member cannot use 'base' or protected members unless those uses can be eliminated before the member itself is inlined.</target>
         <note />
       </trans-unit>
+      <trans-unit id="optInlineTakesInaccessibleFieldAddress">
+        <source>The inline function '{0}' must be inlined here, but it takes the address of the module-level mutable '{1}', whose backing field is not accessible from this assembly. The inlined code will fail at run time. Move the code taking the address into a public function that is not inline.</source>
+        <target state="new">The inline function '{0}' must be inlined here, but it takes the address of the module-level mutable '{1}', whose backing field is not accessible from this assembly. The inlined code will fail at run time. Move the code taking the address into a public function that is not inline.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="optsAllSigs">
         <source>Print the inferred interfaces of all compilation files to associated signature files</source>
         <target state="translated">Vytiskněte odvozená rozhraní všech kompilovaných souborů do přidružených souborů podpisu.</target>

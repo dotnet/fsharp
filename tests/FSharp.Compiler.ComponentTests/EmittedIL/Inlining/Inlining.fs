@@ -289,6 +289,208 @@ type Two() =
         |> shouldFail
         |> withErrorCodes [ 3925; 3925 ]
 
+    let private issue20912Library =
+        """
+module State
+
+#nowarn "9"
+
+open System.Threading
+open Microsoft.FSharp.NativeInterop
+
+let mutable value = "ok"
+let mutable counter = 0
+
+let inline read () = Volatile.Read(&value)
+let inline write (v: string) = Volatile.Write(&value, v)
+let inline bump () = Interlocked.Increment(&counter)
+let readNI () = Volatile.Read(&value)
+let inline readPlain () = value
+let inline internal readIf flag = if flag then Volatile.Read(&value) else "no"
+let inline update ([<InlineIfLambda>] f: string -> string) = Volatile.Write(&value, f (Volatile.Read(&value)))
+let inline bang () = update (fun x -> x + "!")
+
+module Inner =
+    let mutable value = "inner"
+    let inline read () = Volatile.Read(&value)
+
+module Srtp =
+    let mutable value = "srtp"
+    let inline get () = Volatile.Read(&value)
+
+    let inline readAs< ^T when ^T: (static member Id: string -> string)> () =
+        (^T: (static member Id: string -> string) get ())
+
+    let inline localAs< ^T when ^T: (static member Id: string -> string)> () =
+        let inline g () = get ()
+        (^T: (static member Id: string -> string) g ())
+
+    let inline readNoAs< ^T when ^T: (static member Id: string -> string)> () =
+        (^T: (static member Id: string -> string) readIf false)
+
+    let inline readDirect< ^T when ^T: (static member Id: string -> string)> () =
+        (^T: (static member Id: string -> string) Volatile.Read(&value))
+
+    let inline readYes< ^T when ^T: (static member Id: string -> string)> () =
+        (^T: (static member Id: string -> string) readIf true)
+
+    let inline readFlag< ^T when ^T: (static member Id: string -> string)> flag =
+        (^T: (static member Id: string -> string) (if flag then Volatile.Read(&value) else "no"))
+
+    let mutable other = "other"
+
+    let inline pick< ^T when ^T: (static member Id: string -> string)> flag =
+        (^T: (static member Id: string -> string) (if flag then Volatile.Read(&value) else Volatile.Read(&other)))
+
+module Forced =
+    let mutable value = "forced"
+    let inline get () = Volatile.Read(&value)
+
+    [<NoDynamicInvocation>]
+    let inline read () = get ()
+
+    [<NoDynamicInvocation>]
+    let inline nested () =
+        let inline g () = get ()
+        g ()
+
+module Frame =
+    let mutable value = "frame"
+    let inline get () = Volatile.Read(&value)
+
+    let inline withBuffer () =
+        let p = NativePtr.stackalloc<byte> 1
+        NativePtr.write p 1uy
+        get () + string (NativePtr.read p)
+"""
+
+    let private issue20912App call =
+        $"""
+module App
+
+type T =
+    static member Id(s: string) = s
+
+let inline apply ([<InlineIfLambda>] f: unit -> string) = f ()
+
+[<EntryPoint>]
+let main _ =
+    printfn "%%s" ({call})
+    0
+"""
+
+    let private issue20912Lib realSig =
+        FSharp issue20912Library
+        |> withName "Lib"
+        |> withOptions [ "--optimize+" ]
+        |> withRealInternalSignature realSig
+        |> asLibrary
+
+    [<Theory>]
+    [<InlineData("State.read ()", "ok", "--optimize+", false, "call       string [Lib]State::read()", "ldsflda")>]
+    [<InlineData("(State.write \"ok2\"; State.value)", "ok2", "--optimize+", false, "", "ldsflda")>]
+    [<InlineData("string (State.bump ())", "1", "--optimize+", false, "", "ldsflda")>]
+    [<InlineData("State.readNI ()", "ok", "--optimize+", false, "", "ldsflda")>]
+    [<InlineData("State.Inner.read ()", "inner", "--optimize+", false, "", "ldsflda")>]
+    [<InlineData("State.Srtp.readAs<T> ()", "srtp", "--optimize+", false, "call       string [Lib]State/Srtp::get()", "ldsflda")>]
+    [<InlineData("State.Srtp.localAs<T> ()", "srtp", "--optimize+", false, "call       string [Lib]State/Srtp::get()", "ldsflda")>]
+    [<InlineData("State.Srtp.readNoAs<T> ()", "no", "--optimize+", false, "", "readIf")>]
+    [<InlineData("State.Srtp.readFlag<T> false", "no", "--optimize+", false, "", "ldsflda")>]
+    [<InlineData("(State.bang (); State.value)", "ok!", "--optimize+", false, "call       void [Lib]State::bang()", "State::update")>]
+    [<InlineData("State.read ()", "ok", "--optimize+", true, "", "State::read()")>]
+    [<InlineData("State.readPlain ()", "ok", "--optimize+", false, "call       string [Lib]State::get_value()", "State::readPlain")>]
+    [<InlineData("State.read ()", "ok", "--optimize-", false, "", "")>]
+    [<InlineData("apply State.read", "ok", "--optimize+", false, "", "ldsflda")>]
+    [<InlineData("apply State.readNI", "ok", "--optimize+", false, "", "ldsflda")>]
+    [<InlineData("State.Forced.read ()", "forced", "--optimize+", false, "call       string [Lib]State/Forced::get()", "ldsflda")>]
+    [<InlineData("State.Forced.nested ()", "forced", "--optimize+", false, "call       string [Lib]State/Forced::get()", "ldsflda")>]
+    [<InlineData("State.Frame.withBuffer ()", "frame1", "--optimize+", false, "call       string [Lib]State/Frame::get()", "ldsflda")>]
+    let ``Issue 20912 - address of module mutable in cross-assembly inline``
+        (call: string, expected: string, exeOptimization: string, sameAssembly: bool, ilPresent: string, ilAbsent: string)
+        =
+        for realSig in [ false; true ] do
+            let app = issue20912App call
+
+            let exe =
+                if sameAssembly then
+                    FSharp issue20912Library
+                    |> withAdditionalSourceFile (SourceCodeFileKind.Create("App.fs", app))
+                else
+                    FSharp app |> withReferences [ issue20912Lib realSig ]
+
+            let result =
+                exe
+                |> withOptions [ exeOptimization ]
+                |> withRealInternalSignature realSig
+                |> compileExeAndRun
+                |> shouldSucceed
+                |> withDiagnostics []
+                |> withStdOutContains expected
+
+            if ilPresent <> "" then
+                result |> verifyILPresent [ ilPresent ]
+
+            if ilAbsent <> "" then
+                result |> verifyILNotPresent [ ilAbsent ]
+
+    [<Theory>]
+    [<InlineData("State.Srtp.readDirect<T> ()")>]
+    [<InlineData("State.Srtp.readYes<T> ()")>]
+    [<InlineData("State.Srtp.pick<T> false")>]
+    let ``Issue 20912 - must-inline cross-assembly body taking address of module mutable warns`` (call: string) =
+        for realSig in [ false; true ] do
+            FSharp(issue20912App call)
+            |> withReferences [ issue20912Lib realSig ]
+            |> withOptions [ "--optimize+" ]
+            |> withRealInternalSignature realSig
+            |> asExe
+            |> compile
+            |> shouldFail
+            |> withWarningCodes [ 3926 ]
+            |> ignore
+
+    [<Fact>]
+    let ``Issue 20912 - helper made internal only by signature is inlined into exported SRTP body`` () =
+        for realSig in [ false; true ] do
+            let lib =
+                Fsi
+                    """
+module Sig
+
+val mutable value: string
+val inline internal get: flag: bool -> string
+val inline readAs< ^T when ^T: (static member Id: string -> string)> : unit -> string
+"""
+                |> withAdditionalSourceFile (
+                    FsSource
+                        """
+module Sig
+
+open System.Threading
+
+let mutable value = "sig"
+let inline get flag = if flag then Volatile.Read(&value) else "no"
+
+let inline readAs< ^T when ^T: (static member Id: string -> string)> () =
+    (^T: (static member Id: string -> string) get false)
+"""
+                )
+                |> withName "Lib"
+                |> withOptions [ "--optimize+" ]
+                |> withRealInternalSignature realSig
+                |> asLibrary
+
+            FSharp(issue20912App "Sig.readAs<T> ()")
+            |> withReferences [ lib ]
+            |> withOptions [ "--optimize+" ]
+            |> withRealInternalSignature realSig
+            |> compileExeAndRun
+            |> shouldSucceed
+            |> withDiagnostics []
+            |> withStdOutContains "no"
+            |> verifyILNotPresent [ "Sig::get" ]
+            |> ignore
+
     // Test empty string pattern optimization in inlining
     [<Theory; FileInlineData("EmptyStringPattern.fs")>]
     let ``EmptyStringPattern_fs`` compilation =
