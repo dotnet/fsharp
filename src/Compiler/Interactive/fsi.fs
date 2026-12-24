@@ -3260,6 +3260,9 @@ type internal FsiInterruptController
 
     let mutable posixReinstate = (fun () -> ())
 
+    [<VolatileField>]
+    let mutable interruptRequested = false
+
     member _.Exit() =
         if exitViaKillThread then
             killThreadRequest <- ExitRequest
@@ -3276,7 +3279,13 @@ type internal FsiInterruptController
     member _.InterruptAllowed
         with set v = interruptAllowed <- v
 
+    /// Set by Interrupt(), also before InstallKillThread() runs; the console reader clears it before reading a line.
+    member _.InterruptRequested
+        with get () = interruptRequested
+        and set v = interruptRequested <- v
+
     member _.Interrupt() =
+        interruptRequested <- true
         ctrlEventActions |> List.iter (fun act -> act ())
 
     member _.EventHandlers = ctrlEventHandlers
@@ -3627,6 +3636,16 @@ type internal MagicAssemblyResolution() =
 // Reading stdin
 //----------------------------------------------------------------------------
 
+/// Raised by the console line reader when Ctrl+C at the prompt abandons the partial interaction.
+exception internal FsiPromptCancelled
+
+[<return: Struct>]
+let internal (|PromptCancelled|_|) (e: exn) =
+    match e with
+    | FsiPromptCancelled
+    | WrappedError(FsiPromptCancelled, _) -> ValueSome()
+    | _ -> ValueNone
+
 type FsiStdinLexerProvider
     (
         tcConfigB,
@@ -3634,6 +3653,7 @@ type FsiStdinLexerProvider
         fsiConsoleInput: FsiConsoleInput,
         fsiConsoleOutput: FsiConsoleOutput,
         fsiOptions: FsiCommandLineOptions,
+        fsiInterruptController: FsiInterruptController,
         lexResourceManager: LexResourceManager
     ) =
 
@@ -3709,9 +3729,20 @@ type FsiStdinLexerProvider
             match fsiConsoleInput.TryGetConsole() with
             | Some console when fsiOptions.EnableConsoleKeyProcessing && not fsiOptions.UseServerPrompt ->
                 LexbufFromLineReader fsiStdinSyphon (fun () ->
-                    match fsiConsoleInput.TryGetFirstLine() with
-                    | Some firstLine -> firstLine
-                    | None -> console ())
+                    let line: string | null =
+                        match fsiConsoleInput.TryGetFirstLine() with
+                        | Some firstLine -> firstLine
+                        | None ->
+                            // Only a Ctrl+C pressed while this line is read may abandon the interaction, not one that interrupted evaluation.
+                            fsiInterruptController.InterruptRequested <- false
+                            console ()
+
+                    match line with
+                    // Ctrl+C at the prompt: abandon the partial interaction before the parser sees an end of input.
+                    | Null when fsiInterruptController.InterruptRequested ->
+                        fsiInterruptController.FsiInterruptStdinState <- StdinEOFPermittedBecauseCtrlCRecentlyPressed
+                        raise FsiPromptCancelled
+                    | _ -> line)
             | _ -> LexbufFromLineReader fsiStdinSyphon (fun () -> fsiConsoleInput.In.ReadLine() |> removeZeroCharsFromString)
 
         fsiStdinSyphon.Reset()
@@ -3824,7 +3855,11 @@ type FsiInteractionProcessor
             FinishPreprocessing tokenizer.LexBuffer diagnosticOptions true []
 
             Some input
-        with e ->
+        with
+        | PromptCancelled ->
+            tokenizer.LexBuffer.IsPastEndOfStream <- true
+            None
+        | e ->
             // On error, consume tokens until to ;; or EOF.
             // Caveat: Unless the error parse ended on ;; - so check the lastToken returned by the lexer function.
             // Caveat: What if this was a look-ahead? That's fine! Since we need to skip to the ;; anyway.
@@ -3835,11 +3870,14 @@ type FsiInteractionProcessor
             then
                 let mutable tok = Parser.ELSE (* <-- any token <> SEMICOLON_SEMICOLON will do *)
 
-                while (match tok with
-                       | Parser.SEMICOLON_SEMICOLON -> false
-                       | _ -> true)
-                      && not tokenizer.LexBuffer.IsPastEndOfStream do
-                    tok <- tokenizer.GetToken()
+                try
+                    while (match tok with
+                           | Parser.SEMICOLON_SEMICOLON -> false
+                           | _ -> true)
+                          && not tokenizer.LexBuffer.IsPastEndOfStream do
+                        tok <- tokenizer.GetToken()
+                with PromptCancelled ->
+                    tokenizer.LexBuffer.IsPastEndOfStream <- true
 
             stopProcessingRecovery e range0
             None
@@ -4906,7 +4944,15 @@ type FsiEvaluationSession
     let initialInteractiveState = fsiDynamicCompiler.GetInitialInteractiveState()
 
     let fsiStdinLexerProvider =
-        FsiStdinLexerProvider(tcConfigB, fsiStdinSyphon, fsiConsoleInput, fsiConsoleOutput, fsiOptions, lexResourceManager)
+        FsiStdinLexerProvider(
+            tcConfigB,
+            fsiStdinSyphon,
+            fsiConsoleInput,
+            fsiConsoleOutput,
+            fsiOptions,
+            fsiInterruptController,
+            lexResourceManager
+        )
 
     let fsiInteractionProcessor =
         FsiInteractionProcessor(
