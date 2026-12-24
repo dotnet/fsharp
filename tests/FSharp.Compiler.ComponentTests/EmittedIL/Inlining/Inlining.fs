@@ -334,6 +334,9 @@ module Srtp =
     let inline readYes< ^T when ^T: (static member Id: string -> string)> () =
         (^T: (static member Id: string -> string) readIf true)
 
+    let inline readFlag< ^T when ^T: (static member Id: string -> string)> flag =
+        (^T: (static member Id: string -> string) (if flag then Volatile.Read(&value) else "no"))
+
 module Forced =
     let mutable value = "forced"
     let inline get () = Volatile.Read(&value)
@@ -387,6 +390,7 @@ let main _ =
     [<InlineData("State.Srtp.readAs<T> ()", "srtp", "--optimize+", false, "call       string [Lib]State/Srtp::get()", "ldsflda")>]
     [<InlineData("State.Srtp.localAs<T> ()", "srtp", "--optimize+", false, "call       string [Lib]State/Srtp::get()", "ldsflda")>]
     [<InlineData("State.Srtp.readNoAs<T> ()", "no", "--optimize+", false, "", "readIf")>]
+    [<InlineData("State.Srtp.readFlag<T> false", "no", "--optimize+", false, "", "ldsflda")>]
     [<InlineData("(State.bang (); State.value)", "ok!", "--optimize+", false, "call       void [Lib]State::bang()", "State::update")>]
     [<InlineData("State.read ()", "ok", "--optimize+", true, "", "State::read()")>]
     [<InlineData("State.readPlain ()", "ok", "--optimize+", false, "call       string [Lib]State::get_value()", "State::readPlain")>]
@@ -437,6 +441,48 @@ let main _ =
             |> compile
             |> shouldFail
             |> withWarningCodes [ 3926 ]
+            |> ignore
+
+    [<Fact>]
+    let ``Issue 20912 - helper made internal only by signature is inlined into exported SRTP body`` () =
+        for realSig in [ false; true ] do
+            let lib =
+                Fsi
+                    """
+module Sig
+
+val mutable value: string
+val inline internal get: flag: bool -> string
+val inline readAs< ^T when ^T: (static member Id: string -> string)> : unit -> string
+"""
+                |> withAdditionalSourceFile (
+                    FsSource
+                        """
+module Sig
+
+open System.Threading
+
+let mutable value = "sig"
+let inline get flag = if flag then Volatile.Read(&value) else "no"
+
+let inline readAs< ^T when ^T: (static member Id: string -> string)> () =
+    (^T: (static member Id: string -> string) get false)
+"""
+                )
+                |> withName "Lib"
+                |> withOptions [ "--optimize+" ]
+                |> withRealInternalSignature realSig
+                |> asLibrary
+
+            FSharp(issue20912App "Sig.readAs<T> ()")
+            |> withReferences [ lib ]
+            |> withOptions [ "--optimize+" ]
+            |> withRealInternalSignature realSig
+            |> compileExeAndRun
+            |> shouldSucceed
+            |> withDiagnostics []
+            |> withStdOutContains "no"
+            |> verifyILNotPresent [ "Sig::get" ]
             |> ignore
 
     // Test empty string pattern optimization in inlining

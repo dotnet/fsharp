@@ -456,6 +456,13 @@ type cenv =
       forcedInlineVals: Dictionary<Stamp, bool>
 
       signatureHidingInfo: SignatureHidingInfo
+
+      /// Vals the signature makes non-public, although public in the implementation.
+      signatureNarrowedVals: Zset<Val>
+
+      /// Inline functions from another assembly whose copied bodies took the address of a module-level mutable,
+      /// keyed by that mutable. Reported once optimization shows the address-taking code survived.
+      inlinedFieldAddressTakers: Dictionary<Stamp, string>
     }
 
     override x.ToString() = "<cenv>"
@@ -2777,7 +2784,8 @@ let valHasTraitConstraints g (vref: ValRef) =
 let isCallableFromExportedInline cenv (vref: ValRef) =
     cenv.optimizing
     || (vref.Accessibility.IsPublic
-        && not (cenv.signatureHidingInfo.HiddenVals.Contains vref.Deref))
+        && not (cenv.signatureHidingInfo.HiddenVals.Contains vref.Deref)
+        && not (cenv.signatureNarrowedVals.Contains vref.Deref))
 
 let valMustBeInlined cenv env (vref: ValRef) =
     valHasTraitConstraints cenv.g vref || shouldForceInlineInDebug cenv env vref
@@ -3679,8 +3687,7 @@ and TryOptimizeVal cenv env (vOpt: ValRef option, shouldInline, inlineIfLambda, 
             match vOpt with
             | Some vref when shouldInline && not vref.IsLocalRef ->
                 match tryFindAddressOfStaticField g false expr with
-                | ValueSome field ->
-                    warning(Error(FSComp.SR.optInlineTakesInaccessibleFieldAddress(vref.DisplayName, field.DisplayName), m))
+                | ValueSome field -> cenv.inlinedFieldAddressTakers[field.Deref.Stamp] <- vref.DisplayName
                 | ValueNone -> ()
             | _ -> ()
 
@@ -5209,11 +5216,16 @@ and OptimizeModuleExprWithSig cenv env mty def  =
         // bindings.
         // This only walks structural elements (Val/Entity declarations), not expressions,
         // so it gives the same result before and after optimization.
-        let _renaming, hidden as rpi = ComputeRemappingFromImplementationToSignature g def mty
+        let renaming, hidden as rpi = ComputeRemappingFromImplementationToSignature g def mty
 
         // Make hiding info available during optimization so TryInlineApplication
         // can avoid emitting direct calls to vals hidden by signature.
-        let cenv = { cenv with signatureHidingInfo = hidden }
+        let narrowed =
+            (Zset.empty valOrder, renaming.RepackagedVals)
+            ||> List.fold (fun acc (implVal, sigVal) ->
+                if implVal.Accessibility.IsPublic && not sigVal.Accessibility.IsPublic then Zset.add implVal.Deref acc else acc)
+
+        let cenv = { cenv with signatureHidingInfo = hidden; signatureNarrowedVals = narrowed }
 
         // Optimize the module implementation
         let (def, info), (_env, bindInfosColl) = OptimizeModuleContents cenv (env, []) def
@@ -5374,6 +5386,23 @@ and OptimizeImplFileInternal cenv env isIncrementalFragment hidden implFile =
 
     env, implFileR, minfo, hidden
 
+/// Warn where code copied from another assembly's inline function still takes the address of a module-level
+/// mutable after specialization and simplification; its internal backing field is inaccessible here.
+let ReportSurvivingInlinedFieldAddresses cenv implFile =
+    let folder =
+        { ExprFolder0 with
+            exprIntercept =
+                fun _recurseF noInterceptF () e ->
+                    match e with
+                    | Expr.Op(TOp.LValueOp(LAddrOf _, vref), _, _, m) when not vref.IsLocalRef ->
+                        match cenv.inlinedFieldAddressTakers.TryGetValue vref.Deref.Stamp with
+                        | true, inlineName ->
+                            warning(Error(FSComp.SR.optInlineTakesInaccessibleFieldAddress(inlineName, vref.DisplayName), m))
+                        | _ -> ()
+                    | _ -> noInterceptF () e }
+
+    FoldImplFile folder () implFile
+
 /// Entry point
 let OptimizeImplFile (settings, ccu, tcGlobals: TcGlobals, tcVal, importMap, optEnv, isIncrementalFragment, emitTailcalls, hidden, mimpls: CheckedImplFile) =
     let traitCtxt =
@@ -5403,9 +5432,14 @@ let OptimizeImplFile (settings, ccu, tcGlobals: TcGlobals, tcVal, importMap, opt
           specializedInlineVals = HashMultiMap(HashIdentity.Structural, true)
           forcedInlineVals = Dictionary<Stamp, bool>()
           signatureHidingInfo = SignatureHidingInfo.Empty
+          signatureNarrowedVals = Zset.empty valOrder
+          inlinedFieldAddressTakers = Dictionary<Stamp, string>()
         }
 
     let env, implFileR, minfo, hidden = OptimizeImplFileInternal cenv optEnv isIncrementalFragment hidden mimpls
+
+    if cenv.inlinedFieldAddressTakers.Count > 0 then
+        ReportSurvivingInlinedFieldAddresses cenv implFileR
 
     // Accumulate only in the batch path (isIncrementalFragment = false), where IlxGen binds each file's
     // signature vals across files — matching these signatures. The incremental (FSI) path binds contents
