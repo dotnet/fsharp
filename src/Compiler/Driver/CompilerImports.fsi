@@ -204,7 +204,8 @@ type TcImports =
 
     /// Try to find the given assembly reference by simple name.  Used in magic assembly resolution.  Effectively does implicit
     /// unification of assemblies by simple assembly name.
-    member TryFindExistingFullyQualifiedPathBySimpleAssemblyName: string -> string option
+    member TryFindExistingFullyQualifiedPathBySimpleAssemblyName:
+        ctok: CompilationThreadToken * simpleAssemName: string -> string option
 
     /// Try to find the given assembly reference.
     member TryFindExistingFullyQualifiedPathByExactAssemblyRef: ILAssemblyRef -> string option
