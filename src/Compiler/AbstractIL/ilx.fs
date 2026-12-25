@@ -113,6 +113,7 @@ type IlxClosureFreeVar =
         fvName: string
         fvCompilerGenerated: bool
         fvType: ILType
+        fvCtorArgOnly: bool
     }
 
     override x.ToString() = x.fvName
@@ -122,6 +123,7 @@ let mkILFreeVar (name, compgen, ty) =
         fvName = name
         fvCompilerGenerated = compgen
         fvType = ty
+        fvCtorArgOnly = false
     }
 
 type IlxClosureRef = IlxClosureRef of ILTypeRef * IlxClosureLambdas * IlxClosureFreeVar[]

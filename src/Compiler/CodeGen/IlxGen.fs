@@ -3246,6 +3246,140 @@ let exprMayLocalloc expr =
                         || noInterceptF false expr)
             }
 
+/// A closure field cannot hold a byref or byref-like value. An object-expression closure takes such a local or
+/// parameter as a constructor argument that only its base-constructor call uses; other closures cannot capture it.
+/// Struct 'this' is instead copied.
+let IsStackOnlyFreeVar g (fv: Val) =
+    isByrefLikeTy g fv.Range fv.Type && not fv.IsMemberThisVal
+
+let ConvQuotation (cenv: cenv) suppressWitnesses ast =
+    let qscope =
+        QuotationTranslator.QuotationGenerationScope.Create(
+            cenv.g,
+            cenv.amap,
+            cenv.viewCcu,
+            cenv.tcVal,
+            QuotationTranslator.IsReflectedDefinition.No
+        )
+
+    let astSpec = QuotationTranslator.ConvExprPublic qscope suppressWitnesses ast
+    let referencedTypeDefs, typeSplices, exprSplices = qscope.Close()
+    referencedTypeDefs, List.map fst typeSplices, List.map fst exprSplices, astSpec
+
+/// Quotations in imported inline code have no conversion data, so their splices cannot be rewritten
+let WithQuotationConversionData cenv expr =
+    let rwenv =
+        {
+            PreIntercept =
+                Some(fun _ expr ->
+                    match expr with
+                    | Expr.Quote(ast, { contents = None }, isFromQueryExpression, m, ty) ->
+                        try
+                            let data = Some(ConvQuotation cenv true ast, ConvQuotation cenv false ast)
+                            Some(Expr.Quote(ast, ref data, isFromQueryExpression, m, ty))
+                        with QuotationTranslator.InvalidQuotedTerm _ ->
+                            None
+                    | _ -> None)
+            PostTransform = fun _ -> None
+            PreInterceptBinding = None
+            RewriteQuotations = false
+            StackGuard = StackGuard("WithQuotationConversionData")
+        }
+
+    RewriteExpr rwenv expr
+
+/// Local values that an expression uses outside quotation trees; a quotation uses the values captured in its splices
+let LocalsUsedOutsideQuotationTrees expr =
+    (Zset.empty valOrder, expr)
+    ||> FoldExpr
+            { ExprFolder0 with
+                exprIntercept =
+                    fun exprF noInterceptF z expr ->
+                        match expr with
+                        | Expr.Val(vref, _, _) -> Zset.add vref.Deref z
+                        | Expr.Op(TOp.LValueOp(_, vref), _, args, _) -> List.fold exprF (Zset.add vref.Deref z) args
+                        | Expr.Quote(_,
+                                     {
+                                         contents = Some(_, (_, _, splices, _))
+                                     },
+                                     _,
+                                     _,
+                                     _) -> List.fold exprF z splices
+                        | Expr.Quote _ -> z
+                        | _ -> noInterceptF z expr
+            }
+
+/// The base-constructor call of an object expression runs in the closure constructor. A mutable local that it uses is
+/// bound to its address outside the object expression, so the call reads and writes the original location rather than
+/// a copy in a closure field.
+let TryBindBaseCallAddresses cenv eenv objExpr =
+    let g = cenv.g
+
+    match objExpr with
+    | Expr.Obj(uniq, ty, basev, basecall, overrides, iimpls, m) ->
+        let isAddressable (v: Val) =
+            v.IsMutable
+            && not (isByrefTy g v.Type)
+            && not (Optimizer.IsKnownOnlyMutableBeforeUse(mkLocalValRef v))
+            && (match StorageForVal m v eenv with
+                | Local(_, _, None)
+                | Arg _
+                | Env(_, _, None) -> true
+                | _ -> false)
+
+        let candidates =
+            (freeInExpr (CollectLocalsWithStackGuard()) basecall).FreeLocals
+            |> Zset.filter isAddressable
+
+        let basecall =
+            if Zset.isEmpty candidates then
+                basecall
+            else
+                WithQuotationConversionData cenv basecall
+
+        let addressed =
+            if Zset.isEmpty candidates then
+                []
+            else
+                Zset.inter candidates (LocalsUsedOutsideQuotationTrees basecall)
+                |> Zset.elements
+                |> List.map (fun v ->
+                    let addrv, _, bind =
+                        mkCompGenLocalAndInvisibleBind g v.LogicalName m (mkValAddr m false (mkLocalValRef v))
+
+                    v, (mkLocalValRef addrv, bind))
+
+        match addressed with
+        | [] -> None
+        | _ ->
+            let addrOf = ValMap.OfList addressed
+
+            let rwenv =
+                {
+                    PreIntercept =
+                        Some(fun rewrite expr ->
+                            match expr with
+                            | Expr.Val(vref, _, m) when addrOf.ContainsVal vref.Deref -> Some(mkAddrGet m (fst addrOf[vref.Deref]))
+                            | Expr.Op(TOp.LValueOp(op, vref), _, args, m) when addrOf.ContainsVal vref.Deref ->
+                                let addrvref = fst addrOf[vref.Deref]
+
+                                match op, args with
+                                | LAddrOf _, [] -> Some(exprForValRef m addrvref)
+                                | LSet, [ arg ] -> Some(mkAddrSet m addrvref (rewrite arg))
+                                | _ -> error (InternalError("Unexpected use of a mutable value in a base-constructor call", m))
+                            | _ -> None)
+                    PostTransform = fun _ -> None
+                    PreInterceptBinding = None
+                    RewriteQuotations = false
+                    StackGuard = StackGuard("BindBaseCallAddresses")
+                }
+
+            let objExpr =
+                Expr.Obj(uniq, ty, basev, RewriteExpr rwenv basecall, overrides, iimpls, m)
+
+            Some(mkLetsBind m (addressed |> List.map (snd >> snd)) objExpr)
+    | _ -> None
+
 let rec GenExpr cenv cgbuf eenv (expr: Expr) sequel =
     cenv.stackGuard.Guard(fun () ->
 
@@ -3501,7 +3635,9 @@ and GenExprAux (cenv: cenv) (cgbuf: CodeGenBuffer) eenv expr (sequel: sequel) =
         | Expr.Obj(_, ty, _, _, [ meth ], [], m) when isDelegateTy g ty -> GenDelegateExpr cenv cgbuf eenv expr (meth, m) sequel
 
         | Expr.Obj(_, ty, basev, basecall, overrides, interfaceImpls, m) ->
-            GenObjectExpr cenv cgbuf eenv expr (ty, basev, basecall, overrides, interfaceImpls, m) sequel
+            match TryBindBaseCallAddresses cenv eenv expr with
+            | Some expr -> GenExpr cenv cgbuf eenv expr sequel
+            | None -> GenObjectExpr cenv cgbuf eenv expr (ty, basev, basecall, overrides, interfaceImpls, m) sequel
 
         | Expr.Quote(ast, conv, _, m, ty) -> GenQuotation cenv cgbuf eenv (ast, conv, m, ty) sequel
 
@@ -5922,18 +6058,7 @@ and GenQuotation cenv cgbuf eenv (ast, qdataCell, m, ety) sequel =
 
         | None ->
             try
-                let qscope =
-                    QuotationTranslator.QuotationGenerationScope.Create(
-                        g,
-                        cenv.amap,
-                        cenv.viewCcu,
-                        cenv.tcVal,
-                        QuotationTranslator.IsReflectedDefinition.No
-                    )
-
-                let astSpec = QuotationTranslator.ConvExprPublic qscope suppressWitnesses ast
-                let referencedTypeDefs, typeSplices, exprSplices = qscope.Close()
-                referencedTypeDefs, List.map fst typeSplices, List.map fst exprSplices, astSpec
+                ConvQuotation cenv suppressWitnesses ast
             with QuotationTranslator.InvalidQuotedTerm e ->
                 error e
 
@@ -7174,8 +7299,14 @@ and GenObjectExpr cenv cgbuf eenvouter objExpr (baseType, baseValOpt, basecall, 
     CountClosure()
     GenWitnessArgsFromWitnessInfos cenv cgbuf eenvouter m cloinfo.cloWitnessInfos
 
-    for fv in cloinfo.cloFreeVars do
-        GenGetFreeVarForClosure cenv cgbuf eenvouter m fv
+    let ilCloFreeVarsOfVals =
+        Array.sub ilCloAllFreeVars cloinfo.cloWitnessInfos.Length cloinfo.cloFreeVars.Length
+
+    for fv, ilFv in Seq.zip cloinfo.cloFreeVars ilCloFreeVarsOfVals do
+        if ilFv.fvCtorArgOnly then
+            GenGetLocalVal cenv cgbuf eenvouter m fv None
+        else
+            GenGetFreeVarForClosure cenv cgbuf eenvouter m fv
 
     CG.EmitInstr
         cgbuf
@@ -7938,25 +8069,41 @@ and GetIlxClosureFreeVars cenv m (thisVars: ValRef list) boxity eenv takenNames 
     // Allocate storage in the environment for the witnesses
     let eenvinner = eenvinner |> AddStorageForLocalWitnesses ilCloWitnessStorage
 
+    let isObjExprClosure =
+        match expr with
+        | Expr.Obj(_, ty, _, _, _, _, _) -> not (isDelegateTy g ty)
+        | _ -> false
+
     let ilCloFreeVars, ilCloFreeVarStorage =
         let names = cloFreeVars |> List.map nameOfVal |> ChooseFreeVarNames takenNames
 
-        (cloFreeVars, names)
-        ||> List.map2 (fun fv nm ->
+        (List.indexed cloFreeVars, names)
+        ||> List.map2 (fun (i, fv) nm ->
             let localCloInfo =
                 match StorageForVal m fv eenv with
                 | Local(_, _, localCloInfo)
                 | Env(_, _, localCloInfo) -> localCloInfo
                 | _ -> None
 
-            let ilFv =
-                mkILFreeVar (nm, fv.IsCompilerGenerated, GenFreevar cenv m eenv eenvinner.tyenv fv)
+            if IsStackOnlyFreeVar g fv && isObjExprClosure then
+                let ilFv =
+                    { mkILFreeVar (nm, fv.IsCompilerGenerated, GenType cenv m eenvinner.tyenv fv.Type) with
+                        fvCtorArgOnly = true
+                    }
 
-            let storage =
-                let ilField = mkILFieldSpecInTy (ilCloTyInner, ilFv.fvName, ilFv.fvType)
-                Env(ilCloTyInner, ilField, localCloInfo)
+                ilFv, (fv, Arg(ilCloWitnessFreeVars.Length + i + 1))
+            else
+                if IsStackOnlyFreeVar g fv then
+                    errorR (Error(FSComp.SR.chkNoByrefAddressOfValueFromExpression (), m))
 
-            ilFv, (fv, storage))
+                let ilFv =
+                    mkILFreeVar (nm, fv.IsCompilerGenerated, GenFreevar cenv m eenv eenvinner.tyenv fv)
+
+                let storage =
+                    let ilField = mkILFieldSpecInTy (ilCloTyInner, ilFv.fvName, ilFv.fvType)
+                    Env(ilCloTyInner, ilField, localCloInfo)
+
+                ilFv, (fv, storage))
         |> List.unzip
 
     let ilCloAllFreeVars = Array.ofList (ilCloWitnessFreeVars @ ilCloFreeVars)

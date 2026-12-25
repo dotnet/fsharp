@@ -797,6 +797,65 @@ type outref<'T> with
             (Error 3238, Line 8, Col 6, Line 8, Col 12, "Byref types are not allowed to have optional type extensions.")
         ]
 
+    // https://github.com/dotnet/fsharp/issues/21081
+    let private issue21081Prelude = """
+module Test
+let getRef (arr: nativeint[]) : byref<nativeint> = &arr.[0]
+let writeByref (p: byref<nativeint>) (v: nativeint) : nativeint = (let old = p in p <- v; old)
+let applyW (g: nativeint -> nativeint) (v: nativeint) = g v
+type KeepR =
+    val V: int
+    new (r: byref<int>) = { V = r }
+"""
+
+    [<Theory>]
+    [<InlineData("let passWrite (arr: nativeint[]) (v: nativeint) = applyW (writeByref &(getRef arr)) v", 3228)>]
+    [<InlineData("let pipe (arr: nativeint[]) = 1n |> writeByref &(getRef arr)", 0)>]
+    [<InlineData("let g (arr: nativeint[]) : byref<nativeint> =\n    let rec helper x = x\n    &(getRef arr)", 0)>]
+    [<InlineData("let mk (x: byref<int>) = { new KeepR(&x) with member _.ToString() = \"\" }", 0)>]
+    [<InlineData("let f (arr: nativeint[]) = (getRef arr; 42)", 0)>]
+    [<InlineData("let f (arr: nativeint[]) = getRef arr |> ignore", 0)>]
+    [<InlineData("let f (arr: nativeint[]) = let v = getRef arr in v", 0)>]
+    [<InlineData("let f (arr: nativeint[]) = writeByref &(getRef arr) 1n", 0)>]
+    [<InlineData("let mk (arr: int[]) = { new KeepR(&arr.[0]) with member _.ToString() = \"\" }", 0)>]
+    [<InlineData("let f (arr: nativeint[]) (v: nativeint) = applyW (writeByref &arr.[0]) v", 424)>]
+#if NETCOREAPP
+    [<InlineData("let passWrite (arr: nativeint[]) (v: nativeint) = applyW (writeByref &(System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference arr)) v", 3228)>]
+    [<InlineData("let useSpan (s: System.Span<nativeint>) (v: nativeint) = s.[0] <- v; v\nlet f (arr: nativeint[]) = applyW (useSpan (System.Span<nativeint>(arr))) 7n", 3228)>]
+    [<InlineData("type KeepS =\n    val L: int\n    new (s: System.Span<int>) = { L = s.Length }\nlet mk (s: System.Span<int>) = { new KeepS(s) with member _.ToString() = \"\" }", 0)>]
+    [<InlineData("type KeepS =\n    val L: int\n    new (s: System.Span<int>) = { L = s.Length }\nlet mk (arr: int[]) = { new KeepS(System.Span<int>(arr)) with member _.ToString() = \"\" }", 0)>]
+    [<InlineData("let f2 (s: System.Span<int>) (x: int) = s.Length + x\nlet a (arr: int[]) = (f2 (System.Span<int>(arr))) 1", 0)>]
+    [<InlineData("let f2 (s: System.Span<int>) (x: int) = s.Length + x\nlet b (arr: int[]) = f2 (System.Span<int>(arr)) <| 1", 0)>]
+    [<InlineData("let f2 (s: System.Span<int>) (x: int) = s.Length + x\nlet c (arr: int[]) = let h = f2 (System.Span<int>(arr)) in h 1", 3228)>]
+    [<InlineData("let f2 (s: System.Span<int>) (x: int) = s.Length + x\nlet d (arr: int[]) = arr |> Array.sumBy (f2 (System.Span<int>(arr)))", 3228)>]
+    [<InlineData("let f2 (s: System.Span<int>) (x: int) = s.Length + x\nlet e (arr: int[]) = let h = (<|) (f2 (System.Span<int>(arr))) in h 1", 3228)>]
+    [<InlineData("let f2 (s: System.Span<int>) (x: int) = s.Length + x\nlet k (arr: int[]) = [ 1; 2 ] |> List.map ((<|) (f2 (System.Span<int>(arr))))", 3228)>]
+    [<InlineData("let f3 (s: System.Span<int>) (x: int) (y: int) = s.Length + x + y\nlet g (arr: int[]) = 1 |> f3 (System.Span<int>(arr))", 3228)>]
+    [<InlineData("let f3 (s: System.Span<int>) (x: int) (y: int) = s.Length + x + y\nlet g (arr: int[]) = (1 |> f3 (System.Span<int>(arr))) 2", 0)>]
+    [<InlineData("let f3 (s: System.Span<int>) (x: int) (y: int) = s.Length + x + y\nlet g (arr: int[]) = (f3 (System.Span<int>(arr)) <| 1) 2", 0)>]
+    [<InlineData("let f3 (s: System.Span<int>) (x: int) (y: int) = s.Length + x + y\nlet g (arr: int[]) = 2 |> (1 |> f3 (System.Span<int>(arr)))", 3228)>]
+    [<InlineData("let f3 (s: System.Span<int>) (x: int) (y: int) = s.Length + x + y\nlet g (args: int * int) (arr: int[]) = args ||> f3 (System.Span<int>(arr))", 0)>]
+    [<InlineData("let f3 (s: System.Span<int>) (x: int) (y: int) = s.Length + x + y\nlet g (args: int * int) (arr: int[]) = f3 (System.Span<int>(arr)) <|| args", 3228)>]
+    [<InlineData("let f4 (s: System.Span<int>) (x: int) (y: int) (z: int) = s.Length + x + y + z\nlet g (args: int * int * int) (arr: int[]) = args |||> f4 (System.Span<int>(arr))", 0)>]
+    [<InlineData("let f (s: System.Span<int>, n: int) (x: int) = s.Length + n + x\nlet h (arr: int[]) = f (System.Span<int>(arr), 1)", 412)>]
+    [<InlineData("let f (s: System.Span<int>, n: int) (x: int) = s.Length + n + x\nlet h (arr: int[]) = f (System.Span<int>(arr), 1) 2", 0)>]
+    [<InlineData("let f (s: System.Span<int>) = { new obj() with member _.ToString() = string s.Length }", 406)>]
+    [<InlineData("let f (s: System.Span<int>) = { new KeepR(&s.[0]) with member _.ToString() = string s.Length }", 406)>]
+    [<InlineData("type KI(n: int) = class end\n[<Struct; System.Runtime.CompilerServices.IsByRefLike>]\ntype RS(v: int) =\n    member _.Value = v\n    member this.Make() = { new KI(this.Value) with member _.ToString() = \"\" }", 3232)>]
+#endif
+    let ``Issue_21081_ByrefEscapingIntoClosure`` (body: string) (expectedError: int) =
+        let source = FSharp(issue21081Prelude + body) |> asLibrary |> ignoreWarnings
+
+        for result in [ typecheck source; compile (withOptimization false source); compile (withOptimization true source) ] do
+            if expectedError = 0 then
+                result |> shouldSucceed |> ignore
+            else
+                match result with
+                | CompilationResult.Failure r ->
+                    let errors = [ for d in r.Diagnostics do match d.Error with Error n -> n | _ -> () ]
+                    Assert.Equal<int list>([ expectedError ], errors)
+                | CompilationResult.Success _ -> failwith "Expected compilation to fail"
+
 
     // SOURCE=E_ByrefAsArrayElement.fs SCFLAGS="--test:ErrorRanges"                       # E_ByrefAsArrayElement.fs
     [<Theory; FileInlineData("E_ByrefAsArrayElement.fs")>]

@@ -769,27 +769,24 @@ let rec convIlxClosureDef cenv encl (td: ILTypeDef) clo =
                 | None -> (mkILNonGenericEmptyCtor (cenv.ilg.typ_Object, None, cloImports)).MethodBody
                 | Some _ -> convILMethodBody (Some nowCloSpec, None) clo.cloCode.Value
 
-            let ctorMethodDef =
-                let flds = (mkILCloFldSpecs cenv nowFields)
+            let storedFields = nowFields |> Array.filter (fun fv -> not fv.fvCtorArgOnly)
 
+            let ctorMethodDef =
                 mkILCtor (
                     ILMemberAccess.Public,
-                    List.map mkILParamNamed flds,
+                    List.map mkILParamNamed (mkILCloFldSpecs cenv nowFields),
                     mkMethodBody (
                         cloCodeR.IsZeroInit,
                         cloCodeR.Locals,
                         cloCodeR.MaxStack,
                         prependInstrsToCode
-                            (List.concat (
-                                List.mapi
-                                    (fun n (nm, ty) ->
-                                        [
-                                            mkLdarg0
-                                            mkLdarg (uint16 (n + 1))
-                                            mkNormalStfld (mkILFieldSpecInTy (nowTy, nm, ty))
-                                        ])
-                                    flds
-                            ))
+                            [
+                                for n, fv in Array.indexed nowFields do
+                                    if not fv.fvCtorArgOnly then
+                                        mkLdarg0
+                                        mkLdarg (uint16 (n + 1))
+                                        mkNormalStfld (mkILFieldSpecInTy (nowTy, fv.fvName, fv.fvType))
+                            ]
                             cloCodeR.Code,
                         None,
                         None
@@ -806,7 +803,7 @@ let rec convIlxClosureDef cenv encl (td: ILTypeDef) clo =
                     name = td.Name,
                     genericParams = td.GenericParams,
                     methods = mkILMethods (ctorMethodDef :: nowMethods),
-                    fields = mkILFields (mkILCloFldDefs cenv nowFields @ td.Fields.AsList())
+                    fields = mkILFields (mkILCloFldDefs cenv storedFields @ td.Fields.AsList())
                 )
 
             [ cloTypeDef ]

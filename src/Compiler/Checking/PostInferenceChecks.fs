@@ -98,6 +98,10 @@ type env =
       /// Are we in an app expression (Expr.App)?
       isInAppExpr: bool
 
+      /// The function that the enclosing application or pipe applies, the number of further arguments it receives there,
+      /// and whether a pipe applies it. The result of a piped pipe is a closure even when it gets enough arguments.
+      appliedFunction: struct (Expr * int * bool) voption
+
       /// Are we expecting a  resumable code block etc
       resumableCode: Resumable
     }
@@ -717,6 +721,38 @@ let rec mkArgsForAppliedExpr isBaseCall argsl x =
     // step through subsumption coercions
     | Expr.Op (TOp.Coerce, _, [f], _) -> mkArgsForAppliedExpr isBaseCall argsl f
     | _  -> []
+
+/// The function of an application chain such as '(f a) b', with all the arguments it is applied to
+let rec stripApplications argsl x =
+    match stripDebugPoints (stripExpr x) with
+    | Expr.App (f, _fty, _tyargs, args, _) -> stripApplications (args @ argsl) f
+    | Expr.Op (TOp.Coerce, _, [f], _) -> stripApplications argsl f
+    | f -> f, argsl
+
+/// Does applying this function to this many arguments build a closure, as a partial application of a named F# function?
+let isPartialApplication f argCount =
+    match f with
+    | Expr.Val (vref, _, _) ->
+        match vref.ValReprInfo with
+        | Some valReprInfo -> argCount < valReprInfo.AritiesOfArgs.Length
+        | None -> false
+    | _ -> false
+
+/// Is this the FSharp.Core '<|' operator?
+let isFSharpCorePipeLeft (g: TcGlobals) (vref: ValRef) =
+    match vref.LogicalName, vref.TryDeclaringEntity with
+    | "op_PipeLeft", Parent (tcref: TyconRef) -> not tcref.IsLocalRef && ccuEq tcref.nlr.Ccu g.fslibCcu
+    | _ -> false
+
+/// The function argument of '|>', '||>', '|||>' or '<|', with the number of arguments the operator applies it to.
+/// These operators are always inlined, so they apply the function directly rather than as a closure.
+let tryPipedFunction g expr =
+    match expr with
+    | Expr.App (Expr.Val (vref, _, _), _, _, [_; fExpr], _) when valRefEq g vref g.piperight_vref -> ValueSome struct (stripDebugPoints fExpr, 1)
+    | Expr.App (Expr.Val (vref, _, _), _, _, [_; fExpr], _) when valRefEq g vref g.piperight2_vref -> ValueSome struct (stripDebugPoints fExpr, 2)
+    | Expr.App (Expr.Val (vref, _, _), _, _, [_; fExpr], _) when valRefEq g vref g.piperight3_vref -> ValueSome struct (stripDebugPoints fExpr, 3)
+    | Expr.App (Expr.Val (vref, _, _), _, _, [fExpr; _], _) when isFSharpCorePipeLeft g vref -> ValueSome struct (stripDebugPoints fExpr, 1)
+    | _ -> ValueNone
 
 /// Check if a type argument is an interface with unimplemented static abstract members
 /// when used with a type parameter that has interface constraints.
@@ -1520,7 +1556,28 @@ and CheckApplication cenv env expr (f, tyargs, argsl, m) ctxt =
     if not env.isInAppExpr then
         CheckTypeNoInnerByrefs cenv env m returnTy
 
-    let env = { env with isInAppExpr = true }
+    let struct (furtherArgCount, isPiped) =
+        match env.appliedFunction with
+        | ValueSome struct (appliedFunction, n, isPiped) when obj.ReferenceEquals(appliedFunction, expr) -> struct (n, isPiped)
+        | _ -> struct (0, false)
+
+    // A closure cannot hold a byref or byref-like argument. Values and address-of expressions are reported by their own checks.
+    if cenv.reportErrors then
+        let fRoot, allArgs = stripApplications argsl f
+        if isPartialApplication fRoot (allArgs.Length + furtherArgCount) then
+            for arg in argsl do
+                match stripDebugPoints arg with
+                | Expr.Val _
+                | Expr.Op ((TOp.LValueOp (LAddrOf _, _) | TOp.ValFieldGetAddr _ | TOp.UnionCaseFieldGetAddr _ | TOp.ILAsm _), _, _, _) -> ()
+                | _ when isByrefLikeTy g arg.Range (tyOfExpr g arg) ->
+                    errorR(Error(FSComp.SR.chkNoByrefAddressOfValueFromExpression(), arg.Range))
+                | _ -> ()
+
+    let pipedFunction =
+        tryPipedFunction g expr
+        |> ValueOption.map (fun struct (fExpr, n) -> struct (fExpr, (if isPiped then n else n + furtherArgCount), true))
+
+    let env = { env with isInAppExpr = true; appliedFunction = pipedFunction }
 
     CheckTypeInstNoByrefs cenv env m tyargs
 
@@ -1537,7 +1594,7 @@ and CheckApplication cenv env expr (f, tyargs, argsl, m) ctxt =
             | _ -> ()
         | _ -> ()
 
-    CheckExprNoByrefs cenv env f
+    CheckExprNoByrefs cenv { env with appliedFunction = ValueSome struct (stripDebugPoints f, argsl.Length + furtherArgCount, false) } f
 
     let hasReceiver =
         match f with
@@ -2985,6 +3042,7 @@ let CheckImplFile (g, amap, reportErrors, infoReader, internalsVisibleToPaths, v
           external=false
           returnScope = 0
           isInAppExpr = false
+          appliedFunction = ValueNone
           resumableCode = Resumable.None }
 
     CheckImplFileContents cenv env implFileTy implFileContents

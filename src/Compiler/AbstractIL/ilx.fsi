@@ -76,9 +76,13 @@ type IlxClosureLambdas =
     | Lambdas_return of ILType
 
 type IlxClosureFreeVar =
-    { fvName: string
-      fvCompilerGenerated: bool
-      fvType: ILType }
+    {
+        fvName: string
+        fvCompilerGenerated: bool
+        fvType: ILType
+        /// Passed to the constructor of an object-expression closure but not stored in a field, e.g. a byref
+        fvCtorArgOnly: bool
+    }
 
 type IlxClosureRef = IlxClosureRef of ILTypeRef * IlxClosureLambdas * IlxClosureFreeVar[]
 
