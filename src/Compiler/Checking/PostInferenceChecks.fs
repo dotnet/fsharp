@@ -396,9 +396,10 @@ let CheckWriteToSpan cenv targetLimit stackReferringTarget localReferringTarget 
                 warning(Error(FSComp.SR.chkSpanOverLocalMayEscape(), m))
 
 /// The limit of a field read from an object with the given limit: only a Span-like field keeps the local-reference marker.
-let FieldGetLimit cenv m fieldTy (objLimit: Limit) =
+/// 'fieldTy' is forced only when needed: the field of erroneous code may not resolve.
+let FieldGetLimit cenv m (fieldTy: Lazy<TType>) (objLimit: Limit) =
     let flags = objLimit.flags &&& ~~~LocalReferringFlags
-    if MayReferToLocal objLimit && isSpanLikeTy cenv.g m fieldTy then
+    if MayReferToLocal objLimit && isSpanLikeTy cenv.g m (fieldTy.Force()) then
         { objLimit with flags = flags ||| LimitFlags.LocalReferringSpanLike }
     else
         { objLimit with flags = flags }
@@ -2289,7 +2290,7 @@ and CheckLoopBody cenv env exprs =
             cenv.loopPrepassBoundVals <- ValueNone
 
 and CheckFieldGet cenv ctxt expr objLimit m =
-    let limit = FieldGetLimit cenv m (tyOfExpr cenv.g expr) objLimit
+    let limit = FieldGetLimit cenv m (lazy tyOfExpr cenv.g expr) objLimit
     CheckLocalReferringNotReturned cenv ctxt limit m
     limit
 
