@@ -9401,6 +9401,7 @@ let main _ =
     ClassWithEvents.testWithEventClass ()
     testLazySimple ()
     testSeqWithTryFinally ()
+    for failure in QuotationTests.run [] do report_failure failure
 
     match !failures with
     | [] ->

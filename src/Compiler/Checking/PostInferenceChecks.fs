@@ -1415,8 +1415,8 @@ and CheckQuoteExpr cenv env (ast, savedConv, m, ty) =
             let doData suppressWitnesses =
                 let qscope = QuotationTranslator.QuotationGenerationScope.Create (g, cenv.amap, cenv.viewCcu, cenv.tcVal, QuotationTranslator.IsReflectedDefinition.No)
                 let qdata = QuotationTranslator.ConvExprPublic qscope suppressWitnesses ast
-                let typeDefs, spliceTypes, spliceExprs = qscope.Close()
-                typeDefs, List.map fst spliceTypes, List.map fst spliceExprs, qdata
+                let references, spliceTypes, spliceExprs = qscope.Close()
+                references, List.map fst spliceTypes, List.map fst spliceExprs, qdata
 
             let data1 = doData true
             let data2 = doData false

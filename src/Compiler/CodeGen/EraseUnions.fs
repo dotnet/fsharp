@@ -101,7 +101,7 @@ type AlternativeDefResult =
 [<Literal>]
 let private DynamicDependencyPublicMembers = 0x660
 
-/// DynamicallyAccessedMemberTypes flags for [DynamicDependency] on base ctor
+/// DynamicallyAccessedMemberTypes flags for [DynamicDependency] on base ctor and on root ctors of unions without helpers
 [<Literal>]
 let private DynamicDependencyAllCtorsAndPublicMembers = 0x7E0
 
@@ -746,6 +746,13 @@ let private emitRootClassFields (ctx: TypeDefContext) (tagFieldsInObject: (strin
         else
             cud.UnionCasesAccessibility
 
+    // Without makers, FSharpType.GetUnionCases reads the case names from the nested Tags class
+    let ctorDynamicDependency =
+        if cud.HasHelpers = NoHelpers then
+            DynamicDependencyAllCtorsAndPublicMembers
+        else
+            DynamicDependencyPublicMembers
+
     [
         let minNullaryIdx =
             cud.UnionCases
@@ -790,9 +797,7 @@ let private emitRootClassFields (ctx: TypeDefContext) (tagFieldsInObject: (strin
                                 cud.DebugPoint,
                                 cud.DebugImports
                             ))
-                                .With(
-                                    customAttrs = mkILCustomAttrs (GetDynamicDependencyAttributes g DynamicDependencyPublicMembers baseTy)
-                                )
+                                .With(customAttrs = mkILCustomAttrs (GetDynamicDependencyAttributes g ctorDynamicDependency baseTy))
                             |> ctx.stamping.stampMethodAsGenerated
                         ]
 

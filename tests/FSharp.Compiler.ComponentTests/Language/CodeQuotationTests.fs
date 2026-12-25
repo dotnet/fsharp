@@ -535,3 +535,171 @@ match captured with
         |> asExe
         |> compileAndRun
         |> shouldSucceed
+
+    let private quotationTrimRootsSource =
+        """
+module Test
+module Functions =
+    let f (x: int) = x + 1
+    let value = System.Environment.TickCount
+    type Target() =
+        let mutable p = 0
+        [<DefaultValue>] val mutable Field: int
+        static member F(x: int) = x + 1
+        static member G<'T>(x: 'T) = x
+        member _.M(x: int) = x + 1
+        abstract V: int -> int
+        default _.V x = x
+        member _.P with get () = p and set v = p <- v
+        member _.Item with get (i: int) = i
+    [<Struct>]
+    type S(x: int) =
+        member _.X = x
+    type Gen<'T>() =
+        member _.Id(x: 'T) = x
+    type ExplicitField =
+        val X: int
+        new(x) = { X = x }
+    type R = { A: int; mutable B: string }
+    type GenR<'T> = { Item: 'T }
+    type U =
+        | Case1 of int
+        | Case2 of string * int
+        | Case3
+    [<Struct>] type SR = { SX: int }
+    [<Struct>] type SU = SA of a: int | SB of b: string
+    exception E of int
+    exception MyException of string
+    type CustomException() =
+        inherit System.Exception()
+    exception AliasE = CustomException
+    [<DefaultAugmentation(false)>]
+    type NU = NA of int | NB
+    [<Struct; DefaultAugmentation(false)>]
+    type SNU = SNA of a: int | SNB
+    let inline add (a: ^T) (b: ^T) : ^T = a + b
+    let inline inlined (x: 'T) = <@ Gen<'T>().Id x @>
+open Functions
+let spliced<'T> () = <@ Target.G Unchecked.defaultof<'T> @>
+let viaInline () = inlined "s"
+"""
+
+    [<Theory>]
+    [<InlineData("f 42", "method int32 Test/Functions::f(int32)")>]
+    [<InlineData("Target.F 42", "method int32 Test/Functions/Target::F(int32)")>]
+    [<InlineData("Target().M 1", "method instance int32 Test/Functions/Target::M(int32)")>]
+    [<InlineData("Target().M 1", "method instance void Test/Functions/Target::.ctor()")>]
+    [<InlineData("Target().V 1", "method instance int32 Test/Functions/Target::V(int32)")>]
+    [<InlineData("S(1)", "method instance void Test/Functions/S::.ctor(int32)")>]
+    [<InlineData("Target().P", "method instance int32 Test/Functions/Target::get_P()")>]
+    [<InlineData("Target().P <- 1", "method instance void Test/Functions/Target::set_P(int32)")>]
+    [<InlineData("Target().[1]", "method instance int32 Test/Functions/Target::get_Item(int32)")>]
+    [<InlineData("Target().Field", "field int32 Test/Functions/Target::Field")>]
+    [<InlineData("value", "method int32 Test/Functions::get_value()")>]
+    [<InlineData("Target.G 1", "method !!0 Test/Functions/Target::G<[1]>(!!0)")>]
+    [<InlineData("spliced<string> ()", "method !!T Test/Functions/Target::G<[1]>(!!T)")>]
+    [<InlineData("viaInline ()", "method instance !0 class Test/Functions/Gen`1<string>::Id(!0)")>]
+    [<InlineData("Gen<int>().Id 1", "method instance !0 class Test/Functions/Gen`1<int32>::Id(!0)")>]
+    [<InlineData("add 20 22", "method !!0 Test/Functions::'add'<[1]>(!!0,")>]
+    [<InlineData("add 20 22", "method !!0 Test/Functions::add$W<[1]>(")>]
+    [<InlineData("List.map id [ 1 ]", "method class [FSharp.Core]Microsoft.FSharp.Collections.FSharpList`1<!!1> [FSharp.Core]Microsoft.FSharp.Collections.ListModule::Map<[2]>(")>]
+    [<InlineData("System.Math.Max(1, 2)", "method int32 [runtime]System.Math::Max(int32,")>]
+    [<InlineData("System.String.Empty", "field string [runtime]System.String::Empty")>]
+    [<InlineData("fun (x: ExplicitField) -> x.X", "method instance int32 Test/Functions/ExplicitField::get_X()")>]
+    [<InlineData("{ A = 1; B = \"\" }", "method instance void Test/Functions/R::.ctor(int32,")>]
+    [<InlineData("{ A = 1; B = \"\" }", "method instance string Test/Functions/R::get_B()")>]
+    [<InlineData("fun (r: R) -> r.A", "method instance int32 Test/Functions/R::get_A()")>]
+    [<InlineData("fun (r: R) -> r.A", "method instance string Test/Functions/R::get_B()")>]
+    [<InlineData("fun (r: R) -> r.B <- \"b\"", "method instance void Test/Functions/R::set_B(string)")>]
+    [<InlineData("fun (r: GenR<int>) -> r.Item", "method instance !0 class Test/Functions/GenR`1<int32>::get_Item()")>]
+    [<InlineData("{| Name = 1 |}.Name", "method instance !0 class '<>f__AnonymousType")>]
+    [<InlineData("MyException \"x\"", "method instance void Test/Functions/MyException::.ctor(string)")>]
+    [<InlineData("fun (e: exn) -> match e with E x -> x | _ -> 0", "method instance int32 Test/Functions/E::get_Data0()")>]
+    [<InlineData("Case2(\"x\", 1)", "method class Test/Functions/U Test/Functions/U::NewCase2(string,")>]
+    [<InlineData("Case2(\"x\", 1)", "method class Test/Functions/U Test/Functions/U::NewCase1(int32)")>]
+    [<InlineData("Case2(\"x\", 1)", "method class Test/Functions/U Test/Functions/U::get_Case3()")>]
+    [<InlineData("Case2(\"x\", 1)", "method instance string Test/Functions/U/Case2::get_Item1()")>]
+    [<InlineData("fun u -> match u with Case1 x -> x | _ -> 0", "method instance int32 Test/Functions/U/Case1::get_Item()")>]
+    [<InlineData("{ SX = 1 }.SX", "method instance void Test/Functions/SR::.ctor(int32)")>]
+    [<InlineData("{ SX = 1 }.SX", "method instance int32 Test/Functions/SR::get_SX()")>]
+    [<InlineData("SA 1", "method valuetype Test/Functions/SU Test/Functions/SU::NewSA(int32)")>]
+    [<InlineData("SA 1", "method valuetype Test/Functions/SU Test/Functions/SU::NewSB(string)")>]
+    [<InlineData("AliasE", "method instance void Test/Functions/CustomException::.ctor()")>]
+    [<InlineData("NA 1", "method instance void Test/Functions/NU/NA::.ctor(int32)")>]
+    [<InlineData("NA 1", "method class Test/Functions/NU Test/Functions/NU::get_NB()")>]
+    [<InlineData("Some 1", "method class [FSharp.Core]Microsoft.FSharp.Core.FSharpOption`1<!0> class [FSharp.Core]Microsoft.FSharp.Core.FSharpOption`1<int32>::Some(!0)")>]
+    [<InlineData("(None: int option)", "method class [FSharp.Core]Microsoft.FSharp.Core.FSharpOption`1<!0> class [FSharp.Core]Microsoft.FSharp.Core.FSharpOption`1<int32>::get_None()")>]
+    [<InlineData("fun (o: int option) -> match o with Some x -> x | None -> 0", "method instance !0 class [FSharp.Core]Microsoft.FSharp.Core.FSharpOption`1<int32>::get_Value()")>]
+    let ``QuotationTrimRoots - quoted members are rooted at the quotation site`` (quoted: string, expectedToken: string) =
+        FSharp $"{quotationTrimRootsSource}\nlet q () = <@@ {quoted} @@>"
+        |> asLibrary
+        |> compile
+        |> shouldSucceed
+        |> verifyILPresent [ $"ldtoken    {expectedToken}" ]
+
+    [<Theory>]
+    [<InlineData("NB", "Test/Functions/NU")>]
+    [<InlineData("SNB", "Test/Functions/SNU")>]
+    let ``QuotationTrimRoots - nested types of unions without helpers are rooted`` (quoted: string, unionType: string) =
+        FSharp $"{quotationTrimRootsSource}\nlet q () = <@@ {quoted} @@>"
+        |> asLibrary
+        |> compile
+        |> shouldSucceed
+        |> verifyILPresent
+            [ $"ldtoken    {unionType}"
+              "callvirt   instance class [runtime]System.Type[] [runtime]System.Type::GetNestedTypes(valuetype [runtime]System.Reflection.BindingFlags)" ]
+
+    [<Theory>]
+    [<InlineData("1")>]
+    [<InlineData("fun (x: int) -> x")>]
+    let ``QuotationTrimRoots - quotations without members root nothing`` (quoted: string) =
+        FSharp $"module Test\nlet q () = <@@ {quoted} @@>"
+        |> asLibrary
+        |> compile
+        |> shouldSucceed
+        |> verifyILNotPresent [ "ldtoken    method" ]
+
+    [<Fact>]
+    let ``QuotationTrimRoots - values from referenced assemblies are rooted`` () =
+        let lib =
+            FSharp "module Lib\nlet twice (x: int) = x * 2\nlet pair (x: 'T) = (x, x)"
+            |> withName "QuotationLib"
+
+        FSharp "module Test\nlet q () = <@@ Lib.twice 21 @@>\nlet p () = <@@ Lib.pair \"x\" @@>"
+        |> withReferences [ lib ]
+        |> asLibrary
+        |> compile
+        |> shouldSucceed
+        |> verifyILPresent
+            [ "ldtoken    method int32 [QuotationLib]Lib::twice(int32)"
+              "method class [runtime]System.Tuple`2<!!0,!!0> [QuotationLib]Lib::pair<[1]>(!!0)" ]
+
+    [<Theory>]
+    [<InlineData(true, true)>]
+    [<InlineData(true, false)>]
+    [<InlineData(false, true)>]
+    [<InlineData(false, false)>]
+    let ``QuotationTrimRoots - private quoted members stay accessible from closures`` (realsig: bool, optimize: bool) =
+        FSharp """
+module Test
+module M =
+    let private pf x = x + 1
+    type private PR = { X: int }
+    type PRepr = private { Y: int }
+    type PU = private | PA of int | PB
+    exception private PE of int
+    type C() =
+        let mutable secret = 1
+        member private _.P() = secret
+        member this.Quotations =
+            [ (fun () -> <@@ pf 1 @@>); (fun () -> <@@ this.P() @@>); (fun () -> <@@ secret <- 2 @@>)
+              (fun () -> <@@ { X = 1 }.X @@>); (fun () -> <@@ { Y = 1 }.Y @@>); (fun () -> <@@ PA 1 @@>)
+              (fun () -> <@@ PE 1 @@>) ]
+for q in M.C().Quotations do
+    q () |> ignore
+"""
+        |> asExe
+        |> withRealInternalSignature realsig
+        |> withOptimization optimize
+        |> compileAndRun
+        |> shouldSucceed
