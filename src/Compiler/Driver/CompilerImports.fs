@@ -1549,8 +1549,10 @@ and [<Sealed>] TcImports
     let implicitlyRegistered =
         ConcurrentDictionary<string, unit>(StringComparer.Ordinal)
 
-    /// Registered by an implicit load run for a layer over this one, so listed only in the layers that take it
-    let loadedForDependent = ConcurrentDictionary<string, unit>(StringComparer.Ordinal)
+    /// Each name registered by an implicit load run for a layer over this one, with every name that load registered.
+    /// Such a name is listed only in the layers that take one of those names.
+    let loadedForDependent =
+        ConcurrentDictionary<string, string list>(StringComparer.Ordinal)
 
     /// Whether this layer takes the base's copy of an assembly the base registered implicitly. Kept once decided,
     /// as this layer must keep the ccu it took.
@@ -1676,20 +1678,20 @@ and [<Sealed>] TcImports
     member _.RegisteredImplicitly(assemblyName: string) =
         implicitlyRegistered.ContainsKey assemblyName
 
-    member _.LoadedForDependent(assemblyName: string) =
-        loadedForDependent.ContainsKey assemblyName
+    member _.TryGetLoadedForDependentWith(assemblyName: string) =
+        match loadedForDependent.TryGetValue assemblyName with
+        | true, loadedWith -> Some loadedWith
+        | _ -> None
 
-    /// The names this load registered
     member tcImports.ImplicitLoadForDependent(ctok, m, assemblyName) =
         let before = HashSet<string>(implicitlyRegistered.Keys, StringComparer.Ordinal)
         tcImports.ImplicitLoadIfAllowed(ctok, m, assemblyName, lookupOnly = false)
 
-        [
-            for name in implicitlyRegistered.Keys do
-                if not (before.Contains name) then
-                    loadedForDependent[name] <- ()
-                    name
-        ]
+        let loaded =
+            implicitlyRegistered.Keys |> Seq.filter (before.Contains >> not) |> Seq.toList
+
+        for name in loaded do
+            loadedForDependent[name] <- loaded
 
     /// The layer registering assemblyName that this layer sees, and its entry. Unless decide is set, a base's implicit
     /// copy not yet decided on is taken when this layer has no copy of its own.
@@ -1895,16 +1897,28 @@ and [<Sealed>] TcImports
                 let rec anyBelow (b: TcImports) (holds: TcImports -> bool) =
                     holds b || (b.Base |> Option.exists (fun b -> anyBelow b holds))
 
+                let rec tryPickBelow (b: TcImports) (pick: TcImports -> string list option) =
+                    pick b
+                    |> Option.orElseWith (fun () -> b.Base |> Option.bind (fun b -> tryPickBelow b pick))
+
+                let decision name =
+                    match takesBaseCopy.TryGetValue name with
+                    | true, takes -> Some takes
+                    | _ -> None
+
                 // A base's implicit copy is hidden where this layer shadows it with its own or rejects it, and a copy
-                // loaded for another layer is listed only once this layer takes it
+                // loaded for another layer is listed only once this layer takes a copy that load registered
                 let visible (a: ImportedAssembly) =
                     let name = a.FSharpViewOfMetadata.AssemblyName
 
                     not (anyBelow importsBase _.RegisteredImplicitly(name))
                     || not (ccuTable.ContainsKey name)
-                       && (match takesBaseCopy.TryGetValue name with
-                           | true, takes -> takes
-                           | _ -> not (anyBelow importsBase _.LoadedForDependent(name)))
+                       && (match decision name with
+                           | Some takes -> takes
+                           | None ->
+                               match tryPickBelow importsBase _.TryGetLoadedForDependentWith(name) with
+                               | Some loadedWith -> loadedWith |> List.exists (fun n -> decision n = Some true)
+                               | None -> true)
 
                 [
                     yield! importsBase.GetImportedAssemblies() |> List.filter visible
@@ -3169,10 +3183,7 @@ and [<Sealed>] TcImports
                     let loadedByBase =
                         match owningBase with
                         | Some b ->
-                            // This layer takes, or rejects, each copy the base loaded for it
-                            for name in b.ImplicitLoadForDependent(ctok, m, assemblyName) do
-                                tcImports.TryFindDllInfo(ctok, m, name, lookupOnly = true) |> ignore
-
+                            b.ImplicitLoadForDependent(ctok, m, assemblyName)
                             (tcImports.TryFindDllInfo(ctok, m, assemblyName, lookupOnly = true)).IsSome
                         | None -> false
 

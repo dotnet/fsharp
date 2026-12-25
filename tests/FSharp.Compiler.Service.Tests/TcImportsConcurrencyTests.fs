@@ -886,4 +886,6 @@ let ``An assembly one sibling loads into their framework base is listed only in 
             Assert.Equal(0, importCount other name)
 
         findCcu other "LibSys2" |> resolvedCcu |> ignore
-        Assert.Equal(1, importCount other "LibSys2"))
+
+        for name in [ "LibSys"; "LibSys2" ] do
+            Assert.Equal(1, importCount other name))
