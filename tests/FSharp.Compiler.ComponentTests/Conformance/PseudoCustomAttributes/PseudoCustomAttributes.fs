@@ -107,14 +107,9 @@ module ``PseudoCustomAttributes Test Cases`` =
               "FixedFileVersion", dotted 8 12
               "FixedProductVersion", dotted 16 20 ]
 
-    // https://github.com/dotnet/fsharp/issues/12460
-    [<Theory>]
-    [<InlineData("1.0.0", "1.0.0.0")>]
-    [<InlineData("2.3.4.5-beta", "2.3.4.5")>]
-    let ``Win32 version resource matches C#`` (informationalVersion: string, fixedProductVersion: string) =
-        let dll =
-            FSharp
-                $"""
+    let private compileWithInformationalVersion (informationalVersion: string) =
+        FSharp
+            $"""
 namespace N
 open System.Reflection
 [<assembly: AssemblyVersion("1.0.0.0")>]
@@ -122,17 +117,39 @@ open System.Reflection
 [<assembly: AssemblyInformationalVersion("{informationalVersion}")>]
 do ()
 """
-            |> asLibrary
-            |> withName "lib"
-            |> ignoreWarnings
-            |> compile
-            |> shouldSucceed
-            |> _.OutputPath.Value
+        |> asLibrary
+        |> withName "lib"
+        |> ignoreWarnings
+        |> compile
+        |> shouldSucceed
+        |> _.OutputPath.Value
 
-        let actual = win32VersionResource dll
+    // https://github.com/dotnet/fsharp/issues/12460
+    [<Theory>]
+    [<InlineData("1.0.0", "1.0.0.0")>]
+    [<InlineData("2.3.4.5-beta", "2.3.4.5")>]
+    let ``Win32 version resource matches C#`` (informationalVersion: string, fixedProductVersion: string) =
+        let actual = compileWithInformationalVersion informationalVersion |> win32VersionResource
         Assert.Equal("lib.dll", actual["InternalName"])
         Assert.Equal("lib.dll", actual["OriginalFilename"])
         Assert.Equal(informationalVersion, actual["ProductVersion"])
         Assert.Equal("1.0.0.0", actual["FileVersion"])
         Assert.Equal("1.0.0.0", actual["FixedFileVersion"])
         Assert.Equal(fixedProductVersion, actual["FixedProductVersion"])
+
+    // The fixed product version keeps the build/revision wildcard expansion of AssemblyVersion("1.0.*").
+    [<Fact>]
+    let ``Win32 version resource expands wildcard informational version in fixed product version`` () =
+        let buildAndRevision () =
+            let now = DateTime.UtcNow
+            int (now - DateTime(2000, 1, 1)).TotalDays - 1, int (now.TimeOfDay.TotalSeconds / 2.0) - 1
+
+        let before = buildAndRevision ()
+        let actual = compileWithInformationalVersion "1.0.*" |> win32VersionResource
+        let after = buildAndRevision ()
+
+        Assert.Equal("1.0.*", actual["ProductVersion"])
+
+        match actual["FixedProductVersion"].Split '.' |> Array.map int with
+        | [| 1; 0; build; revision |] -> Assert.InRange((build, revision), before, after)
+        | _ -> Assert.Fail $"""Unexpected FixedProductVersion {actual["FixedProductVersion"]}"""
