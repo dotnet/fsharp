@@ -1475,6 +1475,13 @@ let branchLocalOnly (flag: bool) =
     let mutable x = 1
     r <- Span<int>(&x)
     s.Length + t.Length
+let matchLocalOnly (o: int option) =
+    let mutable s = Span<int>()
+    let mutable t = Span<int>()
+    let r: byref<Span<int>> = match o with Some v when v > 0 -> &s | _ -> &t
+    let mutable x = 1
+    r <- Span<int>(&x)
+    s.Length + t.Length
 let branchEscapes (flag: bool) : Span<int> =
     let mutable s = Span<int>()
     let mutable t = Span<int>()
@@ -1489,7 +1496,7 @@ type C =
 let outAttribute (arr: int[]) : Span<int> =
     let mutable n = 0
     C.TryGet(arr, &n)
-"""             [ 18, 5, 18, 6 ]
+"""             [ 25, 5, 25, 6 ]
             case "preview" (
                 """
 module M

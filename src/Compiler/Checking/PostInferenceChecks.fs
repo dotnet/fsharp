@@ -370,6 +370,8 @@ let rec LocalTargets cenv env target : struct (Val list * bool) =
             |> List.filter (fun arg -> isByrefTy g (tyOfExpr g arg))
         MergeLocalTargets cenv env byrefArgs
     | Expr.Match (_, _, _, targets, _, _) -> MergeLocalTargets cenv env [ for TTarget (_, body, _) in targets -> body ]
+    | Expr.Let (_, body, _, _)
+    | Expr.Sequential (_, body, NormalSeq, _) -> LocalTargets cenv env body
     | _ -> [], false
 
 and MergeLocalTargets cenv env exprs =
