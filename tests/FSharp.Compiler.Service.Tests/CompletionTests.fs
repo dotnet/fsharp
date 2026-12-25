@@ -1340,6 +1340,12 @@ let value =
     System.Math
         .{caret}
 """, "Abs;Max")>]
+[<InlineData("""
+type T private () = static member Value = 1
+let value =
+    T
+        .{caret}
+""", "Value")>]
 let ``Theme completion - newline first dot`` (source: string, expected: string) =
     let info = Checker.getCompletionInfo source
     assertHasItemWithNames (List.ofArray (expected.Split ';')) info

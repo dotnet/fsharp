@@ -891,13 +891,16 @@ type internal TypeCheckInfo
 
         // A type name standing alone left of the dot has no expression typing: "DateTime" with ".Parse" on
         // the next line resolves as a type in a long ident, and "DateTime" then a bare "." as a constructor group.
-        // A type without accessible constructors (System.Math) fails constructor resolution before any
-        // name resolution is captured, so it is resolved from the syntax. Any other captured resolution
+        // A type without accessible constructors (System.Math, or a private constructor) captures no constructor
+        // group, or an empty one, so it is resolved from the syntax. Any other captured resolution
         // (a shadowing value or module) wins over the syntax recovery.
         let typeNameLeftOfDot (exprRange: range) =
             let captured =
                 GetCapturedNameResolutions endOfExprPos ResolveOverloads.Yes
-                |> Seq.filter (fun cnr -> posEq exprRange.End cnr.Range.End)
+                |> Seq.filter (fun cnr ->
+                    match cnr.Item with
+                    | Item.CtorGroup(_, []) -> false
+                    | _ -> posEq exprRange.End cnr.Range.End)
                 |> Seq.toList
 
             match captured with
