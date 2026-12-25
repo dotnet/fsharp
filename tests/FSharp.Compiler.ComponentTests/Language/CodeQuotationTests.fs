@@ -627,7 +627,6 @@ let viaInline () = inlined "s"
     [<InlineData("AliasE", "method instance void Test/Functions/CustomException::.ctor()")>]
     [<InlineData("NA 1", "method instance void Test/Functions/NU/NA::.ctor(int32)")>]
     [<InlineData("NA 1", "method class Test/Functions/NU Test/Functions/NU::get_NB()")>]
-    [<InlineData("SNB", "Test/Functions/SNU")>]
     [<InlineData("Some 1", "method class [FSharp.Core]Microsoft.FSharp.Core.FSharpOption`1<!0> class [FSharp.Core]Microsoft.FSharp.Core.FSharpOption`1<int32>::Some(!0)")>]
     [<InlineData("(None: int option)", "method class [FSharp.Core]Microsoft.FSharp.Core.FSharpOption`1<!0> class [FSharp.Core]Microsoft.FSharp.Core.FSharpOption`1<int32>::get_None()")>]
     [<InlineData("fun (o: int option) -> match o with Some x -> x | None -> 0", "method instance !0 class [FSharp.Core]Microsoft.FSharp.Core.FSharpOption`1<int32>::get_Value()")>]
@@ -637,6 +636,18 @@ let viaInline () = inlined "s"
         |> compile
         |> shouldSucceed
         |> verifyILPresent [ $"ldtoken    {expectedToken}" ]
+
+    [<Theory>]
+    [<InlineData("NB", "Test/Functions/NU")>]
+    [<InlineData("SNB", "Test/Functions/SNU")>]
+    let ``QuotationTrimRoots - nested types of unions without helpers are rooted`` (quoted: string, unionType: string) =
+        FSharp $"{quotationTrimRootsSource}\nlet q () = <@@ {quoted} @@>"
+        |> asLibrary
+        |> compile
+        |> shouldSucceed
+        |> verifyILPresent
+            [ $"ldtoken    {unionType}"
+              "callvirt   instance class [runtime]System.Type[] [runtime]System.Type::GetNestedTypes(valuetype [runtime]System.Reflection.BindingFlags)" ]
 
     [<Theory>]
     [<InlineData("1")>]

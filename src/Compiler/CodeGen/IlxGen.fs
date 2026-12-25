@@ -6160,19 +6160,19 @@ and GenQuotedMemberRoots cenv cgbuf eenv m quotedMembers =
             | QuotedMember.Exn tcref -> exnTokens tcref)
         |> List.distinct
 
-    let bindingFlagsTy =
-        mkILNonGenericValueTy (g.FindSysILTypeRef "System.Reflection.BindingFlags")
-
-    let mspecGetNestedTypes =
-        mkILNonGenericInstanceMethSpecInTy (g.ilg.typ_Type, "GetNestedTypes", [ bindingFlagsTy ], mkILArr1DTy g.ilg.typ_Type)
-
     let emitLdtoken handleTy token =
         CG.EmitInstr cgbuf (pop 0) (Push [ handleTy ]) (I_ldtoken token)
 
     for token in tokens do
         match token with
         | ILToken.ILType _ ->
-            // The trimmer keeps whole the nested types of a type whose GetNestedTypes it sees, so this keeps the Tags fields
+            let bindingFlagsTy =
+                mkILNonGenericValueTy (g.FindSysILTypeRef "System.Reflection.BindingFlags")
+
+            let mspecGetNestedTypes =
+                mkILNonGenericInstanceMethSpecInTy (g.ilg.typ_Type, "GetNestedTypes", [ bindingFlagsTy ], mkILArr1DTy g.ilg.typ_Type)
+
+            // The trimmer keeps all members of the nested types of a type whose GetNestedTypes it sees, so this keeps the Tags literals
             emitLdtoken g.iltyp_RuntimeTypeHandle token
             CG.EmitInstr cgbuf (pop 1) (Push [ g.ilg.typ_Type ]) (mkNormalCall (mspec_Type_GetTypeFromHandle g))
             CG.EmitInstr cgbuf (pop 0) (Push [ bindingFlagsTy ]) (mkLdcInt32 (int (BindingFlags.Public ||| BindingFlags.NonPublic)))
