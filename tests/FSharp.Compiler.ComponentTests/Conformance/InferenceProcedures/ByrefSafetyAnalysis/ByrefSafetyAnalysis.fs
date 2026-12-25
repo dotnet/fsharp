@@ -837,6 +837,10 @@ type KeepR =
     [<InlineData("let f3 (s: System.Span<int>) (x: int) (y: int) = s.Length + x + y\nlet g (args: int * int) (arr: int[]) = args ||> f3 (System.Span<int>(arr))", 0)>]
     [<InlineData("let f3 (s: System.Span<int>) (x: int) (y: int) = s.Length + x + y\nlet g (args: int * int) (arr: int[]) = f3 (System.Span<int>(arr)) <|| args", 3228)>]
     [<InlineData("let f4 (s: System.Span<int>) (x: int) (y: int) (z: int) = s.Length + x + y + z\nlet g (args: int * int * int) (arr: int[]) = args |||> f4 (System.Span<int>(arr))", 0)>]
+    [<InlineData("let f (s: System.Span<int>, n: int) (x: int) = s.Length + n + x\nlet h (arr: int[]) = f (System.Span<int>(arr), 1)", 412)>]
+    [<InlineData("let f (s: System.Span<int>, n: int) (x: int) = s.Length + n + x\nlet h (arr: int[]) = f (System.Span<int>(arr), 1) 2", 0)>]
+    [<InlineData("let f (s: System.Span<int>) = { new obj() with member _.ToString() = string s.Length }", 406)>]
+    [<InlineData("let f (s: System.Span<int>) = { new KeepR(&s.[0]) with member _.ToString() = string s.Length }", 406)>]
 #endif
     let ``Issue_21081_ByrefEscapingIntoClosure`` (body: string) (expectedError: int) =
         let source = FSharp(issue21081Prelude + body) |> asLibrary |> ignoreWarnings

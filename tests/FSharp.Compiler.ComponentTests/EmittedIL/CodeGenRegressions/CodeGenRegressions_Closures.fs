@@ -230,6 +230,19 @@ let f () =
 printfn "r=%d" (f ())""",
             "r=22"
 #endif
+
+            """type C() =
+    let mutable n = 1
+    member _.Make() = { new KeepInt((n <- 2; n)) with member _.M() = n * 10 }
+printfn "r=%d" (C().Make().M())""",
+            "r=20"
+
+            """let f () =
+    let mutable n = 1
+    let o = { new KeepInt((n <- 2; n)) with member _.M() = n * 10 }
+    o.M()
+printfn "r=%d" (f ())""",
+            "r=20"
         ]
         |> Seq.collect (fun (body, expected) ->
             [
