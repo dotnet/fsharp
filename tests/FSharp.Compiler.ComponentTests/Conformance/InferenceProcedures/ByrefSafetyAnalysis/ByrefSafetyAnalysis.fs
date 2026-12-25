@@ -1464,6 +1464,44 @@ let useGenericMember (g: G<int>) (arr: int[]) : Span<int> =
     let mutable n = 0
     g.HeapOut(&n, arr)
 """             []
+            case "preview" """
+module M
+open System
+open System.Runtime.InteropServices
+let branchLocalOnly (flag: bool) =
+    let mutable s = Span<int>()
+    let mutable t = Span<int>()
+    let r: byref<Span<int>> = if flag then &s else &t
+    let mutable x = 1
+    r <- Span<int>(&x)
+    s.Length + t.Length
+let branchEscapes (flag: bool) : Span<int> =
+    let mutable s = Span<int>()
+    let mutable t = Span<int>()
+    let r: byref<Span<int>> = if flag then &s else &t
+    let mutable x = 1
+    s <- Span<int>(&x)
+    r
+type C =
+    static member TryGet(arr: int[], [<Out>] n: byref<int>) : Span<int> =
+        n <- 1
+        Span<int>(arr)
+let outAttribute (arr: int[]) : Span<int> =
+    let mutable n = 0
+    C.TryGet(arr, &n)
+"""             [ 18, 5, 18, 6 ]
+            case "preview" (
+                """
+module M
+open System
+let pick (a: byref<Span<int>>) (b: byref<Span<int>>) : byref<Span<int>> = &a
+let chain () =
+    let mutable s = Span<int>()
+    let r0 = &s
+"""
+                + String.concat "" [ for i in 1 .. 40 -> $"    let r{i} = &pick &r{i - 1} &r{i - 1}\n" ]
+                + "    r40.Length\n")
+                []
             case "11.0" """module M
 open System
 let direct () : Span<int> =

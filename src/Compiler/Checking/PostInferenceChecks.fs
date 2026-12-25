@@ -349,7 +349,8 @@ let MarkLocalReferring cenv (v: Val) =
     cenv.markedLocals.Add v.Stamp |> ignore
 
 /// The local values that 'target' may point into, and whether it can point only into them: 'target' may be the address of a local,
-/// of a field of a local, a byref local bound to one of those, or a call returning a byref that may point into its byref arguments.
+/// of a field of a local, a byref local bound to one of those, a call returning a byref that may point into its byref arguments,
+/// or a match whose branches are any of those.
 let rec LocalTargets cenv env target : struct (Val list * bool) =
     let g = cenv.g
     match stripDebugPoints target with
@@ -367,10 +368,14 @@ let rec LocalTargets cenv env target : struct (Val list * bool) =
                 | Expr.Op (TOp.Tuple tupInfo, _, elems, _) when not (evalTupInfoIsStruct tupInfo) -> elems
                 | _ -> [ arg ])
             |> List.filter (fun arg -> isByrefTy g (tyOfExpr g arg))
-        let targets = byrefArgs |> List.map (LocalTargets cenv env)
-        let roots = targets |> List.collect (fun struct (roots, _) -> roots)
-        roots, not byrefArgs.IsEmpty && targets |> List.forall (fun struct (_, onlyLocal) -> onlyLocal)
+        MergeLocalTargets cenv env byrefArgs
+    | Expr.Match (_, _, _, targets, _, _) -> MergeLocalTargets cenv env [ for TTarget (_, body, _) in targets -> body ]
     | _ -> [], false
+
+and MergeLocalTargets cenv env exprs =
+    let targets = exprs |> List.map (LocalTargets cenv env)
+    let roots = targets |> List.collect (fun struct (roots, _) -> roots) |> List.distinctBy _.Stamp
+    roots, not exprs.IsEmpty && targets |> List.forall (fun struct (_, onlyLocal) -> onlyLocal)
 
 /// Mark the local values that a write target may point into. Returns whether the target can point only into them.
 let MarkLocalTargets cenv struct (roots: Val list, onlyLocal) =
@@ -458,12 +463,29 @@ let FSharpCallCapturePolicy cenv m (f: Expr) tyargs nArgGroups =
     else
         let g = cenv.g
         let paramTys = lazy (fst (stripFunTyN g nArgGroups (applyTyArgs g (tyOfExpr g f) tyargs)))
+        let argInfos =
+            match f with
+            | Expr.Val (vref, _, _) ->
+                match vref.ValReprInfo with
+                | Some (ValReprInfo (_, argInfos, _)) -> argInfos
+                | None -> []
+            | _ -> []
+        let isUnscopedRef (argInfo: ArgReprInfo) =
+            argInfo.Attribs.AsList()
+            |> List.exists (fun (Attrib (tcref, _, _, _, _, _, _)) ->
+                tcref.CompiledRepresentationForNamedType.FullName = "System.Diagnostics.CodeAnalysis.UnscopedRefAttribute")
+        let isOutParamTy arg paramTy =
+            match argInfos |> List.tryItem arg.Group |> Option.bind (List.tryItem arg.Elem) with
+            | Some argInfo ->
+                let (ParamAttribs (_, isInArg, isOutArg, _, _, _)) = CrackParamAttribsInfo g (paramTy, argInfo)
+                isOutArg && not isInArg && not (isUnscopedRef argInfo)
+            | None -> isOutByrefTy g paramTy
         let isOutParam arg =
             match List.tryItem arg.Group (paramTys.Force()) with
             | Some paramTy ->
                 match tryDestRefTupleTy g paramTy with
-                | [ _ ] -> isOutByrefTy g paramTy
-                | paramTys -> List.tryItem arg.Elem paramTys |> Option.exists (isOutByrefTy g)
+                | [ _ ] -> isOutParamTy arg paramTy
+                | paramTys -> List.tryItem arg.Elem paramTys |> Option.exists (isOutParamTy arg)
             | None -> false
         // An F# struct member may return a Span-like value over a field of its receiver, so the receiver is an ordinary argument.
         let argMayCaptureLocal arg = ArgMayCaptureLocal cenv m arg.Arg arg.Limit && not (isOutParam arg)
