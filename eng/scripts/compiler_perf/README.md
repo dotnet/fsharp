@@ -1756,7 +1756,7 @@ On 2026-09-18, the initial helper fixtures failed with `FileNotFoundError` for
 the not-yet-created `measurement.py` (RED), then passed with the implementation.
 The original assertions remain in the suite.
 
-Windows validation provisioned Python 3.13.7 and the pinned
+Windows validation provisioned Python 3.13.7 and the then-pinned
 `11.0.100-rc.1.26420.103` SDK using their supported installers. Upstream `main`
 was rechecked and the workload frozen at
 `cdb9dc5e52e74e5c260e0489e81c0dfef60a3ad9`. The disposable repository

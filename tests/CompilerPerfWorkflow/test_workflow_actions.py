@@ -335,11 +335,17 @@ const fs = {
   lstatSync: () => ({isSymbolicLink: () => input.mode === 'symlink', isDirectory: () => true}),
   mkdtempSync: p => p + 'fixture',
   mkdirSync: p => {value.mkdir = p},
-  writeFileSync: (...args) => value.files.push(args)
+  writeFileSync: (...args) => value.files.push(args),
+  renameSync: (...args) => {
+    value.renamed = args;
+    if (input.mode === 'gone') throw Object.assign(new Error('absent'), {code: 'ENOENT'});
+  }
 };
 const exec = {execFileSync: (...args) => {
   value.calls.push(args);
-  if (input.mode === 'mv-fails' && args[1][1] === '/usr/bin/mv' && args[1][4].endsWith('/stock-logs'))
+  // mv-fails: only quarantine fails; unprivileged/gone: every sudo mv fails.
+  if (['mv-fails', 'unprivileged', 'gone'].includes(input.mode) && args[1][1] === '/usr/bin/mv' &&
+      (input.mode !== 'mv-fails' || args[1][4].endsWith('/stock-logs')))
     throw new Error('mv failed');
 }};
 const mockRequire = name => name === 'node:fs' ? fs : name === 'node:child_process' ? exec : null;
@@ -348,7 +354,7 @@ new (Object.getPrototypeOf(async function(){}).constructor)('require','context',
     console.log(JSON.stringify({...value, error: error.message}));
 });
 """
-        for mode in ("normal", "symlink", "existing", "mv-fails"):
+        for mode in ("normal", "symlink", "existing", "mv-fails", "unprivileged", "gone"):
             with self.subTest(mode=mode):
                 environment = dict(w.c.tool_environment(), GITHUB_RUN_ATTEMPT="2")
                 script = compiled.code(compiled.step(graph, "quarantine")).replace("process.getuid()", "'fixture-uid'")
@@ -361,11 +367,12 @@ new (Object.getPrototypeOf(async function(){}).constructor)('require','context',
                     self.assertEqual(value["files"], [["/tmp/gh-aw/agent_output.json", '{"items":[]}\n',
                                                        {"flag": "wx", "mode": 0o600}]])
                 else:
-                    self.assertIn({"existing": "quarantine", "symlink": "Unsafe", "mv-fails": "mv failed"}[mode],
+                    self.assertIn({"existing": "quarantine", "symlink": "Unsafe"}.get(mode, "mv failed"),
                                   value["error"])
                     # The stock upload always runs, so failed quarantine must still withhold its paths.
-                    self.assertEqual(value["calls"][-1][1],
-                        ["-n", "/usr/bin/mv", "--", "/tmp/gh-aw", "/tmp/compiler-perf-withheld-fixture/gh-aw"])
+                    withheld = ["/tmp/gh-aw", "/tmp/compiler-perf-withheld-fixture/gh-aw"]
+                    self.assertEqual(value["calls"][-1][1], ["-n", "/usr/bin/mv", "--", *withheld])
+                    self.assertEqual(value.get("renamed"), withheld if mode in ("unprivileged", "gone") else None)
                     self.assertEqual(value["files"], [])
 
 
