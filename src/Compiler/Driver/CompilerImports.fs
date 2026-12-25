@@ -1679,13 +1679,17 @@ and [<Sealed>] TcImports
     member _.LoadedForDependent(assemblyName: string) =
         loadedForDependent.ContainsKey assemblyName
 
+    /// The names this load registered
     member tcImports.ImplicitLoadForDependent(ctok, m, assemblyName) =
         let before = HashSet<string>(implicitlyRegistered.Keys, StringComparer.Ordinal)
         tcImports.ImplicitLoadIfAllowed(ctok, m, assemblyName, lookupOnly = false)
 
-        for name in implicitlyRegistered.Keys do
-            if not (before.Contains name) then
-                loadedForDependent[name] <- ()
+        [
+            for name in implicitlyRegistered.Keys do
+                if not (before.Contains name) then
+                    loadedForDependent[name] <- ()
+                    name
+        ]
 
     /// The layer registering assemblyName that this layer sees, and its entry. Unless decide is set, a base's implicit
     /// copy not yet decided on is taken when this layer has no copy of its own.
@@ -3165,7 +3169,10 @@ and [<Sealed>] TcImports
                     let loadedByBase =
                         match owningBase with
                         | Some b ->
-                            b.ImplicitLoadForDependent(ctok, m, assemblyName)
+                            // This layer takes, or rejects, each copy the base loaded for it
+                            for name in b.ImplicitLoadForDependent(ctok, m, assemblyName) do
+                                tcImports.TryFindDllInfo(ctok, m, name, lookupOnly = true) |> ignore
+
                             (tcImports.TryFindDllInfo(ctok, m, assemblyName, lookupOnly = true)).IsSome
                         | None -> false
 

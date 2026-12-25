@@ -871,15 +871,19 @@ let ``A multi-module system assembly is imported in the project rather than the 
 let ``An assembly one sibling loads into their framework base is listed only in siblings that take it`` () =
     withTempDir (fun dir ->
         let sysDir = subDir dir "Microsoft.NETCore.App.Ref"
-        compileLibrary sysDir "LibSys" "module LibSys\nlet x = 1\n" [] |> ignore
+        // LibSys2 refers to LibSys, which the base loads along with it
+        let libSys = compileLibrary sysDir "LibSys" "module LibSys\ntype S = { V: int }\n" []
+        compileLibrary sysDir "LibSys2" "module LibSys2\nlet g (s: LibSys.S) = s.V\n" [ libSys ] |> ignore
         let includeSysDir (builder: TcConfigBuilder) = builder.AddIncludePath(range0, sysDir, sysDir)
         let loading = buildTcImportsWith true includeSysDir
         let other = buildSiblingTcImportsWith loading includeSysDir
 
-        findCcu loading "LibSys" |> resolvedCcu |> ignore
+        findCcu loading "LibSys2" |> resolvedCcu |> ignore
 
-        Assert.Equal(1, importCount loading.Base.Value "LibSys")
-        Assert.Equal(1, importCount loading "LibSys")
-        Assert.Equal(0, importCount other "LibSys")
-        findCcu other "LibSys" |> resolvedCcu |> ignore
-        Assert.Equal(1, importCount other "LibSys"))
+        for name in [ "LibSys"; "LibSys2" ] do
+            Assert.Equal(1, importCount loading.Base.Value name)
+            Assert.Equal(1, importCount loading name)
+            Assert.Equal(0, importCount other name)
+
+        findCcu other "LibSys2" |> resolvedCcu |> ignore
+        Assert.Equal(1, importCount other "LibSys2"))
