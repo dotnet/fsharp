@@ -60,6 +60,18 @@ module ProductVersionTest =
         ComputeProductVersion (fun _ -> None) (ILVersionInfo(3us,2us,1us,0us)) |> Assert.shouldBe "3.2.1.0"
         ComputeProductVersion (fun _ -> Some "") (ILVersionInfo(3us,2us,1us,0us)) |> Assert.shouldBe "3.2.1.0"
 
+    // https://github.com/dotnet/fsharp/issues/12460
+    [<Theory>]
+    [<InlineData("1.0.0")>]
+    [<InlineData("1.0")>]
+    [<InlineData("1")>]
+    [<InlineData("1.2.3.4")>]
+    [<InlineData("01.02.03")>]
+    [<InlineData("1.0.*")>]
+    let ``should use numeric AssemblyInformationalVersionAttribute verbatim like C#`` (informationalVersion: string) =
+        ComputeProductVersion (fun _ -> Some informationalVersion) (ILVersionInfo(3us,2us,1us,0us))
+        |> Assert.shouldBe informationalVersion
+
     let internal validValues () =
         let max = UInt16.MaxValue
         [ "1.2.3.4", ILVersionInfo(1us,2us,3us,4us)
