@@ -381,6 +381,9 @@ stages:
             displayName: Setup VS Hive
             condition: eq(variables.setupVsHive, 'true')
 
+          - powershell: Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','$(Build.SourcesDirectory)\eng\HangWatchdog.ps1','-RepoRoot','$(Build.SourcesDirectory)','-Configuration','$(_configuration)'
+            displayName: Start test hang watchdog
+
           - script: eng\CIBuildNoPublish.cmd -compressallmetadata -configuration $(_configuration) -$(_testKind)
             env:
               DOTNET_DbgEnableMiniDump: 1
@@ -410,7 +413,7 @@ stages:
                 parallel: true
           - task: PublishBuildArtifacts@1
             displayName: Publish Dumps
-            condition: failed()
+            condition: or(failed(), canceled())
             continueOnError: true
             inputs:
                 PathToPublish: '$(Build.SourcesDirectory)\artifacts\log\$(_configuration)'
