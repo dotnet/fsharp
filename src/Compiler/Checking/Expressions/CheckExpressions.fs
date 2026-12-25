@@ -7271,6 +7271,7 @@ and TcRecordConstruction (cenv: cenv) (overallTy: TType) isObjExpr env tpenv wit
                             let overallTy = MustConvertTo (false, fty)
                             UnifyOverallType cenv env m overallTy ty
                             let fieldExpr = TcAdjustExprForTypeDirectedConversions cenv overallTy ty env m spreadValue
+                            if fspec.IsZeroInit then Some checkedFields else
                             Some ((fname, mkCoerceIfNeeded g fty (tyOfExpr g fieldExpr) fieldExpr) :: checkedFields)
                         else None)
                     |> Option.defaultValue checkedFields // We ignore extra fields from spreads.

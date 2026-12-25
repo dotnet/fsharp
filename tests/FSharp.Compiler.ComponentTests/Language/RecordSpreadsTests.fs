@@ -2589,6 +2589,48 @@ but here has type
                     Warning 3906, Line 17, Col 111, Line 17, Col 116, "Explicit field 'B' shadows a field with the same name from an earlier spread."
                 ]
 
+        module DefaultValueFields =
+            [<Fact>]
+            let ``DefaultValue field stays zero-initialized`` () =
+                let src =
+                    """
+                    type R<'T> = { A : int; [<DefaultValue(false)>] mutable B : 'T }
+
+                    let r : R<int> = { A = 1 }
+                    r.B <- 2
+
+                    let inferred = { ...r }
+                    let fromAnon : R<int> = { ...{| A = 1; B = 2 |} }
+
+                    let expected : R<int> = { A = 1 }
+                    for actual in [ box inferred; box fromAnon ] do
+                        if actual <> box expected then failwith $"Expected %A{expected} but got %A{actual}."
+                    """
+
+                FSharp src
+                |> withOptionalInfoWarningsEnabled
+                |> withLangVersion SupportedLangVersion
+                |> compileExeAndRun
+                |> shouldSucceed
+
+            [<Fact>]
+            let ``Explicit value for DefaultValue field → error`` () =
+                let src =
+                    """
+                    type R = { A : int; [<DefaultValue>] B : int }
+                    let f (r : R) : R = { ...r; B = 2 }
+                    """
+
+                FSharp src
+                |> withOptionalInfoWarningsEnabled
+                |> withLangVersion SupportedLangVersion
+                |> typecheck
+                |> shouldFail
+                |> withDiagnostics [
+                    Warning 3906, Line 3, Col 49, Line 3, Col 54, "Explicit field 'B' shadows a field with the same name from an earlier spread."
+                    Error 765, Line 3, Col 41, Line 3, Col 56, "Extraneous fields have been given values"
+                ]
+
         module WithAndSpreads =
             [<Fact>]
             let ``With and spreads cannot be used together`` () =
