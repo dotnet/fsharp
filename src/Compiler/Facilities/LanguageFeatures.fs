@@ -66,6 +66,7 @@ type LanguageFeature =
     | OptimizeClosureIfNotInlined
     | ReraiseInComputationExpressions
     | ConstantInterpolatedStrings
+    | ByrefLikeMeasureAnnotatedAbbreviations
 
 /// LanguageVersion management
 type LanguageVersion(versionText, ?disabledFeaturesArray: LanguageFeature array) =
@@ -161,6 +162,7 @@ type LanguageVersion(versionText, ?disabledFeaturesArray: LanguageFeature array)
                 LanguageFeature.RequireNamedArguments, languageVersion112 // FS-1095: enforce named arguments at call sites of methods marked with RequireNamedArgumentsAttribute
                 LanguageFeature.ReraiseInComputationExpressions, languageVersion112
                 LanguageFeature.ExtensionConstraintSolutions, languageVersion112
+                LanguageFeature.ByrefLikeMeasureAnnotatedAbbreviations, languageVersion112
 
                 // F# preview
                 // Unfinished features that still need work before they can be assigned a release language version.
@@ -311,6 +313,7 @@ type LanguageVersion(versionText, ?disabledFeaturesArray: LanguageFeature array)
         | LanguageFeature.OptimizeClosureIfNotInlined -> FSComp.SR.featureOptimizeClosureIfNotInlined ()
         | LanguageFeature.ReraiseInComputationExpressions -> FSComp.SR.featureReraiseInComputationExpressions ()
         | LanguageFeature.ConstantInterpolatedStrings -> FSComp.SR.featureConstantInterpolatedStrings ()
+        | LanguageFeature.ByrefLikeMeasureAnnotatedAbbreviations -> FSComp.SR.featureByrefLikeMeasureAnnotatedAbbreviations ()
 
     /// Get a version string associated with the given feature.
     static member GetFeatureVersionString feature =

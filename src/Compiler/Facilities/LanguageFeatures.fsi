@@ -57,6 +57,7 @@ type LanguageFeature =
     | OptimizeClosureIfNotInlined
     | ReraiseInComputationExpressions
     | ConstantInterpolatedStrings
+    | ByrefLikeMeasureAnnotatedAbbreviations
 
 /// LanguageVersion management
 type LanguageVersion =

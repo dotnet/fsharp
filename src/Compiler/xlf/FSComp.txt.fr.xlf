@@ -322,6 +322,11 @@
         <target state="translated">Modèles actifs partiels à retour booléen et orientés par le type de retour</target>
         <note />
       </trans-unit>
+      <trans-unit id="featureByrefLikeMeasureAnnotatedAbbreviations">
+        <source>byref-like checks for measure-annotated abbreviations of byref-like types</source>
+        <target state="new">byref-like checks for measure-annotated abbreviations of byref-like types</target>
+        <note />
+      </trans-unit>
       <trans-unit id="featureChkTailCallAttrOnNonRec">
         <source>Raises warnings if the 'TailCall' attribute is used on non-recursive functions.</source>
         <target state="translated">Émet des avertissements si l’attribut « TailCall » est utilisé sur des fonctions non récursives.</target>
