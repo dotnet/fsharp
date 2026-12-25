@@ -45,7 +45,7 @@ let ``Implicit load cycle check visits shared dependencies once`` () =
         if not (task.Wait timeout) then
             // Modifying the list stops every enumeration of it, so a runaway traversal ends instead of outliving the test.
             dependencies.Clear()
-            task.ContinueWith(ignore<Task<bool>>).Wait()
+            task.ContinueWith(ignore<Task<bool>>).Wait timeout |> ignore
             Assert.Fail "the cycle check did not finish"
 
         task.Result
