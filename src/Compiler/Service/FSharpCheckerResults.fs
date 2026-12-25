@@ -694,29 +694,50 @@ type internal TypeCheckInfo
             |> ResizeArray.toList
             |> List.rev
 
-        // A ctor or method group under the cursor whose named parameters and settable fields can be
+        // A ctor, method group, union case or exception under the cursor whose named arguments can be
         // offered as completions. For a ctor we surface settable props of the constructed type; for a
-        // method, of its return type(s).
+        // method, of its return type(s); for a union case or exception, its user-named fields.
         let (|NamedArgGroup|_|) item =
             match item with
-            | Item.CtorGroup(name, (_ :: _ as meths)) -> Some(name, meths, true)
-            | Item.MethodGroup(name, (_ :: _ as meths), _) -> Some(name, meths, false)
+            | Item.CtorGroup(name, _ :: _)
+            | Item.MethodGroup(name, _ :: _, _) -> Some name
+            | Item.UnionCase(uci, _) -> Some uci.LogicalName
+            | Item.ExnCase tcref -> Some tcref.LogicalName
             | _ -> None
 
-        let buildGroup (meths: MethInfo list) isCtor nenv ad m =
-            let propTys =
-                if isCtor then
-                    [ (List.head meths).ApparentEnclosingType ]
-                else
-                    meths
-                    |> List.map (fun meth -> meth.GetFSharpReturnType(amap, m, meth.FormalMethodInst))
+        let buildGroup item nenv ad m =
+            let settableIn ty =
+                ResolveCompletionsInType ncenv nenv ResolveCompletionTargets.SettablePropertiesAndFields m ad false ty allowUnseen
 
-            let props =
-                propTys
-                |> List.collect (fun ty ->
-                    ResolveCompletionsInType ncenv nenv ResolveCompletionTargets.SettablePropertiesAndFields m ad false ty allowUnseen)
+            let items =
+                match item with
+                | Item.CtorGroup(_, (meth :: _ as meths)) -> settableIn meth.ApparentEnclosingType @ CollectParameters meths amap m
+                | Item.MethodGroup(_, meths, _) ->
+                    (meths
+                     |> List.collect (fun meth -> settableIn (meth.GetFSharpReturnType(amap, m, meth.FormalMethodInst))))
+                    @ CollectParameters meths amap m
+                | Item.UnionCase(uci, _) ->
+                    [
+                        for i, field in Array.indexed uci.UnionCase.RecdFieldsArray do
+                            if not field.rfield_name_generated then
+                                Item.UnionCaseField(uci, i)
+                    ]
+                | Item.ExnCase tcref ->
+                    let rec stripExnAbbrevs (tcref: TyconRef) =
+                        match tcref.ExceptionInfo with
+                        | TExnAbbrevRepr target -> stripExnAbbrevs target
+                        | _ -> tcref
 
-            nenv.DisplayEnv, m, props @ CollectParameters meths amap m
+                    let tcref = stripExnAbbrevs tcref
+
+                    [
+                        for field in tcref.TrueInstanceFieldsAsList do
+                            if not field.rfield_name_generated then
+                                Item.RecdField(RecdFieldInfo([], tcref.MakeNestedRecdFieldRef field))
+                    ]
+                | _ -> []
+
+            nenv.DisplayEnv, m, items
 
         // Walk the whole position-filtered CNR list rather than only its head: after the first named
         // argument, overload refinement or a trailing partial argument can push the ctor/method group
@@ -724,7 +745,7 @@ type internal TypeCheckInfo
         let fromCnrs =
             cnrs
             |> List.tryPick (function
-                | CNR(NamedArgGroup(_, meths, isCtor), _, _, nenv, ad, m) -> Some(buildGroup meths isCtor nenv ad m)
+                | CNR(NamedArgGroup _ as item, _, _, nenv, ad, m) -> Some(buildGroup item nenv ad m)
                 | _ -> None)
 
         // For an overloaded call with a malformed trailing argument the type-checker can abandon overload
@@ -756,7 +777,7 @@ type internal TypeCheckInfo
                         plid.QualifyingIdents
                         UnseenItems.None
                     |> List.tryPick (function
-                        | NamedArgGroup(name, meths, isCtor) when name = lastName -> Some(buildGroup meths isCtor nenv ad m)
+                        | NamedArgGroup name as item when name = lastName -> Some(buildGroup item nenv ad m)
                         | _ -> None)
 
         match fromCnrs |> Option.orElseWith fromLineText with
@@ -852,17 +873,89 @@ type internal TypeCheckInfo
 
         let thereWereSomeQuals, quals = GetExprTypingForPosition(endOfExprPos)
 
+        let exprRangeLeftOfDot =
+            ParsedInput.GetRangeOfExprLeftOfDot(endOfExprPos, parseResults.ParseTree)
+
+        let completionsInType ty nenv ad m statics =
+            let targets =
+                ResolveCompletionTargets.All(ConstraintSolver.IsApplicableMethApprox g amap m)
+
+            let items =
+                ResolveCompletionsInType ncenv nenv targets m ad statics ty allowUnseen
+                |> List.map ItemWithNoInst
+                |> RemoveDuplicateItems g
+                |> RemoveExplicitlySuppressed g
+                |> FilterItemsForCtors filterCtors
+
+            ExprTypingsResult.Some((items, nenv.DisplayEnv, m), ty)
+
+        // A type name standing alone left of the dot has no expression typing: "DateTime" with ".Parse" on
+        // the next line resolves as a type in a long ident, and "DateTime" then a bare "." as a constructor group.
+        // A type without accessible constructors (System.Math, or a private constructor) captures no constructor
+        // group, or an empty one, so it is resolved from the syntax. Any other captured resolution
+        // (a shadowing value or module) wins over the syntax recovery.
+        let typeNameLeftOfDot (exprRange: range) =
+            let captured =
+                GetCapturedNameResolutions endOfExprPos ResolveOverloads.Yes
+                |> Seq.filter (fun cnr ->
+                    match cnr.Item with
+                    | Item.CtorGroup(_, []) -> false
+                    | _ -> posEq exprRange.End cnr.Range.End)
+                |> Seq.toList
+
+            match captured with
+            | _ :: _ ->
+                captured
+                |> List.tryPick (fun cnr ->
+                    match cnr.Item with
+                    | Item.Types(_, ty :: _) -> Some(ty, cnr.NameResolutionEnv, cnr.AccessorDomain, cnr.Range)
+                    | Item.CtorGroup(_, meth :: _) ->
+                        Some(meth.ApparentEnclosingType, cnr.NameResolutionEnv, cnr.AccessorDomain, cnr.Range)
+                    | _ -> None)
+            | [] ->
+                (exprRange.Start, parseResults.ParseTree)
+                ||> ParsedInput.tryPick (fun _ node ->
+                    match node with
+                    | SyntaxNode.SynExpr(SynExpr.Ident id) when
+                        posEq id.idRange.Start exprRange.Start && posEq id.idRange.End exprRange.End
+                        ->
+                        Some [ id ]
+                    | SyntaxNode.SynExpr(SynExpr.LongIdent(longDotId = SynLongIdent(id :: _ as lid, _, _))) when
+                        posEq id.idRange.Start exprRange.Start
+                        ->
+                        lid
+                        |> List.tryFindIndex (fun id -> posEq exprRange.End id.idRange.End)
+                        |> Option.map (fun i -> List.take (i + 1) lid)
+                    | _ -> None)
+                |> Option.bind (function
+                    | [ id ] when id.idText = MangledGlobalName -> None
+                    | lid ->
+                        let (nenv, ad), m = GetBestEnvForPos endOfExprPos
+
+                        match
+                            ResolveTypeLongIdent
+                                TcResultsSink.NoSink
+                                ncenv
+                                ItemOccurrence.Use
+                                OpenQualified
+                                nenv
+                                ad
+                                lid
+                                TypeNameResolutionStaticArgsInfo.DefiniteEmpty
+                                PermitDirectReferenceToGeneratedType.No
+                        with
+                        | Result(_, tcref, _) -> Some(generalizedTyconRef g tcref, nenv, ad, m)
+                        | Exception _ -> None)
+
         match quals with
         | [||] ->
-            if thereWereSomeQuals then
-                ExprTypingsResult.NoneBecauseThereWereTypeErrors
-            else
-                ExprTypingsResult.None
+            match exprRangeLeftOfDot |> Option.bind typeNameLeftOfDot with
+            | Some(ty, nenv, ad, m) -> completionsInType ty nenv ad m true
+            | None when thereWereSomeQuals -> ExprTypingsResult.NoneBecauseThereWereTypeErrors
+            | None -> ExprTypingsResult.None
         | _ ->
             let bestQual, textChanged =
-                let input = parseResults.ParseTree
-
-                match ParsedInput.GetRangeOfExprLeftOfDot(endOfExprPos, input) with // TODO we say "colAtEndOfNames" everywhere, but that's not really a good name ("foo  .  $" hit Ctrl-Space at $)
+                match exprRangeLeftOfDot with // TODO we say "colAtEndOfNames" everywhere, but that's not really a good name ("foo  .  $" hit Ctrl-Space at $)
                 | Some(exprRange) ->
                     // We have an up-to-date sync parse, and know the exact range of the prior expression.
                     // The quals all already have the same ending position, so find one with a matching starting position, if it exists.
@@ -882,18 +975,7 @@ type internal TypeCheckInfo
                     None, false
 
             match bestQual with
-            | Some bestQual ->
-                let ty, nenv, ad, m = bestQual
-
-                let targets =
-                    ResolveCompletionTargets.All(ConstraintSolver.IsApplicableMethApprox g amap m)
-
-                let items = ResolveCompletionsInType ncenv nenv targets m ad false ty allowUnseen
-                let items = items |> List.map ItemWithNoInst
-                let items = items |> RemoveDuplicateItems g
-                let items = items |> RemoveExplicitlySuppressed g
-                let items = items |> FilterItemsForCtors filterCtors
-                ExprTypingsResult.Some((items, nenv.DisplayEnv, m), ty)
+            | Some(ty, nenv, ad, m) -> completionsInType ty nenv ad m false
             | None ->
                 if textChanged then
                     ExprTypingsResult.NoneBecauseTypecheckIsStaleAndTextChanged
@@ -2052,7 +2134,7 @@ type internal TypeCheckInfo
                         items
                         |> RemoveDuplicateItems g
                         |> RemoveExplicitlySuppressed g
-                        |> List.filter (fun item -> not (fields.Contains item.Item.DisplayName))
+                        |> List.filter (fun item -> not (fields.Contains item.Item.DisplayNameCore))
                         |> List.map (fun item ->
                             {
                                 ItemWithInst = item

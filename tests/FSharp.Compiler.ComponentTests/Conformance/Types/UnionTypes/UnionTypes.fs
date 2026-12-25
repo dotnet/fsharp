@@ -819,3 +819,18 @@ match x with
         |> withDiagnostics [
             (Error 3176, Line 3, Col 12, Line 3, Col 13, "Named field 'a' is used more than once.")
         ]
+
+    [<Fact>]
+    let ``Trailing comma after named union case and exception field`` () =
+        Fsx """
+type S = R of width: float * length: float
+exception E of code: int * reason: string
+let r = R(width = 1.0, )
+let e = E(code = 1, )
+        """
+        |> typecheck
+        |> shouldFail
+        |> withDiagnostics [
+            (Error 3100, Line 4, Col 22, Line 4, Col 23, "Expected an expression after this point")
+            (Error 3100, Line 5, Col 19, Line 5, Col 20, "Expected an expression after this point")
+        ]

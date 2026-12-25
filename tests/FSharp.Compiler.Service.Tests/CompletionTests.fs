@@ -1320,6 +1320,101 @@ let _ = System.Uri(uriString = s.{caret}, kind = System.UriKind.Absolute)
     assertHasItemWithNames ["Length"; "Substring"] info
     assertHasNoItemsWithNames ["uriString"; "kind"] info
 
+// https://github.com/dotnet/fsharp/issues/4104, https://github.com/dotnet/fsharp/issues/10870
+[<Theory>]
+[<InlineData("""
+open System
+let value =
+    DateTime
+        .{caret}
+""", "Now;Parse;MaxValue")>]
+[<InlineData("""
+open System
+let value =
+    DateTime
+        .{caret}Parse("2020-01-01")
+        .AddDays(1.0)
+""", "Now;Parse;MaxValue")>]
+[<InlineData("""
+let value =
+    System.Math
+        .{caret}
+""", "Abs;Max")>]
+[<InlineData("""
+type T private () = static member Value = 1
+let value =
+    T
+        .{caret}
+""", "Value")>]
+let ``Theme completion - newline first dot`` (source: string, expected: string) =
+    let info = Checker.getCompletionInfo source
+    assertHasItemWithNames (List.ofArray (expected.Split ';')) info
+
+[<Theory>]
+[<InlineData("""
+open System
+let DateTime x = x
+let value =
+    DateTime
+        .{caret}
+""")>]
+[<InlineData("""
+open System
+module DateTime =
+    let custom = 1
+let value =
+    DateTime
+        .{caret}custom
+""")>]
+let ``Theme completion - newline first dot respects shadowing`` (source: string) =
+    let info = Checker.getCompletionInfo source
+    assertHasNoItemsWithNames ["Now"; "Parse"] info
+
+let private shapeSource = """
+type Shape =
+    | Rectangle of width: float * length: float
+    | Circle of radius: float
+    | Point of float * float
+    | Named of ``given name``: int * other: int
+
+exception MyEx of code: int * reason: string
+exception MyExAbbrev = MyEx
+
+"""
+
+// https://github.com/dotnet/fsharp/issues/13682
+[<Theory>]
+[<InlineData("let c = Circle(r{caret})", "radius", "")>]
+[<InlineData("let c = Rectangle(width = 1.0, l{caret})", "length", "width")>]
+[<InlineData("let c = Rectangle(width = 1.0, {caret})", "length", "width")>]
+[<InlineData("let c = Rectangle(width = 1.0, {caret}", "length", "width")>]
+[<InlineData("let c = Rectangle(width = 1.0, l{caret}", "length", "width")>]
+[<InlineData("let n = Named(``given name`` = 1, {caret})", "other", "``given name``")>]
+[<InlineData("let e = MyEx(c{caret})", "code;reason", "")>]
+[<InlineData("let e = MyExAbbrev(c{caret})", "code;reason", "")>]
+let ``Theme completion - named union fields`` (call: string, expected: string, unexpected: string) =
+    let info = Checker.getCompletionInfo (shapeSource + call)
+    assertHasItemWithNames (List.ofArray (expected.Split ';')) info
+    assertHasNoItemsWithNames [ yield! unexpected.Split([| ';' |], System.StringSplitOptions.RemoveEmptyEntries); "Item"; "Item1"; "Data0" ] info
+
+[<Fact>]
+let ``Theme completion - unnamed union fields`` () =
+    let info = Checker.getCompletionInfo (shapeSource + "let p = Point({caret})")
+    assertHasNoItemsWithNames ["Item1"; "Item2"] info
+
+[<Fact>]
+let ``Theme completion - no union fields after closed call`` () =
+    let info = Checker.getCompletionInfo (shapeSource + "let c = Rectangle(width = 1.0, )\n{caret}")
+    assertHasNoItemsWithNames ["length"] info
+
+[<Fact>]
+let ``Theme completion - named method argument after trailing comma`` () =
+    let info = Checker.getCompletionInfo """
+type T() = static member M(apple: int, banana: int) = ()
+let _ = T.M(apple = 1, {caret})
+"""
+    assertHasItemWithNames ["banana"] info
+
 module RecordSpreads =
     [<Literal>]
     let private SupportedLangVersion = "preview"

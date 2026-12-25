@@ -1123,9 +1123,18 @@ module ParsedInput =
         || posLt pos m.Start
         || posAfterRangeAndBetweenSpaces lineStr m pos
 
+    /// A parenthesized tuple argument, also when the closing paren is missing and the parser wraps the tuple in FromParseError
+    let (|ParenTuple|_|) e =
+        match e with
+        | SynExpr.Paren((SynExpr.Tuple(false, elements, _, mTuple) | SynExpr.FromParseError(SynExpr.Tuple(false, elements, _, mTuple), _)),
+                        _,
+                        mRightParen,
+                        _) -> Some(elements, mTuple, mRightParen)
+        | _ -> None
+
     let findSetters argList =
         match argList with
-        | SynExpr.Paren(SynExpr.Tuple(false, parameters, _, _), _, _, _) ->
+        | ParenTuple(parameters, _, _) ->
             let setters = HashSet()
 
             for p in parameters do
@@ -1198,7 +1207,7 @@ module ParsedInput =
         match path with
         | SyntaxNode.SynExpr(SynExpr.Paren _) :: SyntaxNode.SynExpr(NewObjectOrMethodCall args) :: _ ->
             if Option.isSome precedingArgument then None else Some args
-        | SyntaxNode.SynExpr(SynExpr.Tuple(false, elements, commas, _)) :: SyntaxNode.SynExpr(SynExpr.Paren _) :: SyntaxNode.SynExpr(NewObjectOrMethodCall args) :: _ ->
+        | SyntaxNode.SynExpr(SynExpr.Tuple(false, elements, commas, _)) :: (SyntaxNode.SynExpr(SynExpr.Paren _) :: SyntaxNode.SynExpr(NewObjectOrMethodCall args) :: _ | SyntaxNode.SynExpr(SynExpr.FromParseError _) :: SyntaxNode.SynExpr(SynExpr.Paren _) :: SyntaxNode.SynExpr(NewObjectOrMethodCall args) :: _) ->
             match precedingArgument with
             | None -> Some args
             | Some e ->
@@ -1484,6 +1493,16 @@ module ParsedInput =
                         | SynExpr.LongIdent(longDotId = SynLongIdent([ id ], [], [ Some _ ])) when id.idRange.End = pos ->
                             match path with
                             | PartOfParameterList pos None args -> Some(CompletionContext.ParameterList args)
+                            | _ -> defaultTraverse expr
+
+                        // A(x = 1, $) with nothing after the trailing comma
+                        | ParenTuple(elements, mTuple, mRightParen) when
+                            rangeBeforePos mTuple pos
+                            && (List.last elements).IsArbitraryAfterError
+                            && mRightParen |> Option.forall (fun m -> posGeq m.Start pos)
+                            ->
+                            match path with
+                            | SyntaxNode.SynExpr(NewObjectOrMethodCall args) :: _ -> Some(CompletionContext.ParameterList args)
                             | _ -> defaultTraverse expr
 
                         // new (A$ = 1)
