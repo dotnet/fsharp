@@ -866,3 +866,20 @@ let ``A multi-module system assembly is imported in the project rather than the 
         findCcu tcImports "LibMM" |> resolvedCcu |> ignore
         Assert.Equal(0, importCount tcImports.Base.Value "LibMM")
         Assert.Equal(1, importCount tcImports "LibMM"))
+
+[<Fact>]
+let ``An assembly one sibling loads into their framework base is listed only in siblings that take it`` () =
+    withTempDir (fun dir ->
+        let sysDir = subDir dir "Microsoft.NETCore.App.Ref"
+        compileLibrary sysDir "LibSys" "module LibSys\nlet x = 1\n" [] |> ignore
+        let includeSysDir (builder: TcConfigBuilder) = builder.AddIncludePath(range0, sysDir, sysDir)
+        let loading = buildTcImportsWith true includeSysDir
+        let other = buildSiblingTcImportsWith loading includeSysDir
+
+        findCcu loading "LibSys" |> resolvedCcu |> ignore
+
+        Assert.Equal(1, importCount loading.Base.Value "LibSys")
+        Assert.Equal(1, importCount loading "LibSys")
+        Assert.Equal(0, importCount other "LibSys")
+        findCcu other "LibSys" |> resolvedCcu |> ignore
+        Assert.Equal(1, importCount other "LibSys"))
