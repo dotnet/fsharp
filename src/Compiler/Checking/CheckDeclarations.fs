@@ -4180,31 +4180,29 @@ module EstablishTypeDefinitionCores =
             tycon.entity_tycon_repr <- TNoRepr
             errorR(Error(FSComp.SR.tcTypeDefinitionIsCyclic(), tycon.Range)))
 
-    /// Check that no measure-annotated abbreviation reaches itself through the heads of the representations,
-    /// which are only known once the representations are established
-    let private TcTyconDefnCore_CheckForCyclicMeasureableReprs tycons =
+    /// Check that a just-established measure-annotated abbreviation does not reach itself through the heads of the
+    /// representations. Cycles closed by earlier declarations were already broken, so only this chain needs walking.
+    let private TcTyconDefnCore_CheckForCyclicMeasureableRepr (tycon: Tycon) =
         let rec headTycon ty =
             match stripTyparEqns ty with
             | TType_app (tcref, tinst, _) when tcref.IsTypeAbbrev -> headTycon (reduceTyconRefAbbrev tcref tinst)
             | TType_app (tcref, _, _) -> ValueSome tcref.Deref
             | _ -> ValueNone
 
-        let edges =
-            [
-                for tycon: Tycon in tycons do
-                    match tycon.TypeReprInfo with
-                    | TMeasureableRepr reprTy ->
-                        match headTycon reprTy with
-                        | ValueSome tycon2 when ListSet.contains (===) tycon2 tycons -> tycon, tycon2
-                        | _ -> ()
-                    | _ -> ()
-            ]
+        let visited = HashSet<Stamp>()
 
-        let graph = Graph<Tycon, Stamp> (_.Stamp, tycons, edges)
-        graph.IterateCycles (fun path ->
-            let tycon = path.Head
+        let rec reachesTycon (current: Tycon) =
+            match current.TypeReprInfo with
+            | TMeasureableRepr reprTy ->
+                match headTycon reprTy with
+                | ValueSome next when next === tycon -> true
+                | ValueSome next when visited.Add next.Stamp -> reachesTycon next
+                | _ -> false
+            | _ -> false
+
+        if reachesTycon tycon then
             tycon.entity_tycon_repr <- TNoRepr
-            errorR(Error(FSComp.SR.tcTypeDefinitionIsCyclic(), tycon.Range)))
+            errorR(Error(FSComp.SR.tcTypeDefinitionIsCyclic(), tycon.Range))
 
 
     /// Check that a set of type definitions is free of inheritance cycles
@@ -4561,7 +4559,7 @@ module EstablishTypeDefinitionCores =
                             let info = TcTyconDefnCore_Phase1G_EstablishRepresentation cenv envForDecls tpenv inSig typeDefCore tycon attrs fixups.Add
                             // Break a cycle as soon as it closes, before later field constraints walk the representations
                             if tycon.IsMeasureableReprTycon then
-                                TcTyconDefnCore_CheckForCyclicMeasureableReprs tycons
+                                TcTyconDefnCore_CheckForCyclicMeasureableRepr tycon
                             let (MutRecDefnsPhase1DataForTycon(SynComponentInfo(typeParams=TyparDecls synTypars), _, _, _, _, _)) = typeDefCore
                             let fixupFinalAttrs () =
                                 tycon.entity_attribs <- WellKnownEntityAttribs.Create(getFinalAttrs())
