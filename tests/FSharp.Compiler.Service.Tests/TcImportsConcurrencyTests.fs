@@ -889,3 +889,38 @@ let ``An assembly one sibling loads into their framework base is listed only in 
 
         for name in [ "LibSys"; "LibSys2" ] do
             Assert.Equal(1, importCount other name))
+
+[<Fact>]
+let ``An implicit load imports a system assembly whose closure has a file the reader cannot open`` () =
+    withTempDir (fun dir ->
+        let sysDir, depDir = subDir dir "Microsoft.NETCore.App.Ref", subDir dir "deps"
+        // LibSys refers to LibDep only in a body, so importing LibSys never reads LibDep
+        let libDep = compileLibrary depDir "LibDep" "module LibDep\nlet x = 1\n" []
+
+        compileLibrary
+            sysDir
+            "LibSys"
+            "module LibSys\n[<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]\nlet f () = LibDep.x + 1\n"
+            [ libDep ]
+        |> ignore
+
+        let includes (builder: TcConfigBuilder) =
+            for d in [ sysDir; depDir ] do
+                builder.AddIncludePath(range0, d, d)
+
+        let tcImports = buildSiblingTcImportsWith (buildTcImportsWith true includes) includes
+        let originalReader = Shim.AssemblyReader
+
+        Shim.AssemblyReader <-
+            { new Shim.IAssemblyReader with
+                member _.GetILModuleReader(fileName, options) =
+                    if Path.GetFileName fileName = "LibDep.dll" then
+                        raise (BadImageFormatException "unreadable")
+
+                    originalReader.GetILModuleReader(fileName, options) }
+
+        try
+            Assert.True((findCcu tcImports "LibSys").IsResolvedCcu)
+            Assert.Equal(0, importCount tcImports.Base.Value "LibSys")
+        finally
+            Shim.AssemblyReader <- originalReader)

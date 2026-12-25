@@ -1731,7 +1731,7 @@ and [<Sealed>] TcImports
             if decide then
                 let shares () =
                     match baseFile with
-                    | Some file -> tcImports.SharesClosureWithBase(ctok, range0, b, file)
+                    | Some file -> tcImports.SharesClosureWithBase(ctok, b, file)
                     | None -> true
 
                 takesBaseCopy.GetOrAdd(assemblyName, noOwnCopy && shares ())
@@ -1747,8 +1747,9 @@ and [<Sealed>] TcImports
             |> Option.map _.resolvedPath
             |> Option.filter (fun path ->
                 Some path <> baseFile
-                && (let (ilModule: ILModuleDef), _ = tcImports.ReadILBinaryModule(ctok, path, range0)
-                    ilModule.ManifestOfAssembly.Name = assemblyName))
+                && (match tcImports.TryReadILBinaryModule(ctok, path) with
+                    | Some(ilModule, _) -> ilModule.ManifestOfAssembly.Name = assemblyName
+                    | None -> false))
 
     member private tcImports.TryResolve(ctok, assemblyName: string) : AssemblyResolution option =
         match
@@ -1776,24 +1777,25 @@ and [<Sealed>] TcImports
 
     /// Whether the base, importing fileName, binds it as this layer would: it hosts no type provider, and each
     /// assembly it refers to, transitively, binds to the same layer and file in both
-    member tcImports.SharesClosureWithBase(ctok, m: range, b: TcImports, fileName: string) : bool =
+    member tcImports.SharesClosureWithBase(ctok, b: TcImports, fileName: string) : bool =
         let visited = HashSet<string>(StringComparer.Ordinal)
 
         let rec sharesFile file =
-            let ilModule, refs = b.ReadILBinaryModule(ctok, file, m)
+            match b.TryReadILBinaryModule(ctok, file) with
+            | None -> false
+            | Some(ilModule, refs) ->
+                not (hostsTypeProvider ilModule)
+                && not (hasAuxiliaryModules ilModule)
+                && refs
+                   |> List.forall (fun (aref: ILAssemblyRef) ->
+                       not (visited.Add aref.Name)
+                       || (let binding = b.BindingOf(ctok, aref.Name)
 
-            not (hostsTypeProvider ilModule)
-            && not (hasAuxiliaryModules ilModule)
-            && refs
-               |> List.forall (fun (aref: ILAssemblyRef) ->
-                   not (visited.Add aref.Name)
-                   || (let binding = b.BindingOf(ctok, aref.Name)
-
-                       binding = tcImports.BindingOf(ctok, aref.Name)
-                       && (match binding with
-                           | AssemblyBinding.Resolved path
-                           | AssemblyBinding.Registered(_, path, true) -> sharesFile path
-                           | _ -> true)))
+                           binding = tcImports.BindingOf(ctok, aref.Name)
+                           && (match binding with
+                               | AssemblyBinding.Resolved path
+                               | AssemblyBinding.Registered(_, path, true) -> sharesFile path
+                               | _ -> true)))
 
         sharesFile fileName
 
@@ -2144,55 +2146,66 @@ and [<Sealed>] TcImports
     // then the reader is closed.
     member tcImports.OpenILBinaryModule(ctok, fileName, m) =
         try
-            CheckDisposed()
-            let tcConfig = tcConfigP.Get ctok
-
-            let pdbDirPath =
-                // We open the pdb file if one exists parallel to the binary we
-                // are reading, so that --standalone will preserve debug information.
-                if tcConfig.openDebugInformationForLaterStaticLinking then
-                    let pdbDir =
-                        try
-                            FileSystem.GetDirectoryNameShim fileName
-                        with _ ->
-                            "."
-
-                    let pdbFile =
-                        (try
-                            FileSystemUtils.chopExtension fileName
-                         with _ ->
-                             fileName)
-                        + ".pdb"
-
-                    if FileSystem.FileExistsShim pdbFile then
-                        Some pdbDir
-                    else
-                        None
-                else
-                    None
-
-            let ilILBinaryReader =
-                OpenILBinary(
-                    fileName,
-                    tcConfig.reduceMemoryUsage,
-                    pdbDirPath,
-                    tcConfig.shadowCopyReferences,
-                    tcConfig.tryGetMetadataSnapshot
-                )
-
-            tcImports.AttachDisposeAction(fun _ -> (ilILBinaryReader :> IDisposable).Dispose())
-            ilILBinaryReader.ILModuleDef, ilILBinaryReader.ILAssemblyRefs
+            tcImports.OpenILBinaryModuleUnreported(ctok, fileName)
         with e ->
             error (Error(FSComp.SR.buildErrorOpeningBinaryFile (fileName, e.Message), m))
 
+    member private tcImports.OpenILBinaryModuleUnreported(ctok, fileName) =
+        CheckDisposed()
+        let tcConfig = tcConfigP.Get ctok
+
+        let pdbDirPath =
+            // We open the pdb file if one exists parallel to the binary we
+            // are reading, so that --standalone will preserve debug information.
+            if tcConfig.openDebugInformationForLaterStaticLinking then
+                let pdbDir =
+                    try
+                        FileSystem.GetDirectoryNameShim fileName
+                    with _ ->
+                        "."
+
+                let pdbFile =
+                    (try
+                        FileSystemUtils.chopExtension fileName
+                     with _ ->
+                         fileName)
+                    + ".pdb"
+
+                if FileSystem.FileExistsShim pdbFile then
+                    Some pdbDir
+                else
+                    None
+            else
+                None
+
+        let ilILBinaryReader =
+            OpenILBinary(fileName, tcConfig.reduceMemoryUsage, pdbDirPath, tcConfig.shadowCopyReferences, tcConfig.tryGetMetadataSnapshot)
+
+        tcImports.AttachDisposeAction(fun _ -> (ilILBinaryReader :> IDisposable).Dispose())
+        ilILBinaryReader.ILModuleDef, ilILBinaryReader.ILAssemblyRefs
+
+    member tcImports.ReadILBinaryModule(ctok, fileName, m) =
+        try
+            tcImports.ReadILBinaryModuleUnreported(ctok, fileName)
+        with e ->
+            error (Error(FSComp.SR.buildErrorOpeningBinaryFile (fileName, e.Message), m))
+
+    /// For a speculative read, whose failure is not an error of the compilation
+    member tcImports.TryReadILBinaryModule(ctok, fileName) : (ILModuleDef * ILAssemblyRef list) option =
+        try
+            Some(tcImports.ReadILBinaryModuleUnreported(ctok, fileName))
+        with
+        | :? OperationCanceledException -> reraise ()
+        | _ -> None
+
     /// Shares the read with one in flight for the same file; a failed read is retried by the next caller.
     /// A file with no write time is read unshared, as a rebuild of it could not be told apart.
-    member tcImports.ReadILBinaryModule(ctok, fileName, m) =
+    member private tcImports.ReadILBinaryModuleUnreported(ctok, fileName) =
         match tryGetLastWriteTime fileName with
-        | None -> tcImports.OpenILBinaryModule(ctok, fileName, m)
+        | None -> tcImports.OpenILBinaryModuleUnreported(ctok, fileName)
         | Some writeTime ->
             let newRead _ =
-                writeTime, lazy tcImports.OpenILBinaryModule(ctok, fileName, m)
+                writeTime, lazy tcImports.OpenILBinaryModuleUnreported(ctok, fileName)
 
             let entry =
                 binaryReads.AddOrUpdate(
@@ -3177,7 +3190,7 @@ and [<Sealed>] TcImports
                         match res with
                         | [ r ] ->
                             tcImports.TryGetBaseOwning(ctok, r)
-                            |> Option.filter (fun b -> tcImports.SharesClosureWithBase(ctok, m, b, r.resolvedPath))
+                            |> Option.filter (fun b -> tcImports.SharesClosureWithBase(ctok, b, r.resolvedPath))
                         | _ -> None
 
                     let loadedByBase =
