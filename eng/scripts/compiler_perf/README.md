@@ -943,7 +943,7 @@ An experiment permits at most eight compiler files in one area, eight related
 regression selectors and a 1 MiB patch. Git applies the patch in a new independent
 clone and the validator checks the actual staged paths, modes and source tree.
 Only compiler `.fs`/`.fsi`, related test sources/baselines, narrowly additive
-`Compile` registrations and `docs/release-notes/.FSharp.Compiler.Service/11.0.100.md`
+`Compile` registrations and `docs/release-notes/.FSharp.Compiler.Service/11.0.200.md`
 are allowed. Binary changes, deletions, renames, links, executable modes, helpers,
 policy, harnesses, SDK/build configuration and unrelated areas are rejected.
 The named regression must occur in added/changed lines. Preserve the hotspot's
@@ -1004,7 +1004,7 @@ even if the child exits zero and writes matching passing XML. Direct assembly
 execution is not an equivalent completion check. Totals, discovery, XML, a success
 banner, a signature or a test-body sentinel alone cannot authorize approval.
 
-**Runner-reported consistency:** SDK `11.0.100-rc.1.26420.103`, MTP 2.0.2 and
+**Runner-reported consistency:** SDK `11.0.100`, MTP 2.0.2 and
 xUnit 3.2.2 are fixed. Outer `--output Detailed --no-ansi --no-progress` and
 `--list-tests json` precede `--`; xUnit `--culture en-US`, selectors and execution
 report flags follow it. `DOTNET_CLI_UI_LANGUAGE=en-US` pins outer messages.

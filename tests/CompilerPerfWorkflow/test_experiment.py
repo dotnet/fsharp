@@ -24,7 +24,7 @@ from experiment_state_cases import ExperimentStateCases
 
 SOURCE = "src/Compiler/CodeGen/Test.fs"
 TEST = "tests/FSharp.Compiler.ComponentTests/Conformance/Regression.fs"
-NOTE = "docs/release-notes/.FSharp.Compiler.Service/11.0.100.md"
+NOTE = "docs/release-notes/.FSharp.Compiler.Service/11.0.200.md"
 
 
 class Repository:
@@ -217,13 +217,18 @@ class ExperimentTests(ExperimentStateCases, unittest.TestCase):
             self.assertEqual(repo.git("status", "--porcelain"), before)
             self.assertEqual(sentinel.read_text(), "unrelated")
 
+    def test_release_note_is_the_current_compiler_service_changelog(self):
+        notes = (e.m.REPO / NOTE).parent.glob("*.md")
+        current = max(notes, key=lambda p: tuple(int(part) for part in p.stem.split(".")))
+        self.assertEqual(e.RELEASE_NOTE, current.relative_to(e.m.REPO).as_posix())
+
     def test_allowlist_attacks_are_rejected_after_git_application(self):
         attacks = [".github/workflows/test.yml", "eng/scripts/compiler_perf/memory.py",
                    "global.json", "Directory.Build.props", "NuGet.Config",
                    "src/FSharp.Core/prim-types.fs", "src/Compiler/Service/Other.fs",
                    "tests/FSharp.Test.Utilities/Compiler.fs",
                    "tests/FSharp.Compiler.ComponentTests/Directory.Build.targets",
-                   "docs/release-notes/.FSharp.Compiler.Service/10.0.100.md",
+                   "docs/release-notes/.FSharp.Compiler.Service/11.0.100.md",
                    "src/Compiler/Checking/evil.targets", ".gitmodules", ".gitattributes"]
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

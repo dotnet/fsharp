@@ -262,6 +262,10 @@ class RuntimeTests(unittest.TestCase):
                             with self.assertRaisesRegex(ValueError, "pin"):
                                 adapter.verify_tools()
 
+    def test_correctness_runner_sdk_is_the_repository_pin(self):
+        config = json.loads((Path(__file__).resolve().parents[2] / "global.json").read_text(encoding="utf-8"))
+        self.assertEqual(config["sdk"]["version"], w.e.runner.SDK)
+
     def test_linux_capabilities_probe_custody_and_network_through_existing_isolation(self):
         with self.ready() as (_, controller, _, _):
             is_file = Path.is_file
@@ -479,6 +483,30 @@ class RuntimeTests(unittest.TestCase):
                                  result.stderr)
                 if mode == "success":
                     self.assertEqual(json.loads(result.stdout), ["/usr/local/bin/copilot", "--no-ask-user"])
+
+    @unittest.skipUnless(os.name == "posix", "Owned process groups are POSIX-only")
+    def test_stock_harness_wrapper_kills_owned_group_left_after_leader_exits(self):
+        source = Path(runtime.__file__).with_name("compiler_perf_harness.cjs")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            wrapper, marker = root / source.name, root / "descendant.pid"
+            wrapper.write_bytes(source.read_bytes())
+            # The leader exits on SIGTERM; its descendant ignores SIGTERM and stays in the owned group.
+            (root / "copilot_harness.cjs").write_text(
+                "const code = \"process.on('SIGTERM', () => {}); "
+                "require('fs').writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000);\";\n"
+                f"require('node:child_process').spawn(process.execPath, ['-e', code, {json.dumps(str(marker))}],"
+                " {stdio: 'ignore'});\n"
+                "setInterval(() => {}, 1000);\n")
+            deadline = (time.time() + runtime.SHUTDOWN_SECONDS + 1.5) * 1000
+            environment = dict(w.c.tool_environment(), COMPILER_PERF_EXECUTION_DEADLINE_MS=str(int(deadline)))
+            result = subprocess.run(["node", str(wrapper)], capture_output=True, timeout=10, env=environment)
+            self.assertEqual(result.returncode, 124, result.stderr)
+            descendant = int(marker.read_text())
+            self.addCleanup(lambda: subprocess.run(["kill", "-9", str(descendant)], capture_output=True))
+            time.sleep(.5)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(descendant, 0)
 
     def test_supported_harness_installation_reuses_stock_files_and_rejects_replacement(self):
         with self.ready() as (_, controller, _, _):

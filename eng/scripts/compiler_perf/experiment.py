@@ -32,7 +32,7 @@ COMPAT_SCENARIOS = (("local", "local"), ("latest", "local"), ("local", "latest")
                     ("latest", "latest"), ("net9", "local"), ("local", "net9"))
 RELEASE_PROPERTIES = ["-p:BUILDING_USING_DOTNET=false", "-p:BuildNoRealsig=true"]
 PACK_COMMAND = ["bash", "build.sh", "-c", "Release", "--pack"]
-RELEASE_NOTE = "docs/release-notes/.FSharp.Compiler.Service/11.0.100.md"
+RELEASE_NOTE = "docs/release-notes/.FSharp.Compiler.Service/11.0.200.md"
 MAX_PATCH = 1024 * 1024
 MAX_REPORT = 16 * 1024 * 1024
 PLATFORM_EXCLUSIONS = {

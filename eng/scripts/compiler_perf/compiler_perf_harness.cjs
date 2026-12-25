@@ -40,6 +40,10 @@ function finish(code) {
   clearTimeout(timer);
   clearTimeout(killTimer);
   clearInterval(wallTimer);
+  // The leader's exit does not stop its group; signalOwned no longer reaches it.
+  if (stopped && grouped && child.pid) {
+    try { process.kill(-child.pid, "SIGKILL"); } catch (error) { if (error.code !== "ESRCH") throw error; }
+  }
   process.exit(code);
 }
 child.on("error", error => {

@@ -460,15 +460,17 @@ class MemoryTests(unittest.TestCase):
                 capture = mem.m.read_json(result["capture"]["path"])
                 output = capture["stdout"]
                 if mutation in ("decoy", "class", "module", "missing", "duplicate", "new-skip"):
+                    completion = next(line for line in output.splitlines(keepends=True)
+                                      if line.startswith("passed Regression.regression "))
                     changed = {
                         "decoy": output.replace("Regression.regression", "Regression.passing"),
                         "class": output.replace("Regression.regression", "Other.regression"),
                         "module": output.replace("FSharp.Compiler.ComponentTests.dll", "Other.dll"),
                         "missing": output[:output.index("Test run summary:")],
-                        "duplicate": output.replace("passed Regression.regression (22ms)\n",
-                                                   "passed Regression.regression (22ms)\n" * 2),
-                        "new-skip": output.replace("passed Regression.regression (22ms)", "skipped Regression.regression"),
+                        "duplicate": output.replace(completion, completion * 2),
+                        "new-skip": output.replace(completion, "skipped Regression.regression\n"),
                     }[mutation]
+                    self.assertNotEqual(changed, output)
                     Path(capture["logs"][0]["path"]).write_text(changed, encoding="utf-8")
                     capture["logs"][0] = mem.m.file_record(capture["logs"][0]["path"])
                     capture["stdout"] = changed

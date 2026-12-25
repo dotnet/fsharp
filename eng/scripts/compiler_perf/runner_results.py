@@ -7,7 +7,7 @@ import re
 
 import memory as mem
 
-SDK = "11.0.100-rc.1.26420.103"
+SDK = "11.0.100"
 FRAMEWORK = "xUnit.net v3 3.2.2+728c1dce01"
 DURATION = r"\d+(?:\.\d+)?(?:ms|s|m|h)(?: \d+(?:\.\d+)?(?:ms|s|m|h))*"
 require = mem.require

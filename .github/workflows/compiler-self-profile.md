@@ -155,16 +155,27 @@ post-steps:
         const fs = require('node:fs');
         const base = `/var/lib/compiler-perf/${context.runId}-${process.env.GITHUB_RUN_ATTEMPT}`;
         const source = '/tmp/gh-aw';
-        execFileSync('/usr/bin/sudo', ['-n', '/usr/bin/install', '-d', '-m', '0700', '-o', String(process.getuid()), base], {timeout: 60000});
-        if (fs.existsSync(source)) {
-          if (fs.lstatSync(source).isSymbolicLink() || !fs.lstatSync(source).isDirectory()) throw new Error('Unsafe stock log root');
-          const destination = `${base}/stock-logs`;
-          if (fs.existsSync(destination)) throw new Error('Existing stock quarantine preserved');
-          execFileSync('/usr/bin/sudo', ['-n', '/usr/bin/mv', '--', source, destination], {timeout: 60000});
+        try {
+          execFileSync('/usr/bin/sudo', ['-n', '/usr/bin/install', '-d', '-m', '0700', '-o', String(process.getuid()), base], {timeout: 60000});
+          if (fs.existsSync(source)) {
+            if (fs.lstatSync(source).isSymbolicLink() || !fs.lstatSync(source).isDirectory()) throw new Error('Unsafe stock log root');
+            const destination = `${base}/stock-logs`;
+            if (fs.existsSync(destination)) throw new Error('Existing stock quarantine preserved');
+            execFileSync('/usr/bin/sudo', ['-n', '/usr/bin/mv', '--', source, destination], {timeout: 60000});
+          }
+          fs.mkdirSync(source, {mode: 0o700});
+          // Native staged consumers receive no agent decision or patch.
+          fs.writeFileSync(`${source}/agent_output.json`, '{"items":[]}\n', {flag: 'wx', mode: 0o600});
+        } catch (error) {
+          // The generated stock upload always runs: withhold its paths before failing.
+          const held = `${fs.mkdtempSync('/tmp/compiler-perf-withheld-')}/gh-aw`;
+          try {
+            execFileSync('/usr/bin/sudo', ['-n', '/usr/bin/mv', '--', source, held], {timeout: 60000});
+          } catch {
+            try { fs.renameSync(source, held); } catch (moved) { if (moved.code !== 'ENOENT') throw moved; }
+          }
+          throw error;
         }
-        fs.mkdirSync(source, {mode: 0o700});
-        // Native staged consumers receive no agent decision or patch.
-        fs.writeFileSync(`${source}/agent_output.json`, '{"items":[]}\n', {flag: 'wx', mode: 0o600});
         core.info('quarantine: stock transport contains only the fixed empty envelope');
 ---
 
