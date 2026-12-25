@@ -1803,5 +1803,7 @@ featureTypeArgumentDependencyOrdering,"ordering explicit type arguments by their
 3923,tcMethodRequiresNamedArguments,"The method '%s' requires named arguments. Use named-argument syntax, e.g. 'MethodName(argumentName = value)'."
 3924,chkNativePtrStackallocInHandler,"'NativePtr.stackalloc' cannot be used inside the 'with' handler, filter or 'finally' block of a 'try' expression. The 'localloc' IL instruction this emits is rejected inside an exception-handling region, producing a 'System.InvalidProgramException' when the method is loaded."
 3925,optInlineMemberCannotUseBase,"An inline member cannot use 'base' or protected members unless those uses can be eliminated before the member itself is inlined."
+3926,chkSpanOverLocalMayEscape,"This Span or IsByRefLike value may refer to the address of a local value and is used where it can escape the scope of that value. The memory it refers to is not valid after the function returns. Use the value only within this function, or create it over heap memory such as an array."
 featureReraiseInComputationExpressions,"calls to 'reraise' in a computation expression handler"
 featureConstantInterpolatedStrings,"interpolated strings in constant expressions"
+featureWarnOnSpanOverLocalEscape,"warning when a Span or IsByRefLike value created from the address of a local value escapes its scope"
