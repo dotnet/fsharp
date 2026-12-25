@@ -114,6 +114,8 @@ let private quotations : (string * (unit -> Expr)) list =
       "struct nullary union case without helpers", (fun () -> <@@ StructNoHelpersB @@>)
       "UseNullAsTrueValue union case without helpers", (fun () -> <@@ NullNoHelpersB 1 @@>)
       "null union case without helpers", (fun () -> <@@ NullNoHelpersNullaryA @@>)
+      "older compiler struct nullary union case without helpers", (fun () -> <@@ OldCompilerQuotationLibrary.Library.StructNoHelpersB @@>)
+      "older compiler union case without helpers", (fun () -> <@@ OldCompilerQuotationLibrary.Library.NoHelpersB @@>)
       "option Some", (fun () -> <@@ Some 1 @@>)
       "option None", (fun () -> <@@ (None: int option) @@>)
       "option match", (fun () -> <@@ fun (o: int option) -> match o with Some x -> x | None -> 0 @@>)

@@ -575,6 +575,8 @@ module Functions =
     exception AliasE = CustomException
     [<DefaultAugmentation(false)>]
     type NU = NA of int | NB
+    [<Struct; DefaultAugmentation(false)>]
+    type SNU = SNA of a: int | SNB
     let inline add (a: ^T) (b: ^T) : ^T = a + b
     let inline inlined (x: 'T) = <@ Gen<'T>().Id x @>
 open Functions
@@ -625,6 +627,7 @@ let viaInline () = inlined "s"
     [<InlineData("AliasE", "method instance void Test/Functions/CustomException::.ctor()")>]
     [<InlineData("NA 1", "method instance void Test/Functions/NU/NA::.ctor(int32)")>]
     [<InlineData("NA 1", "method class Test/Functions/NU Test/Functions/NU::get_NB()")>]
+    [<InlineData("SNB", "Test/Functions/SNU")>]
     [<InlineData("Some 1", "method class [FSharp.Core]Microsoft.FSharp.Core.FSharpOption`1<!0> class [FSharp.Core]Microsoft.FSharp.Core.FSharpOption`1<int32>::Some(!0)")>]
     [<InlineData("(None: int option)", "method class [FSharp.Core]Microsoft.FSharp.Core.FSharpOption`1<!0> class [FSharp.Core]Microsoft.FSharp.Core.FSharpOption`1<int32>::get_None()")>]
     [<InlineData("fun (o: int option) -> match o with Some x -> x | None -> 0", "method instance !0 class [FSharp.Core]Microsoft.FSharp.Core.FSharpOption`1<int32>::get_Value()")>]

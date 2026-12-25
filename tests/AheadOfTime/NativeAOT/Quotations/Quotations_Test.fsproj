@@ -10,5 +10,6 @@
     <Compile Include="..\..\Trimming\QuotationTests.fs" />
     <Compile Include="Program.fs" />
     <ProjectReference Include="..\..\Trimming\QuotationLibrary\QuotationLibrary.fsproj" />
+    <ProjectReference Include="..\..\Trimming\OldCompilerQuotationLibrary\OldCompilerQuotationLibrary.fsproj" />
   </ItemGroup>
 </Project>

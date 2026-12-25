@@ -6102,9 +6102,11 @@ and GenQuotedMemberRoots cenv cgbuf eenv m quotedMembers =
 
                 yield! fieldGetterTokens
             ]
-        // Without makers, FSharpType.GetUnionCases needs the Tags class, kept by the [DynamicDependency] on the union constructors
+        // Without makers, FSharpType.GetUnionCases needs the Tags class, which libraries from older compilers do not keep
         | IlxUnionHasHelpers.NoHelpers ->
             [
+                ILToken.ILType baseTy
+
                 for altIdx in 0 .. cuspec.AlternativesArray.Length - 1 do
                     for instr in mkNewData g.ilg (cuspec, altIdx) do
                         match instr with
@@ -6158,14 +6160,26 @@ and GenQuotedMemberRoots cenv cgbuf eenv m quotedMembers =
             | QuotedMember.Exn tcref -> exnTokens tcref)
         |> List.distinct
 
-    for token in tokens do
-        let handleTy =
-            match token with
-            | ILToken.ILField _ -> g.iltyp_RuntimeFieldHandle
-            | ILToken.ILType _ -> g.iltyp_RuntimeTypeHandle
-            | ILToken.ILMethod _ -> g.iltyp_RuntimeMethodHandle
+    let bindingFlagsTy =
+        mkILNonGenericValueTy (g.FindSysILTypeRef "System.Reflection.BindingFlags")
 
+    let mspecGetNestedTypes =
+        mkILNonGenericInstanceMethSpecInTy (g.ilg.typ_Type, "GetNestedTypes", [ bindingFlagsTy ], mkILArr1DTy g.ilg.typ_Type)
+
+    let emitLdtoken handleTy token =
         CG.EmitInstr cgbuf (pop 0) (Push [ handleTy ]) (I_ldtoken token)
+
+    for token in tokens do
+        match token with
+        | ILToken.ILType _ ->
+            // The trimmer keeps whole the nested types of a type whose GetNestedTypes it sees, so this keeps the Tags fields
+            emitLdtoken g.iltyp_RuntimeTypeHandle token
+            CG.EmitInstr cgbuf (pop 1) (Push [ g.ilg.typ_Type ]) (mkNormalCall (mspec_Type_GetTypeFromHandle g))
+            CG.EmitInstr cgbuf (pop 0) (Push [ bindingFlagsTy ]) (mkLdcInt32 (int (BindingFlags.Public ||| BindingFlags.NonPublic)))
+            CG.EmitInstr cgbuf (pop 2) (Push [ mkILArr1DTy g.ilg.typ_Type ]) (mkNormalCallvirt mspecGetNestedTypes)
+        | ILToken.ILField _ -> emitLdtoken g.iltyp_RuntimeFieldHandle token
+        | ILToken.ILMethod _ -> emitLdtoken g.iltyp_RuntimeMethodHandle token
+
         CG.EmitInstr cgbuf (pop 1) Push0 AI_pop
 
 //--------------------------------------------------------------------------
