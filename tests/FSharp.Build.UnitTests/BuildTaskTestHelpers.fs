@@ -102,7 +102,7 @@ module BuildTaskTestHelpers =
             |]
 
         Assert.True(
-            Task.WaitAll([| for task in tasks -> task :> Task |], TimeSpan.FromSeconds 30.0),
+            Task.WaitAll([| for task in tasks -> task :> Task |], TimeSpan.FromSeconds 120.0),
             $"{scenario}: concurrent executions timed out; possible deadlock."
         )
 

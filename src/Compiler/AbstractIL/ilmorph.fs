@@ -440,5 +440,68 @@ let morphILTypeRefsInILModuleMemoized isInKnownSet f modul =
     let fTy = Tables.memoize (morphILTypeRefsInILType f)
     morphILTypeInILModule isInKnownSet (fun _ _ _ ty -> fTy ty) modul
 
+let morphILTypeRefsInILTypeDefMemoized isInKnownSet f tdef =
+    let fTy = Tables.memoize (morphILTypeRefsInILType f)
+    let fInstr = morphILTypesInILInstr ((fun _ -> fTy), (fun _ _ -> fTy))
+
+    let fMethodDefs _ =
+        mdefs_ty2ty_ilmbody2ilmbody ((fun _ -> fTy), (fun _ -> ilmbody_instr2instr_ty2ty (fInstr, fTy)))
+
+    tdef_ty2ty_ilmbody2ilmbody_mdefs2mdefs isInKnownSet [] ((fun _ _ -> fTy), fMethodDefs) tdef
+
+let morphILTypesInILTypeDefByMemberOwner isInKnownSet (fTy: ILType -> ILType) (fMemberTy: ILTypeRef -> ILType -> ILType) tdef =
+    let fInstrTy instr =
+        match instr with
+        | Some(I_call(_, mspec, _) | I_callvirt(_, mspec, _) | I_callconstraint(_, _, _, mspec, _) | I_newobj(mspec, _) | I_ldftn mspec | I_ldvirtftn mspec | I_ldtoken(ILToken.ILMethod mspec)) ->
+            fMemberTy mspec.MethodRef.DeclaringTypeRef
+        | Some(I_ldfld(_, _, fspec) | I_ldflda fspec | I_stfld(_, _, fspec) | I_ldsfld(_, fspec) | I_ldsflda fspec | I_stsfld(_, fspec) | I_ldtoken(ILToken.ILField fspec)) ->
+            fMemberTy fspec.DeclaringTypeRef
+        | _ -> fTy
+
+    let fMemberInstr = morphILTypesInILInstr (fInstrTy, (fun instr _ -> fInstrTy instr))
+
+    // The constrained type and varargs describe the values the caller passes.
+    let fInstr instr =
+        match fMemberInstr instr, instr with
+        | I_callconstraint(callvirt, tl, _, mspec, _), I_callconstraint(_, _, ty, _, varargs) ->
+            I_callconstraint(callvirt, tl, fTy ty, mspec, morphILVarArgs fTy varargs)
+        | I_call(tl, mspec, _), I_call(_, _, varargs) -> I_call(tl, mspec, morphILVarArgs fTy varargs)
+        | I_callvirt(tl, mspec, _), I_callvirt(_, _, varargs) -> I_callvirt(tl, mspec, morphILVarArgs fTy varargs)
+        | I_newobj(mspec, _), I_newobj(_, varargs) -> I_newobj(mspec, morphILVarArgs fTy varargs)
+        | instrR, _ -> instrR
+
+    let fMethodDefs _ =
+        mdefs_ty2ty_ilmbody2ilmbody ((fun _ -> fTy), (fun _ -> ilmbody_instr2instr_ty2ty (fInstr, fTy)))
+
+    let mimpl_ty2ty (mimpl: ILMethodImplDef) =
+        let (OverridesSpec(mref, _)) = mimpl.Overrides
+
+        {
+            Overrides = ospec_ty2ty (fMemberTy mref.DeclaringTypeRef) mimpl.Overrides
+            OverrideBy = mspec_ty2ty (fTy, (fun _ -> fTy)) mimpl.OverrideBy
+        }
+
+    let rec ftdef (tdef: ILTypeDef) =
+        let tdefR =
+            tdef_ty2ty_ilmbody2ilmbody_mdefs2mdefs
+                isInKnownSet
+                []
+                ((fun _ _ -> fTy), fMethodDefs)
+                (tdef.With(nestedTypes = emptyILTypeDefs))
+
+        tdefR.With(
+            methodImpls = mkILMethodImpls (tdef.MethodImpls.AsList() |> List.map mimpl_ty2ty),
+            nestedTypes = morphILTypeDefs isInKnownSet ftdef tdef.NestedTypes
+        )
+
+    ftdef tdef
+
+let morphILTypesInILModuleByMemberOwner isInKnownSet fTy fMemberTy (modul: ILModuleDef) =
+    { modul with
+        TypeDefs = morphILTypeDefs isInKnownSet (morphILTypesInILTypeDefByMemberOwner isInKnownSet fTy fMemberTy) modul.TypeDefs
+        CustomAttrsStored = storeILCustomAttrs (cattrs_ty2ty fTy modul.CustomAttrs)
+        Manifest = Option.map (manifest_ty2ty fTy) modul.Manifest
+    }
+
 let morphILScopeRefsInILModuleMemoized isInKnownSet f modul =
     morphILTypeRefsInILModuleMemoized isInKnownSet (morphILScopeRefsInILTypeRef f) modul

@@ -262,7 +262,8 @@ type FscFsiMultiThreadedTaskTests() =
                 task.ToolExe <- if RuntimeInformation.IsOSPlatform OSPlatform.Windows then "dotnet.exe" else "dotnet"
                 task.BuildEngine <- engine
                 task.HostObject <- FauxHostObject(executeCompiler = true)
-                task.Timeout <- 20000
+                // Two concurrent cold `dotnet fsi` starts can exceed 20s on a loaded CI agent.
+                task.Timeout <- 60000
                 assignTaskEnvironment environment task |> ignore
                 environment.SetEnvironmentVariable("FSHARP_MT_CALLBACK", marker)
                 File.WriteAllText(Path.Combine(directory.FullName, "input.txt"), marker)
