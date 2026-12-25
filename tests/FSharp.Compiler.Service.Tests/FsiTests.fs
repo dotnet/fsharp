@@ -3,6 +3,7 @@
 open System
 open FSharp.Compiler.Interactive.Shell
 open FSharp.Test
+open FSharp.Test.Compiler
 open Xunit
 
 type Sentinel () =
@@ -722,3 +723,134 @@ module FsiTests =
             fsiSession.GetBoundValues() |> List.find (fun v -> v.Name = name)
 
         Assert.shouldBe (box 3) (byName "c").Value.ReflectionValue
+
+    let private orphanLibraries =
+        lazy
+            let root = TestFramework.createTemporaryDirectory ()
+            let lib dirName name options src =
+                let compiled =
+                    FSharp src
+                    |> asLibrary
+                    |> withName name
+                    |> withOptions options
+                    |> withOutputDirectory (Some(root.CreateSubdirectory dirName))
+                    |> compile
+                    |> shouldSucceed
+                "-r:" + compiled.OutputPath.Value
+            let t3 = lib "dir3" "T3" [] "module T3\ntype S = { Y: int }"
+            let t2 = lib "dir3" "T2" [ t3 ] "module T2\ntype R = { X: int; S: T3.S }"
+            lib "dir1" "P1" [ t2; t3 ] "module P1\nlet make () : T2.R = { X = 1; S = { Y = 3 } }" |> ignore
+            lib "dir1" "P2" [ t2; t3 ] "module P2\nlet make () : T2.R = { X = 2; S = { Y = 3 } }" |> ignore
+            lib "dir2" "Q" [] "module Q\nlet y = 1" |> ignore
+            // Outer.dll carries the ccus of both Inner and Outer; Inner.dll is never on a search path.
+            let inner = lib "inner" "Inner" [] "module Inner\ntype S = { Y: int }"
+            let outer = lib "dir4" "Outer" [ inner; "--staticlink:Inner" ] "module Outer\ntype W = { S: Inner.S }\ntype V = { N: int }"
+            lib "dir1" "PInner" [ outer ] "module PInner\nlet make () : Inner.S = { Y = 3 }" |> ignore
+            lib "dir1" "POuter" [ outer ] "module POuter\nlet make () : Outer.V = { N = 4 }" |> ignore
+            // dir5\Real.dll is assembly Renamed, whose signature references the Real it is named after.
+            let real = lib "real" "Real" [] "module Real\ntype S = { Y: int }"
+            let renamed = lib "renamed" "Renamed" [ real ] "module Renamed\ntype W = { S: Real.S }"
+            IO.File.Copy(renamed.Substring "-r:".Length, IO.Path.Combine(root.CreateSubdirectory("dir5").FullName, "Real.dll"))
+            lib "dir1" "PReal" [ real ] "module PReal\nlet make () : Real.S = { Y = 3 }" |> ignore
+            // dir6\CycA.dll is assembly XA referencing CycB, and dir6\CycB.dll is assembly YB referencing CycA.
+            let dir6 = root.CreateSubdirectory("dir6").FullName
+            let cyc = dict [ for name in [ "CycA"; "CycB" ] -> name, lib name name [] $"module {name}\ntype S = {{ Y: int }}" ]
+            for name, other in [ "CycA", "CycB"; "CycB", "CycA" ] do
+                let impostor = lib $"{name}Impostor" $"{name}Impostor" [ cyc[other] ] $"module {name}Impostor\ntype W = {{ S: {other}.S }}"
+                IO.File.Copy(impostor.Substring "-r:".Length, IO.Path.Combine(dir6, name + ".dll"))
+                lib "dir1" $"P{name}" [ cyc[name] ] $"module P{name}\nlet make () : {name}.S = {{ Y = 3 }}" |> ignore
+            root.FullName
+
+    let private directives dirName dlls =
+        let dir = IO.Path.Combine(orphanLibraries.Value, dirName)
+        String.concat "" ($"#I @\"{dir}\"\n" :: [ for dll in dlls -> $"#r \"{dll}.dll\"\n" ])
+
+    /// A deadlock must fail the test, not hang the test run.
+    let private runFsiCli (args: string list) (input: string) =
+        let args = "--nologo" :: "--preferreduilang:en-US" :: args
+        let quote (arg: string) = "\"" + arg + "\""
+#if NETCOREAPP
+        let exe, args = TestFramework.initialConfig.DotNetExe, TestFramework.initialConfig.FSI :: args
+#else
+        let exe = TestFramework.initialConfig.FSI
+#endif
+        let psi =
+            Diagnostics.ProcessStartInfo(
+                exe,
+                args |> List.map quote |> String.concat " ",
+                UseShellExecute = false,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            )
+        psi.EnvironmentVariables["DOTNET_ROLL_FORWARD"] <- "LatestMajor"
+        psi.EnvironmentVariables["DOTNET_ROLL_FORWARD_TO_PRERELEASE"] <- "1"
+        psi.EnvironmentVariables.Remove "MSBuildSDKsPath"
+        use p = Diagnostics.Process.Start psi
+        let output = p.StandardOutput.ReadToEndAsync()
+        let errors = p.StandardError.ReadToEndAsync()
+        // On .NET Framework under a UTF-8 console code page, Process.Start writes a BOM to stdin;
+        // the leading empty interaction absorbs the parse error it causes.
+        p.StandardInput.Write(";;\n" + input)
+        p.StandardInput.Close()
+        if not (p.WaitForExit 120_000) then
+            p.Kill()
+            failwith $"fsi did not finish in 120 s: {args}"
+        p.WaitForExit()
+        p.ExitCode, output.Result + errors.Result
+
+    let private runFsiScript options (script: string) =
+        let path = IO.Path.Combine(orphanLibraries.Value, $"{Guid.NewGuid():N}.fsx")
+        IO.File.WriteAllText(path, script)
+        runFsiCli [ "--exec"; yield! options; path ] ""
+
+    let private outputOfSuccess (exitCode, output: string) =
+        if exitCode <> 0 then
+            failwith $"expected exit code 0, got {exitCode}:\n{output}"
+        output
+
+    // Interaction 1 references libraries whose dependencies are not on the search path yet.
+    [<Theory>]
+    [<InlineData("--parallelreferenceresolution")>]
+    [<InlineData("--parallelcompilation-")>]
+    let ``issue 20966 - #r that makes an orphan reference resolvable does not deadlock`` (option: string) =
+        runFsiScript [ option ] (directives "dir1" [ "P1"; "P2" ] + ";;\n" + directives "dir3" [] + directives "dir2" [ "Q" ] + ";;\nprintfn \"a=%d\" (Q.y + (P1.make ()).X + (P2.make ()).X + (P1.make ()).S.Y)\n")
+        |> outputOfSuccess
+        |> fun output -> Assert.Contains("a=7", output)
+
+    // Sequential resolution queues PInner first, so its Inner lookup fails before POuter registers Inner.
+    [<Theory>]
+    [<InlineData("--parallelreferenceresolution")>]
+    [<InlineData("--parallelcompilation-")>]
+    let ``issue 20966 - orphan reference resolved by a ccu that a nested import registers is fixed up`` (option: string) =
+        runFsiScript [ option ] (directives "dir1" [ "PInner"; "POuter" ] + ";;\n" + directives "dir4" [] + directives "dir2" [ "Q" ] + ";;\nprintfn \"a=%d\" ((PInner.make ()).Y + (POuter.make ()).N)\n")
+        |> outputOfSuccess
+        |> fun output -> Assert.Contains("a=7", output)
+
+    [<Fact>]
+    let ``issue 20966 - orphan reference that is unavailable is reported until a later import makes it available`` () =
+        let _, output =
+            runFsiCli [] (directives "dir1" [ "P1" ] + ";;\n" + directives "dir2" [ "Q" ] + ";;\nlet a = (P1.make ()).X;;\n" + directives "dir3" [ "T3" ] + ";;\nprintfn \"b=%d\" (P1.make ()).X;;\n")
+        Assert.Contains("The type referenced through 'T2.R' is defined in an assembly that is not referenced. You must add a reference to assembly 'T2'.", output)
+        Assert.Contains("b=1", output)
+
+    [<Fact>]
+    let ``issue 20966 - typecheck-only script referencing a library with an orphan reference succeeds`` () =
+        runFsiScript [ "--typecheck-only" ] (directives "dir1" [ "P1" ] + ";;\n" + directives "dir3" [] + directives "dir2" [ "Q" ] + ";;\nlet a = (P1.make ()).X + Q.y\n")
+        |> outputOfSuccess
+        |> ignore
+
+    // Importing Real.dll, which holds another assembly, looks up Real again from the import's own fixups.
+    [<Fact>]
+    let ``issue 20966 - implicit load of a file holding another assembly that references the requested one does not deadlock`` () =
+        let _, output =
+            runFsiScript [] (directives "dir1" [ "PReal" ] + ";;\n" + directives "dir5" [] + directives "dir2" [ "Q" ] + ";;\nprintfn \"a=%d\" (PReal.make ()).Y\n")
+        Assert.Contains("You must add a reference to assembly 'Real'", output)
+
+    // Parallel imports of PCycA and PCycB each implicitly load a file whose fixups ask for the other's name.
+    [<Fact>]
+    let ``issue 20966 - parallel implicit loads of files referencing each other's requested names do not deadlock`` () =
+        let _, output =
+            runFsiScript [ "--parallelreferenceresolution" ] (directives "dir6" [] + directives "dir1" [ "PCycA"; "PCycB" ] + ";;\nprintfn \"a=%d\" ((PCycA.make ()).Y + (PCycB.make ()).Y)\n")
+        Assert.Contains("You must add a reference to assembly 'Cyc", output)

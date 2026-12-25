@@ -73,6 +73,7 @@
     <Compile Include="ManglingNameOfProvidedTypes.fs" />
     <Compile Include="TypeProviderDesignTimeLookupTests.fs" />
     <Compile Include="UnlinkedEntityTests.fs" />
+    <Compile Include="ImplicitLoadsTests.fs" />
     <Compile Include="RewriteExprTests.fs" />
     <Compile Include="HashIfExpression.fs" />
     <Compile Include="ProductVersion.fs" />
@@ -231,6 +232,12 @@
 	</ProjectReference>
     <ProjectReference Include="..\..\tests\FSharp.Test.Utilities\FSharp.Test.Utilities.fsproj" />
     <ProjectReference Include="..\service\data\CSharp_Analysis\CSharp_Analysis.csproj" />
+    <!-- FsiTests launch the fsi this build produces. The reference exists to order the build, not
+         to link against it, so its output is deliberately not consumed. -->
+    <ProjectReference Include="..\..\src\fsi\fsiProject\fsi.fsproj"
+                      ReferenceOutputAssembly="false"
+                      SkipGetTargetFrameworkProperties="true"
+                      Private="false" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' == 'net472'">

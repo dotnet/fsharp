@@ -6133,6 +6133,7 @@ type CcuThunk =
 
         match box x.target with
         | null -> ()
+        | _ when obj.ReferenceEquals(x.target, avail.target) -> ()
         | _ ->
             // In the IDE we tolerate a double-fixup of FSHarp.Core when editing the FSharp.Core project itself
             if x.AssemblyName <> "FSharp.Core" then

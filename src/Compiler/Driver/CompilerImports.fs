@@ -1302,6 +1302,71 @@ let TcGlobalsForTcConfig (tcConfig: TcConfig) (g: TcGlobals) =
                     )
             )
 
+// Other flows wait for and reuse an in-flight implicit load of a name. The flow running it gets no result
+// instead, as its pool-thread fixups can ask again for a name the load did not register.
+[<Sealed>]
+type ImplicitLoads() =
+    let inFlight =
+        ConcurrentDictionary<string, Threading.Tasks.Task<unit>>(StringComparer.Ordinal)
+
+    let ofThisFlow = Threading.AsyncLocal<string list voption>()
+
+    // Edges from an in-flight load to the loads it cannot finish before: those nested in it and those it waits for.
+    // A flow does not wait when its edge would close a cycle, as no load in that cycle could finish.
+    // Locking this list also makes claiming a load in inFlight atomic with the cycle check.
+    let dependencies = ResizeArray<struct (string * string)>()
+
+    static member DependsOn(dependencies: ResizeArray<struct (string * string)>, target: string, name: string) =
+        let visited = HashSet<string>(StringComparer.Ordinal)
+
+        let rec dependsOn name =
+            name = target
+            || visited.Add name
+               && dependencies
+                  |> Seq.exists (fun struct (dependent, dependency) -> dependent = name && dependsOn dependency)
+
+        dependsOn name
+
+    member _.LoadOnce(assemblyName: string, load: unit -> unit) =
+        let outerLoads = ofThisFlow.Value |> ValueOption.defaultValue []
+
+        if not (List.contains assemblyName outerLoads) then
+            let owned = Threading.Tasks.TaskCompletionSource<unit>()
+
+            let running, edge =
+                lock dependencies (fun () ->
+                    let running = inFlight.GetOrAdd(assemblyName, owned.Task)
+
+                    match outerLoads with
+                    | [] -> ValueSome running, ValueNone
+                    | outer :: _ when
+                        not (obj.ReferenceEquals(running, owned.Task))
+                        && ImplicitLoads.DependsOn(dependencies, outer, assemblyName)
+                        ->
+                        ValueNone, ValueNone
+                    | outer :: _ ->
+                        let edge = struct (outer, assemblyName)
+                        dependencies.Add edge
+                        ValueSome running, ValueSome edge)
+
+            try
+                match running with
+                | ValueNone -> ()
+                | ValueSome running when not (obj.ReferenceEquals(running, owned.Task)) -> running.Wait()
+                | ValueSome _ ->
+                    ofThisFlow.Value <- ValueSome(assemblyName :: outerLoads)
+
+                    try
+                        load ()
+                    finally
+                        ofThisFlow.Value <- ValueSome outerLoads
+                        inFlight.TryRemove assemblyName |> ignore
+                        owned.SetResult()
+            finally
+                match edge with
+                | ValueSome edge -> lock dependencies (fun () -> dependencies.Remove edge |> ignore)
+                | ValueNone -> ()
+
 //----------------------------------------------------------------------------
 // TcImports
 //--------------------------------------------------------------------------
@@ -1443,7 +1508,9 @@ and [<Sealed>] TcImports
     let mutable dllTable: NameMap<ImportedBinary> = NameMap.empty
     let mutable ccuInfos: ImportedAssembly list = []
     let mutable ccuTable: NameMap<ImportedAssembly> = NameMap.empty
-    let mutable ccuThunks = ResizeArray<CcuThunk * (unit -> unit)>()
+    // One entry per metadata object: the pass that dequeues it is the only one running its fixup
+    let mutable ccuThunks = ResizeArray<CcuThunk[] * (unit -> unit)>()
+    let mutable ccuRegistrations = 0
     let disposeActions = ResizeArray()
     let disposeTypeProviderActions = ResizeArray()
 
@@ -1469,27 +1536,58 @@ and [<Sealed>] TcImports
         CheckDisposed()
         (disposal :> IDisposable).Dispose()
 
-    //   Get a snapshot of the current unFixedUp ccuThunks.
-    //   for each of those thunks, remove them from the dictionary, so any parallel threads can't do this work
-    //      If it successfully removed it from the dictionary then do the fixup
-    //          If the thunk remains unresolved add it back to the ccuThunks dictionary for further processing
-    //      If not then move on to the next thunk
+    let hasUnresolved (thunks: CcuThunk[]) =
+        thunks |> Array.exists _.IsUnresolvedReference
+
+    /// Puts the still unresolved entries back into ccuThunks. With `retry`, it returns them instead when a ccu
+    /// was registered since `registrationsAtStart`, as that ccu may resolve them.
+    let requeueUnresolved retry registrationsAtStart (contents: (CcuThunk[] * (unit -> unit))[]) =
+        let unresolved = contents |> Array.filter (fst >> hasUnresolved)
+
+        tciLock.AcquireLock(fun tcitok ->
+            RequireTcImportsLock(tcitok, ccuThunks)
+
+            if retry && unresolved.Length > 0 && ccuRegistrations <> registrationsAtStart then
+                ValueSome(unresolved, ccuRegistrations)
+            else
+                ccuThunks.AddRange unresolved
+                ValueNone)
+
+    // The fixups run outside tciLock: they can import assemblies on pool threads that take the lock.
+    // Entries out of the queue belong to one pass, which retries them after registrations other passes could not apply.
+    let rec runFixups (contents: (CcuThunk[] * (unit -> unit))[], registrationsAtStart) =
+        let mutable completed = false
+
+        try
+            for thunks, func in contents do
+                if hasUnresolved thunks then
+                    func ()
+
+            completed <- true
+        finally
+            if not completed then
+                requeueUnresolved false registrationsAtStart contents |> ignore
+
+        match requeueUnresolved true registrationsAtStart contents with
+        | ValueSome retry -> runFixups retry
+        | ValueNone -> ()
+
     let fixupOrphanCcus () =
         tciLock.AcquireLock(fun tcitok ->
             RequireTcImportsLock(tcitok, ccuThunks)
-            let contents = ccuThunks |> Seq.toArray
+            let contents = ccuThunks.ToArray()
+            ccuThunks <- ResizeArray()
+            contents, ccuRegistrations)
+        |> runFixups
 
-            let unsuccessful =
-                [
-                    for ccuThunk, func in contents do
-                        if ccuThunk.IsUnresolvedReference then
-                            func ()
+    /// Runs a metadata object's fixup for the first time and queues it while it remains unresolved.
+    let fixupAndQueue (thunks: CcuThunk[]) fixup =
+        tciLock.AcquireLock(fun tcitok ->
+            RequireTcImportsLock(tcitok, ccuThunks)
+            [| thunks, fixup |], ccuRegistrations)
+        |> runFixups
 
-                        if ccuThunk.IsUnresolvedReference then
-                            (ccuThunk, func)
-                ]
-
-            ccuThunks <- ResizeArray unsuccessful)
+    let implicitLoads = ImplicitLoads()
 
     let availableToOptionalCcu =
         function
@@ -1545,6 +1643,7 @@ and [<Sealed>] TcImports
             RequireTcImportsLock(tcitok, ccuInfos)
             RequireTcImportsLock(tcitok, ccuTable)
             ccuInfos <- ccuInfos ++ ccuInfo
+            ccuRegistrations <- ccuRegistrations + 1
             // Assembly Ref Resolution: remove this use of ccu.AssemblyName
             ccuTable <- NameMap.add ccuInfo.FSharpViewOfMetadata.AssemblyName ccuInfo ccuTable)
 
@@ -2459,16 +2558,11 @@ and [<Sealed>] TcImports
 
                             let fixupThunk () =
                                 data.OptionalFixup(fun nm -> availableToOptionalCcu (tcImports.FindCcu(ctok, m, nm, lookupOnly = false)))
+                                |> ignore
 
                             // Make a note of all ccuThunks that may still need to be fixed up when other dlls are loaded
-                            tciLock.AcquireLock(fun tcitok ->
-                                RequireTcImportsLock(tcitok, ccuThunks)
-
-                                for ccuThunk in data.FixupThunks do
-                                    if ccuThunk.IsUnresolvedReference then
-                                        ccuThunks.Add(ccuThunk, (fun () -> fixupThunk () |> ignore)))
-
-                            Some(fixupThunk ()))
+                            fixupAndQueue data.FixupThunks fixupThunk
+                            Some data.RawData)
 
                 let ccuinfo =
                     {
@@ -2523,13 +2617,7 @@ and [<Sealed>] TcImports
                         data.OptionalFixup(fun nm -> availableToOptionalCcu (tcImports.FindCcu(ctok, m, nm, lookupOnly = false)))
                         |> ignore
 
-                    fixupThunk ()
-
-                    for ccuThunk in data.FixupThunks do
-                        if ccuThunk.IsUnresolvedReference then
-                            tciLock.AcquireLock(fun tcitok ->
-                                RequireTcImportsLock(tcitok, ccuThunks)
-                                ccuThunks.Add(ccuThunk, fixupThunk)))
+                    fixupAndQueue data.FixupThunks fixupThunk)
 #if !NO_TYPEPROVIDERS
             ccuRawDataAndInfos |> List.iter (fun (_, _, phase2) -> phase2 ())
 #endif
@@ -2852,10 +2940,12 @@ and [<Sealed>] TcImports
                 tcImports.TryFindExistingFullyQualifiedPathBySimpleAssemblyName assemblyName
                 |> Option.defaultValue (assemblyName + ".dll")
 
-            if tryFile dllPath then
-                ()
-            else
-                tryFile (assemblyName + ".exe") |> ignore
+            implicitLoads.LoadOnce(
+                assemblyName,
+                fun () ->
+                    if not (tcImports.IsAlreadyRegistered assemblyName) && not (tryFile dllPath) then
+                        tryFile (assemblyName + ".exe") |> ignore
+            )
 
 #if !NO_TYPEPROVIDERS
     member tcImports.TryFindProviderGeneratedAssemblyByName(ctok, assemblyName: string) : Assembly option =
