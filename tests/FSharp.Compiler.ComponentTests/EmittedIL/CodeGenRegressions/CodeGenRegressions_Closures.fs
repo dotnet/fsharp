@@ -289,6 +289,36 @@ printfn "r=%d" (f &arr.[0])
         |> withStdOutContains "r=37"
         |> ignore
 
+    [<Theory; InlineData(false); InlineData(true)>]
+    let ``Issue_21081_ImportedInlineObjectExprQuotesMutable`` (optimize: bool) =
+        let fsLib =
+            FSharp """
+module Lib
+type KeepQ(n: int, q: FSharp.Quotations.Expr<int>) =
+    member _.V =
+        match q with
+        | FSharp.Quotations.Patterns.ValueWithName(v, _, _)
+        | FSharp.Quotations.Patterns.Value(v, _) -> unbox<int> v * 100 + n
+        | _ -> -1
+let inline f () =
+    let mutable n = 3
+    let v = ({ new KeepQ((n <- 7; n), <@ n @>) with member _.ToString() = "" }).V
+    v, n
+"""
+            |> withName "FsLib"
+
+        FSharp """
+module Test
+let g () = Lib.f ()
+printfn "r=%A" (g ())
+"""
+        |> withReferences [ fsLib ]
+        |> withOptimization optimize
+        |> compileExeAndRun
+        |> shouldSucceed
+        |> withStdOutContains "r=(707, 7)"
+        |> ignore
+
     [<Fact>]
     let ``Issue_21081_ObjectExprWithoutByrefKeepsBaseCallInClosureCtor`` () =
         FSharp(issue21081Prelude + """let f (n: int) = { new KeepInt(n + 1) with member _.ToString() = "" }""")

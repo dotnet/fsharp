@@ -3252,6 +3252,42 @@ let exprMayLocalloc expr =
 let IsStackOnlyFreeVar g (fv: Val) =
     isByrefLikeTy g fv.Range fv.Type && not fv.IsMemberThisVal
 
+let ConvQuotation (cenv: cenv) suppressWitnesses ast =
+    let qscope =
+        QuotationTranslator.QuotationGenerationScope.Create(
+            cenv.g,
+            cenv.amap,
+            cenv.viewCcu,
+            cenv.tcVal,
+            QuotationTranslator.IsReflectedDefinition.No
+        )
+
+    let astSpec = QuotationTranslator.ConvExprPublic qscope suppressWitnesses ast
+    let referencedTypeDefs, typeSplices, exprSplices = qscope.Close()
+    referencedTypeDefs, List.map fst typeSplices, List.map fst exprSplices, astSpec
+
+/// Quotations in imported inline code have no conversion data, so their splices cannot be rewritten
+let WithQuotationConversionData cenv expr =
+    let rwenv =
+        {
+            PreIntercept =
+                Some(fun _ expr ->
+                    match expr with
+                    | Expr.Quote(ast, { contents = None }, isFromQueryExpression, m, ty) ->
+                        try
+                            let data = Some(ConvQuotation cenv true ast, ConvQuotation cenv false ast)
+                            Some(Expr.Quote(ast, ref data, isFromQueryExpression, m, ty))
+                        with QuotationTranslator.InvalidQuotedTerm _ ->
+                            None
+                    | _ -> None)
+            PostTransform = fun _ -> None
+            PreInterceptBinding = None
+            RewriteQuotations = false
+            StackGuard = StackGuard("WithQuotationConversionData")
+        }
+
+    RewriteExpr rwenv expr
+
 /// Local values that an expression uses outside quotation trees; a quotation uses the values captured in its splices
 let LocalsUsedOutsideQuotationTrees expr =
     (Zset.empty valOrder, expr)
@@ -3276,7 +3312,9 @@ let LocalsUsedOutsideQuotationTrees expr =
 /// The base-constructor call of an object expression runs in the closure constructor. A mutable local that it uses is
 /// bound to its address outside the object expression, so the call reads and writes the original location rather than
 /// a copy in a closure field.
-let TryBindBaseCallAddresses g eenv objExpr =
+let TryBindBaseCallAddresses cenv eenv objExpr =
+    let g = cenv.g
+
     match objExpr with
     | Expr.Obj(uniq, ty, basev, basecall, overrides, iimpls, m) ->
         let isAddressable (v: Val) =
@@ -3292,6 +3330,12 @@ let TryBindBaseCallAddresses g eenv objExpr =
         let candidates =
             (freeInExpr (CollectLocalsWithStackGuard()) basecall).FreeLocals
             |> Zset.filter isAddressable
+
+        let basecall =
+            if Zset.isEmpty candidates then
+                basecall
+            else
+                WithQuotationConversionData cenv basecall
 
         let addressed =
             if Zset.isEmpty candidates then
@@ -3591,7 +3635,7 @@ and GenExprAux (cenv: cenv) (cgbuf: CodeGenBuffer) eenv expr (sequel: sequel) =
         | Expr.Obj(_, ty, _, _, [ meth ], [], m) when isDelegateTy g ty -> GenDelegateExpr cenv cgbuf eenv expr (meth, m) sequel
 
         | Expr.Obj(_, ty, basev, basecall, overrides, interfaceImpls, m) ->
-            match TryBindBaseCallAddresses g eenv expr with
+            match TryBindBaseCallAddresses cenv eenv expr with
             | Some expr -> GenExpr cenv cgbuf eenv expr sequel
             | None -> GenObjectExpr cenv cgbuf eenv expr (ty, basev, basecall, overrides, interfaceImpls, m) sequel
 
@@ -6014,18 +6058,7 @@ and GenQuotation cenv cgbuf eenv (ast, qdataCell, m, ety) sequel =
 
         | None ->
             try
-                let qscope =
-                    QuotationTranslator.QuotationGenerationScope.Create(
-                        g,
-                        cenv.amap,
-                        cenv.viewCcu,
-                        cenv.tcVal,
-                        QuotationTranslator.IsReflectedDefinition.No
-                    )
-
-                let astSpec = QuotationTranslator.ConvExprPublic qscope suppressWitnesses ast
-                let referencedTypeDefs, typeSplices, exprSplices = qscope.Close()
-                referencedTypeDefs, List.map fst typeSplices, List.map fst exprSplices, astSpec
+                ConvQuotation cenv suppressWitnesses ast
             with QuotationTranslator.InvalidQuotedTerm e ->
                 error e
 
