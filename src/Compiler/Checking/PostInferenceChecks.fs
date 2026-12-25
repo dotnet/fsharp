@@ -336,10 +336,16 @@ let RecordAnonRecdInfo cenv (anonInfo: AnonRecdTypeInfo) =
 // approx walk of type
 //--------------------------------------------------------------------------
 
-/// Unlike isByrefTyconRef, excludes TypedReference/ArgIterator/RuntimeArgumentHandle, which are ref structs.
-let private isManagedPointerTyconRef (g: TcGlobals) (tcref: TyconRef) =
+/// Managed pointers and TypedReference (encoded as ELEMENT_TYPE_TYPEDBYREF, which the runtime never accepts as a generic argument).
+/// Unlike isByrefTyconRef, excludes ArgIterator/RuntimeArgumentHandle, which are ordinary ref structs.
+let private isNeverGenericArgTyconRef (g: TcGlobals) (tcref: TyconRef) =
     let isTcref (ptrTcref: TyconRef) = ptrTcref.CanDeref && tyconRefEq g ptrTcref tcref
-    isTcref g.byref_tcr || isTcref g.byref2_tcr || isTcref g.inref_tcr || isTcref g.outref_tcr
+
+    isTcref g.byref_tcr
+    || isTcref g.byref2_tcr
+    || isTcref g.inref_tcr
+    || isTcref g.outref_tcr
+    || tyconRefEqOpt g g.system_TypedReference_tcref tcref
 
 /// Enclosing type-instantiation context for a node in CheckTypeDeep.
 [<Struct>]
@@ -349,10 +355,10 @@ type TypeInstCtx =
     | TyparInst of parent: TyconRef
     | TopLevelAllowingByRef
 
-    /// 'allows ref struct' admits byref-like structs such as Span<T>, never managed pointers (ECMA-335 II.9.4).
+    /// 'allows ref struct' admits byref-like structs such as Span<T>, never managed pointers (ECMA-335 II.9.4) or TypedReference.
     member x.PermitsByrefLike(g, tcref) =
         match x with
-        | IlGenericInst(_, allowsRefStruct) -> allowsRefStruct && not (isManagedPointerTyconRef g tcref)
+        | IlGenericInst(_, allowsRefStruct) -> allowsRefStruct && not (isNeverGenericArgTyconRef g tcref)
         | _ -> false
 
 /// Callbacks for the CheckTypeDeep type walker.

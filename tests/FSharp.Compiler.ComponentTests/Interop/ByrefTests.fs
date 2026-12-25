@@ -247,7 +247,9 @@ let processRecord (recd:MyRecordFullOfWrongStuff<Span<Span<Uri>>>) =
     [<InlineData("let m () = C.M<list<Span<int>>>()", "412")>]
     [<InlineData("let m () = G<list<Span<int>>>.M()", "412")>]
     [<InlineData("let m () = C.M<Collections.Generic.List<Span<int>>>()", "412")>]
-    let ``Ref structs in generics - managed pointer instantiations are rejected - issue 20936`` (src: string) (codes: string) =
+    [<InlineData("let a (x: Action<TypedReference>) = ()", "3300")>]
+    [<InlineData("let m () = Runtime.CompilerServices.Unsafe.SizeOf<TypedReference>()", "412")>]
+    let ``Ref structs in generics - managed pointer and TypedReference instantiations are rejected - issue 20936`` (src: string) (codes: string) =
         let result = compileAllowsRefStructUse src |> shouldFail
 
         let actual =
@@ -265,11 +267,9 @@ let processRecord (recd:MyRecordFullOfWrongStuff<Span<Span<Uri>>>) =
     [<InlineData("let m () = C.M<Span<int>>()")>]
     [<InlineData("let m () = C.M<Action<Span<int>>>()")>]
     [<InlineData("let m () = G<Span<int>>.M()")>]
-    [<InlineData("let a (x: Action<TypedReference>) = ()")>]
     [<InlineData("let a (x: Action<ArgIterator>) = ()")>]
     [<InlineData("let a (x: Action<RuntimeArgumentHandle>) = ()")>]
     [<InlineData("let m () = C.M<ArgIterator>()")>]
-    [<InlineData("let m () = Runtime.CompilerServices.Unsafe.SizeOf<TypedReference>()")>]
     [<InlineData("let m () = G<RuntimeArgumentHandle>.M()")>]
     let ``Ref structs in generics - byref-like instantiations are accepted - issue 20936`` (src: string) =
         compileAllowsRefStructUse src |> shouldSucceed
