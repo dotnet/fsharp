@@ -701,6 +701,7 @@ let ``An implicit load imports an assembly whose write time the file system cann
 [<InlineData("renamedOwnCopy")>]
 [<InlineData("unrelatedFileOfThatName")>]
 [<InlineData("ownCopyNotYetResolved")>]
+[<InlineData("ownSystemCopyNotYetResolved")>]
 let ``A sibling's own copy of an assembly the framework base loaded implicitly takes precedence`` (case: string) =
     withTempDir (fun dir ->
         let src, baseDir, ownDir = subDir dir "src", subDir dir "base", subDir dir "own"
@@ -725,6 +726,11 @@ let ``A sibling's own copy of an assembly the framework base loaded implicitly t
                 let own = copyAs foo ownDir "Renamed.dll"
                 "Foo", reference own, own
             | "unrelatedFileOfThatName" -> "Foo", reference (copyAs other ownDir "Foo.dll"), baseFile
+            | "ownSystemCopyNotYetResolved" ->
+                // A reference pack directory other than the base's makes the sibling's copy a system assembly too
+                let packDir = subDir ownDir "Microsoft.NETCore.App.Ref"
+                let own = copyAs foo packDir "Foo.dll"
+                "Foo", (fun builder -> builder.AddIncludePath(range0, packDir, packDir)), own
             | _ ->
                 let own = copyAs foo ownDir "Foo.dll"
                 "Foo", (fun builder -> builder.AddIncludePath(range0, ownDir, ownDir)), own
@@ -758,3 +764,105 @@ let ``A project's reference left unresolved is fixed up when a sibling loads its
 
         Assert.Equal(1, importCount tcImports.Base.Value "LibA")
         Assert.True(refersToLoadedLibA libBCcu))
+
+[<Fact>]
+let ``A sibling referencing its own version of an assembly the framework base loaded implicitly sees only that version`` () =
+    withTempDir (fun dir ->
+        let baseDir, ownDir = subDir dir "base", subDir dir "own"
+        compileLibrary baseDir "Foo" "module Foo\nlet onlyInBase = 1\n" [] |> ignore
+        let own = compileLibrary ownDir "Foo" "module Foo\nlet onlyInOwn = 1\n" []
+        let tcImports = buildTcImportsWith true (fun builder -> builder.AddIncludePath(range0, baseDir, baseDir))
+        findCcu tcImports.Base.Value "Foo" |> resolvedCcu |> ignore
+
+        let sibling =
+            buildSiblingTcImportsWith tcImports (fun builder -> builder.AddReferencedAssemblyByPath(range0, own))
+
+        let visible =
+            sibling.GetImportedAssemblies()
+            |> List.filter (fun a -> a.FSharpViewOfMetadata.AssemblyName = "Foo")
+            |> List.map _.FSharpViewOfMetadata.FileName
+
+        Assert.Equal<string option>([ Some own ], visible))
+
+[<Fact>]
+let ``A sibling with its own copy of an assembly the framework base loaded implicitly does not read the base's copy`` () =
+    withTempDir (fun dir ->
+        let baseDir, ownDir = subDir dir "base", subDir dir "own"
+        let baseFile = compileLibrary baseDir "Foo" "module Foo\nlet x = 1\n" []
+        let own = compileLibrary ownDir "Foo" "module Foo\nlet x = 1\n" []
+        // Read into memory, so the base's file can be replaced
+        let builder = { getArbitraryTcConfigBuilder () with reduceMemoryUsage = ReduceMemoryFlag.No }
+
+        let tcImports =
+            buildTcImportsFrom builder true (fun builder -> builder.AddIncludePath(range0, baseDir, baseDir))
+
+        findCcu tcImports.Base.Value "Foo" |> resolvedCcu |> ignore
+        File.WriteAllText(baseFile, "not an assembly")
+        File.SetLastWriteTimeUtc(baseFile, DateTime.UtcNow.AddMinutes 1.)
+
+        let sibling =
+            buildSiblingTcImportsWith tcImports (fun builder -> builder.AddReferencedAssemblyByPath(range0, own))
+
+        Assert.Equal(Some own, (resolvedCcu (findCcu sibling "Foo")).FileName))
+
+type private OnDiskProjectReference(fileName: string) =
+    interface IProjectReference with
+        member _.FileName = fileName
+        member _.EvaluateRawContents() = async { return ProjectAssemblyDataResult.Unavailable true }
+        member _.TryGetLogicalTimeStamp _ = Some DateTime.UtcNow
+
+[<Fact>]
+let ``A sibling with an in-memory project reference looks up an assembly the framework base loaded implicitly`` () =
+    withTempDir (fun dir ->
+        let baseDir, projDir = subDir dir "base", subDir dir "proj"
+        let baseFile = compileLibrary baseDir "Foo" "module Foo\nlet x = 1\n" []
+        let proj = compileLibrary projDir "Proj" "module Proj\nlet y = 1\n" []
+        let tcImports = buildTcImportsWith true (fun builder -> builder.AddIncludePath(range0, baseDir, baseDir))
+        findCcu tcImports.Base.Value "Foo" |> resolvedCcu |> ignore
+
+        let sibling =
+            buildSiblingTcImportsWith tcImports (fun builder ->
+                builder.projectReferences <- [ OnDiskProjectReference proj ]
+                builder.AddReferencedAssemblyByPath(range0, proj))
+
+        Assert.Equal(Some baseFile, (resolvedCcu (findCcu sibling "Foo")).FileName))
+
+[<Fact>]
+let ``A multi-module system assembly is imported in the project rather than the framework base`` () =
+    withTempDir (fun dir ->
+        let sysDir = subDir dir "Microsoft.NETCore.App.Ref"
+        let corlib = Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(typeof<obj>.Assembly.Location)
+
+        let emit (compilation: Microsoft.CodeAnalysis.Compilation) path =
+            use stream = File.Create path
+            let result = compilation.Emit(stream: Stream)
+            Assert.True(result.Success, $"%A{result.Diagnostics}")
+
+        let modulePath = Path.Combine(sysDir, "LibModule.netmodule")
+
+        emit
+            (Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create(
+                "LibModule",
+                [ Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText "public class InModule {}" ],
+                [ corlib ],
+                Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions(Microsoft.CodeAnalysis.OutputKind.NetModule)
+            ))
+            modulePath
+
+        let moduleRef = Microsoft.CodeAnalysis.ModuleMetadata.CreateFromFile(modulePath).GetReference()
+
+        emit
+            (Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create(
+                "LibMM",
+                [ Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText "public class InManifest {}" ],
+                [ corlib; moduleRef ],
+                Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions(Microsoft.CodeAnalysis.OutputKind.DynamicallyLinkedLibrary)
+            ))
+            (Path.Combine(sysDir, "LibMM.dll"))
+
+        let includeSysDir (builder: TcConfigBuilder) = builder.AddIncludePath(range0, sysDir, sysDir)
+        let tcImports = buildSiblingTcImportsWith (buildTcImportsWith true includeSysDir) includeSysDir
+
+        findCcu tcImports "LibMM" |> resolvedCcu |> ignore
+        Assert.Equal(0, importCount tcImports.Base.Value "LibMM")
+        Assert.Equal(1, importCount tcImports "LibMM"))

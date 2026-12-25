@@ -1380,6 +1380,12 @@ let hostsTypeProvider (ilModule: ILModuleDef) =
     | None -> false
 #endif
 
+/// Its auxiliary modules are found through the importing layer's configuration
+let hasAuxiliaryModules (ilModule: ILModuleDef) =
+    match ilModule.Manifest with
+    | Some manifest -> manifest.ExportedTypes.AsList() |> List.exists _.ScopeRef.IsModule
+    | None -> false
+
 [<Sealed>]
 type TcImportsSafeDisposal
     (tciLock: TcImportsLock, disposeActions: ResizeArray<unit -> unit>, disposeTypeProviderActions: ResizeArray<unit -> unit>) =
@@ -1703,23 +1709,21 @@ and [<Sealed>] TcImports
             let noOwnCopy = (tcImports.TryFindOwnCopy(ctok, assemblyName, baseFile)).IsNone
 
             if decide then
-                let shares =
+                let shares () =
                     match baseFile with
                     | Some file -> tcImports.SharesClosureWithBase(ctok, range0, b, file)
                     | None -> true
 
-                takesBaseCopy.GetOrAdd(assemblyName, noOwnCopy && shares)
+                takesBaseCopy.GetOrAdd(assemblyName, noOwnCopy && shares ())
             else
                 noOwnCopy
 
-    /// A file other than baseFile holding assemblyName, among this layer's resolutions or, unless it is a system
-    /// assembly and so the framework's, where this layer would resolve it
+    /// A file other than baseFile holding assemblyName, among this layer's resolutions or where this layer would resolve it
     member private tcImports.TryFindOwnCopy(ctok, assemblyName: string, baseFile: string option) : string option =
         match tcImports.TryFindExistingFullyQualifiedPathBySimpleAssemblyName(ctok, assemblyName) with
         | Some path -> if Some path = baseFile then None else Some path
         | None ->
             tcImports.TryResolve(ctok, assemblyName)
-            |> Option.filter (fun r -> not r.sysdir)
             |> Option.map _.resolvedPath
             |> Option.filter (fun path ->
                 Some path <> baseFile
@@ -1759,6 +1763,7 @@ and [<Sealed>] TcImports
             let ilModule, refs = b.ReadILBinaryModule(ctok, file, m)
 
             not (hostsTypeProvider ilModule)
+            && not (hasAuxiliaryModules ilModule)
             && refs
                |> List.forall (fun (aref: ILAssemblyRef) ->
                    not (visited.Add aref.Name)
@@ -1867,7 +1872,25 @@ and [<Sealed>] TcImports
             RequireTcImportsLock(tcitok, ccuInfos)
 
             match importsBase with
-            | Some importsBase -> List.append (importsBase.GetImportedAssemblies()) ccuInfos
+            | Some importsBase ->
+                // A base's implicit copy this layer shadows with its own, or has rejected, is not visible here
+                let rec registeredImplicitlyBelow (b: TcImports) name =
+                    b.RegisteredImplicitly name
+                    || (b.Base |> Option.exists (fun b -> registeredImplicitlyBelow b name))
+
+                let visible (a: ImportedAssembly) =
+                    let name = a.FSharpViewOfMetadata.AssemblyName
+
+                    not (registeredImplicitlyBelow importsBase name)
+                    || not (ccuTable.ContainsKey name)
+                       && (match takesBaseCopy.TryGetValue name with
+                           | true, takes -> takes
+                           | _ -> true)
+
+                [
+                    yield! importsBase.GetImportedAssemblies() |> List.filter visible
+                    yield! ccuInfos
+                ]
             | None -> ccuInfos)
 
 #if !NO_TYPEPROVIDERS
@@ -3186,8 +3209,6 @@ and [<Sealed>] TcImports
 
     /// Reads identities outside tciLock, as a read can wait for one in flight in an implicit load
     member tcImports.TryFindExistingFullyQualifiedPathBySimpleAssemblyName(ctok, simpleAssemName) : string option =
-        let tcConfig = tcConfigP.Get ctok
-
         let assemblyResolutions =
             tciLock.AcquireLock(fun tcitok ->
                 RequireTcImportsLock(tcitok, resolutions)
@@ -3195,6 +3216,11 @@ and [<Sealed>] TcImports
 
         let identity (r: AssemblyResolution) =
             match r.ilAssemblyRef, r.ProjectReference with
+            | Some assemblyRef, _ -> Some assemblyRef.Name
+            // An in-memory project's identity is known once its contents are registered
+            | None, Some _ ->
+                tcImports.DllTable
+                |> Map.tryFindKey (fun _ dll -> dll.FileName = r.resolvedPath)
             | None, None ->
                 // Reuse a read already made, else read where the assembly would be imported
                 let reader =
@@ -3208,11 +3234,10 @@ and [<Sealed>] TcImports
 
                 let assemblyRef = mkRefToILAssembly ilModule.ManifestOfAssembly
                 r.ilAssemblyRef <- Some assemblyRef
-                assemblyRef
-            | _ -> r.GetILAssemblyRef(tcConfig.reduceMemoryUsage, tcConfig.tryGetMetadataSnapshot)
+                Some assemblyRef.Name
 
         assemblyResolutions
-        |> List.tryFind (fun r -> (identity r).Name = simpleAssemName)
+        |> List.tryFind (fun r -> identity r = Some simpleAssemName)
         |> Option.map _.resolvedPath
 
     /// Only used by F# Interactive
