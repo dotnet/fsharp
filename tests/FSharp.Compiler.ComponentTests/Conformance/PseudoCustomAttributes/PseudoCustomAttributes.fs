@@ -142,7 +142,7 @@ do ()
     let ``Win32 version resource expands wildcard informational version in fixed product version`` () =
         let buildAndRevision () =
             let now = DateTime.UtcNow
-            int (now - DateTime(2000, 1, 1)).TotalDays - 1, int (now.TimeOfDay.TotalSeconds / 2.0) - 1
+            int (now - DateTime(2000, 1, 1)).TotalDays - 1, int (uint16 (now.TimeOfDay.TotalSeconds / 2.0) - 1us)
 
         let before = buildAndRevision ()
         let actual = compileWithInformationalVersion "1.0.*" |> win32VersionResource
