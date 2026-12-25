@@ -234,7 +234,7 @@ The F# repository uses **xUnit v3** (3.2.2) for unit testing, running on the **M
 - **xunit.v3.mtp-v2**: 3.2.2 (test framework + MTP integration)
 - **xunit.v3.runner.console**: 3.2.2 (console runner)
 - **FsCheck**: 2.16.6 (property-based testing)
-- **Microsoft.Testing.Extensions.HangDump**: 2.0.2 (hang detection, replaces VSTest blame-hang-timeout)
+- **Microsoft.Testing.Extensions.HangDump**: 2.1.0 (hang detection, replaces VSTest blame-hang-timeout)
 
 All test projects are `<OutputType>Exe</OutputType>` executables (an xUnit v3 requirement). Package references are centrally managed in `tests/Directory.Build.props`.
 
