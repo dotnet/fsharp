@@ -124,7 +124,7 @@ let ``Non-public helpers nested in public types are copied with each duplicated 
     Assert.Equal("revealed", OtherModule.Duplicated3().RevealViaUtilHelperAndRevealer())
 
 [<Fact>]
-let ``Members of types staying in place are specialized for each duplicated generative type naming them`` () =
+let ``Members of types staying in place accept each duplicated generative type naming them`` () =
     let d1, d2, d3 = Duplicated1(), Duplicated2(), OtherModule.Duplicated3()
     Assert.Same(d1, d1.RevealOwnerViaUtilHelper())
     Assert.Same(d2, d2.RevealOwnerViaUtilHelper())
@@ -132,6 +132,15 @@ let ``Members of types staying in place are specialized for each duplicated gene
     Assert.Same(d1, d1.AcceptedByMatcher())
     Assert.Same(d2, d2.AcceptedByMatcher())
     Assert.Same(d3, d3.AcceptedByMatcher())
+
+[<Fact>]
+let ``Duplicated generative types reach shared members whose signature names them`` () =
+    for d in [ box (Duplicated1()); Duplicated2(); OtherModule.Duplicated3(); PrivateModule1.Private(); PrivateModule2.Private() ] do
+        let call name = d.GetType().GetMethod(name).Invoke(d, [||])
+        Assert.Same(d, call "CapturedByMatcher")
+        Assert.Same(d, call "AcceptedViaContract")
+        Assert.Same(d, call "OwnerViaHolder")
+        Assert.NotNull(call "HolderDefault")
 
 [<Fact>]
 let ``Copies of a duplicated generative type in a private module stay accessible to their helpers`` () =
@@ -146,6 +155,10 @@ let ``Copies of a duplicated generative type in a private module stay accessible
     Assert.Equal("meth", p2.CallOwnerViaUtilHelper())
 
 type Matcher = BasicProvider.GenerativeMatcher
+
+[<Fact>]
+let ``Shared generative types keep their public surface`` () =
+    Assert.NotNull(typeof<Matcher>.GetMethod("Echo"))
 
 [<Fact>]
 let ``Other generative types recognize the helpers of the duplicated generative type they refer to`` () =
@@ -187,3 +200,7 @@ let ``A helper referring only to a type whose nested type is relocated elsewhere
     Assert.Same(helper, MixedOwnerMatcher.CastHelper helper)
     Assert.NotNull(MixedOwnedContainer.Owned())
     Assert.NotNull(MixedOwner.Owned())
+
+[<Fact>]
+let ``A relocated nested type calls a factory of its enclosing type relocated elsewhere`` () =
+    Assert.NotNull(MixedOwnedContainer.Owned().MakeSibling())

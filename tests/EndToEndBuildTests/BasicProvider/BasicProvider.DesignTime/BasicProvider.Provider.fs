@@ -171,7 +171,37 @@ type BasicGenerativeProvider (config : TypeProviderConfig) as this =
         t.AddMember(ProvidedMethod("AcceptedByMatcher", [], typeof<obj>, invokeCode = fun args -> Expr.Call(matcherAccept, [ args.[0] ])))
         matcher.AddMember(ProvidedMethod("CastHelper", [ ProvidedParameter("value", typeof<obj>) ], typeof<obj>, isStatic = true, invokeCode = fun args -> Expr.Coerce(Expr.Coerce(args.[0], helper), typeof<obj>)))
         matcher.AddMember(ProvidedMethod("NewOwner", [], typeof<obj>, isStatic = true, invokeCode = fun _ -> Expr.Coerce(Expr.NewObject(ctor, []), typeof<obj>)))
-        asm.AddTypes [ t; proxy; helper; util; revealer; matcher ]
+        let matcherCapture = ProvidedMethod("Capture", [ ProvidedParameter("owner", t) ], typeof<obj>, isStatic = true, invokeCode = fun args ->
+            let captureOwner = Expr.Lambda(Var("i", typeof<int>), Expr.Coerce(args.[0], typeof<obj>))
+            <@@ List.head (List.map (%%captureOwner : int -> obj) [ 0 ]) @@>)
+        matcher.AddMember matcherCapture
+        t.AddMember(ProvidedMethod("CapturedByMatcher", [], typeof<obj>, invokeCode = fun args -> Expr.Call(matcherCapture, [ args.[0] ])))
+        // A shared interface whose member names the duplicated type, implemented by a shared type holding it in fields
+        let contract = ProvidedTypeDefinition(asm, ns, "GenerativeContract", None, isErased=false)
+        contract.SetAttributes(TypeAttributes.Public ||| TypeAttributes.Interface ||| TypeAttributes.Abstract)
+        let contractAccept = ProvidedMethod("Accept", [ ProvidedParameter("owner", t) ], typeof<obj>, invokeCode = fun _ -> <@@ null : obj @@>)
+        contractAccept.SetMethodAttrs(MethodAttributes.Public ||| MethodAttributes.Abstract ||| MethodAttributes.Virtual ||| MethodAttributes.NewSlot ||| MethodAttributes.HideBySig)
+        contract.AddMember contractAccept
+        let holder = ProvidedTypeDefinition(asm, ns, "GenerativeHolder", Some typeof<obj>, isErased=false)
+        let holderOwner = ProvidedField("owner", t)
+        holder.AddMember holderOwner
+        let holderDefault = ProvidedField("Default", t)
+        holderDefault.SetFieldAttributes(FieldAttributes.Public ||| FieldAttributes.Static)
+        holder.AddMember holderDefault
+        let holderInitDefault = ProvidedMethod("InitDefault", [], typeof<System.Void>, isStatic = true, invokeCode = fun _ -> Expr.FieldSet(holderDefault, Expr.NewObject(ctor, [])))
+        holder.AddMember holderInitDefault
+        let holderCtor = ProvidedConstructor([ ProvidedParameter("owner", t) ], invokeCode = fun args -> Expr.FieldSet(args.[0], holderOwner, args.[1]))
+        holder.AddMember holderCtor
+        let holderGetOwner = ProvidedMethod("GetOwner", [], typeof<obj>, invokeCode = fun args -> Expr.Coerce(Expr.FieldGet(args.[0], holderOwner), typeof<obj>))
+        holder.AddMember holderGetOwner
+        let holderAccept = ProvidedMethod("Accept", [ ProvidedParameter("owner", t) ], typeof<obj>, invokeCode = fun args -> Expr.Coerce(args.[1], typeof<obj>))
+        holderAccept.SetMethodAttrs(MethodAttributes.Public ||| MethodAttributes.Virtual ||| MethodAttributes.Final ||| MethodAttributes.NewSlot ||| MethodAttributes.HideBySig)
+        holder.AddMember holderAccept
+        holder.AddInterfaceImplementation contract
+        t.AddMember(ProvidedMethod("OwnerViaHolder", [], typeof<obj>, invokeCode = fun args -> Expr.Call(Expr.NewObject(holderCtor, [ args.[0] ]), holderGetOwner, [])))
+        t.AddMember(ProvidedMethod("HolderDefault", [], typeof<obj>, invokeCode = fun _ -> Expr.Sequential(Expr.Call(holderInitDefault, []), Expr.Coerce(Expr.FieldGet holderDefault, typeof<obj>))))
+        t.AddMember(ProvidedMethod("AcceptedViaContract", [], typeof<obj>, invokeCode = fun args -> Expr.Call(Expr.Coerce(Expr.NewObject(holderCtor, [ args.[0] ]), contract), contractAccept, [ args.[0] ])))
+        asm.AddTypes [ t; proxy; helper; util; revealer; matcher; contract; holder ]
         t, matcher
 
     do
@@ -237,7 +267,11 @@ type MixedAssemblyProvider (config : TypeProviderConfig) =
         let ownerCtor = ProvidedConstructor([], invokeCode = fun _ -> <@@ () @@>)
         owner.AddMember ownerCtor
         let owned = ProvidedTypeDefinition("Owned", Some typeof<obj>, isErased=false)
-        owned.AddMember(ProvidedConstructor([], invokeCode = fun _ -> <@@ () @@>))
+        let ownedCtor = ProvidedConstructor([], invokeCode = fun _ -> <@@ () @@>)
+        owned.AddMember ownedCtor
+        let makeOwned = ProvidedMethod("MakeOwned", [], owned, invokeCode = fun _ -> Expr.NewObject(ownedCtor, []))
+        owner.AddMember makeOwned
+        owned.AddMember(ProvidedMethod("MakeSibling", [], typeof<obj>, invokeCode = fun _ -> Expr.Coerce(Expr.Call(Expr.NewObject(ownerCtor, []), makeOwned, []), typeof<obj>)))
         owner.AddMember owned
         let ownerHelper = ProvidedTypeDefinition(asmB, ns, "BOwnerHelper", Some typeof<obj>, isErased=false)
         ownerHelper.SetAttributes(TypeAttributes.NotPublic ||| TypeAttributes.Class)
