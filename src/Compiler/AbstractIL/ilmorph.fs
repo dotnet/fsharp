@@ -458,7 +458,17 @@ let morphILTypesInILTypeDefByMemberOwner isInKnownSet (fTy: ILType -> ILType) (f
             fMemberTy fspec.DeclaringTypeRef
         | _ -> fTy
 
-    let fInstr = morphILTypesInILInstr (fInstrTy, (fun instr _ -> fInstrTy instr))
+    let fMemberInstr = morphILTypesInILInstr (fInstrTy, (fun instr _ -> fInstrTy instr))
+
+    // The constrained type and varargs describe the values the caller passes.
+    let fInstr instr =
+        match fMemberInstr instr, instr with
+        | I_callconstraint(callvirt, tl, _, mspec, _), I_callconstraint(_, _, ty, _, varargs) ->
+            I_callconstraint(callvirt, tl, fTy ty, mspec, morphILVarArgs fTy varargs)
+        | I_call(tl, mspec, _), I_call(_, _, varargs) -> I_call(tl, mspec, morphILVarArgs fTy varargs)
+        | I_callvirt(tl, mspec, _), I_callvirt(_, _, varargs) -> I_callvirt(tl, mspec, morphILVarArgs fTy varargs)
+        | I_newobj(mspec, _), I_newobj(_, varargs) -> I_newobj(mspec, morphILVarArgs fTy varargs)
+        | instrR, _ -> instrR
 
     let fMethodDefs _ =
         mdefs_ty2ty_ilmbody2ilmbody ((fun _ -> fTy), (fun _ -> ilmbody_instr2instr_ty2ty (fInstr, fTy)))

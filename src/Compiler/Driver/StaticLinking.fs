@@ -695,13 +695,30 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                         typeMorphs[key] <- f
                         f
 
+                let memberTypeMorphs =
+                    Collections.Generic.Dictionary<
+                        struct (ILScopeRef * Collections.Generic.IDictionary<ILTypeRef, ILTypeRef> * ILTypeRef),
+                        ILType -> ILType
+                     >(
+                        HashIdentity.Structural
+                    )
+
                 // A member reference must match the signature of the definition it refers to.
                 let memberTypeMorph scope overrides (declaringTyRef: ILTypeRef) =
-                    match ownerOverrides.TryGetValue(rewriteTypeRef scope overrides declaringTyRef) with
-                    | true, ownerOverrides -> typeMorph scope ownerOverrides
-                    | _ when allTypeDefsInProviderGeneratedAssemblies.ContainsKey(qualifyLocalTypeRef scope declaringTyRef) ->
-                        typeMorph scope noOverrides
-                    | _ -> typeMorph scope overrides
+                    let key = struct (scope, overrides, declaringTyRef)
+
+                    match memberTypeMorphs.TryGetValue key with
+                    | true, f -> f
+                    | _ ->
+                        let f =
+                            match ownerOverrides.TryGetValue(rewriteTypeRef scope overrides declaringTyRef) with
+                            | true, ownerMap -> typeMorph scope ownerMap
+                            | _ when allTypeDefsInProviderGeneratedAssemblies.ContainsKey(qualifyLocalTypeRef scope declaringTyRef) ->
+                                typeMorph scope noOverrides
+                            | _ -> typeMorph scope overrides
+
+                        memberTypeMorphs[key] <- f
+                        f
 
                 let morphTypeDef (ilOrigTyRef: ILTypeRef) overrides tdef =
                     Morphs.morphILTypesInILTypeDefByMemberOwner
