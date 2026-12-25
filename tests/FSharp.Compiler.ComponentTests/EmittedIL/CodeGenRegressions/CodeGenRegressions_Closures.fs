@@ -229,6 +229,13 @@ let f () =
     n * 10 + s.Length
 printfn "r=%d" (f ())""",
             "r=22"
+
+            """[<Struct; System.Runtime.CompilerServices.IsByRefLike>]
+type RS(v: int) =
+    member _.Value = v
+    member this.Make() = let t = this in { new KeepInt(t.Value) with member _.ToString() = "" }
+printfn "r=%d" (RS(7).Make().M())""",
+            "r=7"
 #endif
 
             """type C() =

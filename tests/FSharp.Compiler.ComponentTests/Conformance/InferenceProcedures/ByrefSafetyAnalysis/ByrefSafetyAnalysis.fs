@@ -841,6 +841,7 @@ type KeepR =
     [<InlineData("let f (s: System.Span<int>, n: int) (x: int) = s.Length + n + x\nlet h (arr: int[]) = f (System.Span<int>(arr), 1) 2", 0)>]
     [<InlineData("let f (s: System.Span<int>) = { new obj() with member _.ToString() = string s.Length }", 406)>]
     [<InlineData("let f (s: System.Span<int>) = { new KeepR(&s.[0]) with member _.ToString() = string s.Length }", 406)>]
+    [<InlineData("type KI(n: int) = class end\n[<Struct; System.Runtime.CompilerServices.IsByRefLike>]\ntype RS(v: int) =\n    member _.Value = v\n    member this.Make() = { new KI(this.Value) with member _.ToString() = \"\" }", 3232)>]
 #endif
     let ``Issue_21081_ByrefEscapingIntoClosure`` (body: string) (expectedError: int) =
         let source = FSharp(issue21081Prelude + body) |> asLibrary |> ignoreWarnings
