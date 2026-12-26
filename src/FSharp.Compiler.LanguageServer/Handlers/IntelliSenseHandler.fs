@@ -40,7 +40,7 @@ type private CompletionResult =
     }
 
 /// Completion, hover and signature help.
-type IntelliSenseHandler() =
+type IntelliSenseHandler(initializeManager: IInitializeManager<InitializeParams, InitializeResult>) =
 
     static let markdown text =
         MarkupContent(Kind = MarkupKind.Markdown, Value = text)
@@ -67,25 +67,37 @@ type IntelliSenseHandler() =
     [<VolatileField>]
     let mutable lastCompletion: CompletionResult option = None
 
-    let kindOf glyph =
+    /// The kinds the client knows, if it names them.
+    let clientKinds () =
+        ValueOption.ofObj (initializeManager.GetInitializeParams().Capabilities.TextDocument)
+        |> ValueOption.bind (fun textDocument -> ValueOption.ofObj textDocument.Completion)
+        |> ValueOption.bind (fun completion -> ValueOption.ofObj completion.CompletionItemKind)
+        |> ValueOption.bind (fun kinds -> ValueOption.ofObj kinds.ValueSet)
+        |> ValueOption.defaultValue [||]
+
+    let kindOf clientKinds glyph =
+        /// Visual Studio adds kinds to those of LSP. Other clients get the nearest one of LSP.
+        let orNearest nearest kind =
+            if Array.contains kind clientKinds then kind else nearest
+
         match glyph with
         | FSharpGlyph.Class
         | FSharpGlyph.Exception
         | FSharpGlyph.Type
         | FSharpGlyph.Typedef -> LspCompletionItemKind.Class
         | FSharpGlyph.Constant -> LspCompletionItemKind.Constant
-        | FSharpGlyph.Delegate -> LspCompletionItemKind.Function
+        | FSharpGlyph.Delegate -> LspCompletionItemKind.Delegate |> orNearest LspCompletionItemKind.Function
         | FSharpGlyph.Enum
         | FSharpGlyph.Union -> LspCompletionItemKind.Enum
         | FSharpGlyph.EnumMember -> LspCompletionItemKind.EnumMember
         | FSharpGlyph.Event -> LspCompletionItemKind.Event
         | FSharpGlyph.Field -> LspCompletionItemKind.Field
         | FSharpGlyph.Interface -> LspCompletionItemKind.Interface
-        | FSharpGlyph.ExtensionMethod
+        | FSharpGlyph.ExtensionMethod -> LspCompletionItemKind.ExtensionMethod |> orNearest LspCompletionItemKind.Method
         | FSharpGlyph.Method
         | FSharpGlyph.OverridenMethod -> LspCompletionItemKind.Method
-        | FSharpGlyph.Module
-        | FSharpGlyph.NameSpace -> LspCompletionItemKind.Module
+        | FSharpGlyph.Module -> LspCompletionItemKind.Module
+        | FSharpGlyph.NameSpace -> LspCompletionItemKind.Namespace |> orNearest LspCompletionItemKind.Module
         | FSharpGlyph.Property -> LspCompletionItemKind.Property
         | FSharpGlyph.Struct -> LspCompletionItemKind.Struct
         | FSharpGlyph.TypeParameter -> LspCompletionItemKind.TypeParameter
@@ -183,6 +195,7 @@ type IntelliSenseHandler() =
                 }
 
             lastCompletion <- Some result
+            let kindOf = kindOf (clientKinds ())
 
             [|
                 for index, item in Array.indexed result.Items do
