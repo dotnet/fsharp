@@ -2107,6 +2107,9 @@ type TypeDefBuilder(tdef: ILTypeDef, tdefDiscards) =
 
     let gnested = TypeDefsBuilder()
 
+    /// The union singleton .cctor slot and instructions, to merge into a later static bindings .cctor.
+    let mutable unionCctorInit = ValueNone
+
     member _.Close(g: TcGlobals) =
 
         let attrs =
@@ -2149,7 +2152,17 @@ type TypeDefBuilder(tdef: ILTypeDef, tdefDiscards) =
             | None -> false
 
         if not discard then
-            gmethods.Add(CodegenFileScope.OrderKey gmethods.Count, ilMethodDef)
+            match unionCctorInit with
+            | ValueSome(idx, instrs) when ilMethodDef.Name = ".cctor" ->
+                let k, _ = gmethods[idx]
+                gmethods[idx] <- (k, prependInstrsToMethod instrs ilMethodDef)
+                unionCctorInit <- ValueNone
+            | _ -> gmethods.Add(CodegenFileScope.OrderKey gmethods.Count, ilMethodDef)
+
+    member _.RetainUnionCctorInit(instrs: ILInstr list) =
+        match ResizeArray.tryFindIndexi (fun _ (_, md: ILMethodDef) -> md.Name = ".cctor") gmethods with
+        | Some idx -> unionCctorInit <- ValueSome(idx, instrs)
+        | None -> ()
 
     member _.NestedTypeDefs = gnested
 
@@ -2649,6 +2662,10 @@ and AssemblyBuilder(cenv: cenv, anonTypeTable: AnonTypeGenerationTable) as mgbuf
 
         if ilMethodDef.IsEntryPoint then
             explicitEntryPointInfo <- Some tref
+
+    member _.RetainUnionCctorInit(tref: ILTypeRef, instrs) =
+        if not (List.isEmpty instrs) then
+            gtdefs.FindNestedTypeDefBuilder(tref).RetainUnionCctorInit(instrs)
 
     member _.AddExplicitInitToEntryPoint(tref, fspec, sourceOpt, imports, feefee, seqpt) =
 
@@ -12851,6 +12868,8 @@ and GenTypeDef cenv mgbuf lazyInitInfo eenv m (tycon: Tycon) : ILTypeRef option 
                 else
                     ILTypeInit.BeforeField
 
+            let mutable unionCctorInitInstrs = []
+
             let tdef, tdefDiscards =
                 let isSerializable =
                     (not (EntityHasWellKnownAttribute g WellKnownEntityAttributes.AutoSerializableAttribute_False tycon))
@@ -13121,7 +13140,7 @@ and GenTypeDef cenv mgbuf lazyInitInfo eenv m (tycon: Tycon) : ILTypeRef option 
                                     typeDefTrigger
                             )
 
-                    let tdef2 =
+                    let tdef2, cctorInitInstrs =
                         EraseUnions.mkClassUnionDef
                             (g.AddMethodGeneratedAttributes,
                              g.AddPropertyGeneratedAttributes,
@@ -13133,6 +13152,8 @@ and GenTypeDef cenv mgbuf lazyInitInfo eenv m (tycon: Tycon) : ILTypeRef option 
                             tref
                             tdef
                             cuinfo
+
+                    unionCctorInitInstrs <- cctorInitInstrs
 
                     // Discard the user-supplied (i.e. prim-type.fs) implementations of the get_Empty, get_IsEmpty, get_Value and get_None and Some methods.
                     // This is because we will replace their implementations by ones that load the unique
@@ -13184,6 +13205,7 @@ and GenTypeDef cenv mgbuf lazyInitInfo eenv m (tycon: Tycon) : ILTypeRef option 
             let tdef = tdef.WithHasSecurity(not (List.isEmpty securityAttrs))
             let tdef = tdef.With(securityDecls = secDecls)
             mgbuf.AddTypeDef(tref, tdef, false, false, tdefDiscards, m)
+            mgbuf.RetainUnionCctorInit(tref, unionCctorInitInstrs)
 
             // If a non-generic type is written with "static let" and "static do" (i.e. it has a ".cctor")
             // then the code for the .cctor is placed into .cctor for the backing static class for the file.

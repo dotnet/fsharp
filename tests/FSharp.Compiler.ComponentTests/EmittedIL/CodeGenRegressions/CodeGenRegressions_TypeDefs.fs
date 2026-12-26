@@ -287,3 +287,71 @@ type MyOption<'T> =
         ]
         |> ignore
 
+
+    // https://github.com/dotnet/fsharp/issues/19445
+    [<Theory>]
+    [<InlineData true>]
+    [<InlineData false>]
+    let ``Issue_19445_UnionWithNullaryCaseAndStaticBindings`` realSig =
+        FSharp """
+module Test
+
+open System.Reflection
+
+type G<'T> =
+    | A
+    | B of 'T
+    static let mutable count = 0
+    static let first : G<'T> = A
+    static let value =
+        count <- count + 1
+        try failwith "boom" with _ -> 42
+    static let mutable finallyRan = false
+    static let _ = try () finally finallyRan <- true
+    static member val X = 3
+    static member Value = value
+    static member Count = count
+    static member First = first
+    static member FinallyRan = finallyRan
+
+type N =
+    | NA
+    | NB of int
+    static let first = NA
+    static member First = first
+
+module Log =
+    let mutable n = 0
+    let seen = ResizeArray<obj>()
+
+type TryAtEntry<'T> =
+    | TA
+    | TB of 'T
+    static do
+        try
+            Log.seen.Add(box TryAtEntry<'T>.TA)
+            failwith "boom"
+        with _ -> Log.seen.Add(box TryAtEntry<'T>.TA)
+
+type LoopAtEntry<'T> =
+    | LA
+    | LB of 'T
+    static do
+        while Log.n < 3 do
+            Log.n <- Log.n + 1
+            Log.seen.Add(box LoopAtEntry<'T>.LA)
+
+let check name cond = if not cond then failwith name
+check "value" (G<int>.Value = 42 && G<int>.Value = 42 && G<int>.Count = 1 && G<string>.Count = 1)
+check "singleton first" (obj.ReferenceEquals(G<string>.First, G<string>.A) && obj.ReferenceEquals(N.First, N.NA))
+check "finally" G<int>.FinallyRan
+check "member val" (G<int>.X = 3)
+let ta, la = box TryAtEntry<int>.TA, box LoopAtEntry<int>.LA
+check "entry" (Log.seen.Count = 5 && Log.seen |> Seq.forall (fun x -> obj.ReferenceEquals(x, ta) || obj.ReferenceEquals(x, la)))
+check "one cctor" (typedefof<G<_>>.GetConstructors(BindingFlags.Static ||| BindingFlags.NonPublic).Length = 1)
+"""
+        |> asExe
+        |> withRealInternalSignature realSig
+        |> compileExeAndRun
+        |> shouldSucceed
+        |> ignore
