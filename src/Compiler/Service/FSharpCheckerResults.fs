@@ -71,14 +71,14 @@ type DelayedILModuleReader =
     val private name: string
     val private gate: obj
     val mutable private getStream: (CancellationToken -> Stream option)
-    val mutable private result: ILModuleReader | null
+    val mutable private result: ILModuleReader option
 
     new(name, getStream) =
         {
             name = name
             gate = obj ()
             getStream = getStream
-            result = null
+            result = None
         }
 
     member this.OutputFile = this.name
@@ -86,7 +86,7 @@ type DelayedILModuleReader =
     member this.TryGetILModuleReader() =
         // fast path
         match this.result with
-        | null ->
+        | None ->
             cancellable {
                 let! ct = Cancellable.token ()
 
@@ -94,9 +94,11 @@ type DelayedILModuleReader =
                     lock this.gate (fun () ->
                         // see if we have a result or not after the lock so we do not evaluate the stream more than once
                         match this.result with
-                        | null ->
+                        | None ->
                             try
-                                match this.getStream ct with
+                                let streamOpt = this.getStream ct
+
+                                match streamOpt with
                                 | Some stream ->
                                     let ilReaderOptions: ILReaderOptions =
                                         {
@@ -107,16 +109,16 @@ type DelayedILModuleReader =
                                         }
 
                                     let ilReader = OpenILModuleReaderFromStream this.name stream ilReaderOptions
-                                    this.result <- ilReader
+                                    this.result <- Some ilReader // reused by every later read
                                     this.getStream <- Unchecked.defaultof<_> // clear out the function so we do not hold onto anything
-                                    ValueSome ilReader
-                                | _ -> ValueNone
+                                    this.result
+                                | _ -> None
                             with ex ->
                                 Trace.TraceInformation("FCS: Unable to get an ILModuleReader: {0}", ex)
-                                ValueNone
-                        | result -> ValueSome result)
+                                None
+                        | result -> result)
             }
-        | result -> cancellable.Return(ValueSome result)
+        | result -> cancellable.Return result
 
 [<RequireQualifiedAccess; NoComparison; CustomEquality>]
 type FSharpReferencedProject =
