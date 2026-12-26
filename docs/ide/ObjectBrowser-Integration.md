@@ -58,12 +58,11 @@ symbols the check already produced, so those expansions are immediate.
   beside their containers and qualified by them, `Outer.Inner`, as Object Browser does for C#);
 - `MembersFunctionsAndValues`, `FSharpFields`, `UnionCases` for members, plus members walked up the
   base chain and marked `LCMI_INHERITED`;
-- `BaseType` and `DeclaredInterfaces` for the Base Types folder;
-Reference rows deliberately do **not** come from that check. C#/VB read them from the Roslyn
-project's `MetadataReferences`, which costs nothing; F# only populates those for the legacy project
-system, so for SDK projects they are read from the `-r:` flags of `FSharpProjectOptions` instead —
-equally cheap, and already cached per Roslyn project in `ProjectCache.Projects`. A cache miss is
-warmed by one background pass over the solution rather than blocking the COM call. Expanding a
+- `BaseType` and `DeclaredInterfaces` for the Base Types folder.
+
+Reference rows deliberately do **not** come from that check. As for C#/VB, they are read from the
+Roslyn project: `MetadataReferences`, plus the output path of every project in `ProjectReferences`.
+The project system fills both from the design-time build, so no file has to be open. Expanding a
 reference then resolves the `FSharpAssembly` by name from the owning project's
 `ProjectContext.GetReferencedAssemblies()`, and its contents come from `FSharpAssembly.Contents`.
 

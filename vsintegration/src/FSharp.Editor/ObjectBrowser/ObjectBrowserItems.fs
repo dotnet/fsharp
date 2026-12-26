@@ -6,10 +6,10 @@ open System
 open System.Collections.Generic
 open System.ComponentModel
 open System.IO
+open System.Linq
 
 open Microsoft.CodeAnalysis
 
-open FSharp.Compiler.CodeAnalysis
 open FSharp.Compiler.Symbols
 
 /// Turns the F# symbol graph into the immutable item arrays an object list hands to the shell.
@@ -256,21 +256,28 @@ module internal ObjectBrowserItems =
             ProjectId = projectId
         }
 
-    /// C#/VB read reference rows from the Roslyn project's `MetadataReferences`, which costs nothing.
-    /// F# only populates those for the legacy project system — for SDK projects the reference set
-    /// lives in the `-r:` flags of the project options, which are just as cheap to read and, unlike
-    /// `ParseAndCheckProject`, already cached by the editor.
-    let referenceItemsOfOptions projectId (options: FSharpProjectOptions) =
+    let referenceItemsOfProject (project: Project) =
         seq {
-            for option in options.OtherOptions do
-                if option.StartsWith("-r:", StringComparison.Ordinal) then
-                    let path = option.Substring 3
+            for reference in project.MetadataReferences.OfType<PortableExecutableReference>() do
+                reference.FilePath
 
-                    if not (String.IsNullOrWhiteSpace path) then
-                        referenceItem projectId (Path.GetFileNameWithoutExtension path) (ValueSome path)
+            for reference in project.ProjectReferences do
+                match project.Solution.GetProject reference.ProjectId with
+                | null -> ()
+                | referencedProject -> referencedProject.OutputFilePath
         }
+        |> Seq.filter (String.IsNullOrWhiteSpace >> not)
+        |> Seq.map (fun path -> referenceItem project.Id (Path.GetFileNameWithoutExtension path) (ValueSome path))
         |> Seq.sortBy _.DisplayText
         |> Seq.toArray
+
+    let haveReferencesChanged (oldProject: Project) (newProject: Project) =
+        let changes = newProject.GetChanges oldProject
+
+        changes.GetAddedMetadataReferences().Any()
+        || changes.GetRemovedMetadataReferences().Any()
+        || changes.GetAddedProjectReferences().Any()
+        || changes.GetRemovedProjectReferences().Any()
 
     let tryFindReferencedAssembly (symbols: ProjectSymbols) (name: string) =
         let matches (assembly: FSharpAssembly) =

@@ -117,79 +117,6 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
     let tryGetProjectIcon projectId =
         projectIcons.GetOrAdd(projectId, readProjectIcon)
 
-    /// Reference rows keyed by project. The editor's own option cache cannot serve this: it is a
-    /// ConditionalWeakTable keyed on the Roslyn `Project` instance, and every workspace change hands
-    /// out fresh instances, so reading it from a later solution snapshot always misses.
-    let referenceRows = ConcurrentDictionary<ProjectId, ObjectListItem[]>()
-
-    let mutable warmingReferences = 0
-
-    /// Options are what the editor loads for every keystroke, so this is cheap next to a check.
-    /// `TryGetOptionsByProject` is the no-exception form: a project whose options the project system
-    /// has not delivered yet answers ValueNone, where `GetFSharpCompilationOptionsAsync` would raise
-    /// `OperationCanceledException` — once per project, per pass, which floods the debugger.
-    ///
-    /// A project that is not ready is left uncached and retried, because the root list is rebuilt
-    /// only when the package counter moves and nothing else would come back for it.
-    let warmReferenceOptions (projects: Project[]) =
-        let notWarmed () =
-            projects
-            |> Array.filter (fun project -> not (referenceRows.ContainsKey project.Id))
-
-        if
-            not (Array.isEmpty (notWarmed ()))
-            && Interlocked.CompareExchange(&warmingReferences, 1, 0) = 0
-        then
-            backgroundTask {
-                try
-                    let optionsManager =
-                        workspace.Services.GetService<IFSharpWorkspaceService>().FSharpProjectOptionsManager
-
-                    let mutable attempt = 0
-                    let mutable pending = notWarmed ()
-
-                    while attempt < 20 && not (Array.isEmpty pending) do
-                        let mutable loaded = false
-
-                        for project in pending do
-                            match!
-                                optionsManager.TryGetOptionsByProject(project, CancellationToken.None)
-                                |> Async.StartAsTask
-                            with
-                            | ValueSome(_, options) ->
-                                referenceRows[project.Id] <- ObjectBrowserItems.referenceItemsOfOptions project.Id options
-                                loaded <- true
-                            | ValueNone -> ()
-
-                        // One refresh per pass; the root list rebuilds on the package counter.
-                        if loaded then
-                            bumpEverything ()
-
-                        attempt <- attempt + 1
-                        pending <- notWarmed ()
-
-                        if not (Array.isEmpty pending) then
-                            do! Task.Delay(TimeSpan.FromSeconds 3.)
-                finally
-                    Volatile.Write(&warmingReferences, 0)
-            }
-            |> ignore
-
-    let referenceItemsOf (project: Project) =
-        match referenceRows.TryGetValue project.Id with
-        | true, rows -> rows
-        | _ ->
-            match ProjectCache.Projects.TryGetValue project with
-            | true, (_, _, _, options) ->
-                let rows = ObjectBrowserItems.referenceItemsOfOptions project.Id options
-                referenceRows[project.Id] <- rows
-                rows
-            | _ ->
-                // Invalidated or never warmed: refill in the background; the package counter
-                // rebuilds the folder when the options land.
-                warmReferenceOptions [| project |]
-                Array.empty
-
     let checkProject (project: Project) (checker: FSharpChecker) =
         cancellableTask {
             if checker.UsesTransparentCompiler then
@@ -283,8 +210,13 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
         symbols.Clear()
         stale.Clear()
         projectIcons.Clear()
-        referenceRows.Clear()
         bumpEverything ()
+
+    let haveReferencesChanged (args: WorkspaceChangeEventArgs) =
+        match args.OldSolution.GetProject args.ProjectId, args.NewSolution.GetProject args.ProjectId with
+        | null, _
+        | _, null -> true
+        | oldProject, newProject -> ObjectBrowserItems.haveReferencesChanged oldProject newProject
 
     let onWorkspaceChanged (args: WorkspaceChangeEventArgs) =
         match args.Kind with
@@ -299,15 +231,19 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
         // `ProjectChanged` fires for anything inside a project and, on a large solution, arrives in
         // the hundreds. The root list rides the package counter and the shell throws the whole tree
         // away whenever it moves, so only events that actually change the set of root nodes may
-        // touch it; everything else refreshes content and leaves the tree standing.
+        // touch it, and references are root nodes too; everything else refreshes content and leaves
+        // the tree standing.
         | WorkspaceChangeKind.ProjectChanged ->
             match args.ProjectId with
             | null -> ()
             | projectId ->
                 bumpGeneration projectId
                 symbols.TryRemove projectId |> ignore
-                referenceRows.TryRemove projectId |> ignore
-                bumpContent ()
+
+                if haveReferencesChanged args then
+                    bumpEverything ()
+                else
+                    bumpContent ()
         | WorkspaceChangeKind.ProjectAdded
         | WorkspaceChangeKind.ProjectReloaded
         | WorkspaceChangeKind.ProjectRemoved ->
@@ -318,7 +254,6 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
                 symbols.TryRemove projectId |> ignore
                 stale.TryRemove projectId |> ignore
                 projectIcons.TryRemove projectId |> ignore
-                referenceRows.TryRemove projectId |> ignore
                 bumpEverything ()
         // Only a solution actually going away invalidates everything. `SolutionChanged` fires for
         // ordinary solution-level churn — during load and restore it fires repeatedly, and treating
@@ -457,7 +392,6 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
 
     let rootItems flags =
         let projects = fsharpProjects ()
-        warmReferenceOptions projects
 
         [|
             for project in projects do
@@ -470,7 +404,7 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
                 let seen = HashSet<string>(StringComparer.OrdinalIgnoreCase)
 
                 for project in projects do
-                    for item in referenceItemsOf project do
+                    for item in ObjectBrowserItems.referenceItemsOfProject project do
                         if seen.Add item.DisplayText then
                             item
         |]
@@ -598,9 +532,7 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
 
         member _.ReferenceItems projectId =
             match tryProject projectId with
-            | ValueSome project ->
-                warmReferenceOptions [| project |]
-                referenceItemsOf project
+            | ValueSome project -> ObjectBrowserItems.referenceItemsOfProject project
             | ValueNone -> Array.empty
 
         member _.GoToSource item = goToSource item

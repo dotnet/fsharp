@@ -12,6 +12,8 @@ open Microsoft.VisualStudio
 open Microsoft.VisualStudio.Shell.Interop
 open Microsoft.VisualStudio.FSharp.Editor
 
+open FSharp.Editor.Tests.Helpers
+
 /// Exercises FSharpObjectList against a scripted host: no Visual Studio shell, no checker.
 module ObjectBrowserListTests =
 
@@ -287,6 +289,50 @@ module ObjectBrowserListTests =
             let mutable index = UInt32.MaxValue
             Assert.Equal(VSConstants.S_OK, references.LocateNavInfoNode(FSharpNavInfoNode(assemblyNode, _LIB_LISTTYPE.LLT_PACKAGE), &index))
             Assert.Equal(0u, index)
+
+    let private coreLibraryPath = typeof<obj>.Assembly.Location
+    let private libraryOutputPath = Path.Combine("bin", "Library.dll")
+
+    let private projectWithReferences () =
+        let library =
+            (RoslynTestHelpers.CreateProjectInfo (ProjectId.CreateNewId()) "Library.fsproj" []).WithOutputFilePath(libraryOutputPath)
+
+        let app =
+            (RoslynTestHelpers.CreateProjectInfo projectId "App.fsproj" [])
+                .WithMetadataReferences([ MetadataReference.CreateFromFile coreLibraryPath ])
+                .WithProjectReferences([ ProjectReference library.Id ])
+
+        (RoslynTestHelpers.CreateSolution [ library; app ]).GetProject projectId
+
+    [<Fact>]
+    let ``Reference rows come from the workspace while the project has no F# options`` () =
+        let rows =
+            projectWithReferences ()
+            |> ObjectBrowserItems.referenceItemsOfProject
+            |> Array.map (fun item ->
+                match item.Data with
+                | ObjectItemData.Reference(name, ValueSome path) -> name, path
+                | _ -> item.DisplayText, "")
+
+        Assert.Equal<(string * string)[]>(
+            [|
+                "Library", libraryOutputPath
+                Path.GetFileNameWithoutExtension coreLibraryPath, coreLibraryPath
+            |],
+            rows
+        )
+
+    [<Fact>]
+    let ``Only an added or removed reference counts as a reference change`` () =
+        let project = projectWithReferences ()
+
+        let changes (edit: Project -> Project) =
+            let edited = edit project
+            ObjectBrowserItems.haveReferencesChanged project edited, ObjectBrowserItems.haveReferencesChanged edited project
+
+        Assert.Equal((true, true), changes (fun project -> project.RemoveMetadataReference(Seq.exactlyOne project.MetadataReferences)))
+        Assert.Equal((true, true), changes (fun project -> project.RemoveProjectReference(Seq.exactlyOne project.ProjectReferences)))
+        Assert.Equal((false, false), changes (fun project -> project.AddDocument("New.fs", "module New").Project))
 
     [<Fact>]
     let ``Project category fields report a visible project node`` () =
