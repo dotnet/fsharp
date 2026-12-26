@@ -96,6 +96,10 @@ module Impl =
     let makeReadOnlyCollection (arr: seq<'T>) =
         System.Collections.ObjectModel.ReadOnlyCollection<_>(Seq.toArray arr) :> IList<_>
 
+    // For a fresh array nothing else holds, wrap without copying as makeReadOnlyCollection does.
+    let wrapReadOnly (arr: 'T[]) =
+        System.Collections.ObjectModel.ReadOnlyCollection<_>(arr) :> IList<_>
+
     let makeXmlDoc (doc: XmlDoc) =
         FSharpXmlDoc.FromXmlText doc
 
@@ -464,11 +468,16 @@ module Impl =
         | ValueNone -> mkLocalEntityRef entity
         | ValueSome eref -> eref
 
+    // Check IsLocalRef instead of matching | ERefLocal | ERefNonLocal | to avoid Choice allocations on every call.
     let entityIsUnresolved(entity:EntityRef) =
-        match entity with
-        | ERefNonLocal(NonLocalEntityRef(ccu, _)) ->
-            ccu.IsUnresolvedReference && entity.TryDeref.IsNone
-        | _ -> false
+        not entity.IsLocalRef && entity.nlr.Ccu.IsUnresolvedReference && entity.TryDeref.IsNone
+
+    // Equivalent to FSharpEntity's isResolvedAndFSharp for callers holding only an EntityRef.
+    let entityIsResolvedAndFSharp (cenv: SymbolEnv) (entity:EntityRef) =
+        if entity.IsLocalRef then cenv.thisCcu.IsFSharp
+        else
+            let ccu = entity.nlr.Ccu
+            not ccu.IsUnresolvedReference && ccu.IsFSharp
 
     let checkEntityIsResolved(entity:EntityRef) =
         if entityIsUnresolved entity then
@@ -759,10 +768,7 @@ type FSharpEntity(cenv: SymbolEnv, entity: EntityRef, tyargs: TType list) =
     // If an entity is in an assembly not available to us in the resolution set,
     // we generally return "false" from predicates like IsClass, since we know
     // nothing about that type.
-    let isResolvedAndFSharp() =
-        match entity with
-        | ERefNonLocal(NonLocalEntityRef(ccu, _)) -> not ccu.IsUnresolvedReference && ccu.IsFSharp
-        | _ -> cenv.thisCcu.IsFSharp
+    let isResolvedAndFSharp() = entityIsResolvedAndFSharp cenv entity
 
     let isUnresolved() = entityIsUnresolved entity
     let isResolved() = not (isUnresolved())
@@ -3065,17 +3071,24 @@ type FSharpMemberOrFunctionOrValue(cenv, d:FSharpMemberOrValData, item) =
 
 type FSharpType(cenv, ty:TType) =
 
+    // Resolve the type definition reference directly without constructing an FSharpEntity wrapper.
+    let tryTypeDefinitionRef() =
+        match stripTyparEqns ty with
+        | TType_app (tcref, _, _)
+        | TType_measure (Measure.Const(tyconRef= tcref)) -> ValueSome tcref
+        | TType_measure (Measure.Prod _) -> ValueSome cenv.g.measureproduct_tcr
+        | TType_measure (Measure.One _) -> ValueSome cenv.g.measureone_tcr
+        | TType_measure (Measure.Inv _) -> ValueSome cenv.g.measureinverse_tcr
+        | _ -> ValueNone
+
     let mutable genericArguments: IList<FSharpType> | null = null
 
+    // An unresolved assembly reference can be fixed up later, e.g. by an FSI #r.
     let isUnresolved() =
-       DiagnosticsLogger.protectAssemblyExploration true <| fun () ->
-        match stripTyparEqns ty with
-        | TType_app (tcref, tyargs, _) -> FSharpEntity(cenv, tcref, tyargs).IsUnresolved
-        | TType_measure (Measure.Const(tyconRef= tcref)) ->  FSharpEntity(cenv, tcref).IsUnresolved
-        | TType_measure (Measure.Prod _) ->  FSharpEntity(cenv, cenv.g.measureproduct_tcr).IsUnresolved
-        | TType_measure (Measure.One _) ->  FSharpEntity(cenv, cenv.g.measureone_tcr).IsUnresolved
-        | TType_measure (Measure.Inv _) ->  FSharpEntity(cenv, cenv.g.measureinverse_tcr).IsUnresolved
-        | _ -> false
+        DiagnosticsLogger.protectAssemblyExploration true <| fun () ->
+            match tryTypeDefinitionRef() with
+            | ValueSome tcref -> entityIsUnresolved tcref
+            | ValueNone -> false
 
     let isResolved() = not (isUnresolved())
 
@@ -3175,24 +3188,27 @@ type FSharpType(cenv, ty:TType) =
         | _ -> false
 
     member _.GenericArguments =
-       let cached = genericArguments
-       if isNull cached then
-        let result =
-         protect <| fun () ->
-         match stripTyparEqns ty with
-         | TType_anon (_, tyargs)
-         | TType_app (_, tyargs, _)
-         | TType_tuple (_, tyargs) -> (tyargs |> List.map (fun ty -> FSharpType(cenv, ty)) |> makeReadOnlyCollection)
-         | TType_fun(domainTy, rangeTy, _) -> [| FSharpType(cenv, domainTy); FSharpType(cenv, rangeTy) |] |> makeReadOnlyCollection
-         | TType_measure (Measure.Const _) ->  [| |] |> makeReadOnlyCollection
-         | TType_measure (Measure.Prod(measure1= t1; measure2 = t2)) ->  [| FSharpType(cenv, TType_measure t1); FSharpType(cenv, TType_measure t2) |] |> makeReadOnlyCollection
-         | TType_measure (Measure.One _) ->  [| |] |> makeReadOnlyCollection
-         | TType_measure (Measure.Inv t1) ->  [| FSharpType(cenv, TType_measure t1) |] |> makeReadOnlyCollection
-         | _ -> invalidOp "not a named type"
-        genericArguments <- result
-        result
-       else
-        !!cached
+        let cached = genericArguments
+
+        if isNull cached then
+            let result =
+                protect <| fun () ->
+                    match stripTyparEqns ty with
+                    | TType_anon (_, tyargs)
+                    | TType_app (_, tyargs, _)
+                    | TType_tuple (_, tyargs) -> [| for arg in tyargs -> FSharpType(cenv, arg) |] |> wrapReadOnly
+                    | TType_fun(domainTy, rangeTy, _) -> [| FSharpType(cenv, domainTy); FSharpType(cenv, rangeTy) |] |> wrapReadOnly
+                    | TType_measure (Measure.Const _)
+                    | TType_measure (Measure.One _) -> [||] |> wrapReadOnly
+                    | TType_measure (Measure.Prod(measure1= t1; measure2 = t2)) ->
+                        [| FSharpType(cenv, TType_measure t1); FSharpType(cenv, TType_measure t2) |] |> wrapReadOnly
+                    | TType_measure (Measure.Inv t1) -> [| FSharpType(cenv, TType_measure t1) |] |> wrapReadOnly
+                    | _ -> invalidOp "not a named type"
+
+            genericArguments <- result
+            result
+        else
+            !!cached
 
 (*
     member _.ProvidedArguments =
@@ -3203,8 +3219,13 @@ type FSharpType(cenv, ty:TType) =
                 error(Error(FSComp.SR.etProvidedTypeReferenceInvalidText(piece), range0))
 *)
 
-    member ty.IsAbbreviation =
-       isResolved() && ty.HasTypeDefinition && ty.TypeDefinition.IsFSharpAbbreviation
+    member _.IsAbbreviation =
+       // Equivalent to HasTypeDefinition && TypeDefinition.IsFSharpAbbreviation without allocating FSharpEntity.
+       isResolved() &&
+       protect <| fun () ->
+        match tryTypeDefinitionRef() with
+        | ValueSome tcref -> entityIsResolvedAndFSharp cenv tcref && tcref.IsTypeAbbrev
+        | ValueNone -> false
 
     member _.AbbreviatedType =
        protect <| fun () -> FSharpType(cenv, stripTyEqns cenv.g ty)
