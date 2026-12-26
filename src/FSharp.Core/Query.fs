@@ -1093,57 +1093,120 @@ module Query =
     let isGroupingTy (ty: Type) =
         ty.IsGenericType && ty.GetGenericTypeDefinition() = typedefof<IGrouping<_, _>>
 
-    let rec isGroupExpr (expr: Expr) =
-        match expr with
-        | Coerce(inner, _) -> isGroupExpr inner
-        | _ -> isGroupingTy expr.Type
+    /// The methods that give back the sequence they take
+    let SequenceGivenBackMeths =
+        [|
+            methodhandleof (fun (source: IEnumerable<_>) -> Enumerable.AsEnumerable source)
+            methodhandleof (fun (source: IEnumerable) -> Enumerable.Cast source)
+            methodhandleof (fun (source: seq<_>) -> seq source)
+        |]
+        |> Array.map (fun handle -> MethodInfo.GetMethodFromHandle handle :?> MethodInfo)
 
-    /// Whether the parameter takes a sequence, which only reads a group that is passed for it
+    let returnsItsArgument (methodInfo: MethodInfo) =
+        methodInfo.IsGenericMethod
+        && Array.contains (methodInfo.GetGenericMethodDefinition()) SequenceGivenBackMeths
+
+    /// The expression behind the casts and the calls that give back the sequence they take
+    let rec behindCasts (expr: Expr) =
+        match expr with
+        | Coerce(inner, _) -> behindCasts inner
+        | Call(None, methodInfo, [ inner ]) when returnsItsArgument methodInfo -> behindCasts inner
+        | _ -> expr
+
+    let isGroupExpr (expr: Expr) =
+        isGroupingTy (behindCasts expr).Type
+
+    /// Whether the parameter takes a sequence
     let takesSequence (ty: Type) =
         ty.IsGenericType
         && (let definition = ty.GetGenericTypeDefinition()
             definition = typedefof<IEnumerable<_>> || definition = typedefof<IQueryable<_>>)
         || Type.op_Equality (ty, typeof<IEnumerable>)
 
-    /// Whether a query uses a group as an object of its own: gives it to a parameter that is not a sequence, as in
-    /// 'g.Equals g', 'obj.ReferenceEquals(g, g)' or 'groups.Contains g', or puts the same group in a tuple twice.
-    /// Reading the key of a group, passing it to something that takes a sequence, or putting it in a tuple once, as in
-    /// '(g.Key, g.Count(), g)', does not. The result of a lambda is not a use either: the query builds the groups it
-    /// yields where it yields them.
-    let rec UsesGroupAsObject (expr: Expr) =
-        let anyHeld (parameters: ParameterInfo[]) (args: Expr list) =
-            args
-            |> List.indexed
-            |> List.exists (fun (i, arg) ->
-                i < parameters.Length && isGroupExpr arg && not (takesSequence parameters.[i].ParameterType))
+    /// Whether what the method or constructor takes as a sequence is only read by it. That is known of the sequence
+    /// functions of LINQ and FSharp.Core, of 'String.Join', and of the constructors of collections. Any other method
+    /// can compare the group it gets with another one.
+    let onlyReadsSequences (method: MethodBase) =
+        let declaringType = method.DeclaringType
 
+        if method.IsConstructor then
+            typeof<IEnumerable>.IsAssignableFrom declaringType
+            && declaringType.Namespace = typeof<List<int>>.Namespace
+        else
+            not declaringType.IsGenericType
+            && (Type.op_Equality (declaringType, typeof<Enumerable>)
+                || Type.op_Equality (declaringType, typeof<Queryable>)
+                || Type.op_Equality (declaringType, typeof<string>)
+                || declaringType.Assembly = typeof<Unit>.Assembly)
+
+    /// Whether the method or constructor can use a group among its arguments as an object of its own
+    let holdsGroup (method: MethodBase) (args: Expr list) =
+        List.exists isGroupExpr args
+        && (not (onlyReadsSequences method)
+            || (
+                // The parameters as they are declared: the parameter of '(=)' takes any value, also in a call that
+                // compares two sequences
+                let parameters =
+                    match method with
+                    | :? MethodInfo as methodInfo when methodInfo.IsGenericMethod ->
+                        methodInfo.GetGenericMethodDefinition().GetParameters()
+                    | _ -> method.GetParameters()
+
+                args
+                |> List.indexed
+                |> List.exists (fun (i, arg) ->
+                    i < parameters.Length && isGroupExpr arg && not (takesSequence parameters.[i].ParameterType))))
+
+    [<return: Struct>]
+    let (|Construction|_|) (expr: Expr) =
+        match expr with
+        | NewTuple args
+        | NewStructTuple args
+        | NewRecord(_, args)
+        | NewUnionCase(_, args)
+        | NewArray(_, args) -> ValueSome args
+        | _ -> ValueNone
+
+    /// The groups that a tuple, a record, a union case or an array holds, also through the ones inside it
+    let rec groupsIn (expr: Expr) =
+        match expr with
+        | Construction args -> List.collect groupsIn args
+        | _ ->
+            match behindCasts expr with
+            | Var v when isGroupingTy v.Type -> [ v ]
+            | _ -> []
+
+    /// Whether a query uses a group as an object of its own: gives it to something that can compare it with another
+    /// one, as in 'g.Equals g', 'obj.ReferenceEquals(g, g)', 'groups.Contains g' or a call of a function of the user's,
+    /// or puts the same group in a tuple twice. Reading the key of a group, passing it to a function of LINQ or
+    /// FSharp.Core that takes a sequence, or putting it in a tuple once, as in '(g.Key, g.Count(), g)', does not. The
+    /// result of a lambda is not a use either: the query builds the groups it yields where it yields them.
+    let rec UsesGroupAsObject (expr: Expr) =
         match expr with
         | CallQueryBuilderYield(_, _, value) -> UsesGroupAsObject value
+        // The translation expands these too
+        | MacroReduction reduced -> UsesGroupAsObject reduced
+        | Let(v, group, body) when isGroupExpr group ->
+            UsesGroupAsObject group
+            || UsesGroupAsObject(body.Substitute(fun v2 -> if v = v2 then Some group else None))
         | Call(receiver, methodInfo, args) ->
-            let parameters = methodInfo.GetParameters()
-
             let receiverHeld =
                 match receiver with
                 | Some receiver -> isGroupExpr receiver && Type.op_Equality (methodInfo.DeclaringType, typeof<obj>)
                 | None -> false
 
             receiverHeld
-            || anyHeld parameters args
+            || holdsGroup methodInfo args
             || Option.exists UsesGroupAsObject receiver
             || List.exists UsesGroupAsObject args
-        | NewObject(constructor, args) ->
-            anyHeld (constructor.GetParameters()) args || List.exists UsesGroupAsObject args
-        | NewTuple args
-        | NewStructTuple args
-        | NewRecord(_, args)
-        | NewUnionCase(_, args)
-        | NewArray(_, args) ->
-            let groups =
-                args
-                |> List.choose (function
-                    | Var v when isGroupingTy v.Type -> Some v
-                    | _ -> None)
-
+        | NewObject(constructor, args) -> holdsGroup constructor args || List.exists UsesGroupAsObject args
+        | Application(func, arg) -> isGroupExpr arg || UsesGroupAsObject func || UsesGroupAsObject arg
+        | PropertyGet(receiver, _, args) ->
+            List.exists isGroupExpr args
+            || Option.exists UsesGroupAsObject receiver
+            || List.exists UsesGroupAsObject args
+        | Construction args ->
+            let groups = groupsIn expr
             groups.Length <> (List.distinct groups).Length || List.exists UsesGroupAsObject args
         | ExprShape.ShapeVar _ -> false
         | ExprShape.ShapeLambda(_, body) -> UsesGroupAsObject body

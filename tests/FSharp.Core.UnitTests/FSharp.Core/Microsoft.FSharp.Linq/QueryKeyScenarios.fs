@@ -50,6 +50,10 @@ type StructPair = { SPair: int * int }
 type StructHolder = { Wrapped: StructPair }
 
 let private pairOf (x: StructPair) = x.SPair
+
+/// Whether two sequences are one object. It takes sequences, and still tells one group from another.
+let private sameSequence (x: seq<'T>) (y: seq<'T>) = obj.ReferenceEquals(x, y)
+
 let private newGroups count =
     Array.replicate count (Violation.RuntimeHelperCall "new Grouping`2")
 
@@ -340,7 +344,43 @@ let private groupings () =
               })
           (customers >> Seq.map _.City >> Seq.distinct >> Seq.map (fun city -> city, true))
       |> Scenario.violating newGroup
-      |> Scenario.flat [| "GroupBy"; "Select"; "Where"; "Select"; "Select" |]
+      |> Scenario.flat [| "GroupBy"; "Select"; "Where"; "Select" |]
+
+      Scenario.rows
+          "groupValBy a tuple of values, the group compared with itself by a function that takes sequences"
+          (fun db ->
+              query {
+                  for c in db.Customers do
+                  groupValBy (c.Name, c.Age) c.City into g
+                  select (g.Key, sameSequence g g)
+              })
+          (customers >> Seq.map _.City >> Seq.distinct >> Seq.map (fun city -> city, true))
+      |> Scenario.violating newGroup
+
+      Scenario.rows
+          "groupValBy a tuple of values, the group bound as a sequence and compared with itself"
+          (fun db ->
+              query {
+                  for c in db.Customers do
+                  groupValBy (c.Name, c.Age) c.City into g
+                  let items = seq g
+                  select (g.Key, sameSequence items items)
+              })
+          (customers >> Seq.map _.City >> Seq.distinct >> Seq.map (fun city -> city, true))
+      |> Scenario.violating [| Violation.RuntimeHelperCall "Operators.CreateSequence"; yield! newGroup |]
+
+      // A function of FSharp.Core that takes a sequence only reads the group, so no 'Select' builds the groups before
+      Scenario.rows
+          "groupValBy a tuple of values, the group read by a function that takes a sequence"
+          (fun db ->
+              query {
+                  for c in db.Customers do
+                  groupValBy (c.Name, c.Age) c.City into g
+                  select (g.Key, Seq.length g)
+              })
+          (customers >> Seq.countBy _.City)
+      |> Scenario.violating [| Violation.RuntimeHelperCall "SeqModule.Length"; yield! newGroup |]
+      |> Scenario.flat [| "GroupBy"; "Select" |]
 
       Scenario.rows
           "groups of groups, a group found among the groups it is in"
@@ -429,7 +469,7 @@ let private groupings () =
                   let elements = group |> Seq.map (fun c -> c.Name, c.Age) |> Seq.toArray
                   Grouping(city, elements) :> IGrouping<_, _>, elements.Length))
       |> Scenario.violating newGroup
-      |> Scenario.flat [| "GroupBy"; "Select"; "Select" |]
+      |> Scenario.flat [| "GroupBy"; "Select" |]
 
       Scenario.rows
           "groupValBy a tuple of values after a join, the group beside its count"

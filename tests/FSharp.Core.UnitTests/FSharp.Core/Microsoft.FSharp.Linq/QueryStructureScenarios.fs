@@ -454,7 +454,7 @@ let private finalProjections () =
           "anonymous record selected after join"
           (fun db -> query { for c in db.Customers do join o in db.Orders on (c.Id = o.CustomerId); select {| Name = c.Name; Total = o.Total |} })
           (fun data -> seq { for c in data.Customers do for o in c.Orders -> {| Name = c.Name; Total = o.Total |} })
-      |> Scenario.flat [| "Join"; "Select"; "Select" |]
+      |> Scenario.flat [| "Join"; "Select" |]
 
       Scenario.rows
           "nested tuple selected"
