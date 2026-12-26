@@ -88,6 +88,8 @@ When the last operator of a query selects a tuple or record, the provider now ge
 query { for p in db.Products do select (p.Id, p.Name) }
 // Was: Products.Select(p => new AnonymousObject`2(Item1 = p.Id, Item2 = p.Name)).Select(after => new Tuple`2(after.Item1, after.Item2))
 // Now: Products.Select(p => new Tuple`2(p.Id, p.Name))
+```
+
 After a `join`, a second `for` or a `groupBy` over tuples, the query no longer re-projects each element into a copy of itself, and a group used later in the query is read from the provider's grouping:
 
 ```fsharp
