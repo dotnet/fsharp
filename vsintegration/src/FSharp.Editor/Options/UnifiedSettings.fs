@@ -24,6 +24,7 @@ module internal UnifiedSettings =
             UseNetCore = read<bool> reader "interactive.useNetCore"
             DebugMode = read<bool> reader "interactive.debugMode"
             Preview = read<bool> reader "interactive.preview"
+            UseInteractiveWindow = read<bool> reader "interactive.useInteractiveWindow"
         }
 
     let subscribeToChanges (reader: ISettingsReader) (pattern: string) refresh =

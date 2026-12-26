@@ -61,6 +61,8 @@ dotnet fsi .github/skills/release-notes/pick-insert-line.fsx --sink <Sink> --sec
 It prints an anchor line (number + verbatim text) and whether to insert ABOVE or BELOW it.
 Use the printed line as the `edit` anchor (`old_str` = the line; `new_str` places your bullet
 on the indicated side). If it reports the section is missing, add the section first.
+With `GITHUB_TOKEN` set or `gh` signed in, it also avoids lines open PRs insert next to; on a
+release-notes conflict, re-run it.
 
 ## CI Check
 PR fails if changes in tracked paths without release notes entry containing PR URL.

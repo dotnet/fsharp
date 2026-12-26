@@ -480,6 +480,7 @@ let main1
             defaultCopyFSharpCore = defaultCopyFSharpCore,
             tryGetMetadataSnapshot = tryGetMetadataSnapshot,
             sdkDirOverride = None,
+            fsharpBinariesDirOverride = None,
             rangeForErrors = range0,
             compilationMode = CompilationMode.OneOff
         )
@@ -549,6 +550,13 @@ let main1
     if not tcConfigB.continueAfterParseFailure && delayForFlagsLogger.ErrorCount > 0 then
         delayForFlagsLogger.CommitDelayedDiagnostics(diagnosticsLoggerProvider, tcConfigB, exiter)
         exiter.Exit 1
+
+    let graphCheckingUsesIdentifiers =
+        tcConfigB.typeCheckingConfig.Mode = TypeCheckingMode.Graph
+        && not tcConfigB.compilingFSharpCore
+
+    if graphCheckingUsesIdentifiers then
+        tcConfigB.captureIdentifiersWhenParsing <- true
 
     // If there's a problem building TcConfig, abort
     let tcConfig =
