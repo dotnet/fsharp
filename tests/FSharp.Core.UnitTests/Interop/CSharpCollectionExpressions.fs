@@ -12,6 +12,7 @@ open Xunit
 let csUsings =
     """
     using System;
+    using System.Collections.Generic;
     using System.Linq;
     using Microsoft.FSharp.Collections;
 
@@ -213,4 +214,106 @@ let ``FSharpSet<RecordStruct>: can create using C# collection expression`` () =
     |> compileExeAndRun
     |> shouldSucceed
 
+[<Fact>]
+let ``FSharpMap<int, string>: can create using C# collection expression`` () =
+    CSharp $$"""
+    {{csUsings}}
+
+    var expected = MapModule.OfArray([Tuple.Create(1, "a"), Tuple.Create(2, "b"), Tuple.Create(3, "c")]);
+    FSharpMap<int, string> actual = [new(3, "c"), new(1, "a"), new(2, "b")];
+
+    Assert.Equal(expected, actual);
+    Assert.Equal(expected.Count, actual.Count);
+
+    foreach (var (e, a) in expected.Zip(actual))
+    {
+        Assert.Equal(e, a);
+    }
+
+    {{csUtils}}
+    """
+    |> withCSharpLanguageVersion CSharpLanguageVersion.CSharp12
+    |> withName "Test"
+    |> compileExeAndRun
+    |> shouldSucceed
+
+[<Fact>]
+let ``FSharpMap<RecordClass, int>: can create using C# collection expression`` () =
+    CSharp $$"""
+    {{csUsings}}
+
+    var expected = MapModule.OfArray([Tuple.Create(new RecordClass(1), 1), Tuple.Create(new RecordClass(2), 2), Tuple.Create(new RecordClass(3), 3)]);
+    FSharpMap<RecordClass, int> actual = [new(new RecordClass(1), 1), new(new RecordClass(2), 2), new(new RecordClass(3), 3)];
+
+    Assert.Equal(expected, actual);
+    Assert.Equal(expected.Count, actual.Count);
+
+    foreach (var (e, a) in expected.Zip(actual))
+    {
+        Assert.Equal(e, a);
+    }
+
+    {{csUtils}}
+    """
+    |> withCSharpLanguageVersion CSharpLanguageVersion.CSharp12
+    |> withName "Test"
+    |> compileExeAndRun
+    |> shouldSucceed
+
+[<Fact>]
+let ``FSharpMap<RecordStruct, int>: can create using C# collection expression`` () =
+    CSharp $$"""
+    {{csUsings}}
+
+    var expected = MapModule.OfArray([Tuple.Create(new RecordStruct(1), 1), Tuple.Create(new RecordStruct(2), 2), Tuple.Create(new RecordStruct(3), 3)]);
+    FSharpMap<RecordStruct, int> actual = [new(new RecordStruct(1), 1), new(new RecordStruct(2), 2), new(new RecordStruct(3), 3)];
+
+    Assert.Equal(expected, actual);
+    Assert.Equal(expected.Count, actual.Count);
+
+    foreach (var (e, a) in expected.Zip(actual))
+    {
+        Assert.Equal(e, a);
+    }
+
+    {{csUtils}}
+    """
+    |> withCSharpLanguageVersion CSharpLanguageVersion.CSharp12
+    |> withName "Test"
+    |> compileExeAndRun
+    |> shouldSucceed
+
+[<Fact>]
+let ``FSharpMap: C# collection expression can be empty`` () =
+    CSharp $$"""
+    {{csUsings}}
+
+    FSharpMap<string, int> actual = [];
+
+    Assert.True(actual.IsEmpty);
+
+    {{csUtils}}
+    """
+    |> withCSharpLanguageVersion CSharpLanguageVersion.CSharp12
+    |> withName "Test"
+    |> compileExeAndRun
+    |> shouldSucceed
+
+[<Fact>]
+let ``FSharpMap: last value of a repeated key wins in C# collection expression with a spread`` () =
+    CSharp $$"""
+    {{csUsings}}
+
+    FSharpMap<string, int> original = [new("a", 1), new("b", 2), new("a", 3)];
+    FSharpMap<string, int> actual = [.. original, new("b", 4), new("c", 5)];
+
+    Assert.Equal(MapModule.OfArray([Tuple.Create("a", 3), Tuple.Create("b", 2)]), original);
+    Assert.Equal(MapModule.OfArray([Tuple.Create("a", 3), Tuple.Create("b", 4), Tuple.Create("c", 5)]), actual);
+
+    {{csUtils}}
+    """
+    |> withCSharpLanguageVersion CSharpLanguageVersion.CSharp12
+    |> withName "Test"
+    |> compileExeAndRun
+    |> shouldSucceed
 #endif

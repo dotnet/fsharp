@@ -385,3 +385,29 @@ type MapType() =
 
         let m = Map.ofArray [| (1, 1); |]
         Assert.AreEqual([1], m.Values |> Seq.toList)
+
+#if NET8_0_OR_GREATER
+
+#nowarn "1204" // FS1204: This type/method is for compiler use and should not be used directly.
+
+/// Tests for methods on the static, non-generic Map type.
+module FSharpMap =
+    [<Fact>]
+    let ``Map.Create creates a map from a ReadOnlySpan`` () =
+        let expected = Map [ for i in 1..10 -> i, string i ]
+        let span = ReadOnlySpan [| for i in 10 .. -1 .. 1 -> KeyValuePair(i, string i) |]
+        let actual = Map.Create span
+        Assert.Equal<Map<int, string>>(expected, actual)
+
+    [<Fact>]
+    let ``Map.Create creates an empty map from an empty ReadOnlySpan`` () =
+        let actual = Map.Create ReadOnlySpan<KeyValuePair<int, string>>.Empty
+        Assert.Equal<Map<int, string>>(Map.empty, actual)
+
+    [<Fact>]
+    let ``Map.Create keeps the last value of a repeated key`` () =
+        let expected = Map [ 1, "c"; 2, "b" ]
+        let span = ReadOnlySpan [| KeyValuePair(1, "a"); KeyValuePair(2, "b"); KeyValuePair(1, "c") |]
+        let actual = Map.Create span
+        Assert.Equal<Map<int, string>>(expected, actual)
+#endif
