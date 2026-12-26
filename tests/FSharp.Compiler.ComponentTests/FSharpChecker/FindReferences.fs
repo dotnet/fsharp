@@ -552,6 +552,67 @@ let x = MyType()
         ])
     }
 
+[<Theory>]
+[<InlineData(true)>]
+[<InlineData(false)>]
+let ``Searches of one file that run at the same time do not take each other's ranges`` (useTransparentCompiler: bool) : Task =
+    task {
+        let source =
+            seq {
+                "module Test"
+                "let first = 1"
+                "let second = 2"
+
+                for i in 1..1000 do
+                    $"let x{i} = first"
+                    $"let y{i} = second"
+            }
+            |> String.concat "\n"
+
+        let fileName = TestFramework.getTemporaryFileName () + ".fsx"
+        System.IO.File.WriteAllText(fileName, source)
+
+        let checker =
+            FSharpChecker.Create(
+                enableBackgroundItemKeyStoreAndSemanticClassification = true,
+                useTransparentCompiler = useTransparentCompiler
+            )
+
+        let sourceText = SourceText.ofString source
+        let! options, _ = checker.GetProjectOptionsFromScript(fileName, sourceText, assumeDotNetFramework = false)
+        let! _, answer = checker.ParseAndCheckFileInProject(fileName, 0, sourceText, options)
+
+        let checkResults =
+            match answer with
+            | FSharpCheckFileAnswer.Succeeded checkResults -> checkResults
+            | FSharpCheckFileAnswer.Aborted -> failwith "The check was aborted"
+
+        let symbolOn line (name: string) value =
+            checkResults.GetSymbolUseAtLocation(line, 4 + name.Length, $"let {name} = {value}", [ name ]).Value.Symbol
+
+        let search symbol =
+            async {
+                let! ranges = checker.FindBackgroundReferencesInFile(fileName, options, symbol)
+                return Seq.toArray ranges
+            }
+
+        let first = symbolOn 2 "first" 1
+        let second = symbolOn 3 "second" 2
+
+        let! expectedFirst = search first
+        let! expectedSecond = search second
+        Assert.Equal(1001, expectedFirst.Length)
+        Assert.Equal(1001, expectedSecond.Length)
+
+        let! results =
+            Async.Parallel
+                [ for _ in 1..32 do
+                      search first
+                      search second ]
+
+        let expected = [| for _ in 1..32 do expectedFirst; expectedSecond |]
+        Assert.Equal<range array array>(expected, results)
+    }
 
 module ActivePatterns =
 
