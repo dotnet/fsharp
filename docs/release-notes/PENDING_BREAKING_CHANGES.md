@@ -67,6 +67,7 @@ Nullary cases of unions marked with `UseNullAsTrueValue`, including `None`, are 
 // Old: if (node is MethodCallExpression { Object: null, Method.Name: "get_Handle" })
 // New: if (node is MemberExpression { Expression: null, Member.Name: "Handle" })
 ```
+
 ### Tuple and record constructions name their members
 
 Constructing a tuple, struct tuple, record or anonymous record now gives a `NewExpression` whose `Members` say which property (or `ValueTuple` field) each argument becomes, as C# anonymous types do, so providers can bind a later read such as `t.Item1` or `r.Name` to the argument.
