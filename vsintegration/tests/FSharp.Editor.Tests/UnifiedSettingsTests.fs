@@ -11,8 +11,10 @@ open System.Threading
 open System.Threading.Tasks
 
 open Microsoft.Internal.VisualStudio.Services.UnifiedSettings
+open Microsoft.VisualStudio
 open Microsoft.VisualStudio.FSharp.Editor
 open Microsoft.VisualStudio.FSharp.Interactive
+open Microsoft.VisualStudio.OLE.Interop
 open Microsoft.VisualStudio.Settings
 open Microsoft.VisualStudio.Threading
 open Microsoft.VisualStudio.Utilities.UnifiedSettings
@@ -315,9 +317,9 @@ module UnifiedSettingsTests =
         }
 
     [<Fact>]
-    let ``All 43 native settings roam individually and only Compiler is external`` () =
+    let ``All 42 native settings roam individually and only Compiler is external`` () =
         let settings = registrations ()
-        Assert.Equal(44, settings.Count)
+        Assert.Equal(43, settings.Count)
 
         let native =
             settings.Properties()
@@ -326,7 +328,7 @@ module UnifiedSettingsTests =
                 setting["type"].Value<string>() <> "external")
             |> Seq.toArray
 
-        Assert.Equal(43, native.Length)
+        Assert.Equal(42, native.Length)
 
         for property in native do
             let setting = property.Value
@@ -356,7 +358,6 @@ module UnifiedSettingsTests =
                 "performance",
                 [|
                     "projectAndCaching"
-                    "intelliSense"
                     "parallelization"
                     "findReferences"
                     "languageService"
@@ -374,7 +375,7 @@ module UnifiedSettingsTests =
                 "interactive", [| "debugging"; "fsiPreview"; "misc" |]
             |]
 
-        Assert.Equal(29, categories.Count)
+        Assert.Equal(28, categories.Count)
 
         for page, groups in pages do
             for order, group in Array.indexed groups do
@@ -399,7 +400,7 @@ module UnifiedSettingsTests =
         let groups =
             [|
                 "debugging", "Debugging", [| "debugMode" |]
-                "fsiPreview", "FSI Preview", [| "preview" |]
+                "fsiPreview", "FSI Preview", [| "preview"; "useInteractiveWindow" |]
                 "misc", "Misc", [| "commandLineArgs"; "shadowCopy"; "useNetCore"; "preferAnyCpuVersion" |]
             |]
 
@@ -418,7 +419,6 @@ module UnifiedSettingsTests =
     [<InlineData("performance.transparentCompilerCacheFactor",
                  "performance.enableInMemoryCrossProjectReferences",
                  "performance.projectAndCaching")>]
-    [<InlineData("performance.timeUntilStaleCompletion", "performance.allowStaleCompletionResults", "performance.intelliSense")>]
     [<InlineData("quickInfo.underlineStyle", "quickInfo.displayLinks", "quickInfo.navigationLinks")>]
     [<InlineData("quickInfo.descriptionWidthInCharacters", "quickInfo.descriptionWidth", "quickInfo.formatting")>]
     let ``Dependent settings follow their parent into the legacy group`` (child: string, parent: string, group: string) =
@@ -677,7 +677,7 @@ module UnifiedSettingsTests =
         Assert.Equal(Some 140, options.QuickInfo.DescriptionWidth)
 
     [<Fact>]
-    let ``Interactive configuration reads all six native settings`` () =
+    let ``Interactive configuration reads all seven native settings`` () =
         let host = NativeHost()
         let defaults = UnifiedSettings.readInteractive host.Reader
         Assert.True(defaults.PreferAnyCpuVersion)
@@ -686,12 +686,14 @@ module UnifiedSettingsTests =
         Assert.True(defaults.ShadowCopy)
         Assert.False(defaults.DebugMode)
         Assert.False(defaults.Preview)
+        Assert.False(defaults.UseInteractiveWindow)
         host.Set("languages.fsharp.interactive.preferAnyCpuVersion", false)
         host.Set("languages.fsharp.interactive.useNetCore", false)
         host.Set("languages.fsharp.interactive.commandLineArgs", "--warn:5")
         host.Set("languages.fsharp.interactive.shadowCopy", false)
         host.Set("languages.fsharp.interactive.debugMode", true)
         host.Set("languages.fsharp.interactive.preview", true)
+        host.Set("languages.fsharp.interactive.useInteractiveWindow", true)
         let changed = UnifiedSettings.readInteractive host.Reader
         Assert.False(changed.PreferAnyCpuVersion)
         Assert.False(changed.UseNetCore)
@@ -699,6 +701,7 @@ module UnifiedSettingsTests =
         Assert.False(changed.ShadowCopy)
         Assert.True(changed.DebugMode)
         Assert.True(changed.Preview)
+        Assert.True(changed.UseInteractiveWindow)
 
     [<Theory>]
     [<InlineData(false, false)>]
@@ -855,16 +858,46 @@ module UnifiedSettingsTests =
             host.Set("languages.fsharp.interactive.shadowCopy", false)
             host.Set("languages.fsharp.interactive.debugMode", true)
             host.Set("languages.fsharp.interactive.preview", true)
+            host.Set("languages.fsharp.interactive.useInteractiveWindow", true)
             Assert.False(Session.SessionsProperties.useAnyCpuVersion)
             Assert.False(Session.SessionsProperties.fsiUseNetCore)
             Assert.Equal("--warn:5", Session.SessionsProperties.fsiArgs)
             Assert.False(Session.SessionsProperties.fsiShadowCopy)
             Assert.True(Session.SessionsProperties.fsiDebugMode)
             Assert.True(Session.SessionsProperties.fsiPreview)
+            Assert.True(Session.SessionsProperties.fsiUseInteractiveWindow)
             subscription.Dispose()
             Assert.Equal(0, host.SubscriptionCount)
             host.Reset "languages.fsharp.interactive.preview"
             Assert.True(Session.SessionsProperties.fsiPreview)
+        finally
+            Session.SessionsProperties.Update original
+
+    [<Theory>]
+    [<InlineData(false, true)>]
+    [<InlineData(true, false)>]
+    let ``The classic window claims Alt+Enter only while the Interactive Window setting is off``
+        (useInteractiveWindow: bool, claimed: bool)
+        =
+        let original = Session.SessionsProperties.Current
+
+        try
+            Session.SessionsProperties.Update
+                { original with
+                    UseInteractiveWindow = useInteractiveWindow
+                }
+
+            let mutable group = VSConstants.VsStd11
+
+            let commands =
+                [|
+                    OLECMD(cmdID = uint32 VSConstants.VSStd11CmdID.ExecuteSelectionInInteractive)
+                |]
+
+            (FsiCommandFilter null :> IOleCommandTarget).QueryStatus(&group, 1u, commands, IntPtr.Zero)
+            |> ignore
+
+            Assert.Equal(claimed, commands[0].cmdf <> 0u)
         finally
             Session.SessionsProperties.Update original
 
@@ -886,7 +919,7 @@ module UnifiedSettingsTests =
             let source = fixture.Legacy |> Seq.map (fun (KeyValue(k, v)) -> k, v) |> Seq.toArray
             do! fixture.Run()
             Assert.Empty fixture.Errors
-            Assert.Equal(42, fixture.Native.Values.Count)
+            Assert.Equal(40, fixture.Native.Values.Count)
             Assert.Equal(UnifiedSettingsMigration.CompletionKey, Assert.Single fixture.Checkpoints)
             Assert.Equal(1, fixture.Native.CommitCount)
 
@@ -1229,7 +1262,7 @@ module UnifiedSettingsTests =
                 let! rejected = provider.GetValueAsync<obj>(name, CancellationToken.None)
                 Assert.IsType<ExternalSettingOperationResult<obj>.Failure>(rejected) |> ignore
 
-            Assert.Equal(37, errors.Count)
+            Assert.Equal(35, errors.Count)
             use cancellation = new CancellationTokenSource()
             cancellation.Cancel()
 

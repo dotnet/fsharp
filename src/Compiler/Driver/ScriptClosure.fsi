@@ -78,6 +78,7 @@ type LoadClosure =
     static member ComputeClosureOfScriptText:
         legacyReferenceResolver: LegacyReferenceResolver *
         defaultFSharpBinariesDir: string *
+        fsharpBinariesDirOverride: string option *
         fileName: string *
         sourceText: ISourceText *
         caret: Position option *

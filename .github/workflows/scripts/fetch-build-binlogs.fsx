@@ -77,6 +77,26 @@ let trustedUrl (url: string) =
             )
     | _ -> false
 
+let logArtifact (name: string) artifactType =
+    (artifactType = "PipelineArtifact"
+     && Regex.IsMatch(name, "Attempt ?[0-9]+(?: Logs.*)?$", RegexOptions.IgnoreCase))
+    || Regex.IsMatch(name, "(?:binlogs|binarylogs)$", RegexOptions.IgnoreCase)
+
+let publishedLogJobs (jobs: Map<Guid, string>) records =
+    records
+    |> Seq.choose (fun record ->
+        let name = text record?name
+
+        match text record?``type``, text record?result, Guid.TryParse(text record?parentId) with
+        | "Task", "succeeded", (true, parent) when
+            jobs.ContainsKey parent
+            && name.StartsWith("Publish", StringComparison.Ordinal)
+            && name.EndsWith("Logs", StringComparison.Ordinal)
+            ->
+            Some parent
+        | _ -> None)
+    |> Set.ofSeq
+
 let fetch github (url: string) seconds read =
     let rec send redirects (url: string) cancellation =
         let request =
@@ -327,33 +347,16 @@ let collect directory =
         |> Array.choose (fun artifact ->
             let name = text artifact?name
 
-            let shape =
-                (text artifact?resource?``type`` = "PipelineArtifact"
-                 && Regex.IsMatch(name, "_Attempt[0-9]+$", RegexOptions.IgnoreCase))
-                || Regex.IsMatch(name, "(?:binlogs|binarylogs)$", RegexOptions.IgnoreCase)
-
             match Guid.TryParse(text artifact?source) with
-            | true, job when shape && jobs.ContainsKey job -> Some(name, job, text artifact?resource?downloadUrl)
+            | true, job when logArtifact name (text artifact?resource?``type``) && jobs.ContainsKey job ->
+                Some(name, job, text artifact?resource?downloadUrl)
             | _ -> None)
         |> Array.sort
         |> Array.distinctBy (fun (name, job, _) -> name, job)
 
     let expected = set [ for _, job, _ in selected -> job ]
 
-    let published =
-        records
-        |> Seq.choose (fun record ->
-            let name = text record?name
-
-            match text record?``type``, text record?result, Guid.TryParse(text record?parentId) with
-            | "Task", ("succeeded" | "succeededWithIssues"), (true, parent) when
-                jobs.ContainsKey parent
-                && name.StartsWith("Publish", StringComparison.Ordinal)
-                && name.EndsWith("Logs", StringComparison.Ordinal)
-                ->
-                Some parent
-            | _ -> None)
-        |> Set.ofSeq
+    let published = publishedLogJobs jobs records
 
     ensure (published.IsSubsetOf expected) "A failed job published logs but has no matching build-log artifact"
 
