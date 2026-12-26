@@ -31,9 +31,8 @@ type public FSharpXmlDoc =
     /// Indicates that the XML for the documentation can be found in a .xml documentation file for the given DLL, using the given signature key
     | FromXmlFile of dllName: string * xmlSig: string
 
-/// A declaration whose `///` comment a tooltip's documentation is read from: its file, and a path that names it there
-/// from that file's parse alone. The path is the enclosing namespaces, modules and types by name, then the declaration's
-/// kind and name, and for a member its place among the members of its kind and name.
+/// A source declaration whose XML documentation a tooltip can read.
+/// Path is the compiler's XML documentation comment ID (for example, M:Lib.T.M(System.Int32)).
 type public FSharpDocOwner = { FileName: string; Path: string }
 
 /// Where a tooltip element's documentation comes from: the declarations whose comments it reads, and how FCS makes the
@@ -51,7 +50,7 @@ type public FSharpDocSource =
     /// The declarations whose comment this is, in FCS's order: the first with a non-empty comment is the one shown
     member Owners: FSharpDocOwner list
 
-    /// For an `<inheritdoc/>`, the declarations it can inherit from
+    /// The source declarations an implicit `<inheritdoc/>` can inherit from. Compiled candidates are not listed.
     member InheritOwners: FSharpDocOwner list
 
     /// The documentation from each declaration's comment as `commentOf` gives it: XmlDoc.Empty for none, and ValueNone
@@ -104,16 +103,10 @@ module internal SymbolHelpers =
 
     val GetXmlCommentForMethInfoItem: infoReader: InfoReader -> m: range -> d: Item -> minfo: MethInfo -> FSharpXmlDoc
 
-    /// What the doc sources of one tooltip share: each type's members, scanned once
+    /// The implicit inheritance lookup shared by the elements of one tooltip.
     [<Sealed>]
     type DocScope =
-        /// `signature`: the check's signature, in which a declaring module is found as it is now
-        new:
-            signature: ModuleOrNamespaceType option *
-            fileName: string *
-            defined: Lazy<System.Collections.Generic.HashSet<struct (int * int * string)>> *
-            bound: Lazy<System.Collections.Generic.HashSet<struct (Stamp * int * int)>> ->
-                DocScope
+        new: unit -> DocScope
 
     /// Where GetXmlCommentForItem's documentation is read from. None when that isn't known.
     val GetDocSourceOfItem:

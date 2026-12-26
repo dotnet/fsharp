@@ -52,7 +52,7 @@ type FSharpDocSource
     let current (commentOf: FSharpDocOwner -> XmlDoc voption) (candidates: FSharpDocOwner list) (stale: XmlDoc) =
         let found = candidates |> List.map commentOf
 
-        if found |> List.exists (fun c -> c.IsNone) then
+        if candidates.IsEmpty || (found |> List.exists (fun c -> c.IsNone)) then
             (if stale.IsEmpty then None else Some stale)
         else
             found |> List.tryPick (function ValueSome d when not d.IsEmpty -> Some d | _ -> None)
@@ -936,33 +936,19 @@ module internal SymbolHelpers =
 
         |> GetXmlDocFromLoader infoReader
 
-    /// An entity's name as its declaration gives it, with the number of its type parameters when it has any, which
-    /// tells apart the types of one name that FCS's XmlDocSig tells apart (`Box` and `Box<'T>`)
-    let private sourceNameOfEntity (tcref: TyconRef) =
-        match tcref.Typars.Length with
-        | 0 -> tcref.DisplayNameCore
-        | n -> tcref.DisplayNameCore + "`" + string n
+    /// The implementation and (if it is separate) the signature can each supply documentation.
+    let private ownersAt path (own: range) (signature: range) =
+        if String.IsNullOrEmpty path || String.IsNullOrEmpty own.FileName then
+            None
+        else
+            Some
+                [ yield { FileName = own.FileName; Path = path }
+                  if
+                      not (String.IsNullOrEmpty signature.FileName)
+                      && not (String.Equals(signature.FileName, own.FileName, StringComparison.OrdinalIgnoreCase))
+                  then
+                      yield { FileName = signature.FileName; Path = path } ]
 
-    /// The enclosing namespaces and modules of an entity and its own name, as the source names them
-    let private sourcePathOfEntity (tcref: TyconRef) =
-        let enclosing =
-            tcref.CompilationPath.AccessPath
-            |> List.map (fun (name, kind) ->
-                match kind with
-                | ModuleOrNamespaceKind.FSharpModuleWithSuffix when name.EndsWithOrdinal FSharpModuleSuffix ->
-                    name.Substring(0, name.Length - FSharpModuleSuffix.Length)
-                | _ -> name)
-
-        String.concat "." (enclosing @ [ sourceNameOfEntity tcref ])
-
-    /// A declaration's file and, when it has a signature in another file, that file at `signaturePath`: the first is the
-    /// doc, unless empty
-    let private ownersAt (path: string) (own: range) (signature: range) (signaturePath: string) =
-        [ yield { FileName = own.FileName; Path = path }
-          if not (String.Equals(signature.FileName, own.FileName, StringComparison.OrdinalIgnoreCase)) then
-              yield { FileName = signature.FileName; Path = signaturePath } ]
-
-    /// The declarations of a source file: what is compiled, or provided, has no `///` of its own there
     let private isSourceEntity (tcref: TyconRef) =
 #if !NO_TYPEPROVIDERS
         not (tcref.IsILTycon || tcref.IsProvided)
@@ -971,177 +957,62 @@ module internal SymbolHelpers =
 #endif
 
     let private ownersOfEntity (tcref: TyconRef) =
-        if not (isSourceEntity tcref) then None
+        if not (isSourceEntity tcref) || tcref.IsNamespace then
+            None
         else
-            let kind = if tcref.IsModuleOrNamespace then "N:" else "T:"
-            let path = kind + sourcePathOfEntity tcref
-            Some(ownersAt path tcref.Range tcref.SigRange path)
+            ownersAt (XmlDocSigOfEntity tcref) tcref.Range tcref.SigRange
 
     let private ownersOfUnionCase (ucref: UnionCaseRef) =
-        if not (isSourceEntity ucref.TyconRef) then None
+        let tcref = ucref.TyconRef
+
+        if not (isSourceEntity tcref) then
+            None
         else
-            let path = "C:" + sourcePathOfEntity ucref.TyconRef + "." + ucref.CaseName
-            Some(ownersAt path ucref.UnionCase.Range ucref.UnionCase.SigRange path)
+            let path = XmlDocSigOfUnionCase [ tcref.CompiledRepresentationForNamedType.FullName; ucref.CaseName ]
+            ownersAt path ucref.UnionCase.Range ucref.UnionCase.SigRange
 
     let private ownersOfField (rfref: RecdFieldRef) =
-        if not (isSourceEntity rfref.TyconRef) then None
+        let tcref = rfref.TyconRef
+
+        if not (isSourceEntity tcref) then
+            None
         else
-            let path = "F:" + sourcePathOfEntity rfref.TyconRef + "." + rfref.FieldName
-            Some(ownersAt path rfref.RecdField.Range rfref.RecdField.SigRange path)
+            let fieldPath = [ tcref.CompiledRepresentationForNamedType.FullName; rfref.FieldName ]
 
-    /// A member's kind and name as its declaration gives them
-    let private memberTag (v: ValRef) =
-        match v.MemberInfo with
-        | None -> None
-        | Some info ->
-            let isProperty =
-                match info.MemberFlags.MemberKind with
-                | FSharp.Compiler.Syntax.SynMemberKind.PropertyGet
-                | FSharp.Compiler.Syntax.SynMemberKind.PropertySet
-                | FSharp.Compiler.Syntax.SynMemberKind.PropertyGetSet -> true
-                | _ -> false
+            let path =
+                if tcref.IsRecordTycon && not rfref.RecdField.IsStatic then
+                    XmlDocSigOfProperty fieldPath
+                else
+                    XmlDocSigOfField fieldPath
 
-            let name = if isProperty then v.PropertyName else v.LogicalName
+            ownersAt path rfref.RecdField.Range rfref.RecdField.SigRange
 
-            if info.MemberFlags.IsDispatchSlot then Some("abstract " + name)
-            elif info.MemberFlags.MemberKind = FSharp.Compiler.Syntax.SynMemberKind.Constructor then Some "new"
-            elif isProperty then Some("property " + name)
-            else Some("member " + name)
-
-    /// The members of a type, or a module's extensions of it, once per tooltip
+    /// A tooltip's overloads share the existing first-overload implicit inheritdoc lookup.
     [<Sealed>]
-    type DocScope
-        (
-            signature: ModuleOrNamespaceType option,
-            fileName: string,
-            defined: Lazy<System.Collections.Generic.HashSet<struct (int * int * string)>>,
-            bound: Lazy<System.Collections.Generic.HashSet<struct (Stamp * int * int)>>
-        ) =
-        member val Members = System.Collections.Generic.Dictionary<struct (Stamp * string), ValRef list>()
-
-        /// The file the check is of
-        member _.FileName = fileName
-
-        /// Whether the check still defines a value of its own file: a declaration checked again leaves its old values in
-        /// the module's type, which a kept declaration's siblings would count
-        member _.IsCurrent(v: ValRef) =
-            not (String.Equals(v.Range.FileName, fileName, StringComparison.OrdinalIgnoreCase))
-            || defined.Value.Contains(struct (v.Range.EndLine, v.Range.EndColumn, v.LogicalName))
-
-        /// Whether a binding of this check makes the value where its range starts, not a kept declaration still referring
-        /// to the value a declaration checked again since had: those are the values whose places are in the check's parse.
-        /// By place as well as stamp: a value checked again can keep its stamp.
-        member _.Binds(v: ValRef) =
-            bound.Value.Contains(struct (v.Stamp, v.Range.StartLine, v.Range.StartColumn))
-
-        /// A method group's implicit inherit targets, which every overload's source shares
+    type DocScope() =
         member val Inherits = System.Collections.Generic.Dictionary<obj, (string * XmlDoc * DocTarget) list>(HashIdentity.Reference)
 
-        /// The module of `p`'s path in the check's signature: what the file declares now, where a kept declaration's own
-        /// module can still hold what a declaration checked again since no longer declares
-        member _.CurrentModule(p: TyconRef) =
-            match signature with
-            | None -> None
-            | Some root ->
-                (Some root, (p.CompilationPath.AccessPath |> List.map fst) @ [ p.LogicalName ])
-                ||> List.fold (fun mty name ->
-                    mty |> Option.bind (fun (m: ModuleOrNamespaceType) ->
-                        m.AllEntitiesByLogicalMangledName.TryFind name |> Option.map _.ModuleOrNamespaceType))
+    let private ownersOfVal g (vref: ValRef) =
+        let v = vref.Deref
 
-    /// The place of a declaration at `at` among `places` in its file, by position
-    let private placeOf (places: range list) (at: range) =
-        places
-        |> List.filter (fun r -> String.Equals(r.FileName, at.FileName, StringComparison.OrdinalIgnoreCase))
-        |> List.map _.Start
-        |> List.distinct
-        |> List.sortWith (fun a b -> compare (a.Line, a.Column) (b.Line, b.Column))
-        |> List.tryFindIndex (fun p -> Position.posEq p at.Start)
-        |> Option.defaultValue 0
+        // No XML doc ID is emitted for a local binding, argument, or compiler-generated value.
+        match vref.TryDeclaringEntity, v.ValReprInfo with
+        | Parent parent, Some _ when (vref.IsModuleBinding || vref.IsMember) && not v.IsCompilerGenerated ->
+            // Use the compiler's encoding (including overload signatures), not a parse-time ordinal.
+            let enclosing = buildAccessPath parent.CompilationPathOpt
 
-    /// A value's path: its module's (or type's, for a class `let`) and its name, or for a member its type's, its kind and
-    /// name, and its place among the declarations of its file with that kind and name in its type (or its extensions in
-    /// the module). A signature file's member is placed among the signature's, which can list them in another order or
-    /// leave one out.
-    let private ownersOfVal (g: TcGlobals) (scope: DocScope) (vref: ValRef) =
-        match vref.MemberInfo, vref.TryDeclaringEntity with
-        | None, Parent parent when parent.IsModuleOrNamespace ->
-            let path = "V:" + sourcePathOfEntity parent + "." + vref.LogicalName
-            Some(ownersAt path vref.Range vref.SigRange path)
-        | None, _ ->
-            // A local value, class let, or a value of the asking file
-            if String.Equals(vref.Range.FileName, scope.FileName, StringComparison.OrdinalIgnoreCase) then
-                if not vref.Deref.IsParameter && not vref.IsMemberThisVal && not vref.IsCtorThisVal && not vref.IsBaseVal && not vref.IsCompilerGenerated then
-                    if scope.Binds vref then
-                        let place = $"@%d{vref.Range.StartLine},%d{vref.Range.StartColumn}"
-                        Some(ownersAt place vref.Range vref.SigRange place)
-                    else
-                        Some(ownersAt "@?" vref.Range vref.SigRange "@?")
+            let path =
+                if parent.IsModule then
+                    if String.IsNullOrEmpty enclosing then parent.CompiledName else enclosing + "." + parent.CompiledName
                 else
-                    None
-            else
-                match vref.TryDeclaringEntity with
-                | Parent parent ->
-                    let kind = if parent.IsModuleOrNamespace then "V:" else "L:"
-                    let path = kind + sourcePathOfEntity parent + "." + vref.LogicalName
-                    Some(ownersAt path vref.Range vref.SigRange path)
-                | ParentNone -> None
-        | Some _, declaring ->
-            match memberTag vref with
-            | None -> None
-            | Some tag ->
-                let apparent = vref.MemberApparentEntity
+                    enclosing
 
-                let typePath, key, scan =
-                    match declaring with
-                    | Parent p when not (tyconRefEq g p apparent) ->
-                        // An extension is placed among the module's extensions of types of its type's name and arity, as
-                        // the parse names them (`type N1.Thing with` and `type N2.Thing with` are both `Thing`), in what
-                        // the module declares now
-                        let name = sourceNameOfEntity apparent
+            ownersAt (XmlDocSigOfVal g false path v) vref.Range vref.SigRange
+        | _ -> None
 
-                        let scan () =
-                            defaultArg (scope.CurrentModule p) p.ModuleOrNamespaceType
-                            |> _.AllValsAndMembers
-                            |> Seq.map mkLocalValRef
-                            |> Seq.filter (fun v -> v.IsMember && v.IsExtensionMember && sourceNameOfEntity v.MemberApparentEntity = name)
-                            |> List.ofSeq
-
-                        sourcePathOfEntity p + "." + name, struct (p.Stamp, name), scan
-                    | _ -> sourcePathOfEntity apparent, struct (apparent.Stamp, ""), (fun () -> apparent.MembersOfFSharpTyconSorted)
-
-                let siblings =
-                    match scope.Members.TryGetValue key with
-                    | true, s -> s
-                    | _ ->
-                        let s = scan ()
-                        scope.Members[key] <- s
-                        s
-
-                let alike = siblings |> List.filter (fun v -> memberTag v = Some tag && (Position.posEq v.Range.Start vref.Range.Start || scope.IsCurrent v))
-                let ordinal = placeOf (alike |> List.map _.Range) vref.Range
-
-                // An extension in the asking file: its place among the module's extensions depends on other blocks, which
-                // a kept block counted as they were when it was checked. Its name's place in this check is its own, and is
-                // in the parse the check is of, when a binding of the check makes it. A kept declaration can refer to the
-                // value an extension had before its block was checked again, whose place is the old one: that is `@?`,
-                // which no parse has, and which the caller answers by checking the referring declaration again.
-                let ownPlace =
-                    match declaring with
-                    | Parent p when not (tyconRefEq g p apparent) && String.Equals(vref.Range.FileName, scope.FileName, StringComparison.OrdinalIgnoreCase) ->
-                        if scope.Binds vref then Some $"@%d{vref.Range.StartLine},%d{vref.Range.StartColumn}" else Some "@?"
-                    | _ -> None
-                // The signature's declarations that the alike members conformed to
-                let signatureOrdinal = placeOf (alike |> List.map _.SigRange) vref.SigRange
-                let path = "M:" + typePath + "." + tag + "#"
-
-                match ownPlace with
-                | Some place -> Some(ownersAt place vref.Range vref.SigRange (path + string signatureOrdinal))
-                | None -> Some(ownersAt (path + string ordinal) vref.Range vref.SigRange (path + string signatureOrdinal))
-
-    let private ownersOfMethInfo g scope (minfo: MethInfo) =
+    let private ownersOfMethInfo g (minfo: MethInfo) =
         match minfo with
-        | FSMeth(_, _, vref, _) -> ownersOfVal g scope vref
-        // Compiled or provided: the doc the check has is the doc
+        | FSMeth(_, _, vref, _) -> ownersOfVal g vref
         | _ -> None
 
     let private makeDocSource (infoReader: InfoReader) (scope: DocScope) m (d: Item) (owners: FSharpDocOwner list option) (stale: XmlDoc) (fallback: FSharpXmlDoc) =
@@ -1175,11 +1046,11 @@ module internal SymbolHelpers =
                     let owners =
                         match target with
                         | DocTarget.Entity tcref -> ownersOfEntity tcref
-                        | DocTarget.Value(Some vref) -> ownersOfVal g scope vref
+                        | DocTarget.Value(Some vref) -> ownersOfVal g vref
                         | DocTarget.Value None -> None
 
                     // Not known: a declaration no file names, whose comment is the one the check has
-                    inherits.Add((cref, defaultArg owners [ { FileName = ""; Path = "" } ], xmlDoc))
+                    inherits.Add((cref, defaultArg owners [], xmlDoc))
             with _ ->
                 ()
 
@@ -1193,7 +1064,7 @@ module internal SymbolHelpers =
 
         let fallback = if loaded then GetXmlDocFromLoader infoReader fallback else fallback
 
-        makeDocSource infoReader scope m d (ownersOfMethInfo infoReader.g scope minfo) minfo.XmlDoc fallback
+        makeDocSource infoReader scope m d (ownersOfMethInfo infoReader.g minfo) minfo.XmlDoc fallback
 
     /// Where the documentation of an item's tooltip element comes from, as GetXmlCommentForItem makes it. None when it
     /// isn't known which declarations it is read from.
@@ -1209,23 +1080,23 @@ module internal SymbolHelpers =
             | Some(TraitConstraintSln.FSMethSln(vref = vref)) -> GetDocSourceOfItem infoReader scope m (Item.Value vref)
             | _ -> none ()
         | Item.Value vref
-        | Item.CustomBuilder(_, vref) -> source (ownersOfVal g scope vref) vref.XmlDoc
+        | Item.CustomBuilder(_, vref) -> source (ownersOfVal g vref) vref.XmlDoc
         | Item.UnionCase(ucinfo, _)
         | Item.UnionCaseField(ucinfo, _) -> source (ownersOfUnionCase ucinfo.UnionCaseRef) ucinfo.UnionCase.XmlDoc
-        | Item.ActivePatternCase apref -> source (ownersOfVal g scope apref.ActivePatternVal) apref.ActivePatternVal.XmlDoc
+        | Item.ActivePatternCase apref -> source (ownersOfVal g apref.ActivePatternVal) apref.ActivePatternVal.XmlDoc
         | Item.ExnCase ecref -> source (ownersOfEntity ecref) ecref.XmlDoc
         | Item.RecdField rfinfo ->
             if rfinfo.TyconRef.IsFSharpException then source (ownersOfEntity rfinfo.TyconRef) rfinfo.TyconRef.XmlDoc
             else source (ownersOfField rfinfo.RecdFieldRef) rfinfo.RecdField.XmlDoc
         | Item.Property(info = pinfo :: _) ->
             match pinfo.ArbitraryValRef with
-            | Some vref when (match pinfo with FSProp _ -> true | _ -> false) -> source (ownersOfVal g scope vref) pinfo.XmlDoc
+            | Some vref when (match pinfo with FSProp _ -> true | _ -> false) -> source (ownersOfVal g vref) pinfo.XmlDoc
             | _ -> None
         | Item.Event einfo ->
             match einfo with
             | FSEvent(_, pinfo, _, _) ->
                 match pinfo.ArbitraryValRef with
-                | Some vref -> source (ownersOfVal g scope vref) einfo.XmlDoc
+                | Some vref -> source (ownersOfVal g vref) einfo.XmlDoc
                 | None -> None
             | _ -> None
         | Item.CustomOperation(_, _, Some minfo)
@@ -1236,7 +1107,7 @@ module internal SymbolHelpers =
         | Item.UnqualifiedType(tcref :: _) -> source (ownersOfEntity tcref) tcref.XmlDoc
         | Item.ModuleOrNamespaces(modref :: _ as modrefs) when not (modrefs |> List.forall (fun modref -> modref.IsNamespace)) ->
             source (ownersOfEntity modref) modref.XmlDoc
-        | Item.OtherName(container = Some(ArgumentContainer.Method minfo)) -> source (ownersOfMethInfo g scope minfo) minfo.XmlDoc
+        | Item.OtherName(container = Some(ArgumentContainer.Method minfo)) -> source (ownersOfMethInfo g minfo) minfo.XmlDoc
         | Item.OtherName(container = Some(ArgumentContainer.Type tcref)) -> source (ownersOfEntity tcref) tcref.XmlDoc
         | Item.SetterArg(_, item) -> GetDocSourceOfItem infoReader scope m item
         | _ -> none ()
