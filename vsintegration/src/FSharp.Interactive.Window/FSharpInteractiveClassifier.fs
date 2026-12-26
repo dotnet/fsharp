@@ -12,10 +12,9 @@ open Microsoft.VisualStudio.Text
 open Microsoft.VisualStudio.Text.Classification
 open Microsoft.VisualStudio.Utilities
 
-type internal FSharpInteractiveClassifier
-    (buffer: ITextBuffer, registry: IClassificationTypeRegistryService, scanners: ILexicalScannerFactory, carriesStateAcrossLines: bool) =
+module internal LexicalClassification =
 
-    let classificationFor kind =
+    let nameOf kind =
         match kind with
         | LexicalKind.Keyword -> ValueSome PredefinedClassificationTypeNames.Keyword
         | LexicalKind.Comment -> ValueSome PredefinedClassificationTypeNames.Comment
@@ -26,6 +25,12 @@ type internal FSharpInteractiveClassifier
         | LexicalKind.PreprocessorKeyword -> ValueSome PredefinedClassificationTypeNames.PreprocessorKeyword
         | LexicalKind.InactiveCode -> ValueSome PredefinedClassificationTypeNames.ExcludedCode
         | LexicalKind.Other -> ValueNone
+
+type internal FSharpInteractiveClassifier
+    (buffer: ITextBuffer, registry: IClassificationTypeRegistryService, scanners: ILexicalScannerFactory, carriesStateAcrossLines: bool) =
+
+    let classificationFor kind =
+        LexicalClassification.nameOf kind
         |> ValueOption.bind (fun name ->
             match registry.GetClassificationType name with
             | null -> ValueNone
@@ -101,7 +106,8 @@ type internal FSharpInteractiveClassifier
             result :> IList<_>
 
 [<Export(typeof<IClassifierProvider>)>]
-[<ContentType(InteractiveWindowGuids.FSharpContentTypeName)>]
+[<ContentType(InteractiveInputContentType.Name)>]
+[<ContentType(InteractiveInputContentType.SubmittedName)>]
 type internal FSharpInteractiveInputClassifierProvider
     [<ImportingConstructor>]
     (registry: IClassificationTypeRegistryService, scanners: ILexicalScannerFactory) =

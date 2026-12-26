@@ -1,0 +1,98 @@
+/// The F# Interactive window's side of the protocol, against the server in a process of its own, as the window runs it.
+module LanguageServer.InteractiveWindowProtocolTests
+
+open System
+open System.Diagnostics
+open System.IO
+open System.IO.Pipes
+open Xunit
+
+open FSharp.Compiler.LanguageServer
+open LanguageServer.ProtocolHelpers
+open Microsoft.VisualStudio.FSharp.Interactive
+open Microsoft.VisualStudio.LanguageServer.Protocol
+open StreamJsonRpc
+
+let private server = typeof<FSharpLanguageServer>.Assembly.Location
+
+let private dotnet =
+    match Environment.GetEnvironmentVariable "DOTNET_HOST_PATH" with
+    | null -> "dotnet"
+    | path -> path
+
+let private withServer (test: JsonRpc -> Threading.Tasks.Task<unit>) =
+    task {
+        let pipeName = $"FSharpLanguageServer.Tests.{Guid.NewGuid():N}"
+        let pipe = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous)
+        use timeout = new Threading.CancellationTokenSource(TimeSpan.FromSeconds 60.)
+
+        use serverProcess =
+            nonNull (Process.Start(ProcessStartInfo(dotnet, $"exec --roll-forward Major \"{server}\" --pipe={pipeName}", UseShellExecute = false, CreateNoWindow = true)))
+
+        try
+            do! pipe.WaitForConnectionAsync timeout.Token
+            let rpc = new JsonRpc(new HeaderDelimitedMessageHandler(pipe, pipe, createConfiguredFormatter ()))
+            rpc.StartListening()
+            let! _ = rpc.InvokeWithParameterObjectAsync<InitializeResult>("initialize", InitializeParams(Capabilities = ClientCapabilities()))
+            do! rpc.NotifyWithParameterObjectAsync("initialized", InitializedParams())
+            do! test rpc
+
+            // The window only closes the pipe.
+            pipe.Dispose()
+            do! serverProcess.WaitForExitAsync timeout.Token
+        finally
+            if not serverProcess.HasExited then
+                serverProcess.Kill()
+    }
+
+let private errors (rpc: JsonRpc) (uri: Uri) =
+    task {
+        let! report =
+            rpc.InvokeWithParameterObjectAsync<RelatedFullDocumentDiagnosticReport>(
+                Methods.TextDocumentDiagnosticName,
+                DocumentDiagnosticParams(TextDocument = TextDocumentIdentifier(Uri = uri))
+            )
+
+        return [ for item in report.Items -> item.Code.Value.Second ]
+    }
+
+let private waitForErrors rpc uri expected =
+    task {
+        let clock = Stopwatch.StartNew()
+        let! first = errors rpc uri
+        let mutable actual: string list = first
+
+        while actual <> expected && clock.Elapsed < TimeSpan.FromSeconds 30. do
+            do! Threading.Tasks.Task.Delay 100
+            let! next = errors rpc uri
+            actual <- next
+
+        Assert.Equal<string list>(expected, actual)
+    }
+
+[<Fact>]
+let ``A server that starts after the session hears all of it, and follows it from then on`` () =
+    withServer (fun rpc ->
+        task {
+            let directory = TestFramework.createTemporaryDirectory().FullName
+            let library = Path.Combine(directory, "Lib.fsx")
+            File.WriteAllText(library, "let helper x = x + 1")
+            let uri = Uri(Path.Combine(directory, "Submission1.fsx"))
+
+            let session = LanguageServerSession()
+            session.AddInput uri
+            session.Start(directory, [| "--define:FROM_OPTIONS" |])
+            session.AddSubmission("#load \"Lib.fsx\"\n;;", [||], [| library |])
+            session.AddSubmission("#if FROM_OPTIONS\nlet width = Lib.helper 1\n#endif\n;;", [||], [||])
+            session.Connect(fun rpcMethod parameters -> rpc.NotifyWithParameterObjectAsync(rpcMethod, parameters).Wait())
+
+            let item = TextDocumentItem(Uri = uri, LanguageId = "F#", Version = 1, Text = "let r: string = width")
+            do! rpc.NotifyWithParameterObjectAsync(Methods.TextDocumentDidOpenName, DidOpenTextDocumentParams(TextDocument = item))
+            do! waitForErrors rpc uri [ "FS0001" ]
+
+            session.AddSubmission("let width = \"\";;", [||], [||])
+            do! waitForErrors rpc uri []
+
+            session.Start(directory, [||])
+            do! waitForErrors rpc uri [ "FS0039" ]
+        })

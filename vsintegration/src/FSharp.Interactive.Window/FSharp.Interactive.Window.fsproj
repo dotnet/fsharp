@@ -20,12 +20,16 @@
       <Link>interactiveProtocol.fs</Link>
     </Compile>
     <Compile Include="InteractiveHost.fs" />
+    <Compile Include="LanguageServerSession.fs" />
+    <Compile Include="LanguageServerProcess.fs" />
+    <Compile Include="InteractiveLanguageClient.fs" />
     <Compile Include="LexicalScanning.fs" />
     <Compile Include="SubmissionAnalysis.fs" />
     <Compile Include="SubmissionOrigins.fs" />
     <Compile Include="FSharpInteractiveEvaluator.fs" />
     <Compile Include="FSharpVsInteractiveWindowProvider.fs" />
     <Compile Include="FSharpInteractiveClassifier.fs" />
+    <Compile Include="InteractiveCompletion.fs" />
     <Compile Include="FSharpVsInteractiveWindowPackage.fs" />
     <Compile Include="FSharpInteractiveCommandFilter.fs" />
   </ItemGroup>
@@ -41,6 +45,8 @@
     <PackageReference Include="Microsoft.VisualStudio.VsInteractiveWindow" PrivateAssets="all" ExcludeAssets="runtime;contentFiles;build;analyzers;native" />
     <PackageReference Include="Microsoft.VisualStudio.Shell.15.0" PrivateAssets="all" ExcludeAssets="runtime;contentFiles;build;analyzers;native" />
     <PackageReference Include="Microsoft.VisualStudio.ComponentModelHost" PrivateAssets="all" ExcludeAssets="runtime;contentFiles;build;analyzers;native" />
+    <PackageReference Include="Microsoft.VisualStudio.Language.Intellisense" PrivateAssets="all" ExcludeAssets="runtime;contentFiles;build;analyzers;native" />
+    <PackageReference Include="Microsoft.VisualStudio.LanguageServer.Client.Implementation" VersionOverride="18.14.30" PrivateAssets="all" ExcludeAssets="runtime;contentFiles;build;analyzers;native" />
     <PackageReference Include="StreamJsonRpc" PrivateAssets="all" ExcludeAssets="runtime;contentFiles;build;analyzers;native" />
   </ItemGroup>
 

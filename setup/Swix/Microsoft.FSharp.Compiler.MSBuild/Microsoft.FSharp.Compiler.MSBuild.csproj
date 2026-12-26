@@ -14,6 +14,11 @@
                       ReferenceOutputAssembly="false"
                       SkipGetTargetFrameworkProperties="true"
                       Private="false" />
+    <ProjectReference Include="$(FSharpSourcesRoot)\FSharp.Compiler.LanguageServer\FSharp.Compiler.LanguageServer.fsproj"
+                      SetTargetFramework="TargetFramework=net8.0"
+                      ReferenceOutputAssembly="false"
+                      SkipGetTargetFrameworkProperties="true"
+                      Private="false" />
     <ProjectReference Include="$(FSharpSourcesRoot)\fsi\fsiAnyCpuProject\fsiAnyCpu.fsproj" />
     <ProjectReference Include="$(FSharpSourcesRoot)\fsi\fsiArm64Project\fsiArm64.fsproj" />
     <ProjectReference Include="$(FSharpSourcesRoot)\FSharp.Build\FSharp.Build.fsproj" />
@@ -48,20 +53,27 @@
   <PropertyGroup>
     <_InteractiveBinaries>$(BinariesFolder)fsi\$(Configuration)\$(FSharpNetCoreProductTargetFramework)\</_InteractiveBinaries>
     <_InteractiveInstallDir>InstallDir:Common7\IDE\CommonExtensions\Microsoft\FSharp\Tools\Interactive</_InteractiveInstallDir>
+    <_LanguageServerBinaries>$(BinariesFolder)FSharp.Compiler.LanguageServer\$(Configuration)\net8.0\</_LanguageServerBinaries>
+    <_LanguageServerInstallDir>InstallDir:Common7\IDE\CommonExtensions\Microsoft\FSharp\Tools\LanguageServer</_LanguageServerInstallDir>
     <_SwrNewLine><![CDATA[
 ]]></_SwrNewLine>
   </PropertyGroup>
 
-  <!-- No fsi.deps.json: dotnet exec probes beside fsi.dll, so ship every dll. One item per block: MSBuild trims each item's leading whitespace. -->
+  <!-- No .deps.json files: dotnet exec probes beside the assembly, so ship every dll. One item per block: MSBuild trims each item's leading whitespace. -->
   <Target Name="_GenerateInteractiveSwrFileContents">
     <ItemGroup>
       <_InteractiveFile Include="$(_InteractiveBinaries)*.dll;$(_InteractiveBinaries)fsi.runtimeconfig.json" />
+      <_LanguageServerFile Include="$(_LanguageServerBinaries)*.dll;$(_LanguageServerBinaries)FSharp.Compiler.LanguageServer.runtimeconfig.json" />
+      <!-- The documentation that completion shows. -->
+      <_LanguageServerFile Include="$(_LanguageServerBinaries)FSharp.Core.xml;$(_LanguageServerBinaries)FSharp.Compiler.Interactive.Settings.xml" />
     </ItemGroup>
     <PropertyGroup>
       <_InteractiveBlock>folder "$(_InteractiveInstallDir)"$(_SwrNewLine)@(_InteractiveFile->'  file source="%(FullPath)"', '$(_SwrNewLine)')$(_SwrNewLine)</_InteractiveBlock>
+      <_LanguageServerBlock>folder "$(_LanguageServerInstallDir)"$(_SwrNewLine)@(_LanguageServerFile->'  file source="%(FullPath)"', '$(_SwrNewLine)')$(_SwrNewLine)</_LanguageServerBlock>
     </PropertyGroup>
     <ItemGroup>
       <_BuiltSwrLines Include="$(_InteractiveBlock)" />
+      <_BuiltSwrLines Include="$(_LanguageServerBlock)" />
     </ItemGroup>
   </Target>
 
@@ -73,12 +85,16 @@
     <ItemGroup>
       <_InteractiveSatellite Remove="@(_InteractiveSatellite)" />
       <_InteractiveSatellite Include="$(_InteractiveBinaries)$(_Language)\*.resources.dll" />
+      <_LanguageServerSatellite Remove="@(_LanguageServerSatellite)" />
+      <_LanguageServerSatellite Include="$(_LanguageServerBinaries)$(_Language)\*.resources.dll" />
     </ItemGroup>
     <PropertyGroup>
       <_InteractiveSatelliteBlock>folder "$(_InteractiveInstallDir)\$(_Language)"$(_SwrNewLine)@(_InteractiveSatellite->'  file source="%(FullPath)"', '$(_SwrNewLine)')$(_SwrNewLine)</_InteractiveSatelliteBlock>
+      <_LanguageServerSatelliteBlock>folder "$(_LanguageServerInstallDir)\$(_Language)"$(_SwrNewLine)@(_LanguageServerSatellite->'  file source="%(FullPath)"', '$(_SwrNewLine)')$(_SwrNewLine)</_LanguageServerSatelliteBlock>
     </PropertyGroup>
     <ItemGroup>
       <_BuiltSwrLines Include="$(_InteractiveSatelliteBlock)" Condition="'@(_InteractiveSatellite)' != ''" />
+      <_BuiltSwrLines Include="$(_LanguageServerSatelliteBlock)" Condition="'@(_LanguageServerSatellite)' != ''" />
     </ItemGroup>
     <PropertyGroup>
       <_Line>
