@@ -55,6 +55,14 @@ module internal Adapters =
         |> MethodInfo.GetMethodFromHandle
         :?> MethodInfo
 
+    /// Stands around the source of a 'for' whose elements hold a group that the query reads again after what is in the
+    /// 'for', and never reaches a provider: the translation does not continue the main chain there
+    let ReadsGroupLater (source: 'T) : 'T =
+        source
+
+    let ReadsGroupLaterMeth =
+        methodhandleof ReadsGroupLater |> MethodInfo.GetMethodFromHandle :?> MethodInfo
+
     // The following patterns are used to recognize object construction
     // using the 'new O(Prop1 = <e>, Prop2 = <e>)' syntax
 

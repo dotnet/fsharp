@@ -35,6 +35,8 @@ let private quotedLambda =
     [| Violation.RuntimeHelperCall "LeafExpressionConverter.QuotationToLambdaExpression"
        Violation.RuntimeHelperCall "LeafExpressionConverter.SubstHelper" |]
 
+let private numbers = [ 1; 2 ]
+
 let private nested operators =
     operators |> Array.map Violation.NestedInCollectionSelector
 
@@ -104,8 +106,9 @@ let private loops () =
           "for over two levels of navigation collections"
           (fun db -> query { for c in db.Customers do for o in c.Orders do for l in o.Lines do select (c.Name, o.Id, l.Id) })
           ordersWithLines
-      |> Scenario.violating (nested [| "SelectMany" |])
+      |> Scenario.flat [| "SelectMany"; "SelectMany"; "Select" |]
 
+      // The last two sources read nothing of the first one, so they are a query of their own
       Scenario.rows
           "three for"
           (fun db ->
@@ -118,6 +121,112 @@ let private loops () =
               })
           ordersWithLines
       |> Scenario.violating (nested [| "SelectMany" |])
+      |> Scenario.flat [| "SelectMany"; "Where"; "Select" |]
+
+      Scenario.rows
+          "for over a table, for over another one and its navigation collection"
+          (fun db -> query { for p in db.Products do for c in db.Customers do for o in c.Orders do select (p.Name, c.Name, o.Id) })
+          (fun data -> seq { for p in data.Products do for c in data.Customers do for o in c.Orders -> p.Name, c.Name, o.Id })
+      |> Scenario.violating (nested [| "SelectMany" |])
+
+      Scenario.rows
+          "for over a navigation collection, then over another table"
+          (fun db -> query { for c in db.Customers do for o in c.Orders do for p in db.Products do select (c.Name, o.Id, p.Name) })
+          (fun data -> seq { for c in data.Customers do for o in c.Orders do for p in data.Products -> c.Name, o.Id, p.Name })
+      |> Scenario.flat [| "SelectMany"; "SelectMany"; "Select" |]
+
+      // EF Core for SQL Server translates a sequence in memory where it is nested, and does not in the main chain
+      Scenario.rows
+          "for over a sequence in memory between two for"
+          (fun db ->
+              query {
+                  for c in db.Customers do
+                  for n in numbers do
+                  for o in c.Orders do
+                  select (c.Name, n, o.Id)
+              })
+          (fun data -> seq { for c in data.Customers do for n in numbers do for o in c.Orders -> c.Name, n, o.Id })
+      |> Scenario.violating (nested [| "SelectMany" |])
+
+      // EF Core cannot read the group again once the main chain has gone on from its elements
+      Scenario.rows
+          "group read again after a for over it and a join"
+          (fun db ->
+              query {
+                  for c in db.Customers do
+                  groupJoin o in db.Orders on (c.Id = o.CustomerId) into orders
+                  for o in orders do
+                  join l in db.Lines on (o.Id = l.OrderId)
+                  select (c.Name, orders.Count(), l.Id)
+              })
+          (fun data ->
+              seq {
+                  for c in data.Customers do
+                      for o in c.Orders do
+                          for l in o.Lines -> c.Name, c.Orders.Count, l.Id
+              })
+      |> Scenario.violating (nested [| "Join" |])
+
+      Scenario.rows
+          "for over a group and a join, the group not read again"
+          (fun db ->
+              query {
+                  for c in db.Customers do
+                  groupJoin o in db.Orders on (c.Id = o.CustomerId) into orders
+                  for o in orders do
+                  join l in db.Lines on (o.Id = l.OrderId)
+                  select (c.Name, o.Id, l.Id)
+              })
+          ordersWithLines
+      |> Scenario.flat [| "GroupJoin"; "SelectMany"; "Join"; "Select"; "Select" |]
+
+      Scenario.rows
+          "four for"
+          (fun db ->
+              query {
+                  for c in db.Customers do
+                  for o in c.Orders do
+                  for l in o.Lines do
+                  for p in db.Products do
+                  where (p.Id = l.ProductId)
+                  select (c.Name, l.Id, p.Name)
+              })
+          (fun data ->
+              seq {
+                  for c in data.Customers do
+                      for o in c.Orders do
+                          for l in o.Lines do
+                              for p in data.Products do
+                                  if p.Id = l.ProductId then yield c.Name, l.Id, p.Name
+              })
+      |> Scenario.flat [| "SelectMany"; "SelectMany"; "SelectMany"; "Where"; "Select" |]
+
+      Scenario.rows
+          "if then between three for"
+          (fun db ->
+              query {
+                  for c in db.Customers do
+                  where (c.Age > 26)
+                  for o in c.Orders do
+                  if o.Total > 4.0 then
+                      for l in o.Lines do
+                      yield (c.Name, l.Id)
+              })
+          (fun data ->
+              seq {
+                  for c in data.Customers do
+                      if c.Age > 26 then
+                          for o in c.Orders do
+                              if o.Total > 4.0 then
+                                  for l in o.Lines -> c.Name, l.Id
+              })
+      |> Scenario.flat [| "Where"; "SelectMany"; "Where"; "SelectMany"; "Select" |]
+
+      Scenario.rows
+          "yield! after two for"
+          (fun db -> query { for c in db.Customers do for o in c.Orders do yield! o.Lines })
+          (fun data -> Seq.ofArray data.Lines)
+      |> Scenario.flat [| "SelectMany"; "SelectMany" |]
 
       Scenario.rows
           "for after sortBy"
@@ -279,7 +388,7 @@ let private leftJoins () =
                        (if obj.ReferenceEquals(p, null) then "" else p.Name))
               })
           leftJoinedOrdersAndProducts
-      |> Scenario.violating (nested [| "GroupJoin"; "SelectMany" |])
+      |> Scenario.flat [| "GroupJoin"; "SelectMany"; "GroupJoin"; "SelectMany"; "Select" |]
 
       Scenario.rows
           "join after a left join"
@@ -292,6 +401,94 @@ let private leftJoins () =
                   select (c.Name, (if obj.ReferenceEquals(o, null) then -1 else o.Id), p.Name)
               })
           (leftJoinedOrdersAndProducts >> Seq.filter (fun (_, _, product) -> product <> ""))
+      |> Scenario.violating (nested [| "Join" |])
+
+      Scenario.rows
+          "two for after a left join"
+          (fun db ->
+              query {
+                  for c in db.Customers do
+                  leftOuterJoin o in db.Orders on (c.Id = o.CustomerId) into orders
+                  for o in orders do
+                  for l in db.Lines do
+                  where (not (obj.ReferenceEquals(o, null)) && l.OrderId = o.Id)
+                  select (c.Name, o.Id, l.Id)
+              })
+          ordersWithLines
+      |> Scenario.violating (nested [| "SelectMany" |])
+
+      Scenario.rows
+          "join after two for"
+          (fun db ->
+              query {
+                  for c in db.Customers do
+                  for o in c.Orders do
+                  join l in db.Lines on (o.Id = l.OrderId)
+                  select (c.Name, o.Id, l.Id)
+              })
+          ordersWithLines
+      |> Scenario.flat [| "SelectMany"; "Join"; "Select"; "Select" |]
+
+      Scenario.rows
+          "join after a for over tuples"
+          (fun db ->
+              query {
+                  for c in db.Customers do
+                  for (o, id) in (query { for o in db.Orders do select (o, o.Id) }) do
+                  join l in db.Lines on (id = l.OrderId)
+                  where (o.CustomerId = c.Id)
+                  select (c.Name, id, l.Id)
+              })
+          ordersWithLines
+      |> Scenario.flat [| "SelectMany"; "Join"; "Select"; "Where"; "Select" |]
+
+      Scenario.rows
+          "join on a tuple key after a for over tuples"
+          (fun db ->
+              query {
+                  for c in db.Customers do
+                  for (o, id) in (query { for o in db.Orders do select (o, o.Id) }) do
+                  join l in db.Lines on ((id, 1) = (l.OrderId, 1))
+                  where (o.CustomerId = c.Id)
+                  select (c.Name, id, l.Id)
+              })
+          ordersWithLines
+      |> Scenario.flat [| "SelectMany"; "Join"; "Select"; "Where"; "Select" |]
+
+      Scenario.rows
+          "join whose inner key uses an earlier variable"
+          (fun db ->
+              query {
+                  for c in db.Customers do
+                  for (o, id) in (query { for o in db.Orders do select (o, o.Id) }) do
+                  join l in db.Lines on ((id, o.CustomerId) = (l.OrderId, c.Id))
+                  select (c.Name, id, l.Id)
+              })
+          ordersWithLines
+      |> Scenario.violating [| yield! nested [| "Join" |]; yield! [| Violation.ReadsUnnamedMember "Tuple`2"; Violation.ReadsUnnamedMember "Tuple`2" |] |]
+
+      Scenario.rows
+          "groupJoin after two for"
+          (fun db ->
+              query {
+                  for c in db.Customers do
+                  for o in c.Orders do
+                  groupJoin l in db.Lines on (o.Id = l.OrderId) into lines
+                  select (c.Name, o.Id, lines.Count())
+              })
+          (fun data -> seq { for c in data.Customers do for o in c.Orders -> c.Name, o.Id, o.Lines.Count })
+      |> Scenario.flat [| "SelectMany"; "GroupJoin"; "Select"; "Select" |]
+
+      Scenario.rows
+          "join over a source that uses an earlier variable"
+          (fun db ->
+              query {
+                  for c in db.Customers do
+                  for o in c.Orders do
+                  join same in c.Orders on (o.Id = same.Id)
+                  select (c.Name, same.Id)
+              })
+          customersWithOrders
       |> Scenario.violating (nested [| "Join" |]) |]
 
 let private consumers () =
