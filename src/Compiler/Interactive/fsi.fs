@@ -1829,6 +1829,9 @@ type internal FsiDynamicCompiler
 
     let mutable delayedReferences = ResizeArray<_>()
 
+    let loadedReferences = ResizeArray<string>()
+    let loadedSourceFiles = ResizeArray<string>()
+
     let generateDebugInfo = tcConfigB.debuginfo
 
     let valuePrinter = FsiValuePrinter(fsi, outWriter)
@@ -2803,6 +2806,9 @@ type internal FsiDynamicCompiler
 
                 reraise ()
 
+        for resolution in resolutions do
+            loadedReferences.Add resolution.resolvedPath
+
         let istate =
             { addCcusToIncrementalEnv istate asms with
                 tcState = tcState.NextStateAfterIncrementalFragment(tcEnv)
@@ -3039,7 +3045,22 @@ type internal FsiDynamicCompiler
 
             let istate = fsiDynamicCompiler.ProcessDelayedReferences(ctok, istate)
 
-            fsiDynamicCompiler.EvalParsedSourceFiles(ctok, diagnosticsLogger, istate, inputs, m)
+            let istate =
+                fsiDynamicCompiler.EvalParsedSourceFiles(ctok, diagnosticsLogger, istate, inputs, m)
+
+            loadedSourceFiles.AddRange sourceFiles
+            istate
+
+    member _.TakeLoadedInputs() =
+        let inputs =
+            struct {|
+                References = loadedReferences.ToArray()
+                SourceFiles = loadedSourceFiles.ToArray()
+            |}
+
+        loadedReferences.Clear()
+        loadedSourceFiles.Clear()
+        inputs
 
     member _.GetBoundValues istate =
         let cenv =
@@ -3760,6 +3781,7 @@ type FsiInteractionProcessor
     ) =
 
     let mutable currState = initialInteractiveState
+    let mutable executedLength = 0
     let event = Control.Event<unit>()
 
     let setCurrState s =
@@ -4409,6 +4431,8 @@ type FsiInteractionProcessor
             |> fst
         )
 
+    member _.ExecutedLength = executedLength
+
     member _.EvalInteraction(ctok, sourceText, scriptFileName, diagnosticsLogger, ?cancellationToken) =
         let cancellationToken = defaultArg cancellationToken CancellationToken.None
         use _ = UseBuildPhase BuildPhase.Interactive
@@ -4419,6 +4443,8 @@ type FsiInteractionProcessor
 
         let tokenizer =
             fsiStdinLexerProvider.CreateBufferLexer(scriptFileName, lexbuf, diagnosticsLogger)
+
+        executedLength <- 0
 
         // The text may hold several interactions, as standard input would. Each one that completes
         // is committed before the next is parsed, so that a failure later in the text keeps what ran
@@ -4439,15 +4465,18 @@ type FsiInteractionProcessor
                 | status -> status
 
             match status with
-            | Completed value when
-                diagnosticsLogger.ErrorCount = errorsBefore
-                && not tokenizer.LexBuffer.IsPastEndOfStream
-                ->
-                if cancellationToken.IsCancellationRequested then
-                    istate, CtrlC
+            | Completed value when diagnosticsLogger.ErrorCount = errorsBefore ->
+                if tokenizer.LexBuffer.IsPastEndOfStream then
+                    executedLength <- sourceText.Length
+                    istate, status
                 else
-                    setCurrState istate
-                    run istate value
+                    executedLength <- tokenizer.LexBuffer.EndPos.AbsoluteOffset
+
+                    if cancellationToken.IsCancellationRequested then
+                        istate, CtrlC
+                    else
+                        setCurrState istate
+                        run istate value
             | _ -> istate, status
 
         run currState None |> commitResult
@@ -4992,6 +5021,10 @@ type FsiEvaluationSession
 
     /// A host calls this to get the active language ID if provided by fsi-server-lcid
     member _.LCID = fsiOptions.FsiLCID
+
+    member _.TakeLoadedInputs() = fsiDynamicCompiler.TakeLoadedInputs()
+
+    member _.ExecutedLength = fsiInteractionProcessor.ExecutedLength
 
     member _.JsonRpcServerPipeName = fsiOptions.JsonRpcServerPipeName
 

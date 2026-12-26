@@ -164,6 +164,9 @@ let private toExecutionResult
                 }
             | None -> Unchecked.defaultof<ExceptionInfo>
         values = values
+        executedCode = ""
+        references = [||]
+        sourceFiles = [||]
         workingDirectory = Directory.GetCurrentDirectory()
     }
 
@@ -299,7 +302,8 @@ type internal FsiRpcTarget
         with _ ->
             ()
 
-    let runInteraction (code: string) (scriptPath: string) =
+    /// The prefix is a line directive of our own, which the host does not get back.
+    let runInteraction (prefix: string) (code: string) (scriptPath: string) =
         let cancellation = new CancellationTokenSource()
 
         lock interruptLock (fun () -> currentCancellation <- cancellation)
@@ -308,10 +312,16 @@ type internal FsiRpcTarget
             values.Clear()
 
             let outcome, diagnostics =
-                evaluateOnEventLoop (fun () -> fsiSession.EvalInteractionNonThrowing(code, scriptPath, cancellation.Token))
+                evaluateOnEventLoop (fun () -> fsiSession.EvalInteractionNonThrowing(prefix + code, scriptPath, cancellation.Token))
 
             flushConsole ()
-            toExecutionResult outcome diagnostics (values.ToArray()) cancellation.IsCancellationRequested
+            let loaded = fsiSession.TakeLoadedInputs()
+
+            { toExecutionResult outcome diagnostics (values.ToArray()) cancellation.IsCancellationRequested with
+                executedCode = code.Substring(0, max 0 (fsiSession.ExecutedLength - prefix.Length))
+                references = loaded.References
+                sourceFiles = loaded.SourceFiles
+            }
         finally
             lock interruptLock (fun () -> currentCancellation <- null)
             cancellation.Dispose()
@@ -338,13 +348,13 @@ type internal FsiRpcTarget
 
         completion.Task
 
-    /// Prefix the submitted text with a line directive so that diagnostics point back at the
-    /// editor's own file and line rather than at the position within the submission.
-    let positionInteraction (code: string) (sourcePath: string) (startLine: Nullable<int>) =
+    /// The line directive that makes diagnostics point back at the editor's own file and line rather
+    /// than at the position within the submission.
+    let lineDirective (sourcePath: string) (startLine: Nullable<int>) =
         if String.IsNullOrEmpty sourcePath || not startLine.HasValue then
-            code
+            ""
         else
-            $"# {startLine.Value} {verbatimString sourcePath}\n{code}"
+            $"# {startLine.Value} {verbatimString sourcePath}\n"
 
     /// Refuse anything that arrives before the handshake, so that a mis-sequenced host gets a clear
     /// answer rather than an obscure failure later on.
@@ -372,7 +382,7 @@ type internal FsiRpcTarget
         require (not (isNull request.code)) "'code' is required."
         require (not request.startLine.HasValue || request.startLine.Value >= 1) "'startLine' must be at least one."
 
-        let text = positionInteraction request.code request.sourcePath request.startLine
+        let prefix = lineDirective request.sourcePath request.startLine
 
         let scriptPath =
             if String.IsNullOrEmpty request.sourcePath then
@@ -380,7 +390,7 @@ type internal FsiRpcTarget
             else
                 request.sourcePath
 
-        queueInteraction (fun () -> runInteraction text scriptPath)
+        queueInteraction (fun () -> runInteraction prefix request.code scriptPath)
 
     member _.ExecuteFile(request: ExecuteFileRequest) : Task<ExecutionResult> =
         requireInitialized ()
@@ -388,7 +398,7 @@ type internal FsiRpcTarget
 
         // Routed through #load so that the file joins the session the same way it would from a
         // script, rather than being replayed as anonymous text.
-        queueInteraction (fun () -> runInteraction $"#load {verbatimString request.path}" request.path)
+        queueInteraction (fun () -> runInteraction "" $"#load {verbatimString request.path}" request.path)
 
     /// Apply the host's notion of where to look for sources and references, expressed as the
     /// directives a script would use.
@@ -421,7 +431,9 @@ type internal FsiRpcTarget
                 toExecutionResult (Choice1Of2 None) [||] [||] false
             else
                 let previousDirectory = Directory.GetCurrentDirectory()
-                let result = runInteraction (String.Join("\n", directives)) DefaultInteractionName
+
+                let result =
+                    runInteraction "" (String.Join("\n", directives)) DefaultInteractionName
 
                 if result.success && not (String.IsNullOrWhiteSpace request.workingDirectory) then
                     try
@@ -431,7 +443,7 @@ type internal FsiRpcTarget
                             workingDirectory = Directory.GetCurrentDirectory()
                         }
                     with e ->
-                        runInteraction $"#silentCd {verbatimString previousDirectory}" DefaultInteractionName
+                        runInteraction "" $"#silentCd {verbatimString previousDirectory}" DefaultInteractionName
                         |> ignore
 
                         toExecutionResult (Choice2Of2 e) [||] [||] false
