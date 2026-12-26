@@ -534,19 +534,23 @@ module LeafExpressionConverter =
         | :? UnaryExpression as conversion -> isUpcast conversion && isElementRead letVariables conversion.Operand
         | _ -> false
 
+    /// A conversion between primitive types that runs no code of the user's and cannot fail
+    let isPrimitiveConversion (conversion: UnaryExpression) =
+        conversion.NodeType = ExpressionType.Convert
+        && (match conversion.Method with
+            | null -> true
+            | _ -> false)
+        && conversion.Type.IsPrimitive
+        && conversion.Operand.Type.IsPrimitive
+
     /// An operand of arithmetic that a 'let' may give way to: a constant or the data a lambda is given, as a number
     /// of another type if it has to be. Not arithmetic itself, so that a value does not grow with every 'let' that
     /// builds on it.
     let isOperand (letVariables: ParameterExpression list) (expr: Expression) =
         match expr with
         | :? ConstantExpression -> true
-        | :? UnaryExpression as conversion when conversion.NodeType = ExpressionType.Convert ->
-            (match conversion.Method with
-             | null -> true
-             | _ -> false)
-            && conversion.Type.IsPrimitive
-            && conversion.Operand.Type.IsPrimitive
-            && (conversion.Operand :? ConstantExpression || isElementRead letVariables conversion.Operand)
+        | :? UnaryExpression as conversion when isPrimitiveConversion conversion ->
+            conversion.Operand :? ConstantExpression || isElementRead letVariables conversion.Operand
         | _ -> isElementRead letVariables expr
 
     /// A constant integer of a fixed width other than 0, which fails a division, and -1, which overflows the division of
@@ -616,6 +620,25 @@ module LeafExpressionConverter =
                    isPlainValueType argument.Type
                    && (argument :? ConstantExpression || isElementRead letVariables argument))
         | _ -> isElementRead letVariables expr
+
+    /// The number of operations in an expression that is plain arithmetic, of any depth, on constants and on the data a
+    /// lambda is given. ValueNone for any other expression.
+    let rec arithmeticOperations (letVariables: ParameterExpression list) (expr: Expression) =
+        match expr with
+        | :? BinaryExpression as arithmetic when isPlainArithmetic arithmetic ->
+            match arithmeticOperations letVariables arithmetic.Left, arithmeticOperations letVariables arithmetic.Right with
+            | ValueSome left, ValueSome right -> ValueSome (left + right + 1)
+            | _ -> ValueNone
+        | _ when isOperand letVariables expr -> ValueSome 0
+        | :? UnaryExpression as conversion when isPrimitiveConversion conversion -> arithmeticOperations letVariables conversion.Operand
+        | _ -> ValueNone
+
+    /// Whether the expression is plain arithmetic, of a size that can be repeated where a nested lambda mentions it. The
+    /// bound keeps a value from growing with every 'let' that builds on it.
+    let isSmallArithmetic letVariables expr =
+        match arithmeticOperations letVariables expr with
+        | ValueSome operations -> operations <= 16
+        | ValueNone -> false
 
     /// Whether the read of the variable is the first thing that evaluating the expression does, on every path:
     /// before it come only constants and reads of other variables. The value of the variable can then be
@@ -813,6 +836,21 @@ module LeafExpressionConverter =
                 finder.Visit bound |> ignore
                 finder.Found
             | None -> false)
+
+    /// Whether a nested lambda that is converted from its quotation reads one of the variables, directly or through a
+    /// 'let' whose value reads it
+    let rec isReadByNestedLambda (variables: Var list) (expr: Expr) =
+        let isFreeIn (expr: Expr) = expr.GetFreeVars() |> Seq.exists (fun free -> List.contains free variables)
+
+        match expr with
+        | QuotationToLambdaExpressionQ (None, _, [ QuoteTyped (NewDelegate _ as lambda) ]) -> isFreeIn lambda
+        | Let (v, e, body) ->
+            isReadByNestedLambda variables e
+            || isReadByNestedLambda (if isFreeIn e then v :: variables else variables) body
+        | ExprShape.ShapeVar _ -> false
+        | ExprShape.ShapeLambda (_, body) -> isReadByNestedLambda variables body
+        | ExprShape.ShapeCombination (_, args) -> args |> List.exists (isReadByNestedLambda variables)
+
     /// Convert F# quotations to LINQ expression trees.
     /// A more polished LINQ-Quotation translator will be published
     /// concert with later versions of LINQ.
@@ -1215,7 +1253,11 @@ module LeafExpressionConverter =
             // The Coerce case drops reference upcasts, and uses of the variable may need its own type.
             let value () = if Type.op_Equality (eP.Type, v.Type) then eP else Expression.Convert (eP, v.Type) |> asExpr
 
-            let isReadValue = mayGiveWay && isRead env.letVariables eP
+            // A nested lambda that reads arithmetic on a parameter can only be quoted if it gets the arithmetic itself: the
+            // call that converts it at run time would depend on the parameter through the value.
+            let isReadValue =
+                mayGiveWay
+                && (isRead env.letVariables eP || (isSmallArithmetic env.letVariables eP && isReadByNestedLambda [ v ] b))
             // The body is converted only once on every path: converted twice, it would double for every let around it
             let convertWith (value: Expression) = ConvExprToLinqInContext { env with varEnv = Map.add v value env.varEnv } b
             // Create a block with the variable declaration, initial assignment, and body
