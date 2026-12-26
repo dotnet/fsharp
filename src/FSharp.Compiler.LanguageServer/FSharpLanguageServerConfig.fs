@@ -8,6 +8,9 @@ type FSharpLanguageServerFeatures =
         SemanticTokens: bool
         /// Gives documents that no registered project contains (scripts, loose files) a project of their own.
         SyntheticProjects: bool
+        Completion: bool
+        Hover: bool
+        SignatureHelp: bool
     }
 
     static member Default =
@@ -15,6 +18,9 @@ type FSharpLanguageServerFeatures =
             Diagnostics = true
             SemanticTokens = true
             SyntheticProjects = true
+            Completion = true
+            Hover = true
+            SignatureHelp = true
         }
 
 /// How scripts outside any project are checked, matching the F# Interactive settings.

@@ -294,7 +294,10 @@ internal class FSharpLanguageServerProvider : LanguageServerProvider
             new FSharpLanguageServerFeatures(
                 diagnostics: false,
                 semanticTokens: true,
-                syntheticProjects: true
+                syntheticProjects: true,
+                completion: false,
+                hover: false,
+                signatureHelp: false
                 ));
         _semanticTokensEnabled = serverConfig.EnabledFeatures.SemanticTokens;
 

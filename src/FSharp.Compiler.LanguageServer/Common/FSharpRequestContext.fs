@@ -24,6 +24,13 @@ type internal RequestDocument =
         Header: string
     }
 
+    /// The document in the snapshot.
+    member this.SourceFile =
+        this.Snapshot
+        |> Option.bind (fun snapshot ->
+            snapshot.SourceFiles
+            |> Array.tryFind (fun file -> String.Equals(file.FileName, this.Uri.LocalPath, StringComparison.Ordinal)))
+
 type FSharpRequestContext
     private
     (
@@ -39,6 +46,26 @@ type FSharpRequestContext
 
     /// The document state captured when the request was dequeued, if its handler identifies a text document.
     member internal _.Document = document
+
+    /// The state captured when the request was dequeued, or the current one for a handler that did not ask for it.
+    member internal this.GetDocument(textDocument: TextDocumentIdentifier) =
+        match document with
+        | Some document -> document
+        | None -> Task.FromResult(this.CaptureDocument textDocument)
+
+    member internal _.GetParsingOptions(document: RequestDocument) =
+        document.Snapshot
+        |> Option.map (fun snapshot ->
+            let options, _ =
+                // Should these be cached somewhere?
+                workspace.Checker.GetParsingOptionsFromCommandLineArgs(
+                    [ document.Uri.LocalPath ],
+                    snapshot.ProjectConfig.CommandLineOptions,
+                    isInteractive = snapshot.UseScriptResolutionRules,
+                    isEditing = true
+                )
+
+            options)
 
     member internal this.CaptureDocument(textDocument: TextDocumentIdentifier) =
         let explicitContext = tryGetProjectContext textDocument

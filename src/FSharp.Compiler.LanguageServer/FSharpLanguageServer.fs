@@ -98,6 +98,7 @@ type FSharpLanguageServer
                 .AddSingleton<IMethodHandler, DocumentStateHandler>()
                 .AddSingleton<IMethodHandler, LanguageFeaturesHandler>()
                 .AddSingleton<IMethodHandler, SemanticTokensHandler>()
+                .AddSingleton<IMethodHandler, IntelliSenseHandler>()
                 .AddSingleton<IMethodHandler, ProjectContextsHandler>()
                 .AddSingleton<IMethodHandler, ActiveProjectContextHandler>()
                 .AddSingleton<IMethodHandler, InteractiveSessionHandler>()
