@@ -1144,6 +1144,8 @@ module Query =
           InnerResultConv: ConversionDescription -> ConversionDescription
           /// For a 'leftOuterJoin', the element type of the group, which the query sees through 'DefaultIfEmpty'
           DefaultedGroupElementTy: Type voption
+          /// Whether a 'leftOuterJoin' may give the group as the join produced it
+          PassesGroupOn: bool
           QTy: Type
           OuterSource: Expr
           InnerSource: Expr
@@ -1162,6 +1164,7 @@ module Query =
                 { Make = make
                   InnerResultConv = innerResultConv
                   DefaultedGroupElementTy = defaultedGroupElementTy
+                  PassesGroupOn = true
                   QTy = qTy
                   OuterSource = outerSource
                   InnerSource = innerSource
@@ -1465,13 +1468,7 @@ module Query =
         and countResult (result: Expr) =
             match result with
             | Let (_, value, body) -> (if isCarried value then 0 else count false value) + countResult body
-            | NewTuple items ->
-                items
-                |> List.map (function
-                    // The group of a 'leftOuterJoin'
-                    | Call (None, methodInfo, [ group ]) when isCarried group && methodInfo.Name = "DefaultIfEmpty" -> group
-                    | item -> item)
-                |> countCarrying
+            | NewTuple items -> countCarrying items
             | _ -> count false result
 
         and countCarrying items =
@@ -1588,6 +1585,10 @@ module Query =
         // printfn "TransInner: %A" tm
         match immutQuery with
 
+        // A provider does not find the group of a 'leftOuterJoin' again after a 'for' over it, unless it is defaulted where the join gives it
+        | CallReadsGroupLater (CallJoinLike join) ->
+            TransOuterSourceAndJoin check { join with PassesGroupOn = false }
+
         // Look through coercions, e.g. to IEnumerable
         | Coerce (expr, _)
         | CallReadsGroupLater expr ->
@@ -1602,7 +1603,7 @@ module Query =
         // rewrite has had the custom operator translation mechanism applied. In this case, the
         // body of the "for" will simply contain "yield".
 
-        | CallQueryBuilderFor (_, GenericArgs [_; qTy; immutResElemTy; _], [MayReadGroupLater(immutSource, mayContinue); Lambda(immutSelectorVar, immutSelector) ]) ->
+        | CallQueryBuilderFor (_, GenericArgs [_; qTy; immutResElemTy; _], [MayReadGroupLater(_, mayContinue) as immutSource; Lambda(immutSelectorVar, immutSelector) ]) ->
 
             let mutSource, sourceConv = TransInner CanEliminate.Yes check immutSource
 
@@ -1658,6 +1659,7 @@ module Query =
                     // Expanded first: the lets that take a tuple of the outer element apart are only removed while they read 'tupledArg'
                     let join =
                         { join with
+                            PassesGroupOn = mayContinueAfter
                             OuterKeyVar = immutPairVar
                             OuterKeySelector = readFromPair join.OuterKeyVar (MacroExpand join.OuterKeySelector)
                             OuterResultVar = immutPairVar
@@ -1672,7 +1674,7 @@ module Query =
                 //
                 // query.For (source, (fun selectorVar -> query.For (inner, (fun innerVar -> body)))) @>, where body is more than a projection
                 //    ~~> TRANS(query.For (source.SelectMany(fun selectorVar -> inner, (fun selectorVar innerVar -> (selectorVar, innerVar))), (fun (selectorVar, innerVar) -> body)))
-                | CallQueryBuilderFor (_, _, [ MayReadGroupLater (immutInnerSource, mayContinueAfter); Lambda (immutInnerVar, immutBody) ])
+                | CallQueryBuilderFor (_, _, [ MayReadGroupLater (_, mayContinueAfter) as immutInnerSource; Lambda (immutInnerVar, immutBody) ])
                       when not (ForBodyIsProjection immutBody) && continues.Value ->
 
                     let mutPairs, pairConv, immutPairVar, readFromPair = TransPairs check chainName (mutSource, sourceConv, immutSelectorVar) (immutInnerSource, immutInnerVar)
@@ -1827,8 +1829,7 @@ module Query =
             TransInnerResult.Other(MakeGroupValBy(qTyIsIQueryable qTy, mutVar1.Type, mutKeySelector.Type, mutElementSelector.Type, mutSource, mutVar2, mutKeySelector, mutVar1, mutElementSelector)), conv
 
         | CallJoinLike join ->
-            let mutOuterSource, outerSourceConv = TransInnerAndCommit CanEliminate.Yes check join.OuterSource
-            TransJoin check (qTyIsIQueryable join.QTy) (mutOuterSource, outerSourceConv) join
+            TransOuterSourceAndJoin check join
 
         | LetExprReduction reduced ->
             TransInner canElim check reduced
@@ -1918,6 +1919,10 @@ module Query =
         | _ ->
             e, NoConv
 
+    and TransOuterSourceAndJoin check (join: JoinLike) =
+        let mutOuterSource, outerSourceConv = TransInnerAndCommit CanEliminate.Yes check join.OuterSource
+        TransJoin check (qTyIsIQueryable join.QTy) (mutOuterSource, outerSourceConv) join
+
     and TransJoin check isIQ (mutOuterSource, outerSourceConv) (join: JoinLike) =
 
         let mutInnerSource, innerSourceConv = TransInnerAndCommit CanEliminate.Yes check join.InnerSource
@@ -1953,7 +1958,7 @@ module Query =
                     | _ -> false
                 let readDefaulted (e: Expr) = e.Substitute (fun v -> if v = group then Some (MakeDefaultIfEmpty ([groupElementTy], [Expr.Var group])) else None)
                 match elementSelector, innerSourceConv with
-                | NewTuple args, NoConv when not elementSelector.Type.IsValueType && List.exists isGroup args ->
+                | NewTuple args, NoConv when join.PassesGroupOn && not elementSelector.Type.IsValueType && List.exists isGroup args ->
                     Expr.NewTuple (args |> List.map (fun arg -> if isGroup arg then arg else readDefaulted arg)), List.map isGroup args
                 | _ -> readDefaulted elementSelector, []
 
