@@ -28,7 +28,15 @@ type TestRpcClient(jsonRpc, rpcTrace, workspace, initializeResult: InitializeRes
 
     member _.RpcTrace = rpcTrace.ToString()
 
-let createLanguageServerWithServices
+let private defaultCapabilities =
+    ClientCapabilities(
+        Workspace =
+            WorkspaceClientCapabilities(
+                SemanticTokens = SemanticTokensWorkspaceSetting(RefreshSupport = true),
+                Diagnostics = DiagnosticWorkspaceSetting(RefreshSupport = true)))
+
+let createLanguageServerWithCapabilities
+    capabilities
     (workspace: FSharpWorkspace)
     (config: FSharpLanguageServerConfig option)
     (configureClient: JsonRpc -> unit)
@@ -59,12 +67,7 @@ let createLanguageServerWithServices
         InitializeParams(
             ProcessId = Process.GetCurrentProcess().Id,
             RootUri = Uri("file:///c:/temp"),
-            Capabilities =
-                ClientCapabilities(
-                    Workspace =
-                        WorkspaceClientCapabilities(
-                            SemanticTokens = SemanticTokensWorkspaceSetting(RefreshSupport = true),
-                            Diagnostics = DiagnosticWorkspaceSetting(RefreshSupport = true))),
+            Capabilities = capabilities,
             InitializationOptions = None
         )
 
@@ -75,6 +78,9 @@ let createLanguageServerWithServices
         let! response = jsonRpc.InvokeWithParameterObjectAsync<InitializeResult>("initialize", initializeParams)
         return TestRpcClient(jsonRpc, rpcTrace, workspace, response)
     }
+
+let createLanguageServerWithServices workspace config configureClient configureServices =
+    createLanguageServerWithCapabilities defaultCapabilities workspace config configureClient configureServices
 
 let createLanguageServerWithClient workspace config configureClient =
     createLanguageServerWithServices workspace config configureClient ignore

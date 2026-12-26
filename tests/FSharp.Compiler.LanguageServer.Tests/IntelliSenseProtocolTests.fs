@@ -3,6 +3,7 @@ module LanguageServer.IntelliSenseProtocolTests
 open System
 open Xunit
 
+open FSharp.Compiler.CodeAnalysis.Workspace
 open LanguageServer.ProtocolHelpers
 open Microsoft.VisualStudio.LanguageServer.Protocol
 
@@ -15,12 +16,18 @@ let private atMarker (text: string) =
     text.Remove(offset, 2), Position(before.Length - 1, before[before.Length - 1].Length)
 
 /// Opens the text in a project of its own.
-let private openAtMarker text =
+let private openAtMarkerIn client text =
     task {
-        let! client = initializeLanguageServer None
         let content, position = atMarker text
         let uri = setupSingleFileProject client content
         do! openDocument client uri content 1
+        return uri, position
+    }
+
+let private openAtMarker text =
+    task {
+        let! client = initializeLanguageServer None
+        let! uri, position = openAtMarkerIn client text
         return client, uri, position
     }
 
@@ -73,6 +80,37 @@ let ``Completion of a new word offers names in scope and keywords`` () =
 
         let! description = describe client "say hello" items
         Assert.EndsWith("Says `hello` to `name`.", description, StringComparison.Ordinal)
+    }
+
+[<Theory>]
+[<InlineData(true, CompletionItemKind.Namespace, CompletionItemKind.Delegate, CompletionItemKind.ExtensionMethod)>]
+[<InlineData(false, CompletionItemKind.Module, CompletionItemKind.Function, CompletionItemKind.Method)>]
+let ``Completion uses the kinds of Visual Studio only for a client that names them`` namesThem ``namespace`` ``delegate`` extension =
+    task {
+        let capabilities = ClientCapabilities()
+
+        if namesThem then
+            capabilities.TextDocument <-
+                TextDocumentClientCapabilities(
+                    Completion =
+                        CompletionSetting(CompletionItemKind = CompletionItemKindSetting(ValueSet = Enum.GetValues<CompletionItemKind>())))
+
+        let kindIn text name =
+            task {
+                let! client = createLanguageServerWithCapabilities capabilities (FSharpWorkspace()) None ignore ignore
+                let! uri, position = openAtMarkerIn client text
+                let! items = complete client uri position
+                return (items |> Array.find (fun item -> item.Label = name)).Kind
+            }
+
+        let! kind = kindIn "module M\nlet r = System.$$" "IO"
+        Assert.Equal(``namespace``, kind)
+
+        let! kind = kindIn "module M\nlet r = System.$$" "Action"
+        Assert.Equal(``delegate``, kind)
+
+        let! kind = kindIn "module M\nopen System.Linq\nlet r = [ 1 ].$$" "Select"
+        Assert.Equal(extension, kind)
     }
 
 [<Theory>]
