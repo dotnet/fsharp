@@ -391,7 +391,7 @@ type internal FSharpPackage() as this =
             true
         )
 
-#if DEBUG1
+#if DEBUG
     let flushTelemetry = DebugHelpers.FSharpServiceTelemetry.otelExport ()
 #endif
 
