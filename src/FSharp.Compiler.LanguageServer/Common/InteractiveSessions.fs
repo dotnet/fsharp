@@ -460,7 +460,7 @@ type InteractiveSessions
 /// Converts positions in the document that is checked to positions in the client's text.
 module internal InteractiveInput =
 
-    let private lineCount (header: string) =
+    let lineCount (header: string) =
         MemoryExtensions.Count(header.AsSpan(), '\n')
 
     let source (header: string) (source: ISourceText) =

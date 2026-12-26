@@ -25,6 +25,7 @@
 		<Compile Include="SemanticTokensProtocolTests.fs" />
 		<Compile Include="SyntheticProjectsProtocolTests.fs" />
 		<Compile Include="InteractiveSessionProtocolTests.fs" />
+		<Compile Include="IntelliSenseProtocolTests.fs" />
 		<Compile Include="TelemetryProtocolTests.fs" />
 	</ItemGroup>
 

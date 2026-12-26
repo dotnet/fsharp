@@ -19,6 +19,8 @@ module Utils =
 
     type LspPosition = Microsoft.VisualStudio.LanguageServer.Protocol.Position
     type LspRange = Microsoft.VisualStudio.LanguageServer.Protocol.Range
+    type LspCompletionItem = Microsoft.VisualStudio.LanguageServer.Protocol.CompletionItem
+    type LspCompletionItemKind = Microsoft.VisualStudio.LanguageServer.Protocol.CompletionItemKind
 
     /// How the file system compares paths.
     let pathComparison =

@@ -52,7 +52,8 @@ let private errors (client: TestRpcClient) uri =
                       $"{item.Code.Value.Second} ({item.Range.Start.Line},{item.Range.Start.Character})" ]
     }
 
-let private sessionWith submissions =
+/// A session that ran the submissions, and the uri of its next input.
+let sessionWith submissions =
     task {
         let! client = initializeLanguageServer None
         do! start client null

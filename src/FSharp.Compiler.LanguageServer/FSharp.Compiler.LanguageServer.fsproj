@@ -51,9 +51,11 @@
 		<Compile Include="Common\SemanticTokensResultCache.fs" />
 		<Compile Include="Common\SyntheticProjects.fs" />
 		<Compile Include="Common\InteractiveSessions.fs" />
+		<Compile Include="Common\Descriptions.fs" />
 		<Compile Include="Common\FSharpRequestContext.fs" />
 		<Compile Include="Handlers\LanguageFeaturesHandler.fs" />
 		<Compile Include="Handlers\SemanticTokensHandler.fs" />
+		<Compile Include="Handlers\IntelliSenseHandler.fs" />
 		<Compile Include="Handlers\ProjectContextsHandler.fs" />
 		<Compile Include="Handlers\InteractiveSessionHandler.fs" />
 		<Compile Include="Handlers\DocumentStateHandler.fs" />
