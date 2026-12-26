@@ -485,6 +485,24 @@ type FinalProjectionTests() =
             | argument -> failwith $"Expected a quoted lambda, got {argument}"
         | expression -> failwith $"Expected the last operator to be a Select, got {expression}"
 
+    /// How many of the constructor calls in the last Select of a query name their members, and how many do not.
+    static let countConstructions (query: Db -> IQueryable<'T>) =
+        let construction = lastConstruction query
+        let mutable named = 0
+        let mutable unnamed = 0
+
+        let visitor =
+            { new ExpressionVisitor() with
+                override _.VisitNew node =
+                    match node.Members with
+                    | null -> unnamed <- unnamed + 1
+                    | _ -> named <- named + 1
+
+                    base.VisitNew node }
+
+        visitor.Visit construction |> ignore
+        struct {| Named = named; Unnamed = unnamed |}
+
     [<Fact>]
     member _.``A tuple that a query selects names its members``() =
         let construction =
@@ -543,3 +561,45 @@ type FinalProjectionTests() =
 
         Assert.Null construction.Members
         Assert.Equal(2, construction.Arguments.Count)
+
+    // The items after the seventh are in a tuple of their own
+    [<Fact>]
+    member _.``A tuple of eight that a query selects after the group of a leftOuterJoin does not name its members``() =
+        let constructions =
+            countConstructions (fun db ->
+                query {
+                    for c in db.Customers do
+                    for o in c.Orders do
+                    join d in db.Customers on (c.City = d.City)
+                    leftOuterJoin p in db.Products on (d.Id = p.Id) into products
+                    for p in products do
+                    select (c.Name, o.Id, d.Name, (if isNull p then "" else p.Name), c.Id, d.Id, o.CustomerId, c.City)
+                })
+
+        Assert.Equal(struct {| Named = 0; Unnamed = 2 |}, constructions)
+
+    [<Fact>]
+    member _.``Tuples and records in a tuple that a query selects after the group of a leftOuterJoin do not name their members``() =
+        let constructions =
+            countConstructions (fun db ->
+                query {
+                    for c in db.Customers do
+                    for o in c.Orders do
+                    leftOuterJoin p in db.Products on (c.Id = p.Id) into products
+                    for p in products do
+                    select (o.Id, (p.Name, c.Id), { PersonName = c.Name; PersonAge = o.Id })
+                })
+
+        Assert.Equal(struct {| Named = 0; Unnamed = 3 |}, constructions)
+
+    [<Fact>]
+    member _.``A tuple of eight that a query selects names the members of both of its tuples``() =
+        let constructions =
+            countConstructions (fun db ->
+                query {
+                    for c in db.Customers do
+                    for o in c.Orders do
+                    select (c.Name, o.Id, c.Id, o.CustomerId, c.City, c.Age, o.Id, c.Name)
+                })
+
+        Assert.Equal(struct {| Named = 2; Unnamed = 0 |}, constructions)

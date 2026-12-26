@@ -767,20 +767,30 @@ module Query =
             | ExprShape.ShapeLambda(_, body) -> ChainCarriesSequence body
             | ExprShape.ShapeCombination(_, args) -> List.exists ChainCarriesSequence args)
 
-    /// The tuple or record that the selector builds, as a constructor call that names no member. EF Core 10 fails
-    /// with "Nullable object must have a value" on a query whose items carry such a group when its last Select names
-    /// the members it builds, as a C# anonymous type does, so that Select is built the way it was before the members
-    /// were named.
-    let WithoutMemberNames (body: Expr) =
+    /// The tuple or record that the selector builds, and the tuples and records it holds as items, as constructor calls
+    /// that name no member. EF Core 10 fails with "Nullable object must have a value" on a query whose items carry such a
+    /// group when its last Select names the members it builds, as a C# anonymous type does, so that Select is built the way
+    /// it was before the members were named.
+    let rec WithoutMemberNames (body: Expr) =
         match body with
         | Patterns.NewTuple args
         | Patterns.NewStructTuple args ->
-            match Microsoft.FSharp.Reflection.FSharpValue.PreComputeTupleConstructorInfo body.Type with
-            | ctor, None -> Expr.NewObject(ctor, args)
-            | _ -> body
+            // A tuple of eight items or more keeps the ones after the seventh in a tuple of their own
+            let rec construct (tupleTy: Type) (args: Expr list) =
+                match Microsoft.FSharp.Reflection.FSharpValue.PreComputeTupleConstructorInfo tupleTy with
+                | ctor, None -> Expr.NewObject(ctor, args)
+                | ctor, Some restTy ->
+                    let items, rest = List.splitAt 7 args
+                    Expr.NewObject(ctor, [ yield! items; construct restTy rest ])
+
+            construct body.Type (List.map WithoutMemberNames args)
         | Patterns.NewRecord(recordTy, args) ->
+            let args = List.map WithoutMemberNames args
             let ctor = Microsoft.FSharp.Reflection.FSharpValue.PreComputeRecordConstructorInfo(recordTy, System.Reflection.BindingFlags.Public ||| System.Reflection.BindingFlags.NonPublic)
-            if ctor.IsPublic then Expr.NewObject(ctor, args) else body
+            if ctor.IsPublic then Expr.NewObject(ctor, args) else Expr.NewRecord(recordTy, args)
+        | Patterns.Let(v, value, body) -> Expr.Let(v, value, WithoutMemberNames body)
+        | Patterns.IfThenElse(guard, thenBranch, elseBranch) ->
+            Expr.IfThenElse(guard, WithoutMemberNames thenBranch, WithoutMemberNames elseBranch)
         | _ -> body
 
     let MakeSelect =
