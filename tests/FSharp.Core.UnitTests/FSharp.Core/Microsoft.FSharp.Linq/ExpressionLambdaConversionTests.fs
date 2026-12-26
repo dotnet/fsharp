@@ -10,6 +10,9 @@ open Xunit
 open Microsoft.FSharp.Linq.RuntimeHelpers
 open Microsoft.FSharp.Quotations
 
+type LinqExpr =
+    static member FromFunc<'T, 'U>(e: Expression<Func<'T, 'U>>) = e
+
 type private Counter() =
     let mutable calls = 0
     member _.Calls = calls
@@ -56,6 +59,55 @@ let ``Assigned mutable variable stays a block in an expression lambda`` () =
 
     Assert.Equal(ExpressionType.Block, (bodyOf lambda).NodeType)
     Assert.Equal(6, lambda.Compile().Invoke 5)
+
+[<Fact>]
+let ``Lambda nested in an expression lambda is quoted`` () =
+    let lambda =
+        LeafExpressionConverter.QuotationToLambdaExpression <@ Func<int, Expression<Func<int, int>>>(fun x -> LinqExpr.FromFunc(fun y -> y + x)) @>
+
+    match bodyOf lambda with
+    | :? MethodCallExpression as call ->
+        Assert.Equal(nameof LinqExpr.FromFunc, call.Method.Name)
+        Assert.Equal(ExpressionType.Quote, call.Arguments.[0].NodeType)
+        Assert.Equal(ExpressionType.Lambda, (call.Arguments.[0] :?> UnaryExpression).Operand.NodeType)
+    | body -> Assert.Fail $"Expected a call of FromFunc, got {body}"
+
+    Assert.Equal(3, lambda.Compile().Invoke(1).Compile().Invoke 2)
+
+[<Fact>]
+let ``Nested lambda that reads no parameter of the tree stays a call`` () =
+    let lambda =
+        LeafExpressionConverter.QuotationToLambdaExpression <@ Func<int, Expression<Func<int, int>>>(fun _ -> LinqExpr.FromFunc(fun y -> y + 1)) @>
+
+    match bodyOf lambda with
+    | :? MethodCallExpression as call -> Assert.Equal(ExpressionType.Call, call.Arguments.[0].NodeType)
+    | body -> Assert.Fail $"Expected a call of FromFunc, got {body}"
+
+    Assert.Equal(3, lambda.Compile().Invoke(0).Compile().Invoke 2)
+
+[<Fact>]
+let ``Let read only by a nested lambda is evaluated once for each outer element`` () =
+    let counter = Counter()
+
+    let lambda =
+        LeafExpressionConverter.QuotationToLambdaExpression
+            <@ Func<int, Expression<Func<int, int>>>(fun _ -> let n = counter.Next() in LinqExpr.FromFunc(fun y -> y + n)) @>
+
+    let add = lambda.Compile().Invoke(0).Compile()
+    Assert.Equal(3, add.Invoke 2)
+    Assert.Equal(4, add.Invoke 3)
+    Assert.Equal(1, counter.Calls)
+
+[<Fact>]
+let ``Nested lambda in an evaluated quotation gets the values it captures`` () =
+    let inner =
+        LeafExpressionConverter.EvaluateQuotation <@ let x = 5 in LinqExpr.FromFunc(fun y -> y + x) @> :?> Expression<Func<int, int>>
+
+    match inner.Body with
+    | :? BinaryExpression as sum -> Assert.Equal(ExpressionType.Constant, sum.Right.NodeType)
+    | body -> Assert.Fail $"Expected a sum, got {body}"
+
+    Assert.Equal(7, inner.Compile().Invoke 2)
 
 [<Fact>]
 let ``EvaluateQuotation still evaluates a let once`` () =
@@ -389,6 +441,50 @@ let ``Record fields are not reordered next to a statement in a query over a quer
     Assert.Equal([| { First = 2; Second = 1 } |], rows)
 
 [<Fact>]
+let ``Let read by a nested lambda that also reads the parameter is evaluated once for each outer element`` () =
+    let counter = Counter()
+
+    let lambda =
+        LeafExpressionConverter.QuotationToLambdaExpression
+            <@ Func<int, Expression<Func<int, int>>>(fun x -> let n = counter.Next() in LinqExpr.FromFunc(fun y -> y + n + x)) @>
+
+    let add = lambda.Compile().Invoke(0).Compile()
+    Assert.Equal(3, add.Invoke 2)
+    Assert.Equal(4, add.Invoke 3)
+    Assert.Equal(1, counter.Calls)
+
+[<Fact>]
+let ``Lambda inside the value of a let does not make a nested lambda read the tree`` () =
+    let counter = Counter()
+
+    let lambda =
+        LeafExpressionConverter.QuotationToLambdaExpression
+            <@ Func<int, Expression<Func<int, int>>>(fun _ -> let n = abs (counter.Next()) in LinqExpr.FromFunc(fun y -> y + n)) @>
+
+    match bodyOf lambda with
+    | :? MethodCallExpression as call -> Assert.Equal(ExpressionType.Call, call.Arguments.[0].NodeType)
+    | body -> Assert.Fail $"Expected a call of FromFunc, got {body}"
+
+    let add = lambda.Compile().Invoke(0).Compile()
+    Assert.Equal(3, add.Invoke 2)
+    Assert.Equal(4, add.Invoke 3)
+    Assert.Equal(1, counter.Calls)
+
+[<Fact>]
+let ``Nested lambda that cannot be converted fails only where it is reached`` () =
+    let lambda =
+        LeafExpressionConverter.QuotationToLambdaExpression
+            <@
+                Func<int, Expression<Func<int, bool>>>(fun x ->
+                    if x < 0 then
+                        LinqExpr.FromFunc(fun y -> (try y = x with _ -> false))
+                    else
+                        LinqExpr.FromFunc(fun y -> y = x))
+            @>
+
+    Assert.True(lambda.Compile().Invoke(1).Compile().Invoke 1)
+
+[<Fact>]
 let ``Let written by hand is evaluated before the fields that follow it`` () =
     let counter = Counter()
 
@@ -479,6 +575,96 @@ let ``Let of an arithmetic on a call keeps its block and runs the call once`` ()
 
     Assert.True(hasBlock lambda)
     Assert.Equal(8, run lambda 3)
+    Assert.Equal(1, counter.Calls)
+
+[<Fact>]
+let ``Lambda nested in an expression lambda is quoted when it reads a let of arithmetic on the parameter`` () =
+    let lambda =
+        LeafExpressionConverter.QuotationToLambdaExpression
+            <@ Func<int, Expression<Func<int, int>>>(fun x -> let n = x + 1 in LinqExpr.FromFunc(fun y -> y + n)) @>
+
+    match bodyOf lambda with
+    | :? MethodCallExpression as call -> Assert.Equal(ExpressionType.Quote, call.Arguments.[0].NodeType)
+    | body -> Assert.Fail $"Expected a call of FromFunc, got {body}"
+
+    Assert.False(hasBlock lambda)
+    Assert.Equal(6, lambda.Compile().Invoke(2).Compile().Invoke 3)
+
+/// The lambda that the outer lambda hands to FromFunc is quoted, and the outer lambda has no block
+let private assertQuotesNestedLambda (lambda: Expression<Func<int, Expression<Func<int, int>>>>) =
+    match bodyOf lambda with
+    | :? MethodCallExpression as call -> Assert.Equal(ExpressionType.Quote, call.Arguments.[0].NodeType)
+    | body -> Assert.Fail $"Expected a call of FromFunc, got {body}"
+
+    Assert.False(hasBlock lambda)
+
+[<Fact>]
+let ``Lambda nested in an expression lambda is quoted when it reads a let of arithmetic on arithmetic`` () =
+    let lambda =
+        LeafExpressionConverter.QuotationToLambdaExpression
+            <@ Func<int, Expression<Func<int, int>>>(fun x -> let n = (x + 1) * 2 in LinqExpr.FromFunc(fun y -> y + n * n)) @>
+
+    assertQuotesNestedLambda lambda
+    Assert.Equal(39, lambda.Compile().Invoke(2).Compile().Invoke 3)
+
+[<Fact>]
+let ``Lambda nested in an expression lambda is quoted when it reads arithmetic through a second let`` () =
+    let lambda =
+        LeafExpressionConverter.QuotationToLambdaExpression
+            <@
+                Func<int, Expression<Func<int, int>>>(fun x ->
+                    let n = (x + 1) * 2
+                    let m = int (float n * 0.5) - x
+                    LinqExpr.FromFunc(fun y -> y + m))
+            @>
+
+    assertQuotesNestedLambda lambda
+    Assert.Equal(4, lambda.Compile().Invoke(2).Compile().Invoke 3)
+
+[<Fact>]
+let ``Let of arithmetic on arithmetic with a call in it read by a nested lambda is evaluated once for each outer element`` () =
+    let counter = Counter()
+
+    let lambda =
+        LeafExpressionConverter.QuotationToLambdaExpression
+            <@ Func<int, Expression<Func<int, int>>>(fun x -> let n = (counter.Next() + x) * 2 in LinqExpr.FromFunc(fun y -> y + n)) @>
+
+    let add = lambda.Compile().Invoke(10).Compile()
+    Assert.Equal(25, add.Invoke 3)
+    Assert.Equal(26, add.Invoke 4)
+    Assert.Equal(1, counter.Calls)
+
+[<Fact>]
+let ``Arithmetic that a nested lambda reads through many lets does not multiply`` () =
+    let lambda =
+        LeafExpressionConverter.QuotationToLambdaExpression
+            <@
+                Func<int, Expression<Func<int, int>>>(fun a ->
+                    let b = a + a
+                    let c = b + b
+                    let d = c + c
+                    let e = d + d
+                    let f = e + e
+                    let g = f + f
+                    let h = g + g
+                    let i = h + h
+                    LinqExpr.FromFunc(fun y -> y + i))
+            @>
+
+    Assert.Equal(259, lambda.Compile().Invoke(1).Compile().Invoke 3)
+    Assert.True((bodyOf lambda).ToString().Length < 1000)
+
+[<Fact>]
+let ``Let of an arithmetic on a call read by a nested lambda is evaluated once for each outer element`` () =
+    let counter = Counter()
+
+    let lambda =
+        LeafExpressionConverter.QuotationToLambdaExpression
+            <@ Func<int, Expression<Func<int, int>>>(fun x -> let n = counter.Next() + x in LinqExpr.FromFunc(fun y -> y + n)) @>
+
+    let add = lambda.Compile().Invoke(10).Compile()
+    Assert.Equal(14, add.Invoke 3)
+    Assert.Equal(15, add.Invoke 4)
     Assert.Equal(1, counter.Calls)
 
 [<Fact>]
