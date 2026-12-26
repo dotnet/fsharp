@@ -123,6 +123,18 @@ let private loops () =
       |> Scenario.violating (nested [| "SelectMany" |])
       |> Scenario.flat [| "SelectMany"; "Where"; "Select" |]
 
+      Scenario.rows
+          "for over a table, for over another one and its navigation collection"
+          (fun db -> query { for p in db.Products do for c in db.Customers do for o in c.Orders do select (p.Name, c.Name, o.Id) })
+          (fun data -> seq { for p in data.Products do for c in data.Customers do for o in c.Orders -> p.Name, c.Name, o.Id })
+      |> Scenario.violating (nested [| "SelectMany" |])
+
+      Scenario.rows
+          "for over a navigation collection, then over another table"
+          (fun db -> query { for c in db.Customers do for o in c.Orders do for p in db.Products do select (c.Name, o.Id, p.Name) })
+          (fun data -> seq { for c in data.Customers do for o in c.Orders do for p in data.Products -> c.Name, o.Id, p.Name })
+      |> Scenario.flat [| "SelectMany"; "SelectMany"; "Select" |]
+
       // EF Core for SQL Server translates a sequence in memory where it is nested, and does not in the main chain
       Scenario.rows
           "for over a sequence in memory between two for"

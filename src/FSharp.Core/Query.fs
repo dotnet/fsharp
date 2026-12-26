@@ -807,6 +807,15 @@ module Query =
             else
                 FE ([srcItemTy; interimTy; resTy], [src; interimSelector; targetSelector])
 
+    /// 'MakeSelectMany', with the element of the source called 'name'
+    let MakeSelectManyNamed (name: string) (isIQ, resTy, src, srcItemVar: Var, interimSelectorBody: Expr, interimVar, targetSelectorBody: Expr) =
+        if srcItemVar.Name = name then
+            MakeSelectMany (isIQ, resTy, src, srcItemVar, interimSelectorBody, interimVar, targetSelectorBody)
+        else
+            let namedVar = Var (name, srcItemVar.Type)
+            let rename (e: Expr) = e.Substitute (fun v -> if v = srcItemVar then Some (Expr.Var namedVar) else None)
+            MakeSelectMany (isIQ, resTy, src, namedVar, rename interimSelectorBody, interimVar, rename targetSelectorBody)
+
     let MakeWhere =
         let FQ = MakeGenericStaticMethod (methodhandleof (fun (x, y: Expression<Func<_, _>>) -> Queryable.Where(x, y)))
         let FE = MakeGenericStaticMethod (methodhandleof (fun (x, y: Func<_, _>) -> Enumerable.Where(x, y)))
@@ -1554,7 +1563,9 @@ module Query =
                     |> List.tryFindIndex ((=) v)
                     |> Option.map (fun i -> Expr.TupleGet (Expr.Var tupleVar, i)))
 
-            ValueSome (callWith firstFor [ 0, tuple.Type; 2, result.Type ] [ tuples; Expr.Lambda (tupleVar, callWith yieldCall [ 0, result.Type ] [ result ]) ])
+            // The sources of the 'for's can be of different kinds, and the 'yield' is of the kind of the last one
+            let resultKind = yieldCall.Type.GetGenericArguments().[1]
+            ValueSome (callWith firstFor [ 0, tuple.Type; 2, result.Type; 3, resultKind ] [ tuples; Expr.Lambda (tupleVar, callWith yieldCall [ 0, result.Type ] [ result ]) ])
         | _ -> ValueNone
 
     /// Given the inner of query expression in terms of query.For, query.Select, query.Yield, query.Where etc.,
@@ -1591,7 +1602,9 @@ module Query =
 
             // If the body of a "For" is nothing but Yield/IfThenElse/Where, then it can be fully rewritten away.
             // 'mayContinue' is whether the main chain may go on from the elements of the source.
-            let rec TransFor (mutSource, sourceConv, immutSelectorVar) mayContinue immutSelector =
+            // 'chainName' is what each 'SelectMany' of the chain calls its element: SQLProvider takes a table after two 'for's
+            // for one more table of the row only by the name that the first 'for' gave it.
+            let rec TransFor (mutSource, sourceConv, immutSelectorVar) chainName mayContinue immutSelector =
                 let continues =
                     lazy (mayContinue
                           && qTyIsIQueryable qTy
@@ -1611,10 +1624,10 @@ module Query =
                     TransInnerResult.MakeSelect (canElim, qTyIsIQueryable qTy, mutSource, mutSelectorVar, mutSelectorBody), selectorConv
 
                 | LetExprReduction reduced ->
-                    TransFor (mutSource, sourceConv, immutSelectorVar) mayContinue reduced
+                    TransFor (mutSource, sourceConv, immutSelectorVar) chainName mayContinue reduced
 
                 | MacroReduction reduced ->
-                    TransFor (mutSource, sourceConv, immutSelectorVar) mayContinue reduced
+                    TransFor (mutSource, sourceConv, immutSelectorVar) chainName mayContinue reduced
 
                 // query.For (source, (fun selectorVar -> if g then selectorBody else query.Zero())) @>
                 //    ~~> TRANS(query.For (source.Where(fun selectorVar -> g), (fun selectorVar -> selectorBody))
@@ -1623,7 +1636,7 @@ module Query =
 
                     let mutSelectorVar, mutPredicateBody = ConvertImmutableConsumerToMutableConsumer sourceConv (immutSelectorVar, MacroExpand immutPredicateBody)
                     let mutSource = MakeWhere(qTyIsIQueryable qTy, CommitTransInnerResult mutSource, mutSelectorVar, mutPredicateBody)
-                    TransFor (TransInnerResult.Other mutSource, sourceConv, immutSelectorVar) mayContinue immutSelectorBody
+                    TransFor (TransInnerResult.Other mutSource, sourceConv, immutSelectorVar) chainName mayContinue immutSelectorBody
 
                 // A provider translates a join only in the main chain, so a join that follows a 'for' continues it.
                 //
@@ -1635,7 +1648,7 @@ module Query =
                            && not (IsFreeIn immutSelectorVar immutBody)
                            && continues.Value ->
 
-                    let mutPairs, pairConv, immutPairVar, readFromPair = TransPairs check (mutSource, sourceConv, immutSelectorVar) (join.OuterSource, join.OuterKeyVar)
+                    let mutPairs, pairConv, immutPairVar, readFromPair = TransPairs check chainName (mutSource, sourceConv, immutSelectorVar) (join.OuterSource, join.OuterKeyVar)
                     // Expanded first: the lets that take a tuple of the outer element apart are only removed while they read 'tupledArg'
                     let join =
                         { join with
@@ -1644,10 +1657,10 @@ module Query =
                             OuterResultVar = immutPairVar
                             ElementSelector = readFromPair join.OuterResultVar (MacroExpand join.ElementSelector) }
                     let mutJoined, joinedConv = TransJoin check true (mutPairs, pairConv) join
-                    TransFor (mutJoined, joinedConv, immutJoinedVar) mayContinueAfter immutBody
+                    TransFor (mutJoined, joinedConv, immutJoinedVar) immutJoinedVar.Name mayContinueAfter immutBody
 
                 | ForsOverOtherTables immutSelectorVar immutSelector when continues.Value ->
-                    TransFor (mutSource, sourceConv, immutSelectorVar) false immutSelector
+                    TransFor (mutSource, sourceConv, immutSelectorVar) chainName false immutSelector
 
                 // A provider translates a 'SelectMany' nested in the collection selector of another only as a lateral join, if at all.
                 //
@@ -1656,8 +1669,8 @@ module Query =
                 | CallQueryBuilderFor (_, _, [ MayReadGroupLater (immutInnerSource, mayContinueAfter); Lambda (immutInnerVar, immutBody) ])
                       when not (ForBodyIsProjection immutBody) && continues.Value ->
 
-                    let mutPairs, pairConv, immutPairVar, readFromPair = TransPairs check (mutSource, sourceConv, immutSelectorVar) (immutInnerSource, immutInnerVar)
-                    TransFor (TransInnerResult.Other mutPairs, pairConv, immutPairVar) mayContinueAfter (readFromPair immutInnerVar immutBody)
+                    let mutPairs, pairConv, immutPairVar, readFromPair = TransPairs check chainName (mutSource, sourceConv, immutSelectorVar) (immutInnerSource, immutInnerVar)
+                    TransFor (TransInnerResult.Other mutPairs, pairConv, immutPairVar) chainName mayContinueAfter (readFromPair immutInnerVar immutBody)
 
                 // query.For (source, (fun selectorVar -> immutSelectorBody)) @>
                 //    ~~> source.SelectMany(fun selectorVar -> immutSelectorBody)
@@ -1679,10 +1692,10 @@ module Query =
                             mutInterimSelectorBody, mutInterimVar, mutTargetSelector
 
                     let mutInterimSelectorBody = CoerceToIEnumerable mutInterimVar.Type mutInterimSelectorBodyPreCoerce
-                    TransInnerResult.Other(MakeSelectMany(qTyIsIQueryable qTy, mutElemTy, CommitTransInnerResult mutSource, mutSelectorVar, mutInterimSelectorBody, mutInterimVar, mutTargetSelector)), selectorConv
+                    TransInnerResult.Other(MakeSelectManyNamed chainName (qTyIsIQueryable qTy, mutElemTy, CommitTransInnerResult mutSource, mutSelectorVar, mutInterimSelectorBody, mutInterimVar, mutTargetSelector)), selectorConv
 
 
-            TransFor (mutSource, sourceConv, immutSelectorVar) mayContinue immutSelector
+            TransFor (mutSource, sourceConv, immutSelectorVar) immutSelectorVar.Name mayContinue immutSelector
 
         // These occur in the F# quotation form of F# sequence expressions
         | CallWhere (_, [_; qTy], immutSource, Lambda(immutSelectorVar, immutPredicateBody)) ->
@@ -1936,7 +1949,7 @@ module Query =
     /// source.SelectMany(fun sourceVar -> inner, (fun sourceVar innerVar -> (sourceVar, innerVar))), where 'inner' may use 'sourceVar'.
     /// The pairs are consumed through a variable of an immutable tuple type, and the returned function rewrites a consumer
     /// of 'sourceVar' and of a variable standing for 'innerVar' into a consumer of that pair.
-    and TransPairs check (mutSource, sourceConv, immutSourceVar: Var) (immutInnerSource, immutInnerVar: Var) =
+    and TransPairs check chainName (mutSource, sourceConv, immutSourceVar: Var) (immutInnerSource, immutInnerVar: Var) =
         let mutSourceVar, immutInnerSource = ConvertImmutableConsumerToMutableConsumer sourceConv (immutSourceVar, MacroExpand immutInnerSource)
         let mutInnerSource, innerConv = TransInnerAndCommit CanEliminate.Yes check immutInnerSource
         let mutInnerVar = Var (immutInnerVar.Name, ConvImmutableTypeToMutableType innerConv immutInnerVar.Type)
@@ -1951,7 +1964,7 @@ module Query =
             | _ -> ValueNone, [ sourceConv ], [ immutSourceVar.Type ], [ Expr.Var mutSourceVar ]
 
         let mutPair = CleanupLeaf (NewAnonymousObject (mutSourceElements @ [ Expr.Var mutInnerVar ]))
-        let mutPairs = MakeSelectMany (true, mutPair.Type, CommitTransInnerResult mutSource, mutSourceVar, CoerceToIEnumerable mutInnerVar.Type mutInnerSource, mutInnerVar, mutPair)
+        let mutPairs = MakeSelectManyNamed chainName (true, mutPair.Type, CommitTransInnerResult mutSource, mutSourceVar, CoerceToIEnumerable mutInnerVar.Type mutInnerSource, mutInnerVar, mutPair)
         // The name that a tuple has everywhere in a query, and by which SQLProvider knows one
         let immutPairVar = Var ("tupledArg", FSharpType.MakeTupleType (Array.ofList (immutSourceElementTys @ [ immutInnerVar.Type ])))
 

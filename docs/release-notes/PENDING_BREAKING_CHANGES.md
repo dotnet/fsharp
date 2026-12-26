@@ -76,7 +76,7 @@ first `SelectMany`; like C#, it pairs the elements of the first two sources and 
 ```fsharp
 query { for c in db.Customers do for o in c.Orders do for l in o.Lines do select (c.Name, l.Id) }
 // Was: Customers.SelectMany(c => c.Orders.SelectMany(o => o.Lines, ...), (c, x) => x)
-// Now: Customers.SelectMany(c => c.Orders, (c, o) => new AnonymousObject(c, o)).SelectMany(tupledArg => tupledArg.Item2.Lines, ...)
+// Now: Customers.SelectMany(c => c.Orders, (c, o) => new AnonymousObject(c, o)).SelectMany(c => c.Item2.Lines, ...)
 ```
 
 Sources that read nothing of the first element become a query of their own inside the collection selector, which a
