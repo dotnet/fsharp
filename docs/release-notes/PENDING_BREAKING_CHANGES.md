@@ -90,6 +90,17 @@ query { for p in db.Products do select (p.Id, p.Name) }
 // Now: Products.Select(p => new Tuple`2(p.Id, p.Name))
 ```
 
+After a `join`, a second `for` or a `groupBy` over tuples, the query no longer re-projects each element into a copy of itself, and a group used later in the query is read from the provider's grouping:
+
+```fsharp
+query { for c in db.Customers do join o in db.Orders on (c.Id = o.CustomerId); groupBy c.City into g; select (g.Key, g.Count()) }
+// Was: ...Join(..).Select(_arg1 => new AnonymousObject`2(Item1 = _arg1.Item1, Item2 = _arg1.Item2)).GroupBy(..)
+//        .Select(_arg2 => new Grouping`2(_arg2.Key, _arg2.Select(v => new Tuple`2(v.Item1, v.Item2)))).Select(g => ..g.Key..g.Count()..)
+// Now: ...Join(..).GroupBy(..).Select(g => new AnonymousObject`2(Item1 = g.Key, Item2 = g.Count()))
+```
+
+**Impact:** A query that uses a group as an object of its own, for example one that passes a group to `Equals`, `obj.ReferenceEquals`, `Contains` or a function of your own, or puts it in a tuple twice, still gets one object per group: the groups of such a query are built once, in the `Select` right after the `GroupBy`, as FSharp.Core 10.1 built them, and a provider gets the same expression as before. Every other query reads the provider's grouping: the key of a group, and counting, summing, averaging or searching it, are translated by the provider as part of the `GroupBy`.
+
 ---
 
 ## FCS API: Query Variables 🟢

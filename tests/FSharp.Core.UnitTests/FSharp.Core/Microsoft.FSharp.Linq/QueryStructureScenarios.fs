@@ -175,7 +175,6 @@ let private loops () =
           "groupBy after two for"
           (fun db -> query { for c in db.Customers do for o in c.Orders do groupBy c.City into g; select (g.Key, g.Count()) })
           (fun data -> seq { for c in data.Customers do for _ in c.Orders -> c.City } |> Seq.countBy id)
-      |> Scenario.violating [| Violation.RuntimeHelperCall "new Grouping`2" |]
 
       Scenario.value "count over two for" (fun db -> query { for c in db.Customers do for o in c.Orders do count }) (fun _ -> 4)
 
@@ -426,7 +425,7 @@ let private consumers () =
           "count after a tuple select"
           (fun db -> query { for c in db.Customers do select (c.City, c.Age) into t; count })
           (fun data -> data.Customers.Length)
-      |> Scenario.flat [| "Select"; "Select"; "Count" |] |]
+      |> Scenario.flat [| "Select"; "Count" |] |]
 
 let private finalProjections () =
     let customers (data: Data) = Seq.ofArray data.Customers
@@ -455,7 +454,7 @@ let private finalProjections () =
           "anonymous record selected after join"
           (fun db -> query { for c in db.Customers do join o in db.Orders on (c.Id = o.CustomerId); select {| Name = c.Name; Total = o.Total |} })
           (fun data -> seq { for c in data.Customers do for o in c.Orders -> {| Name = c.Name; Total = o.Total |} })
-      |> Scenario.flat [| "Join"; "Select"; "Select" |]
+      |> Scenario.flat [| "Join"; "Select" |]
 
       Scenario.rows
           "nested tuple selected"
