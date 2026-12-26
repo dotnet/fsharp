@@ -59,11 +59,11 @@ module internal CompletionNames =
 
 module internal CompletionPresentation =
 
-    /// The images of LSP's CompletionItemKind.
+    /// The images of LSP's CompletionItemKind, the same as in the F# editor.
     let private imageId kind =
         match kind with
-        | 2 -> KnownImageIds.MethodPublic
-        | 3 -> KnownImageIds.DelegatePublic
+        | 2
+        | 3 -> KnownImageIds.MethodPublic
         | 5 -> KnownImageIds.FieldPublic
         | 6 -> KnownImageIds.LocalVariable
         | 7 -> KnownImageIds.ClassPublic
@@ -77,6 +77,10 @@ module internal CompletionPresentation =
         | 22 -> KnownImageIds.StructurePublic
         | 23 -> KnownImageIds.EventPublic
         | 25 -> KnownImageIds.Type
+        // The kinds that Visual Studio adds.
+        | 118116 -> KnownImageIds.Namespace
+        | 118120 -> KnownImageIds.DelegatePublic
+        | 118122 -> KnownImageIds.ExtensionMethod
         | _ -> KnownImageIds.TextElement
 
     let icon kind =
