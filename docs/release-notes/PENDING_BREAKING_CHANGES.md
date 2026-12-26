@@ -67,6 +67,7 @@ Nullary cases of unions marked with `UseNullAsTrueValue`, including `None`, are 
 // Old: if (node is MethodCallExpression { Object: null, Method.Name: "get_Handle" })
 // New: if (node is MemberExpression { Expression: null, Member.Name: "Handle" })
 ```
+
 ### A `for` or join after two `for`s continues the chain
 
 Over an `IQueryable`, a query that goes on after two `for`s no longer nests the rest inside the collection selector of the
