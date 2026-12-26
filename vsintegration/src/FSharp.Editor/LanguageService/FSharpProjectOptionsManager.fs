@@ -907,6 +907,9 @@ type internal FSharpProjectOptionsManager(checker: FSharpChecker, workspace: Wor
 
         CompilerEnvironment.GetConditionalDefinesForEditing parsingOptions, parsingOptions.LangVersionText
 
+    member _.TryGetCachedOptionsByProjectId(projectId) =
+        reactor.TryGetCachedOptionsByProjectId(projectId)
+
     member _.TryGetOptionsByProject(project) =
         reactor.TryGetOptionsByProjectAsync(project)
 
@@ -924,7 +927,9 @@ type internal FSharpProjectOptionsManager(checker: FSharpChecker, workspace: Wor
         match reactor.TryGetCachedOptionsByProjectId(documentId.ProjectId) with
         | Some(_, parsingOptions, _) -> parsingOptions
         | _ ->
+            // ParseFile takes the last entry of SourceFiles as the last compiland; with none it throws.
             { FSharpParsingOptions.Default with
+                SourceFiles = [| path |]
                 IsInteractive = CompilerEnvironment.IsScriptFile path
             }
 

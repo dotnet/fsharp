@@ -7,6 +7,8 @@ open System.IO
 open System.Composition
 open System.Collections.Immutable
 open System.Collections.Concurrent
+open System.Linq
+open System.Threading
 open System.Threading.Tasks
 open System.Globalization
 
@@ -16,15 +18,45 @@ open Microsoft.CodeAnalysis.ExternalAccess.FSharp.NavigateTo
 open Microsoft.VisualStudio.LanguageServices
 open Microsoft.VisualStudio.Text.PatternMatching
 
+open FSharp.Compiler
 open FSharp.Compiler.EditorServices
+open FSharp.Compiler.Syntax
 open CancellableTasks
 
+/// What a parse of a file depends on besides its text. A tree without conditional directives reads the same under any
+/// defines, so every target-framework instance of the file shares it.
+[<Struct>]
+type private ParseKey =
+    | AnyDefines of filePath: string * langVersion: string
+    | DefinedAs of filePath: string * langVersion: string * defines: string list
+
+/// The navigable items a document last got, and the text version they were taken from.
+[<Struct>]
+type private NavigableItemsEntry =
+    {
+        Version: VersionStamp
+        /// Parsed without the project's compilation options, while the solution was still loading.
+        Approximate: bool
+        Items: NavigableItem array
+    }
+
+/// Parse-tree navigable items per document, cached on the document's text version, and kept in persistent storage
+/// on the text's checksum so that the next session reads them back instead of parsing.
+/// Shared by NavigateTo and by the Copilot chat mention provider.
 [<Export; Shared>]
 type internal FSharpNavigableItemsCache
     [<ImportingConstructor>]
-    (patternMatcherFactory: IPatternMatcherFactory, [<Import(AllowDefault = true)>] workspace: VisualStudioWorkspace) =
+    (
+        patternMatcherFactory: IPatternMatcherFactory,
+        storageService: IFSharpChecksummedPersistentStorageService,
+        [<Import(AllowDefault = true)>] workspace: VisualStudioWorkspace
+    ) =
 
-    let cache = ConcurrentDictionary<DocumentId, VersionStamp * NavigableItem array>()
+    let cache = ConcurrentDictionary<ParseKey, VersionStamp * NavigableItem array>()
+
+    /// For the reader that cannot await the parsing options, and the only place that keeps a parse made while the
+    /// solution loads.
+    let ofDocument = ConcurrentDictionary<DocumentId, NavigableItemsEntry>()
 
     do
         if workspace <> null then
@@ -32,25 +64,130 @@ type internal FSharpNavigableItemsCache
             <| fun e ->
                 if e.NewSolution.Id <> e.OldSolution.Id then
                     cache.Clear()
+                    ofDocument.Clear()
+
+    // The cached parsing options hold while the F# project is unchanged. Awaiting the options instead would also
+    // recompute them after an edit to a C# project it references, which they do not depend on.
+    let parsingOptionsOf (document: Document) =
+        let optionsManager =
+            document.Project.Solution.GetFSharpWorkspaceService().FSharpProjectOptionsManager
+
+        match optionsManager.TryGetCachedOptionsByProjectId document.Project.Id with
+        | Some(cached, parsingOptions, _) when cached.Version = document.Project.Version -> CancellableTask.singleton parsingOptions
+        | _ ->
+            document.GetFSharpCompilationOptionsAsync(nameof (FSharpNavigableItemsCache))
+            |> CancellableTask.map (fun (_, _, parsingOptions, _) -> parsingOptions)
+
+    let storedUnder anyDefinesKey definedAsKey =
+        function
+        | ParsedInput.ImplFile(ParsedImplFileInput(trivia = trivia))
+        | ParsedInput.SigFile(ParsedSigFileInput(trivia = trivia)) when trivia.ConditionalDirectives.IsEmpty -> anyDefinesKey
+        | _ -> definedAsKey
+
+    let remember (document: Document) version approximate items =
+        ofDocument[document.Id] <-
+            {
+                Version = version
+                Approximate = approximate
+                Items = items
+            }
 
     member _.GetNavigableItems(document: Document) =
         cancellableTask {
             let! ct = CancellableTask.getCancellationToken ()
             let! currentVersion = document.GetTextVersionAsync(ct)
+            let! parsingOptions = parsingOptionsOf document
+            let anyDefinesKey = AnyDefines(document.FilePath, parsingOptions.LangVersionText)
 
-            match cache.TryGetValue document.Id with
-            | true, (version, items) when version = currentVersion -> return items
-            | _ ->
-                let! parseResults = document.GetFSharpParseResultsAsync(nameof (FSharpNavigableItemsCache))
-                let items = NavigateTo.GetNavigableItems parseResults.ParseTree
-                cache[document.Id] <- currentVersion, items
+            let definedAsKey =
+                DefinedAs(
+                    document.FilePath,
+                    parsingOptions.LangVersionText,
+                    CompilerEnvironment.GetConditionalDefinesForEditing parsingOptions
+                )
+
+            let cached key =
+                match cache.TryGetValue key with
+                | true, (version, items) when version = currentVersion -> ValueSome items
+                | _ -> ValueNone
+
+            match cached anyDefinesKey |> ValueOption.orElseWith (fun () -> cached definedAsKey) with
+            | ValueSome items ->
+                remember document currentVersion false items
                 return items
+            | ValueNone ->
+                let! text = document.GetTextAsync(ct)
+
+                // Storage keeps one entry per document, under one of these, as `storedUnder` keys the one in memory.
+                let textChecksum =
+                    NavigableItemsIndex.textChecksum parsingOptions.LangVersionText text
+
+                let definesChecksum =
+                    CompilerEnvironment.GetConditionalDefinesForEditing parsingOptions
+                    |> NavigableItemsIndex.textAndDefinesChecksum textChecksum
+
+                let keep key items =
+                    cache[key] <- currentVersion, items
+                    remember document currentVersion false items
+
+                match! NavigableItemsIndex.tryLoad storageService document textChecksum with
+                | ValueSome items ->
+                    keep anyDefinesKey items
+                    return items
+                | ValueNone ->
+                    match! NavigableItemsIndex.tryLoad storageService document definesChecksum with
+                    | ValueSome items ->
+                        keep definedAsKey items
+                        return items
+                    | ValueNone ->
+                        let! parseResults = document.GetFSharpParseResultsAsync(nameof (FSharpNavigableItemsCache))
+                        let parseTree = parseResults.ParseTree
+                        let items = NavigateTo.GetNavigableItems parseTree
+                        keep (storedUnder anyDefinesKey definedAsKey parseTree) items
+                        let checksum = storedUnder textChecksum definesChecksum parseTree
+                        do! NavigableItemsIndex.save storageService document checksum items
+                        return items
+        }
+
+    /// The items of a parse that does not wait for the project's compilation options, for the search that runs while
+    /// the solution is still loading. A file behind `#if` can be read under the wrong defines, so what it leaves
+    /// behind never answers `GetNavigableItems`.
+    member _.GetNavigableItemsWhileLoading(document: Document) =
+        cancellableTask {
+            let! ct = CancellableTask.getCancellationToken ()
+            let! currentVersion = document.GetTextVersionAsync(ct)
+
+            match ofDocument.TryGetValue document.Id with
+            | true, entry when entry.Version = currentVersion -> return entry.Items
+            | _ ->
+                let! text = document.GetTextAsync(ct)
+                let defines, langVersion = document.GetFsharpParsingOptions()
+                let textChecksum = NavigableItemsIndex.textChecksum langVersion text
+
+                let! stored =
+                    cancellableTask {
+                        match! NavigableItemsIndex.tryLoad storageService document textChecksum with
+                        | ValueSome items -> return ValueSome items
+                        | ValueNone ->
+                            let checksum = NavigableItemsIndex.textAndDefinesChecksum textChecksum defines
+                            return! NavigableItemsIndex.tryLoad storageService document checksum
+                    }
+
+                match stored with
+                | ValueSome items ->
+                    remember document currentVersion true items
+                    return items
+                | ValueNone ->
+                    let! parseResults = document.GetFSharpQuickParseResultsAsync(nameof (FSharpNavigableItemsCache))
+                    let items = NavigateTo.GetNavigableItems parseResults.ParseTree
+                    remember document currentVersion true items
+                    return items
         }
 
     /// Uses the version the document already knows: asking for it could read a closed file from disk.
     member _.TryGetCachedNavigableItems(document: Document) =
-        match cache.TryGetValue document.Id, document.TryGetTextVersion() with
-        | (true, (version, items)), (true, currentVersion) when version = currentVersion -> ValueSome items
+        match ofDocument.TryGetValue document.Id, document.TryGetTextVersion() with
+        | (true, entry), (true, currentVersion) when entry.Version = currentVersion && not entry.Approximate -> ValueSome entry.Items
         | _ -> ValueNone
 
     member _.CreateMatcherFor(searchPattern: string) =
@@ -84,7 +221,9 @@ type internal FSharpNavigableItemsCache
 [<Export(typeof<IFSharpNavigateToSearchService>); Shared>]
 type internal FSharpNavigateToSearchService [<ImportingConstructor>] (itemsCache: FSharpNavigableItemsCache) =
 
-    let getNavigableItems (document: Document) = itemsCache.GetNavigableItems document
+    /// The parses of the search that runs while the solution loads take turns across all its projects, and leave a
+    /// core to the load itself.
+    let loadingThrottle = new SemaphoreSlim(max 1 (Environment.ProcessorCount - 1))
 
     let kindsProvided =
         ImmutableHashSet.Create(
@@ -157,48 +296,67 @@ type internal FSharpNavigateToSearchService [<ImportingConstructor>] (itemsCache
     let createMatcherFor (searchPattern: string) =
         itemsCache.CreateMatcherFor searchPattern
 
-    let processDocument (tryMatch: NavigableItem -> PatternMatch voption) (kinds: IImmutableSet<string>) (document: Document) =
+    let processDocument
+        (getItems: Document -> CancellableTask<NavigableItem array>)
+        (tryMatch: NavigableItem -> PatternMatch voption)
+        (kinds: IImmutableSet<string>)
+        (document: Document)
+        =
         cancellableTask {
-            let! ct = CancellableTask.getCancellationToken ()
+            let! items = getItems document
 
-            let! sourceText = document.GetTextAsync ct
-
-            let! items = getNavigableItems document
-
-            let processed =
+            let matches =
                 [|
                     for item in items do
-                        let contains = kinds.Contains(navigateToItemKindToRoslynKind item.Kind)
-                        let patternMatch = tryMatch item
+                        if kinds.Contains(navigateToItemKindToRoslynKind item.Kind) then
+                            match tryMatch item with
+                            | ValueSome m -> yield struct (item, m)
+                            | ValueNone -> ()
+                |]
 
-                        match contains, patternMatch with
-                        | true, ValueSome m ->
-                            let sourceSpan = RoslynHelpers.TryFSharpRangeToTextSpan(sourceText, item.Range)
+            // The text, read from disk for a closed document, is only needed to place the matches.
+            if matches.Length = 0 then
+                return [||]
+            else
+                let! ct = CancellableTask.getCancellationToken ()
+                let! sourceText = document.GetTextAsync ct
 
-                            match sourceSpan with
+                return
+                    [|
+                        for struct (item, m) in matches do
+                            match RoslynHelpers.TryFSharpRangeToTextSpan(sourceText, item.Range) with
                             | ValueNone -> ()
                             | ValueSome sourceSpan ->
-                                let glyph = navigateToItemKindToGlyph item.Kind
-                                let kind = navigateToItemKindToRoslynKind item.Kind
-                                let additionalInfo = formatInfo item.Container document
-
                                 yield
                                     FSharpNavigateToSearchResult(
-                                        additionalInfo,
-                                        kind,
+                                        formatInfo item.Container document,
+                                        navigateToItemKindToRoslynKind item.Kind,
                                         patternMatchKindToNavigateToMatchKind m.Kind,
                                         item.Name,
                                         FSharpNavigableItem(
-                                            glyph,
+                                            navigateToItemKindToGlyph item.Kind,
                                             ImmutableArray.Create(TaggedText(TextTags.Text, item.Name)),
                                             document,
                                             sourceSpan
                                         )
                                     )
-                        | _ -> ()
-                |]
+                    |]
+        }
 
-            return processed
+    /// Priority items first, each half in its original order, as NavigateTo's own service orders its work.
+    let prioritize isPriority items =
+        let priority, rest = items |> Seq.toArray |> Array.partition isPriority
+        [| yield! priority; yield! rest |]
+
+    let throttled (work: CancellableTask<'a>) =
+        cancellableTask {
+            let! ct = CancellableTask.getCancellationToken ()
+            do! loadingThrottle.WaitAsync ct
+
+            try
+                return! work
+            finally
+                loadingThrottle.Release() |> ignore
         }
 
     interface IFSharpNavigateToSearchService with
@@ -208,28 +366,19 @@ type internal FSharpNavigateToSearchService [<ImportingConstructor>] (itemsCache
             cancellableTask {
                 let tryMatch = createMatcherFor searchPattern
 
-                let tasks =
-                    [|
-                        for doc in project.Documents do
-                            yield processDocument tryMatch kinds doc
-                    |]
+                let! results =
+                    project.Documents
+                    |> Seq.map (processDocument itemsCache.GetNavigableItems tryMatch kinds)
+                    // Throttle to avoid launching a parse per document in the project all at once.
+                    |> CancellableTask.whenAllThrottled (max 1 Environment.ProcessorCount)
 
-                let! results = CancellableTask.whenAll tasks
-
-                let results' = ImmutableArray.CreateBuilder()
-
-                for navResults in results do
-                    for navResult in navResults do
-                        results'.Add navResult
-
-                return results'.ToImmutable()
-
+                return results |> Array.concat |> Array.toImmutableArray
             }
             |> CancellableTask.start cancellationToken
 
         member _.SearchDocumentAsync(document: Document, searchPattern, kinds, cancellationToken) =
             cancellableTask {
-                let! result = processDocument (createMatcherFor searchPattern) kinds document
+                let! result = processDocument itemsCache.GetNavigableItems (createMatcherFor searchPattern) kinds document
                 return Array.toImmutableArray result
             }
             |> CancellableTask.start cancellationToken
@@ -237,3 +386,47 @@ type internal FSharpNavigateToSearchService [<ImportingConstructor>] (itemsCache
         member _.KindsProvided = kindsProvided
 
         member _.CanFilter = true
+
+    interface IFSharpAdvancedNavigateToSearchService with
+        member _.SearchCachedDocumentsAsync
+            (
+                _solution,
+                projects,
+                priorityDocuments,
+                searchPattern,
+                kinds,
+                _activeDocument,
+                onResultsFound,
+                onProjectCompleted,
+                cancellationToken
+            ) : Task =
+            let tryMatch = createMatcherFor searchPattern
+            let priorityIds = ImmutableHashSet.CreateRange(priorityDocuments |> Seq.map _.Id)
+            let isPriority (document: Document) = priorityIds.Contains document.Id
+
+            let searchDocumentWhileLoading document =
+                cancellableTask {
+                    let! results = throttled (processDocument itemsCache.GetNavigableItemsWhileLoading tryMatch kinds document)
+
+                    if results.Length > 0 then
+                        do! onResultsFound.Invoke(Array.toImmutableArray results)
+                }
+
+            // Every document waits on the throttle in the order it is started, so priority documents, and the
+            // projects that hold them, are parsed first.
+            let searchProjectWhileLoading (project: Project) =
+                cancellableTask {
+                    let! _ =
+                        project.Documents
+                        |> prioritize isPriority
+                        |> Seq.map searchDocumentWhileLoading
+                        |> CancellableTask.whenAll
+
+                    do! onProjectCompleted.Invoke()
+                }
+
+            projects
+            |> prioritize (fun project -> project.Documents |> Seq.exists isPriority)
+            |> Seq.map searchProjectWhileLoading
+            |> CancellableTask.whenAll
+            |> CancellableTask.startAsTask cancellationToken
