@@ -249,9 +249,10 @@ type Document with
                 let name = bare name
                 let declared = bare (text.ToString span)
 
-                // A constructor is declared as `new`; a module's or an active pattern's range can hold several names.
+                // A constructor is declared as `new` and a union case tester as its case; a module's or an active
+                // pattern's range can hold several names.
                 declared = name
                 || declared.Split([| '.'; '|' |], StringSplitOptions.RemoveEmptyEntries)
                    |> Seq.map bare
-                   |> Seq.exists (fun part -> part = name || part = $"{name}Attribute" || part = "new")
+                   |> Seq.exists (fun part -> part = name || part = $"{name}Attribute" || $"Is{part}" = name || part = "new")
             | _ -> false

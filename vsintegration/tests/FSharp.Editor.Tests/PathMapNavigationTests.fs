@@ -229,8 +229,8 @@ let private mappedLibrary =
     SyntheticProject.Create(
         "External",
         { sourceFile "Library" [] with
-            SignatureFile = Custom $"{declarations}\nval value: int"
-            Source = $"{declarations}\nlet value = 42"
+            SignatureFile = Custom $"{declarations}\nval value: int\n\ntype Plain =\n    new: unit -> Plain\n\ntype Alias = Plain"
+            Source = $"{declarations}\nlet value = 42\n\ntype Plain() = class end\n\ntype Alias = Plain"
         }
     )
 
@@ -244,7 +244,7 @@ let private consumer =
           { sourceFile "App" [] with
               SignatureFile = Custom $"val result: int\nval kind: {mappedLibrary.Name}.ModuleLibrary.Kind"
               Source =
-                  $"let result = {mappedLibrary.Name}.ModuleLibrary.value\nlet kind = {mappedLibrary.Name}.ModuleLibrary.Kind.A\nlet private circle = {mappedLibrary.Name}.ModuleLibrary.Circle(radius = 1.0)"
+                  $"let result = {mappedLibrary.Name}.ModuleLibrary.value\nlet kind = {mappedLibrary.Name}.ModuleLibrary.Kind.A\nlet private circle = {mappedLibrary.Name}.ModuleLibrary.Circle(radius = 1.0)\nlet private isA = kind.IsA\nlet private plain = {mappedLibrary.Name}.ModuleLibrary.Alias()"
           }
       ) with
         OtherOptions = [ $"-r:{mappedAssembly}" ]
@@ -325,6 +325,8 @@ let ``goto definition into a mapped assembly stays external where`` (sourceLoade
 [<Theory>]
 [<InlineData(false, "ModuleLibrary.value", "value", Label = "from an implementation file, to the implementation")>]
 [<InlineData(true, "ModuleLibrary.Kind", "Kind", Label = "from a signature file, to the signature")>]
+[<InlineData(false, "kind.IsA", "A", Label = "a union case tester, to its case")>]
+[<InlineData(false, "ModuleLibrary.Alias", "Plain", Label = "a constructor called through an abbreviation, to the type it abbreviates")>]
 let ``goto definition into a mapped assembly reaches the file of the origin's kind``
     (fromSignature: bool)
     (name: string)
@@ -342,13 +344,14 @@ let ``goto definition into a mapped assembly reaches the file of the origin's ki
         Assert.Equal(expected, item.Document.GetTextAsync(CancellationToken.None).Result.ToString(item.SourceSpan))
     | result -> failwith $"expected a navigable item, got %A{result}"
 
-let private declarationOf (solution: Solution) =
+let private libraryValue = [ mappedLibrary.Name; "ModuleLibrary"; "value" ]
+
+let private declarationOf (names: string list) (solution: Solution) =
     let document = consumerIn solution
-    let position = lastCharacterOf document "ModuleLibrary.value"
+    let position = lastCharacterOf document (String.concat "." names)
     let text = document.GetTextAsync(CancellationToken.None).Result
     let line = text.Lines.GetLineFromPosition(position).ToString()
     let linePosition = text.Lines.GetLinePosition position
-    let names = [ mappedLibrary.Name; "ModuleLibrary"; "value" ]
 
     let _, checkResults =
         document.GetFSharpParseAndCheckResultsAsync "test"
@@ -356,14 +359,14 @@ let private declarationOf (solution: Solution) =
 
     let symbolUse =
         checkResults.GetSymbolUseAtLocation(linePosition.Line + 1, linePosition.Character + 1, line, names)
-        |> Option.defaultWith (fun () -> failwith "the consumer does not use the library's value")
+        |> Option.defaultWith (fun () -> failwith $"the consumer does not use %A{names}")
 
     match checkResults.GetDeclarationLocation(linePosition.Line + 1, linePosition.Character + 1, line, names, false) with
     | FindDeclResult.DeclFound range -> struct (range, symbolUse.Symbol.Assembly.SimpleName)
-    | result -> failwith $"expected the declaration of the library's value, got %A{result}"
+    | result -> failwith $"expected the declaration of %A{names}, got %A{result}"
 
 let private declarationSpans (solution: Solution) =
-    let struct (range, assembly) = declarationOf solution
+    let struct (range, assembly) = declarationOf libraryValue solution
 
     FSharpFindUsagesService.rangeToDocumentSpans (solution, range, "value", assembly)
     |> CancellableTask.runSynchronouslyWithoutCancellation
@@ -395,13 +398,15 @@ let ``find all references on a mapped symbol reports`` (sourceLoaded: bool) (def
 
 [<Fact>]
 let ``a quick info link reaches the mapped source of an assembly the project reads`` () =
-    let isLink (solution: Solution) =
-        let struct (range, _) = declarationOf solution
-        FSharpNavigation(FSharpMetadataAsSourceService(), consumerIn solution, Range.rangeStartup).IsTargetValid(range, "value")
+    let isLink (names: string list) (solution: Solution) =
+        let struct (range, _) = declarationOf names solution
 
-    Assert.True(isLink withSource.Value)
-    Assert.False(isLink withoutSource.Value)
-    Assert.False(isLink withOtherBuild.Value)
+        FSharpNavigation(FSharpMetadataAsSourceService(), consumerIn solution, Range.rangeStartup).IsTargetValid(range, List.last names)
+
+    Assert.True(isLink libraryValue withSource.Value)
+    Assert.True(isLink [ "kind"; "IsA" ] withSource.Value)
+    Assert.False(isLink libraryValue withoutSource.Value)
+    Assert.False(isLink libraryValue withOtherBuild.Value)
 
 [<Fact>]
 let ``goto definition into a mapped assembly stays external where another build of it declares other names there`` () =

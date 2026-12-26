@@ -452,9 +452,12 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
                     | FindDeclResult.DeclFound targetRange ->
                         let declaringAssembly = targetSymbolUse.Symbol.Assembly.SimpleName
 
+                        // A constructor called through an abbreviation is declared under the abbreviated type's name.
                         let declarationDocument (range: range) =
                             originDocument.Project.Solution.TryGetDocumentFromFSharpRange(range, declaringAssembly = declaringAssembly)
-                            |> Option.filter _.CanDeclare(range, lexerSymbol.Ident.idText)
+                            |> Option.filter (fun document ->
+                                document.CanDeclare(range, lexerSymbol.Ident.idText)
+                                || document.CanDeclare(range, targetSymbolUse.Symbol.DisplayName))
 
                         let externalDeclaration =
                             let metadataReferences = originDocument.Project.MetadataReferences
