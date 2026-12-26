@@ -76,11 +76,15 @@ first `SelectMany`; like C#, it pairs the elements of the first two sources and 
 ```fsharp
 query { for c in db.Customers do for o in c.Orders do for l in o.Lines do select (c.Name, l.Id) }
 // Was: Customers.SelectMany(c => c.Orders.SelectMany(o => o.Lines, ...), (c, x) => x)
-// Now: Customers.SelectMany(c => c.Orders, (c, o) => new AnonymousObject(c, o)).SelectMany(pair => pair.Item2.Lines, ...)
+// Now: Customers.SelectMany(c => c.Orders, (c, o) => new AnonymousObject(c, o)).SelectMany(tupledArg => tupledArg.Item2.Lines, ...)
 ```
 
-**Impact:** Code that walks the expression tree of such a query sees a longer chain and no nested `SelectMany`, `Join`
-or `GroupJoin`. The rows are the same.
+Sources that read nothing of the first element become a query of their own inside the collection selector, which a
+database can join without a lateral join. A query that goes over a sequence in memory, or reads a group again after it
+has gone over the group, keeps the nested form of 10.1, because EF Core translates only that.
+
+**Impact:** Code that walks the expression tree of such a query sees a longer chain and fewer nested `SelectMany`, `Join`
+and `GroupJoin` calls. The rows are the same.
 
 ---
 

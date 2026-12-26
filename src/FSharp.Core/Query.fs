@@ -1377,6 +1377,186 @@ module Query =
             | Call (None, _, args) when isLinqCall "GroupJoin" e -> ExistsInExpr (isLinqCall "DefaultIfEmpty") (List.last args)
             | _ -> false)
 
+    /// Whether the values are sequences to a query. A string is a value.
+    let IsSequenceTy (ty: Type) =
+        typeof<IEnumerable>.IsAssignableFrom ty && not (Type.op_Equality (ty, typeof<string>))
+
+    /// Whether a 'for' or a 'join' in the expression goes over a sequence in memory. EF Core for SQL Server translates one
+    /// where it is nested in the 'SelectMany' of a table, and does not in the main chain.
+    let ReadsMemory (immutBody: Expr) =
+        let readsTable (source: Expr) =
+            source
+            |> ExistsInExpr (fun e ->
+                typeof<IQueryable>.IsAssignableFrom e.Type
+                || (match e with
+                    // A collection of an element, or a group
+                    | Var _
+                    | TupleGet _
+                    | FieldGet (Some _, _)
+                    | PropertyGet (Some _, _, _) -> IsSequenceTy e.Type && not (Seq.isEmpty (e.GetFreeVars()))
+                    | _ -> false))
+
+        immutBody
+        |> ExistsInExpr (fun e ->
+            match e with
+            | CallQueryBuilderSourceIEnumerable (_, _, source) -> not (readsTable source)
+            | Let (_, value, _) -> IsSequenceTy value.Type && not (readsTable value)
+            | _ -> false)
+
+    [<return: Struct>]
+    let (|CallReadsGroupLater|_|) (expr: Expr) =
+        match expr with
+        | Call (None, methodInfo, [ source ]) when
+            methodInfo.IsGenericMethod && methodInfo.GetGenericMethodDefinition() = ReadsGroupLaterMeth
+            -> ValueSome source
+        | _ -> ValueNone
+
+    /// The source of a 'for', and whether the main chain may go on from its elements
+    let (|MayReadGroupLater|) (source: Expr) =
+        match source with
+        | CallReadsGroupLater source -> source, false
+        | _ -> source, true
+
+    /// Whether the values are groups, as 'groupBy' and 'groupJoin' give them
+    let IsGroupTy (ty: Type) = ty.IsInterface && IsSequenceTy ty
+
+    /// How often the expression reads a group with one of the names. A 'for' or a 'join' that puts the group in the tuple
+    /// of its elements only carries it along, unless that tuple is what the query gives.
+    let CountGroupReads (names: string list) (e: Expr) =
+        let isCarried (e: Expr) =
+            match e with
+            | Var _
+            | TupleGet (Var _, _) -> IsGroupTy e.Type
+            | _ -> false
+
+        let rec count isResult (e: Expr) =
+            match e with
+            | Var v -> if IsGroupTy v.Type && List.contains v.Name names then 1 else 0
+            // Every stage of a query gives the items of its tuple the names of the user's
+            | Let (_, value, body) when isCarried value -> count isResult body
+            | CallQueryBuilderFor (_, _, [ source; Lambda (_, body) ]) -> count false source + count isResult body
+            | CallQueryBuilderYield (_, _, NewTuple items) when not isResult -> countCarrying items
+            | CallJoinLike join ->
+                count false join.OuterSource
+                + count false join.OuterKeySelector
+                + count false join.InnerSource
+                + count false join.InnerKeySelector
+                + countResult join.ElementSelector
+            | Call (receiver, _, args) -> Option.toList receiver @ args |> List.sumBy (count false)
+            | ExprShape.ShapeVar _ -> 0
+            | ExprShape.ShapeLambda (_, body) -> count isResult body
+            | ExprShape.ShapeCombination (_, args) -> args |> List.sumBy (count isResult)
+
+        and countResult (result: Expr) =
+            match result with
+            | Let (_, value, body) -> (if isCarried value then 0 else count false value) + countResult body
+            | NewTuple items ->
+                items
+                |> List.map (function
+                    // The group of a 'leftOuterJoin'
+                    | Call (None, methodInfo, [ group ]) when isCarried group && methodInfo.Name = "DefaultIfEmpty" -> group
+                    | item -> item)
+                |> countCarrying
+            | _ -> count false result
+
+        and countCarrying items =
+            items |> List.sumBy (fun item -> if isCarried item then 0 else count false item)
+
+        count true e
+
+    /// Marks each 'for' whose elements hold a group that the query reads somewhere else than in the source of the 'for'
+    /// or the 'join' that comes right after it. EF Core cannot read a group of the main chain once the chain has gone on
+    /// from its elements; where the rest is nested, it reads the group it started from.
+    let MarkGroupsReadLater (query: Expr) =
+        /// The names that the group has where the body of the 'for' starts
+        let rec groupNames (v: Var) (body: Expr) =
+            match body with
+            | Let (item, (Var source | TupleGet (Var source, _)), body) when source = v ->
+                if IsGroupTy item.Type then item.Name :: groupNames v body else groupNames v body
+            | _ -> if IsGroupTy v.Type then [ v.Name ] else []
+
+        /// Whether the source gives the group, and does not only carry it along from a 'for' around it, which is then the
+        /// one to mark
+        let rec gives (source: Expr) (name: string) =
+            match source with
+            | CallJoinLike join -> join.InnerResultVar.Name = name || gives join.OuterSource name
+            | CallQueryBuilderSourceIEnumerable _ -> false
+            | _ -> true
+
+        let rec readsInNextSource names (body: Expr) =
+            match body with
+            | Let (_, _, body) -> readsInNextSource names body
+            | CallQueryBuilderFor (_, _, [ source; _ ]) ->
+                let rec outermost source =
+                    match source with
+                    | CallJoinLike join -> outermost join.OuterSource
+                    | _ -> source
+
+                CountGroupReads names (outermost source)
+            | _ -> 0
+
+        query
+        |> RewriteExpr (fun walk e ->
+            match e with
+            | CallQueryBuilderFor (_, _, [ CallReadsGroupLater _; _ ]) -> None
+            | CallQueryBuilderFor (_, _, [ source; Lambda (v, body) ]) ->
+                match groupNames v body |> List.filter (gives source) with
+                | [] -> None
+                | names when CountGroupReads names query <= readsInNextSource names body -> None
+                | _ ->
+                    match e with
+                    | Call (Some builder, forMeth, _) ->
+                        let source = Expr.Call (ReadsGroupLaterMeth.MakeGenericMethod [| source.Type |], [ walk source ])
+                        Some (Expr.Call (builder, forMeth, [ source; Expr.Lambda (v, walk body) ]))
+                    | _ -> None
+            | _ -> None)
+
+    /// The 'for's that end in a 'yield' with nothing in between, and the 'yield'
+    let rec (|ForsThenYield|_|) (e: Expr) =
+        match e with
+        | LetExprReduction (ForsThenYield chain) -> Some chain
+        | CallQueryBuilderFor (_, _, [ source; Lambda (v, ForsThenYield (fors, result)) ]) -> Some ((e, source, v) :: fors, result)
+        | CallQueryBuilderYield _ -> Some ([], e)
+        | _ -> None
+
+    /// for v1 in s1 do for v2 in s2 do yield e  ~~>  for (v1, v2) in (for v1 in s1 do for v2 in s2 do yield (v1, v2)) do yield e
+    ///
+    /// Where neither source reads the variable of the 'for' around them, the inner query is then one of its own: a database
+    /// needs no lateral join for it, and SQLProvider finds each of its tables.
+    [<return: Struct>]
+    let (|ForsOverOtherTables|_|) (outerVar: Var) (e: Expr) =
+        let callWith (builderCall: Expr) (changes: (int * Type) list) args =
+            match builderCall with
+            | Call (Some builder, methodInfo, _) ->
+                let types = methodInfo.GetGenericArguments()
+
+                for i, ty in changes do
+                    types.[i] <- ty
+
+                Expr.Call (builder, methodInfo.GetGenericMethodDefinition().MakeGenericMethod types, args)
+            | _ -> builderCall
+
+        match e with
+        | ForsThenYield ((firstFor, _, _) :: _ :: _ as fors, (CallQueryBuilderYield (_, _, result) as yieldCall)) when
+            fors |> List.forall (fun (_, source, _) -> not (IsFreeIn outerVar source)) ->
+            let vars = fors |> List.map (fun (_, _, v) -> v)
+            let tuple = vars |> List.map Expr.Var |> Expr.NewTuple
+            let tupleVar = Var ("tupledArg", tuple.Type)
+
+            let tuples =
+                (fors, callWith yieldCall [ 0, tuple.Type ] [ tuple ])
+                ||> List.foldBack (fun (forCall, source, v) body ->
+                    callWith forCall [ 2, tuple.Type ] [ source; Expr.Lambda (v, body) ])
+
+            let result =
+                result.Substitute (fun v ->
+                    vars
+                    |> List.tryFindIndex ((=) v)
+                    |> Option.map (fun i -> Expr.TupleGet (Expr.Var tupleVar, i)))
+
+            ValueSome (callWith firstFor [ 0, tuple.Type; 2, result.Type ] [ tuples; Expr.Lambda (tupleVar, callWith yieldCall [ 0, result.Type ] [ result ]) ])
+        | _ -> ValueNone
+
     /// Given the inner of query expression in terms of query.For, query.Select, query.Yield, query.Where etc.,
     /// and including immutable tuples and immutable records, build an equivalent query expression
     /// in terms of LINQ operators, operating over mutable tuples. Return the conversion
@@ -1392,7 +1572,8 @@ module Query =
         match immutQuery with
 
         // Look through coercions, e.g. to IEnumerable
-        | Coerce (expr, _ty) ->
+        | Coerce (expr, _)
+        | CallReadsGroupLater expr ->
             TransInner canElim check expr
 
 
@@ -1404,12 +1585,19 @@ module Query =
         // rewrite has had the custom operator translation mechanism applied. In this case, the
         // body of the "for" will simply contain "yield".
 
-        | CallQueryBuilderFor (_, GenericArgs [_; qTy; immutResElemTy; _], [immutSource; Lambda(immutSelectorVar, immutSelector) ]) ->
+        | CallQueryBuilderFor (_, GenericArgs [_; qTy; immutResElemTy; _], [MayReadGroupLater(immutSource, mayContinue); Lambda(immutSelectorVar, immutSelector) ]) ->
 
             let mutSource, sourceConv = TransInner CanEliminate.Yes check immutSource
 
             // If the body of a "For" is nothing but Yield/IfThenElse/Where, then it can be fully rewritten away.
-            let rec TransFor (mutSource, sourceConv, immutSelectorVar) immutSelector =
+            // 'mayContinue' is whether the main chain may go on from the elements of the source.
+            let rec TransFor (mutSource, sourceConv, immutSelectorVar) mayContinue immutSelector =
+                let continues =
+                    lazy (mayContinue
+                          && qTyIsIQueryable qTy
+                          && not (ReadsMemory immutSelector)
+                          && not (HoldsDefaultedGroup (CommitTransInnerResult mutSource)))
+
                 match immutSelector with
 
                 // query.For (source, (fun selectorVar -> yield res)) @>
@@ -1423,10 +1611,10 @@ module Query =
                     TransInnerResult.MakeSelect (canElim, qTyIsIQueryable qTy, mutSource, mutSelectorVar, mutSelectorBody), selectorConv
 
                 | LetExprReduction reduced ->
-                    TransFor (mutSource, sourceConv, immutSelectorVar) reduced
+                    TransFor (mutSource, sourceConv, immutSelectorVar) mayContinue reduced
 
                 | MacroReduction reduced ->
-                    TransFor (mutSource, sourceConv, immutSelectorVar) reduced
+                    TransFor (mutSource, sourceConv, immutSelectorVar) mayContinue reduced
 
                 // query.For (source, (fun selectorVar -> if g then selectorBody else query.Zero())) @>
                 //    ~~> TRANS(query.For (source.Where(fun selectorVar -> g), (fun selectorVar -> selectorBody))
@@ -1435,18 +1623,17 @@ module Query =
 
                     let mutSelectorVar, mutPredicateBody = ConvertImmutableConsumerToMutableConsumer sourceConv (immutSelectorVar, MacroExpand immutPredicateBody)
                     let mutSource = MakeWhere(qTyIsIQueryable qTy, CommitTransInnerResult mutSource, mutSelectorVar, mutPredicateBody)
-                    TransFor (TransInnerResult.Other mutSource, sourceConv, immutSelectorVar) immutSelectorBody
+                    TransFor (TransInnerResult.Other mutSource, sourceConv, immutSelectorVar) mayContinue immutSelectorBody
 
                 // A provider translates a join only in the main chain, so a join that follows a 'for' continues it.
                 //
                 // query.For (source, (fun selectorVar -> query.For (join (outer, inner, ...), (fun joinedVar -> body)))) @>
                 //    ~~> TRANS(query.For (join (source.SelectMany(fun selectorVar -> outer, (fun selectorVar outerVar -> (selectorVar, outerVar))), inner, ...), (fun joinedVar -> body)))
-                | CallQueryBuilderFor (_, _, [ CallJoinLike join; Lambda (immutJoinedVar, immutBody) ])
-                      when qTyIsIQueryable qTy
-                           && not (IsFreeIn immutSelectorVar join.InnerSource)
+                | CallQueryBuilderFor (_, _, [ MayReadGroupLater (CallJoinLike join, mayContinueAfter); Lambda (immutJoinedVar, immutBody) ])
+                      when not (IsFreeIn immutSelectorVar join.InnerSource)
                            && not (IsFreeIn immutSelectorVar join.InnerKeySelector)
                            && not (IsFreeIn immutSelectorVar immutBody)
-                           && not (HoldsDefaultedGroup (CommitTransInnerResult mutSource)) ->
+                           && continues.Value ->
 
                     let mutPairs, pairConv, immutPairVar, readFromPair = TransPairs check (mutSource, sourceConv, immutSelectorVar) (join.OuterSource, join.OuterKeyVar)
                     // Expanded first: the lets that take a tuple of the outer element apart are only removed while they read 'tupledArg'
@@ -1457,19 +1644,20 @@ module Query =
                             OuterResultVar = immutPairVar
                             ElementSelector = readFromPair join.OuterResultVar (MacroExpand join.ElementSelector) }
                     let mutJoined, joinedConv = TransJoin check true (mutPairs, pairConv) join
-                    TransFor (mutJoined, joinedConv, immutJoinedVar) immutBody
+                    TransFor (mutJoined, joinedConv, immutJoinedVar) mayContinueAfter immutBody
+
+                | ForsOverOtherTables immutSelectorVar immutSelector when continues.Value ->
+                    TransFor (mutSource, sourceConv, immutSelectorVar) false immutSelector
 
                 // A provider translates a 'SelectMany' nested in the collection selector of another only as a lateral join, if at all.
                 //
                 // query.For (source, (fun selectorVar -> query.For (inner, (fun innerVar -> body)))) @>, where body is more than a projection
                 //    ~~> TRANS(query.For (source.SelectMany(fun selectorVar -> inner, (fun selectorVar innerVar -> (selectorVar, innerVar))), (fun (selectorVar, innerVar) -> body)))
-                | CallQueryBuilderFor (_, _, [ immutInnerSource; Lambda (immutInnerVar, immutBody) ])
-                      when qTyIsIQueryable qTy
-                           && not (ForBodyIsProjection immutBody)
-                           && not (HoldsDefaultedGroup (CommitTransInnerResult mutSource)) ->
+                | CallQueryBuilderFor (_, _, [ MayReadGroupLater (immutInnerSource, mayContinueAfter); Lambda (immutInnerVar, immutBody) ])
+                      when not (ForBodyIsProjection immutBody) && continues.Value ->
 
                     let mutPairs, pairConv, immutPairVar, readFromPair = TransPairs check (mutSource, sourceConv, immutSelectorVar) (immutInnerSource, immutInnerVar)
-                    TransFor (TransInnerResult.Other mutPairs, pairConv, immutPairVar) (readFromPair immutInnerVar immutBody)
+                    TransFor (TransInnerResult.Other mutPairs, pairConv, immutPairVar) mayContinueAfter (readFromPair immutInnerVar immutBody)
 
                 // query.For (source, (fun selectorVar -> immutSelectorBody)) @>
                 //    ~~> source.SelectMany(fun selectorVar -> immutSelectorBody)
@@ -1494,7 +1682,7 @@ module Query =
                     TransInnerResult.Other(MakeSelectMany(qTyIsIQueryable qTy, mutElemTy, CommitTransInnerResult mutSource, mutSelectorVar, mutInterimSelectorBody, mutInterimVar, mutTargetSelector)), selectorConv
 
 
-            TransFor (mutSource, sourceConv, immutSelectorVar) immutSelector
+            TransFor (mutSource, sourceConv, immutSelectorVar) mayContinue immutSelector
 
         // These occur in the F# quotation form of F# sequence expressions
         | CallWhere (_, [_; qTy], immutSource, Lambda(immutSelectorVar, immutPredicateBody)) ->
@@ -1764,7 +1952,8 @@ module Query =
 
         let mutPair = CleanupLeaf (NewAnonymousObject (mutSourceElements @ [ Expr.Var mutInnerVar ]))
         let mutPairs = MakeSelectMany (true, mutPair.Type, CommitTransInnerResult mutSource, mutSourceVar, CoerceToIEnumerable mutInnerVar.Type mutInnerSource, mutInnerVar, mutPair)
-        let immutPairVar = Var ("pair", FSharpType.MakeTupleType (Array.ofList (immutSourceElementTys @ [ immutInnerVar.Type ])))
+        // The name that a tuple has everywhere in a query, and by which SQLProvider knows one
+        let immutPairVar = Var ("tupledArg", FSharpType.MakeTupleType (Array.ofList (immutSourceElementTys @ [ immutInnerVar.Type ])))
 
         let sourceElementCount = immutSourceElementTys.Length
         let immutSourceFromPair =
@@ -1935,7 +2124,7 @@ module Query =
     let EliminateNestedQueries q =
         q |> RewriteExpr (fun walk p ->
             match p with
-            | AnyNestedQuery e -> Some (walk (TransNestedOuter CanEliminate.No e))
+            | AnyNestedQuery e -> Some (walk (TransNestedOuter CanEliminate.No (MarkGroupsReadLater e)))
             | _ -> None)
 
     /// Evaluate the inner core of a query that actually produces a sequence of results.
@@ -2137,7 +2326,7 @@ module Query =
 
     let QueryExecute (p: Expr<'T>) : 'U =
         // We use Unchecked.unbox to allow headOrDefault, lastOrDefault and exactlyOneOrDefault to return Unchecked.defaultof<_> values for F# types
-        Unchecked.unbox (EvalNonNestedOuter CanEliminate.No p)
+        Unchecked.unbox (EvalNonNestedOuter CanEliminate.No (MarkGroupsReadLater p))
 
     do ForwardDeclarations.Query <-
         {
