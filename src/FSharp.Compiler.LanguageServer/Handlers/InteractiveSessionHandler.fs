@@ -1,0 +1,94 @@
+namespace FSharp.Compiler.LanguageServer.Handlers
+
+open System
+open System.Text.Json.Serialization
+open System.Threading
+open System.Threading.Tasks
+
+open Microsoft.CommonLanguageServerProtocol.Framework
+
+open FSharp.Compiler.LanguageServer.Common
+
+/// The notifications a host of F# Interactive sends, so that the input it shows is checked against the session.
+module InteractiveMethods =
+    [<Literal>]
+    let StartSession = "fsharp/interactive/startSession"
+
+    [<Literal>]
+    let EndSession = "fsharp/interactive/endSession"
+
+    [<Literal>]
+    let AddInput = "fsharp/interactive/addInput"
+
+    [<Literal>]
+    let AddSubmission = "fsharp/interactive/addSubmission"
+
+// The fields are named as they appear in the messages.
+
+/// Starts a session. The same id starts it over, after a reset.
+[<CLIMutable>]
+type StartInteractiveSessionParams =
+    {
+        sessionId: string
+        /// Selects the SDK, through its global.json.
+        workingDirectory: string
+        /// The options F# Interactive was started with, such as --define and --langversion.
+        options: string[] | null
+    }
+
+[<CLIMutable>]
+type EndInteractiveSessionParams = { sessionId: string }
+
+/// Makes a document an input of the session, before or after the document is opened.
+[<CLIMutable>]
+type AddInteractiveInputParams =
+    {
+        sessionId: string
+        [<JsonConverter(typeof<AbsoluteUriConverter>)>]
+        uri: Uri
+    }
+
+/// Reports code that ran to completion. Code that failed is not reported: it leaves nothing in the session.
+[<CLIMutable>]
+type AddInteractiveSubmissionParams =
+    {
+        sessionId: string
+        code: string
+        /// The assemblies the directives in the code resolved to.
+        references: string[] | null
+        /// The files the directives in the code loaded, in compilation order.
+        sourceFiles: string[] | null
+    }
+
+type InteractiveSessionHandler(sessions: InteractiveSessions, syntheticProjects: SyntheticProjects) =
+    let orEmpty (items: string[] | null) =
+        match items with
+        | null -> [||]
+        | items -> items
+
+    interface IMethodHandler with
+        member _.MutatesSolutionState = true
+
+    interface INotificationHandler<StartInteractiveSessionParams, FSharpRequestContext> with
+        [<LanguageServerEndpoint(InteractiveMethods.StartSession, LanguageServerConstants.DefaultLanguageName)>]
+        member _.HandleNotificationAsync(request: StartInteractiveSessionParams, _context, _cancellationToken: CancellationToken) =
+            sessions.Start(request.sessionId, request.workingDirectory, orEmpty request.options)
+            Task.CompletedTask
+
+    interface INotificationHandler<EndInteractiveSessionParams, FSharpRequestContext> with
+        [<LanguageServerEndpoint(InteractiveMethods.EndSession, LanguageServerConstants.DefaultLanguageName)>]
+        member _.HandleNotificationAsync(request: EndInteractiveSessionParams, _context, _cancellationToken: CancellationToken) =
+            sessions.End request.sessionId
+            Task.CompletedTask
+
+    interface INotificationHandler<AddInteractiveInputParams, FSharpRequestContext> with
+        [<LanguageServerEndpoint(InteractiveMethods.AddInput, LanguageServerConstants.DefaultLanguageName)>]
+        member _.HandleNotificationAsync(request: AddInteractiveInputParams, _context, _cancellationToken: CancellationToken) =
+            // A document opened before this notification was taken for a loose script.
+            syntheticProjects.Remove request.uri
+            sessions.AddInput(request.sessionId, request.uri) :> Task
+
+    interface INotificationHandler<AddInteractiveSubmissionParams, FSharpRequestContext> with
+        [<LanguageServerEndpoint(InteractiveMethods.AddSubmission, LanguageServerConstants.DefaultLanguageName)>]
+        member _.HandleNotificationAsync(request: AddInteractiveSubmissionParams, _context, _cancellationToken: CancellationToken) =
+            sessions.AddSubmission(request.sessionId, request.code, orEmpty request.references, orEmpty request.sourceFiles) :> Task

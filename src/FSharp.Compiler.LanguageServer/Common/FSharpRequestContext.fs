@@ -20,6 +20,8 @@ type internal RequestDocument =
         ExplicitContext: FSharpProjectIdentifier option
         ActiveContext: FSharpProjectIdentifier option
         Snapshot: FSharpProjectSnapshot option
+        /// What precedes the client's text in the snapshot. Empty unless the document is an F# Interactive input.
+        Header: string
     }
 
 type FSharpRequestContext
@@ -54,6 +56,7 @@ type FSharpRequestContext
             ExplicitContext = explicitContext
             ActiveContext = activeContext
             Snapshot = snapshot
+            Header = this.InteractiveSessions.HeaderOf textDocument.Uri
         }
 
     member internal this.WithDocument(textDocument: TextDocumentIdentifier) =
@@ -78,6 +81,9 @@ type FSharpRequestContext
 
     member _.SyntheticProjects: SyntheticProjects =
         lspServices.GetRequiredService<SyntheticProjects>()
+
+    member _.InteractiveSessions: InteractiveSessions =
+        lspServices.GetRequiredService<InteractiveSessions>()
 
     member _.TryGetActiveProjectContext(uri: Uri) =
         match activeProjectContexts.TryGetValue uri.LocalPath with

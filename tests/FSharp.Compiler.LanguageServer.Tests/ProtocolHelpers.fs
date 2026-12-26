@@ -63,7 +63,8 @@ let createLanguageServerWithServices
                 ClientCapabilities(
                     Workspace =
                         WorkspaceClientCapabilities(
-                            SemanticTokens = SemanticTokensWorkspaceSetting(RefreshSupport = true))),
+                            SemanticTokens = SemanticTokensWorkspaceSetting(RefreshSupport = true),
+                            Diagnostics = DiagnosticWorkspaceSetting(RefreshSupport = true))),
             InitializationOptions = None
         )
 

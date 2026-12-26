@@ -119,6 +119,7 @@ type SemanticTokensHandler() =
                         outcome <- "no_source"
                         return response
                     | Some source ->
+                        let source = InteractiveInput.source document.Header source
                         documentLength <- source.Length
 
                         spanLength <-
@@ -144,7 +145,12 @@ type SemanticTokensHandler() =
                             | None -> [||]
                             | Some view ->
                                 let items = ResizeArray<SemanticClassificationItem>()
-                                view.ForEach items.Add
+
+                                view.ForEach(fun item ->
+                                    match InteractiveInput.tryRange document.Header item.Range with
+                                    | ValueSome range -> items.Add(SemanticClassificationItem((range, item.Type)))
+                                    | ValueNone -> ())
+
                                 items.ToArray()
 
                         let parsingOptions = this.GetParsingOptions(uri, context, document.Snapshot)

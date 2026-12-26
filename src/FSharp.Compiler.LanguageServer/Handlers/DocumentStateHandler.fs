@@ -22,10 +22,11 @@ type DocumentStateHandler() =
             let telemetry = context.LspServices.GetRequiredService<ILspTelemetry>()
             let contextHolder = context.LspServices.GetRequiredService<ContextHolder>()
 
-            contextHolder.UpdateWorkspace _.Files.Open(request.TextDocument.Uri, request.TextDocument.Text)
-            context.OpenDocument(request.TextDocument.Uri)
+            if not (context.InteractiveSessions.Update(request.TextDocument.Uri, request.TextDocument.Text)) then
+                contextHolder.UpdateWorkspace _.Files.Open(request.TextDocument.Uri, request.TextDocument.Text)
+                context.SyntheticProjects.Update(request.TextDocument.Uri, request.TextDocument.Text)
 
-            context.SyntheticProjects.Update(request.TextDocument.Uri, request.TextDocument.Text)
+            context.OpenDocument(request.TextDocument.Uri)
 
             telemetry.ReportEvent(TelemetryEvents.DocumentOpened, [| "uri_hash", hash request.TextDocument.Uri :> obj |])
 
@@ -40,10 +41,11 @@ type DocumentStateHandler() =
 
             let text = request.ContentChanges[0].Text
 
-            contextHolder.UpdateWorkspace _.Files.Edit(request.TextDocument.Uri, text)
-            context.OpenDocument(request.TextDocument.Uri)
+            if not (context.InteractiveSessions.Update(request.TextDocument.Uri, text)) then
+                contextHolder.UpdateWorkspace _.Files.Edit(request.TextDocument.Uri, text)
+                context.SyntheticProjects.Update(request.TextDocument.Uri, text)
 
-            context.SyntheticProjects.Update(request.TextDocument.Uri, text)
+            context.OpenDocument(request.TextDocument.Uri)
 
             Task.FromResult(SemanticTokensDeltaPartialResult())
 
@@ -65,6 +67,7 @@ type DocumentStateHandler() =
 
             contextHolder.UpdateWorkspace _.Files.Close(request.TextDocument.Uri)
             context.SyntheticProjects.Remove(request.TextDocument.Uri)
+            context.InteractiveSessions.Remove(request.TextDocument.Uri)
             context.CloseDocument(request.TextDocument.Uri)
             context.ClearActiveProjectContext(request.TextDocument.Uri)
             context.LspServices.GetRequiredService<SemanticTokensResultCache>().Remove(request.TextDocument.Uri)
