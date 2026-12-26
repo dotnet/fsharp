@@ -708,12 +708,19 @@ module private CompilerPackage =
 
     let private localName (name: string) (element: XElement) = element.Name.LocalName = name
 
-    /// The assemblies the project file adds next to fsi.dll for the JSON-RPC server.
-    let serverAssemblies () =
-        XDocument.Load(Path.Combine(projectDirectory (), "Microsoft.FSharp.Compiler.fsproj")).Descendants()
-        |> Seq.filter (localName "FsiJsonRpcServerAssemblies")
+    let private shippedAssemblies (property: string) =
+        XDocument.Load(Path.Combine(repositoryRoot (), "src", "fsi", "ShippedAssemblies.props")).Descendants()
+        |> Seq.filter (localName property)
         |> Seq.collect (fun element -> element.Value.Split([| ';' |], StringSplitOptions.RemoveEmptyEntries))
         |> Seq.toArray
+
+    /// The assemblies the project file adds next to fsi.dll for the JSON-RPC server.
+    let serverAssemblies () =
+        shippedAssemblies "FsiJsonRpcServerAssemblies"
+
+    /// The assemblies that Visual Studio installs as its own copy of fsi.
+    let visualStudioAssemblies () =
+        [| yield! shippedAssemblies "FsiVisualStudioAssemblies"; yield! serverAssemblies () |]
 
     /// The assemblies the manifest puts into the package's lib folder beside fsi.dll — by name, since
     /// fsi's own output holds the same builds of them that the pack step picks up.
@@ -747,54 +754,62 @@ module private CompilerPackage =
         || fileName.StartsWith("Microsoft.NET.StringTools", StringComparison.Ordinal)
         || fileName.StartsWith("System.", StringComparison.Ordinal)
 
-[<Fact>]
-let ``the compiler package lists every assembly the server loads`` () =
-    // Whatever fsi's build restored beyond what this repository builds and what the SDK provides is
-    // there for the server, and has to be in the package or the shipped fsi cannot start the server.
-    let restoredForServer =
-        Directory.EnumerateFiles(fsiOutputDirectory (), "*.dll")
-        |> Seq.map Path.GetFileName
-        |> Seq.filter (fun name ->
-            not (name.StartsWith("FSharp.", StringComparison.Ordinal))
-            && name <> "fsi.dll"
-            && not (CompilerPackage.providedBySdk name))
-        |> Seq.sort
-        |> Seq.toArray
+/// Start a session from a copy of fsi that has these assemblies only. There is no fsi.deps.json, because without one
+/// the host takes what is beside fsi.dll, so the files themselves are what is under test.
+let private withSessionFromCopy (assemblies: string seq) (test: string -> FsiServerHarness -> unit) =
+    let copy = temporaryPath ""
+    Directory.CreateDirectory copy |> ignore
 
-    Assert.Equal<string[]>(restoredForServer, CompilerPackage.serverAssemblies () |> Array.sort)
+    try
+        for file in [ yield! assemblies; "fsi.runtimeconfig.json" ] do
+            File.Copy(Path.Combine(fsiOutputDirectory (), file), Path.Combine(copy, file), true)
+
+        use session = new FsiServerHarness(fsiDirectory = copy)
+        session.Initialize() |> ignore
+        test copy session
+    finally
+        try
+            Directory.Delete(copy, true)
+        with _ ->
+            ()
+
+[<Fact>]
+let ``a session loads each assembly of the copy in Visual Studio and needs no other`` () =
+    let shipped = CompilerPackage.visualStudioAssemblies ()
+
+    withSessionFromCopy shipped (fun copy session ->
+        // An unknown dependency manager makes fsi load the ones it has.
+        session.Execute "#r \"no-such-manager: x\"" |> ignore
+
+        let loaded = Path.Combine(copy, "loaded.txt")
+
+        let result =
+            session.Execute
+                $"""
+System.AppDomain.CurrentDomain.GetAssemblies()
+|> Array.filter (fun assembly -> not assembly.IsDynamic && assembly.Location.Contains "{Path.GetFileName copy}")
+|> Array.map (fun assembly -> System.IO.Path.GetFileName assembly.Location)
+|> fun names -> System.IO.File.WriteAllLines(@"{loaded}", names)
+"""
+
+        Assert.True(succeeded result, describe session result)
+        Assert.Equal<string[]>(Array.sort shipped, File.ReadAllLines loaded |> Array.sort))
 
 [<Fact>]
 let ``the shipped files are enough to start the server`` () =
-    // Stage exactly what an SDK has beside fsi.dll — the package's lib folder plus the assemblies the
-    // SDK adds from its own build — and start a session from there.
-    let staged = temporaryPath ""
-    Directory.CreateDirectory staged |> ignore
+    // Exactly what an SDK has beside fsi.dll: the package's lib folder plus the assemblies the SDK adds from its own
+    // build.
+    let shipped =
+        [|
+            yield! CompilerPackage.libraryAssemblies ()
+            yield! CompilerPackage.serverAssemblies ()
 
-    let fsiDirectory = fsiOutputDirectory ()
+            yield!
+                Directory.EnumerateFiles(fsiOutputDirectory (), "*.dll")
+                |> Seq.map Path.GetFileName
+                |> Seq.filter CompilerPackage.providedBySdk
+        |]
 
-    let stage (fileName: string) =
-        File.Copy(Path.Combine(fsiDirectory, fileName), Path.Combine(staged, fileName), true)
-
-    try
-        CompilerPackage.libraryAssemblies () |> Array.iter stage
-        CompilerPackage.serverAssemblies () |> Array.iter stage
-
-        Directory.EnumerateFiles(fsiDirectory, "*.dll")
-        |> Seq.map Path.GetFileName
-        |> Seq.filter CompilerPackage.providedBySdk
-        |> Seq.iter stage
-
-        // No fsi.deps.json: the SDK generates its own, and without one the host probes the directory,
-        // so the files themselves are what is under test.
-        stage "fsi.runtimeconfig.json"
-
-        use session = new FsiServerHarness(fsiDirectory = staged)
-        session.Initialize() |> ignore
-
+    withSessionFromCopy shipped (fun _ session ->
         let result = session.Execute "1 + 1"
-        Assert.True(succeeded result, describe session result)
-    finally
-        try
-            Directory.Delete(staged, true)
-        with _ ->
-            ()
+        Assert.True(succeeded result, describe session result))

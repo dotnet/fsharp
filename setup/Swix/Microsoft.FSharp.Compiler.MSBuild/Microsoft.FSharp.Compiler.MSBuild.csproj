@@ -45,6 +45,8 @@
     </CreateItem>
   </Target>
 
+  <Import Project="$(FSharpSourcesRoot)\fsi\ShippedAssemblies.props" />
+
   <PropertyGroup>
     <_InteractiveBinaries>$(BinariesFolder)fsi\$(Configuration)\$(FSharpNetCoreProductTargetFramework)\</_InteractiveBinaries>
     <_InteractiveInstallDir>InstallDir:Common7\IDE\CommonExtensions\Microsoft\FSharp\Tools\Interactive</_InteractiveInstallDir>
@@ -52,13 +54,13 @@
 ]]></_SwrNewLine>
   </PropertyGroup>
 
-  <!-- No fsi.deps.json: dotnet exec probes beside fsi.dll, so ship every dll. One item per block: MSBuild trims each item's leading whitespace. -->
+  <!-- No fsi.deps.json: it names files that do not ship, and without it dotnet exec takes what is beside fsi.dll. One item per block: MSBuild trims each item's leading whitespace. -->
   <Target Name="_GenerateInteractiveSwrFileContents">
     <ItemGroup>
-      <_InteractiveFile Include="$(_InteractiveBinaries)*.dll;$(_InteractiveBinaries)fsi.runtimeconfig.json" />
+      <_InteractiveFile Include="$(FsiVisualStudioAssemblies);$(FsiJsonRpcServerAssemblies);fsi.runtimeconfig.json" />
     </ItemGroup>
     <PropertyGroup>
-      <_InteractiveBlock>folder "$(_InteractiveInstallDir)"$(_SwrNewLine)@(_InteractiveFile->'  file source="%(FullPath)"', '$(_SwrNewLine)')$(_SwrNewLine)</_InteractiveBlock>
+      <_InteractiveBlock>folder "$(_InteractiveInstallDir)"$(_SwrNewLine)@(_InteractiveFile->'  file source="$(_InteractiveBinaries)%(Identity)"', '$(_SwrNewLine)')$(_SwrNewLine)</_InteractiveBlock>
     </PropertyGroup>
     <ItemGroup>
       <_BuiltSwrLines Include="$(_InteractiveBlock)" />

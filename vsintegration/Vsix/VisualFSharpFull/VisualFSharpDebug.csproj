@@ -14,6 +14,7 @@
   </PropertyGroup>
 
   <Import Project="VisualFSharp.Core.targets" />
+  <Import Project="$(FSharpSourcesRoot)\fsi\ShippedAssemblies.props" />
 
   <Target Name="_GenerateLanguageList">
     <CreateItem Include="$(XlfLanguages)">
@@ -83,8 +84,10 @@
         <IncludeInVSIX>true</IncludeInVSIX>
       </Content>
 
+      <_InteractiveFile Include="$(FsiVisualStudioAssemblies);$(FsiJsonRpcServerAssemblies);fsi.runtimeconfig.json" />
+
       <!-- Must match bundledRelativePath in InteractiveHost.fs. -->
-      <Content Include="$(ArtifactsBinDir)/fsi/$(Configuration)/$(FSharpNetCoreProductTargetFramework)/*.dll;$(ArtifactsBinDir)/fsi/$(Configuration)/$(FSharpNetCoreProductTargetFramework)/fsi.runtimeconfig.json">
+      <Content Include="@(_InteractiveFile->'$(ArtifactsBinDir)/fsi/$(Configuration)/$(FSharpNetCoreProductTargetFramework)/%(Identity)')">
         <VSixSubPath>Tools/Interactive</VSixSubPath>
         <IncludeInVSIX>true</IncludeInVSIX>
       </Content>

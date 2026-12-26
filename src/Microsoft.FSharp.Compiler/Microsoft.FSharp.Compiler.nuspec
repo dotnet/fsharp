@@ -28,7 +28,7 @@
         <!-- assemblies -->
         <file src="fsc\$configuration$\$fSharpNetCoreProductTargetFramework$\fsc.dll"                      target="lib\$fSharpNetCoreProductTargetFramework$" />
         <file src="fsi\$configuration$\$fSharpNetCoreProductTargetFramework$\fsi.dll"                      target="lib\$fSharpNetCoreProductTargetFramework$" />
-        <!-- StreamJsonRpc and its dependency closure, which fsi's JSON-RPC server mode loads at run time.
+        <!-- StreamJsonRpc and what it loads at run time, for fsi's JSON-RPC server mode.
              The SDK lays out exactly what this lib folder holds, so a missing file here is a missing
              file in every installed SDK. Filled in by the project file; empty in a source-only build. -->
         $fsiJsonRpcServerFiles$

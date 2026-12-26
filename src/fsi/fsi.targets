@@ -40,6 +40,8 @@
     <Compile Include="$(MSBuildThisFileDirectory)interactiveProtocol.fs" />
     <Compile Include="$(MSBuildThisFileDirectory)fsiserver.fs" />
     <PackageReference Include="StreamJsonRpc" />
+    <!-- StreamJsonRpc alone brings an older Threading than the one in Visual Studio. -->
+    <PackageReference Include="Microsoft.VisualStudio.Threading" />
   </ItemGroup>
 
   <ItemGroup>
