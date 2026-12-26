@@ -674,6 +674,9 @@ module MapTree =
             else
                 rightmost nd.Right
 
+#if NETSTANDARD2_1_OR_GREATER || NET
+[<System.Runtime.CompilerServices.CollectionBuilder(typeof<Map>, "Create")>]
+#endif
 [<DebuggerTypeProxy(typedefof<MapDebugView<_, _>>)>]
 [<DebuggerDisplay("Count = {Count}")>]
 [<Sealed>]
@@ -1030,6 +1033,24 @@ type Map<[<EqualityConditionalOn>] 'Key, [<EqualityConditionalOn; ComparisonCond
                 .Append(txt3)
                 .Append("; ... ]")
                 .ToString()
+
+#if NETSTANDARD2_1_OR_GREATER || NET
+and [<CompilerMessage("This type is for compiler use and should not be used directly", 1204, IsHidden = true);
+      Sealed;
+      AbstractClass;
+      CompiledName("FSharpMap")>] Map =
+    [<CompilerMessage("This method is for compiler use and should not be used directly", 1204, IsHidden = true)>]
+    static member Create
+        ([<System.Runtime.CompilerServices.ScopedRef>] items: ReadOnlySpan<KeyValuePair<'Key, 'Value>>)
+        =
+        let comparer = LanguagePrimitives.FastGenericComparer<'Key>
+        let mutable acc = MapTree.empty
+
+        for item in items do
+            acc <- MapTree.add comparer item.Key item.Value acc
+
+        Map(comparer, acc)
+#endif
 
 and [<Sealed>] MapDebugView<'Key, 'Value when 'Key: comparison>(v: Map<'Key, 'Value>) =
 
