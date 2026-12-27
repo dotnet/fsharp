@@ -19,6 +19,7 @@ open Microsoft.CodeAnalysis.Text
 open Microsoft.CodeAnalysis.Navigation
 open Microsoft.CodeAnalysis.ExternalAccess.FSharp
 open Microsoft.CodeAnalysis.ExternalAccess.FSharp.Navigation
+open Microsoft.Internal.VisualStudio.Shell.Interop
 open Microsoft.VisualStudio.ComponentModelHost
 open Microsoft.VisualStudio.LanguageServices
 open Microsoft.VisualStudio.LanguageServices.ProjectSystem
@@ -27,6 +28,7 @@ open Microsoft.VisualStudio
 open Microsoft.VisualStudio.Debugger.Contracts.SourceLink
 open Microsoft.VisualStudio.Debugger.Contracts.SymbolLocator
 open Microsoft.VisualStudio.Editor
+open Microsoft.VisualStudio.Settings
 open Microsoft.VisualStudio.Threading
 open Microsoft.VisualStudio.Shell
 open Microsoft.VisualStudio.Text
@@ -72,8 +74,20 @@ type FSharpMetadataAsSourceService
     [<ImportingConstructor>]
     (
         [<Import(AllowDefault = true)>] symbolLocator: Lazy<IDebuggerSymbolLocatorService>,
-        [<Import(AllowDefault = true)>] sourceLink: Lazy<IDebuggerSourceLinkService>
+        [<Import(AllowDefault = true)>] sourceLink: Lazy<IDebuggerSourceLinkService>,
+        [<Import(AllowDefault = true)>] serviceProvider: SVsServiceProvider
     ) =
+
+    let settings =
+        lazy
+            match serviceProvider with
+            | null -> null
+            | _ -> serviceProvider.GetService typeof<SVsSettingsPersistenceManager> :?> ISettingsManager
+
+    let isOn name =
+        match settings.Value with
+        | null -> true
+        | settings -> settings.GetValueOrDefault(name, true)
 
     let projs =
         System.Collections.Concurrent.ConcurrentDictionary<string, IFSharpWorkspaceProjectContext>()
@@ -116,7 +130,7 @@ type FSharpMetadataAsSourceService
         projsArr |> Array.iter (fun pair -> clear pair.Key pair.Value)
 
     member internal _.TryFindSourceAsync symbol =
-        PdbSourceDocument.tryFindAsync symbolLocator sourceLink symbol
+        PdbSourceDocument.tryFindAsync (PdbSourceDocument.readOptions isOn) symbolLocator sourceLink symbol
 
     member _.SetTarget(filePath, span) = targets[filePath] <- span
 

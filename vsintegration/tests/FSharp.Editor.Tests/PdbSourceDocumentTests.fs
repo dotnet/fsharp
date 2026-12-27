@@ -59,7 +59,9 @@ let private reference (library: string) =
             |> List.find (fun assembly -> assembly.SimpleName = Path.GetFileNameWithoutExtension library)
     }
 
-let private find symbolLocator sourceLink library =
+let private allOn = PdbSourceDocument.readOptions (fun _ -> true)
+
+let private findWith options symbolLocator sourceLink library =
     task {
         let! assembly = reference library
 
@@ -69,15 +71,18 @@ let private find symbolLocator sourceLink library =
             |> Seq.find (fun value -> value.DisplayName = "answer")
 
         return!
-            PdbSourceDocument.tryFindAsync symbolLocator sourceLink answer
+            PdbSourceDocument.tryFindAsync options symbolLocator sourceLink answer
             |> CancellableTask.startWithoutCancellation
     }
 
-let private symbolServers (requested: ResizeArray<string>) (pdb: string) =
+let private find symbolLocator sourceLink library =
+    findWith allOn symbolLocator sourceLink library
+
+let private symbolServers (requested: ResizeArray<struct (string * SymbolLocatorSearchFlags)>) (pdb: string) =
     lazy
         { new IDebuggerSymbolLocatorService with
-            member _.LocateSymbolFileAsync(info, _, _, _) =
-                requested.Add info.SymbolFileName
+            member _.LocateSymbolFileAsync(info, flags, _, _) =
+                requested.Add(struct (info.SymbolFileName, flags))
                 Task.FromResult(SymbolLocatorResult(true, pdb, null, null, true))
         }
 
@@ -142,17 +147,44 @@ let ``a downloaded file is used only when it is what was compiled`` (newLine: st
         if used then assertFound result else assertNotFound result
     }
 
-[<Fact>]
-let ``a PDB that is not with the library comes from a symbol server`` () =
+let private defaultServers =
+    SymbolLocatorSearchFlags.ForceNuGetSymbolServer
+    ||| SymbolLocatorSearchFlags.ForceMsftSymbolServer
+
+[<Theory>]
+[<InlineData("", true)>]
+[<InlineData("TextEditor.AlwaysUseDefaultSymbolServers", false)>]
+let ``a PDB that is not with the library comes from a symbol server`` (off: string, asksDefaultServers: bool) =
     task {
         let! library = buildElsewhere [ "--debug:portable"; "--embed+" ]
         let pdb = Path.Combine(createTemporaryDirectory().FullName, "Library.pdb")
         File.Move(Path.ChangeExtension(library, "pdb"), pdb)
         let requested = ResizeArray()
 
-        let! result = find (symbolServers requested pdb) null library
-        Assert.Equal<string>([ "Library.pdb" ], requested)
+        let options = PdbSourceDocument.readOptions (fun name -> name <> off)
+
+        let! result = findWith options (symbolServers requested pdb) null library
+
+        let flags =
+            if asksDefaultServers then
+                defaultServers
+            else
+                SymbolLocatorSearchFlags.None
+
+        Assert.Equal<struct (string * SymbolLocatorSearchFlags)>([ struct ("Library.pdb", flags) ], requested)
         assertFound result
+    }
+
+[<Fact>]
+let ``no source is looked for when the user turned it off`` () =
+    task {
+        let! library = build (createTemporaryDirectory().FullName) [ "--debug:embedded"; "--embed+" ]
+
+        let options =
+            PdbSourceDocument.readOptions (fun name -> name <> "TextEditor.NavigateToSourceLinkAndEmbeddedSources")
+
+        let! result = findWith options null null library
+        assertNotFound result
     }
 
 [<Fact>]
@@ -176,7 +208,7 @@ let ``cancellation ends the wait for a download`` () =
 
         let! _ =
             Assert.ThrowsAnyAsync<OperationCanceledException>(fun () ->
-                PdbSourceDocument.tryFindAsync null (sourceLink download) (Seq.head assembly.Contents.Entities)
+                PdbSourceDocument.tryFindAsync allOn null (sourceLink download) (Seq.head assembly.Contents.Entities)
                 |> CancellableTask.startAsTask cancellation.Token)
 
         ()
@@ -189,7 +221,7 @@ let ``symbol servers are not asked about a C# library`` () =
         let requested = ResizeArray()
 
         let! result =
-            PdbSourceDocument.tryFindAsync (symbolServers requested "") null (Seq.head assembly.Contents.Entities)
+            PdbSourceDocument.tryFindAsync allOn (symbolServers requested "") null (Seq.head assembly.Contents.Entities)
             |> CancellableTask.startWithoutCancellation
 
         assertNotFound result
