@@ -371,6 +371,12 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
             | None -> ValueNone
         | _ -> ValueNone
 
+    let navigateTo (document: Document) span =
+        workspace.Services
+            .GetService<IFSharpDocumentNavigationService>()
+            .TryNavigateToSpan(workspace, document.Id, span, CancellationToken.None)
+        |> ignore
+
     let showMetadata (item: ObjectListItem) (symbol: FSharpSymbol) =
         match tryEnclosingEntity symbol with
         | ValueNone -> ()
@@ -394,8 +400,9 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
                         references
                     )
 
+                // The window stays hidden until something navigates to the document.
                 metadataAsSource.ShowDocument(projectInfo, documentInfo.FilePath, SourceText.From(text.ToString()))
-                |> ignore
+                |> ValueOption.iter (fun document -> navigateTo document TextSpan.empty)
 
     let goToSource (item: ObjectListItem) =
         match ObjectBrowserItems.trySymbol item with
@@ -421,11 +428,7 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
 
                             match RoslynHelpers.TryFSharpRangeToTextSpan(text, range) with
                             | ValueNone -> ()
-                            | ValueSome span ->
-                                workspace.Services
-                                    .GetService<IFSharpDocumentNavigationService>()
-                                    .TryNavigateToSpan(workspace, document.Id, span, CancellationToken.None)
-                                |> ignore
+                            | ValueSome span -> navigateTo document span
                     with _ ->
                         ()
                 }
