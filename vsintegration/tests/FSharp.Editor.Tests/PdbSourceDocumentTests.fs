@@ -59,8 +59,6 @@ let private reference (library: string) =
             |> List.find (fun assembly -> assembly.SimpleName = Path.GetFileNameWithoutExtension library)
     }
 
-let private allOn = PdbSourceDocument.readOptions (fun _ -> true)
-
 let private findWith options symbolLocator sourceLink library =
     task {
         let! assembly = reference library
@@ -76,7 +74,7 @@ let private findWith options symbolLocator sourceLink library =
     }
 
 let private find symbolLocator sourceLink library =
-    findWith allOn symbolLocator sourceLink library
+    findWith AdvancedOptions.Default symbolLocator sourceLink library
 
 let private symbolServers (requested: ResizeArray<struct (string * SymbolLocatorSearchFlags)>) (pdb: string) =
     lazy
@@ -152,16 +150,19 @@ let private defaultServers =
     ||| SymbolLocatorSearchFlags.ForceMsftSymbolServer
 
 [<Theory>]
-[<InlineData("", true)>]
-[<InlineData("TextEditor.AlwaysUseDefaultSymbolServers", false)>]
-let ``a PDB that is not with the library comes from a symbol server`` (off: string, asksDefaultServers: bool) =
+[<InlineData(true)>]
+[<InlineData(false)>]
+let ``a PDB that is not with the library comes from a symbol server`` (asksDefaultServers: bool) =
     task {
         let! library = buildElsewhere [ "--debug:portable"; "--embed+" ]
         let pdb = Path.Combine(createTemporaryDirectory().FullName, "Library.pdb")
         File.Move(Path.ChangeExtension(library, "pdb"), pdb)
         let requested = ResizeArray()
 
-        let options = PdbSourceDocument.readOptions (fun name -> name <> off)
+        let options =
+            { AdvancedOptions.Default with
+                AlwaysUseDefaultSymbolServers = asksDefaultServers
+            }
 
         let! result = findWith options (symbolServers requested pdb) null library
 
@@ -181,7 +182,9 @@ let ``no source is looked for when the user turned it off`` () =
         let! library = build (createTemporaryDirectory().FullName) [ "--debug:embedded"; "--embed+" ]
 
         let options =
-            PdbSourceDocument.readOptions (fun name -> name <> "TextEditor.NavigateToSourceLinkAndEmbeddedSources")
+            { AdvancedOptions.Default with
+                NavigateToSourceLinkAndEmbeddedSources = false
+            }
 
         let! result = findWith options null null library
         assertNotFound result
@@ -208,7 +211,7 @@ let ``cancellation ends the wait for a download`` () =
 
         let! _ =
             Assert.ThrowsAnyAsync<OperationCanceledException>(fun () ->
-                PdbSourceDocument.tryFindAsync allOn null (sourceLink download) (Seq.head assembly.Contents.Entities)
+                PdbSourceDocument.tryFindAsync AdvancedOptions.Default null (sourceLink download) (Seq.head assembly.Contents.Entities)
                 |> CancellableTask.startAsTask cancellation.Token)
 
         ()
@@ -221,7 +224,7 @@ let ``symbol servers are not asked about a C# library`` () =
         let requested = ResizeArray()
 
         let! result =
-            PdbSourceDocument.tryFindAsync allOn (symbolServers requested "") null (Seq.head assembly.Contents.Entities)
+            PdbSourceDocument.tryFindAsync AdvancedOptions.Default (symbolServers requested "") null (Seq.head assembly.Contents.Entities)
             |> CancellableTask.startWithoutCancellation
 
         assertNotFound result

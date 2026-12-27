@@ -66,6 +66,13 @@ module UnifiedSettingsTests =
                     yield $"languages.fsharp.{category}.{Char.ToLowerInvariant name[0]}{name.Substring(1)}", defaults, property
         |]
 
+    /// They were added after the legacy store was given up.
+    let private settingsWithoutLegacy =
+        [|
+            "languages.fsharp.advanced.navigateToSourceLinkAndEmbeddedSources"
+            "languages.fsharp.advanced.alwaysUseDefaultSymbolServers"
+        |]
+
     type private NativeHost(?onRead: string -> obj -> unit) =
         let definitions = registrations ()
         let defaults = Dictionary<string, obj>(StringComparer.Ordinal)
@@ -317,9 +324,9 @@ module UnifiedSettingsTests =
         }
 
     [<Fact>]
-    let ``All 42 native settings roam individually and only Compiler is external`` () =
+    let ``All 44 native settings roam individually and only Compiler is external`` () =
         let settings = registrations ()
-        Assert.Equal(43, settings.Count)
+        Assert.Equal(45, settings.Count)
 
         let native =
             settings.Properties()
@@ -328,7 +335,7 @@ module UnifiedSettingsTests =
                 setting["type"].Value<string>() <> "external")
             |> Seq.toArray
 
-        Assert.Equal(42, native.Length)
+        Assert.Equal(44, native.Length)
 
         for property in native do
             let setting = property.Value
@@ -371,11 +378,12 @@ module UnifiedSettingsTests =
                     "transparentCompiler"
                     "additionalTelemetry"
                     "backgroundAnalysis"
+                    "goToDefinition"
                 |]
                 "interactive", [| "debugging"; "fsiPreview"; "misc" |]
             |]
 
-        Assert.Equal(28, categories.Count)
+        Assert.Equal(29, categories.Count)
 
         for page, groups in pages do
             for order, group in Array.indexed groups do
@@ -924,7 +932,9 @@ module UnifiedSettingsTests =
             Assert.Equal(1, fixture.Native.CommitCount)
 
             for name, defaults, property in editorSettings () do
-                if property.PropertyType = typeof<int option> then
+                if Array.contains name settingsWithoutLegacy then
+                    Assert.DoesNotContain(name, fixture.Native.Values.Keys)
+                elif property.PropertyType = typeof<int option> then
                     Assert.Equal(box false, fixture.Native.Values[name])
                 else
                     let expected = property.GetValue defaults
@@ -1262,7 +1272,7 @@ module UnifiedSettingsTests =
                 let! rejected = provider.GetValueAsync<obj>(name, CancellationToken.None)
                 Assert.IsType<ExternalSettingOperationResult<obj>.Failure>(rejected) |> ignore
 
-            Assert.Equal(35, errors.Count)
+            Assert.Equal(37, errors.Count)
             use cancellation = new CancellationTokenSource()
             cancellation.Cancel()
 

@@ -38,13 +38,6 @@ type PdbSource =
         Range: range
     }
 
-[<Struct>]
-type PdbSourceOptions =
-    {
-        IsEnabled: bool
-        UseDefaultSymbolServers: bool
-    }
-
 [<Struct; NoComparison; NoEquality>]
 type private SourceDocument =
     {
@@ -64,13 +57,6 @@ let private symbolSearchTimeout = TimeSpan.FromSeconds 2.
 
 /// The debugger needs 2 seconds for most files and 4 for some, and the user can cancel the wait.
 let private downloadTimeout = TimeSpan.FromSeconds 15.
-
-/// Roslyn keeps one value for all languages, and the user changes it on the Advanced page of C# or VB.
-let readOptions (isOn: string -> bool) =
-    {
-        IsEnabled = isOn "TextEditor.NavigateToSourceLinkAndEmbeddedSources"
-        UseDefaultSymbolServers = isOn "TextEditor.AlwaysUseDefaultSymbolServers"
-    }
 
 /// `work` goes on after the wait is over: its result is in the debugger's cache the next time.
 let private waitAtMost (timeout: TimeSpan) (work: CancellationToken -> Task<'T>) =
@@ -218,7 +204,7 @@ let private tryGetPdbInfo (assembly: string) (reader: PEReader) =
             codeView.Path
         ))
 
-let private tryOpenPdbAsync options (symbolLocator: Lazy<IDebuggerSymbolLocatorService>) (assembly: string) =
+let private tryOpenPdbAsync (options: AdvancedOptions) (symbolLocator: Lazy<IDebuggerSymbolLocatorService>) (assembly: string) =
     cancellableTask {
         use reader = new PEReader(openRead assembly)
 
@@ -230,7 +216,7 @@ let private tryOpenPdbAsync options (symbolLocator: Lazy<IDebuggerSymbolLocatorS
             | _, ValueNone -> return ValueNone
             | symbolLocator, ValueSome info ->
                 let flags =
-                    if options.UseDefaultSymbolServers then
+                    if options.AlwaysUseDefaultSymbolServers then
                         SymbolLocatorSearchFlags.ForceNuGetSymbolServer
                         ||| SymbolLocatorSearchFlags.ForceMsftSymbolServer
                     else
@@ -294,10 +280,10 @@ let private tryGetLocation (symbol: FSharpSymbol) =
     |> Option.orElse symbol.DeclarationLocation
     |> Option.filter (fun location -> location.FileName <> rangeStartup.FileName)
 
-let tryFindAsync options symbolLocator sourceLink (symbol: FSharpSymbol) =
+let tryFindAsync (options: AdvancedOptions) symbolLocator sourceLink (symbol: FSharpSymbol) =
     cancellableTask {
         match tryGetLocation symbol, symbol.Assembly.FileName with
-        | Some location, Some assembly when options.IsEnabled && File.Exists assembly ->
+        | Some location, Some assembly when options.NavigateToSourceLinkAndEmbeddedSources && File.Exists assembly ->
             try
                 match! tryFindDocumentAsync options symbolLocator assembly location.FileName with
                 | ValueNone -> return ValueNone

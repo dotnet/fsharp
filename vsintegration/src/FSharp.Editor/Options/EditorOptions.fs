@@ -115,6 +115,8 @@ type AdvancedOptions =
         TransparentCompilerSnapshotReuse: bool
         SendAdditionalTelemetry: bool
         SolutionBackgroundAnalysis: bool
+        NavigateToSourceLinkAndEmbeddedSources: bool
+        AlwaysUseDefaultSymbolServers: bool
     }
 
     static member Default =
@@ -129,6 +131,8 @@ type AdvancedOptions =
             IsUseLiveBuffersEnabled = true
             SendAdditionalTelemetry = true
             SolutionBackgroundAnalysis = false
+            NavigateToSourceLinkAndEmbeddedSources = true
+            AlwaysUseDefaultSymbolServers = true
         }
 
 type FormattingOptions =
@@ -220,6 +224,8 @@ type EditorOptions private (reader: ISettingsReader option) =
                 TransparentCompilerSnapshotReuse = boolean "advanced.transparentCompilerSnapshotReuse"
                 SendAdditionalTelemetry = boolean "advanced.sendAdditionalTelemetry"
                 SolutionBackgroundAnalysis = boolean "advanced.solutionBackgroundAnalysis"
+                NavigateToSourceLinkAndEmbeddedSources = boolean "advanced.navigateToSourceLinkAndEmbeddedSources"
+                AlwaysUseDefaultSymbolServers = boolean "advanced.alwaysUseDefaultSymbolServers"
             }
 
         register

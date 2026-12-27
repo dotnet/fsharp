@@ -116,6 +116,11 @@
       "hideFromNavigation": true,
       "order": 6
     },
+    "languages.fsharp.advanced.goToDefinition": {
+      "title": "@FSharp.Editor:UnifiedSettingsGoToDefinitionTitle;FSharp.Editor.dll",
+      "hideFromNavigation": true,
+      "order": 7
+    },
     "languages.fsharp.interactive.debugging": {
       "title": "@Properties:FSharpInteractiveDebugging;FSharp.VS.FSI.dll",
       "hideFromNavigation": true,
@@ -461,6 +466,24 @@
       "transientScopesSupported": false,
       "migration": { "roamingOnly": true },
       "order": 9
+    },
+    "languages.fsharp.advanced.navigateToSourceLinkAndEmbeddedSources": {
+      "type": "boolean",
+      "placements": [ { "category": "languages.fsharp.advanced.goToDefinition" } ],
+      "title": "@FSharp.Editor:UnifiedSettingsNavigateToSourceLinkTitle;FSharp.Editor.dll",
+      "default": true,
+      "transientScopesSupported": false,
+      "migration": { "roamingOnly": true },
+      "order": 10
+    },
+    "languages.fsharp.advanced.alwaysUseDefaultSymbolServers": {
+      "type": "boolean",
+      "placements": [ { "category": "languages.fsharp.advanced.goToDefinition" } ],
+      "title": "@FSharp.Editor:UnifiedSettingsDefaultSymbolServersTitle;FSharp.Editor.dll",
+      "default": true,
+      "transientScopesSupported": false,
+      "migration": { "roamingOnly": true },
+      "order": 11
     },
     "languages.fsharp.formatting.formatOnPaste": {
       "type": "boolean",
