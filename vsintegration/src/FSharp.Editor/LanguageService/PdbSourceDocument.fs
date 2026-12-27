@@ -53,7 +53,9 @@ let private sha1 = Guid "FF1816EC-AA5E-4D10-87F7-6F4963833460"
 let private sha256 = Guid "8829D00F-11B8-4213-878B-770E8597AC16"
 
 let private symbolSearchTimeout = TimeSpan.FromSeconds 2.
-let private downloadTimeout = TimeSpan.FromSeconds 4.
+
+/// The debugger needs 2 seconds for most files and 4 for some, and the user can cancel the wait.
+let private downloadTimeout = TimeSpan.FromSeconds 15.
 
 /// `work` goes on after the wait is over: its result is in the debugger's cache the next time.
 let private waitAtMost (timeout: TimeSpan) (work: CancellationToken -> Task<'T>) =
