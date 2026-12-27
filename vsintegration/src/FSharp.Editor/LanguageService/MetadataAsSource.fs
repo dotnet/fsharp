@@ -20,22 +20,26 @@ open Microsoft.CodeAnalysis.Navigation
 open Microsoft.CodeAnalysis.ExternalAccess.FSharp
 open Microsoft.CodeAnalysis.ExternalAccess.FSharp.Navigation
 open Microsoft.VisualStudio.ComponentModelHost
+open Microsoft.VisualStudio.LanguageServices
 open Microsoft.VisualStudio.LanguageServices.ProjectSystem
 
 open Microsoft.VisualStudio
+open Microsoft.VisualStudio.Debugger.Contracts.SourceLink
+open Microsoft.VisualStudio.Debugger.Contracts.SymbolLocator
 open Microsoft.VisualStudio.Editor
 open Microsoft.VisualStudio.Threading
 open Microsoft.VisualStudio.Shell
-open Microsoft.VisualStudio.Shell.Interop
+open Microsoft.VisualStudio.Text
+open Microsoft.VisualStudio.Text.Editor
 open Microsoft.VisualStudio.TextManager.Interop
+open Microsoft.VisualStudio.Utilities
 
 module internal MetadataAsSource =
 
-    let generateTemporaryDocument (asmIdentity: AssemblyIdentity, name: string, metadataReferences) =
+    let generateTemporaryDocument (asmIdentity: AssemblyIdentity, fileName: string, metadataReferences) =
         let rootPath = Path.Combine(Path.GetTempPath(), "MetadataAsSource")
-        let extension = ".fsi"
         let directoryName = Guid.NewGuid().ToString("N")
-        let temporaryFilePath = Path.Combine(rootPath, directoryName, name + extension)
+        let temporaryFilePath = Path.Combine(rootPath, directoryName, fileName)
 
         let projectId = ProjectId.CreateNewId()
 
@@ -62,69 +66,20 @@ module internal MetadataAsSource =
 
         (projectInfo, documentInfo)
 
-    let showDocument (filePath, name, serviceProvider: IServiceProvider) =
-        let vsRunningDocumentTable4 =
-            serviceProvider.GetService<SVsRunningDocumentTable, IVsRunningDocumentTable4>()
-
-        let fileAlreadyOpen = vsRunningDocumentTable4.IsMonikerValid(filePath)
-
-        let openDocumentService =
-            serviceProvider.GetService<SVsUIShellOpenDocument, IVsUIShellOpenDocument>()
-
-        let (_, _, _, _, windowFrame) =
-            openDocumentService.OpenDocumentViaProject(filePath, ref VSConstants.LOGVIEWID.TextView_guid)
-
-        let componentModel = serviceProvider.GetService<SComponentModel, IComponentModel>()
-
-        let editorAdaptersFactory =
-            componentModel.GetService<IVsEditorAdaptersFactoryService>()
-
-        let documentCookie = vsRunningDocumentTable4.GetDocumentCookie(filePath)
-
-        let vsTextBuffer =
-            vsRunningDocumentTable4.GetDocumentData(documentCookie) :?> IVsTextBuffer
-
-        let textBuffer = editorAdaptersFactory.GetDataBuffer(vsTextBuffer)
-
-        if not fileAlreadyOpen then
-            ErrorHandler.ThrowOnFailure(vsTextBuffer.SetStateFlags(uint32 BUFFERSTATEFLAGS.BSF_USER_READONLY))
-            |> ignore
-
-            ErrorHandler.ThrowOnFailure(windowFrame.SetProperty(int __VSFPROPID5.VSFPROPID_IsProvisional, true))
-            |> ignore
-
-            ErrorHandler.ThrowOnFailure(windowFrame.SetProperty(int __VSFPROPID5.VSFPROPID_OverrideCaption, name))
-            |> ignore
-
-            ErrorHandler.ThrowOnFailure(windowFrame.SetProperty(int __VSFPROPID5.VSFPROPID_OverrideToolTip, name))
-            |> ignore
-
-        // This is commented out as a temporary fix for https://github.com/dotnet/fsharp/issues/17230
-        // With the new IFindDefinitionService interface we don't need to manipulate VS text windows directly.
-
-        // windowFrame.Show() |> ignore
-
-        let textContainer = textBuffer.AsTextContainer()
-        let mutable workspace = Unchecked.defaultof<_>
-
-        if Workspace.TryGetWorkspace(textContainer, &workspace) then
-            let solution = workspace.CurrentSolution
-            let documentId = workspace.GetDocumentIdInCurrentContext(textContainer)
-
-            match box documentId with
-            | null -> ValueNone
-            | _ -> solution.GetDocument(documentId) |> ValueSome
-        else
-            ValueNone
-
 [<Sealed>]
 [<Export(typeof<FSharpMetadataAsSourceService>); Composition.Shared>]
-type FSharpMetadataAsSourceService() =
-
-    let serviceProvider = ServiceProvider.GlobalProvider
+type FSharpMetadataAsSourceService
+    [<ImportingConstructor>]
+    (
+        [<Import(AllowDefault = true)>] symbolLocator: Lazy<IDebuggerSymbolLocatorService>,
+        [<Import(AllowDefault = true)>] sourceLink: Lazy<IDebuggerSourceLinkService>
+    ) =
 
     let projs =
         System.Collections.Concurrent.ConcurrentDictionary<string, IFSharpWorkspaceProjectContext>()
+
+    let targets =
+        System.Collections.Concurrent.ConcurrentDictionary<string, Text.TextSpan>()
 
     let createMetadataProjectContext (projFilePath: string) (projInfo: ProjectInfo) (docInfo: DocumentInfo) =
         let componentModel =
@@ -148,6 +103,7 @@ type FSharpMetadataAsSourceService() =
 
     let clear filePath (projectContext: IFSharpWorkspaceProjectContext) =
         projs.TryRemove(filePath) |> ignore
+        targets.TryRemove filePath |> ignore
         projectContext.Dispose()
 
         try
@@ -159,7 +115,19 @@ type FSharpMetadataAsSourceService() =
         let projsArr = projs.ToArray()
         projsArr |> Array.iter (fun pair -> clear pair.Key pair.Value)
 
-    member _.ShowDocument(projInfo: ProjectInfo, filePath: string, text: Text.SourceText) =
+    member internal _.TryFindSourceAsync symbol =
+        PdbSourceDocument.tryFindAsync symbolLocator sourceLink symbol
+
+    member _.SetTarget(filePath, span) = targets[filePath] <- span
+
+    member _.TryGetTarget filePath =
+        match targets.TryGetValue filePath with
+        | true, span -> ValueSome span
+        | _ -> ValueNone
+
+    /// The document is only added to the workspace, and the navigation opens it: a document that is opened takes the place of the preview tab,
+    /// and a request that came from that tab is cancelled with it.
+    member _.AddDocument(projInfo: ProjectInfo, filePath: string, text: Text.SourceText) =
         match projInfo.Documents |> Seq.tryFindV (fun doc -> doc.FilePath = filePath) with
         | ValueSome document ->
             let _ =
@@ -177,5 +145,36 @@ type FSharpMetadataAsSourceService() =
 
             projs.[filePath] <- projectContext
 
-            MetadataAsSource.showDocument (filePath, Path.GetFileName(filePath), serviceProvider)
+            let componentModel =
+                Package.GetGlobalService(typeof<SComponentModel>) :?> IComponentModel
+
+            componentModel.GetService<VisualStudioWorkspace>().CurrentSolution.TryGetDocumentFromPath filePath
         | _ -> ValueNone
+
+/// Visual Studio lets a file with the read-only attribute be edited in memory, so the buffer itself has to refuse.
+/// Roslyn moves the caret only after the document is open, and by then the request is cancelled if it came from the preview tab
+/// that the document has replaced, so the view starts at the symbol.
+[<Export(typeof<IWpfTextViewCreationListener>)>]
+[<ContentType(FSharpConstants.FSharpContentTypeName)>]
+[<TextViewRole(PredefinedTextViewRoles.PrimaryDocument)>]
+type internal FSharpMetadataAsSourceViewListener
+    [<ImportingConstructor>]
+    (
+        metadataAsSource: FSharpMetadataAsSourceService,
+        textDocumentFactoryService: ITextDocumentFactoryService,
+        editorFactory: IVsEditorAdaptersFactoryService
+    ) =
+    interface IWpfTextViewCreationListener with
+        member _.TextViewCreated textView =
+            match textDocumentFactoryService.TryGetTextDocument textView.TextBuffer with
+            | true, document ->
+                metadataAsSource.TryGetTarget document.FilePath
+                |> ValueOption.iter (fun target ->
+                    editorFactory.GetBufferAdapter(textView.TextBuffer).SetStateFlags(uint32 BUFFERSTATEFLAGS.BSF_USER_READONLY)
+                    |> ErrorHandler.ThrowOnFailure
+                    |> ignore
+
+                    let symbol = SnapshotSpan(textView.TextSnapshot, target.Start, target.Length)
+                    textView.Caret.MoveTo symbol.Start |> ignore
+                    textView.ViewScroller.EnsureSpanVisible(symbol, EnsureSpanVisibleOptions.AlwaysCenter))
+            | _ -> ()

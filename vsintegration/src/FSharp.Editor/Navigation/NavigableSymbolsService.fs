@@ -69,15 +69,7 @@ type internal FSharpNavigableSymbolSource(metadataAsSource) =
                                 let nav =
                                     { new INavigableSymbol with
                                         member _.Navigate(_: INavigableRelationship) =
-                                            // Need to new up a CTS here instead of re-using the other one, since VS
-                                            // will navigate disconnected from the outer routine, leading to an
-                                            // OperationCancelledException if you use the one defined outside.
-                                            // TODO: review if it's a proper way of doing it
-                                            use ct = new CancellationTokenSource()
-
-                                            do
-                                                gtd.NavigateToExternalDeclaration(targetSymbolUse, metadataReferences, ct.Token)
-                                                |> ignore
+                                            gtd.NavigateToExternalDeclaration(targetSymbolUse, metadataReferences)
 
                                         member _.Relationships = seq { yield PredefinedNavigableRelationships.Definition }
 

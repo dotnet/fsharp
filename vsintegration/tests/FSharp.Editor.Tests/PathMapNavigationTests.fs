@@ -60,7 +60,7 @@ let ``goto definition into a project built with a path map reaches its source`` 
         - 1
 
     let result =
-        GoToDefinition(FSharpMetadataAsSourceService()).FindDefinitionAtPosition(appDocument, position)
+        GoToDefinition(FSharpMetadataAsSourceService(null, null)).FindDefinitionAtPosition(appDocument, position)
         |> CancellableTask.runSynchronouslyWithoutCancellation
 
     match result with
