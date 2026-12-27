@@ -62,6 +62,7 @@ let ``Completion lists the members after a dot and describes one on request`` ()
         let! items = complete client uri position
         Assert.Contains("Substring", labels items)
         Assert.DoesNotContain("let", labels items)
+        Assert.Equal("System.String.Substring", (items |> Array.find (fun item -> item.Label = "Substring")).Detail)
 
         let! description = describe client "Substring" items
         Assert.StartsWith("```fsharp\nSystem.String.Substring", description, StringComparison.Ordinal)
@@ -235,6 +236,9 @@ let ``The input of an F# Interactive session gets all of them`` () =
 
         let! position = ask 2 "tw$$"
         let! items = complete client uri position
+        Assert.Equal("twice", (items |> Array.find (fun item -> item.Label = "twice")).Detail)
+        Assert.DoesNotContain(items, (fun item -> item.Label.StartsWith("FSI_", StringComparison.Ordinal)))
+
         let! description = describe client "twice" items
         Assert.EndsWith("Doubles a number.", description, StringComparison.Ordinal)
 
