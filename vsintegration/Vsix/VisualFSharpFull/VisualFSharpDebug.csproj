@@ -95,7 +95,7 @@
       </Content>
 
       <!-- Must match bundledRelativePath in LanguageServerProcess.fs. The XML files are the documentation that completion shows. -->
-      <Content Include="$(ArtifactsBinDir)/FSharp.Compiler.LanguageServer/$(Configuration)/net8.0/*.dll;$(ArtifactsBinDir)/FSharp.Compiler.LanguageServer/$(Configuration)/net8.0/FSharp.Compiler.LanguageServer.runtimeconfig.json;$(ArtifactsBinDir)/FSharp.Compiler.LanguageServer/$(Configuration)/net8.0/FSharp.Core.xml;$(ArtifactsBinDir)/FSharp.Compiler.LanguageServer/$(Configuration)/net8.0/FSharp.Compiler.Interactive.Settings.xml">
+      <Content Include="$(ArtifactsBinDir)/FSharp.Compiler.LanguageServer/$(Configuration)/net8.0/*.dll;$(ArtifactsBinDir)/FSharp.Compiler.LanguageServer/$(Configuration)/net8.0/FSharp.Compiler.LanguageServer.runtimeconfig.json;$(ArtifactsBinDir)/FSharp.Compiler.LanguageServer/$(Configuration)/net8.0/FSharp.Compiler.LanguageServer.deps.json;$(ArtifactsBinDir)/FSharp.Compiler.LanguageServer/$(Configuration)/net8.0/FSharp.Core.xml;$(ArtifactsBinDir)/FSharp.Compiler.LanguageServer/$(Configuration)/net8.0/FSharp.Compiler.Interactive.Settings.xml">
         <VSixSubPath>Tools/LanguageServer</VSixSubPath>
         <IncludeInVSIX>true</IncludeInVSIX>
       </Content>

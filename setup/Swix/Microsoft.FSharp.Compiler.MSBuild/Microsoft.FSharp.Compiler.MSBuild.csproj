@@ -59,11 +59,11 @@
 ]]></_SwrNewLine>
   </PropertyGroup>
 
-  <!-- No .deps.json files: dotnet exec probes beside the assembly, so ship every dll. One item per block: MSBuild trims each item's leading whitespace. -->
+  <!-- No fsi.deps.json: dotnet exec probes beside the assembly, so ship every dll. The server ships its .deps.json: on an older .NET, only that file makes the newer assemblies beside the server win over those of the framework. One item per block: MSBuild trims each item's leading whitespace. -->
   <Target Name="_GenerateInteractiveSwrFileContents">
     <ItemGroup>
       <_InteractiveFile Include="$(_InteractiveBinaries)*.dll;$(_InteractiveBinaries)fsi.runtimeconfig.json" />
-      <_LanguageServerFile Include="$(_LanguageServerBinaries)*.dll;$(_LanguageServerBinaries)FSharp.Compiler.LanguageServer.runtimeconfig.json" />
+      <_LanguageServerFile Include="$(_LanguageServerBinaries)*.dll;$(_LanguageServerBinaries)FSharp.Compiler.LanguageServer.runtimeconfig.json;$(_LanguageServerBinaries)FSharp.Compiler.LanguageServer.deps.json" />
       <!-- The documentation that completion shows. -->
       <_LanguageServerFile Include="$(_LanguageServerBinaries)FSharp.Core.xml;$(_LanguageServerBinaries)FSharp.Compiler.Interactive.Settings.xml" />
     </ItemGroup>

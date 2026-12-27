@@ -13,7 +13,15 @@ open Microsoft.VisualStudio.FSharp.Interactive
 open Microsoft.VisualStudio.LanguageServer.Protocol
 open StreamJsonRpc
 
-let private server = typeof<FSharpLanguageServer>.Assembly.Location
+/// The server as it ships, from its own output. The copy beside the tests has the packages for the framework of the
+/// tests, and does not start on the older one that its runtimeconfig.json allows.
+let private server =
+    let output =
+        DirectoryInfo(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+
+    let configuration = nonNull output.Parent
+    let bin = nonNull (nonNull configuration.Parent).Parent
+    Path.Combine(bin.FullName, "FSharp.Compiler.LanguageServer", configuration.Name, "net8.0", "FSharp.Compiler.LanguageServer.dll")
 
 let private dotnet =
     match Environment.GetEnvironmentVariable "DOTNET_HOST_PATH" with
