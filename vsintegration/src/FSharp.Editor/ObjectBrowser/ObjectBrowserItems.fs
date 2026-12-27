@@ -127,7 +127,13 @@ module internal ObjectBrowserItems =
 
             name.Append(compiledName, copied, compiledName.Length - copied).ToString()
 
-    let private compiledClassNameOf (entity: FSharpEntity) =
+    let private isNamespace (entity: FSharpEntity) =
+        try
+            entity.IsNamespace
+        with _ ->
+            true
+
+    let rec private compiledClassNameOf (entity: FSharpEntity) =
         match tryGet (fun () -> entity.TryFullName) with
         | ValueSome fullName ->
             match namespaceOf entity with
@@ -139,7 +145,16 @@ module internal ObjectBrowserItems =
                 ->
                 fullName.Substring(ns.Length + 1)
             | _ -> fullName
-        | ValueNone -> entity.DisplayName
+        // An abbreviation has no compiled name, so it gets the one a type in its place would have.
+        | ValueNone ->
+            let name =
+                match items (fun () -> entity.GenericParameters) |> Seq.length with
+                | 0 -> entity.DisplayNameCore
+                | count -> $"%s{entity.DisplayNameCore}`%d{count}"
+
+            match tryGet (fun () -> entity.DeclaringEntity) with
+            | ValueSome container when not (isNamespace container) -> $"%s{compiledClassNameOf container}.%s{name}"
+            | _ -> name
 
     /// Object Browser lists nested types alongside their containers, qualified by them: `Outer.Inner`.
     let private classNameOf entity =
@@ -165,12 +180,6 @@ module internal ObjectBrowserItems =
             $"%s{name}: %s{signature}"
 
     // Entities
-
-    let private isNamespace (entity: FSharpEntity) =
-        try
-            entity.IsNamespace
-        with _ ->
-            true
 
     /// A type that is not listed takes its nested types with it: FCS reports a public type as public even
     /// inside a private one.
@@ -470,6 +479,16 @@ module internal ObjectBrowserItems =
         && not value.IsEventAddMethod
         && not value.IsEventRemoveMethod
 
+    /// `DisplayName` is what source has to write: a keyword or a name with a space comes in backticks, which
+    /// the tree leaves out, and an operator in parentheses, which it keeps.
+    let private memberNameOf (value: FSharpMemberOrFunctionOrValue) =
+        let name = value.DisplayName
+
+        if name.StartsWith("``", StringComparison.Ordinal) then
+            value.DisplayNameCore
+        else
+            name
+
     let private implementedSignature (value: FSharpMemberOrFunctionOrValue) =
         if value.IsExplicitInterfaceImplementation then
             Seq.tryHeadV value.ImplementedAbstractSignatures
@@ -493,14 +512,14 @@ module internal ObjectBrowserItems =
         | _ when not (isBrowsableValue value) -> ValueNone
         // FCS names a constructor "``.ctor``"; F# source and signatures spell it `new`.
         | ValueNone when value.IsConstructor -> ValueSome(struct ("new", valueKind value, (fun () -> constructorSignature value)))
-        | ValueNone -> ValueSome(struct (value.DisplayName, valueKind value, (fun () -> formatType value.FullType)))
+        | ValueNone -> ValueSome(struct (memberNameOf value, valueKind value, (fun () -> formatType value.FullType)))
         // FCS has no property or event for one that implements an interface, only the accessors, and it
         // does not report them as accessors.
         | ValueSome signature ->
             let isAccessor (prefix: string) =
                 signature.Name.StartsWith(prefix, StringComparison.Ordinal)
 
-            let name = $"%s{formatType signature.DeclaringType}.%s{value.DisplayName}"
+            let name = $"%s{formatType signature.DeclaringType}.%s{memberNameOf value}"
 
             if isAccessor "add_" || isAccessor "remove_" then
                 ValueNone

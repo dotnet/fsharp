@@ -614,6 +614,46 @@ module Boxes =
         Assert.Contains("Dictionary<'TKey, 'TValue>.KeyCollection", collections)
 
     [<Fact>]
+    let ``Abbreviations are listed like other types and names without the backticks of source`` () =
+        let symbols =
+            symbolsOf
+                """
+namespace Shapes
+
+type ``lazy``<'T> = System.Lazy<'T>
+
+module Aliases =
+    type Id = int
+    type Row<'Key, 'Value> = System.Collections.Generic.KeyValuePair<'Key, 'Value>
+
+    let ``total area`` = 1.0
+    let (+!) (left: Id) (right: Id) = left + right
+"""
+
+        Assert.Equal<string[]>(
+            [| "Aliases"; "Aliases.Id"; "Aliases.Row<'Key, 'Value>"; "lazy<'T>" |],
+            symbols.Types |> ObjectBrowserItems.typeItems projectId "Shapes" |> rowTexts
+        )
+
+        Assert.Equal<string[]>(
+            [| "(+!): Id -> Id -> Id"; "total area: float" |],
+            symbols.Types
+            |> Array.find _.IsFSharpModule
+            |> ObjectBrowserItems.memberItems projectId "Shapes" symbols.IsListed
+            |> rowTexts
+        )
+
+        let fsharpCoreTypes =
+            symbols.ReferencedAssemblies
+            |> Array.find (fun assembly -> assembly.SimpleName = "FSharp.Core")
+            |> ObjectBrowserItems.typesOfAssembly symbols.IsListed
+            |> ObjectBrowserItems.typeItems projectId "FSharp.Core"
+            |> rowTexts
+
+        Assert.Contains("lazy<'T>", fsharpCoreTypes)
+        Assert.Contains("IEvent<'T>", fsharpCoreTypes)
+
+    [<Fact>]
     let ``Member rows use F# names and list an abstract member with a default once`` () =
         Assert.Equal<string[]>(
             [|
