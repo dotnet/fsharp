@@ -114,6 +114,11 @@
         <target state="translated">Implementar interfaz sin anotación de tipos</target>
         <note />
       </trans-unit>
+      <trans-unit id="ImplementationsOf">
+        <source>'{0}' implementations</source>
+        <target state="new">'{0}' implementations</target>
+        <note>Title of the Go To Implementation results, as C# titles them. {0} is the name of the symbol.</note>
+      </trans-unit>
       <trans-unit id="MakeDeclarationMutable">
         <source>Make declaration 'mutable'</source>
         <target state="translated">Convertir la declaración en "mutable"</target>

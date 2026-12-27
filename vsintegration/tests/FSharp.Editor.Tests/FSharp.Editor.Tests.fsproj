@@ -34,6 +34,7 @@
     <Compile Include="InlineRenameXmlDocTests.fs" />
     <Compile Include="InlineRenameTests.fs" />
     <Compile Include="FindReferencesFromCSharpTests.fs" />
+    <Compile Include="FindImplementationsTests.fs" />
     <Compile Include="GoToDefinitionServiceTests.fs" />
     <Compile Include="PathMapNavigationTests.fs" />
     <Compile Include="PEReferenceVersionTests.fs" />

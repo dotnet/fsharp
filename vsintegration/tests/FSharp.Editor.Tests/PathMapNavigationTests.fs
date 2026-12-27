@@ -385,7 +385,7 @@ let private findReferences (solution: Solution) =
 
     let document = consumerIn solution
 
-    FSharpFindUsagesService.findReferencedSymbolsAsync (document, lastCharacterOf document "ModuleLibrary.value", context, true, "test")
+    FSharpFindUsagesService.findReferencedSymbolsAsync (document, lastCharacterOf document "ModuleLibrary.value", context, "test")
     |> CancellableTask.runSynchronouslyWithoutCancellation
 
     struct (definitions.Count, references.Count)

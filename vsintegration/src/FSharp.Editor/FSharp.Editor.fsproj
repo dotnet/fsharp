@@ -97,6 +97,8 @@
     <Compile Include="Navigation\NavigationBarItemService.fs" />
     <Compile Include="Navigation\NavigateToSearchService.fs" />
     <Compile Include="Navigation\CrossLanguageSymbolNavigation.fs" />
+    <Compile Include="Navigation\InheritanceSites.fs" />
+    <Compile Include="Navigation\FindImplementations.fs" />
     <Compile Include="Navigation\FindUsagesService.fs" />
     <Compile Include="Navigation\FindDefinitionService.fs" />
     <Compile Include="Copilot\EditorFocus.fs" />
