@@ -18,13 +18,13 @@ type internal FSharpGoToDefinitionService [<ImportingConstructor>] (metadataAsSo
 
     interface IFSharpGoToDefinitionService with
         /// Invoked with Peek Definition.
-        member _.FindDefinitionsAsync(document: Document, position: int, _cancellationToken: CancellationToken) =
+        member _.FindDefinitionsAsync(document: Document, position: int, cancellationToken: CancellationToken) =
             cancellableTask {
                 let navigation = FSharpNavigation(metadataAsSource, document, rangeStartup)
                 let! res = navigation.FindDefinitionsAsync(position)
                 return (res :> IEnumerable<_>)
             }
-            |> CancellableTask.startWithoutCancellation
+            |> CancellableTask.start cancellationToken
 
         /// Invoked with Go to Definition.
         /// Try to navigate to the definition of the symbol at the symbolRange in the originDocument
