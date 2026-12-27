@@ -3,20 +3,25 @@
 namespace Microsoft.VisualStudio.FSharp.Interactive
 
 open System
+open System.Collections.Concurrent
 open System.Collections.Immutable
 open System.ComponentModel.Composition
 open System.Threading
 open System.Threading.Tasks
 
+open Microsoft.Internal.VisualStudio.Shell.Interop
 open Microsoft.VisualStudio.Core.Imaging
 open Microsoft.VisualStudio.Imaging
 open Microsoft.VisualStudio.Language.Intellisense.AsyncCompletion
 open Microsoft.VisualStudio.Language.Intellisense.AsyncCompletion.Data
 open Microsoft.VisualStudio.Language.StandardClassification
 open Microsoft.VisualStudio.LanguageServer.Client
+open Microsoft.VisualStudio.Shell
 open Microsoft.VisualStudio.Text
 open Microsoft.VisualStudio.Text.Adornments
+open Microsoft.VisualStudio.Text.PatternMatching
 open Microsoft.VisualStudio.Utilities
+open Microsoft.VisualStudio.Utilities.UnifiedSettings
 
 // The parts of the protocol that completion needs, named as in the messages. The protocol types of Visual Studio
 // would tie the window to the version of System.Text.Json it was compiled with. The types are public because the
@@ -43,6 +48,8 @@ type CompletionEntry =
     {
         label: string
         kind: int
+        /// The full name. A keyword has none.
+        detail: string | null
         insertText: string | null
         sortText: string | null
         documentation: MarkupText | null
@@ -52,10 +59,93 @@ type CompletionEntry =
 [<CLIMutable>]
 type CompletionEntries = { items: CompletionEntry[] | null }
 
+module internal CompletionKinds =
+
+    /// Visual Studio adds it to those of LSP.
+    [<Literal>]
+    let ExtensionMethod = 118122
+
 module internal CompletionNames =
 
     let isPartOfName (c: char) =
         Char.IsLetterOrDigit c || c = '_' || c = '\''
+
+    /// True for the first character of a new name, not for one added to a name.
+    let startsName (snapshot: ITextSnapshot) position =
+        let isLetterOrDigit index =
+            index >= 0
+            && index < snapshot.Length
+            && (Char.IsLetterOrDigit snapshot[index] || snapshot[index] = '_')
+
+        isLetterOrDigit position
+        && not (Char.IsDigit snapshot[position])
+        && not (isLetterOrDigit (position - 1))
+        && not (isLetterOrDigit (position + 1))
+
+    /// The name at the caret, which a selected item replaces: where it starts in the line, and its length.
+    let nameAt (line: string) caret =
+        /// Where the name in double backticks starts that is open before the caret.
+        let rec openBackticks from isOpen start =
+            match line.IndexOf("``", from, StringComparison.Ordinal) with
+            | found when found < 0 || found >= caret -> if isOpen then ValueSome start else ValueNone
+            | found -> openBackticks (found + 2) (not isOpen) found
+
+        match openBackticks 0 false 0 with
+        | ValueSome first ->
+            match line.IndexOf("``", first + 2, StringComparison.Ordinal) with
+            | -1 -> struct (first, line.Length - first)
+            | closing -> struct (first, closing + 2 - first)
+        | ValueNone ->
+            let mutable first = caret
+            let mutable last = caret
+
+            while first > 0 && isPartOfName line[first - 1] do
+                first <- first - 1
+
+            if first < caret then
+                while last < line.Length && isPartOfName line[last] do
+                    last <- last + 1
+
+            struct (first, last - first)
+
+/// The IntelliSense options of F#, which the window shares with the editor.
+[<Export; Sealed>]
+type internal InteractiveCompletionOptions [<ImportingConstructor>] ([<Import(typeof<SVsServiceProvider>)>] services: IServiceProvider) =
+
+    let reader =
+        lazy (services.GetService typeof<SVsUnifiedSettingsManager> :?> ISettingsManager).GetReader()
+
+    let read name =
+        reader.Value.GetValueOrThrow<'T> $"languages.fsharp.intelliSense.{name}"
+
+    member _.ShowAfterCharIsTyped: bool = read "showAfterCharIsTyped"
+    member _.ShowAfterCharIsDeleted: bool = read "showAfterCharIsDeleted"
+
+    /// True if Enter also goes to the window, which starts a new line or runs the input.
+    member _.SendsEnter isFullyTyped =
+        match read "enterKeySetting" with
+        | "AlwaysNewline" -> true
+        | "NewlineOnCompleteWord" -> isFullyTyped
+        | _ -> false
+
+/// How many times the user has inserted each name. As in the F# editor, those used most lead the list.
+[<Export; Sealed>]
+type internal InteractiveCompletionHistory() =
+
+    let uses = ConcurrentDictionary<string, int>(StringComparer.Ordinal)
+
+    member _.Add(entry: CompletionEntry) =
+        match entry.detail with
+        | NonNull name when entry.kind <> CompletionKinds.ExtensionMethod -> uses.AddOrUpdate(name, 1, (fun _ count -> count + 1)) |> ignore
+        | _ -> ()
+
+    member _.Uses(entry: CompletionEntry) =
+        match entry.detail with
+        | NonNull name ->
+            match uses.TryGetValue name with
+            | true, count -> count
+            | _ -> 0
+        | _ -> 0
 
 module internal CompletionPresentation =
 
@@ -80,7 +170,7 @@ module internal CompletionPresentation =
         // The kinds that Visual Studio adds.
         | 118116 -> KnownImageIds.Namespace
         | 118120 -> KnownImageIds.DelegatePublic
-        | 118122 -> KnownImageIds.ExtensionMethod
+        | CompletionKinds.ExtensionMethod -> KnownImageIds.ExtensionMethod
         | _ -> KnownImageIds.TextElement
 
     let icon kind =
@@ -139,7 +229,12 @@ module internal CompletionPresentation =
 /// shows a projection of many buffers, which no server knows.
 [<Sealed>]
 type internal InteractiveCompletionSource
-    (broker: ILanguageServiceBroker2, documents: ITextDocumentFactoryService, scanners: ILexicalScannerFactory) =
+    (
+        broker: ILanguageServiceBroker2,
+        documents: ITextDocumentFactoryService,
+        scanners: ILexicalScannerFactory,
+        options: InteractiveCompletionOptions
+    ) =
 
     let requestAsync rpcMethod (buffer: ITextBuffer) (parameters: ITextSnapshot -> 'Request) (cancellationToken: CancellationToken) =
         task {
@@ -189,22 +284,31 @@ type internal InteractiveCompletionSource
     interface IAsyncCompletionSource with
 
         member _.InitializeCompletion(trigger, location, _cancellationToken) =
-            let isTyped = trigger.Reason = CompletionTriggerReason.Insertion
+            let snapshot = location.Snapshot
+            let last = location.Position - 1
 
-            if isTyped && trigger.Character <> '.' && not (CompletionNames.isPartOfName trigger.Character) then
-                CompletionStartData.DoesNotParticipateInCompletion
+            let isWanted =
+                match trigger.Reason with
+                | CompletionTriggerReason.Insertion ->
+                    last >= 0
+                    && (snapshot[last] = '.'
+                        || (options.ShowAfterCharIsTyped && CompletionNames.startsName snapshot last))
+                | CompletionTriggerReason.Backspace
+                | CompletionTriggerReason.Deletion ->
+                    last >= 0
+                    && options.ShowAfterCharIsDeleted
+                    && (Char.IsLetterOrDigit snapshot[last] || snapshot[last] = '.')
+                | _ -> true
+
+            if isWanted then
+                let line = location.GetContainingLine()
+
+                let struct (first, length) =
+                    CompletionNames.nameAt (line.GetText()) (location - line.Start)
+
+                CompletionStartData(CompletionParticipation.ProvidesItems, SnapshotSpan(line.Start + first, length))
             else
-                let snapshot = location.Snapshot
-                let mutable first = location.Position
-                let mutable last = location.Position
-
-                while first > 0 && CompletionNames.isPartOfName snapshot[first - 1] do
-                    first <- first - 1
-
-                while last < snapshot.Length && CompletionNames.isPartOfName snapshot[last] do
-                    last <- last + 1
-
-                CompletionStartData(CompletionParticipation.ProvidesItems, SnapshotSpan(snapshot, first, last - first))
+                CompletionStartData.DoesNotParticipateInCompletion
 
         member this.GetCompletionContextAsync(session, _trigger, location, _applicableToSpan, cancellationToken) =
             task {
@@ -261,10 +365,91 @@ type internal InteractiveCompletionSource
                 | _ -> return ""
             }
 
-/// Enter and Tab insert the selected name without help from here. Any other character that cannot be part of a name
-/// closes the list and inserts nothing, as in the F# editor.
+/// Decides which names the list shows, in what order, and which one it selects.
 [<Sealed>]
-type internal InteractiveCompletionCommitManager() =
+type internal InteractiveCompletionItemManager(matchers: IPatternMatcherFactory, history: InteractiveCompletionHistory) =
+
+    let entryOf (item: CompletionItem) =
+        item.Properties.GetProperty<CompletionEntry> typeof<CompletionEntry>
+
+    /// Names used equally often are in alphabetical order, the others in that of the server.
+    let sortKey (item: CompletionItem) =
+        let uses = history.Uses(entryOf item)
+        struct (-uses, (if uses > 0 then "" else item.SortText), item.DisplayText.ToUpperInvariant())
+
+    interface IAsyncCompletionItemManager2 with
+
+        member _.SortCompletionItemListAsync(session, data, _cancellationToken) =
+            Task.FromResult(session.CreateCompletionList(data.InitialItemList |> Seq.sortBy sortKey))
+
+        member _.SortCompletionListAsync(_session, data, _cancellationToken) =
+            Task.FromResult(ImmutableArray.CreateRange(data.InitialItemList |> Seq.sortBy sortKey))
+
+        member _.UpdateCompletionListAsync(session, data, cancellationToken) =
+            let items = data.InitialSortedItemList
+            let span = session.ApplicableToSpan.GetSpan data.Snapshot
+
+            let isAfterDot =
+                span.Start.Position > 0 && data.Snapshot[span.Start.Position - 1] = '.'
+
+            let ranked =
+                CompletionRanking.tryRank
+                    matchers
+                    (span.GetText())
+                    isAfterDot
+                    data.InitialTrigger.Reason
+                    data.Trigger.Reason
+                    data.Trigger.Character
+                    (items |> Seq.map _.FilterText)
+                    cancellationToken
+
+            let model: FilteredCompletionModel | null =
+                match ranked with
+                | ValueNone -> null
+                | ValueSome ranked ->
+                    let itemAt index = items[ranked.Names[index].Index]
+
+                    let highlighted =
+                        ranked.Names
+                        |> Seq.map (fun name ->
+                            match name.Pattern with
+                            | ValueSome pattern -> CompletionItemWithHighlight(items[name.Index], pattern.MatchedSpans)
+                            | ValueNone -> CompletionItemWithHighlight items[name.Index])
+
+                    FilteredCompletionModel(
+                        session.CreateCompletionList highlighted,
+                        ranked.Selected,
+                        data.SelectedFilters,
+                        (if ranked.IsHardSelection then
+                             UpdateSelectionHint.Selected
+                         else
+                             UpdateSelectionHint.SoftSelected),
+                        true,
+                        (match ranked.Unique with
+                         | ValueSome index -> itemAt index
+                         | ValueNone -> null)
+                    )
+
+            Task.FromResult model
+
+[<Export(typeof<IAsyncCompletionItemManagerProvider>)>]
+[<Name("F# Interactive completion")>]
+[<ContentType(InteractiveInputContentType.Name)>]
+type internal InteractiveCompletionItemManagerProvider
+    [<ImportingConstructor>]
+    (matchers: IPatternMatcherFactory, history: InteractiveCompletionHistory) =
+
+    let manager = InteractiveCompletionItemManager(matchers, history)
+
+    interface IAsyncCompletionItemManagerProvider with
+        member _.GetOrCreate _view = manager
+
+/// Enter, Tab and some characters insert the selected name, the same characters as in the F# editor. Any other
+/// character that cannot be part of a name closes the list and inserts nothing.
+[<Sealed>]
+type internal InteractiveCompletionCommitManager(options: InteractiveCompletionOptions, history: InteractiveCompletionHistory) =
+
+    static let committing = """{};+-*/%&^~?@#"\"""
 
     static let closing =
         [
@@ -277,18 +462,33 @@ type internal InteractiveCompletionCommitManager() =
 
         member _.PotentialCommitCharacters = closing
 
-        member _.ShouldCommitCompletion(session, _location, _typed, _cancellationToken) =
-            session.Dismiss()
-            false
+        member _.ShouldCommitCompletion(session, _location, typed, _cancellationToken) =
+            let commits = committing.IndexOf typed >= 0
 
-        member _.TryCommit(_session, _buffer, _item, _typed, _cancellationToken) = CommitResult.Unhandled
+            if not commits then
+                session.Dismiss()
+
+            commits
+
+        member _.TryCommit(session, buffer, item, typed, _cancellationToken) =
+            history.Add(item.Properties.GetProperty<CompletionEntry> typeof<CompletionEntry>)
+
+            let isFullyTyped () =
+                session.ApplicableToSpan.GetText buffer.CurrentSnapshot = item.DisplayText
+
+            if typed = '\n' && options.SendsEnter(isFullyTyped ()) then
+                CommitResult(false, CommitBehavior.RaiseFurtherReturnKeyAndTabKeyCommandHandlers)
+            else
+                CommitResult.Unhandled
 
 [<Export(typeof<IAsyncCompletionCommitManagerProvider>)>]
 [<Name("F# Interactive completion")>]
 [<ContentType(InteractiveInputContentType.Name)>]
-type internal InteractiveCompletionCommitManagerProvider() =
+type internal InteractiveCompletionCommitManagerProvider
+    [<ImportingConstructor>]
+    (options: InteractiveCompletionOptions, history: InteractiveCompletionHistory) =
 
-    let manager = InteractiveCompletionCommitManager()
+    let manager = InteractiveCompletionCommitManager(options, history)
 
     interface IAsyncCompletionCommitManagerProvider with
         member _.GetOrCreate _view = manager
@@ -298,9 +498,14 @@ type internal InteractiveCompletionCommitManagerProvider() =
 [<ContentType(InteractiveInputContentType.Name)>]
 type internal InteractiveCompletionSourceProvider
     [<ImportingConstructor>]
-    (broker: ILanguageServiceBroker2, documents: ITextDocumentFactoryService, scanners: ILexicalScannerFactory) =
+    (
+        broker: ILanguageServiceBroker2,
+        documents: ITextDocumentFactoryService,
+        scanners: ILexicalScannerFactory,
+        options: InteractiveCompletionOptions
+    ) =
 
-    let source = InteractiveCompletionSource(broker, documents, scanners)
+    let source = InteractiveCompletionSource(broker, documents, scanners, options)
 
     interface IAsyncCompletionSourceProvider with
         member _.GetOrCreate _view = source

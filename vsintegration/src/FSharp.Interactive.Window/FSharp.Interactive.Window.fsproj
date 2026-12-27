@@ -13,6 +13,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="FSharp.Editor" />
+    <InternalsVisibleTo Include="FSharp.Editor.Tests" />
   </ItemGroup>
 
   <ItemGroup>
@@ -29,6 +30,7 @@
     <Compile Include="FSharpInteractiveEvaluator.fs" />
     <Compile Include="FSharpVsInteractiveWindowProvider.fs" />
     <Compile Include="FSharpInteractiveClassifier.fs" />
+    <Compile Include="CompletionRanking.fs" />
     <Compile Include="InteractiveCompletion.fs" />
     <Compile Include="FSharpVsInteractiveWindowPackage.fs" />
     <Compile Include="FSharpInteractiveCommandFilter.fs" />
