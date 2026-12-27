@@ -367,7 +367,7 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
                 return implSymbol.Range
         }
 
-    member internal this.FindDefinitionAtPosition(originDocument: Document, position: int) =
+    member private this.FindAtPosition(originDocument: Document, position: int, preferSignature: bool, counterpartAtCaret: bool) =
         cancellableTask {
             let userOpName = "FindDefinitionAtPosition"
             let! cancellationToken = CancellableTask.getCancellationToken ()
@@ -377,10 +377,6 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
             let textLineString = textLine.ToString()
             let fcsTextLineNumber = Line.fromZ textLinePos.Line
             let lineText = (sourceText.Lines.GetLineFromPosition position).ToString()
-
-            let! cancellationToken = CancellableTask.getCancellationToken ()
-
-            let preferSignature = isSignatureFile originDocument.FilePath
 
             let! lexerSymbol = originDocument.TryFindFSharpLexerSymbolAsync(position, SymbolLookupKind.Greedy, false, false, userOpName)
 
@@ -471,11 +467,15 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
                         // If the file is not associated with a document, it's considered external.
                         if Option.isNone (declarationDocument targetRange) then
                             return externalDeclaration
-                        else if
-                            // if goto definition is called as we are already at the declaration location of a symbol in
-                            // either a signature or an implementation file then we jump to its respective position in the document
-                            lexerSymbol.Range = targetRange
-                        then
+                        else if lexerSymbol.Range = targetRange && not counterpartAtCaret then
+                            return
+                                RoslynHelpers.TryFSharpRangeToTextSpan(sourceText, targetRange)
+                                |> ValueOption.map (fun span ->
+                                    FSharpGoToDefinitionResult.NavigableItem(FSharpGoToDefinitionNavigableItem(originDocument, span)),
+                                    idRange)
+                        // if goto definition is called as we are already at the declaration location of a symbol in
+                        // either a signature or an implementation file then we jump to its respective position in the document
+                        else if lexerSymbol.Range = targetRange then
                             // jump from signature to the corresponding implementation
                             if isSignatureFile originDocument.FilePath then
                                 let implFilePath = Path.ChangeExtension(originDocument.FilePath, "fs")
@@ -583,6 +583,16 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
                                                     return ValueSome(FSharpGoToDefinitionResult.NavigableItem(navItem), idRange)
                     | _ -> return ValueNone
         }
+
+    /// Go To Definition: from an implementation file the definition, from a signature file the declaration; at either
+    /// of them, the other one.
+    member internal this.FindDefinitionAtPosition(originDocument: Document, position: int) =
+        this.FindAtPosition(originDocument, position, isSignatureFile originDocument.FilePath, true)
+
+    /// Go To Declaration: the declaration in the signature file when there is one, otherwise the definition; at a
+    /// declaration, the declaration itself.
+    member internal this.FindDeclarationAtPosition(originDocument: Document, position: int) =
+        this.FindAtPosition(originDocument, position, true, false)
 
     /// find the declaration location (signature file/.fsi) of the target symbol if possible, fall back to definition
     member this.FindDeclarationOfSymbolAtRange(targetDocument: Document, symbolRange: range, targetSource: SourceText) =
