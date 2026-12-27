@@ -3052,12 +3052,7 @@ type internal FsiDynamicCompiler
             istate
 
     member _.TakeLoadedInputs() =
-        let inputs =
-            struct {|
-                References = loadedReferences.ToArray()
-                SourceFiles = loadedSourceFiles.ToArray()
-            |}
-
+        let inputs = struct (loadedReferences.ToArray(), loadedSourceFiles.ToArray())
         loadedReferences.Clear()
         loadedSourceFiles.Clear()
         inputs

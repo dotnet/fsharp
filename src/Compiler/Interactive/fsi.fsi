@@ -312,10 +312,7 @@ type FsiEvaluationSession =
 
     /// The assemblies and source files that directives have loaded since the last call, in the order they were loaded.
     /// Call it while nothing is evaluated.
-    member internal TakeLoadedInputs:
-        unit ->
-            struct {| References: string[]
-                      SourceFiles: string[] |}
+    member internal TakeLoadedInputs: unit -> struct (string[] * string[])
 
     /// How much of the text last passed to EvalInteraction ran to completion. The text may hold several interactions,
     /// and one that fails stops the rest. Call it while nothing is evaluated.
