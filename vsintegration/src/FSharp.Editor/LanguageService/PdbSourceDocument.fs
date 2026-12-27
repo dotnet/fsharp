@@ -10,6 +10,7 @@ open System.IO.Compression
 open System.Reflection.Metadata
 open System.Reflection.PortableExecutable
 open System.Text
+open System.Text.RegularExpressions
 open System.Threading
 open System.Threading.Tasks
 
@@ -115,6 +116,8 @@ let private tryGetCompiledText (document: SourceDocument) (content: byte[]) =
     |> Seq.map (fun content -> SourceText.From(content, content.Length, checksumAlgorithm = document.HashAlgorithm))
     |> Seq.tryFindV (fun text -> text.GetChecksum().AsSpan().SequenceEqual(document.Hash.AsSpan()))
 
+let private pathSegment = Regex @"[^/\\]+"
+
 /// A key is a file name, or a prefix of file names that ends with `*`; the most specific one wins.
 /// The compiler writes a mapped path with a double slash, `/_//src/a.fs`, and not every host accepts that in an address.
 let private tryGetUrl (name: string) (sourceLink: byte[]) =
@@ -124,17 +127,18 @@ let private tryGetUrl (name: string) (sourceLink: byte[]) =
     urls.Properties()
     |> Seq.sortByDescending _.Name.Length
     |> Seq.tryPickV (fun entry ->
-        let prefix = entry.Name.TrimEnd '*'
+        let prefix = entry.Name.AsSpan().TrimEnd('*')
 
         if name.Equals(entry.Name, StringComparison.OrdinalIgnoreCase) then
             ValueSome(string entry.Value)
         elif
             prefix.Length < entry.Name.Length
-            && name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            && name.AsSpan().StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
         then
             let path =
-                name.Substring(prefix.Length).Split([| '/'; '\\' |], StringSplitOptions.RemoveEmptyEntries)
-                |> Seq.map Uri.EscapeDataString
+                pathSegment.Matches(name, prefix.Length)
+                |> Seq.cast<Match>
+                |> Seq.map (fun segment -> Uri.EscapeDataString segment.Value)
                 |> String.concat "/"
 
             ValueSome((string entry.Value).Replace("*", path))
@@ -148,21 +152,25 @@ let private tryGetHashAlgorithm kind =
 
 let private tryGetDebugInformation (reader: MetadataReader) kind (handles: CustomDebugInformationHandleCollection) =
     handles
-    |> Seq.map (fun handle -> reader.GetCustomDebugInformation handle)
+    |> Seq.map reader.GetCustomDebugInformation
     |> Seq.tryFindV (fun information -> reader.GetGuid information.Kind = kind)
     |> ValueOption.map (fun information -> reader.GetBlobBytes information.Value)
 
 /// A range names its file by a full path on the drive that was current at the import: `C:\_\a.fs` for the `/_//a.fs` of the PDB.
-let private withoutDrive (name: string) =
-    let path = FileSystem.NormalizePathShim name
-    if path.IndexOf ':' = 1 then path.Substring 2 else path
+let private withoutDrive (path: string) =
+    if path.IndexOf ':' = 1 then
+        path.AsSpan 2
+    else
+        path.AsSpan()
 
 let private tryReadDocument (fileName: string) (reader: MetadataReader) =
-    let path = withoutDrive fileName
+    let path = FileSystem.NormalizePathShim fileName
 
     reader.Documents
     |> Seq.map (fun handle -> struct (handle, reader.GetDocument handle))
-    |> Seq.tryFindV (fun struct (_, document) -> withoutDrive (reader.GetString document.Name) = path)
+    |> Seq.tryFindV (fun struct (_, document) ->
+        let documentPath = FileSystem.NormalizePathShim(reader.GetString document.Name)
+        (withoutDrive documentPath).Equals(withoutDrive path, StringComparison.Ordinal))
     |> ValueOption.bind (fun struct (handle, document) ->
         tryGetHashAlgorithm (reader.GetGuid document.HashAlgorithm)
         |> ValueOption.map (fun hashAlgorithm ->
