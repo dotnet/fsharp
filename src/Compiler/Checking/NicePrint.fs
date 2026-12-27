@@ -2563,6 +2563,9 @@ module TastDefinitionPrinting =
             let xs = List.map (mkLocalEntityRef >> layoutTyconDefn denv infoReader ad m false false) t
             aboveListL (x :: xs)
 
+    /// The members of a type are printed with the type, though the module holds them too.
+    let isModuleVal (v: Val) = not v.IsCompilerGenerated && Option.isNone v.MemberInfo && not (v.LogicalName.StartsWithOrdinal("doval@"))
+
     let rec fullPath (mspec: ModuleOrNamespace) acc =
         if mspec.IsNamespace then
             match mspec.ModuleOrNamespaceType.ModuleAndNamespaceDefinitions |> List.tryHead with
@@ -2635,16 +2638,25 @@ module TastDefinitionPrinting =
                 |> QueueList.toList
                 |> List.map (fun entity -> layoutEntityDefn denv infoReader ad m (mkLocalEntityRef entity))
 
-        let valLs =
+        let valsAndMembers =
             if mspec.IsNamespace then []
             else
                 mspec.ModuleOrNamespaceType.AllValsAndMembers
                 |> QueueList.toList
                 |> List.filter shouldShow
                 |> List.sortBy (fun v -> v.DisplayNameCore)
-                |> List.map (mkLocalValRef >> PrintTastMemberOrVals.prettyLayoutOfValOrMemberNoInst denv infoReader)
 
-        if List.isEmpty entityLs && List.isEmpty valLs then
+        let extensionMemberLs =
+            valsAndMembers
+            |> List.filter _.IsExtensionMember
+            |> List.map (mkLocalValRef >> layoutExtensionMember denv infoReader)
+
+        let valLs =
+            valsAndMembers
+            |> List.filter isModuleVal
+            |> List.map (mkLocalValRef >> PrintTastMemberOrVals.prettyLayoutOfValOrMemberNoInst denv infoReader)
+
+        if List.isEmpty entityLs && List.isEmpty extensionMemberLs && List.isEmpty valLs then
             headerL
         else
             let entitiesL =
@@ -2652,7 +2664,7 @@ module TastDefinitionPrinting =
                 |> aboveListL
 
             let valsL =
-                valLs
+                [ yield! extensionMemberLs; yield! valLs ]
                 |> aboveListL
 
             if isFirstTopLevel then
@@ -2706,7 +2718,7 @@ module InferredSigPrinting =
         let rec imdefsL denv x = aboveListL (x |> List.map (imdefL denv))
 
         and imdefL denv x =
-            let filterVal (v: Val) = not v.IsCompilerGenerated && Option.isNone v.MemberInfo && not (v.LogicalName.StartsWithOrdinal("doval@"))
+            let filterVal = TastDefinitionPrinting.isModuleVal
             let filterExtMem (v: Val) = v.IsExtensionMember
 
             match x with

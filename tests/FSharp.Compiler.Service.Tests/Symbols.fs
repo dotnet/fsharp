@@ -1522,6 +1522,41 @@ let test = System.DateTimeKind.Utc
                 failwith "Expected metadata text, got None"
         | _ -> failwith "Expected FSharpEntity symbol"
 
+    [<Fact>]
+    let ``Members in the metadata text of a module are printed only inside their types`` () =
+        let _, checkResults = getParseAndCheckResults """
+module Shapes =
+    type Shape(name: string) =
+        member _.Name = name
+        override _.ToString() = name
+
+    type System.String with
+        member text.ToShape() = Shape text
+
+    let first, second = Shape "first", Shape "second"
+"""
+        match (checkResults |> findSymbolUseByName "Shapes").Symbol with
+        | :? FSharpEntity as symbol ->
+            let text = symbol.TryGetMetadataText().Value.ToString()
+            Assert.Empty((getParseFileResults "Shapes.fsi" text).Diagnostics)
+
+            text.Substring(text.IndexOf("module Shapes", System.StringComparison.Ordinal)).Split '\n'
+            |> Array.map _.Trim()
+            |> Array.filter (fun line -> line.Length > 0)
+            |> shouldEqual
+                [|
+                    "module Shapes ="
+                    "type Shape ="
+                    "new: name: string -> Shape"
+                    "override ToString: unit -> string"
+                    "member Name: string"
+                    "type System.String with"
+                    "member ToShape: unit -> Shape"
+                    "val first: Shape"
+                    "val second: Shape"
+                |]
+        | symbol -> failwith $"Expected FSharpEntity symbol, got {symbol}"
+
 module MetadataAsTextILField =
 
     let private getMetadataTextForEntity (entityName: string) (source: string) : string =
