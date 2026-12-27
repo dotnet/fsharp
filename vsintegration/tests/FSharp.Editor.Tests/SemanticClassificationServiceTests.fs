@@ -6,6 +6,7 @@ open System
 open System.Collections.Generic
 open System.Collections.Immutable
 open System.Threading
+open System.Threading.Tasks
 
 open Microsoft.CodeAnalysis
 open Microsoft.CodeAnalysis.Classification
@@ -20,6 +21,7 @@ open FSharp.Compiler.EditorServices
 open FSharp.Compiler.Text
 open FSharp.Editor.Tests.Helpers
 open FSharp.Test
+open FSharp.Test.ProjectGeneration
 
 open Xunit
 
@@ -150,14 +152,63 @@ type SemanticClassificationServiceTests() =
         Assert.NotEmpty(classifyAll document)
         document
 
-    let isCached (cache: DocumentCache<SemanticClassificationLookup>) (document: Document) =
-        (cache.TryGetValueAsync document CancellationToken.None).GetAwaiter().GetResult().IsSome
+    let isCachedAsUnopened (document: Document) =
+        (FSharpClassificationService.UnopenedDocumentsSemanticClassificationCache.TryGetValueAsync document CancellationToken.None)
+            .GetAwaiter()
+            .GetResult()
+            .IsSome
 
-    let isCachedAsOpened =
-        isCached FSharpClassificationService.OpenedDocumentsSemanticClassificationCache
+    let versionOf (document: Document) =
+        DocumentVersion.OfDocument(document, CancellationToken.None).GetAwaiter().GetResult()
 
-    let isCachedAsUnopened =
-        isCached FSharpClassificationService.UnopenedDocumentsSemanticClassificationCache
+    let isRemembered (document: Document) =
+        match FSharpClassificationService.OpenDocumentClassifications.TryGetValue document.Id with
+        | true, kept -> kept.Version = versionOf document
+        | _ -> false
+
+    let someVersion () =
+        {
+            TextVersion = VersionStamp.Create()
+            SemanticVersion = VersionStamp.Create()
+            FilePathsStamp = 0
+        }
+
+    let classificationOf version text =
+        {
+            Version = version
+            Text = text
+            Lookup = Dictionary()
+        }
+
+    let newInFlight () =
+        let gate = TaskCompletionSource<OpenDocumentClassification voption>()
+        let computations = ref 0
+        let token = ref CancellationToken.None
+
+        let inFlight =
+            InFlightClassification(
+                someVersion (),
+                fun ct ->
+                    Interlocked.Increment computations |> ignore
+                    token.Value <- ct
+                    gate.Task
+            )
+
+        {|
+            InFlight = inFlight
+            Gate = gate
+            Computations = computations
+            Token = token
+        |}
+
+    let joinNow (inFlight: InFlightClassification) cancellationToken =
+        match inFlight.TryJoin cancellationToken with
+        | ValueSome work -> work
+        | ValueNone -> failwith "The classification refused a waiter."
+
+    let assertCanceled (task: #Task) =
+        Assert.ThrowsAny<OperationCanceledException>(fun () -> task.GetAwaiter().GetResult())
+        |> ignore
 
     let lineSpan (text: SourceText) firstLine lastLine =
         TextSpan.FromBounds(text.Lines[firstLine].Start, text.Lines[lastLine].End)
@@ -168,6 +219,29 @@ type SemanticClassificationServiceTests() =
     let reloadWithoutOptions (source: string) (document: Document) =
         clearProjectOptions document
         document.WithText(SourceText.From source)
+
+    let openDependentDocument (declarations: string) (usage: string) =
+        let project =
+            { SyntheticProject.Create(
+                  { sourceFile "Declarations" [] with
+                      Source = declarations
+                  },
+                  { sourceFile "Usage" [ "Declarations" ] with
+                      Source = usage
+                  }
+              ) with
+                AutoAddModules = false
+            }
+
+        let solution, _ = RoslynTestHelpers.CreateSolution project
+
+        let documentIdOf fileId =
+            solution.GetDocumentIdsWithFilePath(project.GetFilePath fileId)
+            |> Seq.exactlyOne
+
+        let usageId = documentIdOf "Usage"
+        solution.Workspace.OpenDocument usageId
+        documentIdOf "Declarations", usageId, solution.Workspace
 
     let verifyClassificationAtEndOfMarker (fileContents: string, marker: string, classificationType: string) =
         let text = SourceText.From(fileContents)
@@ -559,7 +633,7 @@ let result2 = s.(*2*)IsHyperbolicCaseWithLongName
     member _.``Semantic classification of an open document is cached for opened documents``() =
         let document = openClassified "let x = 1"
 
-        Assert.True(isCachedAsOpened document, "Classifying an open document must populate the opened-documents cache.")
+        Assert.True(isRemembered document, "Classifying an open document must remember its classification.")
         Assert.False(isCachedAsUnopened document, "An open document must not be cached as an unopened one.")
 
     [<Fact>]
@@ -592,12 +666,34 @@ let result2 = s.(*2*)IsHyperbolicCaseWithLongName
         Assert.Equal<ClassifiedSpan>(first, classify document spanA)
 
     [<Fact>]
+    member _.``Semantic classification of an open document follows a change to another file of its project``() =
+        let declarationsId, usageId, workspace =
+            openDependentDocument "module Declarations\nlet counter = 1" "module Usage\nopen Declarations\nlet read () = counter"
+
+        let usage () =
+            workspace.CurrentSolution.GetDocument usageId
+
+        Assert.NotEmpty(classifyAll (usage ()))
+        Assert.True(isRemembered (usage ()), "The first classification must be remembered.")
+
+        Assert.True(
+            workspace.TryApplyChanges(
+                workspace.CurrentSolution.WithDocumentText(declarationsId, SourceText.From "module Declarations\nlet mutable counter = 1")
+            ),
+            "The workspace has to accept the change to the other file."
+        )
+
+        Assert.False(isRemembered (usage ()), "An edit in another file must leave the kept classification behind.")
+        Assert.NotEmpty(classifyAll (usage ()))
+        Assert.True(isRemembered (usage ()), "The document must be classified again for the new semantics.")
+
+    [<Fact>]
     member _.``Semantic classification serves the last good lookup when project options become unavailable``() =
         let source = "let x = 1\nlet y = 2"
         let reloaded = openClassified source |> reloadWithoutOptions source
 
         Assert.NotEmpty(classifyAll reloaded)
-        Assert.False(isCachedAsOpened reloaded, "A miss must not be cached as a result.")
+        Assert.False(isRemembered reloaded, "A miss must not be remembered as a result.")
 
     [<Fact>]
     member _.``Semantic classification does not serve the last good lookup for edited text``() =
@@ -608,18 +704,14 @@ let result2 = s.(*2*)IsHyperbolicCaseWithLongName
 
     [<Fact>]
     member _.``Semantic classification forgets the last good lookup when the document closes``() =
-        let source = "let x = 1\nlet y = 2"
-        let document = openClassified source
-        let workspace = document.Project.Solution.Workspace :?> AdhocWorkspace
-        clearProjectOptions document
-        workspace.CloseDocument document.Id
-        workspace.OpenDocument document.Id
-
-        let reopened =
-            workspace.CurrentSolution.GetDocument(document.Id).WithText(SourceText.From source)
+        let document = openClassified "let x = 1\nlet y = 2"
+        (document.Project.Solution.Workspace :?> AdhocWorkspace).CloseDocument document.Id
 
         // The workspace raises DocumentClosed on its own queue.
-        Assert.True(SpinWait.SpinUntil((fun () -> Seq.isEmpty (classifyAll reopened)), TimeSpan.FromSeconds 60.))
+        let isForgotten () =
+            not (fst (FSharpClassificationService.OpenDocumentClassifications.TryGetValue document.Id))
+
+        Assert.True(SpinWait.SpinUntil(isForgotten, TimeSpan.FromSeconds 60.), "The closed document still has a kept classification.")
 
     [<Fact>]
     member _.``Semantic classification without project options is reported as unavailable, returns and caches nothing``() =
@@ -631,7 +723,7 @@ let result2 = s.(*2*)IsHyperbolicCaseWithLongName
             |> createService
 
         Assert.Empty(classifyWith service document (TextSpan(0, (sourceTextOf document).Length)))
-        Assert.False(isCachedAsOpened document)
+        Assert.False(isRemembered document)
         Assert.False(isCachedAsUnopened document)
 
         let details =
@@ -653,10 +745,85 @@ let result2 = s.(*2*)IsHyperbolicCaseWithLongName
                     CancellationToken(true)
                 )
 
-        Assert.ThrowsAny<OperationCanceledException>(fun () -> task.GetAwaiter().GetResult())
-        |> ignore
-
+        assertCanceled task
         Assert.True task.IsCanceled
+
+    [<Fact>]
+    member _.``Overlapping requests for one version share a single classification``() =
+        let shared = newInFlight ()
+        let first = joinNow shared.InFlight CancellationToken.None
+        let second = joinNow shared.InFlight CancellationToken.None
+        Assert.False(first.IsCompleted || second.IsCompleted)
+
+        let classification = classificationOf (someVersion ()) (SourceText.From "")
+        shared.Gate.SetResult(ValueSome classification)
+
+        Assert.Same(classification.Lookup, first.Result.Value.Lookup)
+        Assert.Same(classification.Lookup, second.Result.Value.Lookup)
+        Assert.Equal(1, shared.Computations.Value)
+
+    [<Fact>]
+    member _.``A shared classification is cancelled only when its last waiter leaves``() =
+        let shared = newInFlight ()
+        use first = new CancellationTokenSource()
+        use second = new CancellationTokenSource()
+        let firstJoin = joinNow shared.InFlight first.Token
+        let secondJoin = joinNow shared.InFlight second.Token
+
+        first.Cancel()
+        assertCanceled firstJoin
+        Assert.False(shared.Token.Value.IsCancellationRequested, "One waiter leaving must not cancel the others.")
+        Assert.False(secondJoin.IsCompleted)
+
+        second.Cancel()
+        assertCanceled secondJoin
+        Assert.True(shared.Token.Value.IsCancellationRequested, "The last waiter leaving must cancel the work.")
+        Assert.True shared.InFlight.IsCancelled
+        Assert.True((shared.InFlight.TryJoin CancellationToken.None).IsNone, "A cancelled classification must refuse new waiters.")
+
+    [<Theory>]
+    [<InlineData("fork", true)>]
+    [<InlineData("fork", false)>]
+    [<InlineData("older semantics", true)>]
+    [<InlineData("older semantics", false)>]
+    member _.``The classification of what is on screen is kept whatever order the others finish in``
+        (other: string, onScreenFinishesFirst: bool)
+        =
+        let document = openDocument "let x = 1"
+        let onScreen = versionOf document
+
+        let otherVersion =
+            match other with
+            | "fork" ->
+                { someVersion () with
+                    FilePathsStamp = onScreen.FilePathsStamp
+                }
+            | _ ->
+                { onScreen with
+                    SemanticVersion = VersionStamp.Default
+                }
+
+        let start version =
+            let gate = TaskCompletionSource<OpenDocumentClassification voption>()
+
+            let work =
+                FSharpClassificationService.ClassifyOpenDocument(document, version, (fun _ -> gate.Task), CancellationToken.None)
+
+            fun () ->
+                gate.SetResult(ValueSome(classificationOf version (sourceTextOf document)))
+                work.GetAwaiter().GetResult() |> ignore
+
+        let finishOnScreen = start onScreen
+        let finishOther = start otherVersion
+
+        if onScreenFinishesFirst then
+            finishOnScreen ()
+            finishOther ()
+        else
+            finishOther ()
+            finishOnScreen ()
+
+        Assert.True(isRemembered document, "The classification of what is on screen must be the one kept.")
 
     // Under `namespace global` nothing is classified, so an empty result of a successful check is the answer too.
     [<Theory>]
@@ -674,14 +841,23 @@ let result2 = s.(*2*)IsHyperbolicCaseWithLongName
             RoslynTestHelpers.CreateSolution(source, withFoo)
             |> RoslynTestHelpers.OpenDocument
 
-        let classificationTypesOf document =
-            classifyAll document |> Seq.map _.ClassificationType
+        let workspace = document.Project.Solution.Workspace
 
-        Assert.Contains(inactiveClassification, classificationTypesOf document)
+        let current () =
+            workspace.CurrentSolution.GetDocument document.Id
+
+        let classificationTypes () =
+            classifyAll (current ()) |> Seq.map _.ClassificationType
+
+        Assert.Contains(inactiveClassification, classificationTypes ())
 
         clearProjectOptions document
         RoslynTestHelpers.SetProjectOptions document.Project.Id document.Project.Solution RoslynTestHelpers.DefaultProjectOptions
-        let reopened = document.WithText(SourceText.From source)
 
-        Assert.DoesNotContain(inactiveClassification, classificationTypesOf reopened)
-        Assert.True(isCachedAsOpened reopened, "The answer of a successful check must be cached, whatever it holds.")
+        let sameTextInNewVersion =
+            workspace.CurrentSolution.WithDocumentText(document.Id, SourceText.From source)
+
+        Assert.True(workspace.TryApplyChanges sameTextInNewVersion)
+
+        Assert.DoesNotContain(inactiveClassification, classificationTypes ())
+        Assert.True(isRemembered (current ()), "The answer of a successful check must be remembered, whatever it holds.")
