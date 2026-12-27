@@ -103,6 +103,7 @@ let ``Uses are counted by the full name`` () =
 
     let extension =
         entry "Select" CompletionKinds.ExtensionMethod "System.Linq.Enumerable.Select"
+
     let keyword = entry "match" 14 null
 
     for inserted in [ max; max; extension; keyword ] do
