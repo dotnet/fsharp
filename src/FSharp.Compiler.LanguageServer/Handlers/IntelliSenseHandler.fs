@@ -191,7 +191,10 @@ type IntelliSenseHandler(initializeManager: IInitializeManager<InitializeParams,
             let result =
                 {
                     Id = Interlocked.Increment &resultId
-                    Items = declarations.Items |> Array.sortBy sortKey
+                    Items =
+                        declarations.Items
+                        |> Array.filter (fun item -> InteractiveHistory.visibleName item.NameInList <> "")
+                        |> Array.sortBy sortKey
                 }
 
             lastCompletion <- Some result
@@ -202,6 +205,7 @@ type IntelliSenseHandler(initializeManager: IInitializeManager<InitializeParams,
                     LspCompletionItem(
                         Label = item.NameInList,
                         Kind = kindOf item.Glyph,
+                        Detail = InteractiveHistory.visibleName item.FullName,
                         InsertText = item.NameInCode,
                         SortText = $"%06d{index}",
                         Data = $"{result.Id}/{index}"

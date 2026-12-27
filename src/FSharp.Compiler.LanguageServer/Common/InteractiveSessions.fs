@@ -4,6 +4,7 @@ open System
 open System.Collections.Generic
 open System.Collections.Immutable
 open System.IO
+open System.Text.RegularExpressions
 open System.Threading
 open System.Threading.Tasks
 
@@ -51,6 +52,12 @@ type internal InteractiveHistory =
 module internal InteractiveHistory =
 
     let private moduleName number = $"FSI_%04d{number}"
+
+    let private moduleNameAtStart =
+        Regex(@"^FSI_\d{4,}(\.|$)", RegexOptions.CultureInvariant)
+
+    /// A name without the module of its interaction, which the user did not write. The module itself has no other name.
+    let visibleName (name: string) = moduleNameAtStart.Replace(name, "")
 
     /// What precedes the text of the next input in the document that is checked. It ends with a line break.
     let header history =
