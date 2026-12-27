@@ -1540,9 +1540,13 @@ module Shapes =
             let text = symbol.TryGetMetadataText().Value.ToString()
             Assert.Empty((getParseFileResults "Shapes.fsi" text).Diagnostics)
 
-            text.Substring(text.IndexOf("module Shapes", System.StringComparison.Ordinal)).Split '\n'
-            |> Array.map _.Trim()
-            |> Array.filter (fun line -> line.Length > 0)
+            [|
+                for line in text.Substring(text.IndexOf("module Shapes", System.StringComparison.Ordinal)).Split '\n' do
+                    let line = line.Trim()
+
+                    if line.Length > 0 then
+                        line
+            |]
             |> shouldEqual
                 [|
                     "module Shapes ="

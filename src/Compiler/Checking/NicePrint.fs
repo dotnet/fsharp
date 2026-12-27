@@ -2639,24 +2639,25 @@ module TastDefinitionPrinting =
                 |> List.map (fun entity -> layoutEntityDefn denv infoReader ad m (mkLocalEntityRef entity))
 
         let valsAndMembers =
-            if mspec.IsNamespace then []
+            if mspec.IsNamespace then [||]
             else
                 mspec.ModuleOrNamespaceType.AllValsAndMembers
-                |> QueueList.toList
-                |> List.filter shouldShow
-                |> List.sortBy (fun v -> v.DisplayNameCore)
-
-        let extensionMemberLs =
-            valsAndMembers
-            |> List.filter _.IsExtensionMember
-            |> List.map (mkLocalValRef >> layoutExtensionMember denv infoReader)
+                |> Seq.filter shouldShow
+                |> Seq.sortBy _.DisplayNameCore
+                |> Seq.toArray
 
         let valLs =
-            valsAndMembers
-            |> List.filter isModuleVal
-            |> List.map (mkLocalValRef >> PrintTastMemberOrVals.prettyLayoutOfValOrMemberNoInst denv infoReader)
+            [
+                for v in valsAndMembers do
+                    if v.IsExtensionMember then
+                        layoutExtensionMember denv infoReader (mkLocalValRef v)
 
-        if List.isEmpty entityLs && List.isEmpty extensionMemberLs && List.isEmpty valLs then
+                for v in valsAndMembers do
+                    if isModuleVal v then
+                        PrintTastMemberOrVals.prettyLayoutOfValOrMemberNoInst denv infoReader (mkLocalValRef v)
+            ]
+
+        if List.isEmpty entityLs && List.isEmpty valLs then
             headerL
         else
             let entitiesL =
@@ -2664,7 +2665,7 @@ module TastDefinitionPrinting =
                 |> aboveListL
 
             let valsL =
-                [ yield! extensionMemberLs; yield! valLs ]
+                valLs
                 |> aboveListL
 
             if isFirstTopLevel then
