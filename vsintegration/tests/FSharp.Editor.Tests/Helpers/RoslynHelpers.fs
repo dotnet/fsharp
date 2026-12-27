@@ -346,7 +346,6 @@ type RoslynTestHelpers private () =
         solution.Workspace.OpenDocument documentId
         solution.Workspace.CurrentSolution.GetDocument documentId
 
-    /// The project's options are never supplied, as while Visual Studio is still loading it.
     static member OpenDocumentWithoutProjectOptions(source: string) =
         let projectId = ProjectId.CreateNewId()
         let documentInfo = RoslynTestHelpers.CreateDocumentInfo projectId "test.fs" source

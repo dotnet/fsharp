@@ -10,7 +10,6 @@ open Microsoft.VisualStudio.FSharp.Editor
 open FSharp.Editor.Tests.Helpers
 
 type DocumentCacheTests() =
-    // `Other` compiles ahead of `Target`.
     let openTwoFileProject () =
         let projectId = ProjectId.CreateNewId()
         let otherPath = @"C:\Other.fs"
@@ -52,9 +51,7 @@ type DocumentCacheTests() =
 
         let changedSolution =
             match changed with
-            // The project's dependent semantic version moves; `Target`'s own text does not.
             | "text of the other file" -> solution.WithDocumentText(otherId, SourceText.From "let value = 2")
-            // Its module name follows its file name, yet no version of the project moves.
             | "name of the other file" -> solution.WithDocumentFilePath(otherId, @"C:\Renamed.fs")
             | _ -> solution
 

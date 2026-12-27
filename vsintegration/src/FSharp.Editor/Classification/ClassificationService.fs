@@ -195,21 +195,15 @@ type internal FSharpClassificationService(provider: string, options: EditorOptio
             lastGoodSemanticClassification.Add(documentId, lastGood))
 
     static let tryGetLastGood (documentId: DocumentId) =
-        // The writer's Remove and Add leave a gap.
         lock lastGoodSemanticClassification (fun () ->
             match lastGoodSemanticClassification.TryGetValue documentId with
             | true, lastGood -> ValueSome lastGood
             | _ -> ValueNone)
 
-    static let addLastGood (documentId: DocumentId) (sourceText: SourceText) (targetSpan: TextSpan) (result: List<ClassifiedSpan>) =
-        match tryGetLastGood documentId with
-        | ValueSome lastGood when lastGood.Text.ContentEquals sourceText ->
+    static let addLastGood (document: Document) (targetSpan: TextSpan) (result: List<ClassifiedSpan>) =
+        match document.TryGetText(), tryGetLastGood document.Id with
+        | (true, sourceText), ValueSome lastGood when lastGood.Text.ContentEquals sourceText ->
             addSemanticClassificationByLookup sourceText targetSpan lastGood.Lookup result
-        | _ -> ()
-
-    static let addLastGoodForCurrentText (document: Document) (targetSpan: TextSpan) (result: List<ClassifiedSpan>) =
-        match document.TryGetText() with
-        | true, sourceText -> addLastGood document.Id sourceText targetSpan result
         | _ -> ()
 
     static member internal OpenedDocumentsSemanticClassificationCache =
@@ -339,21 +333,26 @@ type internal FSharpClassificationService(provider: string, options: EditorOptio
                                 match! document.TryGetFSharpParseAndCheckResultsAsync(nameof (IFSharpClassificationService)) with
                                 // An aborted check classifies to nothing; caching that would pin the version to no colours.
                                 | ValueSome(struct (_, checkResults)) when checkResults.HasFullTypeCheckInfo ->
-                                    // Cached per version, so the whole file rather than this span.
-                                    let classificationData =
+                                    let wholeFileClassification =
                                         checkResults.GetSemanticClassification(None, RelatedSymbolUseKind.AllInCode)
 
-                                    let classificationDataLookup = itemToSemanticClassificationLookup classificationData
+                                    let classificationDataLookup =
+                                        itemToSemanticClassificationLookup wholeFileClassification
+
                                     do! openedDocumentsSemanticClassificationCache.SetAsync(document, classificationDataLookup)
                                     rememberLastGood document sourceText classificationDataLookup
                                     addSemanticClassificationByLookup sourceText textSpan classificationDataLookup result
                                 | _ ->
                                     unavailable <- true
-                                    addLastGood document.Id sourceText textSpan result
+                                    addLastGood document textSpan result
 
                             outcome <- if unavailable then "unavailable" else "completed"
                         with :? OperationCanceledException as error ->
                             outcome <- "cancelled"
+
+                            if not cancellationToken.IsCancellationRequested then
+                                addLastGood document textSpan result
+
                             ExceptionDispatchInfo.Capture(error).Throw()
                     finally
                         telemetry.ReportDetails(
@@ -374,7 +373,7 @@ type internal FSharpClassificationService(provider: string, options: EditorOptio
                             |]
                         )
                 }
-                |> CancellableTask.ifCanceledThen (fun () -> addLastGoodForCurrentText document textSpan result)
+                |> CancellableTask.ifCanceledReturn ()
                 |> CancellableTask.startAsTask cancellationToken
 
         // Do not perform classification if we don't have project options (#defines matter)

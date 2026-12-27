@@ -3,6 +3,7 @@ module internal Microsoft.VisualStudio.FSharp.Editor.WorkspaceExtensions
 
 open System
 open System.Runtime.CompilerServices
+open System.Threading
 
 open Microsoft.CodeAnalysis
 open Microsoft.VisualStudio.FSharp.Editor
@@ -115,44 +116,48 @@ module private CheckerExtensions =
 
     let exist xs = xs |> Seq.isEmpty |> not
 
-    let tryGetFSharpOptionsForProject (this: Project) : CancellableTask<FSharpCompilationOptions voption> =
-        if not this.IsFSharp then
+    let tryGetOrCacheOptions
+        (project: Project)
+        (tryGetOptions:
+            FSharpProjectOptionsManager -> CancellationToken -> Async<struct (FSharpParsingOptions * FSharpProjectOptions) voption>)
+        : CancellableTask<FSharpCompilationOptions voption> =
+        if not project.IsFSharp then
             CancellableTask.singleton ValueNone
         else
-            match ProjectCache.Projects.TryGetValue(this) with
-            | true, result -> CancellableTask.singleton (ValueSome result)
+            match ProjectCache.Projects.TryGetValue project with
+            | true, options -> CancellableTask.singleton (ValueSome options)
             | _ ->
                 cancellableTask {
-
                     let! ct = CancellableTask.getCancellationToken ()
+                    let service = project.Solution.GetFSharpWorkspaceService()
 
-                    let service = this.Solution.GetFSharpWorkspaceService()
-                    let projectOptionsManager = service.FSharpProjectOptionsManager
-
-                    match! projectOptionsManager.TryGetOptionsByProject(this, ct) with
+                    match! tryGetOptions service.FSharpProjectOptionsManager ct with
                     | ValueNone -> return ValueNone
                     | ValueSome(parsingOptions, projectOptions) ->
-                        let result =
+                        let options =
                             {
                                 Checker = service.Checker
-                                OptionsManager = projectOptionsManager
+                                OptionsManager = service.FSharpProjectOptionsManager
                                 ParsingOptions = parsingOptions
                                 ProjectOptions = projectOptions
                             }
 
-                        return
-                            ValueSome(ProjectCache.Projects.GetValue(this, ConditionalWeakTable<_, _>.CreateValueCallback(fun _ -> result)))
+                        return ValueSome(ProjectCache.Projects.GetValue(project, (fun _ -> options)))
                 }
+
+    let orCancelWithoutOptions (options: CancellableTask<FSharpCompilationOptions voption>) =
+        cancellableTask {
+            match! options with
+            | ValueSome options -> return options.Checker, options.OptionsManager, options.ParsingOptions, options.ProjectOptions
+            | ValueNone -> return raise (OperationCanceledException("FSharp project options not found."))
+        }
 
     let getFSharpOptionsForProject (this: Project) =
         if not this.IsFSharp then
             raise (OperationCanceledException("Project is not a FSharp project."))
         else
-            cancellableTask {
-                match! tryGetFSharpOptionsForProject this with
-                | ValueSome options -> return options.Checker, options.OptionsManager, options.ParsingOptions, options.ProjectOptions
-                | ValueNone -> return raise (OperationCanceledException("FSharp project options not found."))
-            }
+            tryGetOrCacheOptions this (fun manager ct -> manager.TryGetOptionsByProject(this, ct))
+            |> orCancelWithoutOptions
 
     let documentToSnapshot (document: Document) =
         cancellableTask {
@@ -416,48 +421,15 @@ module private CheckerExtensions =
 type Document with
 
     /// ValueNone while the project has no compilation options (still loading or reloading, a miscellaneous file).
-    member this.TryGetFSharpCompilationOptionsAsync(userOpName) : CancellableTask<FSharpCompilationOptions voption> =
-        if not this.Project.IsFSharp then
-            CancellableTask.singleton ValueNone
-        else
-            match ProjectCache.Projects.TryGetValue(this.Project) with
-            | true, result -> CancellableTask.singleton (ValueSome result)
-            | _ ->
-                cancellableTask {
-                    let service = this.Project.Solution.GetFSharpWorkspaceService()
-                    let projectOptionsManager = service.FSharpProjectOptionsManager
-                    let! ct = CancellableTask.getCancellationToken ()
-
-                    match! projectOptionsManager.TryGetOptionsForDocumentOrProject(this, ct, userOpName) with
-                    | ValueNone -> return ValueNone
-                    | ValueSome(parsingOptions, projectOptions) ->
-                        let result =
-                            {
-                                Checker = service.Checker
-                                OptionsManager = projectOptionsManager
-                                ParsingOptions = parsingOptions
-                                ProjectOptions = projectOptions
-                            }
-
-                        return
-                            ValueSome(
-                                ProjectCache.Projects.GetValue(
-                                    this.Project,
-                                    ConditionalWeakTable<_, _>.CreateValueCallback(fun _ -> result)
-                                )
-                            )
-                }
+    member this.TryGetFSharpCompilationOptionsAsync(userOpName) =
+        tryGetOrCacheOptions this.Project (fun manager ct -> manager.TryGetOptionsForDocumentOrProject(this, ct, userOpName))
 
     /// Get the FSharpParsingOptions and FSharpProjectOptions from the F# project that is associated with the given F# document.
     member this.GetFSharpCompilationOptionsAsync(userOpName) =
         if not this.Project.IsFSharp then
             raise (OperationCanceledException("Document is not a FSharp document."))
         else
-            cancellableTask {
-                match! this.TryGetFSharpCompilationOptionsAsync(userOpName) with
-                | ValueSome options -> return options.Checker, options.OptionsManager, options.ParsingOptions, options.ProjectOptions
-                | ValueNone -> return raise (OperationCanceledException("FSharp project options not found."))
-            }
+            this.TryGetFSharpCompilationOptionsAsync(userOpName) |> orCancelWithoutOptions
 
     /// Get the compilation defines and language version from F# project that is associated with the given F# document.
     member this.GetFsharpParsingOptionsAsync(userOpName) =
@@ -512,7 +484,6 @@ type Document with
     member this.GetFSharpQuickParseResultsAsync(userOpName) =
         this.GetFSharpChecker().ParseDocument(this, this.GetFSharpQuickParsingOptions(), userOpName)
 
-    /// ValueNone while the project has no compilation options or the check was aborted.
     member this.TryGetFSharpParseAndCheckResultsAsync
         (userOpName)
         : CancellableTask<struct (FSharpParseFileResults * FSharpCheckFileResults) voption> =
@@ -533,7 +504,6 @@ type Document with
             | ValueNone -> return raise (OperationCanceledException("Unable to get FSharp parse and check results."))
         }
 
-    /// ValueNone while the project has no compilation options or the background check produced none.
     member this.TryGetFSharpSemanticClassificationAsync
         (userOpName)
         : CancellableTask<FSharp.Compiler.EditorServices.SemanticClassificationView voption> =

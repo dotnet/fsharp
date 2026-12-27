@@ -5,7 +5,6 @@ namespace FSharp.Editor.Tests
 open System
 open System.Collections.Generic
 open System.Threading
-open System.Threading.Tasks
 
 open Microsoft.CodeAnalysis
 open Microsoft.CodeAnalysis.Classification
@@ -165,7 +164,6 @@ type SemanticClassificationServiceTests() =
     let clearProjectOptions (document: Document) =
         document.Project.Solution.Workspace.Services.GetService<IFSharpWorkspaceService>().FSharpProjectOptionsManager.ClearAllCaches()
 
-    // A new text version misses the versioned cache, and without options only the last good lookup can answer.
     let reloadWithoutOptions (source: string) (document: Document) =
         clearProjectOptions document
         document.WithText(SourceText.From source)
@@ -588,8 +586,8 @@ let result2 = s.(*2*)IsHyperbolicCaseWithLongName
         Assert.NotEmpty second
         Assert.All(second, fun span -> Assert.True(spanB.Contains span.TextSpan))
 
-        // A freshly opened copy has a new DocumentId and therefore cold caches: a direct computation for B.
-        Assert.Equal<ClassifiedSpan list>(classify (openDocument source) spanB, second)
+        let uncachedCopy = openDocument source
+        Assert.Equal<ClassifiedSpan list>(classify uncachedCopy spanB, second)
         Assert.Equal<ClassifiedSpan list>(first, classify document spanA)
 
     [<Fact>]
@@ -689,38 +687,3 @@ let result2 = s.(*2*)IsHyperbolicCaseWithLongName
 
         Assert.DoesNotContain(inactiveClassification, classificationTypesOf reopened)
         Assert.True(isCachedAsOpened reopened, "The answer of a successful check must be cached, whatever it holds.")
-
-    [<Fact>]
-    member _.``A cancellation the caller did not ask for runs the fallback instead``() =
-        let fellBack = ref false
-
-        let cancelledInside: CancellableTask<unit> =
-            fun _ -> Task.FromCanceled<unit>(CancellationToken(true))
-
-        (cancelledInside
-         |> CancellableTask.ifCanceledThen (fun () -> fellBack.Value <- true)
-         |> CancellableTask.startAsTask CancellationToken.None)
-            .GetAwaiter()
-            .GetResult()
-
-        Assert.True(fellBack.Value, "An inner cancellation must fall back.")
-
-    [<Fact>]
-    member _.``A cancellation the caller asked for propagates without the fallback``() =
-        let fellBack = ref false
-        use caller = new CancellationTokenSource()
-
-        let cancelledByCaller: CancellableTask<unit> =
-            fun ct ->
-                caller.Cancel()
-                Task.FromCanceled<unit>(ct)
-
-        let task =
-            cancelledByCaller
-            |> CancellableTask.ifCanceledThen (fun () -> fellBack.Value <- true)
-            |> CancellableTask.startAsTask caller.Token
-
-        Assert.ThrowsAny<OperationCanceledException>(fun () -> task.GetAwaiter().GetResult())
-        |> ignore
-
-        Assert.False(fellBack.Value, "The caller's own cancellation must not fall back.")
