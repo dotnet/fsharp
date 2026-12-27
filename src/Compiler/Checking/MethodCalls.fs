@@ -1565,8 +1565,9 @@ let rec GetDefaultExpressionForCallerSideOptionalArg tcFieldInit g (calledArg: C
             emptyPreBinder, expr
 
     | PassByRef (ty, dfltVal2) ->
-        let v, _ = mkCompGenLocal mMethExpr "defaultByrefArg" ty
-        let wrapper2, rhs = GetDefaultExpressionForCallerSideOptionalArg tcFieldInit g calledArg currCalledArgTy dfltVal2 eCallerMemberName mMethExpr
+        // Mutable, as the callee may write to it: each evaluation of the call must store the default value again.
+        let v, _ = mkMutableCompGenLocal mMethExpr "defaultByrefArg" ty
+        let wrapper2, rhs = GetDefaultExpressionForCallerSideOptionalArg tcFieldInit g calledArg ty dfltVal2 eCallerMemberName mMethExpr
         (wrapper2 >> mkCompGenLet mMethExpr v rhs), mkValAddr mMethExpr false (mkLocalValRef v)
 
 /// Get the expression that must be inserted on the caller side for a CalleeSide optional arg where
