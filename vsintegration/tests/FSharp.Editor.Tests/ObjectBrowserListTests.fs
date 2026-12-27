@@ -368,7 +368,7 @@ module ObjectBrowserListTests =
             |> ObjectBrowserItems.referenceItemsOfProject
             |> Array.map (fun item ->
                 match item.Data with
-                | ObjectItemData.Reference(name, ValueSome path) -> name, path
+                | ObjectItemData.Reference(name, ValueSome path, _) -> name, path
                 | _ -> item.DisplayText, "")
 
         Assert.Equal<(string * string)[]>(
@@ -384,10 +384,124 @@ module ObjectBrowserListTests =
         let project = projectWithReferences ()
 
         let rows =
-            ObjectBrowserItems.referenceItemsOfProjects [| project; project |]
+            ObjectBrowserItems.referenceItemsOfProjects ObjectBrowserItems.readAssemblyFile project.Solution [| project; project |]
             |> Array.map _.DisplayText
 
         Assert.Equal<string[]>([| Path.GetFileNameWithoutExtension coreLibraryPath |], rows)
+
+    /// The assemblies Object Browser lists for F# when an F# project and another project reference these files,
+    /// and whether the row of another library goes before each.
+    let private rowsBeside tryReadAssembly otherLanguage fsharpReferences otherReferences =
+        let references paths : seq<MetadataReference> =
+            paths |> Seq.map (fun (path: string) -> MetadataReference.CreateFromFile path)
+
+        let app =
+            (RoslynTestHelpers.CreateProjectInfo projectId "App.fsproj" []).WithMetadataReferences(references fsharpReferences)
+
+        let other =
+            ProjectInfo.Create(
+                ProjectId.CreateNewId(),
+                VersionStamp.Default,
+                "Other",
+                "Other",
+                otherLanguage,
+                metadataReferences = references otherReferences
+            )
+
+        let solution = RoslynTestHelpers.CreateSolution [ app; other ]
+
+        let rows =
+            ObjectBrowserItems.referenceItemsOfProjects tryReadAssembly solution [| solution.GetProject projectId |]
+
+        let list =
+            FSharpObjectList(ObjectListKind.Projects, 0u, ScriptedHost ValueNone, ValueNone, ValueNone, (fun () -> rows))
+            :> IVsSimpleObjectList2
+
+        rows
+        |> Array.mapi (fun index row ->
+            let mutable field = 0u
+
+            Assert.Equal(VSConstants.S_OK, list.GetCategoryField2(uint32 index, int _LIB_CATEGORY2.LC_PHYSICALCONTAINERTYPE, &field))
+
+            row.DisplayText, enum<_LIBCAT_PHYSICALCONTAINERTYPE> (int field) = _LIBCAT_PHYSICALCONTAINERTYPE.LCPT_GLOBAL)
+
+    let private coreLibraryName = Path.GetFileNameWithoutExtension coreLibraryPath
+    let private fsharpCorePath = typeof<list<int>>.Assembly.Location
+
+    [<Theory>]
+    [<InlineData(LanguageNames.CSharp, true)>]
+    [<InlineData(LanguageNames.VisualBasic, true)>]
+    [<InlineData(LanguageNames.FSharp, false)>]
+    let ``A shared assembly gives way to the other language unless F# compiled it`` (otherLanguage: string, givesWay: bool) =
+        let shared = [ coreLibraryPath; fsharpCorePath ]
+
+        Assert.Equal<(string * bool)[]>(
+            [| "FSharp.Core", false; coreLibraryName, givesWay |],
+            rowsBeside ObjectBrowserItems.readAssemblyFile otherLanguage shared shared
+        )
+
+    [<Fact>]
+    let ``An assembly gives way only to one the other language lists`` () =
+        let references = [ coreLibraryPath ]
+
+        Assert.Equal<(string * bool)[]>(
+            [| coreLibraryName, false |],
+            rowsBeside ObjectBrowserItems.readAssemblyFile LanguageNames.CSharp references []
+        )
+
+        // Nothing is known about a file that cannot be read.
+        Assert.Equal<(string * bool)[]>(
+            [| coreLibraryName, false |],
+            rowsBeside (fun _ -> ValueNone) LanguageNames.CSharp references references
+        )
+
+    [<Fact>]
+    let ``Assemblies with one name are the same assembly when their versions are equal`` () =
+        let read version isFSharp : AssemblyFileInfo voption =
+            ValueSome
+                {
+                    Version = Version version
+                    IsFSharp = isFSharp
+                }
+
+        let folder = Path.GetDirectoryName coreLibraryPath
+        let referencedByFSharp = coreLibraryPath
+
+        let referencedByCSharp =
+            Path.Combine(folder, "..", Path.GetFileName folder, Path.GetFileName coreLibraryPath)
+
+        let givesWay otherVersion =
+            let tryRead path =
+                read
+                    (if path = referencedByFSharp then
+                         "2.0.0.0"
+                     else
+                         otherVersion)
+                    false
+
+            rowsBeside tryRead LanguageNames.CSharp [ referencedByFSharp ] [ referencedByCSharp ]
+
+        Assert.Equal<(string * bool)[]>([| coreLibraryName, true |], givesWay "2.0.0.0")
+        Assert.Equal<(string * bool)[]>([| coreLibraryName, false |], givesWay "1.0.0.0")
+
+    [<Fact>]
+    let ``An assembly file says its version and whether F# compiled it`` () =
+        let read (assembly: Reflection.Assembly) =
+            match ObjectBrowserItems.readAssemblyFile assembly.Location with
+            | ValueSome info -> info.Version, info.IsFSharp
+            | ValueNone -> failwith $"'{assembly.Location}' is an assembly"
+
+        for assembly, isFSharp in
+            [
+                typeof<obj>.Assembly, false
+                typeof<Workspace>.Assembly, false
+                typeof<list<int>>.Assembly, true
+                typeof<FSharpEntity>.Assembly, true
+            ] do
+            Assert.Equal((assembly.GetName().Version, isFSharp), read assembly)
+
+        let nativeLibrary = Path.Combine(Environment.SystemDirectory, "kernel32.dll")
+        Assert.True((ObjectBrowserItems.readAssemblyFile nativeLibrary).IsNone)
 
     [<Fact>]
     let ``A reference row is found by the path of its assembly`` () =
@@ -652,6 +766,34 @@ module Aliases =
 
         Assert.Contains("lazy<'T>", fsharpCoreTypes)
         Assert.Contains("IEvent<'T>", fsharpCoreTypes)
+
+    [<Theory>]
+    [<InlineData("Pair<'Left, 'Right>")>]
+    [<InlineData("Pair<Left, Right>")>]
+    let ``A generic type is found by its F# name and by its C# name`` (name: string) =
+        let symbols =
+            symbolsOf
+                """
+namespace Shapes
+
+type Other<'Left> = { Only: 'Left }
+type Pair<'Left, 'Right> = { Left: 'Left; Right: 'Right }
+"""
+
+        let types =
+            FSharpObjectList(
+                ObjectListKind.Types,
+                0u,
+                ScriptedHost(ValueSome symbols),
+                ValueNone,
+                ValueNone,
+                fun () -> symbols.Types |> ObjectBrowserItems.typeItems projectId "Shapes"
+            )
+            :> IVsSimpleObjectList2
+
+        let mutable index = 0u
+        Assert.Equal(VSConstants.S_OK, types.LocateNavInfoNode(FSharpNavInfoNode(name, _LIB_LISTTYPE.LLT_CLASSES), &index))
+        Assert.Equal("Pair<'Left, 'Right>", textOf types index)
 
     [<Fact>]
     let ``Member rows use F# names and list an abstract member with a default once`` () =

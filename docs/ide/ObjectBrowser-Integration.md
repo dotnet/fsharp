@@ -77,8 +77,19 @@ Reference rows deliberately do **not** come from that check. As for C#/VB, they 
 Roslyn project: `MetadataReferences`, plus the output path of every project in `ProjectReferences`.
 The project system fills both from the design-time build, so no file has to be open. Object Browser
 lists them beside the projects, once per name and without the outputs of projects in the solution,
-which have rows of their own. Expanding a
-reference then resolves the `FSharpAssembly` by name from the owning project's
+which have rows of their own.
+
+Object Browser shows an assembly once, however many libraries list it: of the rows with the same name and
+version it keeps the one whose library registered first, and that depends on the order in which the language
+packages load. To keep `System.*` from reading as F# in one session and as C# in the next, an assembly that a
+C# or VB project references too says `LCPT_GLOBAL` as its container type, and the shell takes any other row
+before such a one. The exception is an assembly compiled from F#, which the assembly attribute
+`FSharpInterfaceDataVersionAttribute` tells. The row must not be left out instead: Browse Definition from
+Class View looks for it in the list of the library that it starts from. The shell then makes the path in the
+other library from the canonical nodes, so these name a generic type as C# does: `Dictionary<TKey, TValue>`,
+without the apostrophes.
+
+Expanding a reference then resolves the `FSharpAssembly` by name from the owning project's
 `ProjectContext.GetReferencedAssemblies()`, and its contents come from `FSharpAssembly.Contents`. Only what
 the project can use is listed, protected members included, by the same rule as in Roslyn:
 `FSharpSymbol.IsAccessible` with the project's access rights.

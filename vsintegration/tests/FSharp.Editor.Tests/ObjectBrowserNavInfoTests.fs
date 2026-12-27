@@ -100,6 +100,25 @@ module ObjectBrowserNavInfoTests =
         Assert.Equal<string list>([ "FSharp.Core.dll"; "Microsoft.FSharp.Core"; "Operators" ], objectBrowserNodes navInfo |> List.map fst)
 
     [<Fact>]
+    let ``Canonical nodes name a generic type as C# does`` () =
+        let navInfo =
+            factory.Create(
+                "System.Collections",
+                ValueNone,
+                ValueSome "System.Collections.Generic",
+                ValueSome "Dictionary<'TKey, 'TValue>.KeyCollection",
+                ValueNone
+            )
+
+        let classes nodes =
+            nodes
+            |> List.filter (fun (_, listType) -> listType = _LIB_LISTTYPE.LLT_CLASSES)
+            |> List.map fst
+
+        Assert.Equal<string list>([ "Dictionary<TKey, TValue>"; "KeyCollection" ], canonicalNodes navInfo |> classes)
+        Assert.Equal<string list>([ "Dictionary<'TKey, 'TValue>.KeyCollection" ], objectBrowserNodes navInfo |> classes)
+
+    [<Fact>]
     let ``Canonical nodes never contain the hierarchy placeholder`` () =
         let navInfo =
             factory.Create("FSharp.Core.dll", ValueSome "MyProject", ValueSome "Microsoft.FSharp.Core", ValueNone, ValueNone)

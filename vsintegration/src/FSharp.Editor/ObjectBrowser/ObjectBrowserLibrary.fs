@@ -7,7 +7,6 @@ open System.Collections.Concurrent
 open System.Collections.Generic
 open System.Diagnostics
 open System.IO
-open System.Reflection
 open System.Runtime.InteropServices
 open System.Threading
 open System.Threading.Tasks
@@ -174,39 +173,40 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
 
     // The shell asks for the container of every root row several times on each refresh of the tree, so the
     // file is read again only after it was written again.
-    let assemblyVersions =
-        ConcurrentDictionary<string, struct (DateTime * Version)>(StringComparer.OrdinalIgnoreCase)
+    let assemblyFiles =
+        ConcurrentDictionary<string, struct (DateTime * AssemblyFileInfo)>(StringComparer.OrdinalIgnoreCase)
 
-    let assemblyVersion path =
-        let written = File.GetLastWriteTimeUtc path
-
-        match assemblyVersions.TryGetValue path with
-        | true, struct (knownWritten, version) when knownWritten = written -> version
-        | _ ->
-            let version = AssemblyName.GetAssemblyName(path).Version
-            assemblyVersions[path] <- struct (written, version)
-            version
-
-    let tryGetAssemblyContainer (path: string) =
+    let tryReadAssembly path =
         try
-            let version = assemblyVersion path
+            let written = File.GetLastWriteTimeUtc path
 
-            ValueSome(
-                VSCOMPONENTSELECTORDATA(
-                    dwSize = uint32 (Marshal.SizeOf<VSCOMPONENTSELECTORDATA>()),
-                    ``type`` = VSCOMPONENTTYPE.VSCOMPONENTTYPE_ComPlus,
-                    bstrFile = path,
-                    wFileMajorVersion = uint16 version.Major,
-                    wFileMinorVersion = uint16 version.Minor,
-                    wFileBuildNumber = uint16 version.Build,
-                    wFileRevisionNumber = uint16 version.Revision
-                )
-            )
+            match assemblyFiles.TryGetValue path with
+            | true, struct (knownWritten, info) when knownWritten = written -> ValueSome info
+            | _ ->
+                let info = ObjectBrowserItems.readAssemblyFile path
+
+                info
+                |> ValueOption.iter (fun info -> assemblyFiles[path] <- struct (written, info))
+
+                info
         // A project that has not been built yet has no output to read.
         with
         | :? IOException
         | :? BadImageFormatException
         | :? UnauthorizedAccessException -> ValueNone
+
+    let tryGetAssemblyContainer (path: string) =
+        tryReadAssembly path
+        |> ValueOption.map (fun info ->
+            VSCOMPONENTSELECTORDATA(
+                dwSize = uint32 (Marshal.SizeOf<VSCOMPONENTSELECTORDATA>()),
+                ``type`` = VSCOMPONENTTYPE.VSCOMPONENTTYPE_ComPlus,
+                bstrFile = path,
+                wFileMajorVersion = uint16 info.Version.Major,
+                wFileMinorVersion = uint16 info.Version.Minor,
+                wFileBuildNumber = uint16 info.Version.Build,
+                wFileRevisionNumber = uint16 info.Version.Revision
+            ))
 
     let checkProject (project: Project) (checker: FSharpChecker) =
         cancellableTask {
@@ -297,7 +297,7 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
         symbols.Clear()
         stale.Clear()
         projectIcons.Clear()
-        assemblyVersions.Clear()
+        assemblyFiles.Clear()
         bumpEverything ()
 
     let haveReferencesChanged (args: WorkspaceChangeEventArgs) =
@@ -472,14 +472,15 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
 
     // Root list
 
-    let fsharpProjects () =
-        workspace.CurrentSolution.Projects
+    let fsharpProjectsOf (solution: Solution) =
+        solution.Projects
         |> Seq.filter (fun project -> project.IsFSharp && not project.IsFSharpMiscellaneousOrMetadata)
         |> Seq.sortBy _.Name
         |> Seq.toArray
 
     let rootItems flags =
-        let projects = fsharpProjects ()
+        let solution = workspace.CurrentSolution
+        let projects = fsharpProjectsOf solution
 
         [|
             for project in projects do
@@ -489,7 +490,7 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
             // under the project that owns them instead. Metadata references make this instant -
             // no check is involved until a reference node is expanded.
             if LibraryList.isObjectBrowser flags then
-                yield! ObjectBrowserItems.referenceItemsOfProjects projects
+                yield! ObjectBrowserItems.referenceItemsOfProjects tryReadAssembly solution projects
         |]
 
     let supportedCategoryFields category =
@@ -549,7 +550,8 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
             )
         elif category = int _LIB_CATEGORY2.LC_PHYSICALCONTAINERTYPE then
             ValueSome(
-                uint32 _LIBCAT_PHYSICALCONTAINERTYPE.LCPT_PROJECT
+                uint32 _LIBCAT_PHYSICALCONTAINERTYPE.LCPT_GLOBAL
+                ||| uint32 _LIBCAT_PHYSICALCONTAINERTYPE.LCPT_PROJECT
                 ||| uint32 _LIBCAT_PHYSICALCONTAINERTYPE.LCPT_PROJECTREFERENCE
             )
         else
@@ -614,7 +616,7 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
         member _.TryGetBrowseContainer item =
             match item.Data with
             | ObjectItemData.Project -> tryGetProjectContainer item
-            | ObjectItemData.Reference(_, ValueSome path) -> tryGetAssemblyContainer path
+            | ObjectItemData.Reference(_, ValueSome path, _) -> tryGetAssemblyContainer path
             | _ -> ValueNone
 
         member _.TryGetProjectSymbols projectId = tryGetProjectSymbols projectId
@@ -679,7 +681,7 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
             let produce =
                 if LibraryList.isFindSymbol flags then
                     let searchText = LibraryList.searchTextOf pobSrch
-                    ValueSome(fun () -> search listKind (fsharpProjects () |> Array.map _.Id) searchText)
+                    ValueSome(fun () -> search listKind (fsharpProjectsOf workspace.CurrentSolution |> Array.map _.Id) searchText)
                 elif listKind.IsProjects then
                     ValueSome(fun () -> rootItems flags)
                 else

@@ -7,6 +7,13 @@ open System
 open Microsoft.VisualStudio
 open Microsoft.VisualStudio.Shell.Interop
 
+[<RequireQualifiedAccess>]
+module internal NavInfoName =
+
+    /// `Dictionary<'TKey, 'TValue>` is `Dictionary<TKey, TValue>` in the C# library.
+    let asInCSharp (name: string) =
+        name.Replace("<'", "<").Replace(", '", ", ")
+
 [<Sealed>]
 type internal FSharpNavInfoNode(name: string, listType: _LIB_LISTTYPE) =
 
@@ -90,7 +97,7 @@ type internal FSharpNavInfo
                 [| FSharpNavInfoNode(name, listType) |]
         | _ -> Array.empty
 
-    let createNodes expandDottedNames =
+    let createNodes expandDottedNames className =
         [|
             match referenceOwnerName with
             | ValueSome owner ->
@@ -104,10 +111,12 @@ type internal FSharpNavInfo
             yield! nodesFor memberName _LIB_LISTTYPE.LLT_MEMBERS false
         |]
 
-    let presentationNodes = createNodes false
+    let presentationNodes = createNodes false className
 
+    /// When Object Browser shows the row of another library for an assembly, it makes the path in that library
+    /// from these nodes.
     let canonicalNodes =
-        createNodes true
+        createNodes true (className |> ValueOption.map NavInfoName.asInCSharp)
         |> Array.filter (fun node -> node.ListType <> _LIB_LISTTYPE.LLT_HIERARCHY)
 
     /// Class View paths start with a (package, hierarchy) pair that Object Browser must not be shown.

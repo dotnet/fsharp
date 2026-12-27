@@ -2,6 +2,8 @@
 
 namespace Microsoft.VisualStudio.FSharp.Editor
 
+open System
+
 open Microsoft.CodeAnalysis
 open Microsoft.VisualStudio.Language.Intellisense
 open Microsoft.VisualStudio.OLE.Interop
@@ -78,13 +80,20 @@ type internal ObjectMemberKind =
     | EnumMember
     | Operator
 
+/// Whose row Object Browser shows for an assembly that the libraries of several languages list.
+[<RequireQualifiedAccess>]
+type internal ReferenceOwner =
+    | FSharp
+    /// The C# or VB library lists the assembly too, and its row goes first.
+    | OtherLanguage
+
 /// Everything an Object Browser node needs to produce its own children, without going back to the checker.
 [<RequireQualifiedAccess; NoComparison; NoEquality>]
 type internal ObjectItemData =
     | Project
     /// Straight from the project's metadata references; the FSharpAssembly is resolved only when
     /// the node is expanded, from the owning project's check results.
-    | Reference of assemblyName: string * assemblyPath: string voption
+    | Reference of assemblyName: string * assemblyPath: string voption * owner: ReferenceOwner
     | Folder of childKind: ObjectListKind
     /// Shown while the background check that populates a project is still running.
     | Pending
@@ -119,6 +128,10 @@ type internal ObjectListItem =
         | ObjectItemData.Type _
         | ObjectItemData.Member _ -> true
         | _ -> false
+
+/// What the root list needs to know about an assembly file.
+[<Struct; NoComparison>]
+type internal AssemblyFileInfo = { Version: Version; IsFSharp: bool }
 
 /// The result of one background `ParseAndCheckProject`, reshaped into what the tree consumes.
 [<NoComparison; NoEquality>]

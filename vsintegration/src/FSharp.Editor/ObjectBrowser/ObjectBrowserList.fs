@@ -174,10 +174,14 @@ type internal FSharpObjectList
         | ObjectItemData.Member(_, _, true) -> uint32 _LIBCAT_MEMBERINHERITANCE.LCMI_INHERITED
         | _ -> uint32 _LIBCAT_MEMBERINHERITANCE.LCMI_IMMEDIATE
 
-    let physicalContainerField () =
-        match kind with
-        | ObjectListKind.Projects -> ValueSome(uint32 _LIBCAT_PHYSICALCONTAINERTYPE.LCPT_PROJECT)
-        | ObjectListKind.References -> ValueSome(uint32 _LIBCAT_PHYSICALCONTAINERTYPE.LCPT_PROJECTREFERENCE)
+    /// Object Browser shows an assembly once. Among the rows with the same name and version it takes the one
+    /// whose library registered first, but any other row goes before one that says it is global.
+    let physicalContainerField (item: ObjectListItem) =
+        match kind, item.Data with
+        | ObjectListKind.Projects, ObjectItemData.Reference(_, _, ReferenceOwner.OtherLanguage) ->
+            ValueSome(uint32 _LIBCAT_PHYSICALCONTAINERTYPE.LCPT_GLOBAL)
+        | ObjectListKind.Projects, _ -> ValueSome(uint32 _LIBCAT_PHYSICALCONTAINERTYPE.LCPT_PROJECT)
+        | ObjectListKind.References, _ -> ValueSome(uint32 _LIBCAT_PHYSICALCONTAINERTYPE.LCPT_PROJECTREFERENCE)
         | _ -> ValueNone
 
     let hierarchyTypeField () =
@@ -201,7 +205,7 @@ type internal FSharpObjectList
         elif category = int _LIB_CATEGORY2.LC_MEMBERINHERITANCE then
             ValueSome(memberInheritanceField item)
         elif category = int _LIB_CATEGORY2.LC_PHYSICALCONTAINERTYPE then
-            physicalContainerField ()
+            physicalContainerField item
         elif category = int LIB_CATEGORY.LC_VISIBILITY then
             ValueSome(
                 if item.IsHidden then
@@ -242,7 +246,7 @@ type internal FSharpObjectList
         | ObjectListKind.Namespaces, ObjectItemData.Project ->
             ofProject (fun symbols -> ObjectBrowserItems.namespaceItems item.ProjectId library symbols.Types)
 
-        | ObjectListKind.Namespaces, ObjectItemData.Reference(name, _) ->
+        | ObjectListKind.Namespaces, ObjectItemData.Reference(name, _, _) ->
             ofProject (fun symbols ->
                 match ObjectBrowserItems.tryFindReferencedAssembly symbols name with
                 | ValueSome assembly ->
@@ -253,7 +257,7 @@ type internal FSharpObjectList
         | ObjectListKind.Types, ObjectItemData.Project ->
             ofProject (fun symbols -> ObjectBrowserItems.globalTypeItems item.ProjectId library symbols.Types)
 
-        | ObjectListKind.Types, ObjectItemData.Reference(name, _) ->
+        | ObjectListKind.Types, ObjectItemData.Reference(name, _, _) ->
             ofProject (fun symbols ->
                 match ObjectBrowserItems.tryFindReferencedAssembly symbols name with
                 | ValueSome assembly ->
@@ -527,7 +531,12 @@ type internal FSharpObjectList
                 match name with
                 | null -> VSConstants.E_FAIL
                 | name ->
-                    match Array.FindIndex(items, fun item -> String.Equals(item.DisplayText, name, StringComparison.Ordinal)) with
+                    let wanted = NavInfoName.asInCSharp name
+
+                    let isWanted (item: ObjectListItem) =
+                        String.Equals(NavInfoName.asInCSharp item.DisplayText, wanted, StringComparison.Ordinal)
+
+                    match Array.FindIndex(items, isWanted) with
                     | -1 -> VSConstants.S_FALSE
                     | index ->
                         pulIndex <- uint32 index
@@ -613,7 +622,7 @@ type internal FSharpObjectList
 
                 let isWanted (item: ObjectListItem) =
                     match item.Data with
-                    | ObjectItemData.Reference(_, ValueSome path) when wanted.``type`` = VSCOMPONENTTYPE.VSCOMPONENTTYPE_ComPlus ->
+                    | ObjectItemData.Reference(_, ValueSome path, _) when wanted.``type`` = VSCOMPONENTTYPE.VSCOMPONENTTYPE_ComPlus ->
                         String.Equals(path, wanted.bstrFile, StringComparison.OrdinalIgnoreCase)
                     | ObjectItemData.Project when wanted.``type`` = VSCOMPONENTTYPE.VSCOMPONENTTYPE_Project ->
                         match host.TryGetBrowseContainer item with

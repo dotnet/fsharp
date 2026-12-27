@@ -7,6 +7,8 @@ open System.Collections.Generic
 open System.ComponentModel
 open System.IO
 open System.Linq
+open System.Reflection.Metadata
+open System.Reflection.PortableExecutable
 open System.Text
 open System.Text.RegularExpressions
 
@@ -326,7 +328,7 @@ module internal ObjectBrowserItems =
     /// nodes against display text, so canonical nav-info nodes must be spelled the same way.
     let referenceItem projectId name (path: string voption) =
         {
-            Data = ObjectItemData.Reference(name, path)
+            Data = ObjectItemData.Reference(name, path, ReferenceOwner.FSharp)
             DisplayText = name
             FullName = name
             GlyphIndex = ObjectBrowserGlyph.forAssembly
@@ -358,30 +360,112 @@ module internal ObjectBrowserItems =
         |> Seq.sortBy _.DisplayText
         |> Seq.toArray
 
-    /// The assemblies Object Browser lists beside the projects. A referenced project already has a row
-    /// of its own, so its output is left out.
-    let referenceItemsOfProjects (projects: Project[]) =
-        let projectOutputs =
+    let private isFSharpAssembly (reader: MetadataReader) =
+        let isMarker (name: StringHandle) =
+            reader.StringComparer.Equals(name, nameof FSharpInterfaceDataVersionAttribute)
+
+        reader.GetAssemblyDefinition().GetCustomAttributes()
+        |> Seq.exists (fun handle ->
+            let constructor = (reader.GetCustomAttribute handle).Constructor
+
+            match constructor.Kind with
+            | HandleKind.MemberReference ->
+                let owner =
+                    (reader.GetMemberReference(MemberReferenceHandle.op_Explicit constructor)).Parent
+
+                owner.Kind = HandleKind.TypeReference
+                && isMarker (reader.GetTypeReference(TypeReferenceHandle.op_Explicit owner)).Name
+            // FSharp.Core defines the attribute it carries.
+            | HandleKind.MethodDefinition ->
+                let definition =
+                    reader.GetMethodDefinition(MethodDefinitionHandle.op_Explicit constructor)
+
+                isMarker (reader.GetTypeDefinition(definition.GetDeclaringType())).Name
+            | _ -> false)
+
+    /// ValueNone for a native library or a module without an assembly manifest.
+    let readAssemblyFile (path: string) =
+        use stream =
+            new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite ||| FileShare.Delete)
+
+        use file = new PEReader(stream)
+
+        if file.HasMetadata && file.GetMetadataReader().IsAssembly then
+            let reader = file.GetMetadataReader()
+
+            ValueSome
+                {
+                    Version = reader.GetAssemblyDefinition().Version
+                    IsFSharp = isFSharpAssembly reader
+                }
+        else
+            ValueNone
+
+    /// An assembly a C# or VB project references too belongs to that language, unless it was compiled from F#.
+    let private ownerOfReference tryReadAssembly (solution: Solution) =
+        let otherPaths =
             HashSet<string>(
                 seq {
-                    for project in projects do
-                        for other in project.Solution.Projects do
-                            other.OutputFilePath
-                            other.OutputRefFilePath
+                    for project in solution.Projects do
+                        if
+                            project.Language = LanguageNames.CSharp
+                            || project.Language = LanguageNames.VisualBasic
+                        then
+                            for reference in project.MetadataReferences.OfType<PortableExecutableReference>() do
+                                if not (String.IsNullOrWhiteSpace reference.FilePath) then
+                                    reference.FilePath
                 },
                 StringComparer.OrdinalIgnoreCase
             )
 
+        let otherPathsByName =
+            otherPaths.ToLookup(Path.GetFileNameWithoutExtension, StringComparer.OrdinalIgnoreCase)
+
+        fun (path: string) ->
+            let sameName = otherPathsByName[Path.GetFileNameWithoutExtension path]
+
+            if Seq.isEmpty sameName then
+                ReferenceOwner.FSharp
+            else
+                match tryReadAssembly path with
+                | ValueSome { IsFSharp = false; Version = version } ->
+                    let hasSameVersion other =
+                        match tryReadAssembly other with
+                        | ValueSome info -> info.Version = version
+                        | ValueNone -> false
+
+                    if otherPaths.Contains path || sameName |> Seq.exists hasSameVersion then
+                        ReferenceOwner.OtherLanguage
+                    else
+                        ReferenceOwner.FSharp
+                | _ -> ReferenceOwner.FSharp
+
+    /// The assemblies Object Browser lists beside the projects. A referenced project already has a row
+    /// of its own, so its output is left out.
+    let referenceItemsOfProjects (tryReadAssembly: string -> AssemblyFileInfo voption) (solution: Solution) (projects: Project[]) =
+        let projectOutputs =
+            HashSet<string>(
+                seq {
+                    for project in solution.Projects do
+                        project.OutputFilePath
+                        project.OutputRefFilePath
+                },
+                StringComparer.OrdinalIgnoreCase
+            )
+
+        let ownerOf = ownerOfReference tryReadAssembly solution
         let seen = HashSet<string>(StringComparer.OrdinalIgnoreCase)
 
         [|
             for project in projects do
                 for item in referenceItemsOfProject project do
                     match item.Data with
-                    | ObjectItemData.Reference(_, ValueSome path) when projectOutputs.Contains path -> ()
-                    | _ ->
-                        if seen.Add item.DisplayText then
-                            item
+                    | ObjectItemData.Reference(name, (ValueSome path as assemblyPath), _) ->
+                        if not (projectOutputs.Contains path) && seen.Add name then
+                            { item with
+                                Data = ObjectItemData.Reference(name, assemblyPath, ownerOf path)
+                            }
+                    | _ -> ()
         |]
 
     let haveReferencesChanged (oldProject: Project) (newProject: Project) =

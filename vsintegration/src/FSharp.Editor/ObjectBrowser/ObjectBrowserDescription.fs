@@ -113,7 +113,7 @@ module internal ObjectBrowserDescription =
             add description VSOBDESCRIPTIONSECTION.OBDS_MISC (SR.ObjectBrowserProject() + " ")
             add description VSOBDESCRIPTIONSECTION.OBDS_NAME item.DisplayText
 
-        | ObjectItemData.Reference(_, path) ->
+        | ObjectItemData.Reference(_, path, _) ->
             add description VSOBDESCRIPTIONSECTION.OBDS_MISC (SR.ObjectBrowserAssembly() + " ")
             add description VSOBDESCRIPTIONSECTION.OBDS_NAME item.DisplayText
 
