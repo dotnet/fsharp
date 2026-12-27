@@ -22,7 +22,8 @@ let private dotnet =
 
 let private withServer (test: JsonRpc -> Threading.Tasks.Task<unit>) =
     task {
-        let pipeName = $"FSharpLanguageServer.Tests.{Guid.NewGuid():N}"
+        // Short: on macOS the pipe is a socket whose whole path must fit in 104 characters.
+        let pipeName = $"fsls{Guid.NewGuid():N}".Substring(0, 16)
         let pipe = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous)
         use timeout = new Threading.CancellationTokenSource(TimeSpan.FromSeconds 60.)
 
