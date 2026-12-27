@@ -467,7 +467,6 @@ type Document with
         match this.GetFsharpParsingOptions() with
         | defines, _ -> defines
 
-    /// ValueNone while the project has no compilation options.
     member this.TryGetFSharpParseResultsAsync(userOpName) : CancellableTask<FSharpParseFileResults voption> =
         cancellableTask {
             match! this.TryGetFSharpCompilationOptionsAsync(userOpName) with

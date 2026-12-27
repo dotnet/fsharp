@@ -20,7 +20,6 @@ type BlockStructureServiceTests() =
             .Spans
         |> Seq.map _.TextSpan
 
-    // A project without options must not collapse what the user had folded.
     [<Fact>]
     member _.``Block structure falls back to quick parsing options when project options are unavailable``() =
         let document =
@@ -42,8 +41,8 @@ type BlockStructureServiceTests() =
             RoslynTestHelpers.CreateSolution(source, options)
             |> RoslynTestHelpers.GetSingleDocument
 
+        let argumentsWithoutOptions = { withFoo with SourceFiles = [||] }
+
         let expected = regionsOf (documentWith withFoo)
         Assert.NotEmpty expected
-
-        // Arguments without source files yield no options, as before the project system reports them.
-        Assert.Equal<TextSpan>(expected, regionsOf (documentWith { withFoo with SourceFiles = [||] }))
+        Assert.Equal<TextSpan>(expected, regionsOf (documentWith argumentsWithoutOptions))
