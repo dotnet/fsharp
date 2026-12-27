@@ -470,11 +470,12 @@ type internal InteractiveCompletionCommitManager(options: InteractiveCompletionO
 
             commits
 
-        member _.TryCommit(session, buffer, item, typed, _cancellationToken) =
+        member _.TryCommit(session, _buffer, item, typed, _cancellationToken) =
             history.Add(item.Properties.GetProperty<CompletionEntry> typeof<CompletionEntry>)
 
-            let isFullyTyped () =
-                session.ApplicableToSpan.GetText buffer.CurrentSnapshot = item.DisplayText
+            // The span is in the buffer of the view, not in the input that the list is for.
+            let span = session.ApplicableToSpan
+            let isFullyTyped () = span.GetText span.TextBuffer.CurrentSnapshot = item.DisplayText
 
             if typed = '\n' && options.SendsEnter(isFullyTyped ()) then
                 CommitResult(false, CommitBehavior.RaiseFurtherReturnKeyAndTabKeyCommandHandlers)
