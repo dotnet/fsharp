@@ -53,13 +53,20 @@ type internal FSharpObjectList
     ) =
 
     /// An assembly's contents never change with edits, so lists sourced from a reference node ride
-    /// the package counter and are not re-walked on every keystroke.
-    let counterKind =
+    /// the package counter and are not re-walked on every keystroke. Until the project is checked they
+    /// have no contents yet, and only the content counter moves when the check lands.
+    let counterKind () =
         match parentItem with
-        | ValueSome item when item.Data.IsReference -> ObjectListKind.Projects
+        | ValueSome item when item.Data.IsReference && host.HasProjectSymbols item.ProjectId -> ObjectListKind.Projects
         | _ -> kind
 
-    let mutable version = host.UpdateCounter counterKind
+    let mutable watched = counterKind ()
+    let mutable watchedVersion = host.UpdateCounter watched
+
+    /// What the shell is told. It never comes from the package counter of a reference's list: that one
+    /// can equal the content counter reported before, and the shell would see no change.
+    let mutable version = host.UpdateCounter kind
+
     let mutable items = produce ()
 
     let parentKind =
@@ -168,7 +175,7 @@ type internal FSharpObjectList
         | _ -> uint32 _LIBCAT_MEMBERINHERITANCE.LCMI_IMMEDIATE
 
     let physicalContainerField () =
-        match parentKind with
+        match kind with
         | ObjectListKind.Projects -> ValueSome(uint32 _LIBCAT_PHYSICALCONTAINERTYPE.LCPT_PROJECT)
         | ObjectListKind.References -> ValueSome(uint32 _LIBCAT_PHYSICALCONTAINERTYPE.LCPT_PROJECTREFERENCE)
         | _ -> ValueNone
@@ -181,10 +188,8 @@ type internal FSharpObjectList
         else
             uint32 _LIBCAT_HIERARCHYTYPE.LCHT_UNKNOWN
 
-    let categoryField (item: ObjectListItem) category =
-        if category = int LIB_CATEGORY.LC_LISTTYPE then
-            listType ()
-        elif
+    let itemCategoryField (item: ObjectListItem) category =
+        if
             category = int LIB_CATEGORY.LC_MEMBERACCESS
             || category = int LIB_CATEGORY.LC_CLASSACCESS
         then
@@ -195,8 +200,6 @@ type internal FSharpObjectList
             memberTypeField item
         elif category = int _LIB_CATEGORY2.LC_MEMBERINHERITANCE then
             ValueSome(memberInheritanceField item)
-        elif category = int _LIB_CATEGORY2.LC_HIERARCHYTYPE then
-            ValueSome(hierarchyTypeField ())
         elif category = int _LIB_CATEGORY2.LC_PHYSICALCONTAINERTYPE then
             physicalContainerField ()
         elif category = int LIB_CATEGORY.LC_VISIBILITY then
@@ -221,7 +224,7 @@ type internal FSharpObjectList
 
             ValueSome(host.NavInfoFactory.Create(path.Library, referenceOwner, path.Namespace, path.Class, path.Member))
 
-    let childItems (item: ObjectListItem) childKind =
+    let childItems (item: ObjectListItem) (childKind: ObjectListKind) =
         let library =
             match item.NavPath with
             | ValueSome path -> path.Library
@@ -230,7 +233,10 @@ type internal FSharpObjectList
         let ofProject build =
             match host.TryGetProjectSymbols item.ProjectId with
             | ValueSome symbols -> build symbols
-            | ValueNone -> [| ObjectBrowserItems.pendingItem item.ProjectId |]
+            // The shell asks for the namespaces and the types outside them together, so one of the
+            // two lists shows the placeholder.
+            | ValueNone when childKind.IsNamespaces -> [| ObjectBrowserItems.pendingItem item.ProjectId |]
+            | ValueNone -> Array.empty
 
         match childKind, item.Data with
         | ObjectListKind.Namespaces, ObjectItemData.Project ->
@@ -240,7 +246,8 @@ type internal FSharpObjectList
             ofProject (fun symbols ->
                 match ObjectBrowserItems.tryFindReferencedAssembly symbols name with
                 | ValueSome assembly ->
-                    ObjectBrowserItems.namespaceItems item.ProjectId library (ObjectBrowserItems.typesOfAssembly assembly)
+                    ObjectBrowserItems.typesOfAssembly symbols.IsListed assembly
+                    |> ObjectBrowserItems.namespaceItems item.ProjectId library
                 | ValueNone -> Array.empty)
 
         | ObjectListKind.Types, ObjectItemData.Project ->
@@ -250,12 +257,17 @@ type internal FSharpObjectList
             ofProject (fun symbols ->
                 match ObjectBrowserItems.tryFindReferencedAssembly symbols name with
                 | ValueSome assembly ->
-                    ObjectBrowserItems.globalTypeItems item.ProjectId library (ObjectBrowserItems.typesOfAssembly assembly)
+                    ObjectBrowserItems.typesOfAssembly symbols.IsListed assembly
+                    |> ObjectBrowserItems.globalTypeItems item.ProjectId library
                 | ValueNone -> Array.empty)
 
         | ObjectListKind.Types, ObjectItemData.Namespace types -> ObjectBrowserItems.typeItems item.ProjectId library types
 
-        | ObjectListKind.Members, ObjectItemData.Type(entity, _) -> ObjectBrowserItems.memberItems item.ProjectId library entity
+        | ObjectListKind.Members, ObjectItemData.Type(entity, _) ->
+            // Without symbols the project is being checked again, and the list is built anew when it is done.
+            match host.TryGetProjectSymbols item.ProjectId with
+            | ValueSome symbols -> ObjectBrowserItems.memberItems item.ProjectId library symbols.IsListed entity
+            | ValueNone -> Array.empty
 
         | ObjectListKind.BaseTypes, ObjectItemData.Type(entity, _) -> ObjectBrowserItems.baseTypeItems item.ProjectId library entity
 
@@ -279,22 +291,24 @@ type internal FSharpObjectList
 
     interface IVsSimpleObjectList2 with
 
+        // The shell reads the answer as `_VSTREEFLAGS`, not as the `_LIB_LISTFLAGS` this list was asked
+        // for with, and the bits overlap: LLF_IGNORESUBSET is TF_NOEXPANSION.
         member _.GetFlags(pFlags: byref<uint32>) =
-            pFlags <- flags
-            VSConstants.S_OK
+            pFlags <- 0u
+            VSConstants.E_NOTIMPL
 
         member _.GetCapabilities2(pgrfCapabilities: byref<uint32>) =
             pgrfCapabilities <- uint32 _LIB_LISTCAPABILITIES2.LLC_ALLOWELEMENTSEARCH
             VSConstants.S_OK
 
         member _.UpdateCounter(pCurUpdate: byref<uint32>) =
-            let current = host.UpdateCounter counterKind
-
-            if current <> version then
-                version <- current
+            if host.UpdateCounter watched <> watchedVersion then
+                watched <- counterKind ()
+                watchedVersion <- host.UpdateCounter watched
+                version <- host.UpdateCounter kind
                 items <- produce ()
 
-            pCurUpdate <- current
+            pCurUpdate <- version
             VSConstants.S_OK
 
         member _.GetItemCount(pCount: byref<uint32>) =
@@ -314,7 +328,7 @@ type internal FSharpObjectList
                         match item.Data with
                         | ObjectItemData.Project ->
                             match host.TryGetProjectIcon item.ProjectId with
-                            | ValueSome(handle, iconIndex) -> handle, iconIndex
+                            | ValueSome imageList -> imageList, 0us
                             | ValueNone -> IntPtr.Zero, item.GlyphIndex
                         | _ -> IntPtr.Zero, item.GlyphIndex
 
@@ -343,16 +357,27 @@ type internal FSharpObjectList
             pbstrText <- null
             VSConstants.E_NOTIMPL
 
+        // The list type and the hierarchy type describe the whole list, and the shell asks for them
+        // with "no item" as the index. Without the list type it treats every row as a leaf.
         member _.GetCategoryField2(index, category, pfCatField: byref<uint32>) =
-            match tryItem index with
-            | ValueNone -> VSConstants.E_INVALIDARG
-            | ValueSome item ->
-                match categoryField item category with
-                | ValueSome field ->
-                    pfCatField <- field
-                    VSConstants.S_OK
-                | ValueNone ->
-                    pfCatField <- 0u
+            let field =
+                if category = int LIB_CATEGORY.LC_LISTTYPE then
+                    listType ()
+                elif category = int _LIB_CATEGORY2.LC_HIERARCHYTYPE then
+                    ValueSome(hierarchyTypeField ())
+                else
+                    tryItem index |> ValueOption.bind (fun item -> itemCategoryField item category)
+
+            match field with
+            | ValueSome field ->
+                pfCatField <- field
+                VSConstants.S_OK
+            | ValueNone ->
+                pfCatField <- 0u
+
+                if (tryItem index).IsNone then
+                    VSConstants.E_INVALIDARG
+                else
                     VSConstants.E_NOTIMPL
 
         member _.GetBrowseObject(_index, ppdispBrowseObj: byref<obj>) =
@@ -513,11 +538,10 @@ type internal FSharpObjectList
                 match tryItem index with
                 | ValueNone -> false
                 | ValueSome item ->
-                    // Answering precisely for a type would force a full member import per visible
-                    // row during paint; an expander that opens onto an empty list is cheaper.
                     match item.Data with
                     | ObjectItemData.Member _
                     | ObjectItemData.Pending -> false
+                    | ObjectItemData.Type(entity, typeKind) -> ObjectBrowserItems.hasBaseTypes entity typeKind
                     | _ -> true
 
             pfExpandable <- if expandable then 1 else 0
@@ -561,3 +585,44 @@ type internal FSharpObjectList
         // The shell calls this while merely collapsing or refreshing a node and keeps using the list
         // afterwards, so releasing the items here makes the node report itself unexpandable.
         member _.OnClose(_ptca: VSTREECLOSEACTIONS[]) = VSConstants.E_NOTIMPL
+
+    /// Tells the shell which assembly or project a row stands for. It appends the version to an
+    /// assembly's name, which is what keeps equally named assemblies apart.
+    interface IVsBrowseContainersList with
+
+        member _.GetContainerData(index, pData: VSCOMPONENTSELECTORDATA[]) =
+            match pData with
+            | null
+            | [||] -> VSConstants.E_INVALIDARG
+            | pData ->
+                withItem index (fun item ->
+                    match host.TryGetBrowseContainer item with
+                    | ValueSome container ->
+                        pData[0] <- container
+                        VSConstants.S_OK
+                    | ValueNone -> VSConstants.E_FAIL)
+
+        member _.FindContainer(pData: VSCOMPONENTSELECTORDATA[], pulIndex: byref<uint32>) =
+            pulIndex <- 0u
+
+            match pData with
+            | null
+            | [||] -> VSConstants.E_INVALIDARG
+            | pData ->
+                let wanted = pData[0]
+
+                let isWanted (item: ObjectListItem) =
+                    match item.Data with
+                    | ObjectItemData.Reference(_, ValueSome path) when wanted.``type`` = VSCOMPONENTTYPE.VSCOMPONENTTYPE_ComPlus ->
+                        String.Equals(path, wanted.bstrFile, StringComparison.OrdinalIgnoreCase)
+                    | ObjectItemData.Project when wanted.``type`` = VSCOMPONENTTYPE.VSCOMPONENTTYPE_Project ->
+                        match host.TryGetBrowseContainer item with
+                        | ValueSome container -> String.Equals(container.bstrProjRef, wanted.bstrProjRef, StringComparison.Ordinal)
+                        | ValueNone -> false
+                    | _ -> false
+
+                match Array.FindIndex(items, isWanted) with
+                | -1 -> VSConstants.E_FAIL
+                | index ->
+                    pulIndex <- uint32 index
+                    VSConstants.S_OK

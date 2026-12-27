@@ -3,7 +3,6 @@
 namespace Microsoft.VisualStudio.FSharp.Editor
 
 open System
-open System.Collections.Generic
 open System.Text
 
 open Microsoft.VisualStudio.Shell.Interop
@@ -91,34 +90,14 @@ module internal ObjectBrowserDescription =
         | ValueSome navPath -> addContainerLink description navInfoFactory navPath
         | ValueNone -> ()
 
-    let private typeDeclaration (item: ObjectListItem) (entity: FSharpEntity) kind =
+    let private typeDeclaration (item: ObjectListItem) kind =
         let keyword =
             match kind with
             | ObjectTypeKind.Module -> "module"
             | ObjectTypeKind.Exception -> "exception"
             | _ -> "type"
 
-        let genericParameters: IList<_> =
-            match kind with
-            | ObjectTypeKind.Module -> ResizeArray()
-            | _ ->
-                try
-                    entity.GenericParameters
-                with _ ->
-                    ResizeArray()
-
-        let declaration =
-            StringBuilder().Append(accessPrefix item.Accessibility).Append(keyword).Append(' ').Append(item.DisplayText)
-
-        genericParameters
-        |> Seq.iteri (fun index parameter ->
-            declaration.Append(if index = 0 then "<'" else ", '").Append(parameter.DisplayName)
-            |> ignore)
-
-        if not (Seq.isEmpty genericParameters) then
-            declaration.Append('>') |> ignore
-
-        declaration.ToString()
+        $"%s{accessPrefix item.Accessibility}%s{keyword} %s{item.DisplayText}"
 
     let fill
         (navInfoFactory: FSharpNavInfoFactory)
@@ -149,7 +128,7 @@ module internal ObjectBrowserDescription =
             add description VSOBDESCRIPTIONSECTION.OBDS_NAME item.DisplayText
 
         | ObjectItemData.Type(entity, kind) ->
-            add description VSOBDESCRIPTIONSECTION.OBDS_NAME (typeDeclaration item entity kind)
+            add description VSOBDESCRIPTIONSECTION.OBDS_NAME (typeDeclaration item kind)
             add description VSOBDESCRIPTIONSECTION.OBDS_ENDDECL Environment.NewLine
             addContainerOf description navInfoFactory item
             addSummary description documentation entity

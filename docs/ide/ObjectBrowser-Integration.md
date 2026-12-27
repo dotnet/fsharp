@@ -18,7 +18,7 @@ friends.
 | `ObjectBrowserModel.fs` | List kinds, list-type/flag helpers, the item record, the glyph mapping, and `IObjectBrowserHost` — the seam that lets lists build children without depending on the manager that creates them. |
 | `ObjectBrowserItems.fs` | FCS symbol graph → immutable item arrays. Every symbol access is guarded, because an entity imported from a broken reference throws rather than reporting itself unresolved. |
 | `ObjectBrowserDescription.fs` | The description pane: F# declaration, "Member of …" hyperlink, and the XML summary via `XmlDocumentation.AppendXmlComment` — the same path QuickInfo uses, so plain-text doc comments and metadata symbols' companion XML files both work. |
-| `ObjectBrowserList.fs` | `IVsSimpleObjectList2` — display data, category fields, expandability, child-list dispatch, Go To Definition, per-item NavInfo. |
+| `ObjectBrowserList.fs` | `IVsSimpleObjectList2` — display data, category fields, expandability, child-list dispatch, Go To Definition, per-item NavInfo — and `IVsBrowseContainersList`, which tells the shell the assembly or project behind a root row. |
 | `ObjectBrowserLibrary.fs` | `IVsSimpleLibrary2` — library flags, root list, `CreateNavInfo`, update counters, background project checks, navigation, Find Symbol. |
 
 Registration is the two `protected virtual` hooks Roslyn's `AbstractPackage` already provides:
@@ -27,6 +27,17 @@ Registration is the two `protected virtual` hooks Roslyn's `AbstractPackage` alr
 load and skips them in command-line mode, so there is no pkgdef entry and no scheduling of our own.
 The library GUID is `Guids.fsharpLibraryId` in `Common/Constants.fs`; it ends up in persisted window
 state, so it must never change.
+
+## What the shell expects from a list
+
+Two answers decide whether a row gets an expander, and a wrong one fails without an error:
+
+- `GetCategoryField2` is called for the whole list first, with `0xFFFFFFFF` as the index and
+  `LC_LISTTYPE` as the category. The answer says which child lists the rows have. A list that rejects
+  the index is drawn as a list of leaves, whatever `GetExpandable3` says. `LC_HIERARCHYTYPE` also
+  describes the list, not a row.
+- `GetFlags` returns `_VSTREEFLAGS`, not the `_LIB_LISTFLAGS` the list was requested with. The values
+  overlap: `LLF_IGNORESUBSET` is `TF_NOEXPANSION`.
 
 ## The one problem that is not Roslyn's
 
@@ -37,11 +48,12 @@ can take seconds to minutes on a cold solution. Blocking there would hang Visual
 Instead:
 
 - A project node whose symbols are not cached yet renders a single non-expandable placeholder item
-  and starts the check in the background.
+  and starts the check in the background. The shell asks for the namespaces and for the types outside
+  them together, so only the namespaces list carries the placeholder.
 - When the check lands, the update counters move; the shell re-reads the list and the placeholder is
   replaced by real content. `FSharpObjectList` rebuilds its items exactly when its counter moves.
-  Lists sourced from a reference node ride the package counter instead — an assembly's contents never
-  change with edits, so they are not re-walked per keystroke.
+  Lists sourced from a reference node ride the package counter instead, once they have contents — an
+  assembly's contents never change with edits, so they are not re-walked per keystroke.
 - At most one check per project is in flight, the stale mark is consumed before computing (an edit
   arriving mid-check re-marks it), and a re-check after an edit is delayed to coalesce typing bursts.
   A failed check leaves the placeholder without bumping the counters, so there is no retry loop; a
@@ -55,16 +67,21 @@ symbols the check already produced, so those expansions are immediate.
 `Project.GetFSharpCompilationOptionsAsync()` → `FSharpChecker.ParseAndCheckProject` →
 
 - `AssemblySignature.Entities`, flattened, for namespaces, modules and types (nested types are listed
-  beside their containers and qualified by them, `Outer.Inner`, as Object Browser does for C#);
+  beside their containers and qualified by them, `Outer.Inner`, as Object Browser does for C#; FCS
+  reports no namespace for them, so they take their container's);
 - `MembersFunctionsAndValues`, `FSharpFields`, `UnionCases` for members, plus members walked up the
   base chain and marked `LCMI_INHERITED`;
 - `BaseType` and `DeclaredInterfaces` for the Base Types folder.
 
 Reference rows deliberately do **not** come from that check. As for C#/VB, they are read from the
 Roslyn project: `MetadataReferences`, plus the output path of every project in `ProjectReferences`.
-The project system fills both from the design-time build, so no file has to be open. Expanding a
+The project system fills both from the design-time build, so no file has to be open. Object Browser
+lists them beside the projects, once per name and without the outputs of projects in the solution,
+which have rows of their own. Expanding a
 reference then resolves the `FSharpAssembly` by name from the owning project's
-`ProjectContext.GetReferencedAssemblies()`, and its contents come from `FSharpAssembly.Contents`.
+`ProjectContext.GetReferencedAssemblies()`, and its contents come from `FSharpAssembly.Contents`. Only what
+the project can use is listed, protected members included, by the same rule as in Roslyn:
+`FSharpSymbol.IsAccessible` with the project's access rights.
 
 Go To Definition uses `DeclarationLocation` and the existing `IFSharpDocumentNavigationService` for
 source symbols, and `FSharpMetadataAsSourceService` for symbols from metadata.
@@ -75,8 +92,7 @@ source symbols, and `FSharpMetadataAsSourceService` for symbols from metadata.
   returned and routed through the library as an `IOleCommandTarget`, but it forwards everything to
   the shell rather than handling `FindReferences` itself.
 - **Sync with Class View** (`VSStd2KCmdID.SYNCCLASSVIEW` from the editor).
-- **Browse containers** (`IVsBrowseContainersList`), drag/drop, rename, delete, the Properties window
-  browse object, and `LF_SUPPORTSCLASSDESIGNER` — F# has no class designer.
+- Drag/drop, rename, delete, the Properties window browse object, and `LF_SUPPORTSCLASSDESIGNER` — F# has no class designer.
 - **Wildcard search.** Find Symbol matches case-insensitive substrings, as Roslyn's does.
 
 ## Relationship to Roslyn issue 85089
@@ -92,6 +108,8 @@ feature, not a prerequisite for it.
 
 `vsintegration/tests/FSharp.Editor.Tests/ObjectBrowserNavInfoTests.fs` covers the pure logic: NavInfo
 canonical vs. presentation node construction, the Class-View-only reference-owner prefix, symbol
-type, and the list-type/flag mapping. The COM surface itself needs the VSIX in an experimental
-instance — check Class View and Object Browser, Find Symbol, Go To Definition on source and metadata
-nodes, and that a list refreshes while a project is still being checked.
+type, and the list-type/flag mapping. `ObjectBrowserListTests.fs` covers the lists over a scripted
+host: what they answer to the shell, which rows expand, and how rows are named. How the windows draw
+all this needs the VSIX in an experimental instance — check Class View and Object Browser, Find
+Symbol, Go To Definition on source and metadata nodes, and that a list refreshes while a project is
+still being checked.

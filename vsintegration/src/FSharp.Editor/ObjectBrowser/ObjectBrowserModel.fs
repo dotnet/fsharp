@@ -126,6 +126,8 @@ type internal ProjectSymbols =
     {
         Types: FSharpEntity[]
         ReferencedAssemblies: FSharpAssembly[]
+        /// Everything the project declares, and what it can use of the assemblies it references.
+        IsListed: FSharpSymbol -> bool
     }
 
 /// The part of the library manager that object lists depend on. Breaks the cycle between the manager,
@@ -135,12 +137,16 @@ type internal IObjectBrowserHost =
     abstract CommandTarget: IOleCommandTarget
     abstract UpdateCounter: ObjectListKind -> uint32
     abstract ProjectName: ProjectId -> string
-    /// The project's own icon, as its hierarchy supplies it to Solution Explorer: an image list
-    /// handle and an index into it. The Object Browser's default image list has no F# glyph, so
-    /// without this a project node can only be drawn with another language's icon.
-    abstract TryGetProjectIcon: ProjectId -> struct (nativeint * uint16) voption
+    /// An image list whose only image is the icon Solution Explorer draws for the project. The Object
+    /// Browser's default image list has no F# glyph, so without this a project node can only be drawn
+    /// with another language's icon.
+    abstract TryGetProjectIcon: ProjectId -> nativeint voption
+    /// The assembly or project a root row stands for, in the shell's own terms.
+    abstract TryGetBrowseContainer: ObjectListItem -> VSCOMPONENTSELECTORDATA voption
     /// ValueNone while the project's symbols are still being computed; a counter bump follows when they land.
     abstract TryGetProjectSymbols: ProjectId -> ProjectSymbols voption
+    /// Unlike `TryGetProjectSymbols`, never starts a check.
+    abstract HasProjectSymbols: ProjectId -> bool
     /// Reference rows for a project, read from its metadata references without any check.
     abstract ReferenceItems: ProjectId -> ObjectListItem[]
     abstract GoToSource: ObjectListItem -> unit
@@ -195,9 +201,9 @@ module internal ObjectBrowserGlyph =
     let forNamespace =
         toIndex StandardGlyphGroup.GlyphGroupNamespace StandardGlyphItem.GlyphItemPublic
 
-    /// Only reached when a project's hierarchy will not hand over its own icon. `StandardGlyphGroup`
-    /// predates F# and has no F# project glyph (nor does `KnownMonikers`), so this is the C# icon —
-    /// wrong language, but at least it reads as a project. See dotnet/roslyn#85102.
+    /// Only reached when the image service has no icon for the project. `StandardGlyphGroup` predates F#
+    /// and has no F# project glyph, so this is the C# icon — wrong language, but at least it reads as a
+    /// project. See dotnet/roslyn#85102.
     let forProject =
         toIndex StandardGlyphGroup.GlyphCoolProject StandardGlyphItem.GlyphItemPublic
 

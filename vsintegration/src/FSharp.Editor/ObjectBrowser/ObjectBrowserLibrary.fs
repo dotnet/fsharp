@@ -6,6 +6,9 @@ open System
 open System.Collections.Concurrent
 open System.Collections.Generic
 open System.Diagnostics
+open System.IO
+open System.Reflection
+open System.Runtime.InteropServices
 open System.Threading
 open System.Threading.Tasks
 
@@ -13,6 +16,7 @@ open Microsoft.CodeAnalysis
 open Microsoft.CodeAnalysis.ExternalAccess.FSharp.Navigation
 open Microsoft.CodeAnalysis.Text
 open Microsoft.VisualStudio
+open Microsoft.VisualStudio.Imaging.Interop
 open Microsoft.VisualStudio.LanguageServices
 open Microsoft.VisualStudio.OLE.Interop
 open Microsoft.VisualStudio.Shell
@@ -24,6 +28,16 @@ open FSharp.Compiler.Symbols
 open CancellableTasks
 
 #nowarn "57" // the transparent-compiler FCS surface (UsesTransparentCompiler, project snapshots) is experimental
+
+/// The image service builds an image list from monikers, not from one moniker.
+[<Sealed>]
+type private SingleImageMonikerList(moniker: ImageMoniker) =
+    interface IVsImageMonikerImageList with
+        member _.ImageCount = 1
+
+        member _.GetImageMonikers(firstImageIndex, imageMonikerCount, imageMonikers) =
+            if firstImageIndex = 0 && imageMonikerCount = 1 then
+                imageMonikers[0] <- moniker
 
 /// Serves Object Browser and Class View for F#. Both windows consume the same library; the shell
 /// distinguishes them with `LLF_TRUENESTING` on every request.
@@ -84,38 +98,115 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
         | ValueSome project -> project.Name
         | ValueNone -> ""
 
-    // Cached because the shell asks for display data once per visible row.
+    // Cached because the shell asks for display data once per visible row. The image service frees an
+    // image list together with the objects it was requested through, so those stay in the cache too.
     let projectIcons =
-        ConcurrentDictionary<ProjectId, struct (nativeint * uint16) voption>()
+        ConcurrentDictionary<ProjectId, struct (nativeint * obj) voption>()
 
-    /// Reads the icon the project's own hierarchy hands Solution Explorer. Main thread only, which
-    /// is where the shell asks for display data.
+    /// Main thread only, which is where the shell asks for display data.
     let readProjectIcon (projectId: ProjectId) =
-        let tryProperty (hierarchy: IVsHierarchy) (propertyId: __VSHPROPID) =
-            let mutable value = null
+        match workspace.GetHierarchy projectId, ServiceProvider.GlobalProvider.GetService(typeof<SVsImageService>) with
+        | null, _ -> ValueNone
+        | hierarchy, (:? IVsImageService2 as imageService) ->
+            let moniker =
+                imageService.GetImageMonikerForHierarchyItem(hierarchy, VSConstants.VSITEMID_ROOT, int __VSHIERARCHYIMAGEASPECT.HIA_Icon)
 
-            if ErrorHandler.Succeeded(hierarchy.GetProperty(VSConstants.VSITEMID_ROOT, int propertyId, &value)) then
-                match value with
-                | null -> ValueNone
-                | value -> ValueSome value
-            else
-                ValueNone
+            let imageHandle = imageService.AddCustomImageList(SingleImageMonikerList moniker)
 
-        match workspace.GetHierarchy projectId with
-        | null -> ValueNone
-        | hierarchy ->
-            match tryProperty hierarchy __VSHPROPID.VSHPROPID_IconImgList, tryProperty hierarchy __VSHPROPID.VSHPROPID_IconIndex with
-            | ValueSome imageList, ValueSome iconIndex ->
-                try
-                    match nativeint (Convert.ToInt64 imageList) with
-                    | 0n -> ValueNone
-                    | handle -> ValueSome(struct (handle, uint16 (Convert.ToInt32 iconIndex)))
-                with _ ->
-                    ValueNone
-            | _ -> ValueNone
+            let image =
+                imageService.GetImage(
+                    imageHandle.Moniker,
+                    ImageAttributes(
+                        StructSize = Marshal.SizeOf<ImageAttributes>(),
+                        // The shell scales the image list it is given, so it wants the unscaled size.
+                        Dpi = 96,
+                        LogicalWidth = 16,
+                        LogicalHeight = 16,
+                        ImageType = uint32 _UIImageType.IT_ImageList,
+                        Format = uint32 _UIDataFormat.DF_Win32,
+                        Flags = uint32 _ImageAttributesFlags.IAF_RequiredFlags
+                    )
+                )
+
+            let mutable data = null
+            let mutable imageList = 0n
+
+            match image with
+            | null -> ValueNone
+            | image ->
+                image.get_Data (&data) |> ignore
+
+                match data with
+                | :? IVsUIWin32ImageList as win32ImageList ->
+                    if ErrorHandler.Succeeded(win32ImageList.GetHIMAGELIST(&imageList)) then
+                        ValueSome(struct (imageList, box (imageHandle, image)))
+                    else
+                        ValueNone
+                | _ -> ValueNone
+        | _ -> ValueNone
 
     let tryGetProjectIcon projectId =
         projectIcons.GetOrAdd(projectId, readProjectIcon)
+        |> ValueOption.map (fun struct (imageList, _) -> imageList)
+
+    let tryGetProjectContainer (item: ObjectListItem) =
+        match
+            tryProject item.ProjectId, workspace.GetHierarchy item.ProjectId, ServiceProvider.GlobalProvider.GetService(typeof<SVsSolution>)
+        with
+        | ValueNone, _, _
+        | _, null, _ -> ValueNone
+        | ValueSome project, hierarchy, (:? IVsSolution as solution) ->
+            let mutable projectReference = null
+
+            if ErrorHandler.Succeeded(solution.GetProjrefOfProject(hierarchy, &projectReference)) then
+                ValueSome(
+                    VSCOMPONENTSELECTORDATA(
+                        dwSize = uint32 (Marshal.SizeOf<VSCOMPONENTSELECTORDATA>()),
+                        ``type`` = VSCOMPONENTTYPE.VSCOMPONENTTYPE_Project,
+                        bstrFile = project.FilePath,
+                        bstrProjRef = projectReference,
+                        bstrTitle = item.DisplayText
+                    )
+                )
+            else
+                ValueNone
+        | _ -> ValueNone
+
+    // The shell asks for the container of every root row several times on each refresh of the tree, so the
+    // file is read again only after it was written again.
+    let assemblyVersions =
+        ConcurrentDictionary<string, struct (DateTime * Version)>(StringComparer.OrdinalIgnoreCase)
+
+    let assemblyVersion path =
+        let written = File.GetLastWriteTimeUtc path
+
+        match assemblyVersions.TryGetValue path with
+        | true, struct (knownWritten, version) when knownWritten = written -> version
+        | _ ->
+            let version = AssemblyName.GetAssemblyName(path).Version
+            assemblyVersions[path] <- struct (written, version)
+            version
+
+    let tryGetAssemblyContainer (path: string) =
+        try
+            let version = assemblyVersion path
+
+            ValueSome(
+                VSCOMPONENTSELECTORDATA(
+                    dwSize = uint32 (Marshal.SizeOf<VSCOMPONENTSELECTORDATA>()),
+                    ``type`` = VSCOMPONENTTYPE.VSCOMPONENTTYPE_ComPlus,
+                    bstrFile = path,
+                    wFileMajorVersion = uint16 version.Major,
+                    wFileMinorVersion = uint16 version.Minor,
+                    wFileBuildNumber = uint16 version.Build,
+                    wFileRevisionNumber = uint16 version.Revision
+                )
+            )
+        // A project that has not been built yet has no output to read.
+        with
+        | :? IOException
+        | :? BadImageFormatException
+        | :? UnauthorizedAccessException -> ValueNone
 
     let checkProject (project: Project) (checker: FSharpChecker) =
         cancellableTask {
@@ -134,11 +225,7 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
 
             let! results = checkProject project checker |> CancellableTask.startWithoutCancellation
 
-            return
-                {
-                    Types = ObjectBrowserItems.typesOfSignature results.AssemblySignature
-                    ReferencedAssemblies = results.ProjectContext.GetReferencedAssemblies() |> List.toArray
-                }
+            return ObjectBrowserItems.projectSymbols results.AssemblySignature results.ProjectContext
         }
 
     /// At most one check per project is in flight. The stale mark is consumed *before* computing,
@@ -210,6 +297,7 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
         symbols.Clear()
         stale.Clear()
         projectIcons.Clear()
+        assemblyVersions.Clear()
         bumpEverything ()
 
     let haveReferencesChanged (args: WorkspaceChangeEventArgs) =
@@ -401,12 +489,7 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
             // under the project that owns them instead. Metadata references make this instant -
             // no check is involved until a reference node is expanded.
             if LibraryList.isObjectBrowser flags then
-                let seen = HashSet<string>(StringComparer.OrdinalIgnoreCase)
-
-                for project in projects do
-                    for item in ObjectBrowserItems.referenceItemsOfProject project do
-                        if seen.Add item.DisplayText then
-                            item
+                yield! ObjectBrowserItems.referenceItemsOfProjects projects
         |]
 
     let supportedCategoryFields category =
@@ -528,7 +611,15 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
 
         member _.TryGetProjectIcon projectId = tryGetProjectIcon projectId
 
+        member _.TryGetBrowseContainer item =
+            match item.Data with
+            | ObjectItemData.Project -> tryGetProjectContainer item
+            | ObjectItemData.Reference(_, ValueSome path) -> tryGetAssemblyContainer path
+            | _ -> ValueNone
+
         member _.TryGetProjectSymbols projectId = tryGetProjectSymbols projectId
+
+        member _.HasProjectSymbols projectId = symbols.ContainsKey projectId
 
         member _.ReferenceItems projectId =
             match tryProject projectId with

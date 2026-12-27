@@ -265,6 +265,8 @@ type internal FSharpSettingsFactory [<Composition.ImportingConstructor>] (settin
     interface Host.Mef.IWorkspaceServiceFactory with
         member _.CreateService(_) = upcast settings
 
+// Without AllowsBackgroundLoading the shell ignores the background ProvideAutoLoad below.
+[<PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)>]
 [<Guid(FSharpConstants.packageGuidString)>]
 [<ProvideSettingsManifest(PackageRelativeManifestFile = "fsharpSettings.registration.json")>]
 [<ProvideService(typeof<FSharpSettingsProvider>, IsAsyncQueryable = true)>]

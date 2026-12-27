@@ -12,7 +12,10 @@ open Microsoft.VisualStudio
 open Microsoft.VisualStudio.Shell.Interop
 open Microsoft.VisualStudio.FSharp.Editor
 
+open FSharp.Compiler.Symbols
 open FSharp.Editor.Tests.Helpers
+
+open CancellableTasks
 
 /// Exercises FSharpObjectList against a scripted host: no Visual Studio shell, no checker.
 module ObjectBrowserListTests =
@@ -21,19 +24,30 @@ module ObjectBrowserListTests =
         {
             Types = [||]
             ReferencedAssemblies = [||]
+            IsListed = fun _ -> true
         }
 
     type private ScriptedHost(symbols: ProjectSymbols voption) =
-        member val Counter = 0u with get, set
+        member val PackageCounter = 0u with get, set
+        member val ContentCounter = 0u with get, set
+        member val Symbols = symbols with get, set
 
         interface IObjectBrowserHost with
             member _.NavInfoFactory = FSharpNavInfoFactory(Guid.NewGuid())
             member _.CommandTarget = null
-            member this.UpdateCounter _ = this.Counter
+
+            member this.UpdateCounter kind =
+                match kind with
+                | ObjectListKind.Projects
+                | ObjectListKind.References -> this.PackageCounter
+                | _ -> this.ContentCounter
+
             member _.ProjectName _ = "TestProject"
             member _.TryGetProjectIcon _ = ValueNone
+            member _.TryGetBrowseContainer _ = ValueNone
             member _.ReferenceItems _ = Array.empty
-            member _.TryGetProjectSymbols _ = symbols
+            member this.TryGetProjectSymbols _ = this.Symbols
+            member this.HasProjectSymbols _ = this.Symbols.IsSome
             member _.GoToSource _ = ()
             member _.FillDescription(_, _, _) = false
             member _.Search(_, _, _) = Array.empty
@@ -103,6 +117,9 @@ module ObjectBrowserListTests =
         Assert.Equal(1u, itemCount namespaces)
         Assert.Equal(SR.ObjectBrowserPending(), textOf namespaces 0u)
 
+        let _, types = childList root 0u (uint32 _LIB_LISTTYPE.LLT_CLASSES) classViewFlags
+        Assert.Equal(0u, itemCount types)
+
         let mutable expandable = 1
         namespaces.GetExpandable3(0u, 0u, &expandable) |> ignore
         Assert.Equal(0, expandable)
@@ -149,10 +166,50 @@ module ObjectBrowserListTests =
         list.UpdateCounter(&version) |> ignore
         Assert.Equal(1, produced)
 
-        host.Counter <- 1u
+        host.PackageCounter <- 1u
         list.UpdateCounter(&version) |> ignore
         Assert.Equal(1u, version)
         Assert.Equal(2, produced)
+
+    [<Theory>]
+    [<InlineData(_LIB_LISTTYPE.LLT_NAMESPACES)>]
+    [<InlineData(_LIB_LISTTYPE.LLT_CLASSES)>]
+    let ``A reference expanded before the project is checked is read again when the check lands`` (listType: _LIB_LISTTYPE) =
+        let host = ScriptedHost(ValueNone, PackageCounter = 5u, ContentCounter = 5u)
+
+        let references =
+            FSharpObjectList(
+                ObjectListKind.Projects,
+                0u,
+                host,
+                ValueNone,
+                ValueNone,
+                fun () -> [| ObjectBrowserItems.referenceItem projectId "Library" ValueNone |]
+            )
+            :> IVsSimpleObjectList2
+
+        let _, children = childList references 0u (uint32 listType) 0u
+
+        let counter () =
+            let mutable version = 0u
+            children.UpdateCounter(&version) |> ignore
+            version
+
+        let unchecked = counter ()
+
+        host.Symbols <- ValueSome emptySymbols
+        host.ContentCounter <- 6u
+        let landed = counter ()
+        Assert.NotEqual(unchecked, landed)
+        Assert.Equal(0u, itemCount children)
+
+        // An edit in the project does not change what the assembly holds.
+        host.ContentCounter <- 7u
+        Assert.Equal(landed, counter ())
+
+        host.PackageCounter <- 6u
+        host.ContentCounter <- 8u
+        Assert.NotEqual(landed, counter ())
 
     [<Fact>]
     let ``Invalid index is rejected without touching the host`` () =
@@ -323,6 +380,45 @@ module ObjectBrowserListTests =
         )
 
     [<Fact>]
+    let ``Assemblies beside the projects appear once and leave out the projects' own outputs`` () =
+        let project = projectWithReferences ()
+
+        let rows =
+            ObjectBrowserItems.referenceItemsOfProjects [| project; project |]
+            |> Array.map _.DisplayText
+
+        Assert.Equal<string[]>([| Path.GetFileNameWithoutExtension coreLibraryPath |], rows)
+
+    [<Fact>]
+    let ``A reference row is found by the path of its assembly`` () =
+        let references =
+            FSharpObjectList(
+                ObjectListKind.References,
+                0u,
+                ScriptedHost ValueNone,
+                ValueNone,
+                ValueNone,
+                fun () ->
+                    [|
+                        ObjectBrowserItems.referenceItem projectId "Library" (ValueSome libraryOutputPath)
+                        ObjectBrowserItems.referenceItem projectId "Core" (ValueSome coreLibraryPath)
+                    |]
+            )
+            :> IVsBrowseContainersList
+
+        let find path =
+            let wanted =
+                [|
+                    VSCOMPONENTSELECTORDATA(``type`` = VSCOMPONENTTYPE.VSCOMPONENTTYPE_ComPlus, bstrFile = path)
+                |]
+
+            let mutable index = UInt32.MaxValue
+            references.FindContainer(wanted, &index), index
+
+        Assert.Equal((VSConstants.S_OK, 1u), find coreLibraryPath)
+        Assert.Equal((VSConstants.E_FAIL, 0u), find "Other.dll")
+
+    [<Fact>]
     let ``Only an added or removed reference counts as a reference change`` () =
         let project = projectWithReferences ()
 
@@ -346,6 +442,27 @@ module ObjectBrowserListTests =
         Assert.Equal(VSConstants.S_OK, root.GetCategoryField2(0u, int LIB_CATEGORY.LC_LISTTYPE, &field))
         Assert.Equal(uint32 _LIB_LISTTYPE.LLT_NAMESPACES ||| uint32 _LIB_LISTTYPE.LLT_CLASSES, field)
 
+    /// "No item" is how the shell asks about the list as a whole. While that was rejected, every row was
+    /// drawn as a leaf in both windows.
+    [<Fact>]
+    let ``The list type is answered without an item`` () =
+        let root = projectsList (ScriptedHost ValueNone) 0u
+
+        let mutable field = 0u
+        Assert.Equal(VSConstants.S_OK, root.GetCategoryField2(UInt32.MaxValue, int LIB_CATEGORY.LC_LISTTYPE, &field))
+        Assert.Equal(uint32 _LIB_LISTTYPE.LLT_NAMESPACES ||| uint32 _LIB_LISTTYPE.LLT_CLASSES, field)
+
+        Assert.Equal(VSConstants.S_OK, root.GetCategoryField2(UInt32.MaxValue, int _LIB_CATEGORY2.LC_HIERARCHYTYPE, &field))
+        Assert.Equal(uint32 _LIBCAT_HIERARCHYTYPE.LCHT_UNKNOWN, field)
+
+    [<Fact>]
+    let ``Request flags are not reported back as tree flags`` () =
+        let root = projectsList (ScriptedHost ValueNone) 7u
+
+        let mutable treeFlags = UInt32.MaxValue
+        Assert.Equal(VSConstants.E_NOTIMPL, root.GetFlags(&treeFlags))
+        Assert.Equal(0u, treeFlags)
+
     [<Fact>]
     let ``Class View root also offers the hierarchy folder`` () =
         let host = ScriptedHost ValueNone
@@ -360,3 +477,287 @@ module ObjectBrowserListTests =
             ||| uint32 _LIB_LISTTYPE.LLT_HIERARCHY,
             field
         )
+
+    let private symbolsOf source =
+        let document = RoslynTestHelpers.GetFsDocument source
+
+        let _, results =
+            document.GetFSharpParseAndCheckResultsAsync("ObjectBrowserListTests")
+            |> CancellableTask.runSynchronouslyWithoutCancellation
+
+        ObjectBrowserItems.projectSymbols results.PartialAssemblySignature results.ProjectContext
+
+    let private shapesSource =
+        """
+namespace Shapes
+
+type IShape =
+    abstract Area: float
+
+type IRoundShape =
+    inherit IShape
+
+[<AbstractClass>]
+type NamedShape(name: string) =
+    member _.Name = name
+    member private _.Secret = name
+    abstract Describe: unit -> string
+    default _.Describe() = name
+
+type Circle(radius: float) =
+    inherit NamedShape("circle")
+    member _.Radius = radius
+
+type Level =
+    | Low = 0
+    | High = 1
+
+type Token =
+    | Number of value: int * scale: float
+    | Word of string
+    | Lazy of (unit -> string)
+    | End
+
+type IGauge =
+    abstract Level: int
+    abstract Limit: int with get, set
+    abstract Reset: unit -> unit
+
+    [<CLIEvent>]
+    abstract Changed: IEvent<System.EventHandler, System.EventArgs>
+
+type Gauge() =
+    let changed = Event<System.EventHandler, System.EventArgs>()
+
+    interface IGauge with
+        member _.Level = 1
+
+        member _.Limit
+            with get () = 2
+            and set _ = ()
+
+        member _.Reset() = ()
+
+        [<CLIEvent>]
+        member _.Changed = changed.Publish
+
+type SmallGauge() =
+    inherit Gauge()
+
+module Geometry =
+    type Segment = { Length: float }
+
+    module Constants =
+        let tau = 6.28
+"""
+
+    let private shapes = lazy (symbolsOf shapesSource)
+
+    let private typeNamed name =
+        shapes.Value.Types |> Array.find (fun entity -> entity.DisplayName = name)
+
+    let private rowTexts (rows: ObjectListItem[]) = rows |> Array.map _.DisplayText
+
+    [<Fact>]
+    let ``Everything nested in a module is listed inside the module's namespace`` () =
+        let types = shapes.Value.Types
+
+        Assert.Empty(ObjectBrowserItems.globalTypeItems projectId "Shapes" types)
+
+        let ns =
+            ObjectBrowserItems.namespaceItems projectId "Shapes" types |> Array.exactlyOne
+
+        Assert.Equal("Shapes", ns.DisplayText)
+
+        Assert.Equal<string[]>(
+            [|
+                "Circle"
+                "Gauge"
+                "Geometry"
+                "Geometry.Constants"
+                "Geometry.Segment"
+                "IGauge"
+                "IRoundShape"
+                "IShape"
+                "Level"
+                "NamedShape"
+                "SmallGauge"
+                "Token"
+            |],
+            types |> ObjectBrowserItems.typeItems projectId "Shapes" |> rowTexts
+        )
+
+    [<Fact>]
+    let ``Generic types are listed with their type parameters`` () =
+        let symbols =
+            symbolsOf
+                """
+namespace Shapes
+
+type Box<'Content> = { Content: 'Content }
+
+module Boxes =
+    type Pair<'First, 'Second> = Pair of 'First * 'Second
+"""
+
+        let namesOf types =
+            types |> ObjectBrowserItems.typeItems projectId "Shapes" |> rowTexts
+
+        Assert.Equal<string[]>([| "Box<'Content>"; "Boxes"; "Boxes.Pair<'First, 'Second>" |], namesOf symbols.Types)
+
+        let collections =
+            symbols.ReferencedAssemblies
+            |> Array.collect (ObjectBrowserItems.typesOfAssembly symbols.IsListed)
+            |> Array.filter (fun entity -> entity.DisplayName = "KeyCollection")
+            |> namesOf
+
+        Assert.Contains("Dictionary<'TKey, 'TValue>.KeyCollection", collections)
+
+    [<Fact>]
+    let ``Member rows use F# names and list an abstract member with a default once`` () =
+        Assert.Equal<string[]>(
+            [|
+                "Describe: unit -> string"
+                "Name: string"
+                "Secret: string"
+                "new: string -> NamedShape"
+            |],
+            typeNamed "NamedShape"
+            |> ObjectBrowserItems.memberItems projectId "Shapes" shapes.Value.IsListed
+            |> rowTexts
+        )
+
+    [<Fact>]
+    let ``Union case rows show what the case carries`` () =
+        let rows =
+            typeNamed "Token"
+            |> ObjectBrowserItems.memberItems projectId "Shapes" shapes.Value.IsListed
+            |> rowTexts
+
+        Assert.Contains("Number of value: int * scale: float", rows)
+        Assert.Contains("Word of string", rows)
+        Assert.Contains("Lazy of (unit -> string)", rows)
+        Assert.Contains("End", rows)
+
+    [<Theory>]
+    [<InlineData("Gauge",
+                 "IGauge.Changed: IEvent<EventHandler,EventArgs>|IGauge.Level: int|IGauge.Limit: int|IGauge.Reset: unit -> unit|new: unit -> Gauge")>]
+    [<InlineData("SmallGauge", "new: unit -> SmallGauge")>]
+    let ``Members that implement an interface carry its name and are not inherited`` (name: string, expected: string) =
+        let rows =
+            typeNamed name
+            |> ObjectBrowserItems.memberItems projectId "TestProject" shapes.Value.IsListed
+
+        Assert.Equal<string>(expected, rows |> rowTexts |> String.concat "|")
+
+    [<Fact>]
+    let ``An enum lists the names of its values and nothing else of its own`` () =
+        let ownMembersOf (entity: FSharpEntity) isListed =
+            entity
+            |> ObjectBrowserItems.memberItems projectId "Shapes" isListed
+            |> Array.filter (fun row ->
+                match row.Data with
+                | ObjectItemData.Member(_, _, isInherited) -> not isInherited
+                | _ -> false)
+            |> rowTexts
+
+        let symbols = shapes.Value
+
+        let fromMetadata =
+            symbols.ReferencedAssemblies
+            |> Array.collect (ObjectBrowserItems.typesOfAssembly symbols.IsListed)
+            |> Array.find (fun entity -> entity.TryFullName = Some "System.StringSplitOptions")
+
+        Assert.Equal<string[]>([| "High"; "Low" |], ownMembersOf (typeNamed "Level") symbols.IsListed |> Array.sort)
+
+        let rows = ownMembersOf fromMetadata symbols.IsListed
+        Assert.Contains("RemoveEmptyEntries", rows)
+        Assert.DoesNotContain("value__: int", rows)
+
+    [<Fact>]
+    let ``Constructors and private members of a base type are not inherited`` () =
+        let rows =
+            typeNamed "Circle"
+            |> ObjectBrowserItems.memberItems projectId "Shapes" shapes.Value.IsListed
+            |> rowTexts
+
+        Assert.Contains("Name: string", rows)
+        Assert.Contains("new: float -> Circle", rows)
+        Assert.DoesNotContain("new: string -> NamedShape", rows)
+        Assert.DoesNotContain("Secret: string", rows)
+
+    [<Fact>]
+    let ``A referenced assembly lists only what the project can use`` () =
+        let symbols = shapes.Value
+
+        // `mscorlib` may be a facade here, so the assembly is found by what it declares.
+        let coreLibrary, everything =
+            symbols.ReferencedAssemblies
+            |> Array.pick (fun assembly ->
+                let types = ObjectBrowserItems.typesOfAssembly (fun _ -> true) assembly
+
+                if types |> Array.exists (fun entity -> entity.TryFullName = Some "System.Object") then
+                    Some(assembly, types)
+                else
+                    None)
+
+        let listed = ObjectBrowserItems.typesOfAssembly symbols.IsListed coreLibrary
+
+        Assert.Contains("<Module>", everything |> Array.map _.CompiledName)
+        Assert.DoesNotContain("<Module>", listed |> Array.map _.CompiledName)
+
+        // A protected member is of use to a derived type, so it stays.
+        Assert.Contains(
+            "MemberwiseClone: unit -> obj",
+            listed
+            |> Array.find (fun entity -> entity.TryFullName = Some "System.Object")
+            |> ObjectBrowserItems.memberItems projectId "Core" symbols.IsListed
+            |> rowTexts
+        )
+
+    [<Fact>]
+    let ``A constructor from metadata returns its type`` () =
+        let symbols = shapes.Value
+
+        let version =
+            symbols.ReferencedAssemblies
+            |> Array.collect (ObjectBrowserItems.typesOfAssembly symbols.IsListed)
+            |> Array.find (fun entity -> entity.TryFullName = Some "System.Version")
+
+        let rows =
+            version
+            |> ObjectBrowserItems.memberItems projectId "Core" symbols.IsListed
+            |> rowTexts
+
+        Assert.Contains("new: string -> Version", rows)
+
+    [<Fact>]
+    let ``Internal modules of a referenced F# assembly are not listed`` () =
+        let symbols = shapes.Value
+
+        let fsharpCore =
+            symbols.ReferencedAssemblies
+            |> Array.find (fun assembly -> assembly.SimpleName = "FSharp.Core")
+
+        let notPublic isListed =
+            ObjectBrowserItems.typesOfAssembly isListed fsharpCore
+            |> Array.filter (fun entity -> not entity.Accessibility.IsPublic)
+
+        Assert.NotEmpty(notPublic (fun _ -> true))
+        Assert.Empty(notPublic symbols.IsListed)
+
+    [<Theory>]
+    [<InlineData("Geometry", false)>]
+    [<InlineData("IShape", false)>]
+    [<InlineData("IRoundShape", true)>]
+    [<InlineData("Circle", true)>]
+    let ``Only a type with something above it expands`` (name: string, expected: bool) =
+        let rows = [| typeNamed name |] |> ObjectBrowserItems.typeItems projectId "Shapes"
+
+        let list =
+            FSharpObjectList(ObjectListKind.Types, 0u, ScriptedHost ValueNone, ValueNone, ValueNone, (fun () -> rows))
+            :> IVsSimpleObjectList2
+
+        let mutable expandable = -1
+        Assert.Equal(VSConstants.S_OK, list.GetExpandable3(0u, 0u, &expandable))
+        Assert.Equal((if expected then 1 else 0), expandable)
