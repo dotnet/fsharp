@@ -315,12 +315,12 @@ type internal FsiRpcTarget
                 evaluateOnEventLoop (fun () -> fsiSession.EvalInteractionNonThrowing(prefix + code, scriptPath, cancellation.Token))
 
             flushConsole ()
-            let loaded = fsiSession.TakeLoadedInputs()
+            let struct (references, sourceFiles) = fsiSession.TakeLoadedInputs()
 
             { toExecutionResult outcome diagnostics (values.ToArray()) cancellation.IsCancellationRequested with
                 executedCode = code.Substring(0, max 0 (fsiSession.ExecutedLength - prefix.Length))
-                references = loaded.References
-                sourceFiles = loaded.SourceFiles
+                references = references
+                sourceFiles = sourceFiles
             }
         finally
             lock interruptLock (fun () -> currentCancellation <- null)
