@@ -32,6 +32,7 @@
     <Compile Include="FSharpInteractiveClassifier.fs" />
     <Compile Include="CompletionRanking.fs" />
     <Compile Include="InteractiveCompletion.fs" />
+    <Compile Include="InteractiveBraceCompletion.fs" />
     <Compile Include="FSharpVsInteractiveWindowPackage.fs" />
     <Compile Include="FSharpInteractiveCommandFilter.fs" />
   </ItemGroup>

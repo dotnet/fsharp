@@ -12,6 +12,7 @@ open Microsoft.VisualStudio
 open Microsoft.VisualStudio.InteractiveWindow.Shell
 open Microsoft.VisualStudio.Shell
 open Microsoft.VisualStudio.Shell.Interop
+open Microsoft.VisualStudio.Text.Editor
 open Microsoft.VisualStudio.Utilities
 
 open Microsoft.VisualStudio.FSharp.Interactive.Session
@@ -96,6 +97,9 @@ type internal FSharpVsInteractiveWindowProvider
         )
 
         let interactiveWindow = toolWindow.InteractiveWindow
+
+        // Without this it is off: the view is not one of F#. InteractiveBraceCompletionProvider asks for the F# option.
+        interactiveWindow.TextView.Options.SetOptionValue(DefaultTextViewOptions.BraceCompletionEnabledOptionId, true)
 
         interactiveWindow.TextView.Closed.Add(fun _ ->
             (created :> IDisposable).Dispose()

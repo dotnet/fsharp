@@ -30,6 +30,7 @@
     <Compile Include="IndentationServiceTests.fs" />
     <Compile Include="CompletionProviderTests.fs" />
     <Compile Include="InteractiveCompletionTests.fs" />
+    <Compile Include="InteractiveBraceCompletionTests.fs" />
     <Compile Include="FindReferencesTests.fs" />
     <Compile Include="MultiTargetFindReferencesTests.fs" />
     <Compile Include="InlineRenameXmlDocTests.fs" />
