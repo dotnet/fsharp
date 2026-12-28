@@ -258,6 +258,17 @@ module B
 let others = [ (3, 4) ]
 let chosen flag = if flag then A.pair else List.head others
 """)>]
+[<InlineData("""
+module B
+
+let o = box (3, 4)
+let chosen flag = if flag then A.pair else unbox<int * int> o
+""")>]
+[<InlineData("""
+module B
+
+let chosen flag = if flag then A.pair else failwith<int * int> "no"
+""")>]
 let ``No action when a use in another file cannot be followed`` (using: string) =
     let declaring =
         """
@@ -303,6 +314,21 @@ let (a, b) = A.pair
     use context = TestContext.CreateWithCodeAndDependency code declaring
 
     Assert.Empty(tryGetRefactoringActions code (positionOf code "a, b") context (new FSharpConvertTupleRefactoring()))
+
+[<Fact>]
+let ``Tuple beside one from a generic function of FSharp.Core converts`` () =
+    let reference =
+        """
+let chosen flag = if flag then (1, 2) else snd (0, (3, 4))
+"""
+
+    // The branch type makes the argument of `snd` a struct tuple too.
+    let structs =
+        """
+let chosen flag = if flag then struct (1, 2) else snd (0, (3, 4))
+"""
+
+    Assert.Equal(structs, refactored reference "1, 2")
 
 [<Theory>]
 [<InlineData("int * int")>]
