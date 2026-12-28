@@ -934,6 +934,12 @@ type ILAttributesStored =
 
     member GetOrComputeWellKnownFlags: compute: (ILAttributes -> WellKnownILAttributes) -> WellKnownILAttributes
 
+    /// The flags of the NullableAttribute, computed on first use.
+    member internal GetOrComputeNullableFlags: compute: (ILAttributes -> byte[] voption) -> byte[] voption
+
+    /// The flags of the NullableContextAttribute, computed on first use.
+    member internal GetOrComputeNullableContextFlags: compute: (ILAttributes -> byte[] voption) -> byte[] voption
+
     static member CreateReader: idx: int32 * f: (int32 -> ILAttribute[]) -> ILAttributesStored
     static member CreateGiven: attrs: ILAttributes -> ILAttributesStored
 
