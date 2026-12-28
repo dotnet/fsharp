@@ -11,6 +11,7 @@ open System.Linq
 open System.Threading
 open System.Threading.Tasks
 open System.Globalization
+open System.Runtime.InteropServices
 
 open Microsoft.CodeAnalysis
 open Microsoft.CodeAnalysis.ExternalAccess.FSharp.Navigation
@@ -33,6 +34,7 @@ type internal FSharpNavigableItemsCache
     [<ImportingConstructor>]
     (patternMatcherFactory: IPatternMatcherFactory, [<Import(AllowDefault = true)>] workspace: VisualStudioWorkspace) =
 
+    // Reference tuples, so that both dictionaries hold the same entry and a search served from the cache allocates none.
     let cache = ConcurrentDictionary<ParseKey, VersionStamp * NavigableItem array>()
 
     /// The items a document last got, under whatever options: for the reader that cannot await them.
@@ -81,18 +83,19 @@ type internal FSharpNavigableItemsCache
 
             let cached key =
                 match cache.TryGetValue key with
-                | true, (version, items) when version = currentVersion -> ValueSome items
+                | true, ((version, _) as entry) when version = currentVersion -> ValueSome entry
                 | _ -> ValueNone
 
             match cached anyDefinesKey |> ValueOption.orElseWith (fun () -> cached definedAsKey) with
-            | ValueSome items ->
-                ofDocument[document.Id] <- currentVersion, items
-                return items
+            | ValueSome entry ->
+                ofDocument[document.Id] <- entry
+                return snd entry
             | ValueNone ->
                 let! parseResults = document.GetFSharpParseResultsAsync(nameof (FSharpNavigableItemsCache))
                 let items = NavigateTo.GetNavigableItems parseResults.ParseTree
-                cache[storedUnder anyDefinesKey definedAsKey parseResults.ParseTree] <- currentVersion, items
-                ofDocument[document.Id] <- currentVersion, items
+                let entry = currentVersion, items
+                cache[storedUnder anyDefinesKey definedAsKey parseResults.ParseTree] <- entry
+                ofDocument[document.Id] <- entry
                 return items
         }
 
@@ -289,15 +292,16 @@ type internal FSharpNavigateToSearchService [<ImportingConstructor>] (itemsCache
 
                 let! results = CancellableTask.whenAllThrottled (max 1 Environment.ProcessorCount) tasks
 
-                return results |> Array.concat |> Array.toImmutableArray
+                // The joined array has no other owner, so it is wrapped, not copied.
+                return results |> Array.concat |> ImmutableCollectionsMarshal.AsImmutableArray
 
             }
             |> CancellableTask.start cancellationToken
 
         member _.SearchDocumentAsync(document: Document, searchPattern, kinds, cancellationToken) =
             cancellableTask {
-                let! result = processDocument itemsCache.GetNavigableItems (createMatcherFor searchPattern) kinds document
-                return Array.toImmutableArray result
+                let! result = processDocument (createMatcherFor searchPattern) kinds document
+                return ImmutableCollectionsMarshal.AsImmutableArray result
             }
             |> CancellableTask.start cancellationToken
 
