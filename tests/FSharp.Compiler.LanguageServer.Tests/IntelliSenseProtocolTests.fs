@@ -162,7 +162,7 @@ let ``Signature help follows the argument at the caret`` call activeParameter =
         Assert.True(help.Signatures.Length > 5)
         let signature = help.Signatures |> Array.find _.Label.Contains("int64")
         Assert.StartsWith("Max(val1: int64, val2: int64)", signature.Label, StringComparison.Ordinal)
-        Assert.Equal<string[]>([| "val1: int64"; "val2: int64" |], signature.Parameters |> Array.map _.Label.First)
+        Assert.Equal<string>([| "val1: int64"; "val2: int64" |], signature.Parameters |> Array.map _.Label.First)
     }
 
 [<Theory>]
@@ -205,7 +205,7 @@ let ``Open signature help stays while a string argument is not finished`` call s
             )
 
         if stays then
-            Assert.Equal<string[]>(shown.Signatures |> Array.map _.Label, help.Signatures |> Array.map _.Label)
+            Assert.Equal<string>(shown.Signatures |> Array.map _.Label, help.Signatures |> Array.map _.Label)
         else
             Assert.Null help
     }
