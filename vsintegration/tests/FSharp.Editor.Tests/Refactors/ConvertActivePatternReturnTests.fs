@@ -109,6 +109,30 @@ let (|Int|_|) (s: string) =
 [<InlineData("""
 module M
 
+[<return: Struct>]
+let (|P|_|) (x: int) : ValueOption<int> = ValueSome x
+""",
+             "(|P",
+             """
+module M
+
+let (|P|_|) (x: int) : Option<int> = Some x
+""")>]
+[<InlineData("""
+module M
+
+let (|P|_|) (x: int) : Option<int> = Some x
+""",
+             "(|P",
+             """
+module M
+
+[<return: Struct>]
+let (|P|_|) (x: int) : ValueOption<int> = ValueSome x
+""")>]
+[<InlineData("""
+module M
+
 let (|Even|_|) (x: int) : unit option = if x % 2 = 0 then Some () else None
 """,
              "(|Even",
@@ -178,6 +202,20 @@ let (|Even|_|) x = if x % 2 = 0 then ValueSome () else ValueNone
 """)>]
 let ``Option-returning active pattern converts to a struct one`` (before: string, marker: string, after: string) =
     Assert.Equal(after, refactored before marker)
+
+[<Fact>]
+let ``No action when the annotation would name another Option`` () =
+    let code =
+        """
+module M
+
+type Option<'T> = 'T list Microsoft.FSharp.Core.option
+
+[<return: Struct>]
+let (|P|_|) (x: int) : ValueOption<int> = ValueSome x
+"""
+
+    Assert.Empty(actionsAt code "(|P")
 
 [<Fact>]
 let ``Option-returning active pattern gets the attribute on its own line`` () =

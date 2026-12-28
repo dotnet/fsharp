@@ -71,7 +71,10 @@ module private ActivePatternReturnConversion =
             | Some symbolUse ->
                 match entityFullNameOf symbolUse.Symbol with
                 | Some name ->
-                    String.Equals(name, entityFullName, StringComparison.Ordinal)
+                    (String.Equals(name, entityFullName, StringComparison.Ordinal)
+                     // The checker records the module for the type in `Option<int>`.
+                     || String.Equals(entityFullName, "Microsoft.FSharp.Core.FSharpOption`1", StringComparison.Ordinal)
+                        && String.Equals(name, "Microsoft.FSharp.Core.OptionModule", StringComparison.Ordinal))
                     && String.Equals(symbolUse.Symbol.Assembly.SimpleName, "FSharp.Core", StringComparison.Ordinal)
                 | None -> false
 
