@@ -11,6 +11,7 @@ open System.Linq
 open System.Threading
 open System.Threading.Tasks
 open System.Globalization
+open System.Runtime.InteropServices
 
 open Microsoft.CodeAnalysis
 open Microsoft.CodeAnalysis.ExternalAccess.FSharp.Navigation
@@ -30,8 +31,7 @@ type private ParseKey =
     | AnyDefines of filePath: string * langVersion: string
     | DefinedAs of filePath: string * langVersion: string * defines: string list
 
-/// The navigable items a document last got, and the text version they were taken from.
-[<Struct>]
+/// The navigable items of a document, and the text version they were taken from.
 type private NavigableItemsEntry =
     {
         Version: VersionStamp
@@ -52,7 +52,8 @@ type internal FSharpNavigableItemsCache
         [<Import(AllowDefault = true)>] workspace: VisualStudioWorkspace
     ) =
 
-    let cache = ConcurrentDictionary<ParseKey, VersionStamp * NavigableItem array>()
+    // Both dictionaries hold the same entry, so a search served from the cache allocates none.
+    let cache = ConcurrentDictionary<ParseKey, NavigableItemsEntry>()
 
     /// For the reader that cannot await the parsing options, and the only place that keeps a parse made while the
     /// solution loads.
@@ -84,14 +85,6 @@ type internal FSharpNavigableItemsCache
         | ParsedInput.SigFile(ParsedSigFileInput(trivia = trivia)) when trivia.ConditionalDirectives.IsEmpty -> anyDefinesKey
         | _ -> definedAsKey
 
-    let remember (document: Document) version approximate items =
-        ofDocument[document.Id] <-
-            {
-                Version = version
-                Approximate = approximate
-                Items = items
-            }
-
     member _.GetNavigableItems(document: Document) =
         cancellableTask {
             let! ct = CancellableTask.getCancellationToken ()
@@ -108,13 +101,13 @@ type internal FSharpNavigableItemsCache
 
             let cached key =
                 match cache.TryGetValue key with
-                | true, (version, items) when version = currentVersion -> ValueSome items
+                | true, entry when entry.Version = currentVersion -> ValueSome entry
                 | _ -> ValueNone
 
             match cached anyDefinesKey |> ValueOption.orElseWith (fun () -> cached definedAsKey) with
-            | ValueSome items ->
-                remember document currentVersion false items
-                return items
+            | ValueSome entry ->
+                ofDocument[document.Id] <- entry
+                return entry.Items
             | ValueNone ->
                 let! text = document.GetTextAsync(ct)
 
@@ -127,8 +120,15 @@ type internal FSharpNavigableItemsCache
                     |> NavigableItemsIndex.textAndDefinesChecksum textChecksum
 
                 let keep key items =
-                    cache[key] <- currentVersion, items
-                    remember document currentVersion false items
+                    let entry =
+                        {
+                            Version = currentVersion
+                            Approximate = false
+                            Items = items
+                        }
+
+                    cache[key] <- entry
+                    ofDocument[document.Id] <- entry
 
                 match! NavigableItemsIndex.tryLoad storageService document textChecksum with
                 | ValueSome items ->
@@ -164,6 +164,14 @@ type internal FSharpNavigableItemsCache
                 let defines, langVersion = document.GetFsharpParsingOptions()
                 let textChecksum = NavigableItemsIndex.textChecksum langVersion text
 
+                let keep items =
+                    ofDocument[document.Id] <-
+                        {
+                            Version = currentVersion
+                            Approximate = true
+                            Items = items
+                        }
+
                 let! stored =
                     cancellableTask {
                         match! NavigableItemsIndex.tryLoad storageService document textChecksum with
@@ -175,12 +183,12 @@ type internal FSharpNavigableItemsCache
 
                 match stored with
                 | ValueSome items ->
-                    remember document currentVersion true items
+                    keep items
                     return items
                 | ValueNone ->
                     let! parseResults = document.GetFSharpQuickParseResultsAsync(nameof (FSharpNavigableItemsCache))
                     let items = NavigateTo.GetNavigableItems parseResults.ParseTree
-                    remember document currentVersion true items
+                    keep items
                     return items
         }
 
@@ -372,14 +380,15 @@ type internal FSharpNavigateToSearchService [<ImportingConstructor>] (itemsCache
                     // Throttle to avoid launching a parse per document in the project all at once.
                     |> CancellableTask.whenAllThrottled (max 1 Environment.ProcessorCount)
 
-                return results |> Array.concat |> Array.toImmutableArray
+                // The joined array has no other owner, so it is wrapped, not copied.
+                return results |> Array.concat |> ImmutableCollectionsMarshal.AsImmutableArray
             }
             |> CancellableTask.start cancellationToken
 
         member _.SearchDocumentAsync(document: Document, searchPattern, kinds, cancellationToken) =
             cancellableTask {
                 let! result = processDocument itemsCache.GetNavigableItems (createMatcherFor searchPattern) kinds document
-                return Array.toImmutableArray result
+                return ImmutableCollectionsMarshal.AsImmutableArray result
             }
             |> CancellableTask.start cancellationToken
 
@@ -409,7 +418,7 @@ type internal FSharpNavigateToSearchService [<ImportingConstructor>] (itemsCache
                     let! results = throttled (processDocument itemsCache.GetNavigableItemsWhileLoading tryMatch kinds document)
 
                     if results.Length > 0 then
-                        do! onResultsFound.Invoke(Array.toImmutableArray results)
+                        do! onResultsFound.Invoke(ImmutableCollectionsMarshal.AsImmutableArray results)
                 }
 
             // Every document waits on the throttle in the order it is started, so priority documents, and the
