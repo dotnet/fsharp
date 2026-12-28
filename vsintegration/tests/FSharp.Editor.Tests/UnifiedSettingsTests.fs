@@ -304,28 +304,32 @@ module UnifiedSettingsTests =
 
     #warnon "57"
 
-    let private refreshingMetadata (refresh: Task) =
+    let private refreshingMetadata (refresh: Task) (customized: string[]) =
         { new IUnifiedSettingsMetadata with
             member _.WaitForRefreshAsync _ = refresh
-            member _.GetMonikersMatchingPattern _ = Seq.empty
+            member _.GetMonikersMatchingPattern _ = customized
             member _.GetMonikersMatchingPatterns(_: string[]) = unexpected ()
             member _.GetSettingMonikerFromString _ = unexpected ()
             member _.GetValueMonikerFromString _ = unexpected ()
             member _.GetAdditionalSearchKeywords _ = unexpected ()
             member _.GetEnumSettingChoicesAsync(_, _) = unexpected ()
-            member _.GetProvenance _ = unexpected ()
+
+            member _.GetProvenance _ =
+                SettingProvenance(SettingValueSource.UserCustomization, "User", true)
         }
 
     [<Fact>]
     let ``All 42 native settings roam individually and only Compiler is external`` () =
         let settings = registrations ()
-        Assert.Equal(43, settings.Count)
+        Assert.Equal(45, settings.Count)
 
         let native =
             settings.Properties()
             |> Seq.filter (fun p ->
                 let setting = p.Value
-                setting["type"].Value<string>() <> "external")
+
+                setting["type"].Value<string>() <> "external"
+                && not (Array.contains p.Name UnifiedSettingsMigration.sharedSettings))
             |> Seq.toArray
 
         Assert.Equal(42, native.Length)
@@ -345,6 +349,24 @@ module UnifiedSettingsTests =
         for category in ((manifest ()).["categories"] :?> JObject).Properties() do
             let category = category.Value
             Assert.Null(category["legacyOptionPageId"])
+
+    [<Fact>]
+    let ``The settings shared with C# are kept where Go To Definition reads them`` () =
+        let settings = registrations ()
+        let keys = ResizeArray()
+
+        PdbSourceDocument.readOptions (fun key ->
+            keys.Add key
+            true)
+        |> ignore
+
+        Assert.Equal(UnifiedSettingsMigration.sharedSettings.Length, keys.Count)
+
+        for name, key in Seq.zip UnifiedSettingsMigration.sharedSettings keys do
+            let setting = settings[name]
+            Assert.True(setting["default"].Value<bool>())
+            Assert.Equal("SettingsManager", setting.SelectToken("migration.pass.input.store").Value<string>())
+            Assert.Equal(key, setting.SelectToken("migration.pass.input.path").Value<string>())
 
     [<Fact>]
     let ``Legacy page groups are ordered and hidden from navigation`` () =
@@ -371,11 +393,12 @@ module UnifiedSettingsTests =
                     "transparentCompiler"
                     "additionalTelemetry"
                     "backgroundAnalysis"
+                    "goToDefinition"
                 |]
                 "interactive", [| "debugging"; "fsiPreview"; "misc" |]
             |]
 
-        Assert.Equal(28, categories.Count)
+        Assert.Equal(29, categories.Count)
 
         for page, groups in pages do
             for order, group in Array.indexed groups do
@@ -839,6 +862,22 @@ module UnifiedSettingsTests =
         }
 
     [<Fact>]
+    let ``A shared setting that changes between startup and roaming does not prevent reimport`` () =
+        task {
+            use fixture = new ImportFixture()
+            fixture.Legacy[UnifiedSettingsMigration.editorKey "QuickInfoOptions"] <- "{\"ShowRemarks\":false}"
+            do! fixture.Run(roamingSyncComplete = false)
+
+            for name in UnifiedSettingsMigration.sharedSettings do
+                fixture.Native.Set(name, false)
+
+            fixture.Legacy[UnifiedSettingsMigration.editorKey "FormattingOptions"] <- "{\"FormatOnPaste\":true}"
+            do! fixture.Run(roamingSyncComplete = true)
+            Assert.Equal(box true, fixture.Native.Values["languages.fsharp.formatting.formatOnPaste"])
+            Assert.Empty fixture.Errors
+        }
+
+    [<Fact>]
     let ``Pending import releases its native change subscription on disposal`` () =
         let fixture = new ImportFixture()
         Assert.Equal(1, fixture.Native.SubscriptionCount)
@@ -1157,7 +1196,7 @@ module UnifiedSettingsTests =
                     (context.CreateFactory pending)
                     native.Manager
                     (legacySettings legacy roamingSyncComplete)
-                    (refreshingMetadata refresh.Task)
+                    (refreshingMetadata refresh.Task [||])
                     CancellationToken.None
 
             Assert.Empty native.Values
@@ -1168,6 +1207,30 @@ module UnifiedSettingsTests =
             roamingSyncComplete.Trigger(null, EventArgs.Empty)
             do! pending.JoinTillEmptyAsync()
             Assert.Equal(box true, legacy[UnifiedSettingsMigration.CompletionKey])
+        }
+
+    [<Theory>]
+    [<InlineData("languages.fsharp.advanced.navigateToSourceLinkAndEmbeddedSources", true)>]
+    [<InlineData("languages.fsharp.advanced.alwaysUseDefaultSymbolServers", true)>]
+    [<InlineData("languages.fsharp.advanced.isOutliningEnabled", false)>]
+    let ``Only a customized setting that is not shared with C# prevents the import`` (customized: string, imported: bool) =
+        task {
+            let legacy = Dictionary<string, obj>(StringComparer.Ordinal)
+            legacy[UnifiedSettingsMigration.editorKey "FormattingOptions"] <- "{\"FormatOnPaste\":true}"
+            let native = NativeHost()
+            use context = new JoinableTaskContext()
+            let pending = context.CreateCollection()
+
+            use _ =
+                UnifiedSettingsMigration.start
+                    (context.CreateFactory pending)
+                    native.Manager
+                    (legacySettings legacy (Event<EventHandler, EventArgs>()))
+                    (refreshingMetadata Task.CompletedTask [| customized |])
+                    CancellationToken.None
+
+            do! pending.JoinTillEmptyAsync()
+            Assert.Equal(imported, native.Values.ContainsKey "languages.fsharp.formatting.formatOnPaste")
         }
 
     [<Fact>]

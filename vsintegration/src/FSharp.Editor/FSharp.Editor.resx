@@ -369,6 +369,18 @@
   <data name="UnifiedSettingsTransparentCompilerDescription" xml:space="preserve">
     <value>WARNING! Transparent Compiler does not yet support all features and can cause crashes or give incorrect results. Use at your own risk! Enabling this also opts in to additional performance telemetry.</value>
   </data>
+  <data name="UnifiedSettingsDefaultSymbolServersTitle" xml:space="preserve">
+    <value>Always use default symbol servers for navigation</value>
+  </data>
+  <data name="UnifiedSettingsGoToDefinitionTitle" xml:space="preserve">
+    <value>Go To Definition</value>
+  </data>
+  <data name="UnifiedSettingsNavigateToSourceLinkTitle" xml:space="preserve">
+    <value>Enable navigation to Source Link and Embedded sources</value>
+  </data>
+  <data name="UnifiedSettingsSharedByLanguagesDescription" xml:space="preserve">
+    <value>C#, Visual Basic and F# share this setting.</value>
+  </data>
   <data name="UnifiedSettingsOperationFailed" xml:space="preserve">
     <value>Unable to read or update the F# setting. See the Activity Log for details.</value>
   </data>

@@ -74,6 +74,17 @@ module internal UnifiedSettingsMigration =
             "preview", "FsiPreview"
         |]
 
+    /// Roslyn keeps one value for all languages under a key of its own, and Visual Studio copies it both ways.
+    let sharedSettings =
+        [|
+            "languages.fsharp.advanced.navigateToSourceLinkAndEmbeddedSources"
+            "languages.fsharp.advanced.alwaysUseDefaultSymbolServers"
+        |]
+
+    /// A shared value that is customized can come from C#, so it does not say that the user has edited the F# settings.
+    let private isOwnSetting moniker =
+        not (Array.contains moniker sharedSettings)
+
     let editorKey name =
         $"TextEditor.FSharp.Microsoft.VisualStudio.FSharp.Editor.{name}"
 
@@ -152,7 +163,10 @@ module internal UnifiedSettingsMigration =
                 .GetReader()
                 .SubscribeToChanges(
                     (fun update ->
-                        if update.EventSource <> eventSource then
+                        if
+                            update.EventSource <> eventSource
+                            && update.ChangedSettingMonikers |> Seq.exists isOwnSetting
+                        then
                             Interlocked.Increment(&nativeRevision) |> ignore),
                     "languages.fsharp.*"
                 )
@@ -238,7 +252,9 @@ module internal UnifiedSettingsMigration =
         let hasNativeCustomizations () =
             legacyBase.NamesStartingWith("UnifiedSettings.languages.fsharp.").Length > 0
             || metadata.GetMonikersMatchingPattern("languages.fsharp.*")
-               |> Seq.exists (fun moniker -> metadata.GetProvenance(moniker).Source = SettingValueSource.UserCustomization)
+               |> Seq.exists (fun moniker ->
+                   isOwnSetting moniker
+                   && metadata.GetProvenance(moniker).Source = SettingValueSource.UserCustomization)
 
         let migration =
             new ImportSession(

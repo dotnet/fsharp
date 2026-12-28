@@ -63,7 +63,7 @@ let private symbolSearchTimeout = TimeSpan.FromSeconds 2.
 /// The debugger needs 2 seconds for most files and 4 for some, and the user can cancel the wait.
 let private downloadTimeout = TimeSpan.FromSeconds 15.
 
-/// Roslyn keeps one value for all languages, and only the Advanced page of C# shows it.
+/// Roslyn keeps one value for all languages, and the Advanced pages of C# and F# show it.
 let readOptions (isOn: string -> bool) =
     {
         IsEnabled = isOn "TextEditor.NavigateToSourceLinkAndEmbeddedSources"

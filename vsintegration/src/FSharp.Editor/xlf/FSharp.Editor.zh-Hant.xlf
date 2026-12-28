@@ -239,6 +239,11 @@
         <target state="new">Dash underline</target>
         <note />
       </trans-unit>
+      <trans-unit id="UnifiedSettingsDefaultSymbolServersTitle">
+        <source>Always use default symbol servers for navigation</source>
+        <target state="new">Always use default symbol servers for navigation</target>
+        <note />
+      </trans-unit>
       <trans-unit id="UnifiedSettingsDescriptionWidthDescription">
         <source>Format signatures to the preferred width by adding line breaks conforming with F# syntax rules.</source>
         <target state="new">Format signatures to the preferred width by adding line breaks conforming with F# syntax rules.</target>
@@ -252,6 +257,11 @@
       <trans-unit id="UnifiedSettingsDotUnderlineLabel">
         <source>Dot underline</source>
         <target state="new">Dot underline</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="UnifiedSettingsGoToDefinitionTitle">
+        <source>Go To Definition</source>
+        <target state="new">Go To Definition</target>
         <note />
       </trans-unit>
       <trans-unit id="UnifiedSettingsInMemoryCrossProjectReferencesTitle">
@@ -274,6 +284,11 @@
         <target state="new">Import existing F# settings</target>
         <note />
       </trans-unit>
+      <trans-unit id="UnifiedSettingsNavigateToSourceLinkTitle">
+        <source>Enable navigation to Source Link and Embedded sources</source>
+        <target state="new">Enable navigation to Source Link and Embedded sources</target>
+        <note />
+      </trans-unit>
       <trans-unit id="UnifiedSettingsOperationFailed">
         <source>Unable to read or update the F# setting. See the Activity Log for details.</source>
         <target state="new">Unable to read or update the F# setting. See the Activity Log for details.</target>
@@ -282,6 +297,11 @@
       <trans-unit id="UnifiedSettingsQuickInfoTitle">
         <source>Quick Info</source>
         <target state="new">Quick Info</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="UnifiedSettingsSharedByLanguagesDescription">
+        <source>C#, Visual Basic and F# share this setting.</source>
+        <target state="new">C#, Visual Basic and F# share this setting.</target>
         <note />
       </trans-unit>
       <trans-unit id="UnifiedSettingsShowCompletionAfterDeletionTitle">
