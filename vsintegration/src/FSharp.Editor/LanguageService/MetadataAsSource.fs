@@ -4,6 +4,7 @@ namespace Microsoft.VisualStudio.FSharp.Editor
 
 open System
 open System.Threading
+open System.Collections.Concurrent
 open System.Collections.Immutable
 open System.Diagnostics
 open System.IO
@@ -89,11 +90,9 @@ type FSharpMetadataAsSourceService
         | null -> true
         | settings -> settings.GetValueOrDefault(name, true)
 
-    let projs =
-        System.Collections.Concurrent.ConcurrentDictionary<string, IFSharpWorkspaceProjectContext>()
+    let projs = ConcurrentDictionary<string, IFSharpWorkspaceProjectContext>()
 
-    let targets =
-        System.Collections.Concurrent.ConcurrentDictionary<string, Text.TextSpan>()
+    let targets = ConcurrentDictionary<string, Text.TextSpan>()
 
     let createMetadataProjectContext (projFilePath: string) (projInfo: ProjectInfo) (docInfo: DocumentInfo) =
         let componentModel =

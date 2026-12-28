@@ -9,7 +9,7 @@ open System.IO
 open System.IO.Compression
 open System.Reflection.Metadata
 open System.Reflection.PortableExecutable
-open System.Text
+open System.Text.Json
 open System.Text.RegularExpressions
 open System.Threading
 open System.Threading.Tasks
@@ -19,8 +19,6 @@ open Microsoft.VisualStudio.Debugger.Contracts.SourceLink
 open Microsoft.VisualStudio.Debugger.Contracts.SymbolLocator
 open Microsoft.VisualStudio.FSharp.Editor.Telemetry
 open Microsoft.VisualStudio.Telemetry
-
-open Newtonsoft.Json.Linq
 
 open FSharp.Compiler.IO
 open FSharp.Compiler.Symbols
@@ -65,7 +63,7 @@ let private symbolSearchTimeout = TimeSpan.FromSeconds 2.
 /// The debugger needs 2 seconds for most files and 4 for some, and the user can cancel the wait.
 let private downloadTimeout = TimeSpan.FromSeconds 15.
 
-/// Roslyn keeps one value for all languages, and the user changes it on the Advanced page of C# or VB.
+/// Roslyn keeps one value for all languages, and only the Advanced page of C# shows it.
 let readOptions (isOn: string -> bool) =
     {
         IsEnabled = isOn "TextEditor.NavigateToSourceLinkAndEmbeddedSources"
@@ -121,16 +119,15 @@ let private pathSegment = Regex @"[^/\\]+"
 /// A key is a file name, or a prefix of file names that ends with `*`; the most specific one wins.
 /// The compiler writes a mapped path with a double slash, `/_//src/a.fs`, and not every host accepts that in an address.
 let private tryGetUrl (name: string) (sourceLink: byte[]) =
-    let urls =
-        JObject.Parse(Encoding.UTF8.GetString sourceLink)["documents"] :?> JObject
+    use map = JsonDocument.Parse(ReadOnlyMemory sourceLink)
 
-    urls.Properties()
+    map.RootElement.GetProperty("documents").EnumerateObject()
     |> Seq.sortByDescending _.Name.Length
     |> Seq.tryPickV (fun entry ->
         let prefix = entry.Name.AsSpan().TrimEnd('*')
 
         if name.Equals(entry.Name, StringComparison.OrdinalIgnoreCase) then
-            ValueSome(string entry.Value)
+            ValueSome(entry.Value.GetString())
         elif
             prefix.Length < entry.Name.Length
             && name.AsSpan().StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
@@ -141,7 +138,7 @@ let private tryGetUrl (name: string) (sourceLink: byte[]) =
                 |> Seq.map (fun segment -> Uri.EscapeDataString segment.Value)
                 |> String.concat "/"
 
-            ValueSome((string entry.Value).Replace("*", path))
+            ValueSome(entry.Value.GetString().Replace("*", path))
         else
             ValueNone)
 
@@ -192,6 +189,19 @@ let private tryReadDocument (fileName: string) (reader: MetadataReader) =
 /// A build can replace the file meanwhile.
 let private openRead path =
     new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite ||| FileShare.Delete)
+
+/// .NET Framework has no `File.ReadAllBytesAsync`.
+let private readAllBytesAsync path =
+    cancellableTask {
+        let! cancellationToken = CancellableTask.getCancellationToken ()
+
+        use file =
+            new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite ||| FileShare.Delete, 4096, useAsync = true)
+
+        use content = new MemoryStream()
+        do! file.CopyToAsync(content, 81920, cancellationToken)
+        return content.ToArray()
+    }
 
 let private tryGetPdbInfo (assembly: string) (reader: PEReader) =
     let entries = reader.ReadDebugDirectory()
@@ -255,15 +265,15 @@ let private tryFindDocumentAsync options symbolLocator assembly fileName =
             return tryReadDocument fileName (pdb.GetMetadataReader())
     }
 
-let private tryGetLocalText (document: SourceDocument) =
-    document.EmbeddedText
-    |> ValueOption.map decodeEmbeddedText
-    |> ValueOption.orElseWith (fun () ->
-        if File.Exists document.Name then
-            ValueSome(File.ReadAllBytes document.Name)
-        else
-            ValueNone)
-    |> ValueOption.bind (tryGetCompiledText document)
+let private tryGetLocalTextAsync (document: SourceDocument) =
+    cancellableTask {
+        match document.EmbeddedText with
+        | ValueSome blob -> return tryGetCompiledText document (decodeEmbeddedText blob)
+        | ValueNone when File.Exists document.Name ->
+            let! content = readAllBytesAsync document.Name
+            return tryGetCompiledText document content
+        | ValueNone -> return ValueNone
+    }
 
 let private tryDownloadTextAsync (sourceLink: Lazy<IDebuggerSourceLinkService>) (document: SourceDocument) =
     cancellableTask {
@@ -277,13 +287,14 @@ let private tryDownloadTextAsync (sourceLink: Lazy<IDebuggerSourceLinkService>) 
 
             match result with
             | ValueSome result when result.Status = SourceLinkResultStatus.Succeeded ->
-                return tryGetCompiledText document (File.ReadAllBytes result.Path)
+                let! content = readAllBytesAsync result.Path
+                return tryGetCompiledText document content
             | _ -> return ValueNone
     }
 
 let private tryGetTextAsync sourceLink document =
     cancellableTask {
-        match tryGetLocalText document with
+        match! tryGetLocalTextAsync document with
         | ValueSome text -> return ValueSome text
         | ValueNone -> return! tryDownloadTextAsync sourceLink document
     }

@@ -220,7 +220,6 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
                     RoslynHelpers.TryFSharpRangeToTextSpan(source.Text, source.Range)
                     |> ValueOption.defaultValue TextSpan.empty
                     |> temporaryItem document)
-                |> ValueOption.toOption
         }
 
     member private _.TryGetSignatureAsync(targetSymbolUse: FSharpSymbolUse, metadataReferences: seq<MetadataReference>) =
@@ -246,7 +245,7 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
             | _ -> None
 
         match textOpt with
-        | None -> CancellableTask.singleton None
+        | None -> CancellableTask.singleton ValueNone
         | Some(text, fileName) ->
             foregroundCancellableTask {
                 let! cancellationToken = CancellableTask.getCancellationToken ()
@@ -256,7 +255,7 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
                     addTemporaryDocument targetSymbolUse.Symbol $"{fileName}.fsi" (SourceText.From(text.ToString())) metadataReferences
 
                 match tmpShownDocOpt with
-                | ValueNone -> return None
+                | ValueNone -> return ValueNone
                 | ValueSome tmpShownDoc ->
                     let! _, checkResults = tmpShownDoc.GetFSharpParseAndCheckResultsAsync("NavigateToExternalDeclaration")
 
@@ -284,7 +283,7 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
                                 | _ -> return TextSpan.empty
                         }
 
-                    return Some(temporaryItem tmpShownDoc span)
+                    return ValueSome(temporaryItem tmpShownDoc span)
             }
 
     member this.TryGetExternalDeclarationAsync(targetSymbolUse: FSharpSymbolUse, metadataReferences: seq<MetadataReference>) =
@@ -666,8 +665,8 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
             let! cancellationToken = CancellableTask.getCancellationToken ()
 
             match! this.TryGetExternalDeclarationAsync(targetSymbolUse, metadataReferences) with
-            | Some navItem -> return this.NavigateToItem(navItem, cancellationToken)
-            | None -> return false
+            | ValueSome navItem -> return this.NavigateToItem(navItem, cancellationToken)
+            | ValueNone -> return false
         }
 
     /// The editor handles a click on the main thread, and the dialog keeps that thread pumping while a source file is downloaded.
@@ -752,8 +751,8 @@ type internal FSharpNavigation(metadataAsSource: FSharpMetadataAsSourceService, 
             | ValueSome(FSharpGoToDefinitionResult.NavigableItem(navItem), _) -> return ImmutableArray.create navItem
             | ValueSome(FSharpGoToDefinitionResult.ExternalAssembly(targetSymbolUse, metadataReferences), _) ->
                 match! gtd.TryGetExternalDeclarationAsync(targetSymbolUse, metadataReferences) with
-                | Some navItem -> return ImmutableArray.Create navItem
-                | _ -> return ImmutableArray.empty
+                | ValueSome navItem -> return ImmutableArray.Create navItem
+                | ValueNone -> return ImmutableArray.empty
             | _ -> return ImmutableArray.empty
         }
 
