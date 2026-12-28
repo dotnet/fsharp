@@ -29,7 +29,7 @@ type SyntheticProjectsOptions =
             RetryInterval = TimeSpan.FromSeconds 5.
         }
 
-module private ScriptText =
+module internal ScriptText =
 
     let private directive =
         Regex(@"^\s*#(r|reference|load|I|i)\b", RegexOptions.Compiled ||| RegexOptions.CultureInvariant)

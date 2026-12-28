@@ -2,6 +2,7 @@ module LanguageServer.InteractiveSessionProtocolTests
 
 open System
 open System.IO
+open System.Text.Json
 open Xunit
 
 open FSharp.Compiler.CodeAnalysis.Workspace
@@ -79,6 +80,10 @@ let sessionWith submissions =
 [<InlineData("let mutable m = 1", "let e = []", "m <- 2\nlet r: int list = e")>]
 [<InlineData("open type System.Math", "type System.String with\n    member s.Twice = s + s", "let r = \"a\".Twice.Length + Max(1, 2)")>]
 [<InlineData("#nowarn \"40\"", "#time \"on\"\nlet timed = 1", "let r: int = timed")>]
+[<InlineData("let it = \"\"", "(* c *) 1 + 1", "let r: int = it")>]
+[<InlineData("let it = \"\"", "(* a\nb *) [ 1\n       2 ] // c", "let r: int list = it")>]
+[<InlineData("let it = \"\"", "let a = 1;; let b = a\n            (* c *)\n            b + 1", "let r: int = it")>]
+[<InlineData("let it = \"\"", "\"\"; 2", "let r: int = it")>]
 let ``An input sees the earlier interactions`` (first: string) (second: string) (input: string) =
     task {
         let! client, uri = sessionWith [ first; second ]
@@ -228,6 +233,101 @@ let ``Closing an input and ending a session drop their projects`` () =
 
         do! notify client InteractiveMethods.EndSession ({ sessionId = session }: EndInteractiveSessionParams)
         do! waitUntil (fun () -> client.Workspace.Query.GetProjectSnapshotsForFile(second).Length = 0)
+    }
+
+/// The errors of the input once they are the expected ones: the directives are resolved in the background.
+let private waitForErrors client uri (expected: string list) =
+    task {
+        let latest = ref []
+
+        try
+            do!
+                waitUntilAsync (fun () ->
+                    task {
+                        let! errors = errors client uri
+                        latest.Value <- errors
+                        return errors = expected
+                    })
+        with _ ->
+            Assert.Equal<string list>(expected, latest.Value)
+    }
+
+[<Fact>]
+let ``The directives of an input take effect before it runs`` () =
+    task {
+        let! client, uri = sessionWith [ "let one = 1" ]
+        File.WriteAllText(Path.Combine(directory.Value, "Inner.fsx"), "let inner x = x + 1")
+        File.WriteAllText(Path.Combine(directory.Value, "ProbeLib.fsx"), "#load \"Inner.fsx\"\nlet helper x = Inner.inner x")
+        let assembly = typeof<FactAttribute>.Assembly.Location
+        let code = "let r = ProbeLib.helper one\nlet f = Xunit.FactAttribute()"
+
+        do! openDocument client uri $"#load \"ProbeLib.fsx\"\n#r @\"{assembly}\"\n{code}" 1
+        do! waitForErrors client uri []
+
+        do! changeDocument client uri $"#load \"ProbeLib.fsx\"\n\n{code}" 2
+        do! waitForErrors client uri [ "FS0039 (3,8)" ]
+
+        do! changeDocument client uri code 3
+        do! waitForErrors client uri [ "FS0039 (0,8)"; "FS0039 (1,8)" ]
+    }
+
+[<Fact>]
+let ``The directives of an input search where an earlier interaction said`` () =
+    task {
+        let! client, uri = sessionWith []
+        let folder = Directory.CreateDirectory(Path.Combine(directory.Value, "searched"))
+        File.WriteAllText(Path.Combine(folder.FullName, "Found.fsx"), "let found = 1")
+
+        do! openDocument client uri "#load \"Found.fsx\"\nlet r: int = Found.found" 1
+        do! waitForErrors client uri [ "FS0079 (0,0)"; "FS0039 (1,13)" ]
+
+        do! submit client "#I \"searched\"" null null
+        do! waitForErrors client uri []
+    }
+
+[<Fact>]
+let ``An input can be added again after its document was closed`` () =
+    task {
+        let! client, uri = sessionWith [ "let x = 1" ]
+        do! openDocument client uri "x" 1
+        do! closeDocument client uri
+        do! addInput client uri
+        do! openDocument client uri "let r: string = x" 1
+        let! errors = errors client uri
+        Assert.Equal<string list>([ "FS0001 (0,16)" ], errors)
+    }
+
+[<Fact>]
+let ``Adding an open input again keeps its text`` () =
+    task {
+        let! client, uri = sessionWith [ "let x = 1" ]
+        do! openDocument client uri "let r: string = x" 1
+        do! addInput client uri
+        let! again = errors client uri
+        Assert.Equal<string list>([ "FS0001 (0,16)" ], again)
+
+        // The second session has no x.
+        let second = "second"
+        do! notify client InteractiveMethods.StartSession { sessionId = second; workingDirectory = directory.Value; options = null }
+        do! notify client InteractiveMethods.AddInput ({ sessionId = second; uri = uri }: AddInteractiveInputParams)
+        do! waitForErrors client uri [ "FS0039 (0,16)" ]
+    }
+
+[<Theory>]
+[<InlineData(InteractiveMethods.StartSession, "{}")>]
+[<InlineData(InteractiveMethods.StartSession, """{ "sessionId": "other" }""")>]
+[<InlineData(InteractiveMethods.EndSession, "{}")>]
+[<InlineData(InteractiveMethods.AddInput, "{}")>]
+[<InlineData(InteractiveMethods.AddInput, """{ "sessionId": "session" }""")>]
+[<InlineData(InteractiveMethods.AddSubmission, "{}")>]
+[<InlineData(InteractiveMethods.AddSubmission, """{ "sessionId": "session" }""")>]
+let ``A notification without a field that it needs is ignored`` (rpcMethod: string) (parameters: string) =
+    task {
+        let! client, uri = sessionWith [ "let x = 1" ]
+        do! notify client rpcMethod (JsonDocument.Parse(parameters).RootElement)
+        do! openDocument client uri "let r: string = x" 1
+        let! errors = errors client uri
+        Assert.Equal<string list>([ "FS0001 (0,16)" ], errors)
     }
 
 /// Visual Studio pulls diagnostics after an edit and when the server asks for it. An input can be typed before the
