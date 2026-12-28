@@ -107,7 +107,7 @@ let MakeSlotSig (nm, ty, ctps, mtps, paraml, retTy) =
 ///    - the return type of the method
 ///    - the actual type arguments of the enclosing type.
 let private AnalyzeTypeOfMemberVal isCSharpExt g (ty, vref: ValRef) =
-    let memberAllTypars, _, _, retTy, _ = GetTypeOfMemberInMemberForm g vref
+    let struct (memberAllTypars, _, _, retTy, _) = GetTypeOfMemberInMemberForm g vref
     if isCSharpExt || vref.IsExtensionMember then
         [], memberAllTypars, retTy, []
     else
@@ -1449,7 +1449,7 @@ type MethInfo =
             | ValInRecScope false -> error(Error(FSComp.SR.InvalidRecursiveReferenceToAbstractSlot(), m))
             | _ -> ()
 
-            let allTyparsFromMethod, _, _, retTy, _ = GetTypeOfMemberInMemberForm g vref
+            let struct (allTyparsFromMethod, _, _, retTy, _) = GetTypeOfMemberInMemberForm g vref
 
             // A slot signature is w.r.t. the type variables of the type it is associated with.
             // So we have to rename from the member type variables to the type variables of the type.
@@ -1563,7 +1563,7 @@ type MethInfo =
         match x with
         | ILMeth(_g, ilminfo, _) -> ilminfo.RawMetadata.Return.Type.IsTypeVar
         | FSMeth(g, _, vref, _) ->
-            let _, _, _, retTy, _ = GetTypeOfMemberInMemberForm g vref
+            let struct (_, _, _, retTy, _) = GetTypeOfMemberInMemberForm g vref
             match retTy with
             | Some retTy -> isTyparTy g retTy
             | None -> false

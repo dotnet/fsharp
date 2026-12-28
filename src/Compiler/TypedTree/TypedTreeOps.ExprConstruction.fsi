@@ -453,7 +453,7 @@ module internal TypeTesters =
     val destTopForallTy: TcGlobals -> ValReprInfo -> TType -> struct (Typars * TType)
 
     val GetValReprTypeInFSharpForm:
-        TcGlobals -> ValReprInfo -> TType -> range -> Typars * CurriedArgInfos * TType * ArgReprInfo
+        TcGlobals -> ValReprInfo -> TType -> range -> struct (Typars * CurriedArgInfos * TType * ArgReprInfo)
 
     val IsCompiledAsStaticProperty: TcGlobals -> Val -> bool
 

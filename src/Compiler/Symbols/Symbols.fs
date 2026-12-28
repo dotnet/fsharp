@@ -3005,7 +3005,7 @@ type FSharpMemberOrFunctionOrValue(cenv, d:FSharpMemberOrValData, item) =
         let witnessInfos =
             match d with
             | M (FSMeth(_, _, vref, _))  ->
-                let _tps, witnessInfos, _curriedArgInfos, _retTy, _ = GetTypeOfMemberInMemberForm cenv.g vref
+                let struct (_tps, witnessInfos, _curriedArgInfos, _retTy, _) = GetTypeOfMemberInMemberForm cenv.g vref
                 witnessInfos
             | V vref  ->
                 let arities = arityOfVal vref.Deref

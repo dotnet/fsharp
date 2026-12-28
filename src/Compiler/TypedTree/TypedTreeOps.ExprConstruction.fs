@@ -763,13 +763,13 @@ module internal TypeTesters =
     let GetValReprTypeInFSharpForm g (ValReprInfo(_, argInfos, retInfo) as valReprInfo) ty m =
         let struct (tps, tau) = destTopForallTy g valReprInfo ty
         let struct (curriedArgTys, returnTy) = GetTopTauTypeInFSharpForm g argInfos tau m
-        tps, curriedArgTys, returnTy, retInfo
+        struct (tps, curriedArgTys, returnTy, retInfo)
 
     let IsCompiledAsStaticProperty g (v: Val) =
         match v.ValReprInfo with
         | Some valReprInfoValue ->
             match GetValReprTypeInFSharpForm g valReprInfoValue v.Type v.Range with
-            | [], [], _, _ when not v.IsMember -> true
+            | struct ([], [], _, _) when not v.IsMember -> true
             | _ -> false
         | _ -> false
 

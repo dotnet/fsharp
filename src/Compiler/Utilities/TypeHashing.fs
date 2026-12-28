@@ -307,7 +307,7 @@ module HashTastMemberOrVals =
             0L
         else
             let membInfo = Option.get vref.MemberInfo
-            let _tps, argInfos, retTy, _ = GetTypeOfMemberInFSharpForm g vref
+            let struct (_tps, argInfos, retTy, _) = GetTypeOfMemberInFSharpForm g vref
 
             let memberFlagsHash = hashMemberFlags membInfo.MemberFlags
             let parentTypeHash = hashTyconRef membInfo.ApparentEnclosingEntity
@@ -355,7 +355,10 @@ module HashTastMemberOrVals =
             let valReprInfo = arityOfValForDisplay v
             let nameHash = hashText v.DisplayNameCoreMangled
             let typarHash = hashTyparDecls g tps
-            let struct (argInfos, retTy) = GetTopTauTypeInFSharpForm g valReprInfo.ArgInfos tau v.Range
+
+            let struct (argInfos, retTy) =
+                GetTopTauTypeInFSharpForm g valReprInfo.ArgInfos tau v.Range
+
             let typeHash = hashTopType g argInfos retTy cxs
             let flagsHash = int64 (hash v.val_flags.PickledBits)
             let attribsHash = hashAttributeList v.Attribs

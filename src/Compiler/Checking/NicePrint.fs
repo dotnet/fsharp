@@ -1382,7 +1382,7 @@ module PrintTastMemberOrVals =
         let vref = mkLocalValRef v
         let membInfo = Option.get vref.MemberInfo
         let stat = layoutMemberFlags membInfo.MemberFlags
-        let _tps, argInfos, retTy, _ = GetTypeOfMemberInFSharpForm denv.g vref
+        let struct (_tps, argInfos, retTy, _) = GetTypeOfMemberInFSharpForm denv.g vref
 
         if short then
             for argInfo in argInfos do

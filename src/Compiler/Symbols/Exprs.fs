@@ -453,12 +453,12 @@ module FSharpExprConvert =
             | Some _ when not vref.IsExtensionMember ->
                 // This is an application of a member method
                 // We only count one argument block for these.
-                let tps, curriedArgInfos, _, _ = GetTypeOfMemberInFSharpForm g vref
+                let struct (tps, curriedArgInfos, _, _) = GetTypeOfMemberInFSharpForm g vref
                 true, tps, curriedArgInfos
             | _ ->
                 // This is an application of a module value or extension member
                 let arities = arityOfVal vref.Deref
-                let tps, curriedArgInfos, _, _ = GetValReprTypeInFSharpForm g arities vref.Type m
+                let struct (tps, curriedArgInfos, _, _) = GetValReprTypeInFSharpForm g arities vref.Type m
                 false, tps, curriedArgInfos
 
         // Compute the object arguments as they appear in a compiled call

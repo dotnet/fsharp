@@ -1287,7 +1287,7 @@ let ConvMethodBase cenv env (methName, v: Val) =
     | Some vspr when not v.IsExtensionMember ->
 
         let vref = mkLocalValRef v
-        let tps, witnessInfos, argInfos, retTy, _ = GetTypeOfMemberInMemberForm cenv.g vref
+        let struct (tps, witnessInfos, argInfos, retTy, _) = GetTypeOfMemberInMemberForm cenv.g vref
         let numEnclTypeArgs = vref.MemberApparentEntity.Typars.Length
         let argTys = argInfos |> List.concat |> List.map fst
 

@@ -41,7 +41,7 @@ type TailCall =
     static member private IsVoidRet (g: TcGlobals) (v: Val) =
         match v.ValReprInfo with
         | Some info ->
-            let _, _, returnTy, _ = GetValReprTypeInFSharpForm g info v.Type v.Range
+            let struct (_, _, returnTy, _) = GetValReprTypeInFSharpForm g info v.Type v.Range
 
             if isUnitTy g returnTy then
                 TailCallReturnType.MustReturnVoid
@@ -175,7 +175,7 @@ let CheckForNonTailRecCall (cenv: cenv) expr (tailCall: TailCall) =
                         let topValInfo = vref.ValReprInfo.Value
 
                         let nowArgs, laterArgs =
-                            let _, curriedArgInfos, _, _ =
+                            let struct (_, curriedArgInfos, _, _) =
                                 GetValReprTypeInFSharpForm cenv.g topValInfo vref.Type m
 
                             if argsl.Length >= curriedArgInfos.Length then

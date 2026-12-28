@@ -153,7 +153,7 @@ module internal XmlDocSignatures =
                 // Methods, Properties etc.
                 let numEnclosingTypars = CountEnclosingTyparsOfActualParentOfVal v
 
-                let tps, witnessInfos, argInfos, retTy, _ =
+                let struct (tps, witnessInfos, argInfos, retTy, _) =
                     GetMemberTypeInMemberForm g membInfo.MemberFlags (Option.get v.ValReprInfo) numEnclosingTypars v.Type v.Range
 
                 let prefix, name =
@@ -1106,13 +1106,13 @@ module internal TupleCompilation =
     let GetTypeOfIntrinsicMemberInCompiledForm g (vref: ValRef) =
         assert (not vref.IsExtensionMember)
         let membInfo, valReprInfo = checkMemberValRef vref
-        let tps, cxs, argInfos, retTy, retInfo = GetTypeOfMemberInMemberForm g vref
+        let struct (tps, cxs, argInfos, retTy, retInfo) = GetTypeOfMemberInMemberForm g vref
 
         let argInfos =
             // Check if the thing is really an instance member compiled as a static member
             // If so, the object argument counts as a normal argument in the compiled form
             if membInfo.MemberFlags.IsInstance && not (ValRefIsCompiledAsInstanceMember g vref) then
-                let _, origArgInfos, _, _ =
+                let struct (_, origArgInfos, _, _) =
                     GetValReprTypeInFSharpForm g valReprInfo vref.Type vref.Range
 
                 match origArgInfos with

@@ -542,7 +542,8 @@ module internal MemberRepresentation =
     // Pull apart the type for an F# value that represents an object model method. Do not strip off a 'unit' argument.
     // Review: Should GetMemberTypeInFSharpForm have any other direct callers?
     let GetMemberTypeInFSharpForm g (memberFlags: SynMemberFlags) arities ty m =
-        let tps, argInfos, retTy, retInfo = GetValReprTypeInFSharpForm g arities ty m
+        let struct (tps, argInfos, retTy, retInfo) =
+            GetValReprTypeInFSharpForm g arities ty m
 
         let argInfos =
             if memberFlags.IsInstance then
@@ -554,7 +555,7 @@ module internal MemberRepresentation =
             else
                 argInfos
 
-        tps, argInfos, retTy, retInfo
+        struct (tps, argInfos, retTy, retInfo)
 
     // Check that an F# value represents an object model method.
     // It will also always have an arity (inferred from syntax).
@@ -704,7 +705,7 @@ module internal MemberRepresentation =
             else v.MemberApparentEntity.Typars.Length
 
     let GetValReprTypeInCompiledForm g valReprInfo numEnclosingTypars ty m =
-        let tps, paramArgInfos, retTy, retInfo =
+        let struct (tps, paramArgInfos, retTy, retInfo) =
             GetValReprTypeInFSharpForm g valReprInfo ty m
 
         let witnessInfos = GetTraitWitnessInfosOfTypars g numEnclosingTypars tps
@@ -733,7 +734,7 @@ module internal MemberRepresentation =
     // logic such as determining if abstract methods have been implemented or not, and how
     // many arguments the method takes etc.
     let GetMemberTypeInMemberForm g memberFlags valReprInfo numEnclosingTypars ty m =
-        let tps, paramArgInfos, retTy, retInfo =
+        let struct (tps, paramArgInfos, retTy, retInfo) =
             GetMemberTypeInFSharpForm g memberFlags valReprInfo ty m
 
         let witnessInfos = GetTraitWitnessInfosOfTypars g numEnclosingTypars tps
@@ -751,7 +752,7 @@ module internal MemberRepresentation =
             | _ -> paramArgInfos
 
         let retTy = if isUnitTy g retTy then None else Some retTy
-        (tps, witnessInfos, paramArgInfos, retTy, retInfo)
+        struct (tps, witnessInfos, paramArgInfos, retTy, retInfo)
 
     let GetTypeOfMemberInMemberForm g (vref: ValRef) =
         //assert (not vref.IsExtensionMember)
@@ -801,7 +802,7 @@ module internal MemberRepresentation =
         let membInfo, valReprInfo = checkMemberVal v.MemberInfo v.ValReprInfo v.Range
         let numEnclosingTypars = CountEnclosingTyparsOfActualParentOfVal v
 
-        let _, _, arginfos, _, _ =
+        let struct (_, _, arginfos, _, _) =
             GetMemberTypeInMemberForm g membInfo.MemberFlags valReprInfo numEnclosingTypars v.Type v.Range
 
         arginfos
@@ -817,7 +818,7 @@ module internal MemberRepresentation =
         | SynMemberKind.PropertySet ->
             let numEnclosingTypars = CountEnclosingTyparsOfActualParentOfVal v
 
-            let _, _, arginfos, _, _ =
+            let struct (_, _, arginfos, _, _) =
                 GetMemberTypeInMemberForm g membInfo.MemberFlags valReprInfo numEnclosingTypars v.Type v.Range
 
             if not arginfos.IsEmpty && not arginfos.Head.IsEmpty then
@@ -827,7 +828,7 @@ module internal MemberRepresentation =
         | SynMemberKind.PropertyGet ->
             let numEnclosingTypars = CountEnclosingTyparsOfActualParentOfVal v
 
-            let _, _, _, retTy, _ =
+            let struct (_, _, _, retTy, _) =
                 GetMemberTypeInMemberForm g membInfo.MemberFlags valReprInfo numEnclosingTypars v.Type v.Range
 
             GetFSharpViewOfReturnType g retTy
@@ -843,7 +844,7 @@ module internal MemberRepresentation =
         | SynMemberKind.PropertySet ->
             let numEnclosingTypars = CountEnclosingTyparsOfActualParentOfVal v
 
-            let _, _, arginfos, _, _ =
+            let struct (_, _, arginfos, _, _) =
                 GetMemberTypeInMemberForm g membInfo.MemberFlags valReprInfo numEnclosingTypars v.Type v.Range
 
             if not arginfos.IsEmpty && not arginfos.Head.IsEmpty then

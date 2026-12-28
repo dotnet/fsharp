@@ -125,7 +125,12 @@ module internal FreeTypeVars =
 module internal MemberRepresentation =
 
     val GetMemberTypeInFSharpForm:
-        TcGlobals -> SynMemberFlags -> ValReprInfo -> TType -> range -> Typars * CurriedArgInfos * TType * ArgReprInfo
+        TcGlobals ->
+        SynMemberFlags ->
+        ValReprInfo ->
+        TType ->
+        range ->
+            struct (Typars * CurriedArgInfos * TType * ArgReprInfo)
 
     val checkMemberValRef: ValRef -> ValMemberInfo * ValReprInfo
 
@@ -149,10 +154,10 @@ module internal MemberRepresentation =
     // Members
     //-------------------------------------------------------------------------
 
-    val GetTypeOfMemberInFSharpForm: TcGlobals -> ValRef -> Typars * CurriedArgInfos * TType * ArgReprInfo
+    val GetTypeOfMemberInFSharpForm: TcGlobals -> ValRef -> struct (Typars * CurriedArgInfos * TType * ArgReprInfo)
 
     val GetTypeOfMemberInMemberForm:
-        TcGlobals -> ValRef -> Typars * TraitWitnessInfos * CurriedArgInfos * TType option * ArgReprInfo
+        TcGlobals -> ValRef -> struct (Typars * TraitWitnessInfos * CurriedArgInfos * TType option * ArgReprInfo)
 
     val GetMemberTypeInMemberForm:
         TcGlobals ->
@@ -161,7 +166,7 @@ module internal MemberRepresentation =
         int ->
         TType ->
         range ->
-            Typars * TraitWitnessInfos * CurriedArgInfos * TType option * ArgReprInfo
+            struct (Typars * TraitWitnessInfos * CurriedArgInfos * TType option * ArgReprInfo)
 
     /// Returns (parentTypars,memberParentTypars,memberMethodTypars,memberToParentInst,tinst)
     val PartitionValTyparsForApparentEnclosingType:
