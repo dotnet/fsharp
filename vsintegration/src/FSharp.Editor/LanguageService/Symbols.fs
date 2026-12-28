@@ -65,7 +65,7 @@ type FSharpSymbolUse with
                 else
                     let projects =
                         currentDocument.Project.Solution.GetDocumentIdsWithFSharpFileName(loc.FileName, this.Symbol.Assembly.SimpleName)
-                        |> Seq.map (fun x -> x.ProjectId)
+                        |> Seq.map _.ProjectId
                         |> Seq.distinct
                         |> Seq.map currentDocument.Project.Solution.GetProject
                         |> Seq.toList

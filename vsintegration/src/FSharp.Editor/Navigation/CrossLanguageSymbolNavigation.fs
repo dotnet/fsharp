@@ -50,8 +50,8 @@ type FSharpNavigableLocation(metadataAsSource: FSharpMetadataAsSourceService, sy
                     project.Solution.TryGetDocumentFromFSharpRange(symbolRange, project.Id)
 
                 match targetDoc with
-                | None -> return false
-                | Some targetDoc ->
+                | ValueNone -> return false
+                | ValueSome targetDoc ->
                     let! targetSource = targetDoc.GetTextAsync(cancellationToken)
                     let gtd = GoToDefinition(metadataAsSource)
 

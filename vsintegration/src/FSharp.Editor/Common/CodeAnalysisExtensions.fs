@@ -6,7 +6,7 @@ open FSharp.Compiler.Symbols
 open FSharp.Compiler.Text
 open System
 open System.Collections.Concurrent
-open System.Collections.Generic
+open System.Collections.Immutable
 open System.IO
 open System.Runtime.CompilerServices
 
@@ -21,23 +21,35 @@ let (|RootedFileName|MappedFileName|) (fileName: string) =
     with :? ArgumentException ->
         MappedFileName
 
-/// None where the name climbs above its start: what it denotes depends on the root a path map never records.
+/// The directories and the file a mapped name spells, read from its end. None where the name climbs above its start: what
+/// it denotes depends on the root a path map never records.
 let private mappedNameTail (fileName: string) =
-    let segments = ResizeArray<string>()
-    let mutable climbsAboveItsStart = false
+    let tail = Array.zeroCreate<char> (fileName.Length + 1)
+    let mutable start = tail.Length
+    let mutable rest = fileName.AsSpan()
+    let mutable parents = 0
 
-    for segment in fileName.Split([| '/'; '\\' |], StringSplitOptions.RemoveEmptyEntries) do
-        match segment with
-        | "." -> ()
-        | ".." when segments.Count > 0 -> segments.RemoveAt(segments.Count - 1)
-        | ".." -> climbsAboveItsStart <- true
-        | segment -> segments.Add segment
+    while not rest.IsEmpty do
+        let separator = rest.LastIndexOfAny('/', '\\')
+        let segment = rest.Slice(separator + 1)
+        rest <- rest.Slice(0, max 0 separator)
 
-    if climbsAboveItsStart || segments.Count = 0 then
+        if segment.SequenceEqual("..".AsSpan()) then
+            parents <- parents + 1
+        elif segment.IsEmpty || segment.SequenceEqual(".".AsSpan()) then
+            ()
+        elif parents > 0 then
+            parents <- parents - 1
+        else
+            start <- start - segment.Length
+            segment.CopyTo(tail.AsSpan start)
+            start <- start - 1
+            tail[start] <- Path.DirectorySeparatorChar
+
+    if parents > 0 || start = tail.Length then
         ValueNone
     else
-        let separator = string Path.DirectorySeparatorChar
-        ValueSome $"{separator}{String.Join(separator, segments)}"
+        ValueSome(String(tail, start, tail.Length - start))
 
 let private endsWithMappedName (path: string) (tail: string) =
     path.AsSpan().EndsWith(tail.AsSpan(), StringComparison.OrdinalIgnoreCase)
@@ -50,24 +62,25 @@ let isTheFileAt (path: string) (fileName: string) =
 
 /// One scan of the solution's documents per name: every link of a tooltip and every project searched asks again.
 let private documentsByMappedName =
-    ConditionalWeakTable<Solution, ConcurrentDictionary<string, DocumentId list>>()
+    ConditionalWeakTable<Solution, ConcurrentDictionary<string, ImmutableArray<DocumentId>>>()
 
-let private candidatesForMappedName (solution: Solution) (relative: string) =
+let private candidatesForMappedName (solution: Solution) (name: string) =
     let byName =
         documentsByMappedName.GetValue(solution, fun _ -> ConcurrentDictionary(StringComparer.OrdinalIgnoreCase))
 
     byName.GetOrAdd(
-        relative,
-        fun relative ->
-            match mappedNameTail relative with
-            | ValueNone -> []
+        name,
+        fun name ->
+            match mappedNameTail name with
+            | ValueNone -> ImmutableArray.empty
             | ValueSome tail ->
-                [
+                seq {
                     for project in solution.Projects do
                         for document in project.Documents do
                             if endsWithMappedName document.FilePath tail then
                                 document.Id
-                ]
+                }
+                |> Seq.toImmutableArray
     )
 
 type Project with
@@ -96,37 +109,43 @@ type Project with
         this.GetProjectIdsOfAllProjectsThisProjectDependsOn()
         |> Seq.map this.Solution.GetProject
 
-/// The assemblies the reader takes as binaries, which are the only ones whose files a path map leaves relative: the
+/// Whether the reader takes `assembly` as a binary. A path map leaves only the files of such an assembly relative: the
 /// sources of the reader and of the projects it references are on disk under their own paths.
-let private assembliesReadBy (reader: Project) =
-    [
-        for reference in reader.MetadataReferences do
-            match reference with
-            | :? PortableExecutableReference as file ->
-                match file.FilePath with
-                | null -> ()
-                | path -> Path.GetFileNameWithoutExtension path
-            | _ -> ()
-    ]
+let private readsAsBinary (reader: Project) (assembly: string) =
+    // Compared in place: a reader has hundreds of references, and few assemblies are ever asked about.
+    let isFileOfAssembly (path: string) =
+        let start = path.LastIndexOf '.' - assembly.Length
 
-let private documentsOfMappedName (solution: Solution) (relative: string) (declaringAssemblies: string list) =
-    let isDeclaredByAny (documentId: DocumentId) =
-        let assembly = solution.GetProject(documentId.ProjectId).AssemblyName
+        start > 0
+        && (path[start - 1] = '\\' || path[start - 1] = '/')
+        && String.Compare(path, start, assembly, 0, assembly.Length, StringComparison.OrdinalIgnoreCase) = 0
 
-        declaringAssemblies
-        |> List.exists (fun declarer -> String.Equals(declarer, assembly, StringComparison.OrdinalIgnoreCase))
+    reader.MetadataReferences
+    |> Seq.exists (function
+        | :? PortableExecutableReference as file ->
+            match file.FilePath with
+            | null -> false
+            | path -> isFileOfAssembly path
+        | _ -> false)
 
+/// The documents of the one file ending with the mapped `name` in the assemblies `isDeclarer` accepts: none where two files do.
+let private documentsOfMappedName (solution: Solution) (name: string) (isDeclarer: string -> bool) =
     let candidates =
-        candidatesForMappedName solution relative |> List.filter isDeclaredByAny
+        candidatesForMappedName solution name
+        |> Seq.filter (fun documentId -> isDeclarer (solution.GetProject(documentId.ProjectId).AssemblyName))
+        |> Seq.toImmutableArray
 
-    let distinctFiles =
-        HashSet(
-            candidates
-            |> List.map (fun documentId -> solution.GetDocument(documentId).FilePath),
-            StringComparer.OrdinalIgnoreCase
+    let isTheFirstFile (documentId: DocumentId) =
+        String.Equals(
+            solution.GetDocument(documentId).FilePath,
+            solution.GetDocument(candidates[0]).FilePath,
+            StringComparison.OrdinalIgnoreCase
         )
 
-    if distinctFiles.Count = 1 then candidates else []
+    if candidates |> Seq.forall isTheFirstFile then
+        candidates
+    else
+        ImmutableArray.empty
 
 type Solution with
 
@@ -150,9 +169,9 @@ type Solution with
     /// Try to get a project inside the solution using the project's id
     member self.TryGetProject(projId: ProjectId) =
         if self.ContainsProject projId then
-            Some(self.GetProject projId)
+            ValueSome(self.GetProject projId)
         else
-            None
+            ValueNone
 
     /// Returns the projectIds of all projects within this solution that directly reference the provided project
     member self.GetDependentProjects(projectId: ProjectId) =
@@ -179,54 +198,77 @@ type Solution with
 
     /// The documents of a range's file; for a mapped name, the one file ending with it in `declaringAssembly` or in an
     /// assembly `readBy` takes as a binary.
-    member self.GetDocumentIdsWithFSharpFileName(fileName: string, ?declaringAssembly: string, ?readBy: Project) =
+    member self.GetDocumentIdsWithFSharpFileName(fileName: string, [<Struct>] ?declaringAssembly: string, [<Struct>] ?readBy: Project) =
         match fileName with
-        | null -> []
-        | RootedFileName -> self.GetDocumentIdsWithFilePath(Path.GetFullPathSafe fileName) |> List.ofSeq
+        | null -> ImmutableArray.empty
+        | RootedFileName -> self.GetDocumentIdsWithFilePath(Path.GetFullPathSafe fileName)
         | MappedFileName ->
             match declaringAssembly, readBy with
-            | Some assembly, _ -> documentsOfMappedName self fileName [ assembly ]
-            | None, Some reader -> documentsOfMappedName self fileName (assembliesReadBy reader)
-            | None, None -> []
+            | ValueSome assembly, _ ->
+                documentsOfMappedName self fileName (fun name -> String.Equals(name, assembly, StringComparison.OrdinalIgnoreCase))
+            | ValueNone, ValueSome reader -> documentsOfMappedName self fileName (readsAsBinary reader)
+            | ValueNone, ValueNone -> ImmutableArray.empty
 
     /// Try to retrieve the corresponding DocumentId for the range's file in the solution
     /// and if a projectId is provided, only try to find the document within that project
     /// or a project referenced by that project
-    member self.TryGetDocumentIdFromFSharpRange(range: range, ?projectId: ProjectId, ?declaringAssembly: string) =
+    member self.TryGetDocumentIdFromFSharpRange(range: range, [<Struct>] ?projectId: ProjectId, [<Struct>] ?declaringAssembly: string) =
+        let documentIds =
+            self.GetDocumentIdsWithFSharpFileName(
+                range.FileName,
+                ?declaringAssembly = declaringAssembly,
+                ?readBy = (projectId |> ValueOption.bind self.TryGetProject)
+            )
 
-        let checkProjectId (docId: DocumentId) =
-            if projectId.IsSome then
-                docId.ProjectId = projectId.Value
-            else
-                false
         //The same file may be present in many projects. We choose one from current or referenced project.
-        let rec matchingDoc =
-            function
-            | [] -> None
-            | [ docId ] -> Some docId
-            | (docId: DocumentId) :: _ when checkProjectId docId -> Some docId
-            | docId :: tail ->
-                match projectId with
-                | Some projectId ->
-                    if self.GetDependentProjectIds docId.ProjectId |> Seq.contains projectId then
-                        Some docId
-                    else
-                        matchingDoc tail
-                | None -> Some docId
-
-        self.GetDocumentIdsWithFSharpFileName(
-            range.FileName,
-            ?declaringAssembly = declaringAssembly,
-            ?readBy = (projectId |> Option.bind self.TryGetProject)
-        )
-        |> matchingDoc
+        match projectId with
+        | ValueSome projectId when documentIds.Length > 1 ->
+            documentIds
+            |> Seq.tryFindV (fun documentId ->
+                documentId.ProjectId = projectId
+                || self.GetDependentProjectIds documentId.ProjectId |> Seq.contains projectId)
+            |> ValueOption.orElse (ValueSome documentIds[documentIds.Length - 1])
+        | _ -> documentIds |> ImmutableArray.tryHeadV
 
     /// Try to retrieve the corresponding Document for the range's file in the solution
     /// and if a projectId is provided, only try to find the document within that project
     /// or a project referenced by that project
-    member self.TryGetDocumentFromFSharpRange(range: range, ?projectId: ProjectId, ?declaringAssembly: string) =
+    member self.TryGetDocumentFromFSharpRange(range: range, [<Struct>] ?projectId: ProjectId, [<Struct>] ?declaringAssembly: string) =
         self.TryGetDocumentIdFromFSharpRange(range, ?projectId = projectId, ?declaringAssembly = declaringAssembly)
-        |> Option.map self.GetDocument
+        |> ValueOption.map self.GetDocument
+
+/// Whether `declared`, one name in a declaration's range, can declare `name`: a constructor is declared as `new`, a union
+/// case tester as its case, and a tooltip writes an attribute without its suffix.
+let private declares (name: ReadOnlySpan<char>) (declared: ReadOnlySpan<char>) =
+    declared.SequenceEqual name
+    || declared.SequenceEqual("new".AsSpan())
+    || (declared.Length = name.Length + "Attribute".Length
+        && declared.StartsWith(name, StringComparison.Ordinal)
+        && declared.EndsWith("Attribute".AsSpan(), StringComparison.Ordinal))
+    || (name.Length = "Is".Length + declared.Length
+        && name.StartsWith("Is".AsSpan(), StringComparison.Ordinal)
+        && name.EndsWith(declared, StringComparison.Ordinal))
+
+/// Whether the text of a declaration's range can declare `name`: a module's or an active pattern's range can hold several.
+let private spells (name: string) (declared: string) =
+    // Around an operator's or an active pattern's name, and before a typar's.
+    let marks = " ()'^".AsSpan()
+    let name = name.Replace("``", "").AsSpan().Trim marks
+    let declared = declared.Replace("``", "").AsSpan().Trim marks
+    let mutable rest = declared
+    let mutable found = declared.SequenceEqual name
+
+    while not found && not rest.IsEmpty do
+        let length =
+            match rest.IndexOfAny('.', '|') with
+            | -1 -> rest.Length
+            | separator -> separator
+
+        let part = rest.Slice(0, length).Trim marks
+        found <- not part.IsEmpty && declares name part
+        rest <- rest.Slice(min rest.Length (length + 1))
+
+    found
 
 type Document with
 
@@ -241,21 +283,10 @@ type Document with
                 | true, text -> text
                 | _ -> document.GetTextAsync().GetAwaiter().GetResult()
 
-            // A tooltip writes a typar with its tick and an attribute without its suffix.
-            let bare (identifier: string) =
-                identifier.Replace("``", "").Trim([| ' '; '('; ')'; '\''; '^' |])
-
             match RoslynHelpers.TryFSharpRangeToTextSpan(text, range) with
             | ValueSome span when span.End <= text.Length ->
-                let name = bare name
-                let declared = bare (text.ToString span)
-
-                // A constructor is declared as `new` and a union case tester as its case; a module's or an active
-                // pattern's range can hold several names.
-                declared = name
-                || declared.Split([| '.'; '|' |], StringSplitOptions.RemoveEmptyEntries)
-                   |> Seq.map bare
-                   |> Seq.exists (fun part -> part = name || part = $"{name}Attribute" || $"Is{part}" = name || part = "new")
+                let declared = text.ToString span
+                declared = name || declared |> spells name
             | _ -> false
 
     /// Whether this document can hold the declaration at `range` of `symbol`, used as `name`: a constructor called
