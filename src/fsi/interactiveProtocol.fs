@@ -136,8 +136,8 @@ type ExecutionResult =
         executedCode: string
 
         /// The assemblies that `#r` directives have loaded since the last result, packages and loaded files included.
-        /// Present after a failure too, because they stay in the session. The first result also has those of the
-        /// startup scripts.
+        /// An interaction that fails leaves none, but those before it in the code do: they stay in the session. The
+        /// first result also has those of the startup scripts.
         references: string[]
 
         /// The files that `#load` directives and packages have loaded since the last result, in compilation order.

@@ -518,6 +518,34 @@ let ``reports references although a later part of the input failed`` () =
         Assert.Equal<string[]>([| assembly |], result.references))
 
 [<Fact>]
+let ``does not report what an interaction that failed loaded`` () =
+    withInitializedSession (fun session ->
+        let script = temporaryPath ".fsx"
+        let assembly = typeof<StreamJsonRpc.JsonRpc>.Assembly.Location
+        let failing = $"#r @\"{assembly}\"\nlet x = missing"
+        let usage = "typeof<StreamJsonRpc.JsonRpc>.Name"
+        File.WriteAllText(script, failing)
+
+        try
+            for run in
+                [ fun () -> session.Execute failing
+                  fun () -> session.Request<ExecutionResult>(Methods.ExecuteFile, { path = script }) ] do
+                let result = run ()
+                Assert.False(succeeded result, describe session result)
+                Assert.Empty result.references
+                Assert.Empty result.sourceFiles
+                Assert.False(succeeded (session.Execute usage))
+
+            let result = session.Execute $"#r @\"{assembly}\"\n{usage}"
+            Assert.True(succeeded result, describe session result)
+            Assert.Equal<string[]>([| assembly |], result.references)
+        finally
+            try
+                File.Delete script
+            with _ ->
+                ())
+
+[<Fact>]
 let ``setPaths changes the working directory`` () =
     withInitializedSession (fun session ->
         let directory = temporaryPath ""
