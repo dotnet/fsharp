@@ -2,6 +2,7 @@
 module internal Microsoft.VisualStudio.FSharp.Editor.CodeAnalysisExtensions
 
 open Microsoft.CodeAnalysis
+open FSharp.Compiler.Symbols
 open FSharp.Compiler.Text
 open System
 open System.Collections.Concurrent
@@ -256,3 +257,13 @@ type Document with
                    |> Seq.map bare
                    |> Seq.exists (fun part -> part = name || part = $"{name}Attribute" || $"Is{part}" = name || part = "new")
             | _ -> false
+
+    /// Whether this document can hold the declaration at `range` of `symbol`, used as `name`: a constructor called
+    /// through an abbreviation is declared under the name of the type it constructs.
+    member document.CanDeclare(range: range, name: string, symbol: FSharpSymbol) =
+        document.CanDeclare(range, name)
+        || match symbol with
+           | :? FSharpMemberOrFunctionOrValue as constructor when constructor.IsConstructor ->
+               constructor.DeclaringEntity
+               |> Option.exists (fun entity -> document.CanDeclare(range, entity.DisplayName))
+           | _ -> false

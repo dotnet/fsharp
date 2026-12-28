@@ -5,10 +5,13 @@
 module FSharp.Editor.Tests.PathMapNavigationTests
 
 open System
+open System.Collections
 open System.IO
+open System.Reflection
 open System.Threading
 open Xunit
 open Microsoft.CodeAnalysis
+open Microsoft.CodeAnalysis.Text
 open Microsoft.VisualStudio.FSharp.Editor
 open Microsoft.VisualStudio.FSharp.Editor.CancellableTasks
 open FSharp.Compiler.EditorServices
@@ -229,8 +232,11 @@ let private mappedLibrary =
     SyntheticProject.Create(
         "External",
         { sourceFile "Library" [] with
-            SignatureFile = Custom $"{declarations}\nval value: int\n\ntype Plain =\n    new: unit -> Plain\n\ntype Alias = Plain"
-            Source = $"{declarations}\nlet value = 42\n\ntype Plain() = class end\n\ntype Alias = Plain"
+            SignatureFile =
+                Custom
+                    $"{declarations}\nval value: int\n\ntype Plain =\n    new: unit -> Plain\n\ntype Alias = Plain\n\ntype Pair =\n    new: int * int -> Pair\n    new: int -> Pair\n\ntype PairAlias = Pair"
+            Source =
+                $"{declarations}\nlet value = 42\n\ntype Plain() = class end\n\ntype Alias = Plain\n\ntype Pair(x: int, y: int) =\n    new(x) = Pair(x, x)\n    member _.Sum = x + y\n\ntype PairAlias = Pair"
         }
     )
 
@@ -244,7 +250,7 @@ let private consumer =
           { sourceFile "App" [] with
               SignatureFile = Custom $"val result: int\nval kind: {mappedLibrary.Name}.ModuleLibrary.Kind"
               Source =
-                  $"let result = {mappedLibrary.Name}.ModuleLibrary.value\nlet kind = {mappedLibrary.Name}.ModuleLibrary.Kind.A\nlet private circle = {mappedLibrary.Name}.ModuleLibrary.Circle(radius = 1.0)\nlet private isA = kind.IsA\nlet private plain = {mappedLibrary.Name}.ModuleLibrary.Alias()"
+                  $"let result = {mappedLibrary.Name}.ModuleLibrary.value\nlet kind = {mappedLibrary.Name}.ModuleLibrary.Kind.A\nlet private circle = {mappedLibrary.Name}.ModuleLibrary.Circle(radius = 1.0)\nlet private isA = kind.IsA\nlet private plain = {mappedLibrary.Name}.ModuleLibrary.Alias()\nlet private pair = {mappedLibrary.Name}.ModuleLibrary.PairAlias(1, 2)"
           }
       ) with
         OtherOptions = [ $"-r:{mappedAssembly}" ]
@@ -327,6 +333,7 @@ let ``goto definition into a mapped assembly stays external where`` (sourceLoade
 [<InlineData(true, "ModuleLibrary.Kind", "Kind", Label = "from a signature file, to the signature")>]
 [<InlineData(false, "kind.IsA", "A", Label = "a union case tester, to its case")>]
 [<InlineData(false, "ModuleLibrary.Alias", "Plain", Label = "a constructor called through an abbreviation, to the type it abbreviates")>]
+[<InlineData(false, "ModuleLibrary.PairAlias", "Pair", Label = "one of several constructors called through an abbreviation")>]
 let ``goto definition into a mapped assembly reaches the file of the origin's kind``
     (fromSignature: bool)
     (name: string)
@@ -362,13 +369,13 @@ let private declarationOf (names: string list) (solution: Solution) =
         |> Option.defaultWith (fun () -> failwith $"the consumer does not use %A{names}")
 
     match checkResults.GetDeclarationLocation(linePosition.Line + 1, linePosition.Character + 1, line, names, false) with
-    | FindDeclResult.DeclFound range -> struct (range, symbolUse.Symbol.Assembly.SimpleName)
+    | FindDeclResult.DeclFound range -> struct (range, symbolUse.Symbol)
     | result -> failwith $"expected the declaration of %A{names}, got %A{result}"
 
 let private declarationSpans (solution: Solution) =
-    let struct (range, assembly) = declarationOf libraryValue solution
+    let struct (range, symbol) = declarationOf libraryValue solution
 
-    FSharpFindUsagesService.rangeToDocumentSpans (solution, range, "value", assembly)
+    FSharpFindUsagesService.rangeToDocumentSpans (solution, range, "value", symbol)
     |> CancellableTask.runSynchronouslyWithoutCancellation
 
 [<Fact>]
@@ -379,22 +386,47 @@ let ``find all references reports a mapped declaration only in the source of its
     let span = declarationSpans withSource.Value |> Array.exactlyOne
     Assert.Equal(mappedLibrary.GetFilePath "Library", span.Document.FilePath)
 
-let private findReferences (solution: Solution) =
+/// What the declaration reported for `name` spells in its source, empty for one that cannot be opened, and the number of
+/// references.
+let private findReferences (solution: Solution) (name: string) =
     let context, definitions, references =
         FindReferencesTests.FindReferences.getContext ()
 
     let document = consumerIn solution
 
-    FSharpFindUsagesService.findReferencedSymbolsAsync (document, lastCharacterOf document "ModuleLibrary.value", context, "test")
+    FSharpFindUsagesService.findReferencedSymbolsAsync (document, lastCharacterOf document name, context, "test")
     |> CancellableTask.runSynchronouslyWithoutCancellation
 
-    struct (definitions.Count, references.Count)
+    let property (name: string) (value: obj) =
+        value.GetType().GetProperty(name, BindingFlags.Instance ||| BindingFlags.Public ||| BindingFlags.NonPublic).GetValue value
+
+    let declared =
+        Seq.exactlyOne definitions
+        |> property "RoslynDefinitionItem"
+        |> property "SourceSpans"
+        :?> IEnumerable
+        |> Seq.cast<obj>
+        |> Seq.map (fun span ->
+            let document = span |> property "Document" :?> Document
+            let span = span |> property "SourceSpan" :?> TextSpan
+            document.GetTextAsync(CancellationToken.None).Result.ToString span)
+        |> String.concat ";"
+
+    struct (declared, references.Count)
 
 [<Theory>]
-[<InlineData(false, 1, 1, Label = "the declaration and the consumer's use; an unrelated file ending as the name does is left out")>]
-[<InlineData(true, 1, 3, Label = "the library's own two uses too: the project holding the assembly as a file is searched")>]
-let ``find all references on a mapped symbol reports`` (sourceLoaded: bool) (definitions: int) (references: int) =
-    Assert.Equal(struct (definitions, references), findReferences (mappedSolution sourceLoaded))
+[<InlineData(false, "", 1, Label = "the assembly and the consumer's use; an unrelated file ending as the name does is left out")>]
+[<InlineData(true, "value", 3, Label = "the library's own two uses too: the project holding the assembly as a file is searched")>]
+let ``find all references on a mapped symbol reports`` (sourceLoaded: bool) (declared: string) (references: int) =
+    Assert.Equal(struct (declared, references), findReferences (mappedSolution sourceLoaded) "ModuleLibrary.value")
+
+[<Theory>]
+[<InlineData("kind.IsA", "A", Label = "a union case tester")>]
+[<InlineData("ModuleLibrary.Alias", "Plain", Label = "a constructor called through an abbreviation")>]
+[<InlineData("ModuleLibrary.PairAlias", "Pair", Label = "one of several constructors called through an abbreviation")>]
+let ``find all references reports a mapped declaration that spells another name`` (name: string) (expected: string) =
+    let struct (declared, _) = findReferences withSource.Value name
+    Assert.Equal(expected, declared)
 
 [<Fact>]
 let ``a quick info link reaches the mapped source of an assembly the project reads`` () =
@@ -456,4 +488,4 @@ let ``find all references on a mapped symbol leaves out a C# project that reads 
     let workspace = solution.Workspace :?> AdhocWorkspace
     workspace.AddProject cSharpReader |> ignore
 
-    Assert.Equal(struct (1, 3), findReferences workspace.CurrentSolution)
+    Assert.Equal(struct ("value", 3), findReferences workspace.CurrentSolution "ModuleLibrary.value")
