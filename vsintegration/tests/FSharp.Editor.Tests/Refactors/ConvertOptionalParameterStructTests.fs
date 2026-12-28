@@ -230,15 +230,15 @@ let ``Optional arguments at call sites follow the conversion`` (_scenario: strin
     assertRefactored "?" before after
 
 [<Fact>]
-let ``Overload that differs in another parameter does not block the conversion`` () =
+let ``Overload whose argument keeps the current kind does not block the conversion`` () =
     let before =
         """type Counter() =
-    static member Next(start: int, [<Struct>] ?step: int) = start + defaultValueArg step 1
+    static member Next(start: int, ?step: int) = start + defaultArg step 1
     static member Next(start: string, ?step: int) = start.Length + defaultArg step 1"""
 
     let after =
         """type Counter() =
-    static member Next(start: int, [<Struct>] ?step: int) = start + defaultValueArg step 1
+    static member Next(start: int, ?step: int) = start + defaultArg step 1
     static member Next(start: string, [<Struct>] ?step: int) = start.Length + defaultValueArg step 1"""
 
     assertRefactored "?step: int) = start.Length" before after
@@ -345,6 +345,21 @@ type C() =
              """type C() =
     static member M(a: int64, ?x: int) = 0
     static member M(a: int, [<Struct>] ?x: string) = 1""",
+             "?x: int")>]
+[<InlineData("overloads int32 widens to",
+             """type C() =
+    static member M(a: int64, ?x: int) = 0
+    static member M(a: float, [<Struct>] ?x: string) = 1""",
+             "?x: int")>]
+[<InlineData("overload whose named parameters are in another order",
+             """type C() =
+    static member M(a: int, b: string, ?x: int) = 0
+    static member M(b: string, a: int, [<Struct>] ?x: int) = 1""",
+             "?x: int")>]
+[<InlineData("overload of another type, which an inferred argument does not choose",
+             """type C() =
+    static member M(a: bool, ?x: int) = 0
+    static member M(a: string, [<Struct>] ?x: string) = 1""",
              "?x: int")>]
 [<InlineData("parameter rebound by a match",
              """type C() =
