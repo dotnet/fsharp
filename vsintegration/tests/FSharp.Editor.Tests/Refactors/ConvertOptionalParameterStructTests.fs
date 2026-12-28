@@ -1,6 +1,7 @@
 module FSharp.Editor.Tests.Refactors.ConvertOptionalParameterStructTests
 
 open System
+open System.IO
 open System.Threading
 open System.Threading.Tasks
 
@@ -14,6 +15,7 @@ open Microsoft.VisualStudio.FSharp.Editor.CancellableTasks
 
 open Xunit
 
+open FSharp.Compiler.CodeAnalysis
 open FSharp.Compiler.Diagnostics
 
 open FSharp.Editor.Tests.Helpers
@@ -389,6 +391,71 @@ let ``Value option is not offered before F# 10`` () =
         new TestContext(RoslynTestHelpers.CreateSolution(counter, extraFSharpProjectOtherOptions = [| "--langversion:9.0" |]))
 
     Assert.Empty(actionsIn context counter "?x")
+
+[<Fact>]
+let ``No action when a library that only a dependent project references constrains the member name`` () =
+    let folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName()))
+    let librarySource = Path.Combine(folder.FullName, "Third.fs")
+    let library = Path.Combine(folder.FullName, "Third.dll")
+
+    File.WriteAllText(
+        librarySource,
+        """module Third
+
+let inline half (x: ^T) : ^T = (^T : (static member DivideByTwo: ^T * int -> ^T) (x, 2))
+"""
+    )
+
+    let diagnostics, _ =
+        FSharpChecker.Create().Compile [| "fsc.exe"; "--target:library"; "--out:" + library; librarySource |]
+        |> Async.RunSynchronously
+
+    Assert.Empty(diagnostics |> Array.filter (fun diagnostic -> diagnostic.Severity = FSharpDiagnosticSeverity.Error))
+
+    let code =
+        """module Declaring
+
+type V() =
+    static member DivideByTwo(v: V, ?n: int) = v
+"""
+
+    let declaringId = ProjectId.CreateNewId()
+    let dependentId = ProjectId.CreateNewId()
+
+    let declaring =
+        RoslynTestHelpers.CreateProjectInfo
+            declaringId
+            "C:\\declaring.fsproj"
+            [ RoslynTestHelpers.CreateDocumentInfo declaringId "C:\\declaring.fs" code ]
+
+    let dependent =
+        (RoslynTestHelpers.CreateProjectInfo
+            dependentId
+            "C:\\dependent.fsproj"
+            [
+                RoslynTestHelpers.CreateDocumentInfo dependentId "C:\\dependent.fs" "module Dependent"
+            ])
+            .WithProjectReferences([ ProjectReference declaringId ])
+            .WithMetadataReferences([ MetadataReference.CreateFromFile library ])
+
+    let solution = RoslynTestHelpers.CreateSolution [ declaring; dependent ]
+    use _ = solution.Workspace
+
+    for projectId, path in
+        [
+            declaringId, "C:\\declaring.fs"
+            dependentId, "C:\\dependent.fs"
+        ] do
+        RoslynTestHelpers.SetProjectOptions
+            projectId
+            solution
+            { RoslynTestHelpers.DefaultProjectOptions with
+                SourceFiles = [| path |]
+            }
+
+    let document = solution.GetProject(declaringId).Documents |> Seq.exactlyOne
+
+    Assert.Empty(actionsOf document (caretAt code "?n"))
 
 [<Theory>]
 [<InlineData("--langversion:9.0", 0)>]

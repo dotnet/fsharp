@@ -1,4 +1,4 @@
-﻿// Copyright (c) Microsoft Corporation.  All Rights Reserved.  See License.txt in the project root for license information.
+// Copyright (c) Microsoft Corporation.  All Rights Reserved.  See License.txt in the project root for license information.
 
 namespace Microsoft.VisualStudio.FSharp.Editor
 
@@ -164,7 +164,7 @@ module internal SymbolHelpers =
     /// Whether a member constraint in the solution, or in a referenced F# assembly such as the one of `List.average`, names
     /// the member. A caller such as `(^T: (static member M: int -> int) 2)` states the signature of the member, and no use
     /// of the member leads to it.
-    let isNamedByMemberConstraint (memberName: string) (checkResults: FSharpCheckFileResults) (solution: Solution) =
+    let isNamedByMemberConstraint (memberName: string) (checkResults: FSharpCheckFileResults) (declaring: Project) =
         cancellableTask {
             let! cancellationToken = CancellableTask.getCancellationToken ()
 
@@ -172,11 +172,25 @@ module internal SymbolHelpers =
             let memberConstraint =
                 Regex($@"\(\s*(static\s+)?member\s+(``)?{Regex.Escape memberName}(``)?\s*:")
 
-            let mutable isNamed =
+            let isNamedByReference (checkResults: FSharpCheckFileResults) =
                 checkResults.ProjectContext.GetReferencedAssemblies()
                 |> Seq.exists (fun assembly ->
                     assembly.IsFSharp
                     && Seq.exists (declaresMemberConstraint memberName cancellationToken) assembly.Contents.Entities)
+
+            let solution = declaring.Solution
+            let mutable isNamed = isNamedByReference checkResults
+
+            // A project that sees the member can reference a constraining library the declaring one does not.
+            for projectId in solution.GetProjectDependencyGraph().GetProjectsThatTransitivelyDependOnThisProject declaring.Id do
+                let project = solution.GetProject projectId
+
+                if not isNamed && project.IsFSharp then
+                    match Seq.tryLast project.Documents with
+                    | Some document ->
+                        let! _, dependentResults = document.GetFSharpParseAndCheckResultsAsync(nameof isNamedByReference)
+                        isNamed <- isNamedByReference dependentResults
+                    | None -> ()
 
             for project in solution.Projects |> Seq.filter _.IsFSharp do
                 for document in project.Documents do

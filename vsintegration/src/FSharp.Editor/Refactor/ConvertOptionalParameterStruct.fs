@@ -737,7 +737,7 @@ type internal FSharpConvertOptionalParameterStructRefactoring [<ImportingConstru
                         match tryCreateAction document sourceText parseResults.ParseTree checkResults parameter cancellationToken with
                         | ValueSome action ->
                             let! isConstrained =
-                                SymbolHelpers.isNamedByMemberConstraint parameter.MemberName.idText checkResults document.Project.Solution
+                                SymbolHelpers.isNamedByMemberConstraint parameter.MemberName.idText checkResults document.Project
 
                             if not isConstrained then
                                 context.RegisterRefactoring action
