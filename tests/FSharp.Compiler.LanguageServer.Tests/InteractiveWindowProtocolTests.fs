@@ -2,6 +2,7 @@
 module LanguageServer.InteractiveWindowProtocolTests
 
 open System
+open System.Collections.Immutable
 open System.Diagnostics
 open System.IO
 open System.IO.Pipes
@@ -62,21 +63,21 @@ let private errors (rpc: JsonRpc) (uri: Uri) =
                 DocumentDiagnosticParams(TextDocument = TextDocumentIdentifier(Uri = uri))
             )
 
-        return [ for item in report.Items -> item.Code.Value.Second ]
+        return [| for item in report.Items -> item.Code.Value.Second |]
     }
 
 let private waitForErrors rpc uri expected =
     task {
         let clock = Stopwatch.StartNew()
         let! first = errors rpc uri
-        let mutable actual: string list = first
+        let mutable actual = first
 
         while actual <> expected && clock.Elapsed < TimeSpan.FromSeconds 30. do
             do! Threading.Tasks.Task.Delay 100
             let! next = errors rpc uri
             actual <- next
 
-        Assert.Equal<string list>(expected, actual)
+        Assert.Equal<string>(expected, actual)
     }
 
 [<Fact>]
@@ -91,17 +92,18 @@ let ``A server that starts after the session hears all of it, and follows it fro
             let session = LanguageServerSession()
             session.AddInput uri
             session.Start(directory, [| "--define:FROM_OPTIONS" |])
-            session.AddSubmission("#load \"Lib.fsx\"\n;;", [||], [| library |])
-            session.AddSubmission("#if FROM_OPTIONS\nlet width = Lib.helper 1\n#endif\n;;", [||], [||])
+            session.AddSubmission("#load \"Lib.fsx\"\n;;", ImmutableArray.Empty, ImmutableArray.Create library)
+            session.AddSubmission("#if FROM_OPTIONS\nlet width = Lib.helper 1\n#endif\n;;", ImmutableArray.Empty, ImmutableArray.Empty)
             session.Connect(fun rpcMethod parameters -> rpc.NotifyWithParameterObjectAsync(rpcMethod, parameters).Wait())
 
             let item = TextDocumentItem(Uri = uri, LanguageId = "F#", Version = 1, Text = "let r: string = width")
             do! rpc.NotifyWithParameterObjectAsync(Methods.TextDocumentDidOpenName, DidOpenTextDocumentParams(TextDocument = item))
-            do! waitForErrors rpc uri [ "FS0001" ]
+            do! waitForErrors rpc uri [| "FS0001" |]
 
-            session.AddSubmission("let width = \"\";;", [||], [||])
-            do! waitForErrors rpc uri []
+            // What an fsi that does not report the lists leaves.
+            session.AddSubmission("let width = \"\";;", Unchecked.defaultof<_>, Unchecked.defaultof<_>)
+            do! waitForErrors rpc uri [||]
 
             session.Start(directory, [||])
-            do! waitForErrors rpc uri [ "FS0039" ]
+            do! waitForErrors rpc uri [| "FS0039" |]
         })

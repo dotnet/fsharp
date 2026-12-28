@@ -3,10 +3,15 @@
 namespace Microsoft.VisualStudio.FSharp.Interactive
 
 open System
+open System.Collections.Immutable
 
 /// Tells the language server what the F# Interactive session ran and which document is its input.
 [<Sealed>]
 type internal LanguageServerSession() =
+
+    /// An fsi from an older SDK does not report the lists, and a serializer cannot write an array without a value.
+    static let orEmpty (items: ImmutableArray<string>) =
+        if items.IsDefault then ImmutableArray.Empty else items
 
     let sessionId = Guid.NewGuid().ToString "N"
     let gate = obj ()
@@ -72,14 +77,14 @@ type internal LanguageServerSession() =
                 sendInput ())
 
     /// The code is what stays in the session. The references and files stay even if the code that follows them failed.
-    member _.AddSubmission(code: string, references: string[], sourceFiles: string[]) =
+    member _.AddSubmission(code: string, references: ImmutableArray<string>, sourceFiles: ImmutableArray<string>) =
         lock gate (fun () ->
             let parameters =
                 {|
                     sessionId = sessionId
                     code = code
-                    references = references
-                    sourceFiles = sourceFiles
+                    references = orEmpty references
+                    sourceFiles = orEmpty sourceFiles
                 |}
                 :> obj
 
