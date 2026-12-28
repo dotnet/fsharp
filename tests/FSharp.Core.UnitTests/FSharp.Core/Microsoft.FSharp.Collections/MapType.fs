@@ -394,7 +394,7 @@ type MapType() =
 module FSharpMap =
     [<Fact>]
     let ``Map.Create creates a map from a ReadOnlySpan`` () =
-        let expected = Map [ for i in 1..10 -> i, string i ]
+        let expected = Map [| for i in 1..10 -> i, string i |]
         let span = ReadOnlySpan [| for i in 10 .. -1 .. 1 -> KeyValuePair(i, string i) |]
         let actual = Map.Create span
         Assert.Equal<Map<int, string>>(expected, actual)
@@ -406,7 +406,7 @@ module FSharpMap =
 
     [<Fact>]
     let ``Map.Create keeps the last value of a repeated key`` () =
-        let expected = Map [ 1, "c"; 2, "b" ]
+        let expected = Map [| 1, "c"; 2, "b" |]
         let span = ReadOnlySpan [| KeyValuePair(1, "a"); KeyValuePair(2, "b"); KeyValuePair(1, "c") |]
         let actual = Map.Create span
         Assert.Equal<Map<int, string>>(expected, actual)
