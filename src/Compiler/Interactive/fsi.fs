@@ -1623,6 +1623,9 @@ type FsiDynamicCompilerState =
         // Why is this not in FsiOptions?
         timing: bool
         debugBreak: bool
+        // Latest first. Part of the state, so that an interaction that fails drops its own.
+        loadedReferences: string list
+        loadedSourceFiles: string list
     }
 
 let WithImplicitHome (tcConfigB, dir) f =
@@ -1828,9 +1831,6 @@ type internal FsiDynamicCompiler
     let mutable hasDelayedDependencyManagerText = false
 
     let mutable delayedReferences = ResizeArray<_>()
-
-    let loadedReferences = ResizeArray<string>()
-    let loadedSourceFiles = ResizeArray<string>()
 
     let generateDebugInfo = tcConfigB.debuginfo
 
@@ -2806,12 +2806,12 @@ type internal FsiDynamicCompiler
 
                 reraise ()
 
-        for resolution in resolutions do
-            loadedReferences.Add resolution.resolvedPath
-
         let istate =
             { addCcusToIncrementalEnv istate asms with
                 tcState = tcState.NextStateAfterIncrementalFragment(tcEnv)
+                loadedReferences =
+                    (istate.loadedReferences, resolutions)
+                    ||> List.fold (fun loaded resolution -> resolution.resolvedPath :: loaded)
             }
 
         istate
@@ -3048,14 +3048,11 @@ type internal FsiDynamicCompiler
             let istate =
                 fsiDynamicCompiler.EvalParsedSourceFiles(ctok, diagnosticsLogger, istate, inputs, m)
 
-            loadedSourceFiles.AddRange sourceFiles
-            istate
-
-    member _.TakeLoadedInputs() =
-        let inputs = struct (loadedReferences.ToArray(), loadedSourceFiles.ToArray())
-        loadedReferences.Clear()
-        loadedSourceFiles.Clear()
-        inputs
+            { istate with
+                loadedSourceFiles =
+                    (istate.loadedSourceFiles, sourceFiles)
+                    ||> List.fold (fun loaded file -> file :: loaded)
+            }
 
     member _.GetBoundValues istate =
         let cenv =
@@ -3225,6 +3222,8 @@ type internal FsiDynamicCompiler
             boundValues = NameMap.empty
             timing = false
             debugBreak = false
+            loadedReferences = []
+            loadedSourceFiles = []
         }
 
     member _.CurrentPartialAssemblySignature(istate) =
@@ -4428,6 +4427,17 @@ type FsiInteractionProcessor
 
     member _.ExecutedLength = executedLength
 
+    member _.TakeLoadedInputs() =
+        let taken = currState
+
+        currState <-
+            { currState with
+                loadedReferences = []
+                loadedSourceFiles = []
+            }
+
+        struct (taken.loadedReferences |> Seq.rev |> Seq.toArray, taken.loadedSourceFiles |> Seq.rev |> Seq.toArray)
+
     member _.EvalInteraction(ctok, sourceText, scriptFileName, diagnosticsLogger, ?cancellationToken) =
         let cancellationToken = defaultArg cancellationToken CancellationToken.None
         use _ = UseBuildPhase BuildPhase.Interactive
@@ -4464,14 +4474,12 @@ type FsiInteractionProcessor
                 if tokenizer.LexBuffer.IsPastEndOfStream then
                     executedLength <- sourceText.Length
                     istate, status
+                elif cancellationToken.IsCancellationRequested then
+                    istate, CtrlC
                 else
                     executedLength <- tokenizer.LexBuffer.EndPos.AbsoluteOffset
-
-                    if cancellationToken.IsCancellationRequested then
-                        istate, CtrlC
-                    else
-                        setCurrState istate
-                        run istate value
+                    setCurrState istate
+                    run istate value
             | _ -> istate, status
 
         run currState None |> commitResult
@@ -5017,7 +5025,8 @@ type FsiEvaluationSession
     /// A host calls this to get the active language ID if provided by fsi-server-lcid
     member _.LCID = fsiOptions.FsiLCID
 
-    member _.TakeLoadedInputs() = fsiDynamicCompiler.TakeLoadedInputs()
+    member _.TakeLoadedInputs() =
+        fsiInteractionProcessor.TakeLoadedInputs()
 
     member _.ExecutedLength = fsiInteractionProcessor.ExecutedLength
 
