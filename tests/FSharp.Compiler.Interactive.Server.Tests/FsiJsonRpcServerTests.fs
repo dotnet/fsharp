@@ -787,8 +787,8 @@ let ``a session loads each assembly of the copy in Visual Studio and needs no ot
             session.Execute
                 $"""
 System.AppDomain.CurrentDomain.GetAssemblies()
-|> Array.filter (fun assembly -> not assembly.IsDynamic && assembly.Location.Contains "{Path.GetFileName copy}")
-|> Array.map (fun assembly -> System.IO.Path.GetFileName assembly.Location)
+|> Seq.filter (fun assembly -> not assembly.IsDynamic && assembly.Location.Contains "{Path.GetFileName copy}")
+|> Seq.map (fun assembly -> System.IO.Path.GetFileName assembly.Location)
 |> fun names -> System.IO.File.WriteAllLines(@"{loaded}", names)
 """
 
