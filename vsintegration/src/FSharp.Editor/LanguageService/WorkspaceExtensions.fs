@@ -109,27 +109,17 @@ module internal ProjectSnapshotCache =
     let latest =
         ConcurrentDictionary<ProjectId, Project * VersionStamp * Set<string> * FSharpProjectOptions * FSharpProjectSnapshot>()
 
-    let mutable private removals = 0
-
-    let removalsSoFar () =
-        System.Threading.Volatile.Read &removals
-
-    let forget (projectId: ProjectId) =
+    let removeProject (projectId: ProjectId) =
         snapshots.Clear(fun key -> key = projectId)
         latest.TryRemove projectId |> ignore
 
-    let removeProject (projectId: ProjectId) =
-        System.Threading.Interlocked.Increment &removals |> ignore
-        forget projectId
-
     let clear () =
-        System.Threading.Interlocked.Increment &removals |> ignore
         snapshots.Clear()
         latest.Clear()
 
-    let isGone (project: Project) removalsAtStart =
-        removalsSoFar () <> removalsAtStart
-        || not (project.Solution.Workspace.CurrentSolution.ContainsProject project.Id)
+    /// `Solution.Version` changes with the list of projects only, also when a reload brings the same project ids back.
+    let isFromOutdatedSolution (project: Project) =
+        project.Solution.Version <> project.Solution.Workspace.CurrentSolution.Version
 
 [<AutoOpen>]
 module private CheckerExtensions =
@@ -193,7 +183,7 @@ module private CheckerExtensions =
 
         ReferenceStamps.changed stamps (getOnDiskReferences stamps options) oldSnapshot.ProjectSnapshot.ReferencesOnDisk
 
-    let createProjectSnapshot removalsAtStart (snapshotAccumulatorOpt) (project: Project) (options: FSharpProjectOptions option) =
+    let createProjectSnapshot (snapshotAccumulatorOpt) (project: Project) (options: FSharpProjectOptions option) =
         cancellableTask {
 
             let! options =
@@ -328,7 +318,7 @@ module private CheckerExtensions =
             let latestSnapshotData =
                 project, projectVersion, referenceVersions, options, newSnapshot
 
-            if not (ProjectSnapshotCache.isGone project removalsAtStart) then
+            if not (ProjectSnapshotCache.isFromOutdatedSolution project) then
                 ProjectSnapshotCache.latest.AddOrUpdate(project.Id, latestSnapshotData, (fun _ _ -> latestSnapshotData))
                 |> ignore
 
@@ -344,24 +334,24 @@ module private CheckerExtensions =
                 member _.GetLabel() = project.FilePath
             }
 
-        async {
-            let removalsAtStart = ProjectSnapshotCache.removalsSoFar ()
+        let create =
+            async {
+                let! ct = Async.CancellationToken
 
-            try
                 return!
-                    ProjectSnapshotCache.snapshots.Get(
-                        key,
-                        async {
-                            let! ct = Async.CancellationToken
+                    createProjectSnapshot snapshotAccumulatorOpt project options ct
+                    |> Async.AwaitTask
+            }
 
-                            return!
-                                createProjectSnapshot removalsAtStart snapshotAccumulatorOpt project options ct
-                                |> Async.AwaitTask
-                        }
-                    )
-            finally
-                if ProjectSnapshotCache.isGone project removalsAtStart then
-                    ProjectSnapshotCache.forget project.Id
+        async {
+            if ProjectSnapshotCache.isFromOutdatedSolution project then
+                return! create
+            else
+                try
+                    return! ProjectSnapshotCache.snapshots.Get(key, create)
+                finally
+                    if ProjectSnapshotCache.isFromOutdatedSolution project then
+                        ProjectSnapshotCache.removeProject project.Id
         }
 
     let getProjectSnapshotForDocument (document: Document, options: FSharpProjectOptions) =

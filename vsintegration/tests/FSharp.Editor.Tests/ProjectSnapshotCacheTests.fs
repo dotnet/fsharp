@@ -48,27 +48,40 @@ let private snapshotOf (project: Project) =
     project.GetFSharpProjectSnapshot()
     |> CancellableTask.start CancellationToken.None
 
-let private waitForRemovalsAfter (removalsBefore: int) (projectId: ProjectId) =
-    let removed () =
-        ProjectSnapshotCache.removalsSoFar () <> removalsBefore
-        && not (ProjectSnapshotCache.latest.ContainsKey projectId)
+#nowarn "44" // `RegisterWorkspaceChangedHandler` gives no order between handlers
 
-    Assert.True(SpinWait.SpinUntil(removed, TimeSpan.FromSeconds 60.))
+/// The handler registered here runs after the one that drops the snapshots.
+let private waitForRemovalIn (workspace: Workspace) (change: unit -> unit) =
+    use removed = new ManualResetEventSlim()
+
+    use _ =
+        workspace.WorkspaceChanged.Subscribe(fun args ->
+            match args.Kind with
+            | WorkspaceChangeKind.ProjectRemoved
+            | WorkspaceChangeKind.SolutionRemoved
+            | WorkspaceChangeKind.SolutionCleared -> removed.Set()
+            | _ -> ())
+
+    change ()
+    Assert.True(removed.Wait(TimeSpan.FromSeconds 60.))
+
+#warnon "44"
 
 let private removeFromWorkspace (project: Project) =
     let workspace = project.Solution.Workspace
-    let removalsBefore = ProjectSnapshotCache.removalsSoFar ()
-    Assert.True(workspace.TryApplyChanges(workspace.CurrentSolution.RemoveProject project.Id))
-    waitForRemovalsAfter removalsBefore project.Id
 
-let private reloadWorkspace (workspace: AdhocWorkspace) (projectInfo: ProjectInfo) =
-    let removalsBefore = ProjectSnapshotCache.removalsSoFar ()
-    workspace.ClearSolution()
+    waitForRemovalIn workspace (fun () -> Assert.True(workspace.TryApplyChanges(workspace.CurrentSolution.RemoveProject project.Id)))
 
-    workspace.AddSolution(SolutionInfo.Create(SolutionId.CreateNewId(), VersionStamp.Create(), "test.sln", [ projectInfo ]))
-    |> ignore
+let private reloadWorkspace (project: Project) (projectInfo: ProjectInfo) =
+    let workspace = project.Solution.Workspace :?> AdhocWorkspace
 
-    waitForRemovalsAfter removalsBefore projectInfo.Id
+    waitForRemovalIn workspace (fun () ->
+        workspace.ClearSolution()
+
+        workspace.AddSolution(SolutionInfo.Create(SolutionId.CreateNewId(), VersionStamp.Create(), "test.sln", [ projectInfo ]))
+        |> ignore)
+
+    workspace.CurrentSolution.GetProject project.Id
 
 /// Runs `disturb` while the project's first snapshot request waits for the text of its document.
 let private snapshotBuiltWhile (disturb: Project -> ProjectInfo -> unit) =
@@ -119,9 +132,27 @@ let ``A snapshot being built when its project leaves the workspace is not kept``
 [<Fact>]
 let ``A snapshot being built when the solution is reloaded under the same project ids is not kept`` () : Task =
     task {
-        let! project, built =
-            snapshotBuiltWhile (fun project projectInfo -> reloadWorkspace (project.Solution.Workspace :?> AdhocWorkspace) projectInfo)
+        let! project, built = snapshotBuiltWhile (fun project projectInfo -> reloadWorkspace project projectInfo |> ignore)
 
         Assert.True(project.Solution.Workspace.CurrentSolution.ContainsProject project.Id)
         do! assertForgotten project built
+    }
+
+[<Fact>]
+let ``A project from before a reload keeps no snapshot and leaves the reloaded project's one alone`` () : Task =
+    task {
+        let _, projectInfo, outdated = createProjectWithGatedText Task.CompletedTask
+        let! _ = snapshotOf outdated
+        let reloaded = reloadWorkspace outdated projectInfo
+
+        let! _ = snapshotOf outdated
+        Assert.False(ProjectSnapshotCache.latest.ContainsKey outdated.Id)
+
+        let! first = snapshotOf reloaded
+        let! _ = snapshotOf outdated
+        let kept, _, _, _, _ = ProjectSnapshotCache.latest[outdated.Id]
+        Assert.Same(reloaded, kept)
+
+        let! again = snapshotOf reloaded
+        Assert.Same(first, again)
     }
