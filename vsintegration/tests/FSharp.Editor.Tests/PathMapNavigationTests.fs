@@ -103,13 +103,13 @@ let ``a range a path map left relative names its document, given the assembly de
 
     let documentId =
         solution.TryGetDocumentIdFromFSharpRange(range, declaringAssembly = library.Name)
-        |> Option.defaultWith (fun () -> failwith $"no document is named by {relative}")
+        |> ValueOption.defaultWith (fun () -> failwith $"no document is named by {relative}")
 
     Assert.Equal(real, solution.GetDocument(documentId).FilePath)
-    Assert.Equal(None, solution.TryGetDocumentIdFromFSharpRange range)
+    Assert.Equal(ValueNone, solution.TryGetDocumentIdFromFSharpRange range)
 
     for _ in 1..2 do // the second answers come from the solution's cache
-        Assert.Equal<DocumentId list>([ documentId ], reached relative)
+        Assert.Equal<DocumentId>([ documentId ], reached relative)
         Assert.Empty(reached @".\Nowhere\Nothing.fs")
 
 /// A solution of bare projects, written `Assembly=path;path|Assembly=path`.

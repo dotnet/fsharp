@@ -70,13 +70,13 @@ module internal SymbolHelpers =
             return symbolUses
         }
 
-    let getSymbolUsesInProjects (symbol: FSharpSymbol, projects: Project list, onFound: Document -> range -> CancellableTask<unit>) =
+    let getSymbolUsesInProjects (symbol: FSharpSymbol, projects: Project seq, onFound: Document -> range -> CancellableTask<unit>) =
         // A C# project that reads the same binary has no F# snapshot to search.
-        let projects = projects |> List.filter _.IsFSharp
+        let projects = projects |> Seq.filter _.IsFSharp |> Seq.toArray
 
-        match projects with
-        | [] -> CancellableTask.singleton ()
-        | firstProject :: _ ->
+        match Array.tryHeadV projects with
+        | ValueNone -> CancellableTask.singleton ()
+        | ValueSome firstProject ->
             let isFastFindReferencesEnabled = firstProject.IsFastFindReferencesEnabled
 
             // TODO: this needs to use already boxed boolean instead of boxing it every time.
@@ -132,24 +132,23 @@ module internal SymbolHelpers =
             let solution = currentDocument.Project.Solution
 
             let declarations =
-                [
-                    for location in List.choose id [ symbol.DeclarationLocation; symbol.SignatureLocation ] do
-                        match solution.GetDocumentIdsWithFSharpFileName(location.FileName, symbol.Assembly.SimpleName) with
-                        | documentId :: _ ->
-                            let document = solution.GetDocument documentId
+                [| symbol.DeclarationLocation; symbol.SignatureLocation |]
+                |> Array.chooseV (function
+                    | Some location ->
+                        solution.GetDocumentIdsWithFSharpFileName(location.FileName, symbol.Assembly.SimpleName)
+                        |> ImmutableArray.tryHeadV
+                        |> ValueOption.map solution.GetDocument
+                        |> ValueOption.filter _.CanDeclare(location, symbol.DisplayName)
+                        |> ValueOption.map (fun document -> struct (location, document))
+                    | None -> ValueNone)
 
-                            if document.CanDeclare(location, symbol.DisplayName) then
-                                struct (location, document)
-                        | [] -> ()
-                ]
-
-            match declarations with
-            | [] -> ()
-            | struct (location, declaring) :: _ ->
+            match Array.tryHeadV declarations with
+            | ValueNone -> ()
+            | ValueSome(struct (location, declaring)) ->
                 let! declared = sourceSymbolAt declaring location symbol
 
                 let documents =
-                    [
+                    seq {
                         for struct (_, document) in declarations do
                             document
 
@@ -161,8 +160,8 @@ module internal SymbolHelpers =
                                 with
                                 | ValueSome id -> solution.GetDocument id
                                 | ValueNone -> ()
-                    ]
-                    |> List.distinctBy _.Id
+                    }
+                    |> Seq.distinctBy _.Id
 
                 for document in documents do
                     let! _, checkFileResults = document.GetFSharpParseAndCheckResultsAsync("findXmlDocUsesInDeclaringFiles")
@@ -222,27 +221,27 @@ module internal SymbolHelpers =
                     | Some assemblyPath -> ProjectFiltering.getProjectsReferencingAssembly assemblyPath currentDocument.Project.Solution
                     | None -> []
 
-                let projectsToCheck =
+                let projectsToCheck: Project seq =
                     match scope with
                     | Some(SymbolScope.CurrentDocument)
                     | Some(SymbolScope.SignatureAndImplementation) ->
                         // For current document or signature/implementation, just search current project
                         [ currentDocument.Project ]
                     | Some(SymbolScope.Projects(scopeProjects, false)) ->
-                        [
+                        seq {
                             for scopeProject in scopeProjects do
                                 yield scopeProject
                                 yield! scopeProject.GetDependentProjects()
 
                             yield! projectsHoldingTheAssembly ()
-                        ]
-                        |> List.distinct
+                        }
+                        |> Seq.distinct
                     | Some(SymbolScope.Projects(scopeProjects, true)) -> scopeProjects
                     // The symbol is declared in .NET framework, an external assembly or in a C# project within the solution.
                     // Optimization: Only search projects that reference the specific assembly
                     | None ->
                         match projectsHoldingTheAssembly () with
-                        | [] -> Seq.toList currentDocument.Project.Solution.Projects
+                        | [] -> currentDocument.Project.Solution.Projects
                         | referencingProjects -> referencingProjects
 
                 do! getSymbolUsesInProjects (symbolUse.Symbol, projectsToCheck, onFound)

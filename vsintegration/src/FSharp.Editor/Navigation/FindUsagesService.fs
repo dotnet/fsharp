@@ -84,13 +84,13 @@ module FSharpFindUsagesService =
 
                                 match Tokenizer.TryFSharpRangeToTextSpanForEditor(sourceText, range, symbolName) with
                                 | ValueSome fixedSpan when doc.CanDeclare(range, symbolName, symbol) ->
-                                    return Some(FSharpDocumentSpan(doc, fixedSpan))
-                                | _ -> return None
+                                    return ValueSome(FSharpDocumentSpan(doc, fixedSpan))
+                                | _ -> return ValueNone
                             }
                     }
                     |> CancellableTask.whenAll
 
-                return spans |> Array.choose id
+                return spans |> Array.chooseV id
             }
 
     let private symbolInAssembly (docId: string) (assembly: IAssemblySymbol) =

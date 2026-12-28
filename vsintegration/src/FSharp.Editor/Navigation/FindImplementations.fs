@@ -93,17 +93,18 @@ let private entityComparer =
 /// The projects compiling the file that declares the symbol or, for a symbol from an assembly, referencing it.
 let private declaringProjects (symbol: FSharpSymbol) (solution: Solution) =
     let inSolution =
-        symbol.ImplementationLocation
-        |> Option.orElse symbol.DeclarationLocation
-        |> Option.map (fun range ->
+        match symbol.ImplementationLocation |> Option.orElse symbol.DeclarationLocation with
+        | Some range ->
             solution.GetDocumentIdsWithFSharpFileName(range.FileName, symbol.Assembly.SimpleName)
-            |> List.map _.ProjectId)
-        |> Option.defaultValue []
+            |> Seq.map _.ProjectId
+            |> Seq.toArray
+        | None -> [||]
 
     match inSolution, symbol.Assembly.FileName with
-    | [], Some assemblyPath ->
+    | [||], Some assemblyPath ->
         ProjectFiltering.getProjectsReferencingAssembly assemblyPath solution
-        |> List.map _.Id
+        |> Seq.map _.Id
+        |> Seq.toArray
     | projectIds, _ -> projectIds
 
 /// The F# projects a type or member can be implemented in: the declaring projects and every project depending on them.
@@ -319,8 +320,8 @@ let private findMemberImplementations
                 |> Option.defaultValue declaringEntity.DeclarationLocation
 
             match solution.TryGetDocumentFromFSharpRange(declaration, declaringAssembly = declaringEntity.Assembly.SimpleName) with
-            | Some document -> searches[document.FilePath] <- struct (document, ValueNone)
-            | None -> ()
+            | ValueSome document -> searches[document.FilePath] <- struct (document, ValueNone)
+            | ValueNone -> ()
 
         for struct (document, site) in derived do
             match searches.TryGetValue document.FilePath with
@@ -397,8 +398,8 @@ let private slotsImplementedBy (overriding: FSharpMemberOrFunctionOrValue) (solu
         | None -> return []
         | Some range ->
             match solution.TryGetDocumentFromFSharpRange(range, declaringAssembly = overriding.Assembly.SimpleName) with
-            | None -> return []
-            | Some document ->
+            | ValueNone -> return []
+            | ValueSome document ->
                 match! tryCheckAsync document with
                 | ValueNone -> return []
                 | ValueSome checkResults ->
