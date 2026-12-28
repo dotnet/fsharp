@@ -1417,7 +1417,7 @@ module internal ExprRemapping =
 
         let tps, vsl, _ = stripTopLambdaNoTypes expr
         let fun_arity = vsl.Length
-        let dtys, _ = stripFunTyN g fun_arity (snd (tryDestForallTy g ty))
+        let struct (dtys, _) = stripFunTyN g fun_arity (snd (tryDestForallTy g ty))
         let partialArgAttribsL = Array.ofList partialArgAttribsL
         assert (List.length vsl = List.length dtys)
 

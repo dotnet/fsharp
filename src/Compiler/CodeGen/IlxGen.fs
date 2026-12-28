@@ -5219,7 +5219,7 @@ and GenIndirectCall cenv cgbuf eenv (funcTy, tyargs, curriedArgs, m) sequel =
         let formalRetTy, appBuilder =
             ((formalFuncTy, id), curriedArgs)
             ||> List.fold (fun (formalFuncTy, appBuilder) _ ->
-                let dty, rty = destFunTy cenv.g formalFuncTy
+                let struct (dty, rty) = destFunTy cenv.g formalFuncTy
                 (rty, (fun acc -> appBuilder (Apps_app(GenType cenv m feenv dty, acc)))))
 
         let ilxRetApps = Apps_done(GenType cenv m feenv formalRetTy)

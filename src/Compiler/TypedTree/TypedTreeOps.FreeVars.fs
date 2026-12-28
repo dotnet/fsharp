@@ -767,7 +767,7 @@ module internal MemberRepresentation =
         match v.ValReprInfo with
         | None -> error (InternalError("PartitionValTypars: not a top value", v.Range))
         | Some arities ->
-            let fullTypars, _ = destTopForallTy g arities v.Type
+            let struct (fullTypars, _) = destTopForallTy g arities v.Type
             let parent = v.MemberApparentEntity
             let parentTypars = parent.Typars
             let nparentTypars = parentTypars.Length
@@ -789,7 +789,7 @@ module internal MemberRepresentation =
         | None -> error (InternalError("PartitionValTypars: not a top value", v.Range))
         | Some arities ->
             if v.IsExtensionMember then
-                let fullTypars, _ = destTopForallTy g arities v.Type
+                let struct (fullTypars, _) = destTopForallTy g arities v.Type
                 Some([], [], fullTypars, emptyTyparInst, [])
             else
                 PartitionValTyparsForApparentEnclosingType g v

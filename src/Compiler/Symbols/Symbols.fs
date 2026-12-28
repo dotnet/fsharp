@@ -2678,7 +2678,7 @@ type FSharpMemberOrFunctionOrValue(cenv, d:FSharpMemberOrValData, item) =
             else makeReadOnlyCollection []
         | Some (ValReprInfo(_typars, curriedArgInfos, _retInfo)) ->
             let tau = v.TauType
-            let argTysl, _ = GetTopTauTypeInFSharpForm cenv.g curriedArgInfos tau range0
+            let struct (argTysl, _) = GetTopTauTypeInFSharpForm cenv.g curriedArgInfos tau range0
             let argTysl = if v.IsInstanceMember then argTysl.Tail else argTysl
             [ for argTys in argTysl do
                  yield
@@ -2730,7 +2730,7 @@ type FSharpMemberOrFunctionOrValue(cenv, d:FSharpMemberOrValData, item) =
         | Some (ValReprInfo(_typars, argInfos, retInfo)) ->
             let tau = v.TauType
             let m = defaultArg x.DeclarationLocationOpt range0
-            let _c, retTy = GetTopTauTypeInFSharpForm cenv.g argInfos tau m
+            let struct (_c, retTy) = GetTopTauTypeInFSharpForm cenv.g argInfos tau m
             FSharpParameter(cenv, retTy, retInfo, m)
 
 

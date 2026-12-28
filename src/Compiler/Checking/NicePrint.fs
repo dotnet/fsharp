@@ -1334,7 +1334,7 @@ module PrintTypes =
             layoutReturnType denv SimplifyTypes.typeSimplificationInfo0 retTy
         | Some (ValReprInfo(_typars, argInfos, _retInfo)) ->
             let tau = vref.TauType
-            let _c, retTy = GetTopTauTypeInFSharpForm denv.g argInfos tau Range.range0
+            let struct (_c, retTy) = GetTopTauTypeInFSharpForm denv.g argInfos tau Range.range0
             layoutReturnType denv SimplifyTypes.typeSimplificationInfo0 retTy
 
     let layoutAssemblyName _denv (ty: TType) =
@@ -1509,7 +1509,7 @@ module PrintTastMemberOrVals =
         let env = SimplifyTypes.CollectInfo true [tau] cxs
         let cxs = env.postfixConstraints
         let valReprInfo = arityOfValForDisplay v
-        let argInfos, retTy = GetTopTauTypeInFSharpForm denv.g valReprInfo.ArgInfos tau v.Range
+        let struct (argInfos, retTy) = GetTopTauTypeInFSharpForm denv.g valReprInfo.ArgInfos tau v.Range
         let nameL =
 
             v.DisplayName

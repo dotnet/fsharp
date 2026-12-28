@@ -2187,7 +2187,8 @@ and CheckOptimizeClosureIfNotInlinedAttribute cenv (v: Val) =
                     let m = match argInfo.Name with Some id -> id.idRange | None -> v.Range
                     checkLanguageFeatureError g.langVersion LanguageFeature.OptimizeClosureIfNotInlined m
                     let hasInlineIfLambda = ArgReprInfoHasWellKnownAttribute g WellKnownValAttributes.InlineIfLambdaAttribute argInfo
-                    let arity = List.length (fst (stripFunTyN g 6 argTy))
+                    let struct (domainTys, _) = stripFunTyN g 6 argTy
+                    let arity = List.length domainTys
                     let valid = v.ShouldInline && hasInlineIfLambda && List.isSingleton argGroup && arity >= 2 && arity <= 5
                     if not valid then
                         errorR(Error(FSComp.SR.tcOptimizeClosureIfNotInlinedRequiresInlineIfLambdaAndMultiArg(), m))

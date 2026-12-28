@@ -1055,7 +1055,7 @@ module internal TypeDecomposition =
         ty
         |> stripTyEqns g
         |> (function
-        | TType_fun(domainTy, rangeTy, _) -> (domainTy, rangeTy)
+        | TType_fun(domainTy, rangeTy, _) -> struct (domainTy, rangeTy)
         | _ -> failwith "destFunTy: not a function type")
 
     let destAnyTupleTy g ty =
@@ -1369,15 +1369,20 @@ module internal TypeDecomposition =
         | ValueSome(tcref, tinst) -> mkTyconRefInst tcref tinst
         | _ -> []
 
-    let domainOfFunTy g ty = fst (destFunTy g ty)
-    let rangeOfFunTy g ty = snd (destFunTy g ty)
+    let domainOfFunTy g ty =
+        let struct (domainTy, _) = destFunTy g ty
+        domainTy
+
+    let rangeOfFunTy g ty =
+        let struct (_, rangeTy) = destFunTy g ty
+        rangeTy
 
     let convertToTypeWithMetadataIfPossible g ty =
         if isAnyTupleTy g ty then
             let tupInfo, tupElemTys = destAnyTupleTy g ty
             mkOuterCompiledTupleTy g (evalTupInfoIsStruct tupInfo) tupElemTys
         elif isFunTy g ty then
-            let a, b = destFunTy g ty
+            let struct (a, b) = destFunTy g ty
             mkWoNullAppTy g.fastFunc_tcr [ a; b ]
         else
             ty

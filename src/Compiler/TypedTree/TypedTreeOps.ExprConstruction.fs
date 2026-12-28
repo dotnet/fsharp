@@ -681,7 +681,7 @@ module internal TypeTesters =
 
     let rec stripFunTy g ty =
         if isFunTy g ty then
-            let domainTy, rangeTy = destFunTy g ty
+            let struct (domainTy, rangeTy) = destFunTy g ty
             let more, retTy = stripFunTy g rangeTy
             domainTy :: more, retTy
         else
@@ -697,7 +697,7 @@ module internal TypeTesters =
                 if not (isFunTy g ty) then
                     failwith "reduceIteratedFunTy"
 
-                snd (destFunTy g ty))
+                rangeOfFunTy g ty)
             ty
             args
 
@@ -715,11 +715,11 @@ module internal TypeTesters =
         assert (n >= 0)
 
         if n > 0 && isFunTy g ty then
-            let d, r = destFunTy g ty
-            let more, retTy = stripFunTyN g (n - 1) r
-            d :: more, retTy
+            let struct (d, r) = destFunTy g ty
+            let struct (more, retTy) = stripFunTyN g (n - 1) r
+            struct (d :: more, retTy)
         else
-            [], ty
+            struct ([], ty)
 
     let tryDestAnyTupleTy g ty =
         if isAnyTupleTy g ty then
@@ -739,7 +739,7 @@ module internal TypeTesters =
     // A 'tau' type is one with its type parameters stripped off
     let GetTopTauTypeInFSharpForm g (curriedArgInfos: ArgReprInfo list list) tau m =
         let nArgInfos = curriedArgInfos.Length
-        let argTys, retTy = stripFunTyN g nArgInfos tau
+        let struct (argTys, retTy) = stripFunTyN g nArgInfos tau
 
         if nArgInfos <> argTys.Length then
             error (Error(FSComp.SR.tastInvalidMemberSignature (), m))
@@ -752,17 +752,17 @@ module internal TypeTesters =
                 | [ argInfo ] -> [ (argTy, argInfo) ]
                 | _ -> List.zip (destRefTupleTy g argTy) argInfos)
 
-        argTysl, retTy
+        struct (argTysl, retTy)
 
     let destTopForallTy g (ValReprInfo(ntps, _, _)) ty =
         let tps, tau = (if isNil ntps then [], ty else tryDestForallTy g ty)
         // tps may be have been equated to other tps in equi-recursive type inference. Normalize them here
         let tps = NormalizeDeclaredTyparsForEquiRecursiveInference g tps
-        tps, tau
+        struct (tps, tau)
 
     let GetValReprTypeInFSharpForm g (ValReprInfo(_, argInfos, retInfo) as valReprInfo) ty m =
-        let tps, tau = destTopForallTy g valReprInfo ty
-        let curriedArgTys, returnTy = GetTopTauTypeInFSharpForm g argInfos tau m
+        let struct (tps, tau) = destTopForallTy g valReprInfo ty
+        let struct (curriedArgTys, returnTy) = GetTopTauTypeInFSharpForm g argInfos tau m
         tps, curriedArgTys, returnTy, retInfo
 
     let IsCompiledAsStaticProperty g (v: Val) =
