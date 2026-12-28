@@ -37,7 +37,7 @@ type internal FSharpPersistentStorageConfiguration
 
         match
             $"{prefix}-{FSharpChecksum.Create fullPath}"
-            |> String.filter (invalidPathChars.Contains >> not)
+            |> String.filter (not << invalidPathChars.Contains)
         with
         | name when String.IsNullOrWhiteSpace name -> "None"
         | name -> name
@@ -62,28 +62,34 @@ type internal FSharpPersistentStorageConfiguration
                 ValueNone
         | _ -> ValueNone
 
+    /// A solution without a path of its own on disk, which nothing can be kept for.
+    [<return: Struct>]
+    static let (|Unsaved|_|) (solution: Solution) =
+        match solution.FilePath with
+        | null -> ValueSome()
+        | path when not (Path.IsPathRooted path) -> ValueSome()
+        | _ -> ValueNone
+
     /// Where the data of every solution goes instead of its state folder. Set by tests, which run without Visual
     /// Studio.
     member val CacheDirectory: string voption = ValueNone with get, set
 
     interface IFSharpPersistentStorageConfiguration with
+
         member this.TryGetStorageLocationAsync(solution, cancellationToken) =
             cancellableTask {
-                match solution.FilePath with
-                | null -> return ValueNone
-                | path when not (Path.IsPathRooted path) -> return ValueNone
-                | path ->
-                    match this.CacheDirectory, serviceProvider with
-                    | ValueSome directory, _ -> return ValueSome(Path.Combine(directory, safeName path, "v1"))
-                    | ValueNone, null -> return ValueNone
-                    | ValueNone, serviceProvider ->
-                        do! ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken)
-                        let stateFolder = stateFolderOf (serviceProvider.GetService typeof<SVsSolution>)
-                        do! TaskScheduler.Default.SwitchTo()
+                match solution, this.CacheDirectory, serviceProvider with
+                | Unsaved, _, _
+                | _, ValueNone, null -> return ValueNone
+                | _, ValueSome directory, _ -> return ValueSome(Path.Combine(directory, safeName solution.FilePath, "v1"))
+                | _, ValueNone, serviceProvider ->
+                    do! ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken)
+                    let stateFolder = stateFolderOf (serviceProvider.GetService typeof<SVsSolution>)
+                    do! TaskScheduler.Default.SwitchTo()
 
-                        return
-                            stateFolder
-                            |> ValueOption.map (fun folder -> Path.Combine(folder, "FSharp", "v1"))
+                    return
+                        stateFolder
+                        |> ValueOption.map (fun folder -> Path.Combine(folder, "FSharp", "v1"))
             }
             |> CancellableTask.start cancellationToken
 

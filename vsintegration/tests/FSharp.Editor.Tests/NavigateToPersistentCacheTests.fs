@@ -133,17 +133,18 @@ let private searchWhileLoading (service: IFSharpNavigateToSearchService) (projec
         do!
             (service :?> IFSharpAdvancedNavigateToSearchService)
                 .SearchCachedDocumentsAsync(
-                    project.Solution,
-                    ImmutableArray.Create project,
-                    ImmutableArray.Empty,
-                    pattern,
-                    service.KindsProvided,
-                    null,
-                    (fun results ->
-                        lock found (fun () -> found.AddRange results)
-                        Task.CompletedTask),
-                    (fun () -> Task.CompletedTask),
-                    CancellationToken.None
+                    solution = project.Solution,
+                    projects = ImmutableArray.Create project,
+                    priorityDocuments = ImmutableArray.Empty,
+                    searchPattern = pattern,
+                    kinds = service.KindsProvided,
+                    activeDocument = null,
+                    onResultsFound =
+                        (fun results ->
+                            lock found (fun () -> found.AddRange results)
+                            Task.CompletedTask),
+                    onProjectCompleted = (fun () -> Task.CompletedTask),
+                    cancellationToken = CancellationToken.None
                 )
 
         return found |> Seq.map _.Name |> Seq.toList
