@@ -14,10 +14,10 @@ type BlockStructureServiceTests() =
 
     let regionsOf (document: Document) =
         (FSharpBlockStructureService() :> IFSharpBlockStructureService)
-            .GetBlockStructureAsync(document, CancellationToken.None)
-            .GetAwaiter()
-            .GetResult()
-            .Spans
+        |> _.GetBlockStructureAsync(document, CancellationToken.None)
+        |> _.GetAwaiter()
+        |> _.GetResult()
+        |> _.Spans
         |> Seq.map _.TextSpan
 
     [<Fact>]
