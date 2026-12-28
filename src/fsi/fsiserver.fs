@@ -29,6 +29,7 @@ module FSharp.Compiler.Interactive.Server
 
 open System
 open System.Collections.Concurrent
+open System.Collections.Immutable
 open System.Diagnostics
 open System.IO
 open System.IO.Pipes
@@ -165,8 +166,8 @@ let private toExecutionResult
             | None -> Unchecked.defaultof<ExceptionInfo>
         values = values
         executedCode = ""
-        references = [||]
-        sourceFiles = [||]
+        references = ImmutableArray.Empty
+        sourceFiles = ImmutableArray.Empty
         workingDirectory = Directory.GetCurrentDirectory()
     }
 

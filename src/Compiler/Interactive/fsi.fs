@@ -14,6 +14,7 @@ do ()
 
 open System
 open System.Collections.Generic
+open System.Collections.Immutable
 open System.Diagnostics
 open System.Globalization
 open System.IO
@@ -1623,9 +1624,9 @@ type FsiDynamicCompilerState =
         // Why is this not in FsiOptions?
         timing: bool
         debugBreak: bool
-        // Latest first. Part of the state, so that an interaction that fails drops its own.
-        loadedReferences: string list
-        loadedSourceFiles: string list
+        // Part of the state, so that an interaction that fails drops its own.
+        loadedReferences: ImmutableArray<string>
+        loadedSourceFiles: ImmutableArray<string>
     }
 
 let WithImplicitHome (tcConfigB, dir) f =
@@ -2809,9 +2810,7 @@ type internal FsiDynamicCompiler
         let istate =
             { addCcusToIncrementalEnv istate asms with
                 tcState = tcState.NextStateAfterIncrementalFragment(tcEnv)
-                loadedReferences =
-                    (istate.loadedReferences, resolutions)
-                    ||> List.fold (fun loaded resolution -> resolution.resolvedPath :: loaded)
+                loadedReferences = istate.loadedReferences.AddRange(resolutions |> Seq.map _.resolvedPath)
             }
 
         istate
@@ -3049,9 +3048,7 @@ type internal FsiDynamicCompiler
                 fsiDynamicCompiler.EvalParsedSourceFiles(ctok, diagnosticsLogger, istate, inputs, m)
 
             { istate with
-                loadedSourceFiles =
-                    (istate.loadedSourceFiles, sourceFiles)
-                    ||> List.fold (fun loaded file -> file :: loaded)
+                loadedSourceFiles = istate.loadedSourceFiles.AddRange sourceFiles
             }
 
     member _.GetBoundValues istate =
@@ -3222,8 +3219,8 @@ type internal FsiDynamicCompiler
             boundValues = NameMap.empty
             timing = false
             debugBreak = false
-            loadedReferences = []
-            loadedSourceFiles = []
+            loadedReferences = ImmutableArray.empty
+            loadedSourceFiles = ImmutableArray.empty
         }
 
     member _.CurrentPartialAssemblySignature(istate) =
@@ -4432,11 +4429,11 @@ type FsiInteractionProcessor
 
         currState <-
             { currState with
-                loadedReferences = []
-                loadedSourceFiles = []
+                loadedReferences = ImmutableArray.empty
+                loadedSourceFiles = ImmutableArray.empty
             }
 
-        struct (taken.loadedReferences |> Seq.rev |> Seq.toArray, taken.loadedSourceFiles |> Seq.rev |> Seq.toArray)
+        struct (taken.loadedReferences, taken.loadedSourceFiles)
 
     member _.EvalInteraction(ctok, sourceText, scriptFileName, diagnosticsLogger, ?cancellationToken) =
         let cancellationToken = defaultArg cancellationToken CancellationToken.None

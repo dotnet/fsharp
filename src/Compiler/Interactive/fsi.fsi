@@ -3,6 +3,7 @@
 module public FSharp.Compiler.Interactive.Shell
 
 open System
+open System.Collections.Immutable
 open System.IO
 open System.Threading
 open FSharp.Compiler.CodeAnalysis
@@ -312,7 +313,7 @@ type FsiEvaluationSession =
 
     /// The assemblies and source files that directives have loaded since the last call, in the order they were loaded.
     /// Call it while nothing is evaluated.
-    member internal TakeLoadedInputs: unit -> struct (string[] * string[])
+    member internal TakeLoadedInputs: unit -> struct (ImmutableArray<string> * ImmutableArray<string>)
 
     /// How much of the text last passed to EvalInteraction ran to completion. The text may hold several interactions,
     /// and one that fails stops the rest. Call it while nothing is evaluated.
