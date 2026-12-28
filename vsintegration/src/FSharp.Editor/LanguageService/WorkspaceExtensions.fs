@@ -363,89 +363,31 @@ module private CheckerExtensions =
                     | FSharpCheckFileAnswer.Succeeded(checkFileResults) -> Some(parseResults, checkFileResults)
             }
 
-        /// Parse and check the source text from the Roslyn document with possible stale results.
-        member checker.ParseAndCheckDocumentWithPossibleStaleResults
-            (document: Document, options: FSharpProjectOptions, allowStaleResults: bool, userOpName: string)
-            =
-            cancellableTask {
-                let! ct = CancellableTask.getCancellationToken ()
-
-                let! sourceText = document.GetTextAsync(ct)
-                let! textVersion = document.GetTextVersionAsync(ct)
-
-                let filePath = document.FilePath
-                let textVersionHash = textVersion.GetHashCode()
-
-                let parseAndCheckFile =
-                    cancellableTask {
-                        let! (parseResults, checkFileAnswer) =
-                            checker.ParseAndCheckFileInProject(
-                                filePath,
-                                textVersionHash,
-                                sourceText.ToFSharpSourceText(),
-                                options,
-                                userOpName = userOpName
-                            )
-
-                        return
-                            match checkFileAnswer with
-                            | FSharpCheckFileAnswer.Aborted -> None
-                            | FSharpCheckFileAnswer.Succeeded(checkFileResults) -> Some(parseResults, checkFileResults)
-                    }
-
-                let tryGetFreshResultsWithTimeout () =
-                    cancellableTask {
-                        let! worker =
-                            Async.StartChild(
-                                async {
-                                    try
-                                        return! parseAndCheckFile
-                                    with _ ->
-                                        return None
-                                },
-                                millisecondsTimeout = document.Project.FSharpTimeUntilStaleCompletion
-                            )
-
-                        try
-                            return! worker
-                        with :? TimeoutException ->
-                            return None // worker is cancelled at this point, we cannot return it and wait its completion anymore
-                    }
-
-                if allowStaleResults then
-                    let! freshResults = tryGetFreshResultsWithTimeout ()
-
-                    let! results =
-                        match freshResults with
-                        | Some x -> CancellableTask.singleton (Some x)
-                        | None ->
-                            cancellableTask {
-                                match checker.TryGetRecentCheckResultsForFile(filePath, options, userOpName = userOpName) with
-                                | Some(parseResults, checkFileResults, _) -> return Some(parseResults, checkFileResults)
-                                | None -> return! parseAndCheckFile
-                            }
-
-                    return results
-                else
-                    return! parseAndCheckFile
-            }
-
         /// Parse and check the source text from the Roslyn document.
-        member checker.ParseAndCheckDocument
-            (document: Document, options: FSharpProjectOptions, userOpName: string, ?allowStaleResults: bool)
-            =
+        member checker.ParseAndCheckDocument(document: Document, options: FSharpProjectOptions, userOpName: string) =
             cancellableTask {
 
                 if checker.UsesTransparentCompiler then
                     return! checker.ParseAndCheckDocumentUsingTransparentCompiler(document, options, userOpName)
                 else
-                    let allowStaleResults =
-                        match allowStaleResults with
-                        | Some b -> b
-                        | _ -> document.Project.IsFSharpStaleCompletionResultsEnabled
+                    let! ct = CancellableTask.getCancellationToken ()
 
-                    return!
-                        checker.ParseAndCheckDocumentWithPossibleStaleResults(document, options, allowStaleResults, userOpName = userOpName)
+                    let! sourceText = document.GetTextAsync(ct)
+                    let! textVersion = document.GetTextVersionAsync(ct)
+
+                    let! parseResults, checkFileAnswer =
+                        checker.ParseAndCheckFileInProject(
+                            document.FilePath,
+                            textVersion.GetHashCode(),
+                            sourceText.ToFSharpSourceText(),
+                            options,
+                            userOpName = userOpName
+                        )
+
+                    return
+                        match checkFileAnswer with
+                        | FSharpCheckFileAnswer.Aborted -> None
+                        | FSharpCheckFileAnswer.Succeeded(checkFileResults) -> Some(parseResults, checkFileResults)
             }
 
 type Document with
@@ -524,7 +466,7 @@ type Document with
         cancellableTask {
             let! checker, _, _, projectOptions = this.GetFSharpCompilationOptionsAsync(userOpName)
 
-            match! checker.ParseAndCheckDocument(this, projectOptions, userOpName, allowStaleResults = false) with
+            match! checker.ParseAndCheckDocument(this, projectOptions, userOpName) with
             | Some results -> return results
             | _ -> return raise (OperationCanceledException("Unable to get FSharp parse and check results."))
         }
