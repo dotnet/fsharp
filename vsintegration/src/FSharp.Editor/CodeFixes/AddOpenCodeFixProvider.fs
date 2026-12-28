@@ -448,7 +448,23 @@ type internal AddOpenCodeFixProvider [<ImportingConstructor>] (assemblyContentPr
                     let outermostAutoOpen =
                         moduleSymbol.AutoOpenParent |> Option.defaultValue moduleSymbol.CleanedIdents
 
-                    if outermostAutoOpen.Length > 1 then
+                    let rec aroundAutoOpen (entity: FSharpEntity option) =
+                        match entity with
+                        | Some enclosing when enclosing.IsFSharpModule && enclosing.HasAttribute<AutoOpenAttribute>() ->
+                            aroundAutoOpen enclosing.DeclaringEntity
+                        | _ -> entity
+
+                    // `open` cannot name a module that requires qualified access, even to reach the AutoOpen modules in it.
+                    let isOpenable =
+                        match aroundAutoOpen moduleEntity.DeclaringEntity with
+                        | Some enclosing ->
+                            not (
+                                enclosing.IsFSharpModule
+                                && enclosing.HasAttribute<RequireQualifiedAccessAttribute>()
+                            )
+                        | None -> true
+
+                    if outermostAutoOpen.Length > 1 && isOpenable then
                         outermostAutoOpen[.. outermostAutoOpen.Length - 2]
 
                 moduleSymbol.CleanedIdents

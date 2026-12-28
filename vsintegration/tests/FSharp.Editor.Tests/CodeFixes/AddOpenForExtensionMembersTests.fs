@@ -359,6 +359,23 @@ module Use =
 """,
              [| "open Lib"; "open Lib.StringExtensions" |])
 
+            ("an AutoOpen module in a module that requires qualified access is opened by its own name",
+             """namespace Lib
+
+[<RequireQualifiedAccess>]
+module N =
+    [<AutoOpen>]
+    module M =
+        type System.String with
+            member s.Shout() = s.ToUpper()
+
+namespace App
+
+module Use =
+    let loud (s: string) = s.Shout()
+""",
+             [| "open Lib.N.M" |])
+
             ("the module of an F# static extension member",
              """module Module1
 
