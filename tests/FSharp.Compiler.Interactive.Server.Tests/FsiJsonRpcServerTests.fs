@@ -474,8 +474,8 @@ let ``reports the references and files that directives loaded`` () =
         try
             let loaded = session.Request<ExecutionResult>(Methods.ExecuteFile, { path = outer })
             Assert.True(succeeded loaded, describe session loaded)
-            Assert.Equal<string[]>([| inner; outer |], loaded.sourceFiles)
-            Assert.Equal<string[]>([| assembly |], loaded.references)
+            Assert.Equal<string>([| inner; outer |], loaded.sourceFiles)
+            Assert.Equal<string>([| assembly |], loaded.references)
 
             let next = session.Execute "1 + 1"
             Assert.Empty next.sourceFiles
@@ -515,7 +515,7 @@ let ``reports references although a later part of the input failed`` () =
         let assembly = typeof<FactAttribute>.Assembly.Location
         let result = session.Execute $"#r @\"{assembly}\";;\nmissing;;"
         Assert.False(succeeded result, describe session result)
-        Assert.Equal<string[]>([| assembly |], result.references))
+        Assert.Equal<string>([| assembly |], result.references))
 
 [<Fact>]
 let ``does not report what an interaction that failed loaded`` () =
@@ -538,7 +538,7 @@ let ``does not report what an interaction that failed loaded`` () =
 
             let result = session.Execute $"#r @\"{assembly}\"\n{usage}"
             Assert.True(succeeded result, describe session result)
-            Assert.Equal<string[]>([| assembly |], result.references)
+            Assert.Equal<string>([| assembly |], result.references)
         finally
             try
                 File.Delete script
