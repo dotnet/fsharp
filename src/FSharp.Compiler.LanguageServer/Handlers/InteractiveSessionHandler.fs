@@ -1,6 +1,7 @@
 namespace FSharp.Compiler.LanguageServer.Handlers
 
 open System
+open System.Collections.Immutable
 open System.Text.Json.Serialization
 open System.Threading
 open System.Threading.Tasks
@@ -33,7 +34,7 @@ type StartInteractiveSessionParams =
         /// Selects the SDK, through its global.json.
         workingDirectory: string
         /// The options F# Interactive was started with, such as --define and --langversion.
-        options: string[] | null
+        options: ImmutableArray<string> voption
     }
 
 [<CLIMutable>]
@@ -56,16 +57,14 @@ type AddInteractiveSubmissionParams =
         sessionId: string
         code: string
         /// The assemblies the directives in the code resolved to.
-        references: string[] | null
+        references: ImmutableArray<string> voption
         /// The files the directives in the code loaded, in compilation order.
-        sourceFiles: string[] | null
+        sourceFiles: ImmutableArray<string> voption
     }
 
 type InteractiveSessionHandler(sessions: InteractiveSessions, syntheticProjects: SyntheticProjects, logger: ILspLogger) =
-    let orEmpty (items: string[] | null) =
-        match items with
-        | null -> [||]
-        | items -> items
+    let orEmpty items =
+        items |> ValueOption.defaultValue ImmutableArray<string>.Empty
 
     /// A notification cannot return an error, and an exception from one that changes state stops the server. So one
     /// without a field that it needs is only logged.

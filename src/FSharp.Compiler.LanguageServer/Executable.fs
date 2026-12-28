@@ -4,6 +4,8 @@ open System
 open System.IO
 open System.IO.Pipes
 
+open Internal.Utilities.Library
+
 open StreamJsonRpc
 
 [<Literal>]
@@ -14,9 +16,9 @@ let private PipeOption = "--pipe="
 let private connect (argv: string[]) : struct (Stream * Stream) =
     match
         argv
-        |> Array.tryFind (fun argument -> argument.StartsWith(PipeOption, StringComparison.Ordinal))
+        |> Array.tryFindV (fun argument -> argument.StartsWith(PipeOption, StringComparison.Ordinal))
     with
-    | Some option ->
+    | ValueSome option ->
         let name = option.Substring(PipeOption.Length).Replace(@"\\.\pipe\", "")
 
         let pipe =
@@ -24,7 +26,7 @@ let private connect (argv: string[]) : struct (Stream * Stream) =
 
         pipe.Connect(TimeSpan.FromSeconds 30.)
         struct (pipe, pipe)
-    | None -> struct (Console.OpenStandardOutput(), Console.OpenStandardInput())
+    | ValueNone -> struct (Console.OpenStandardOutput(), Console.OpenStandardInput())
 
 [<EntryPoint>]
 let main argv =

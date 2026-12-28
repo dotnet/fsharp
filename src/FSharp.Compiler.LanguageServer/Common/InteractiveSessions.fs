@@ -4,12 +4,16 @@ open System
 open System.Collections.Generic
 open System.Collections.Immutable
 open System.IO
+open System.Linq
+open System.Text
 open System.Text.RegularExpressions
 open System.Threading
 open System.Threading.Tasks
 
 open Microsoft.CommonLanguageServerProtocol.Framework
 open Microsoft.VisualStudio.LanguageServer.Protocol
+
+open Internal.Utilities.Library
 
 open FSharp.Compiler.CodeAnalysis
 open FSharp.Compiler.CodeAnalysis.ProjectSnapshot
@@ -33,24 +37,26 @@ type internal InteractiveHistory =
         /// The number of modules in the source.
         Count: int
         Source: string
-        /// Latest first.
-        Opens: string list
+        /// In the order they take effect. A repeated one counts again, because it changes what shadows what.
+        Opens: ImmutableArray<string>
         /// The #I and #i directives, which say where later directives search.
-        SearchPaths: string list
-        References: string list
-        /// The files the interactions loaded with #load.
-        SourceFiles: string list
+        SearchPaths: ImmutableArray<string>
+        References: ImmutableArray<string>
+        /// The files the interactions loaded with #load, in compilation order.
+        SourceFiles: ImmutableArray<string>
     }
 
-    static member Empty =
+    static let empty =
         {
             Count = 0
             Source = "namespace global\n"
-            Opens = []
-            SearchPaths = []
-            References = []
-            SourceFiles = []
+            Opens = ImmutableArray.Empty
+            SearchPaths = ImmutableArray.Empty
+            References = ImmutableArray.Empty
+            SourceFiles = ImmutableArray.Empty
         }
+
+    static member Empty = empty
 
 module internal InteractiveHistory =
 
@@ -64,15 +70,17 @@ module internal InteractiveHistory =
 
     /// What precedes the text of the next input in the document that is checked. It ends with a line break.
     let header history =
-        let lines =
-            seq {
-                $"module {moduleName (history.Count + 1)}"
-                // The checker reads the directives of the input too.
-                yield! history.SearchPaths
-                yield! List.rev history.Opens
-            }
+        let builder =
+            StringBuilder("module ").Append(moduleName (history.Count + 1)).Append('\n')
 
-        String.Join("\n", lines) + "\n"
+        // The checker reads the directives of the input too.
+        for directive in history.SearchPaths do
+            builder.Append(directive).Append('\n') |> ignore
+
+        for line in history.Opens do
+            builder.Append(line).Append('\n') |> ignore
+
+        builder.ToString()
 
     /// The interactions of one input, which `;;` separates. Each keeps the columns it had.
     let interactions (options: FSharpParsingOptions) (text: string) =
@@ -87,36 +95,69 @@ module internal InteractiveHistory =
             , conditionalDefines = options.ConditionalDefines
         )
 
-        let lines = text.Split '\n'
+        let interactions = ImmutableArray.CreateBuilder<string>(ends.Count + 1)
+        let mutable line = 1
+        let mutable lineStart = 0
+        let mutable start = 0
+        let mutable startColumn = 0
 
-        let between (startLine, startColumn) (endLine, endColumn) =
-            lines[startLine..endLine]
-            |> Array.mapi (fun index line ->
-                let line =
-                    if startLine + index = endLine then
-                        line.Substring(0, endColumn)
-                    else
-                        line
+        for separator in ends do
+            while line < separator.Line do
+                lineStart <- text.IndexOf('\n', lineStart) + 1
+                line <- line + 1
 
-                if index = 0 then
-                    String(' ', startColumn) + line.Substring startColumn
-                else
-                    line)
+            let finish = lineStart + separator.Column
+            interactions.Add(String.Concat(String(' ', startColumn).AsSpan(), text.AsSpan(start, finish - start)))
+            start <- finish + 2
+            startColumn <- separator.Column + 2
 
-        [
-            let mutable start = (0, 0)
+        interactions.Add(String.Concat(String(' ', startColumn).AsSpan(), text.AsSpan start))
+        interactions.MoveToImmutable()
 
-            for separator in ends do
-                between start (separator.Line - 1, separator.Column)
-                start <- (separator.Line - 1, separator.Column + 2)
+    /// Appends the interaction as a module. Its last expression, if it starts at itStart, becomes the value of `it`.
+    let private appendModule
+        (source: StringBuilder)
+        (name: string)
+        (code: string)
+        (directiveLines: HashSet<int>)
+        column
+        (itStart: pos voption)
+        =
+        source.Append("module ").Append(name).Append(" =\n") |> ignore
+        let mutable line = 1
+        let mutable start = 0
 
-            between start (lines.Length - 1, lines[lines.Length - 1].Length)
-        ]
+        while start <= code.Length do
+            let length =
+                match code.IndexOf('\n', start) with
+                | -1 -> code.Length - start
+                | lineEnd -> lineEnd - start
 
-    let private addInteraction (checker: FSharpChecker) (options: FSharpParsingOptions) history (lines: string[]) =
+            // The indentation also lands in multi-line strings. Only their types matter here.
+            if not (directiveLines.Contains line) then
+                match itStart with
+                | ValueSome itStart when line = itStart.Line ->
+                    source
+                        // A comment can precede the expression on its line.
+                        .Append(' ', 4)
+                        .Append(code, start, itStart.Column)
+                        .Append('\n')
+                        .Append(' ', 4 + column)
+                        .Append("let it =\n")
+                        .Append(' ', 8 + itStart.Column)
+                        .Append(code, start + itStart.Column, length - itStart.Column)
+                    |> ignore
+                | ValueSome itStart when line > itStart.Line -> source.Append(' ', 8).Append(code, start, length) |> ignore
+                | _ -> source.Append(' ', 4).Append(code, start, length) |> ignore
+
+            source.Append('\n') |> ignore
+            line <- line + 1
+            start <- start + length + 1
+
+    let private addInteraction (checker: FSharpChecker) (options: FSharpParsingOptions) (source: StringBuilder) history (code: string) =
         async {
-            let source = SourceText.ofString (String.Join("\n", lines))
-            let! parsed = checker.ParseFile(options.SourceFiles[0], source, options, cache = false)
+            let text = SourceText.ofString code
+            let! parsed = checker.ParseFile(options.SourceFiles[0], text, options, cache = false)
 
             let declarations =
                 match parsed.ParseTree with
@@ -125,8 +166,10 @@ module internal InteractiveHistory =
                     |> List.collect (fun (SynModuleOrNamespace(decls = declarations)) -> declarations)
                 | ParsedInput.SigFile _ -> []
 
-            let opens = ResizeArray<string>()
+            let name = moduleName (history.Count + 1)
+            let opens = ResizeArray [ $"open {name}" ]
             let searchPaths = ResizeArray<string>()
+            let directiveLines = HashSet<int>()
             // Where the declarations start.
             let mutable column = ValueNone
 
@@ -136,73 +179,58 @@ module internal InteractiveHistory =
                 | SynModuleDecl.HashDirective(ParsedHashDirective(ident = name), range) ->
                     match name with
                     | "I"
-                    | "i" -> searchPaths.Add(source.GetSubTextFromRange range)
+                    | "i" -> searchPaths.Add(text.GetSubTextFromRange range)
                     | _ -> ()
 
-                    for line in range.StartLine - 1 .. range.EndLine - 1 do
-                        lines[line] <- ""
+                    directiveLines.UnionWith(seq { range.StartLine .. range.EndLine })
                 | _ ->
                     column <- column |> ValueOption.orElse (ValueSome declaration.Range.StartColumn)
 
                     match declaration with
-                    | SynModuleDecl.Open(_, range) -> opens.Add((source.GetSubTextFromRange range).Replace('\n', ' '))
+                    | SynModuleDecl.Open(_, range) -> opens.Add((text.GetSubTextFromRange range).Replace('\n', ' '))
                     | _ -> ()
 
             let history =
                 { history with
-                    SearchPaths = [ yield! history.SearchPaths; yield! searchPaths ]
+                    SearchPaths = history.SearchPaths.AddRange searchPaths
                 }
 
             match column with
             | ValueNone -> return history
             | ValueSome column ->
-                let count = history.Count + 1
-
                 let itStart =
-                    match List.tryLast declarations with
-                    | Some(SynModuleDecl.Expr(_, range)) -> ValueSome range.Start
+                    match List.tryLastV declarations with
+                    | ValueSome(SynModuleDecl.Expr(_, range)) -> ValueSome range.Start
                     | _ -> ValueNone
 
-                // The indentation also lands in multi-line strings. Only their types matter here.
-                let body =
-                    seq {
-                        $"module {moduleName count} ="
+                appendModule source name code directiveLines column itStart
 
-                        for index, line in Seq.indexed lines do
-                            match itStart with
-                            | ValueSome start when index = start.Line - 1 ->
-                                // A comment can precede the expression on its line.
-                                "    " + line.Substring(0, start.Column)
-                                String(' ', 4 + column) + "let it ="
-                                String(' ', 8 + start.Column) + line.Substring start.Column
-                            | ValueSome start when index >= start.Line -> "        " + line
-                            | _ -> "    " + line
-
-                        $"open {moduleName count}"
-                        yield! opens
-                    }
+                for line in opens do
+                    source.Append(line).Append('\n') |> ignore
 
                 return
                     { history with
-                        Count = count
-                        Source = history.Source + String.Join("\n", body) + "\n"
-                        Opens = [ yield! Seq.rev opens; $"open {moduleName count}"; yield! history.Opens ]
+                        Count = history.Count + 1
+                        Opens = history.Opens.AddRange opens
                     }
         }
 
     /// Adds an input that ran to completion.
-    let add checker options code references sourceFiles history =
+    let add checker options code (references: ImmutableArray<string>) (sourceFiles: ImmutableArray<string>) history =
         async {
+            // Only what is new: the source so far is long, and a builder would copy it twice.
+            let source = StringBuilder()
             let mutable history = history
 
             for interaction in interactions options code do
-                let! next = addInteraction checker options history interaction
+                let! next = addInteraction checker options source history interaction
                 history <- next
 
             return
                 { history with
-                    References = [ yield! history.References; yield! references ]
-                    SourceFiles = [ yield! history.SourceFiles; yield! sourceFiles ]
+                    Source = history.Source + source.ToString()
+                    References = history.References.AddRange references
+                    SourceFiles = history.SourceFiles.AddRange sourceFiles
                 }
         }
 
@@ -211,20 +239,22 @@ type private SessionInput =
         /// Not known before the client opens the document.
         Text: string voption
         /// The line of a directive that is still being typed.
-        HeldLine: int option
+        HeldLine: int voption
         /// The other directives, after the search paths of the session. Empty if there are none.
         Directives: string
         /// The script with these directives, once its references and files are known.
         Script: FSharpProjectSnapshot voption
     }
 
-    static member Empty =
+    static let empty =
         {
             Text = ValueNone
-            HeldLine = None
+            HeldLine = ValueNone
             Directives = ""
             Script = ValueNone
         }
+
+    static member Empty = empty
 
 type private InteractiveSession =
     {
@@ -280,12 +310,12 @@ type InteractiveSessions
     let tryFindInputLocked (uri: Uri) =
         if uri.IsFile then
             sessions
-            |> Seq.tryPick (fun (KeyValue(id, session)) ->
+            |> Seq.tryPickV (fun (KeyValue(id, session)) ->
                 match session.Inputs.TryGetValue uri.LocalPath with
-                | true, input -> Some(struct (id, session, input))
-                | _ -> None)
+                | true, input -> ValueSome(struct (id, session, input))
+                | _ -> ValueNone)
         else
-            None
+            ValueNone
 
     let editLocked session path text =
         workspace.Files.Edit(Uri path, InteractiveHistory.header session.History + text)
@@ -299,29 +329,24 @@ type InteractiveSessions
             editLocked session path text
             let script = input.Script |> ValueOption.defaultValue emptyScript
 
+            // Lazy: the configuration reads it once.
             let references =
-                [
-                    for reference in script.ReferencesOnDisk do
-                        reference.Path
-                    yield! session.History.References
-                ]
-                |> List.distinct
+                Enumerable.Union(script.ReferencesOnDisk |> Seq.map _.Path, session.History.References, pathComparer)
 
             let known = HashSet([ path ], pathComparer)
 
             let loaded =
                 input.Script |> ValueOption.map _.SourceFiles |> ValueOption.defaultValue [||]
 
+            // Not lazy: the workspace reads it twice, and each path passes the filter once.
             let sourceFiles =
-                [
-                    yield! session.History.SourceFiles |> List.filter known.Add
+                [|
+                    yield! session.History.SourceFiles |> Seq.filter known.Add
                     if session.History.Count > 0 then
                         session.HistoryPath
-                    for file in loaded do
-                        if known.Add file.FileName then
-                            file.FileName
+                    yield! loaded |> Seq.map _.FileName |> Seq.filter known.Add
                     path
-                ]
+                |]
 
             let identifier = projectOf session path
 
@@ -462,14 +487,14 @@ type InteractiveSessions
         workspace.Projects.Remove(projectOf session path)
 
     /// Starts a session, or starts it over after a reset. The inputs of the earlier one are forgotten.
-    member _.Start(id: string, workingDirectory: string, options: string[]) =
+    member _.Start(id: string, workingDirectory: string, options: ImmutableArray<string>) =
         let historyPath =
             Path.Combine(Path.GetTempPath(), "fsi-session-" + Guid.NewGuid().ToString("N"), "History.fsx")
 
         let parsingOptions, _ =
             workspace.Checker.GetParsingOptionsFromCommandLineArgs(
                 [ historyPath ],
-                List.ofArray options,
+                Seq.toList options,
                 isInteractive = true,
                 isEditing = true
             )
@@ -478,7 +503,7 @@ type InteractiveSessions
             {
                 HistoryPath = historyPath
                 ParsingOptions = parsingOptions
-                Options = options
+                Options = Seq.toArray options
                 EmptyScript = ValueNone
                 History = InteractiveHistory.Empty
                 Inputs = ImmutableDictionary.Create pathComparer
@@ -513,25 +538,20 @@ type InteractiveSessions
 
             // The text of an input is taken from its session: the workspace has it with the header.
             match tryFindInputLocked uri with
-            | Some(struct (owner, _, _)) when owner = id -> session
-            | Some(struct (owner, other, input)) ->
+            | ValueSome(struct (owner, _, _)) when owner = id -> session
+            | ValueSome(struct (owner, other, input)) ->
                 removeInputLocked owner other path
                 addWith input.Text
-            | None -> workspace.Files.GetFileContentIfOpen path |> ValueOption.ofOption |> addWith)
+            | ValueNone -> workspace.Files.GetFileContentIfOpen path |> ValueOption.ofOption |> addWith)
 
     /// Adds code the session ran to completion, with the references and files that its directives resolved to.
-    member _.AddSubmission(id: string, code: string, references: string[], sourceFiles: string[]) =
+    member _.AddSubmission(id: string, code: string, references: ImmutableArray<string>, sourceFiles: ImmutableArray<string>) =
         task {
             match lock gate (fun () -> sessions.TryGetValue id) with
             | true, session ->
                 let! history =
                     session.History
-                    |> InteractiveHistory.add
-                        workspace.Checker
-                        session.ParsingOptions
-                        (code.Replace("\r\n", "\n"))
-                        (List.ofArray references)
-                        (List.ofArray sourceFiles)
+                    |> InteractiveHistory.add workspace.Checker session.ParsingOptions (code.Replace("\r\n", "\n")) references sourceFiles
 
                 update id (fun session ->
                     // The search paths may be new.
@@ -547,7 +567,7 @@ type InteractiveSessions
     member _.Update(uri: Uri, text: string) =
         lock gate (fun () ->
             match tryFindInputLocked uri with
-            | Some(struct (id, session, previous)) ->
+            | ValueSome(struct (id, session, previous)) ->
                 let session = setText id session uri.LocalPath text
                 sessions[id] <- session
 
@@ -560,21 +580,21 @@ type InteractiveSessions
                     registerLocked session uri.LocalPath
 
                 true
-            | None -> false)
+            | ValueNone -> false)
 
     /// Forgets a closed document.
     member _.Remove(uri: Uri) =
         lock gate (fun () ->
             match tryFindInputLocked uri with
-            | Some(struct (id, session, _)) -> removeInputLocked id session uri.LocalPath
-            | None -> ())
+            | ValueSome(struct (id, session, _)) -> removeInputLocked id session uri.LocalPath
+            | ValueNone -> ())
 
     /// What precedes the client's text in the document that is checked: empty unless the document is an input.
     member internal _.HeaderOf(uri: Uri) =
         lock gate (fun () ->
             match tryFindInputLocked uri with
-            | Some(struct (_, session, _)) -> InteractiveHistory.header session.History
-            | None -> "")
+            | ValueSome(struct (_, session, _)) -> InteractiveHistory.header session.History
+            | ValueNone -> "")
 
     interface IOnServerShutdown with
         member _.ShutdownAsync() =
