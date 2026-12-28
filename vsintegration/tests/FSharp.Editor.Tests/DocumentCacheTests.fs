@@ -3,6 +3,7 @@
 namespace FSharp.Editor.Tests
 
 open System.Threading
+open System.Threading.Tasks
 open Xunit
 open Microsoft.CodeAnalysis
 open Microsoft.CodeAnalysis.Text
@@ -33,27 +34,24 @@ type DocumentCacheTests() =
 
         otherInfo.Id, targetInfo.Id, solution.Workspace
 
-    let tryGetValue (cache: DocumentCache<string>) document =
-        (cache.TryGetValueAsync document CancellationToken.None).GetAwaiter().GetResult()
-
-    let setValue (cache: DocumentCache<string>) document value =
-        (cache.SetAsync (document, value) CancellationToken.None).GetAwaiter().GetResult()
-
     [<Theory>]
     [<InlineData("nothing", true)>]
     [<InlineData("text of the other file", false)>]
     [<InlineData("name of the other file", false)>]
-    member _.``A cached value survives only while nothing about the project changes``(changed: string, survives: bool) =
-        use cache = new DocumentCache<string>("DocumentCacheTests")
-        let otherId, targetId, workspace = openTwoFileProject ()
-        let solution = workspace.CurrentSolution
-        setValue cache (solution.GetDocument targetId) "cached"
+    member _.``A cached value survives only while nothing about the project changes``(changed: string, survives: bool) : Task =
+        task {
+            use cache = new DocumentCache<string>("DocumentCacheTests")
+            let otherId, targetId, workspace = openTwoFileProject ()
+            let solution = workspace.CurrentSolution
+            do! cache.SetAsync (solution.GetDocument targetId, "cached") CancellationToken.None
 
-        let changedSolution =
-            match changed with
-            | "text of the other file" -> solution.WithDocumentText(otherId, SourceText.From "let value = 2")
-            | "name of the other file" -> solution.WithDocumentFilePath(otherId, @"C:\Renamed.fs")
-            | _ -> solution
+            let changedSolution =
+                match changed with
+                | "text of the other file" -> solution.WithDocumentText(otherId, SourceText.From "let value = 2")
+                | "name of the other file" -> solution.WithDocumentFilePath(otherId, @"C:\Renamed.fs")
+                | _ -> solution
 
-        let expected = if survives then ValueSome "cached" else ValueNone
-        Assert.Equal(expected, tryGetValue cache (changedSolution.GetDocument targetId))
+            let expected = if survives then ValueSome "cached" else ValueNone
+            let! actual = cache.TryGetValueAsync (changedSolution.GetDocument targetId) CancellationToken.None
+            Assert.Equal(expected, actual)
+        }

@@ -8,7 +8,7 @@ open Microsoft.CodeAnalysis
 open CancellableTasks
 
 [<Sealed; NoComparison; NoEquality>]
-type DocumentCache<'Value when 'Value: not struct>(name: string, ?cacheItemPolicy: CacheItemPolicy) =
+type DocumentCache<'Value when 'Value: not struct>(name: string, [<Struct>] ?cacheItemPolicy: CacheItemPolicy) =
 
     [<Literal>]
     let defaultSlidingExpiration = 2.
@@ -16,7 +16,7 @@ type DocumentCache<'Value when 'Value: not struct>(name: string, ?cacheItemPolic
     let cache = new MemoryCache(name)
 
     let policy =
-        defaultArg cacheItemPolicy (CacheItemPolicy(SlidingExpiration = (TimeSpan.FromSeconds defaultSlidingExpiration)))
+        defaultValueArg cacheItemPolicy (CacheItemPolicy(SlidingExpiration = (TimeSpan.FromSeconds defaultSlidingExpiration)))
 
     // Renaming another file changes its module name but moves neither version.
     static let filesStamp (project: Project) =
@@ -27,7 +27,7 @@ type DocumentCache<'Value when 'Value: not struct>(name: string, ?cacheItemPolic
         task {
             let! textVersion = doc.GetTextVersionAsync ct
             let! semanticVersion = doc.Project.GetDependentSemanticVersionAsync ct
-            return textVersion, semanticVersion, filesStamp doc.Project
+            return struct (textVersion, semanticVersion, filesStamp doc.Project)
         }
 
     static let tryGetCachedValueAsync (doc: Document, cache: MemoryCache, ct: CancellationToken) =
@@ -39,7 +39,7 @@ type DocumentCache<'Value when 'Value: not struct>(name: string, ?cacheItemPolic
 
                 match cache.Get(doc.Id.ToString()) with
                 | null -> return ValueNone
-                | :? ((VersionStamp * VersionStamp * int) * 'Value) as value ->
+                | :? (struct (VersionStamp * VersionStamp * int) * 'Value) as value ->
                     if fst value = version then
                         return ValueSome(snd value)
                     else

@@ -4,6 +4,7 @@ namespace FSharp.Editor.Tests
 
 open System
 open System.Collections.Generic
+open System.Collections.Immutable
 open System.Threading
 
 open Microsoft.CodeAnalysis
@@ -136,7 +137,7 @@ type SemanticClassificationServiceTests() =
 
         service.AddSemanticClassificationsAsync(document, span, result, CancellationToken.None).GetAwaiter().GetResult()
 
-        List.ofSeq result
+        result.ToImmutableArray()
 
     let classify document span =
         classifyWith (createClassificationService ()) document span
@@ -564,13 +565,13 @@ let result2 = s.(*2*)IsHyperbolicCaseWithLongName
     [<Fact>]
     member _.``Semantic classification computed for one span of an open document serves another span at the same version``() =
         let source =
-            [
+            [|
                 "type R = { Doop: int }"
                 "let r = { Doop = 12 }"
                 ""
                 "let mutable first = 12"
                 "let g () = first"
-            ]
+            |]
             |> String.concat "\n"
 
         let document = openDocument source
@@ -587,8 +588,8 @@ let result2 = s.(*2*)IsHyperbolicCaseWithLongName
         Assert.All(second, fun span -> Assert.True(spanB.Contains span.TextSpan))
 
         let uncachedCopy = openDocument source
-        Assert.Equal<ClassifiedSpan list>(classify uncachedCopy spanB, second)
-        Assert.Equal<ClassifiedSpan list>(first, classify document spanA)
+        Assert.Equal<ClassifiedSpan>(classify uncachedCopy spanB, second)
+        Assert.Equal<ClassifiedSpan>(first, classify document spanA)
 
     [<Fact>]
     member _.``Semantic classification serves the last good lookup when project options become unavailable``() =
@@ -634,10 +635,7 @@ let result2 = s.(*2*)IsHyperbolicCaseWithLongName
         Assert.False(isCachedAsUnopened document)
 
         let details =
-            Assert.Single(
-                events
-                |> Seq.filter (fun event -> event.Name.EndsWith("/addsemanticclassifications", StringComparison.Ordinal))
-            )
+            Assert.Single(events, fun event -> event.Name.EndsWith("/addsemanticclassifications", StringComparison.Ordinal))
 
         Assert.Equal(box "unavailable", details.Properties["dotnet.fsharp.outcome"])
 
@@ -677,7 +675,7 @@ let result2 = s.(*2*)IsHyperbolicCaseWithLongName
             |> RoslynTestHelpers.OpenDocument
 
         let classificationTypesOf document =
-            classifyAll document |> List.map _.ClassificationType
+            classifyAll document |> Seq.map _.ClassificationType
 
         Assert.Contains(inactiveClassification, classificationTypesOf document)
 
