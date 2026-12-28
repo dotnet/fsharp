@@ -39,7 +39,9 @@ type LanguageFeaturesHandler() =
             cancellableTask {
                 let telemetry = context.LspServices.GetRequiredService<ILspTelemetry>()
                 let uri = request.TextDocument.Uri
-                let projectContext = tryGetProjectContext request.TextDocument
+
+                let projectContext =
+                    tryGetProjectContext request.TextDocument |> Option.toValueOption
 
                 use _scope =
                     telemetry.ReportEventWithDuration(TelemetryEvents.GetDiagnostics, [| "uri_hash", hash uri :> obj |])
@@ -54,7 +56,7 @@ type LanguageFeaturesHandler() =
                         RelatedFullDocumentDiagnosticReport(
                             Items =
                                 (fsharpDiagnosticReport.Diagnostics
-                                 |> Array.map (_.ToVsDiagnostic(projects))
+                                 |> Seq.map (_.ToVsDiagnostic(projects))
                                  |> InteractiveInput.diagnostics header),
                             ResultId = fsharpDiagnosticReport.ResultId
                         )

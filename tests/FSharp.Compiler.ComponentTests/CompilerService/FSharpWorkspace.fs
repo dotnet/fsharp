@@ -86,7 +86,7 @@ let ``Open file in workspace`` () =
     // Retrieve the file snapshot from the project snapshot
     let fileSnapshot =
         projectSnapshot
-        |> Option.defaultWith (fun () -> failwith "Project snapshot not found")
+        |> ValueOption.defaultWith (fun () -> failwith "Project snapshot not found")
         |> _.SourceFiles
         |> Seq.find (fun f -> f.FileName = fileUri.LocalPath)
 
@@ -95,7 +95,7 @@ let ``Open file in workspace`` () =
 
     let fileSnapshot =
         projectSnapshot
-        |> Option.defaultWith (fun () -> failwith "Project snapshot not found")
+        |> ValueOption.defaultWith (fun () -> failwith "Project snapshot not found")
         |> _.SourceFiles
         |> Seq.find (fun f -> f.FileName = fileUri.LocalPath)
 
@@ -118,7 +118,7 @@ let ``Close file in workspace`` () =
 
     let projectSnapshot =
         workspace.Query.GetProjectSnapshotForFile(fileOnDisk)
-        |> Option.defaultWith (fun () -> failwith "Project snapshot not found")
+        |> ValueOption.defaultWith (fun () -> failwith "Project snapshot not found")
 
     let fileSnapshot =
         projectSnapshot.SourceFiles |> Seq.find (_.FileName >> (=) fileOnDisk.LocalPath)
@@ -129,7 +129,7 @@ let ``Close file in workspace`` () =
 
     let projectSnapshot =
         workspace.Query.GetProjectSnapshotForFile(fileOnDisk)
-        |> Option.defaultWith (fun () -> failwith "Project snapshot not found")
+        |> ValueOption.defaultWith (fun () -> failwith "Project snapshot not found")
 
     let fileSnapshot =
         projectSnapshot.SourceFiles |> Seq.find (_.FileName >> (=) fileOnDisk.LocalPath)
@@ -177,7 +177,7 @@ let ``Change file in workspace`` () =
 
     let projectSnapshot =
         workspace.Query.GetProjectSnapshotForFile(fileUri)
-        |> Option.defaultWith (fun () -> failwith "Project snapshot not found")
+        |> ValueOption.defaultWith (fun () -> failwith "Project snapshot not found")
 
     let fileSnapshot =
         projectSnapshot.SourceFiles |> Seq.find (_.FileName >> (=) fileUri.LocalPath)
