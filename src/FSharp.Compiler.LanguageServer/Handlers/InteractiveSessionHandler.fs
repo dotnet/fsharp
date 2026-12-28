@@ -44,6 +44,7 @@ type EndInteractiveSessionParams = { sessionId: string }
 type AddInteractiveInputParams =
     {
         sessionId: string
+        /// The file need not exist. Its folder is where relative paths in directives start.
         [<JsonConverter(typeof<AbsoluteUriConverter>)>]
         uri: Uri
     }
@@ -60,11 +61,21 @@ type AddInteractiveSubmissionParams =
         sourceFiles: string[] | null
     }
 
-type InteractiveSessionHandler(sessions: InteractiveSessions, syntheticProjects: SyntheticProjects) =
+type InteractiveSessionHandler(sessions: InteractiveSessions, syntheticProjects: SyntheticProjects, logger: ILspLogger) =
     let orEmpty (items: string[] | null) =
         match items with
         | null -> [||]
         | items -> items
+
+    /// A notification cannot return an error, and an exception from one that changes state stops the server. So one
+    /// without a field that it needs is only logged.
+    let handle (change: unit -> Task) : Task =
+        task {
+            try
+                do! change ()
+            with error ->
+                logger.LogException(error, "Ignored a notification about an F# Interactive session.", [||])
+        }
 
     interface IMethodHandler with
         member _.MutatesSolutionState = true
@@ -72,23 +83,28 @@ type InteractiveSessionHandler(sessions: InteractiveSessions, syntheticProjects:
     interface INotificationHandler<StartInteractiveSessionParams, FSharpRequestContext> with
         [<LanguageServerEndpoint(InteractiveMethods.StartSession, LanguageServerConstants.DefaultLanguageName)>]
         member _.HandleNotificationAsync(request: StartInteractiveSessionParams, _context, _cancellationToken: CancellationToken) =
-            sessions.Start(request.sessionId, request.workingDirectory, orEmpty request.options)
-            Task.CompletedTask
+            handle (fun () ->
+                sessions.Start(request.sessionId, request.workingDirectory, orEmpty request.options)
+                Task.CompletedTask)
 
     interface INotificationHandler<EndInteractiveSessionParams, FSharpRequestContext> with
         [<LanguageServerEndpoint(InteractiveMethods.EndSession, LanguageServerConstants.DefaultLanguageName)>]
         member _.HandleNotificationAsync(request: EndInteractiveSessionParams, _context, _cancellationToken: CancellationToken) =
-            sessions.End request.sessionId
-            Task.CompletedTask
+            handle (fun () ->
+                sessions.End request.sessionId
+                Task.CompletedTask)
 
     interface INotificationHandler<AddInteractiveInputParams, FSharpRequestContext> with
         [<LanguageServerEndpoint(InteractiveMethods.AddInput, LanguageServerConstants.DefaultLanguageName)>]
         member _.HandleNotificationAsync(request: AddInteractiveInputParams, _context, _cancellationToken: CancellationToken) =
-            // A document opened before this notification was taken for a loose script.
-            syntheticProjects.Remove request.uri
-            sessions.AddInput(request.sessionId, request.uri) :> Task
+            handle (fun () ->
+                // A document opened before this notification was taken for a loose script.
+                syntheticProjects.Remove request.uri
+                sessions.AddInput(request.sessionId, request.uri)
+                Task.CompletedTask)
 
     interface INotificationHandler<AddInteractiveSubmissionParams, FSharpRequestContext> with
         [<LanguageServerEndpoint(InteractiveMethods.AddSubmission, LanguageServerConstants.DefaultLanguageName)>]
         member _.HandleNotificationAsync(request: AddInteractiveSubmissionParams, _context, _cancellationToken: CancellationToken) =
-            sessions.AddSubmission(request.sessionId, request.code, orEmpty request.references, orEmpty request.sourceFiles) :> Task
+            handle (fun () ->
+                sessions.AddSubmission(request.sessionId, request.code, orEmpty request.references, orEmpty request.sourceFiles))

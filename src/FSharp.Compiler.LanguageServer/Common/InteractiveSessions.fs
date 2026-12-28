@@ -34,6 +34,8 @@ type internal InteractiveHistory =
         Source: string
         /// Latest first.
         Opens: string list
+        /// The #I and #i directives, which say where later directives search.
+        SearchPaths: string list
         References: string list
         /// The files the interactions loaded with #load.
         SourceFiles: string list
@@ -44,6 +46,7 @@ type internal InteractiveHistory =
             Count = 0
             Source = "namespace global\n"
             Opens = []
+            SearchPaths = []
             References = []
             SourceFiles = []
         }
@@ -57,6 +60,8 @@ module internal InteractiveHistory =
         let lines =
             seq {
                 $"module {moduleName (history.Count + 1)}"
+                // The checker reads the directives of the input too.
+                yield! history.SearchPaths
                 yield! List.rev history.Opens
             }
 
@@ -114,29 +119,42 @@ module internal InteractiveHistory =
                 | ParsedInput.SigFile _ -> []
 
             let opens = ResizeArray<string>()
-            let mutable isEmpty = true
+            let searchPaths = ResizeArray<string>()
+            // Where the declarations start.
+            let mutable column = ValueNone
 
             for declaration in declarations do
                 match declaration with
                 // F# Interactive has carried the directive out. Its effect is in the references and the source files.
-                | SynModuleDecl.HashDirective(_, range) ->
+                | SynModuleDecl.HashDirective(ParsedHashDirective(ident = name), range) ->
+                    match name with
+                    | "I"
+                    | "i" -> searchPaths.Add(source.GetSubTextFromRange range)
+                    | _ -> ()
+
                     for line in range.StartLine - 1 .. range.EndLine - 1 do
                         lines[line] <- ""
-                | SynModuleDecl.Open(_, range) ->
-                    isEmpty <- false
-                    opens.Add((source.GetSubTextFromRange range).Replace('\n', ' '))
-                | _ -> isEmpty <- false
+                | _ ->
+                    column <- column |> ValueOption.orElse (ValueSome declaration.Range.StartColumn)
 
-            if isEmpty then
-                return history
-            else
+                    match declaration with
+                    | SynModuleDecl.Open(_, range) -> opens.Add((source.GetSubTextFromRange range).Replace('\n', ' '))
+                    | _ -> ()
+
+            let history =
+                { history with
+                    SearchPaths = [ yield! history.SearchPaths; yield! searchPaths ]
+                }
+
+            match column with
+            | ValueNone -> return history
+            | ValueSome column ->
                 let count = history.Count + 1
 
-                let itLine =
+                let itStart =
                     match List.tryLast declarations with
-                    | Some(SynModuleDecl.Expr(_, range)) when lines[range.StartLine - 1].AsSpan(0, range.StartColumn).IsWhiteSpace() ->
-                        range.StartLine - 1
-                    | _ -> lines.Length
+                    | Some(SynModuleDecl.Expr(_, range)) -> ValueSome range.Start
+                    | _ -> ValueNone
 
                 // The indentation also lands in multi-line strings. Only their types matter here.
                 let body =
@@ -144,10 +162,14 @@ module internal InteractiveHistory =
                         $"module {moduleName count} ="
 
                         for index, line in Seq.indexed lines do
-                            if index = itLine then
-                                "    let it ="
-
-                            if index < itLine then "    " + line else "        " + line
+                            match itStart with
+                            | ValueSome start when index = start.Line - 1 ->
+                                // A comment can precede the expression on its line.
+                                "    " + line.Substring(0, start.Column)
+                                String(' ', 4 + column) + "let it ="
+                                String(' ', 8 + start.Column) + line.Substring start.Column
+                            | ValueSome start when index >= start.Line -> "        " + line
+                            | _ -> "    " + line
 
                         $"open {moduleName count}"
                         yield! opens
@@ -177,16 +199,36 @@ module internal InteractiveHistory =
                 }
         }
 
+type private SessionInput =
+    {
+        /// Not known before the client opens the document.
+        Text: string voption
+        /// The line of a directive that is still being typed.
+        HeldLine: int option
+        /// The other directives, after the search paths of the session. Empty if there are none.
+        Directives: string
+        /// The script with these directives, once its references and files are known.
+        Script: FSharpProjectSnapshot voption
+    }
+
+    static member Empty =
+        {
+            Text = ValueNone
+            HeldLine = None
+            Directives = ""
+            Script = ValueNone
+        }
+
 type private InteractiveSession =
     {
         /// The history has no file on disk: its content only lives in the workspace.
         HistoryPath: string
         ParsingOptions: FSharpParsingOptions
+        Options: string[]
         /// The references and options of an empty script, once they are known.
-        Script: FSharpProjectSnapshot voption
+        EmptyScript: FSharpProjectSnapshot voption
         History: InteractiveHistory
-        /// The open inputs and their text, which is not known before the client opens the document.
-        Inputs: ImmutableDictionary<string, string voption>
+        Inputs: ImmutableDictionary<string, SessionInput>
     }
 
 /// Projects for the inputs of F# Interactive sessions. A host that runs F# Interactive reports what the session
@@ -233,7 +275,7 @@ type InteractiveSessions
             sessions
             |> Seq.tryPick (fun (KeyValue(id, session)) ->
                 match session.Inputs.TryGetValue uri.LocalPath with
-                | true, text -> Some(struct (id, session, text))
+                | true, input -> Some(struct (id, session, input))
                 | _ -> None)
         else
             None
@@ -243,9 +285,12 @@ type InteractiveSessions
 
     /// Registers the project of an input whose document is open.
     let registerLocked session path =
-        match session.Script, session.Inputs[path] with
-        | ValueSome script, ValueSome text ->
+        let input = session.Inputs[path]
+
+        match session.EmptyScript, input.Text with
+        | ValueSome emptyScript, ValueSome text ->
             editLocked session path text
+            let script = input.Script |> ValueOption.defaultValue emptyScript
 
             let references =
                 [
@@ -255,11 +300,19 @@ type InteractiveSessions
                 ]
                 |> List.distinct
 
+            let known = HashSet([ path ], pathComparer)
+
+            let loaded =
+                input.Script |> ValueOption.map _.SourceFiles |> ValueOption.defaultValue [||]
+
             let sourceFiles =
                 [
-                    yield! List.distinct session.History.SourceFiles
+                    yield! session.History.SourceFiles |> List.filter known.Add
                     if session.History.Count > 0 then
                         session.HistoryPath
+                    for file in loaded do
+                        if known.Add file.FileName then
+                            file.FileName
                     path
                 ]
 
@@ -294,10 +347,11 @@ type InteractiveSessions
         | true, session ->
             sessions.Remove id |> ignore
 
-            for KeyValue(path, text) in session.Inputs do
+            for KeyValue(path, input) in session.Inputs do
                 workspace.Projects.Remove(projectOf session path)
                 // Without the header, in case the document becomes an input again.
-                text |> ValueOption.iter (fun text -> workspace.Files.Edit(Uri path, text))
+                input.Text
+                |> ValueOption.iter (fun text -> workspace.Files.Edit(Uri path, text))
 
             if session.History.Count > 0 then
                 workspace.Files.Close(Uri session.HistoryPath)
@@ -312,39 +366,93 @@ type InteractiveSessions
                 registerAllLocked session
             | _ -> logger.LogWarning("Unknown F# Interactive session.", [| id :> obj |]))
 
-    /// Finds the references of an empty script. Inputs only get lexical colours until then.
-    let resolveScript id historyPath workingDirectory options =
-        task {
-            try
-                let! script, _ =
-                    Async.StartAsTask(
-                        workspace.Checker.GetProjectSnapshotFromScript(
-                            Path.Combine(workingDirectory, "stdin.fsx"),
-                            SourceTextNew.ofString "",
-                            otherFlags = options,
-                            useFsiAuxLib = true,
-                            assumeDotNetFramework = false,
-                            userOpName = "LSP interactive session"
-                        ),
-                        cancellationToken = shutdown.Token
-                    )
+    /// Finds the references and files of a script in the background, and gives them to the session.
+    let resolveScript
+        id
+        (session: InteractiveSession)
+        path
+        text
+        (store: FSharpProjectSnapshot -> InteractiveSession -> InteractiveSession)
+        =
+        Task.Run(fun () ->
+            task {
+                try
+                    let! script, _ =
+                        Async.StartAsTask(
+                            workspace.Checker.GetProjectSnapshotFromScript(
+                                path,
+                                SourceTextNew.ofString text,
+                                otherFlags = session.Options,
+                                useFsiAuxLib = true,
+                                assumeDotNetFramework = false,
+                                userOpName = "LSP interactive session"
+                            ),
+                            cancellationToken = shutdown.Token
+                        )
 
-                lock gate (fun () ->
-                    match sessions.TryGetValue id with
-                    // A session restarted in the meantime resolves its own.
-                    | true, session when session.HistoryPath = historyPath ->
-                        let session =
-                            { session with
-                                Script = ValueSome script
-                            }
+                    lock gate (fun () ->
+                        match sessions.TryGetValue id with
+                        // A session restarted in the meantime resolves its own.
+                        | true, current when current.HistoryPath = session.HistoryPath ->
+                            let current = store script current
+                            sessions[id] <- current
+                            registerAllLocked current
+                        | _ -> ())
+                with
+                | :? OperationCanceledException -> ()
+                | error -> logger.LogException(error, "Unable to resolve the references of an F# Interactive session.", [||])
+            }
+            :> Task)
+        |> ignore
 
-                        sessions[id] <- session
-                        registerAllLocked session
-                    | _ -> ())
-            with
-            | :? OperationCanceledException -> ()
-            | error -> logger.LogException(error, "Unable to resolve the references of an F# Interactive session.", [||])
+    /// Sets the text of an input, and resolves its directives if they are new.
+    let setText id (session: InteractiveSession) path text =
+        let previous = session.Inputs[path]
+
+        let heldLine =
+            match previous.Text with
+            | ValueSome previousText when not (String.Equals(previousText, text, StringComparison.Ordinal)) ->
+                ScriptText.caretLineAfter previousText text
+                |> ScriptText.heldLine (ScriptText.lines text)
+            | _ -> previous.HeldLine
+
+        let afterSearchPaths (text: string) =
+            String.Join("\n", [ yield! session.History.SearchPaths; text ])
+
+        let directives =
+            match ScriptText.directives (ScriptText.lines text) heldLine with
+            | "" -> ""
+            | directives -> afterSearchPaths directives
+
+        if directives <> "" && directives <> previous.Directives then
+            resolveScript id session path (afterSearchPaths (ScriptText.effective text heldLine)) (fun script current ->
+                match current.Inputs.TryGetValue path with
+                | true, input when input.Directives = directives ->
+                    { current with
+                        Inputs = current.Inputs.SetItem(path, { input with Script = ValueSome script })
+                    }
+                | _ -> current)
+
+        let input =
+            {
+                Text = ValueSome text
+                HeldLine = heldLine
+                Directives = directives
+                // Until the new directives are resolved, the earlier ones are closer than none.
+                Script = if directives = "" then ValueNone else previous.Script
+            }
+
+        { session with
+            Inputs = session.Inputs.SetItem(path, input)
         }
+
+    let removeInputLocked id session path =
+        sessions[id] <-
+            { session with
+                Inputs = session.Inputs.Remove path
+            }
+
+        workspace.Projects.Remove(projectOf session path)
 
     /// Starts a session, or starts it over after a reset. The inputs of the earlier one are forgotten.
     member _.Start(id: string, workingDirectory: string, options: string[]) =
@@ -359,38 +467,50 @@ type InteractiveSessions
                 isEditing = true
             )
 
+        let session =
+            {
+                HistoryPath = historyPath
+                ParsingOptions = parsingOptions
+                Options = options
+                EmptyScript = ValueNone
+                History = InteractiveHistory.Empty
+                Inputs = ImmutableDictionary.Create pathComparer
+            }
+
         lock gate (fun () ->
             endLocked id
+            sessions[id] <- session)
 
-            sessions[id] <-
-                {
-                    HistoryPath = historyPath
-                    ParsingOptions = parsingOptions
-                    Script = ValueNone
-                    History = InteractiveHistory.Empty
-                    Inputs = ImmutableDictionary.Create pathComparer
-                })
-
-        Task.Run(fun () -> resolveScript id historyPath workingDirectory options :> Task)
-        |> ignore
+        // Inputs only get lexical colours until then.
+        resolveScript id session (Path.Combine(workingDirectory, "stdin.fsx")) "" (fun script current ->
+            { current with
+                EmptyScript = ValueSome script
+            })
 
     member _.End(id: string) = lock gate (fun () -> endLocked id)
 
     /// Makes a document an input of the session. The client may have opened the document already.
     member _.AddInput(id: string, uri: Uri) =
-        task {
-            let! source = workspace.Query.GetSource uri
+        let path = uri.LocalPath
 
-            let text =
-                match source with
-                | Some source -> ValueSome(string source)
-                | None -> ValueNone
+        update id (fun session ->
+            let addWith text =
+                let session =
+                    { session with
+                        Inputs = session.Inputs.SetItem(path, SessionInput.Empty)
+                    }
 
-            update id (fun session ->
-                { session with
-                    Inputs = session.Inputs.SetItem(uri.LocalPath, text)
-                })
-        }
+                match text with
+                | ValueSome text -> setText id session path text
+                | ValueNone -> session
+
+            // The text of an input is taken from its session: the workspace has it with the header.
+            match tryFindInputLocked uri with
+            | Some(struct (owner, _, _)) when owner = id -> session
+            | Some(struct (owner, other, input)) ->
+                removeInputLocked owner other path
+                addWith input.Text
+            | None -> workspace.Files.GetFileContentIfOpen path |> ValueOption.ofOption |> addWith)
 
     /// Adds code the session ran to completion, with the references and files that its directives resolved to.
     member _.AddSubmission(id: string, code: string, references: string[], sourceFiles: string[]) =
@@ -406,7 +526,13 @@ type InteractiveSessions
                         (List.ofArray references)
                         (List.ofArray sourceFiles)
 
-                update id (fun session -> { session with History = history })
+                update id (fun session ->
+                    // The search paths may be new.
+                    ({ session with History = history }, session.Inputs)
+                    ||> Seq.fold (fun session (KeyValue(path, input)) ->
+                        match input.Text with
+                        | ValueSome text -> setText id session path text
+                        | ValueNone -> session))
             | _ -> logger.LogWarning("Unknown F# Interactive session.", [| id :> obj |])
         }
 
@@ -415,14 +541,13 @@ type InteractiveSessions
         lock gate (fun () ->
             match tryFindInputLocked uri with
             | Some(struct (id, session, previous)) ->
-                let session =
-                    { session with
-                        Inputs = session.Inputs.SetItem(uri.LocalPath, ValueSome text)
-                    }
-
+                let session = setText id session uri.LocalPath text
                 sessions[id] <- session
 
-                if previous.IsSome then
+                if
+                    previous.Text.IsSome
+                    && previous.Script.IsSome = session.Inputs[uri.LocalPath].Script.IsSome
+                then
                     editLocked session uri.LocalPath text
                 else
                     registerLocked session uri.LocalPath
@@ -434,13 +559,7 @@ type InteractiveSessions
     member _.Remove(uri: Uri) =
         lock gate (fun () ->
             match tryFindInputLocked uri with
-            | Some(struct (id, session, _)) ->
-                sessions[id] <-
-                    { session with
-                        Inputs = session.Inputs.Remove uri.LocalPath
-                    }
-
-                workspace.Projects.Remove(projectOf session uri.LocalPath)
+            | Some(struct (id, session, _)) -> removeInputLocked id session uri.LocalPath
             | None -> ())
 
     /// What precedes the client's text in the document that is checked: empty unless the document is an input.
