@@ -61,8 +61,6 @@ module internal Md5Hasher =
         finally
             System.Buffers.ArrayPool<byte>.Shared.Return(rented)
 
-    let hashStringToString (s: string) = hashString s |> BitConverter.ToString
-
     let addBytes (bytes: byte array) (s: byte array) =
 
         Array.append s bytes |> computeHash

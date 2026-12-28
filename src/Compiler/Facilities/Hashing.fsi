@@ -30,9 +30,6 @@ module internal Md5Hasher =
     /// allocates no array of its own.
     val hashString: s: string -> byte array
 
-    /// Computes the MD5 hash of the UTF-8 encoding of a string as a hex string in the format of `toString`.
-    val hashStringToString: s: string -> string
-
     val addBytes: bytes: byte array -> s: byte array -> byte array
 
     val addString: s: string -> s2: byte array -> byte array
