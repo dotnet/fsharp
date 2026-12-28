@@ -215,18 +215,19 @@ module ExtendedFixedBindings =
      IL_0006:  conv.i
      IL_0007:  call       int32 [runtime]System.Runtime.CompilerServices.RuntimeHelpers::get_OffsetToStringData()
      IL_000c:  add
-     IL_000d:  br.s       IL_0010
+     IL_000d:  br.s       IL_0011
 
-     IL_000f:  ldarg.0
-     IL_0010:  stloc.0
-     IL_0011:  ldloc.0
-     IL_0012:  ldc.i4.0
-     IL_0013:  conv.i
-     IL_0014:  sizeof     [runtime]System.Char
-     IL_001a:  mul
-     IL_001b:  add
-     IL_001c:  ldobj      [runtime]System.Char
-     IL_0021:  ret
+     IL_000f:  ldc.i4.0
+     IL_0010:  conv.i
+     IL_0011:  stloc.0
+     IL_0012:  ldloc.0
+     IL_0013:  ldc.i4.0
+     IL_0014:  conv.i
+     IL_0015:  sizeof     [runtime]System.Char
+     IL_001b:  mul
+     IL_001c:  add
+     IL_001d:  ldobj      [runtime]System.Char
+     IL_0022:  ret
    } """ ])
 
     [<Theory; InlineData("preview")>]
