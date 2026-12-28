@@ -4,8 +4,6 @@ namespace Microsoft.VisualStudio.FSharp.Editor
 
 open System
 open System.Collections.Concurrent
-open System.Collections.Generic
-open System.Diagnostics
 open System.IO
 open System.Runtime.InteropServices
 open System.Threading
@@ -13,7 +11,6 @@ open System.Threading.Tasks
 
 open Microsoft.CodeAnalysis
 open Microsoft.CodeAnalysis.ExternalAccess.FSharp.Navigation
-open Microsoft.CodeAnalysis.Text
 open Microsoft.VisualStudio
 open Microsoft.VisualStudio.Imaging.Interop
 open Microsoft.VisualStudio.LanguageServices
@@ -22,7 +19,6 @@ open Microsoft.VisualStudio.Shell
 open Microsoft.VisualStudio.Shell.Interop
 
 open FSharp.Compiler.CodeAnalysis
-open FSharp.Compiler.Symbols
 
 open CancellableTasks
 
@@ -53,39 +49,6 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
     // Resolved on first use: the description pane is only ever filled from the UI thread.
     let documentationBuilder =
         lazy XmlDocumentation.CreateDocumentationBuilder(ServiceProvider.GlobalProvider.XMLMemberIndexService)
-
-    let counterGate = obj ()
-    let mutable packageVersion = 0u
-    let mutable contentVersion = 0u
-
-    let symbols = ConcurrentDictionary<ProjectId, ProjectSymbols>()
-    let checking = ConcurrentDictionary<ProjectId, bool>()
-    let stale = ConcurrentDictionary<ProjectId, bool>()
-
-    /// Moves whenever the workspace replaces a project, so a check that read the previous snapshot
-    /// cannot store its result over the drop the change handler just performed.
-    let generations = ConcurrentDictionary<ProjectId, int64>()
-
-    let generationOf projectId =
-        match generations.TryGetValue projectId with
-        | true, generation -> generation
-        | _ -> 0L
-
-    let bumpGeneration (projectId: ProjectId) =
-        generations.AddOrUpdate(projectId, 1L, (fun _ current -> current + 1L))
-        |> ignore
-
-    /// A whole-project check is heavy, and expanding a few nodes in a row queues several; keep the
-    /// checker from being flooded while still making progress on the ones the user is looking at.
-    let checkThrottle = new SemaphoreSlim(2)
-
-    let bumpContent () =
-        lock counterGate (fun () -> contentVersion <- contentVersion + 1u)
-
-    let bumpEverything () =
-        lock counterGate (fun () ->
-            packageVersion <- packageVersion + 1u
-            contentVersion <- contentVersion + 1u)
 
     let tryProject (projectId: ProjectId) =
         match workspace.CurrentSolution.GetProject projectId with
@@ -228,148 +191,26 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
             return ObjectBrowserItems.projectSymbols results.AssemblySignature results.ProjectContext
         }
 
-    /// At most one check per project is in flight. The stale mark is consumed *before* computing,
-    /// so an edit arriving mid-check re-marks the project and is picked up by the next check.
-    /// A check whose project generation moved on mid-flight discards its result and reruns against
-    /// the fresh snapshot. A failed check leaves the placeholder in place without bumping the
-    /// counters — retrying is driven by the next edit or expansion, not by a refresh loop.
-    let rec startCheck projectId =
-        match tryProject projectId with
-        | ValueSome project when checking.TryAdd(projectId, true) ->
-            let generation = generationOf projectId
-
-            backgroundTask {
-                let mutable rerun = false
-
-                try
-                    try
-                        // A re-check after an edit is delayed a little so a typing burst coalesces
-                        // into one ParseAndCheckProject instead of one per keystroke.
-                        if symbols.ContainsKey projectId then
-                            do! Task.Delay(TimeSpan.FromSeconds 2.)
-
-                        do! checkThrottle.WaitAsync()
-
-                        try
-                            stale.TryRemove projectId |> ignore
-                            let! computed = computeSymbols project
-
-                            // Keep the result only while the solution still holds the project this
-                            // check read; a result from a removed or replaced snapshot would
-                            // resurrect symbols the workspace-change handler just dropped.
-                            if (tryProject projectId).IsSome then
-                                if generationOf projectId = generation then
-                                    symbols[projectId] <- computed
-                                    bumpContent ()
-                                else
-                                    rerun <- true
-                        finally
-                            checkThrottle.Release() |> ignore
-                    // A project whose options are not ready raises this: a "not yet", not a failure,
-                    // retried on the next edit or expansion.
-                    with
-                    | :? OperationCanceledException -> ()
-                    | ex -> Trace.TraceError($"F# Object Browser: checking '{projectName projectId}' failed: {ex}")
-                finally
-                    checking.TryRemove projectId |> ignore
-
-                if rerun then
-                    startCheck projectId
-            }
-            |> ignore
-        | _ -> ()
-
-    let tryGetProjectSymbols projectId =
-        match symbols.TryGetValue projectId with
-        | true, projectSymbols ->
-            if stale.ContainsKey projectId then
-                startCheck projectId
-
-            ValueSome projectSymbols
-        | _ ->
-            startCheck projectId
-            ValueNone
-
-    let dropAll () =
-        for KeyValue(projectId, _) in checking do
-            bumpGeneration projectId
-
-        symbols.Clear()
-        stale.Clear()
-        projectIcons.Clear()
-        assemblyFiles.Clear()
-        bumpEverything ()
-
-    let haveReferencesChanged (args: WorkspaceChangeEventArgs) =
-        match args.OldSolution.GetProject args.ProjectId, args.NewSolution.GetProject args.ProjectId with
-        | null, _
-        | _, null -> true
-        | oldProject, newProject -> ObjectBrowserItems.haveReferencesChanged oldProject newProject
+    let symbols =
+        new ProjectSymbolsCache((fun () -> workspace.CurrentSolution), computeSymbols, (fun () -> Task.Delay(TimeSpan.FromSeconds 2.)))
 
     let onWorkspaceChanged (args: WorkspaceChangeEventArgs) =
         match args.Kind with
-        | WorkspaceChangeKind.DocumentChanged
-        | WorkspaceChangeKind.DocumentAdded
-        | WorkspaceChangeKind.DocumentRemoved ->
-            match args.ProjectId with
-            | null -> ()
-            // Only the first edit of a burst moves the counters; the rest ride the check already queued.
-            | projectId when stale.TryAdd(projectId, true) -> bumpContent ()
-            | _ -> ()
-        // `ProjectChanged` fires for anything inside a project and, on a large solution, arrives in
-        // the hundreds. The root list rides the package counter and the shell throws the whole tree
-        // away whenever it moves, so only events that actually change the set of root nodes may
-        // touch it, and references are root nodes too; everything else refreshes content and leaves
-        // the tree standing.
-        | WorkspaceChangeKind.ProjectChanged ->
-            match args.ProjectId with
-            | null -> ()
-            | projectId ->
-                bumpGeneration projectId
-                symbols.TryRemove projectId |> ignore
-
-                if haveReferencesChanged args then
-                    bumpEverything ()
-                else
-                    bumpContent ()
         | WorkspaceChangeKind.ProjectAdded
         | WorkspaceChangeKind.ProjectReloaded
-        | WorkspaceChangeKind.ProjectRemoved ->
-            match args.ProjectId with
-            | null -> dropAll ()
-            | projectId ->
-                bumpGeneration projectId
-                symbols.TryRemove projectId |> ignore
-                stale.TryRemove projectId |> ignore
-                projectIcons.TryRemove projectId |> ignore
-                bumpEverything ()
-        // Only a solution actually going away invalidates everything. `SolutionChanged` fires for
-        // ordinary solution-level churn — during load and restore it fires repeatedly, and treating
-        // it as a reset threw away every check that was in flight.
+        | WorkspaceChangeKind.ProjectRemoved -> projectIcons.TryRemove args.ProjectId |> ignore
         | WorkspaceChangeKind.SolutionCleared
         | WorkspaceChangeKind.SolutionReloaded
-        | WorkspaceChangeKind.SolutionRemoved -> dropAll ()
-        | WorkspaceChangeKind.SolutionAdded
-        | WorkspaceChangeKind.SolutionChanged -> bumpEverything ()
+        | WorkspaceChangeKind.SolutionRemoved ->
+            projectIcons.Clear()
+            assemblyFiles.Clear()
         | _ -> ()
+
+        symbols.OnWorkspaceChanged args
 
     let subscription = workspace.WorkspaceChanged.Subscribe onWorkspaceChanged
 
     // Navigation
-
-    let tryEnclosingEntity (symbol: FSharpSymbol) =
-        match symbol with
-        | :? FSharpEntity as entity -> ValueSome entity
-        | :? FSharpUnionCase as case -> ValueSome case.DeclaringEntity
-        | :? FSharpMemberOrFunctionOrValue as value ->
-            match value.ApparentEnclosingEntity with
-            | Some entity -> ValueSome entity
-            | None -> ValueNone
-        | :? FSharpField as field ->
-            match field.DeclaringEntity with
-            | Some entity -> ValueSome entity
-            | None -> ValueNone
-        | _ -> ValueNone
 
     let navigateTo (document: Document) span =
         workspace.Services
@@ -377,32 +218,17 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
             .TryNavigateToSpan(workspace, document.Id, span, CancellationToken.None)
         |> ignore
 
-    let showMetadata (item: ObjectListItem) (symbol: FSharpSymbol) =
-        match tryEnclosingEntity symbol with
-        | ValueNone -> ()
-        | ValueSome entity ->
+    let goToSignature (item: ObjectListItem) symbol =
+        let references =
+            match tryProject item.ProjectId with
+            | ValueSome project -> project.MetadataReferences :> seq<_>
+            | ValueNone -> Seq.empty
 
-            match entity.TryGetMetadataText() with
-            | None -> ()
-            | Some text ->
-                let metadataAsSource =
-                    workspace.Services.GetService<IFSharpWorkspaceService>().MetadataAsSource
+        let metadataAsSource =
+            workspace.Services.GetService<IFSharpWorkspaceService>().MetadataAsSource
 
-                let references =
-                    match tryProject item.ProjectId with
-                    | ValueSome project -> project.MetadataReferences :> seq<_>
-                    | ValueNone -> Seq.empty
-
-                let projectInfo, documentInfo =
-                    MetadataAsSource.generateTemporaryDocument (
-                        AssemblyIdentity(entity.Assembly.QualifiedName),
-                        entity.DisplayName,
-                        references
-                    )
-
-                // The window stays hidden until something navigates to the document.
-                metadataAsSource.ShowDocument(projectInfo, documentInfo.FilePath, SourceText.From(text.ToString()))
-                |> ValueOption.iter (fun document -> navigateTo document TextSpan.empty)
+        GoToDefinition(metadataAsSource).NavigateToExternalDeclarationAsync(symbol, references)
+        |> CancellableTask.startWithoutCancellation
 
     let goToSource (item: ObjectListItem) =
         match ObjectBrowserItems.trySymbol item with
@@ -422,7 +248,7 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
                                 | None -> ValueNone
 
                         match inSource with
-                        | ValueNone -> showMetadata item symbol
+                        | ValueNone -> do! goToSignature item symbol :> Task
                         | ValueSome(document, range) ->
                             let! text = document.GetTextAsync CancellationToken.None
 
@@ -440,7 +266,7 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
     /// ValueNone while the project is still being checked, so the caller can say so rather than
     /// reporting "no matches" for a project it has not looked at yet.
     let searchProject projectId childKind searchText =
-        match tryGetProjectSymbols projectId with
+        match symbols.TryGet projectId with
         | ValueNone -> ValueNone
         | ValueSome projectSymbols ->
             let library = projectName projectId
@@ -595,7 +421,7 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
     interface IDisposable with
         member _.Dispose() =
             subscription.Dispose()
-            checkThrottle.Dispose()
+            (symbols :> IDisposable).Dispose()
 
     interface IVsCoTaskMemFreeMyStrings
 
@@ -605,12 +431,7 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
 
         member _.CommandTarget = this :> IOleCommandTarget
 
-        member _.UpdateCounter listKind =
-            lock counterGate (fun () ->
-                match listKind with
-                | ObjectListKind.Projects
-                | ObjectListKind.References -> packageVersion
-                | _ -> contentVersion)
+        member _.UpdateCounter listKind = symbols.UpdateCounter listKind
 
         member _.ProjectName projectId = projectName projectId
 
@@ -622,9 +443,9 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
             | ObjectItemData.Reference(_, ValueSome path, _) -> tryGetAssemblyContainer path
             | _ -> ValueNone
 
-        member _.TryGetProjectSymbols projectId = tryGetProjectSymbols projectId
+        member _.TryGetProjectSymbols projectId = symbols.TryGet projectId
 
-        member _.HasProjectSymbols projectId = symbols.ContainsKey projectId
+        member _.HasProjectSymbols projectId = symbols.Contains projectId
 
         member _.ReferenceItems projectId =
             match tryProject projectId with
@@ -675,7 +496,7 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
             VSConstants.S_OK
 
         member _.UpdateCounter(pCurUpdate: byref<uint32>) =
-            pCurUpdate <- lock counterGate (fun () -> packageVersion)
+            pCurUpdate <- symbols.UpdateCounter ObjectListKind.Projects
             VSConstants.S_OK
 
         member _.GetList2(listType, flags, pobSrch: VSOBSEARCHCRITERIA2[], ppIVsSimpleObjectList2: byref<IVsSimpleObjectList2>) =

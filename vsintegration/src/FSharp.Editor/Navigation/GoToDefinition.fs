@@ -136,8 +136,8 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
             let accessPathsEqual = ty1.TypeDefinition.AccessPath = ty2.TypeDefinition.AccessPath
             namesEqual && accessPathsEqual
 
-    let tryFindExternalSymbolUse (targetSymbolUse: FSharpSymbolUse) (x: FSharpSymbolUse) =
-        match x.Symbol, targetSymbolUse.Symbol with
+    let tryFindExternalSymbolUse (targetSymbol: FSharpSymbol) (x: FSharpSymbolUse) =
+        match x.Symbol, targetSymbol with
         | (:? FSharpEntity as symbol1), (:? FSharpEntity as symbol2) when x.IsFromDefinition -> symbol1.DisplayName = symbol2.DisplayName
 
         | (:? FSharpMemberOrFunctionOrValue as symbol1), (:? FSharpMemberOrFunctionOrValue as symbol2) ->
@@ -199,9 +199,9 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
                 return None
         }
 
-    member _.TryGetExternalDeclarationAsync(targetSymbolUse: FSharpSymbolUse, metadataReferences: seq<MetadataReference>) =
+    member _.TryGetExternalDeclarationAsync(targetSymbol: FSharpSymbol, metadataReferences: seq<MetadataReference>) =
         let textOpt =
-            match targetSymbolUse.Symbol with
+            match targetSymbol with
             | :? FSharpEntity as symbol -> symbol.TryGetMetadataText() |> Option.map (fun text -> text, symbol.DisplayName)
             | :? FSharpMemberOrFunctionOrValue as symbol ->
                 symbol.ApparentEnclosingEntity
@@ -230,7 +230,7 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
 
                 let tmpProjInfo, tmpDocInfo =
                     MetadataAsSource.generateTemporaryDocument (
-                        AssemblyIdentity(targetSymbolUse.Symbol.Assembly.QualifiedName),
+                        AssemblyIdentity(targetSymbol.Assembly.QualifiedName),
                         fileName,
                         metadataReferences
                     )
@@ -250,7 +250,7 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
                         let symbols = checkResults.GetAllUsesOfAllSymbolsInFile(cancellationToken)
 
                         symbols
-                        |> Seq.tryFindV (tryFindExternalSymbolUse targetSymbolUse)
+                        |> Seq.tryFindV (tryFindExternalSymbolUse targetSymbol)
                         |> ValueOption.map (fun x -> x.Range)
 
                     let! span =
@@ -637,11 +637,11 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
                 return this.NavigateToItem(item, cancellationToken)
         }
 
-    member this.NavigateToExternalDeclarationAsync(targetSymbolUse: FSharpSymbolUse, metadataReferences: seq<MetadataReference>) =
+    member this.NavigateToExternalDeclarationAsync(targetSymbol: FSharpSymbol, metadataReferences: seq<MetadataReference>) =
         foregroundCancellableTask {
             let! cancellationToken = CancellableTask.getCancellationToken ()
 
-            match! this.TryGetExternalDeclarationAsync(targetSymbolUse, metadataReferences) with
+            match! this.TryGetExternalDeclarationAsync(targetSymbol, metadataReferences) with
             | Some navItem -> return this.NavigateToItem(navItem, cancellationToken)
             | None -> return false
         }
@@ -698,7 +698,7 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
                             let symbols = checkResults.GetAllUsesOfAllSymbolsInFile(cancellationToken)
 
                             symbols
-                            |> Seq.tryFindV (tryFindExternalSymbolUse targetSymbolUse)
+                            |> Seq.tryFindV (tryFindExternalSymbolUse targetSymbolUse.Symbol)
                             |> ValueOption.map (fun x -> x.Range)
                             |> ValueOption.toOption
 
@@ -787,7 +787,7 @@ type internal FSharpNavigation(metadataAsSource: FSharpMetadataAsSourceService, 
             match result with
             | ValueSome(FSharpGoToDefinitionResult.NavigableItem(navItem), _) -> return ImmutableArray.create navItem
             | ValueSome(FSharpGoToDefinitionResult.ExternalAssembly(targetSymbolUse, metadataReferences), _) ->
-                match! gtd.TryGetExternalDeclarationAsync(targetSymbolUse, metadataReferences) with
+                match! gtd.TryGetExternalDeclarationAsync(targetSymbolUse.Symbol, metadataReferences) with
                 | Some navItem -> return ImmutableArray.Create navItem
                 | _ -> return ImmutableArray.empty
             | _ -> return ImmutableArray.empty

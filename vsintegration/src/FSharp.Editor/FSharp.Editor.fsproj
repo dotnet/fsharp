@@ -66,9 +66,11 @@
     <Compile Include="LanguageService\WorkspaceExtensions.fs" />
     <Compile Include="LanguageService\LspProjectContextListener.fs" />
     <Compile Include="DocComments\XMLDocumentation.fs" />
+    <Compile Include="Navigation\GoToDefinition.fs" />
     <Compile Include="ObjectBrowser\NavInfo.fs" />
     <Compile Include="ObjectBrowser\ObjectBrowserModel.fs" />
     <Compile Include="ObjectBrowser\ObjectBrowserItems.fs" />
+    <Compile Include="ObjectBrowser\ProjectSymbolsCache.fs" />
     <Compile Include="ObjectBrowser\ObjectBrowserDescription.fs" />
     <Compile Include="ObjectBrowser\ObjectBrowserList.fs" />
     <Compile Include="ObjectBrowser\ObjectBrowserLibrary.fs" />
@@ -97,7 +99,6 @@
     <Compile Include="Completion\SignatureHelp.fs" />
     <Compile Include="InlineRename\InlineRenameService.fs" />
     <Compile Include="DocumentHighlights\DocumentHighlightsService.fs" />
-    <Compile Include="Navigation\GoToDefinition.fs" />
     <Compile Include="Navigation\NavigableSymbolsService.fs" />
     <Compile Include="Navigation\GoToDefinitionService.fs" />
     <Compile Include="Navigation\NavigationBarItemService.fs" />

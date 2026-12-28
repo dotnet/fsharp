@@ -868,6 +868,145 @@ type Pair<'Left, 'Right> = { Left: 'Left; Right: 'Right }
         Assert.DoesNotContain("new: string -> NamedShape", rows)
         Assert.DoesNotContain("Secret: string", rows)
 
+    let private nameOf (node: IVsNavInfoNode) =
+        let mutable name = null
+        node.get_Name (&name) |> ignore
+        name
+
+    let private navPathOf (list: IVsSimpleObjectList2) index =
+        let mutable navInfo = null
+        Assert.Equal(VSConstants.S_OK, list.GetNavInfo(index, &navInfo))
+
+        let mutable enumerate = null
+
+        navInfo.EnumPresentationNodes(classViewFlags, &enumerate) |> ignore
+
+        let nodes = Array.zeroCreate<IVsNavInfoNode> 8
+        let mutable fetched = 0u
+        enumerate.Next(uint32 nodes.Length, nodes, &fetched) |> ignore
+
+        nodes |> Array.truncate (int fetched) |> Array.map nameOf
+
+    let private indexOf (list: IVsSimpleObjectList2) name =
+        let mutable index = 0u
+        Assert.Equal(VSConstants.S_OK, list.LocateNavInfoNode(FSharpNavInfoNode(name, _LIB_LISTTYPE.LLT_CLASSES), &index))
+        index
+
+    [<Theory>]
+    [<InlineData(true)>]
+    [<InlineData(false)>]
+    let ``The path to anything in an assembly goes through its project in Class View only`` (isClassView: bool) =
+        let flags = if isClassView then classViewFlags else 0u
+
+        let references =
+            FSharpObjectList(
+                ObjectListKind.References,
+                flags,
+                ScriptedHost(ValueSome shapes.Value),
+                ValueNone,
+                ValueNone,
+                fun () -> [| ObjectBrowserItems.referenceItem projectId "FSharp.Core" ValueNone |]
+            )
+            :> IVsSimpleObjectList2
+
+        let assembly =
+            [|
+                if isClassView then
+                    "TestProject"
+                    SR.ObjectBrowserProjectReferences()
+
+                "FSharp.Core"
+            |]
+
+        let _, namespaces =
+            childList references 0u (uint32 _LIB_LISTTYPE.LLT_NAMESPACES) flags
+
+        let core = indexOf namespaces "Microsoft.FSharp.Core"
+
+        let _, types = childList namespaces core (uint32 _LIB_LISTTYPE.LLT_CLASSES) flags
+
+        let optionModule = indexOf types "OptionModule"
+
+        let _, members =
+            childList types optionModule (uint32 _LIB_LISTTYPE.LLT_MEMBERS) flags
+
+        Assert.Equal<string[]>(assembly, navPathOf references 0u)
+        Assert.Equal<string[]>([| yield! assembly; "Microsoft.FSharp.Core" |], navPathOf namespaces core)
+        Assert.Equal<string[]>([| yield! assembly; "Microsoft.FSharp.Core"; "OptionModule" |], navPathOf types optionModule)
+
+        Assert.Equal<string[]>(
+            [|
+                yield! assembly
+                "Microsoft.FSharp.Core"
+                "OptionModule"
+                textOf members 0u
+            |],
+            navPathOf members 0u
+        )
+
+    [<Fact>]
+    let ``What a type gets from another assembly is found in that assembly`` () =
+        let symbols =
+            symbolsOf
+                """
+namespace Shapes
+
+type ShapeException() =
+    inherit System.ArgumentException()
+
+type UnknownShapeException() =
+    inherit ShapeException()
+
+    interface System.IDisposable with
+        member _.Dispose() = ()
+"""
+
+        let coreLibrary =
+            symbols.ReferencedAssemblies
+            |> Array.find (fun assembly ->
+                ObjectBrowserItems.typesOfAssembly symbols.IsListed assembly
+                |> Array.exists (fun entity -> entity.TryFullName = Some "System.ArgumentException"))
+
+        let entity =
+            symbols.Types
+            |> Array.find (fun entity -> entity.DisplayName = "UnknownShapeException")
+
+        let librariesOf (rows: ObjectListItem[]) =
+            rows
+            |> Array.choose (fun row ->
+                match row.DisplayText, row.NavPath with
+                | ("new: unit -> UnknownShapeException" | "ParamName: string" | "ShapeException" | "IDisposable" as name), ValueSome path ->
+                    Some(name, path.Library)
+                | _ -> None)
+
+        Assert.Equal<(string * string)[]>(
+            [|
+                "new: unit -> UnknownShapeException", "Shapes"
+                "ParamName: string", coreLibrary.SimpleName
+            |],
+            entity
+            |> ObjectBrowserItems.memberItems projectId "Shapes" symbols.IsListed
+            |> librariesOf
+        )
+
+        Assert.Equal<(string * string)[]>(
+            [| "IDisposable", coreLibrary.SimpleName; "ShapeException", "Shapes" |],
+            entity |> ObjectBrowserItems.baseTypeItems projectId "Shapes" |> librariesOf
+        )
+
+    [<Theory>]
+    [<InlineData("Radius")>]
+    [<InlineData("Circle.Radius")>]
+    [<InlineData("shapes.circle.rad")>]
+    let ``A search finds a member by its own and by its qualified name`` (searchText: string) =
+        Assert.Equal<string[]>(
+            [| "Radius: float" |],
+            typeNamed "Circle"
+            |> ObjectBrowserItems.searchMemberItems projectId "Shapes" searchText
+            |> Array.filter (ObjectBrowserItems.matchesSearch searchText)
+            |> rowTexts
+        )
+
     [<Fact>]
     let ``A referenced assembly lists only what the project can use`` () =
         let symbols = shapes.Value

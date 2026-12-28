@@ -220,11 +220,18 @@ type internal FSharpObjectList
         match item.NavPath with
         | ValueNone -> ValueNone
         | ValueSome path ->
-            // Class View parents references under their owning project; Object Browser does not.
+            // Class View puts an assembly, with everything in it, under the project that references it;
+            // Object Browser does not.
             let referenceOwner =
-                match item.Data with
-                | ObjectItemData.Reference _ when LibraryList.isClassView flags -> ValueSome(host.ProjectName item.ProjectId)
-                | _ -> ValueNone
+                let project = host.ProjectName item.ProjectId
+
+                if
+                    LibraryList.isClassView flags
+                    && (item.Data.IsReference || path.Library <> project)
+                then
+                    ValueSome project
+                else
+                    ValueNone
 
             ValueSome(host.NavInfoFactory.Create(path.Library, referenceOwner, path.Namespace, path.Class, path.Member))
 

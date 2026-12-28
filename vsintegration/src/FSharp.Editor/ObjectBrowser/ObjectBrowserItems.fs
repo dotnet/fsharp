@@ -731,6 +731,12 @@ module internal ObjectBrowserItems =
     let private tryBaseEntity (entity: FSharpEntity) =
         tryGet (fun () -> entity.BaseType) |> ValueOption.bind tryTypeDefinition
 
+    /// What a type inherits can come from another assembly, and is found there.
+    let private libraryOfBase library (entity: FSharpEntity) (baseEntity: FSharpEntity) =
+        match tryValue (fun () -> struct (entity.Assembly.SimpleName, baseEntity.Assembly.SimpleName)) with
+        | ValueSome(struct (own, other)) when not (String.Equals(own, other, StringComparison.OrdinalIgnoreCase)) -> other
+        | _ -> library
+
     let memberItems projectId library isListed (entity: FSharpEntity) =
         let declared =
             declaredMemberItems projectId library isListed false includeAllNames entity
@@ -738,35 +744,40 @@ module internal ObjectBrowserItems =
         let seen =
             HashSet<string>(declared |> Seq.map _.DisplayText, StringComparer.Ordinal)
 
-        let rec inherited (entity: FSharpEntity) depth =
+        let rec inherited library (entity: FSharpEntity) depth =
             [|
                 if depth < 16 then
                     match tryBaseEntity entity with
                     | ValueSome baseEntity ->
+                        let library = libraryOfBase library entity baseEntity
+
                         yield!
                             declaredMemberItems projectId library isListed true includeAllNames baseEntity
                             |> Array.filter (fun item -> seen.Add item.DisplayText)
 
-                        yield! inherited baseEntity (depth + 1)
+                        yield! inherited library baseEntity (depth + 1)
                     | ValueNone -> ()
             |]
 
-        [| yield! declared |> Array.sortBy _.DisplayText; yield! inherited entity 0 |]
+        [|
+            yield! declared |> Array.sortBy _.DisplayText
+            yield! inherited library entity 0
+        |]
 
     let baseTypeItems projectId library (entity: FSharpEntity) =
-        let baseTypes =
-            seq {
-                match tryBaseEntity entity with
-                | ValueSome baseEntity -> baseEntity
+        seq {
+            match tryBaseEntity entity with
+            | ValueSome baseEntity -> baseEntity
+            | ValueNone -> ()
+
+            for interfaceType in items (fun () -> entity.DeclaredInterfaces) do
+                match tryTypeDefinition interfaceType with
+                | ValueSome definition -> definition
                 | ValueNone -> ()
-
-                for interfaceType in items (fun () -> entity.DeclaredInterfaces) do
-                    match tryTypeDefinition interfaceType with
-                    | ValueSome definition -> definition
-                    | ValueNone -> ()
-            }
-
-        typeItems projectId library baseTypes
+        }
+        |> Seq.collect (fun baseEntity -> typeItems projectId (libraryOfBase library entity baseEntity) [ baseEntity ])
+        |> Seq.sortBy _.DisplayText
+        |> Seq.toArray
 
     /// Nothing sits above a module or a root interface, so neither offers a Base Types folder. The other
     /// kinds are not looked at: this runs for every visible row during paint.
@@ -780,16 +791,14 @@ module internal ObjectBrowserItems =
         item.FullName.IndexOf(searchText, StringComparison.OrdinalIgnoreCase) >= 0
 
     /// Search materializes only members that can still match after filtering: declared members whose
-    /// name — or whose container's qualified name — contains the text. Inherited members are skipped;
-    /// a hit on one is reported under its declaring type anyway.
+    /// qualified name contains the text. Inherited members are skipped; a hit on one is reported under
+    /// its declaring type anyway.
     let searchMemberItems projectId library (searchText: string) (entity: FSharpEntity) =
-        let containerMatches =
-            (qualify (namespaceOf entity) (classNameOf entity)).IndexOf(searchText, StringComparison.OrdinalIgnoreCase)
-            >= 0
+        let container = qualify (namespaceOf entity) (classNameOf entity)
 
-        let includeName (name: string) =
-            containerMatches
-            || name.IndexOf(searchText, StringComparison.OrdinalIgnoreCase) >= 0
+        let includeName name =
+            $"%s{container}.%s{name}".IndexOf(searchText, StringComparison.OrdinalIgnoreCase)
+            >= 0
 
         declaredMemberItems projectId library listAll false includeName entity
 
