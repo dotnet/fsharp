@@ -99,6 +99,10 @@ module internal Array =
     /// Not inline: a test project cannot use an inline value of an internal module when it is optimized (FS1118).
     val tryPickV: chooser: ('T -> 'U voption) -> arr: 'T[] -> 'U voption
 
+    val tryFindV: predicate: ('T -> bool) -> arr: 'T[] -> 'T voption
+
+    val tryHeadV: arr: 'T[] -> 'T voption
+
     val lengthsEqAndForall2: p: ('a -> 'b -> bool) -> l1: 'a[] -> l2: 'b[] -> bool
 
     val order: eltOrder: IComparer<'T> -> IComparer<'T array>
@@ -143,6 +147,10 @@ module internal Option =
 
     val attempt: f: (unit -> 'T) -> 'T option
 
+module internal Seq =
+
+    val tryPickV: chooser: ('T -> 'U voption) -> source: 'T seq -> 'U voption
+
 module internal ListInline =
     /// List.exists, but inline so the predicate is inlined (InlineIfLambda) rather than allocated as a closure.
     val inline exists: [<InlineIfLambda>] predicate: ('T -> bool) -> list: 'T list -> bool
@@ -172,6 +180,8 @@ module internal List =
     val existsi: f: (int -> 'a -> bool) -> xs: 'a list -> bool
 
     val inline tryPickV: [<InlineIfLambda>] chooser: ('T -> 'U voption) -> l: 'T list -> 'U voption
+
+    val tryLastV: l: 'T list -> 'T voption
 
     val inline lengthsEqAndForall2: [<InlineIfLambda>] p: ('a -> 'b -> bool) -> l1: 'a list -> l2: 'b list -> bool
 

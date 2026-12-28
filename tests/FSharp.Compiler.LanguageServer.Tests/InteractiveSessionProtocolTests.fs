@@ -1,6 +1,7 @@
 module LanguageServer.InteractiveSessionProtocolTests
 
 open System
+open System.Collections.Immutable
 open System.IO
 open System.Text.Json
 open Xunit
@@ -26,6 +27,9 @@ let private inputUri () =
 let private notify (client: TestRpcClient) (rpcMethod: string) (parameters: obj) =
     client.JsonRpc.NotifyWithParameterObjectAsync(rpcMethod, parameters)
 
+/// The array of a message.
+let private items (values: string[]) = ValueSome(ImmutableArray.Create<string> values)
+
 let private start client options =
     notify client InteractiveMethods.StartSession { sessionId = session; workingDirectory = directory.Value; options = options }
 
@@ -48,18 +52,18 @@ let private errors (client: TestRpcClient) uri =
         let! report = pullDiagnostics client uri
 
         return
-            [ for item in report.Items do
+            [| for item in report.Items do
                   if item.Severity = Nullable DiagnosticSeverity.Error then
-                      $"{item.Code.Value.Second} ({item.Range.Start.Line},{item.Range.Start.Character})" ]
+                      $"{item.Code.Value.Second} ({item.Range.Start.Line},{item.Range.Start.Character})" |]
     }
 
 let private sessionWith submissions =
     task {
         let! client = initializeLanguageServer None
-        do! start client null
+        do! start client ValueNone
 
         for submission in submissions do
-            do! submit client submission null null
+            do! submit client submission ValueNone ValueNone
 
         let uri = inputUri ()
         do! addInput client uri
@@ -97,7 +101,7 @@ let ``Positions are those of the client's text`` () =
         let! client, uri = sessionWith [ "open System"; "let width = \"s\"" ]
         do! openDocument client uri "let a = 1\nlet b: int = width" 1
         let! afterOpen = errors client uri
-        Assert.Equal<string list>([ "FS0001 (1,13)" ], afterOpen)
+        Assert.Equal<string>([| "FS0001 (1,13)" |], afterOpen)
 
         let! tokens = pullSemanticTokensFull client uri
         let tokens = decodeSemanticTokens (getSemanticTokensLegend client) tokens.Data
@@ -106,7 +110,7 @@ let ``Positions are those of the client's text`` () =
 
         do! changeDocument client uri "let b: string = width\nnothing" 2
         let! afterChange = errors client uri
-        Assert.Equal<string list>([ "FS0039 (1,0)" ], afterChange)
+        Assert.Equal<string>([| "FS0039 (1,0)" |], afterChange)
     }
 
 [<Fact>]
@@ -142,18 +146,18 @@ let ``An open input is checked again after an interaction, and after a reset`` (
         let! client, uri = sessionWith []
         do! openDocument client uri "let r = width" 1
         let! before = errors client uri
-        Assert.Equal<string list>([ "FS0039 (0,8)" ], before)
+        Assert.Equal<string>([| "FS0039 (0,8)" |], before)
 
-        do! submit client "let width = 1" null null
+        do! submit client "let width = 1" ValueNone ValueNone
         let! after = errors client uri
         Assert.Empty after
 
-        do! start client null
+        do! start client ValueNone
         let next = inputUri ()
         do! addInput client next
         do! openDocument client next "let r = width" 1
         let! afterReset = errors client next
-        Assert.Equal<string list>([ "FS0039 (0,8)" ], afterReset)
+        Assert.Equal<string>([| "FS0039 (0,8)" |], afterReset)
     }
 
 [<Fact>]
@@ -162,27 +166,27 @@ let ``An input that stays open over a reset is checked against the new session``
         let! client, uri = sessionWith [ "let width = 1"; "open System" ]
         do! openDocument client uri "let r: string = width" 1
         let! before = errors client uri
-        Assert.Equal<string list>([ "FS0001 (0,16)" ], before)
+        Assert.Equal<string>([| "FS0001 (0,16)" |], before)
 
-        do! start client null
+        do! start client ValueNone
         // The project of the earlier session, which `errors` must not take for the new one.
         do! waitUntil (fun () -> client.Workspace.Query.GetProjectSnapshotsForFile(uri).Length = 0)
         do! addInput client uri
         let! afterReset = errors client uri
-        Assert.Equal<string list>([ "FS0039 (0,16)" ], afterReset)
+        Assert.Equal<string>([| "FS0039 (0,16)" |], afterReset)
     }
 
 [<Fact>]
 let ``A document opened before it is made an input is checked against the session`` () =
     task {
         let! client = initializeLanguageServer None
-        do! start client [| "--define:FROM_SESSION" |]
-        do! submit client "#if FROM_SESSION\nlet width = 1\n#else\nlet width = \"\";;\n#endif" null null
+        do! start client (items [| "--define:FROM_SESSION" |])
+        do! submit client "#if FROM_SESSION\nlet width = 1\n#else\nlet width = \"\";;\n#endif" ValueNone ValueNone
         let uri = inputUri ()
         do! openDocument client uri "let r: string = width" 1
         do! addInput client uri
         let! errors = errors client uri
-        Assert.Equal<string list>([ "FS0001 (0,16)" ], errors)
+        Assert.Equal<string>([| "FS0001 (0,16)" |], errors)
     }
 
 [<Fact>]
@@ -190,24 +194,24 @@ let ``Options that only F# Interactive knows do not get in the way`` () =
     task {
         let! client = initializeLanguageServer None
 
-        do! start client [| "--nologo"; "--quiet"; "--readline-"; "--gui-"; "--optimize"; "--debug+"; "--define:LAST" |]
-        do! submit client "#if LAST\nlet width = 1\n#endif" null null
+        do! start client (items [| "--nologo"; "--quiet"; "--readline-"; "--gui-"; "--optimize"; "--debug+"; "--define:LAST" |])
+        do! submit client "#if LAST\nlet width = 1\n#endif" ValueNone ValueNone
         let uri = inputUri ()
         do! addInput client uri
         do! openDocument client uri "let r: string = width" 1
         let! errors = errors client uri
-        Assert.Equal<string list>([ "FS0001 (0,16)" ], errors)
+        Assert.Equal<string>([| "FS0001 (0,16)" |], errors)
     }
 
 [<Fact>]
 let ``Directives take effect through what they resolved to`` () =
     task {
         let! client = initializeLanguageServer None
-        do! start client null
+        do! start client ValueNone
         let library = Path.Combine(directory.Value, "Lib.fsx")
         File.WriteAllText(library, "let helper x = x + 1")
         let assembly = typeof<FactAttribute>.Assembly.Location
-        do! submit client $"#load \"Lib.fsx\"\n#r \"nuget: Unknown.Package\"\nopen Xunit" [| assembly |] [| library |]
+        do! submit client $"#load \"Lib.fsx\"\n#r \"nuget: Unknown.Package\"\nopen Xunit" (items [| assembly |]) (items [| library |])
         let uri = inputUri ()
         do! addInput client uri
         do! openDocument client uri "let r = Lib.helper 1\nlet f = FactAttribute()\nfsi.PrintWidth <- r" 1
@@ -235,9 +239,9 @@ let ``Closing an input and ending a session drop their projects`` () =
     }
 
 /// The errors of the input once they are the expected ones: the directives are resolved in the background.
-let private waitForErrors client uri (expected: string list) =
+let private waitForErrors client uri (expected: string[]) =
     task {
-        let latest = ref []
+        let latest = ref [||]
 
         try
             do!
@@ -248,7 +252,7 @@ let private waitForErrors client uri (expected: string list) =
                         return errors = expected
                     })
         with _ ->
-            Assert.Equal<string list>(expected, latest.Value)
+            Assert.Equal<string>(expected, latest.Value)
     }
 
 [<Fact>]
@@ -261,13 +265,13 @@ let ``The directives of an input take effect before it runs`` () =
         let code = "let r = ProbeLib.helper one\nlet f = Xunit.FactAttribute()"
 
         do! openDocument client uri $"#load \"ProbeLib.fsx\"\n#r @\"{assembly}\"\n{code}" 1
-        do! waitForErrors client uri []
+        do! waitForErrors client uri [||]
 
         do! changeDocument client uri $"#load \"ProbeLib.fsx\"\n\n{code}" 2
-        do! waitForErrors client uri [ "FS0039 (3,8)" ]
+        do! waitForErrors client uri [| "FS0039 (3,8)" |]
 
         do! changeDocument client uri code 3
-        do! waitForErrors client uri [ "FS0039 (0,8)"; "FS0039 (1,8)" ]
+        do! waitForErrors client uri [| "FS0039 (0,8)"; "FS0039 (1,8)" |]
     }
 
 [<Fact>]
@@ -278,10 +282,10 @@ let ``The directives of an input search where an earlier interaction said`` () =
         File.WriteAllText(Path.Combine(folder.FullName, "Found.fsx"), "let found = 1")
 
         do! openDocument client uri "#load \"Found.fsx\"\nlet r: int = Found.found" 1
-        do! waitForErrors client uri [ "FS0079 (0,0)"; "FS0039 (1,13)" ]
+        do! waitForErrors client uri [| "FS0079 (0,0)"; "FS0039 (1,13)" |]
 
-        do! submit client "#I \"searched\"" null null
-        do! waitForErrors client uri []
+        do! submit client "#I \"searched\"" ValueNone ValueNone
+        do! waitForErrors client uri [||]
     }
 
 [<Fact>]
@@ -293,7 +297,7 @@ let ``An input can be added again after its document was closed`` () =
         do! addInput client uri
         do! openDocument client uri "let r: string = x" 1
         let! errors = errors client uri
-        Assert.Equal<string list>([ "FS0001 (0,16)" ], errors)
+        Assert.Equal<string>([| "FS0001 (0,16)" |], errors)
     }
 
 [<Fact>]
@@ -303,13 +307,13 @@ let ``Adding an open input again keeps its text`` () =
         do! openDocument client uri "let r: string = x" 1
         do! addInput client uri
         let! again = errors client uri
-        Assert.Equal<string list>([ "FS0001 (0,16)" ], again)
+        Assert.Equal<string>([| "FS0001 (0,16)" |], again)
 
         // The second session has no x.
         let second = "second"
-        do! notify client InteractiveMethods.StartSession { sessionId = second; workingDirectory = directory.Value; options = null }
+        do! notify client InteractiveMethods.StartSession { sessionId = second; workingDirectory = directory.Value; options = ValueNone }
         do! notify client InteractiveMethods.AddInput ({ sessionId = second; uri = uri }: AddInteractiveInputParams)
-        do! waitForErrors client uri [ "FS0039 (0,16)" ]
+        do! waitForErrors client uri [| "FS0039 (0,16)" |]
     }
 
 [<Theory>]
@@ -326,7 +330,19 @@ let ``A notification without a field that it needs is ignored`` (rpcMethod: stri
         do! notify client rpcMethod (JsonDocument.Parse(parameters).RootElement)
         do! openDocument client uri "let r: string = x" 1
         let! errors = errors client uri
-        Assert.Equal<string list>([ "FS0001 (0,16)" ], errors)
+        Assert.Equal<string>([| "FS0001 (0,16)" |], errors)
+    }
+
+[<Theory>]
+[<InlineData("""{ "sessionId": "session", "code": "let x = \"\"" }""")>]
+[<InlineData("""{ "sessionId": "session", "code": "let x = \"\"", "references": null, "sourceFiles": null }""")>]
+let ``A host can leave out the references and files of a submission`` (parameters: string) =
+    task {
+        let! client, uri = sessionWith [ "let x = 1" ]
+        do! notify client InteractiveMethods.AddSubmission (JsonDocument.Parse(parameters).RootElement)
+        do! openDocument client uri "let r: int = x" 1
+        let! errors = errors client uri
+        Assert.Equal<string>([| "FS0001 (0,13)" |], errors)
     }
 
 /// Visual Studio pulls diagnostics after an edit and when the server asks for it. An input can be typed before the
@@ -348,7 +364,7 @@ let ``The client is asked to pull the errors again when the session changes`` ()
         let pull () =
             task {
                 let! report = pullDiagnostics client uri
-                return [ for item in report.Items -> item.Code.Value.Second ]
+                return [| for item in report.Items -> item.Code.Value.Second |]
             }
 
         let pullOnRefreshUntil expected =
@@ -363,11 +379,11 @@ let ``The client is asked to pull the errors again when the session changes`` ()
                     actual <- next
             }
 
-        do! start client null
+        do! start client ValueNone
         do! addInput client uri
         do! openDocument client uri "let r: string = known" 1
-        do! pullOnRefreshUntil [ "FS0039" ]
+        do! pullOnRefreshUntil [| "FS0039" |]
 
-        do! submit client "let known = 1" null null
-        do! pullOnRefreshUntil [ "FS0001" ]
+        do! submit client "let known = 1" ValueNone ValueNone
+        do! pullOnRefreshUntil [| "FS0001" |]
     }

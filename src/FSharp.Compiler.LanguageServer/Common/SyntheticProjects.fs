@@ -39,23 +39,23 @@ module internal ScriptText =
     /// The caret line, if it holds a directive.
     let heldLine (lines: string[]) caretLine =
         if caretLine < lines.Length && directive.IsMatch lines[caretLine] then
-            Some caretLine
+            ValueSome caretLine
         else
-            None
+            ValueNone
 
     /// The directives a build resolves: all but the held one.
     let directives (lines: string[]) heldLine =
         lines
         |> Seq.indexed
-        |> Seq.filter (fun (index, line) -> Some index <> heldLine && directive.IsMatch line)
+        |> Seq.filter (fun (index, line) -> ValueSome index <> heldLine && directive.IsMatch line)
         |> Seq.map (fun (_, line) -> line.Trim())
         |> String.concat "\n"
 
     /// The text a script project is built from: the held directive is blanked out.
     let effective (text: string) heldLine =
         match heldLine with
-        | None -> text
-        | Some held ->
+        | ValueNone -> text
+        | ValueSome held ->
             let lines = lines text
             lines[held] <- ""
             String.Join("\n", lines)
@@ -91,7 +91,7 @@ type private BuildState =
         Text: string
         /// The line being edited, approximated from the last change, when it holds a directive. That directive
         /// isn't resolved until the user edits another line, so half-typed package names are never restored.
-        HeldLine: int option
+        HeldLine: int voption
         /// The directives the latest build was requested for.
         Directives: string
         Building: bool
@@ -106,8 +106,8 @@ type private BuildState =
     static member New(text: string) =
         {
             Text = text
-            HeldLine = None
-            Directives = ScriptText.directives (ScriptText.lines text) None
+            HeldLine = ValueNone
+            Directives = ScriptText.directives (ScriptText.lines text) ValueNone
             Building = false
             Pending = false
             NeedsRetry = false
