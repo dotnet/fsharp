@@ -8,6 +8,35 @@ open FSharp.Test.Compiler
 
 module NameResolutionMisc =
 
+    // Regression for https://github.com/dotnet/fsharp/issues/20892
+    let private globalTypeLibrary =
+        CSharp """
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Friend")]
+internal class id { public id() {} }
+"""
+        |> withName "GlobalTypeLibrary"
+
+    [<Fact>]
+    let ``Inaccessible global type does not shadow Operators.id`` () =
+        FSharp """
+module Consumer
+let xs = [ Some 1; None; Some 3 ] |> Seq.choose id |> Seq.toList
+"""
+        |> withReferences [ globalTypeLibrary ]
+        |> compile
+        |> shouldSucceed
+
+    [<Fact>]
+    let ``Friend assembly can construct an internal global type`` () =
+        FSharp """
+module Consumer
+let private instance : id = id()
+"""
+        |> withName "Friend"
+        |> withReferences [ globalTypeLibrary ]
+        |> compile
+        |> shouldSucceed
+
     // SOURCE=E-DuplicateTypes01.fs
     // This test has a hyphenated filename which causes module naming issues
     // The test expects error 37 for duplicate type definition
