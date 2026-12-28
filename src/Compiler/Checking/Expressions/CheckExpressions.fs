@@ -11545,7 +11545,7 @@ and TcAndBuildFixedExpr (cenv: cenv) env (overallPatTy, fixedExpr, overallExprTy
             // For reference types:
             // let ptr: nativeptr<elem> =
             //   if isNull expr then
-            //     (nativeint) expr
+            //     (nativeint) 0
             //   else
             //     let pinned x = &(expr: 'a).GetPinnableReference()
             //     (nativeint) x
@@ -11558,7 +11558,10 @@ and TcAndBuildFixedExpr (cenv: cenv) env (overallPatTy, fixedExpr, overallExprTy
             if isStructTy g overallExprTy then
                 Some pinnedBinding
             else
-                Some (mkNullTest g mBinding fixedExpr pinnedBinding fixedExpr)
+                // The null branch must be a native pointer too: 'fixedExpr' itself would leave an object reference where the
+                // other branch leaves a native int, and the JIT may then report the pinned address to the GC as an object.
+                let zero = mkConvToNativeInt g (mkInt32 g mBinding 0) mBinding
+                Some (mkNullTest g mBinding fixedExpr pinnedBinding zero)
         | None ->
             None
 

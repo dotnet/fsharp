@@ -182,18 +182,19 @@ module ExtendedFixedBindings =
     IL_0009:  stloc.1
     IL_000a:  ldloc.1
     IL_000b:  conv.i
-    IL_000c:  br.s       IL_000f
+    IL_000c:  br.s       IL_0010
 
-    IL_000e:  ldarg.0
-    IL_000f:  stloc.0
-    IL_0010:  ldloc.0
-    IL_0011:  ldc.i4.0
-    IL_0012:  conv.i
-    IL_0013:  sizeof     [runtime]System.Char
-    IL_0019:  mul
-    IL_001a:  add
-    IL_001b:  ldobj      [runtime]System.Char
-    IL_0020:  ret
+    IL_000e:  ldc.i4.0
+    IL_000f:  conv.i
+    IL_0010:  stloc.0
+    IL_0011:  ldloc.0
+    IL_0012:  ldc.i4.0
+    IL_0013:  conv.i
+    IL_0014:  sizeof     [runtime]System.Char
+    IL_001a:  mul
+    IL_001b:  add
+    IL_001c:  ldobj      [runtime]System.Char
+    IL_0021:  ret
   } """ ])
             else
                 (fun comp ->
@@ -417,18 +418,19 @@ module ExtendedFixedBindings =
     IL_0009:  stloc.1
     IL_000a:  ldloc.1
     IL_000b:  conv.i
-    IL_000c:  br.s       IL_000f
+    IL_000c:  br.s       IL_0010
 
-    IL_000e:  ldarg.0
-    IL_000f:  stloc.0
-    IL_0010:  ldloc.0
-    IL_0011:  ldc.i4.0
-    IL_0012:  conv.i
-    IL_0013:  sizeof     [runtime]System.Int32
-    IL_0019:  mul
-    IL_001a:  add
-    IL_001b:  ldobj      [runtime]System.Int32
-    IL_0020:  ret
+    IL_000e:  ldc.i4.0
+    IL_000f:  conv.i
+    IL_0010:  stloc.0
+    IL_0011:  ldloc.0
+    IL_0012:  ldc.i4.0
+    IL_0013:  conv.i
+    IL_0014:  sizeof     [runtime]System.Int32
+    IL_001a:  mul
+    IL_001b:  add
+    IL_001c:  ldobj      [runtime]System.Int32
+    IL_0021:  ret
   } """ ]
 
     [<Theory; InlineData("preview")>]
@@ -453,18 +455,19 @@ module ExtendedFixedBindings =
     IL_0009:  stloc.1
     IL_000a:  ldloc.1
     IL_000b:  conv.i
-    IL_000c:  br.s       IL_000f
+    IL_000c:  br.s       IL_0010
 
-    IL_000e:  ldarg.0
-    IL_000f:  stloc.0
-    IL_0010:  ldloc.0
-    IL_0011:  ldc.i4.0
-    IL_0012:  conv.i
-    IL_0013:  sizeof     [runtime]System.Int32
-    IL_0019:  mul
-    IL_001a:  add
-    IL_001b:  ldobj      [runtime]System.Int32
-    IL_0020:  ret
+    IL_000e:  ldc.i4.0
+    IL_000f:  conv.i
+    IL_0010:  stloc.0
+    IL_0011:  ldloc.0
+    IL_0012:  ldc.i4.0
+    IL_0013:  conv.i
+    IL_0014:  sizeof     [runtime]System.Int32
+    IL_001a:  mul
+    IL_001b:  add
+    IL_001c:  ldobj      [runtime]System.Int32
+    IL_0021:  ret
   } """ ]
 
 #if NETCOREAPP
@@ -528,18 +531,19 @@ module ExtendedFixedBindings =
     IL_0009:  stloc.1
     IL_000a:  ldloc.1
     IL_000b:  conv.i
-    IL_000c:  br.s       IL_000f
+    IL_000c:  br.s       IL_0010
 
-    IL_000e:  ldarg.0
-    IL_000f:  stloc.0
-    IL_0010:  ldloc.0
-    IL_0011:  ldc.i4.0
-    IL_0012:  conv.i
-    IL_0013:  sizeof     [runtime]System.Int32
-    IL_0019:  mul
-    IL_001a:  add
-    IL_001b:  ldobj      [runtime]System.Int32
-    IL_0020:  ret
+    IL_000e:  ldc.i4.0
+    IL_000f:  conv.i
+    IL_0010:  stloc.0
+    IL_0011:  ldloc.0
+    IL_0012:  ldc.i4.0
+    IL_0013:  conv.i
+    IL_0014:  sizeof     [runtime]System.Int32
+    IL_001a:  mul
+    IL_001b:  add
+    IL_001c:  ldobj      [runtime]System.Int32
+    IL_0021:  ret
   } """ ]
 
 #if NETCOREAPP
@@ -607,18 +611,19 @@ module ExtendedFixedBindings =
     IL_0009:  stloc.1
     IL_000a:  ldloc.1
     IL_000b:  conv.i
-    IL_000c:  br.s       IL_000f
+    IL_000c:  br.s       IL_0010
 
-    IL_000e:  ldarg.0
-    IL_000f:  stloc.0
-    IL_0010:  ldloc.0
-    IL_0011:  ldc.i4.0
-    IL_0012:  conv.i
-    IL_0013:  sizeof     !!a
-    IL_0019:  mul
-    IL_001a:  add
-    IL_001b:  ldobj      !!a
-    IL_0020:  ret
+    IL_000e:  ldc.i4.0
+    IL_000f:  conv.i
+    IL_0010:  stloc.0
+    IL_0011:  ldloc.0
+    IL_0012:  ldc.i4.0
+    IL_0013:  conv.i
+    IL_0014:  sizeof     !!a
+    IL_001a:  mul
+    IL_001b:  add
+    IL_001c:  ldobj      !!a
+    IL_0021:  ret
   } """ ]
         
     [<Theory; InlineData("preview")>]
@@ -645,20 +650,31 @@ module ExtendedFixedBindings =
     IL_0009:  stloc.1
     IL_000a:  ldloc.1
     IL_000b:  conv.i
-    IL_000c:  br.s       IL_000f
+    IL_000c:  br.s       IL_0010
 
-    IL_000e:  ldarg.0
-    IL_000f:  stloc.0
-    IL_0010:  ldloc.0
-    IL_0011:  ldc.i4.0
-    IL_0012:  conv.i
-    IL_0013:  sizeof     !!T
-    IL_0019:  mul
-    IL_001a:  add
-    IL_001b:  ldobj      !!T
-    IL_0020:  ret
+    IL_000e:  ldc.i4.0
+    IL_000f:  conv.i
+    IL_0010:  stloc.0
+    IL_0011:  ldloc.0
+    IL_0012:  ldc.i4.0
+    IL_0013:  conv.i
+    IL_0014:  sizeof     !!T
+    IL_001a:  mul
+    IL_001b:  add
+    IL_001c:  ldobj      !!T
+    IL_0021:  ret
   } """ ]
 #endif
+
+    [<Theory; InlineData("preview")>]
+    let ``Pinned string and object survive a garbage collection`` langVersion =
+        FsFromPath (__SOURCE_DIRECTORY__ ++ "PinDuringGarbageCollection.fs")
+        |> withLangVersion langVersion
+        |> withNoWarn 9
+        |> withNoOptimize
+        |> withPortablePdb
+        |> compileExeAndRun
+        |> shouldSucceed
 
     [<Theory; InlineData("preview")>]
     let ``Pin null value of type with GetPinnableReference`` langVersion =
@@ -683,10 +699,11 @@ module ExtendedFixedBindings =
     IL_0013:  stloc.0
     IL_0014:  ldloc.0
     IL_0015:  conv.i
-    IL_0016:  br.s       IL_0019
+    IL_0016:  br.s       IL_001a
 
-    IL_0018:  ldarg.0
-    IL_0019:  ceq
-    IL_001b:  ret
+    IL_0018:  ldc.i4.0
+    IL_0019:  conv.i
+    IL_001a:  ceq
+    IL_001c:  ret
   } 
 """]
