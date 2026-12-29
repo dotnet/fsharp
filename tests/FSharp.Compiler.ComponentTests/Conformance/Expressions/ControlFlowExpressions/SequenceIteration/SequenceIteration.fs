@@ -138,6 +138,19 @@ type SeqBoxExt =
     static member GetEnumerator<'T when 'T: struct>(_this: SeqBox<'T>) = Enumerator(Unchecked.defaultof<'T>)
 
 for f in SeqBox([ "abc" ]) do if f.Length <> 3 then failwith "seq fallback"
+
+type IFoo<'T> = abstract V: 'T
+type IntFirst() =
+    interface IFoo<int> with member _.V = 1
+    interface IFoo<string> with member _.V = "a"
+type StringFirst() =
+    interface IFoo<string> with member _.V = "a"
+    interface IFoo<int> with member _.V = 1
+type IFoo<'T> with
+    member x.GetEnumerator() = Enumerator(x.V)
+
+for o in IntFirst() do if o + 1 <> 2 then failwith "multiple instantiations, int first"
+for o in StringFirst() do if o + 1 <> 2 then failwith "multiple instantiations, string first"
 """
         )
         |> asExe

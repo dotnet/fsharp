@@ -3416,11 +3416,17 @@ let AnalyzeArbitraryExprAsEnumerable (cenv: cenv) (env: TcEnv) localAlloc m expr
         | _ -> true
 
     let tryTypeWithTrace trace (deferredWarnings: ResizeArray<exn>) (exprToSearchForGetEnumeratorAndItem, tyToSearchForGetEnumeratorAndItem) =
-        // The extended type's type parameters are method type parameters of an extension member, so link them to the receiver
+        let hasSingleInstantiationOf thisTy objTy =
+            AllSuperTypesOfType g cenv.amap m AllowMultiIntfInstantiations.Yes objTy
+            |> List.filter (HaveSameHeadType g thisTy)
+            |> List.length <= 1
+
+        // The extended type's type parameters are method type parameters of an extension member, so link them to the receiver.
+        // A receiver with several instantiations of the extended type is left to the loop body to pick one.
         let extensionAppliesTo (minfo: MethInfo) minst objTy =
             not minfo.IsExtensionMember ||
             match minfo.GetObjArgTypes(cenv.amap, m, minst) with
-            | [ thisTy ] ->
+            | [ thisTy ] when hasSingleInstantiationOf thisTy objTy ->
                 match AddCxTypeMustSubsumeTypeWithTrace env.DisplayEnv cenv.css m trace thisTy objTy with
                 | Some warns ->
                     deferredWarnings.AddRange warns
