@@ -252,6 +252,20 @@ module SetTree =
             | :? SetTreeNode<'T> as tn -> f tn.Key || exists f tn.Left || exists f tn.Right
             | _ -> f t.Key
 
+    let rec tryPick f (t: SetTree<'T>) =
+        if isEmpty t then
+            None
+        else
+            match t with
+            | :? SetTreeNode<'T> as tn ->
+                match tryPick f tn.Left with
+                | None ->
+                    match f tn.Key with
+                    | None -> tryPick f tn.Right
+                    | res -> res
+                | res -> res
+            | _ -> f t.Key
+
     let subset comparer a b =
         forall (fun x -> contains comparer x b) a
 
@@ -613,6 +627,8 @@ type internal Set<'T, 'ComparerTag> when 'ComparerTag :> IComparer<'T>(comparer:
             SetTree.filter comparer predicate tree |> refresh s
 
     member s.Exists predicate = SetTree.exists predicate tree
+
+    member s.TryPick chooser = SetTree.tryPick chooser tree
 
     member s.ForAll predicate = SetTree.forall predicate tree
 

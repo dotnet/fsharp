@@ -352,7 +352,7 @@ type TypeInstCtx =
 /// Callbacks for the CheckTypeDeep type walker.
 type ITypeVisitor =
     abstract VisitTy: TType -> unit
-    abstract VisitTyconRef: TypeInstCtx * TyconRef -> unit
+    abstract VisitTyconRef: TypeInstCtx * TyconRef * appTy: TType -> unit
     abstract VisitAppTy: TyconRef * TypeInst -> unit
     abstract VisitTraitSolution: TraitConstraintSln -> unit
     abstract VisitTypar: env * Typar -> unit
@@ -363,14 +363,23 @@ type ByrefError =
     | InvalidFunctionReturnType
     | InvalidFunctionParameterType of arg: Val
 
-let emitByrefError (cenv: cenv) m ty byrefError =
+/// Reports the byref-like type 'byrefLikeTy' found while walking 'ty'.
+let emitByrefError (cenv: cenv) m ty byrefLikeTy byrefError =
+    let useOfByref m =
+        let byrefLikeTyText = NicePrint.minimalRichTextOfType cenv.denv byrefLikeTy
+        let message =
+            if isByrefTy cenv.g byrefLikeTy then
+                FSComp.SR.chkErrorUseOfByrefType(byrefLikeTyText)
+            else
+                FSComp.SR.chkErrorUseOfByref(byrefLikeTyText)
+        errorR(Error(message, m))
     match byrefError with
-    | ByrefError.UseOfByref -> errorR(Error(FSComp.SR.chkErrorUseOfByref(), m))
+    | ByrefError.UseOfByref -> useOfByref m
     | ByrefError.InvalidFunctionReturnType ->
         errorR(Error(FSComp.SR.chkInvalidFunctionReturnType(NicePrint.minimalRichTextOfType cenv.denv ty), m))
     | ByrefError.InvalidFunctionParameterType arg ->
         if arg.IsCompilerGenerated then
-            errorR(Error(FSComp.SR.chkErrorUseOfByref(), arg.Range))
+            useOfByref arg.Range
         else
             errorR(
                 Error(
@@ -429,7 +438,7 @@ let rec CheckTypeDeep<'V when 'V :> ITypeVisitor and 'V: struct>
     | TType_measure _ -> ()
 
     | TType_app (tcref, tinst, _) ->
-        v.VisitTyconRef(typeInstParent, tcref)
+        v.VisitTyconRef(typeInstParent, tcref, ty)
 
         // If it's a 'byref<'T>', don't check 'T as an inner. This allows byref<Span<'T>>.
         // 'byref<byref<'T>>' is invalid and gets checked in VisitAppTy.
@@ -508,7 +517,7 @@ type private CheckForByrefLikeVisitor(cenv: cenv, m: range, check: unit -> unit)
     interface ITypeVisitor with
         member _.VisitTy _ = ()
 
-        member _.VisitTyconRef(ctx, tcref) =
+        member _.VisitTyconRef(ctx, tcref, _) =
             if isByrefLikeTyconRef cenv.g m tcref && not (ctx.TyparAllowsRefStruct()) then
                 check ()
 
@@ -522,7 +531,7 @@ type private CheckForByrefVisitor(cenv: cenv, check: unit -> unit) =
     interface ITypeVisitor with
         member _.VisitTy _ = ()
 
-        member _.VisitTyconRef(_ctx, tcref) =
+        member _.VisitTyconRef(_ctx, tcref, _) =
             if isByrefTyconRef cenv.g tcref then
                 check ()
 
@@ -616,7 +625,7 @@ type private CheckTypeAccessVisitor
                     errorR(Error(text, m))
             | _ -> ()
 
-        member _.VisitTyconRef(_, _) = ()
+        member _.VisitTyconRef(_, _, _) = ()
         member _.VisitAppTy(_, _) = ()
         member _.VisitTraitSolution _ = ()
         member _.VisitTypar(_, _) = ()
@@ -756,7 +765,7 @@ type private ByrefOfByrefVisitor(cenv: cenv, outerTy: TType, m: range) =
     interface ITypeVisitor with
         member _.VisitTy _ = ()
 
-        member _.VisitTyconRef(_, tcref) =
+        member _.VisitTyconRef(_, tcref, _) =
             if isByrefTyconRef cenv.g tcref then
                 errorR(Error(FSComp.SR.chkNoByrefsOfByrefs(NicePrint.minimalRichTextOfType cenv.denv outerTy), m))
 
@@ -769,7 +778,7 @@ type private ByrefOfByrefVisitor(cenv: cenv, outerTy: TType, m: range) =
 type private ByrefTypeCheck
     (cenv: cenv, m: range, permitByRefLike: PermitByRefType, ty: TType, byrefError: ByrefError, initialEnv: env) =
 
-    member _.VisitTyconRef(ctx: TypeInstCtx, tcref) =
+    member _.VisitTyconRef(ctx: TypeInstCtx, tcref, appTy) =
         let g = cenv.g
 
         if not (ctx.TyparAllowsRefStruct()) then
@@ -777,13 +786,13 @@ type private ByrefTypeCheck
             | PermitByRefType.All -> ()
             | PermitByRefType.None ->
                 if isByrefLikeTyconRef g m tcref then
-                    errorR(Error(FSComp.SR.chkErrorUseOfByref(), m))
+                    emitByrefError cenv m ty appTy ByrefError.UseOfByref
             | PermitByRefType.NoInnerByRefLike ->
                 if isInnerByrefLike g m ctx tcref then
-                    emitByrefError cenv m ty byrefError
+                    emitByrefError cenv m ty appTy byrefError
             | PermitByRefType.SpanLike ->
                 if isByrefTyconRef g tcref || isInnerByrefLike g m ctx tcref then
-                    emitByrefError cenv m ty byrefError
+                    emitByrefError cenv m ty appTy byrefError
 
     member _.VisitAppTy(tcref, tinst) =
         if isByrefLikeTyconRef cenv.g m tcref then
@@ -833,8 +842,8 @@ type private CheckTypeAuxVisitor
     interface ITypeVisitor with
         member _.VisitTy _ = ()
 
-        member _.VisitTyconRef(ctx, tcref) =
-            ByrefTypeCheck(cenv, m, permitByRefLike, ty, byrefError, initialEnv).VisitTyconRef(ctx, tcref)
+        member _.VisitTyconRef(ctx, tcref, appTy) =
+            ByrefTypeCheck(cenv, m, permitByRefLike, ty, byrefError, initialEnv).VisitTyconRef(ctx, tcref, appTy)
             VoidTypeCheck(cenv, m).VisitTyconRef tcref
 
         member _.VisitAppTy(tcref, tinst) =
@@ -2221,19 +2230,22 @@ and CheckInlineValueIsSufficientlyAccessible cenv env (v: Val) bindRhs =
         let inlineAcc =
             AdjustAccess (IsHiddenVal env.sigToImplRemapInfo v) (fun () -> v.DeclaringEntity.CompilationPath) v.Accessibility
         let visited = HashSet<Stamp>()
-        let rec escapes expr =
-            (freeInExpr CollectLocals expr).FreeLocals |> Zset.exists (fun w ->
-                (w.IsMemberOrModuleBinding || w.IsMember) &&
-                isLessAccessibleWithVisibility cenv w.Accessibility inlineAcc &&
-                (if w.ShouldInline then
-                     visited.Add w.Stamp &&
-                     (match cenv.inlineBindingBodies.TryGetValue w.Stamp with
-                      | true, body -> escapes body
-                      | _ -> false)
-                 else
-                     true))
-        if escapes bindRhs then
-            errorR(Error(FSComp.SR.optValueMarkedInlineButIncomplete(richTextOfValName cenv.g v), v.Range))
+        let rec tryFindEscaping expr =
+            (freeInExpr CollectLocals expr).FreeLocals
+            |> Zset.tryPick (fun w ->
+                if (w.IsMemberOrModuleBinding || w.IsMember) && isLessAccessibleWithVisibility cenv w.Accessibility inlineAcc then
+                    if not w.ShouldInline then Some w
+                    elif not (visited.Add w.Stamp) then None
+                    else
+                        match cenv.inlineBindingBodies.TryGetValue w.Stamp with
+                        | true, body -> tryFindEscaping body
+                        | _ -> None
+                else
+                    None)
+        match tryFindEscaping bindRhs with
+        | Some w ->
+            errorR(Error(FSComp.SR.optValueMarkedInlineUsesInaccessibleValue(richTextOfValName cenv.g v, richTextOfValName cenv.g w), v.Range))
+        | None -> ()
 
 and CheckBinding cenv env alwaysCheckNoReraise ctxt (TBind(v, bindRhs, _) as bind) : Limit =
     let vref = mkLocalValRef v
@@ -2494,15 +2506,26 @@ let CheckRecdField isUnion cenv env (tycon: Tycon) (rfield: RecdField) =
     let access = AdjustAccess isHidden (fun () -> tycon.CompilationPath) rfield.Accessibility
     CheckTypeForAccess cenv env (fun () -> RichText.mkRecordField rfield.LogicalName) access false m fieldTy
 
+    let storeError (message: RichText * RichText * RichText -> int * RichText) () =
+        let fieldTyText = NicePrint.minimalRichTextOfType cenv.denv rfield.FormalType
+        errorR(Error(message (richTextOfEntity tycon, RichText.mkRecordField rfield.LogicalName, fieldTyText), tycon.Range))
+
     if isByrefLikeTyconRef g m tcref then
         // Permit Span fields in IsByRefLike types
         CheckTypePermitSpanLike cenv env m fieldTy
         if cenv.reportErrors then
-            CheckForByrefType cenv env fieldTy (fun () -> errorR(Error(FSComp.SR.chkCantStoreByrefValue(), tycon.Range)))
+            CheckForByrefType cenv env fieldTy (storeError FSComp.SR.chkCantStoreByrefValue)
     else
         CheckTypeNoByrefs cenv env m fieldTy
         if cenv.reportErrors then
-            CheckForByrefLikeType cenv env m fieldTy (fun () -> errorR(Error(FSComp.SR.chkCantStoreByrefValue(), tycon.Range)))
+            CheckForByrefLikeType cenv env m fieldTy (fun () ->
+                let containsByref = ref false
+                CheckForByrefType cenv env fieldTy (fun () -> containsByref.Value <- true)
+                let message: RichText * RichText * RichText -> int * RichText =
+                    if containsByref.Value then FSComp.SR.chkCantStoreByrefValue
+                    elif isByrefLikeTy g m fieldTy then FSComp.SR.chkCantStoreByrefLikeValue
+                    else FSComp.SR.chkCantStoreNestedByrefLikeValue
+                storeError message ())
 
     CheckAttribs cenv env rfield.PropertyAttribs
     CheckAttribs cenv env rfield.FieldAttribs

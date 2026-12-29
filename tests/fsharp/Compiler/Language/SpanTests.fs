@@ -1,4 +1,4 @@
-﻿// Copyright (c) Microsoft Corporation.  All Rights Reserved.  See License.txt in the project root for license information.
+// Copyright (c) Microsoft Corporation.  All Rights Reserved.  See License.txt in the project root for license information.
 
 namespace FSharp.Compiler.UnitTests
 
@@ -143,9 +143,9 @@ let test () =
     0
             """
             [|
-                FSharpDiagnosticSeverity.Error, 412, (11, 17, 11, 28), "A type instantiation involves a byref type. This is not permitted by the rules of Common IL."
-                FSharpDiagnosticSeverity.Error, 412, (19, 17, 19, 29), "A type instantiation involves a byref type. This is not permitted by the rules of Common IL."
-                FSharpDiagnosticSeverity.Error, 412, (19, 27, 19, 29), "A type instantiation involves a byref type. This is not permitted by the rules of Common IL."
+                FSharpDiagnosticSeverity.Error, 412, (11, 17, 11, 28), "The byref-like type 'ReadOnlySpan<byte>' cannot be used as a type argument or field type here. Only byref-like structs and .NET type parameters declared with 'allows ref struct' accept byref-like types."
+                FSharpDiagnosticSeverity.Error, 412, (19, 17, 19, 29), "The byref-like type 'ReadOnlySpan<byte>' cannot be used as a type argument or field type here. Only byref-like structs and .NET type parameters declared with 'allows ref struct' accept byref-like types."
+                FSharpDiagnosticSeverity.Error, 412, (19, 27, 19, 29), "The byref-like type 'ReadOnlySpan<byte>' cannot be used as a type argument or field type here. Only byref-like structs and .NET type parameters declared with 'allows ref struct' accept byref-like types."
             |]
 
     [<Fact>]

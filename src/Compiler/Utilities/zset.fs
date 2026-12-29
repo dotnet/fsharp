@@ -35,6 +35,8 @@ module internal Zset =
 
     let exists predicate (s: Zset<_>) = s.Exists predicate
 
+    let tryPick chooser (s: Zset<_>) = s.TryPick chooser
+
     let subset (s1: Zset<_>) (s2: Zset<_>) = s1.IsSubsetOf s2
 
     let equal (s1: Zset<_>) (s2: Zset<_>) =

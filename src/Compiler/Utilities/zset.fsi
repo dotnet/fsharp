@@ -26,6 +26,8 @@ module internal Zset =
     val subset: Zset<'T> -> Zset<'T> -> bool
     val forall: predicate: ('T -> bool) -> Zset<'T> -> bool
     val exists: predicate: ('T -> bool) -> Zset<'T> -> bool
+    /// Returns the first 'Some' produced by 'chooser' in ascending order, stopping at the first match.
+    val tryPick: chooser: ('T -> 'U option) -> Zset<'T> -> 'U option
     val filter: predicate: ('T -> bool) -> Zset<'T> -> Zset<'T>
 
     val fold: ('T -> 'State -> 'State) -> Zset<'T> -> 'State -> 'State
