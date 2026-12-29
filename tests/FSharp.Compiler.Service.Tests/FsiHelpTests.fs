@@ -52,3 +52,45 @@ module FsiHelpTests =
         match FSharp.Compiler.Interactive.FsiHelp.Logic.Quoted.tryGetHelp <@ 23 @> with
         | ValueSome h -> Assert.True(false, "No xml documentation expected")
         | ValueNone -> ()
+
+    /// <summary>Returns <see langword="true"/> for any input.</summary>
+    /// <remarks><para>The input can be <see langword="null"/>.</para></remarks>
+    /// <param name="input"><para>Ignored, even when it is <see langword="null"/>.</para></param>
+    /// <returns>Always <see langword="true"/>.</returns>
+    /// <exception cref="T:System.ArgumentException">Never, whatever <see cref="T:System.Object"/> is passed.</exception>
+    /// <example>
+    ///   <code>returnsTrue null</code>
+    ///   Evaluates to <see langword="true"/>.
+    /// </example>
+    let returnsTrue (input: obj) = true
+
+    [<Fact>]
+    let ``Help keeps the word of see in every description`` () =
+        match FSharp.Compiler.Interactive.FsiHelp.Logic.Quoted.tryGetHelp <@ returnsTrue @> with
+        | ValueSome h ->
+            h.Summary |> shouldBe "Returns true for any input."
+            h.Remarks |> shouldBe (Some "The input can be null.")
+            h.Returns |> shouldBe (Some "Always true.")
+            h.Parameters |> shouldBe [ "input", "Ignored, even when it is null." ]
+            h.Exceptions |> shouldBe [ "System.ArgumentException", "Never, whatever System.Object is passed." ]
+            h.Examples |> shouldBe [ "returnsTrue null", "Evaluates to true." ]
+        | ValueNone -> Assert.True(false, "No xml documentation found")
+
+    /// <summary>Returns <paramref name="input"/> as a <typeparamref name="T"/>.</summary>
+    /// <example>
+    ///   <code>echo 1</code>
+    /// </example>
+    let echo<'T> (input: 'T) = input
+
+    [<Fact>]
+    let ``Help reads paramref and typeparamref as the names they give`` () =
+        match FSharp.Compiler.Interactive.FsiHelp.Logic.Quoted.tryGetHelp <@ echo<int> @> with
+        | ValueSome h -> h.Summary |> shouldBe "Returns input as a T."
+        | ValueNone -> Assert.True(false, "No xml documentation found")
+
+    [<Fact>]
+    let ``Help keeps the code of an example for the next call`` () =
+        for _ in 1..2 do
+            match FSharp.Compiler.Interactive.FsiHelp.Logic.Quoted.tryGetHelp <@ echo<int> @> with
+            | ValueSome h -> h.Examples |> shouldBe [ "echo 1", "" ]
+            | ValueNone -> Assert.True(false, "No xml documentation found")
