@@ -205,8 +205,6 @@ type TestHostServices() =
     override this.CreateWorkspaceServices(workspace) =
         new TestHostWorkspaceServices(this, workspace)
 
-/// One Roslyn project instance of a multi-targeted F# project: its extra defines and the
-/// synthetic files left out of it, as VS does per target framework.
 /// Gives the source only once the test releases it, so that the request which asks for it stays in flight.
 type HeldTextLoader(source: string) =
     inherit TextLoader()
@@ -229,6 +227,8 @@ type HeldTextLoader(source: string) =
             return text
         }
 
+/// One Roslyn project instance of a multi-targeted F# project: its extra defines and the
+/// synthetic files left out of it, as VS does per target framework.
 [<Struct>]
 type TargetInstance =
     {

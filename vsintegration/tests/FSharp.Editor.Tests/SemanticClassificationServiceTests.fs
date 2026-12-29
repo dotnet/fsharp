@@ -5,6 +5,7 @@ namespace FSharp.Editor.Tests
 open System
 open System.Collections.Generic
 open System.Threading
+open System.Threading.Tasks
 
 open Microsoft.CodeAnalysis
 open Microsoft.CodeAnalysis.Classification
@@ -103,7 +104,7 @@ type SemanticClassificationPolicyTests() =
     [<Theory>]
     [<InlineData(false)>]
     [<InlineData(true)>]
-    member _.``Issue 14840 - missing project options cancel only when caller cancels``(callerCancelled) =
+    member _.``Issue 14840 - missing project options yield no classifications and caller cancellation propagates``(callerCancelled) =
         task {
             use workspace = new AdhocWorkspace(TestHostServices(), WorkspaceKind.Host)
             let projectId = ProjectId.CreateNewId()
@@ -130,7 +131,8 @@ type SemanticClassificationPolicyTests() =
             let classification =
                 service.AddSemanticClassificationsAsync(document, TextSpan(0, source.Length), result, cts.Token)
 
-            do! loader.Requested
+            let! firstDone = Task.WhenAny(loader.Requested, Task.Delay(TimeSpan.FromSeconds 30.0))
+            Assert.Same(loader.Requested, firstDone)
 
             if callerCancelled then
                 cts.Cancel()
