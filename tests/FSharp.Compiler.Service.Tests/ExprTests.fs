@@ -4248,3 +4248,56 @@ let apply (r: R<'T>) = r.F 1
 
     List.forall2 (fun before after -> obj.ReferenceEquals(before, after)) typarsBefore typarsAfter
     |> shouldEqual true
+
+module internal ProjectForMutableValueReads =
+
+    let source = """
+module M
+
+let add3 a b c = a + b + c
+
+let partialOfMutable () =
+    let mutable m = 1
+    let g = add3 m
+    m <- 5
+    g 2 0
+
+let matchOfMutable () =
+    let mutable m = 1
+    match m with
+    | n when (m <- 5; n > 0) -> n
+    | _ -> m
+
+let typeTestOfMutable () =
+    let mutable o = box "a"
+    match o with
+    | :? string as s when (o <- box "b"; true) -> s
+    | _ -> ""
+
+let partialOfImmutable () =
+    let x = 1
+    let g = add3 x
+    g 2 0
+"""
+
+[<Fact>]
+let ``Compiler-generated values bound to a mutable value keep their binding`` () =
+    let options = createProjectOptions [ ProjectForMutableValueReads.source ] []
+    let exprChecker = FSharpChecker.Create(keepAssemblyContents=true, useTransparentCompiler=CompilerAssertHelpers.UseTransparentCompiler)
+    let wholeProjectResults = exprChecker.ParseAndCheckProject(options) |> Async.RunSynchronouslyImmediate
+    wholeProjectResults.Diagnostics |> shouldBeEmpty
+
+    let actual =
+        printDeclarations None (List.ofSeq wholeProjectResults.AssemblyContents.ImplementationFiles[0].Declarations)
+        |> Seq.toList
+    printfn "actual:\n\n%A" actual
+
+    let expected =
+        [ "type M"
+          "let add3(a) (b) (c) = Operators.op_Addition<Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int> (fun arg0_0 -> fun arg1_0 -> LanguagePrimitives.AdditionDynamic<Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int> (arg0_0,arg1_0),Operators.op_Addition<Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int> (fun arg0_0 -> fun arg1_0 -> LanguagePrimitives.AdditionDynamic<Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int> (arg0_0,arg1_0),a,b),c) @ (4,17--4,26)"
+          "let partialOfMutable(unitVar0) = let mutable m: Microsoft.FSharp.Core.int = 1 in let g: Microsoft.FSharp.Core.int -> Microsoft.FSharp.Core.int -> Microsoft.FSharp.Core.int = let a: Microsoft.FSharp.Core.int = m in fun b -> fun c -> M.add3 (a,b,c) in (m <- 5; g 2 0) @ (7,16--7,17)"
+          "let matchOfMutable(unitVar0) = let mutable m: Microsoft.FSharp.Core.int = 1 in let matchValue: Microsoft.FSharp.Core.int = m in (if let n: Microsoft.FSharp.Core.int = matchValue in (m <- 5; Operators.op_GreaterThan<Microsoft.FSharp.Core.int> (n,0)) then let n: Microsoft.FSharp.Core.int = matchValue in n else m) @ (13,16--13,17)"
+          "let typeTestOfMutable(unitVar0) = let mutable o: Microsoft.FSharp.Core.objnull = Operators.Box<Microsoft.FSharp.Core.string> (\"a\") in let matchValue: Microsoft.FSharp.Core.objnull = o in match (if matchValue :? Microsoft.FSharp.Core.string then (if let s: Microsoft.FSharp.Core.string = IntrinsicFunctions.UnboxGeneric<Microsoft.FSharp.Core.string> (matchValue) in (o <- Operators.Box<Microsoft.FSharp.Core.string> (\"b\"); True) then $0 else $1) else $1) targets ... @ (19,16--19,17)"
+          "let partialOfImmutable(unitVar0) = let x: Microsoft.FSharp.Core.int = 1 in let g: Microsoft.FSharp.Core.int -> Microsoft.FSharp.Core.int -> Microsoft.FSharp.Core.int = fun b -> fun c -> M.add3 (x,b,c) in g 2 0 @ (25,8--25,9)" ]
+
+    actual |> shouldEqual expected

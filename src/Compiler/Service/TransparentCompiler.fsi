@@ -47,12 +47,18 @@ type internal TcInfo =
 
         stateContainsNodes: Set<NodeToTypeCheck>
 
+        /// Ids of the TcIntermediate results that were used to build this state
+        tcIntermediateIds: Set<int>
+
         sink: TcResultsSinkImpl list
     }
 
 [<NoEquality; NoComparison>]
 type internal TcIntermediate =
     {
+        /// Unique for each computation, so results computed from different upstream results can be told apart
+        id: int
+
         finisher: Finisher<NodeToTypeCheck, TcState, PartialResult>
 
         /// Disambiguation table for module names
@@ -83,8 +89,12 @@ type internal TcIntermediateResult = TcInfo * TcResultsSinkImpl * CheckedImplFil
 [<RequireQualifiedAccess>]
 type internal DependencyGraphType =
 
-    /// A dependency graph for a single file - it will be missing files which this file does not depend on
+    /// A dependency graph for a single file - it will contain this file and all files before it,
+    /// except the other implementation files backed by a signature
     | File
+
+    /// A dependency graph for a single file - it will be missing files which this file does not depend on
+    | FileDependencies
 
     /// A dependency graph for a project - it will contain all files in the project
     | Project
@@ -181,7 +191,7 @@ type internal CompilerCaches =
 
     member CacheSizes: CacheSizes
 
-    member TcIntermediate: AsyncMemoize<string * FSharpProjectIdentifier, string * int, TcIntermediate>
+    member TcIntermediate: AsyncMemoize<string * FSharpProjectIdentifier, string * (int * Set<int>), TcIntermediate>
 
     member ScriptClosure: AsyncMemoize<string * FSharpProjectIdentifier, string, LoadClosure>
 
