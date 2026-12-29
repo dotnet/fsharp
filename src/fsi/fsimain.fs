@@ -350,9 +350,6 @@ let evaluateSession (argv: string[]) =
                 | None -> s2
             ))
 
-        console.SetCtrlCHandler(fun () -> fsiSession.Interrupt())
-        fsiSession.SetPromptHandlesCtrlC(fun () -> console.OwnsCtrlCSignal)
-
         match fsiSession.JsonRpcServerPipeName with
 #if FSI_JSONRPC_SERVER
         // Serve the host on a background thread, leaving this thread to Run() and the event loop
