@@ -162,6 +162,66 @@ module ClearLanguageServiceRootCachesTest =
             Assert.False weakTcImports.IsAlive
         }
 
+[<Collection(nameof NotThreadSafeResourceCollection)>]
+module SharedImportedCcuInvalidationTests =
+
+    open System.Reflection
+
+    open Internal.Utilities.Library
+
+    /// Event<'T>.Publish is an object expression closing over the event, which keeps its handlers in `multicast`
+    let private handlerCount (invalidated: IEvent<string>) =
+        let flags = BindingFlags.Instance ||| BindingFlags.Public ||| BindingFlags.NonPublic
+        let published = box invalidated
+
+        let owner, multicast =
+            published.GetType().GetFields flags
+            |> Array.tryPickV (fun field ->
+                match field.GetValue published with
+                | null -> ValueNone
+                | owner ->
+                    match owner.GetType().GetField("multicast", flags) with
+                    | null -> ValueNone
+                    | multicast -> ValueSome(owner, multicast))
+            |> ValueOption.defaultWith (fun () -> failwith "The published event does not close over an event with a 'multicast' field")
+
+        match multicast.GetValue owner with
+        | :? Delegate as handlers -> handlers.GetInvocationList().Length
+        | _ -> 0
+
+    [<Theory>]
+    [<InlineData(false)>]
+    [<InlineData(true)>]
+    let ``Issue 21122 - Builders add no InvalidateEvent handler to a ccu shared between projects`` (useTransparentCompiler: bool) =
+        task {
+            let privateChecker = FSharpChecker.Create(useTransparentCompiler = useTransparentCompiler)
+            let csharpAssembly = PathRelativeToTestAssembly "CSharp_Analysis.dll"
+
+            // A different project each time, so a different builder, importing the same package
+            let importedCcuOfNewProject () =
+                task {
+                    let source = "module M\n\nlet x = 1"
+                    let options = createProjectOptions [ source ] [ "-r:" + csharpAssembly ]
+
+                    let! _, answer = privateChecker.ParseAndCheckFileInProject(options.SourceFiles[0], 0, SourceText.ofString source, options)
+
+                    match answer with
+                    | FSharpCheckFileAnswer.Aborted -> return failwith "should not be aborted"
+                    | FSharpCheckFileAnswer.Succeeded results ->
+                        return
+                            results.TryGetCurrentTcImports().Value.GetCcusInDeclOrder()
+                            |> List.find (fun ccu -> ccu.AssemblyName = "CSharp_Analysis")
+                }
+
+            let! ccu1 = importedCcuOfNewProject ()
+            let! ccu2 = importedCcuOfNewProject ()
+
+            // Without this the test would pass for a ccu nothing shares
+            Assert.Same(ccu1, ccu2)
+
+            handlerCount ccu1.Deref.InvalidateEvent |> shouldEqual 0
+        }
+
 [<Fact>]
 let ``Test Project1 should have protected FullName and TryFullName return same results`` () =
     let wholeProjectResults = checker.ParseAndCheckProject(Project1.options) |> Async.RunSynchronouslyImmediate

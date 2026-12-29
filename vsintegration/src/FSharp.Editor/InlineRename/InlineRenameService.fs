@@ -7,6 +7,7 @@ open System.Collections.Generic
 open System.Collections.Immutable
 open System.Composition
 open System.Linq
+open System.Text
 open System.Threading
 open System.Threading.Tasks
 
@@ -33,8 +34,28 @@ type internal InlineRenameLocationSet
 
     inherit FSharpInlineRenameLocationSet()
 
+    static let docTagName (replacementText: string) =
+        if
+            replacementText.StartsWith("'", StringComparison.Ordinal)
+            || replacementText.StartsWith("^", StringComparison.Ordinal)
+        then
+            replacementText.Substring(1)
+        elif Tokenizer.isDoubleBacktickIdent replacementText then
+            replacementText.Substring(2, replacementText.Length - 4)
+        else
+            replacementText
+
+    // An XML attribute value cannot hold "&", "<" or the quote around it.
+    static let escapeAttributeValue (quote: char) (value: string) =
+        if value.AsSpan().IndexOfAny('&', '<', quote) < 0 then
+            value
+        else
+            let quoteEntity = if quote = '\'' then "&apos;" else "&quot;"
+
+            StringBuilder(value).Replace("&", "&amp;").Replace("<", "&lt;").Replace(string quote, quoteEntity).ToString()
+
     static let rec applyChanges
-        replacementText
+        (replacementText: string)
         (solution: Solution)
         (locationsByDocument: (Document * FSharpInlineRenameLocation list) list)
         =
@@ -45,9 +66,21 @@ type internal InlineRenameLocationSet
             | [] -> return solution
             | (document, locations) :: rest ->
                 let! oldSource = document.GetTextAsync(cancellationToken)
+                let docName = docTagName replacementText
 
                 let newSource =
-                    oldSource.WithChanges(locations |> List.map (fun l -> TextChange(l.TextSpan, replacementText)))
+                    oldSource.WithChanges(
+                        locations
+                        |> List.map (fun l ->
+                            let text =
+                                if Tokenizer.isXmlDocLine oldSource l.TextSpan then
+                                    // The span is the whole attribute value, so its quote is right before it.
+                                    escapeAttributeValue oldSource[l.TextSpan.Start - 1] docName
+                                else
+                                    replacementText
+
+                            TextChange(l.TextSpan, text))
+                    )
 
                 return! applyChanges replacementText (solution.WithDocumentText(document.Id, newSource)) rest
         }
@@ -102,7 +135,7 @@ type internal InlineRenameInfo
             }
 
     let symbolUses =
-        SymbolHelpers.getSymbolUsesInSolution (symbolUse, checkFileResults, document) ct
+        SymbolHelpers.getSymbolUsesInSolution (symbolUse, checkFileResults, document, RelatedSymbolUseKind.AllInCodeAndDocs) ct
 
     let symbolDisplayName = symbolUse.Symbol.DisplayName
 

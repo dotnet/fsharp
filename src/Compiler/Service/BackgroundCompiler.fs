@@ -142,7 +142,7 @@ type internal IBackgroundCompiler =
             Async<FSharpParseFileResults * FSharpCheckFileAnswer>
 
     abstract member ParseAndCheckFileInProject:
-        fileName: string * projectSnapshot: FSharpProjectSnapshot * userOpName: string ->
+        fileName: string * projectSnapshot: FSharpProjectSnapshot * userOpName: string * checkDependenciesOnly: bool ->
             Async<FSharpParseFileResults * FSharpCheckFileAnswer>
 
     /// Parse and typecheck the whole project.
@@ -251,7 +251,8 @@ type internal BackgroundCompiler
         shareImportedAssemblies,
         captureIdentifiersWhenParsing,
         getSource: (string -> Async<ISourceText option>) option,
-        useChangeNotifications
+        useChangeNotifications,
+        fsharpBinariesDirOverride: string option
     ) as self =
 
     let beforeFileChecked = Event<string * FSharpProjectOptions>()
@@ -283,7 +284,7 @@ type internal BackgroundCompiler
     // Sharing one for all scripts is necessary for good performance from GetProjectOptionsFromScript,
     // which requires a dependency provider to process through the project options prior to working out
     // if the cached incremental builder can be used for the project.
-    let dependencyProviderForScripts = new DependencyProvider()
+    let dependencyProviderForScripts = new DependencyProvider(fsharpBinariesDirOverride)
 
     let getProjectReferences (options: FSharpProjectOptions) userOpName =
         [
@@ -376,6 +377,7 @@ type internal BackgroundCompiler
                 IncrementalBuilder.TryCreateIncrementalBuilderForProjectOptions(
                     legacyReferenceResolver,
                     FSharpCheckerResultsSettings.defaultFSharpBinariesDir,
+                    fsharpBinariesDirOverride,
                     frameworkTcImportsCache,
                     loadClosure,
                     Array.toList options.SourceFiles,
@@ -1343,6 +1345,7 @@ type internal BackgroundCompiler
                 LoadClosure.ComputeClosureOfScriptText(
                     legacyReferenceResolver,
                     FSharpCheckerResultsSettings.defaultFSharpBinariesDir,
+                    fsharpBinariesDirOverride,
                     fileName,
                     sourceText,
                     caret,
@@ -1660,7 +1663,7 @@ type internal BackgroundCompiler
             self.ParseAndCheckFileInProject(fileName, fileVersion, sourceText, options, userOpName)
 
         member _.ParseAndCheckFileInProject
-            (fileName: string, projectSnapshot: FSharpProjectSnapshot, userOpName: string)
+            (fileName: string, projectSnapshot: FSharpProjectSnapshot, userOpName: string, _checkDependenciesOnly: bool)
             : Async<FSharpParseFileResults * FSharpCheckFileAnswer> =
             async {
                 let fileSnapshot =

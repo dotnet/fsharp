@@ -67,6 +67,12 @@ Runtime restrictions and their compiler handling:
   the pending exception. This makes `use` on an `IAsyncDisposable` work under
   runtime async.
 
+  The body's result and the pending exception are held in two locals, the
+  exception staying null when the body succeeds, so the rewrite allocates
+  nothing on the success path. A pending exception, and `reraise ()` in a
+  rewritten handler, are rethrown with `ExceptionDispatchInfo.Capture(exn).Throw()`
+  so the exception keeps the stack trace of its original throw.
+
 Byref, byref-like, and pinned locals that are used after a suspension are
 rejected with diagnostic FS3919 when their non-preservable provenance is
 tracked. Pinned provenance is not currently propagated through ref cells or
@@ -128,14 +134,16 @@ The return intrinsics are ordinary values in the typed tree; no new expression
 node or `Val` flag is added. Type checking special-cases their applications in
 two places in `CheckExpressions.fs`:
 
-* `Propagate` skips function-type propagation for the intrinsic so the
-  argument is not checked against a function domain.
-* `TcApplicationThen` (`tryTcRuntimeAsyncApplication`) recognises the
+* `Propagate` gates the language feature for the intrinsic and then continues
+  as for an ordinary function. The expected type of the application reaches
+  the argument before the checker checks the argument. Thus type-directed
+  conversions, upcasts and lambda parameter types from the context apply, as
+  for an ordinary function argument.
+* `TcApplicationThen` (the `RuntimeAsyncApplication` pattern) recognises the
   intrinsic (possibly type-applied), gates the language feature and runtime
   capability, extracts the result carrier and argument type from the
   intrinsic's instantiated signature, and checks the argument with
-  `TcExprFlex2`. The result carrier then unifies with the declared return
-  type of the enclosing binding in the usual way.
+  `TcExprFlex2`.
 
 User code that defines its own same-named marker is unaffected: the intrinsic is
 only recognised when the `ValRef` resolves (via `valRefEq`) to the FSharp.Core
@@ -155,10 +163,19 @@ optimization is disabled. The analysis follows inline and local values with a
 cycle guard, and `InlineIfLambda` arguments are forced through when the caller
 is already in a runtime-async context.
 
+A call to a function that is not marked `inline`, local functions included, is
+never inlined if the function or an argument contains a marker or a suspension.
+Thus the optimization mode does not decide whether a suspension is legal, and
+code generation reports FS3918 for a suspension in such a function. Some programs
+still compile only with `--optimize+`, because it also simplifies local functions
+that are unused, are used once, or only call a callback of an `inline` function.
+
+A module function or member that is not marked `inline` and contains runtime-async
+code is not exported as an inline definition. A consumer with an older language
+version does not apply the rule above, and would inline it.
+
 Method splitting never moves an expression containing a suspension into a
-separate method, since that method would not be runtime-async. A method whose
-body is a return marker is never exported as an inline definition: its
-suspensions are valid only in the generated runtime-async method.
+separate method, since that method would not be runtime-async.
 
 ### Custom optimizations
 

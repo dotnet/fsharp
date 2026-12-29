@@ -665,6 +665,10 @@ module private Plumbing =
 
         headers |> Seq.toList
 
+    let truncateFirstStreamName assemblyBytes =
+        let first = metadataStreamHeaders assemblyBytes |> List.head
+        assemblyBytes[.. first.HeaderOffset + 8]
+
     let private mutateStream name mutation (assemblyBytes: byte[]) =
         let copy = Array.copy assemblyBytes
 
@@ -864,6 +868,25 @@ let ``Baseline reader does not trust a portable PDB from another assembly`` () =
 
     Assert.True(baseline.PortablePdb.IsNone, "a mismatched PDB must not contribute baseline state")
     Assert.Equal(SynthesizedNameSnapshotSource.Reconstructed, baseline.SynthesizedNameSnapshotSource)
+
+[<Fact>]
+let ``The portable PDB reader rejects an incomplete build output`` () =
+    let _, pdb = Plumbing.writeInMemory (Plumbing.buildModule [ "Compute" ]) Map.empty
+    let read = FSharp.Compiler.CodeGen.ILBaselineReader.readPortablePdbMetadata
+
+    Assert.True((read pdb).IsSome)
+
+    for length in 0 .. pdb.Length - 1 do
+        Assert.True((read pdb[.. length - 1]).IsNone, $"Accepted {length} of {pdb.Length} PDB bytes.")
+
+[<Fact>]
+let ``Assembly readers reject an unterminated metadata stream name`` () =
+    let assembly, _ = Plumbing.writeInMemory (Plumbing.buildModule [ "Compute" ]) Map.empty
+    let truncated = Plumbing.truncateFirstStreamName assembly
+
+    Assert.True((FSharp.Compiler.CodeGen.ILBaselineReader.metadataSnapshotFromBytes truncated).IsNone)
+    Assert.True((FSharp.Compiler.CodeGen.ILBaselineReader.BaselineMetadataReader.Create truncated).IsNone)
+    Assert.True((FSharp.Compiler.CodeGen.ILBaselineReader.readModuleMvidFromBytes truncated).IsNone)
 
 [<Fact>]
 let ``Baseline reader rejects an empty MVID`` () =

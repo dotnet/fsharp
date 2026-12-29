@@ -315,12 +315,14 @@ module CancellableTasks =
         /// </summary>
         static member inline RunDynamicAux(code: CancellableTaskCode<'T, 'T>) : CancellableTask<'T> =
 
-            let mutable sm = CancellableTaskStateMachine<'T>()
-
             let initialResumptionFunc =
                 CancellableTaskResumptionFunc<'T>(fun sm -> code.Invoke(&sm))
 
-            let resumptionInfo =
+            // Each start needs its own state machine and resumption info, as the static path copies
+            // its state machine on each start: binds store the continuation of the running start in
+            // them, so a start that shared them would resume an earlier start instead of running
+            // the code again.
+            let newResumptionInfo () =
                 { new CancellableTaskResumptionDynamicInfo<'T>(initialResumptionFunc) with
                     member info.MoveNext(sm) =
                         let mutable savedExn = null
@@ -354,8 +356,9 @@ module CancellableTasks =
                 if ct.IsCancellationRequested then
                     Task.FromCanceled<_>(ct)
                 else
+                    let mutable sm = CancellableTaskStateMachine<'T>()
                     sm.Data.CancellationToken <- ct
-                    sm.ResumptionDynamicInfo <- resumptionInfo
+                    sm.ResumptionDynamicInfo <- newResumptionInfo ()
                     sm.Data.MethodBuilder <- AsyncTaskMethodBuilder<'T>.Create()
                     sm.Data.MethodBuilder.Start(&sm)
                     sm.Data.MethodBuilder.Task
@@ -429,12 +432,13 @@ module CancellableTasks =
                                         ct
                                     )
                         else
-                            let mutable sm = sm
+                            let sm = sm // copy contents of state machine so we can capture it
 
                             fun (ct) ->
                                 if ct.IsCancellationRequested then
                                     Task.FromCanceled<_>(ct)
                                 else
+                                    let mutable sm = sm // host a local mutable copy for each start
                                     sm.Data.CancellationToken <- ct
                                     sm.Data.MethodBuilder <- AsyncTaskMethodBuilder<'T>.Create()
                                     sm.Data.MethodBuilder.Start(&sm)
@@ -1113,6 +1117,19 @@ module CancellableTasks =
 
         let inline sequential (tasks: CancellableTask<'a> seq) =
             fun ct -> Task.sequential ct tasks
+
+        /// Runs the chooser over the items one at a time and stops at the first ValueSome.
+        let tryPick (chooser: 'T -> CancellableTask<'U voption>) (items: 'T seq) : CancellableTask<'U voption> =
+            cancellableTask {
+                use items = items.GetEnumerator()
+                let mutable picked = ValueNone
+
+                while ValueOption.isNone picked && items.MoveNext() do
+                    let! result = chooser items.Current
+                    picked <- result
+
+                return picked
+            }
 
         let inline ignore ([<InlineIfLambda>] ctask: CancellableTask<_>) = toUnit ctask
 
