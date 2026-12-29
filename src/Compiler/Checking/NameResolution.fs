@@ -5253,8 +5253,20 @@ let rec ResolvePartialLongIdentInModuleOrNamespace (ncenv: NameResolver) nenv lo
 
          | _ -> [])
 
-      // In expressions, follow the lookup order of ResolveExprLongIdentInModuleOrNamespace: values and union cases shadow types
+      // In expressions, follow the lookup order of ResolveExprLongIdentInModuleOrNamespace: values and union cases shadow types.
+      // A type shadowed by a union case still contributes its nested types, because type arguments such as `typeof<M.Name.` parse as expressions.
       @ (let isExpr = match lookupKind with LookupKind.Expr _ -> true | _ -> false
+
+         let typeItems () =
+             LookupTypeNameInEntityNoArity m id modref.ModuleOrNamespaceType
+             |> List.collect (fun tycon ->
+                 let tcref = modref.NestedTyconRef tycon
+                 if not (IsTyconUnseenObsoleteSpec ad g ncenv.amap m tcref UnseenItems.All) then
+                     let ty = generalizedTyconRef g tcref
+                     // Obsolete members of a type reached through a module path have always been listed
+                     ResolvePartialLongIdentInType ncenv nenv isApplicableMeth m ad true rest ty (allowUnseen ||| UnseenItems.Obsolete)
+                 else
+                     [])
 
          match mty.AllValsByLogicalName.TryGetValue id with
          | true, vspec when isExpr && IsValAccessible ad (mkNestedValRef modref vspec) ->
@@ -5266,18 +5278,8 @@ let rec ResolvePartialLongIdentInModuleOrNamespace (ncenv: NameResolver) nenv lo
              IsTyconReprAccessible ncenv.amap m ad (modref.NestedTyconRef tycon)
              && not (EntityHasWellKnownAttribute g WellKnownEntityAttributes.RequireQualifiedAccessAttribute tycon)
              ->
-             []
-         | _ ->
-
-         LookupTypeNameInEntityNoArity m id modref.ModuleOrNamespaceType
-         |> List.collect (fun tycon ->
-             let tcref = modref.NestedTyconRef tycon
-             if not (IsTyconUnseenObsoleteSpec ad g ncenv.amap m tcref UnseenItems.All) then
-                 let ty = generalizedTyconRef g tcref
-                 // Obsolete members of a type reached through a module path have always been listed
-                 ResolvePartialLongIdentInType ncenv nenv isApplicableMeth m ad true rest ty (allowUnseen ||| UnseenItems.Obsolete)
-             else
-                 []))
+             typeItems () |> List.filter (function Item.Types _ -> true | _ -> false)
+         | _ -> typeItems ())
 
 /// Try to resolve a long identifier as type.
 let TryToResolveLongIdentAsType (ncenv: NameResolver) (nenv: NameResolutionEnv) m (plid: string list) =

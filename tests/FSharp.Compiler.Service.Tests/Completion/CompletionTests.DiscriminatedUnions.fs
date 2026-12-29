@@ -230,6 +230,22 @@ type D() =
 
     assertHasItemWithNames [ "StandardValuesCollection" ] info
 
+[<Theory>]
+[<InlineData("let t = typeof<M.Name.{caret}")>]
+[<InlineData("let t = typeof<M.Name.{caret}>")>]
+[<InlineData("let d = Unchecked.defaultof<M.Name.{caret}")>]
+[<InlineData("let d = Unchecked.defaultof<M.Name.{caret}>")>]
+let ``Type arguments in expressions list nested types of a type shadowed by a union case`` (tail: string) =
+    let info =
+        Checker.getCompletionInfo
+            $"""
+module M =
+    type Name = System.Environment
+    type U = | Name
+{tail}"""
+
+    assertHasItemWithNames [ "SpecialFolder" ] info
+
 [<Fact(Skip = "disabled upstream; membership assertion preserved")>]
 let ``VariableIdentifier.AsParameter`` () =
     let info =
