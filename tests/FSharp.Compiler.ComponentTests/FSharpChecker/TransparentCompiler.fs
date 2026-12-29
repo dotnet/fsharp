@@ -1,4 +1,4 @@
-﻿[<Xunit.Collection(nameof FSharp.Test.NotThreadSafeResourceCollection)>]
+[<Xunit.Collection(nameof FSharp.Test.NotThreadSafeResourceCollection)>]
 module FSharpChecker.TransparentCompiler
 
 open System.Collections.Concurrent
@@ -1820,9 +1820,9 @@ let ``After an edit of an implementation file that has a signature, same-named f
         let warmChecker = createChecker ()
         let dir = TestFramework.createTemporaryDirectory().FullName
 
-        let nameOfLastFile (checker: FSharpChecker) (options: FSharpProjectOptions) =
+        let nameOfFileB (checker: FSharpChecker) (options: FSharpProjectOptions) =
             task {
-                let fileB = Array.last options.SourceFiles
+                let fileB = options.SourceFiles[2]
                 let! projectResults = checker.ParseAndCheckProject(options)
                 let implB = projectResults.AssemblyContents.ImplementationFiles |> List.find (fun f -> f.FileName = fileB)
                 let! _, answer = checker.ParseAndCheckFileInProject(fileB, 0, SourceText.ofString (File.ReadAllText fileB), options)
@@ -1836,10 +1836,10 @@ let ``After an edit of an implementation file that has a signature, same-named f
 
         for implFoo, expectedName in [ "module A.Foo\nlet a = 1", "Foo"; "namespace A\ntype TA = int", renumberedName ] do
             let options =
-                writeProject warmChecker dir [ "A/Foo.fsi", "module A.Foo\nval a: int"; "A/Foo.fs", implFoo; "B/Foo.fs", "namespace B\ntype TB = int" ] []
+                writeProject warmChecker dir [ "A/Foo.fsi", "module A.Foo\nval a: int"; "A/Foo.fs", implFoo; "B/Foo.fs", "namespace B\ntype TB = int"; "C.fs", "module C\nlet c = 1" ] []
 
-            let! warmName = nameOfLastFile warmChecker options
-            let! freshName = nameOfLastFile (createChecker ()) options
+            let! warmName = nameOfFileB warmChecker options
+            let! freshName = nameOfFileB (createChecker ()) options
             Assert.Equal(expectedName, fst freshName)
             Assert.Equal(freshName, warmName)
     }

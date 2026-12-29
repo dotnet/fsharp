@@ -414,6 +414,9 @@ type internal CompilerCaches(cacheSizes: CacheSizes) =
 
     member val ParsingTcConfig = AsyncMemoize(cs.BootstrapInfoKeepStrongly, cs.BootstrapInfoKeepWeakly, name = "ParsingTcConfig")
 
+    member val ImplFileWithSignatureNames =
+        AsyncMemoize(cs.BootstrapInfoKeepStrongly, cs.BootstrapInfoKeepWeakly, name = "ImplFileWithSignatureNames")
+
     member val TcLastFile = AsyncMemoizeDisabled(cs.TcLastFileKeepStrongly, cs.TcLastFileKeepWeakly, name = "TcLastFile")
 
     member val TcIntermediate = AsyncMemoize(cs.TcIntermediateKeepStrongly, cs.TcIntermediateKeepWeakly, name = "TcIntermediate")
@@ -435,6 +438,7 @@ type internal CompilerCaches(cacheSizes: CacheSizes) =
         let shouldClear project = projects |> Set.contains project
 
         this.ParsingTcConfig.Clear(shouldClear)
+        this.ImplFileWithSignatureNames.Clear(shouldClear)
         this.ParseFile.Clear(fst >> shouldClear)
 
     member private this.ClearBootstrapInfo(projects: Set<FSharpProjectIdentifier>) =
@@ -1862,15 +1866,26 @@ type internal TransparentCompiler
 
     /// Module names are numbered in project order, so they depend on the implementation files that have a signature,
     /// whose versions the file keys leave out.
-    let ComputeModuleNamesVersion (projectSnapshot: ProjectSnapshot) =
-        async {
-            let implFilesThatHaveSignatures = getImplFilesThatHaveSignatures projectSnapshot
+    let ComputeImplFileWithSignatureNames (projectSnapshot: ProjectSnapshot) =
+        let implFilesThatHaveSignatures = getImplFilesThatHaveSignatures projectSnapshot
 
-            if implFilesThatHaveSignatures.IsEmpty then
-                return ""
-            else
+        let version =
+            Md5Hasher.empty
+            |> Md5Hasher.addStrings
+                [
+                    for idx in implFilesThatHaveSignatures do
+                        let file = projectSnapshot.SourceFiles[idx]
+                        string idx
+                        file.FileName
+                        file.Version
+                ]
+            |> Md5Hasher.toString
+
+        caches.ImplFileWithSignatureNames.Get(
+            projectSnapshot.BaseCacheKeyWith("ImplFileWithSignatureNames", version),
+            async {
                 match! ComputeBootstrapInfo projectSnapshot with
-                | None, _ -> return ""
+                | None, _ -> return [||]
                 | Some bootstrapInfo, _ ->
                     let! implFiles = LoadSources bootstrapInfo (projectSnapshot.OnlyWith implFilesThatHaveSignatures)
 
@@ -1879,8 +1894,9 @@ type internal TransparentCompiler
                         |> Seq.map (ComputeParseFile implFiles bootstrapInfo.TcConfig)
                         |> MultipleDiagnosticsLoggers.Parallel
 
-                    return parsedFiles |> Seq.map _.ParsedInput.QualifiedName.Text |> String.concat ","
-        }
+                    return Array.zip (Seq.toArray implFilesThatHaveSignatures) (parsedFiles |> Array.map _.ParsedInput.QualifiedName.Text)
+            }
+        )
 
     let ComputeParseAndCheckFileInProject (scope: FileCheckScope) (fileName: string) (projectSnapshot: ProjectSnapshot) =
         let computation =
@@ -1998,7 +2014,15 @@ type internal TransparentCompiler
         match scope with
         | FileCheckScope.AllPriorFiles ->
             async {
-                let! moduleNamesVersion = ComputeModuleNamesVersion(projectSnapshot.UpTo fileName)
+                let! implFileWithSignatureNames = ComputeImplFileWithSignatureNames projectSnapshot
+                let fileIndex = projectSnapshot.IndexOf fileName
+
+                let moduleNamesVersion =
+                    implFileWithSignatureNames
+                    |> Seq.takeWhile (fun (idx, _) -> idx < fileIndex)
+                    |> Seq.map snd
+                    |> String.concat ","
+
                 let fileKey = projectSnapshot.FileKeyWithExtraFileSnapshotVersion fileName
 
                 let key =
