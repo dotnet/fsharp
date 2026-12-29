@@ -66,7 +66,9 @@ build of repo X, branch B
    - Roslyn inserts into VS with its own pipeline (`eng/config/PublishData.json` `vsBranch`), not with Maestro.
    - So a Roslyn branch that inserts into a servicing VS branch can have no channel and no public feed.
    - Then pin: `Pinned="true"` at the `roslyn.props` version. Maestro skips pinned deps, so keep the subscription.
-   - Example: `release/dev18.11` pins Roslyn and MSBuild this way. See #20950.
+   - Example: the Roslyn flow into `release/dev18.11`, #20950.
+   - Product-framework pin: newer packages lack assets for the branch's product TFM → pin the newest compatible build, at or below the VS ceiling. Do not replace it with the `roslyn.props` recipe.
+   - Example: `release/dev18.11` pins MSBuild 18.9.27 (#21049). MSBuild 18.11.x ships only net11.0 and net472; the branch ships net10.0. Its MSBuild VS 18.11 subscription is disabled.
 3. VS pins = closure of that Roslyn or MSBuild build.
    - Raise a pin only to the version that NU1109 names.
    - Never align pins to a newer VS.
@@ -75,7 +77,7 @@ build of repo X, branch B
    - See `docs/postmortems/regression-sourcebuild-cpm-runtime-version-floor.md`.
 5. Keep the versions darc writes to `eng/Version.Details.{xml,props}` and `global.json`.
    - Add no manual pins, no `VersionOverride` and no floors in a flow PR.
-   - Exceptions: rule 2 `Pinned="true"` and rule 3 NU1109 pins.
+   - Exceptions: rule 2 `Pinned="true"` (VS ceiling or product-framework) and rule 3 NU1109 pins.
 6. Same failure on the base branch or on other flow PRs = base-wide. Fix it once in its owner, not in each flow PR.
 7. PR A needs a version that PR B brings → merge B first, then merge the base branch into A.
 
@@ -109,10 +111,11 @@ BUILDING_USING_DOTNET=false dotnet restore vsintegration/src/FSharp.Editor/FShar
 
 Restore all `vsintegration/src/*/*.??proj` and `vsintegration/tests/*/*.??proj`. Zero NU1109 is the bar.
 
-One inserting F# branch per VS branch. Output must be empty:
+One inserting F# branch per VS branch. Output must be empty, except moving VS branches (`rel/insiders`, `rel/stable`): older F# branches keep the stale name, only the newest inserts.
 
 ```bash
-for b in main $(git ls-remote --heads origin 'release/*' | sed 's#.*refs/heads/##'); do
+git fetch -q origin '+refs/heads/main:refs/remotes/origin/main' '+refs/heads/release/*:refs/remotes/origin/release/*'
+for b in main $(git for-each-ref --format='%(refname:lstrip=3)' refs/remotes/origin/release/); do
   y=$(git show origin/$b:azure-pipelines.yml 2>/dev/null) || continue
   echo "$y" | grep -q 'insert-into-vs.yml' || continue
   [ "$(echo "$y" | grep -A1 'name: FSharpReleaseBranchName' | awk 'END{print $2}')" = "$b" ] &&
