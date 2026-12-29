@@ -3,6 +3,7 @@
 namespace EmittedIL
 
 open Xunit
+open FSharp.Test
 open FSharp.Test.Compiler
 
 module ``Tail Calls`` =
@@ -357,3 +358,203 @@ let rec loop (n: int) =
         |> compileWithTailCalls
         |> shouldSucceed
         |> verifyILPresent [ "tail."; "call       int32 TailCall11::loop(int32)" ]
+
+    // 'read' and 'C' make a call that counts as a critical tail call, so callers get 'tail.', but contain no 'tail.'
+    // themselves: the call has a byref argument.
+    let private addressOfLocalPrelude = """
+module TailCallAddressOfLocal
+open System
+open System.Runtime.CompilerServices
+open System.Runtime.InteropServices
+type Get = delegate of byref<int> -> int
+let get = Get(fun r -> r)
+[<MethodImpl(MethodImplOptions.NoInlining)>]
+let read (s: Span<int>) : int = get.Invoke(&s.[0])
+[<MethodImpl(MethodImplOptions.NoInlining)>]
+let same (s: Span<int>) : Span<int> = s
+[<Sealed>]
+type C() =
+    [<MethodImpl(MethodImplOptions.NoInlining)>]
+    static member ReadAt(i: int, s: Span<int>) : int = get.Invoke(&s.[i])
+    [<MethodImpl(MethodImplOptions.NoInlining)>]
+    static member Wrap(r: byref<int>, i: int) : Span<int> = Span<int>(&r).Slice i
+    [<MethodImpl(MethodImplOptions.NoInlining)>]
+    static member Parse(s: string, d: byref<int>) : bool = Int32.TryParse(s, &d)
+    [<MethodImpl(MethodImplOptions.NoInlining)>]
+    member _.Read(s: Span<int>) : int = get.Invoke(&s.[0])
+type Box() =
+    [<DefaultValue>]
+    val mutable V: int
+[<Struct; NoEquality; NoComparison>]
+type S = { mutable F: int }
+[<Struct; NoEquality; NoComparison>]
+type Buf(a: int[]) =
+    [<MethodImpl(MethodImplOptions.NoInlining)>]
+    member _.AsSpan() = Span<int>(a)
+"""
+
+    // 'tail.' lets the runtime discard the caller's frame, and a self call compiled as a loop reuses it, so neither may
+    // happen while an argument holds the address of a local (#21056). Other tail calls and loops must stay.
+    [<TheoryForNETCOREAPP>]
+    [<InlineData("call an IL method with a span over a local", "call", "7", """
+let run () =
+    let mutable x = 7
+    let f = Func<Span<int>, int>(fun s -> s.[0])
+    f.Invoke(Span<int>(&x))""")>]
+    [<InlineData("call a function with a span over a local", "call", "7", """
+let run () =
+    let mutable x = 7
+    read (Span<int>(&x))""")>]
+    [<InlineData("call a tupled member with a span over a local", "call", "7", """
+let run () =
+    let mutable x = 7
+    C.ReadAt(0, Span<int>(&x))""")>]
+    [<InlineData("call an instance member with a span over a local", "call", "7", """
+let run () =
+    let mutable x = 7
+    C().Read(Span<int>(&x))""")>]
+    [<InlineData("call a function with a span from CreateSpan", "call", "7", """
+let run () =
+    let mutable x = 7
+    read (MemoryMarshal.CreateSpan(&x, 1))""")>]
+    [<InlineData("self call with &x", "call", "1", """
+let rec go (r: byref<int>) (n: int) : int =
+    let mutable x = n
+    if n = 0 then r else go &x (n - 1)
+let run () =
+    let mutable h = 9
+    go &h 3""")>]
+    [<InlineData("self call with &s.F", "call", "1", """
+let rec go (r: byref<int>) (n: int) : int =
+    let mutable s = { F = n }
+    if n = 0 then r else go &s.F (n - 1)
+let run () =
+    let mutable h = 9
+    go &h 3""")>]
+    [<InlineData("self call with &v.X of an IL struct", "call", "1", """
+let rec go (r: byref<float32>) (n: int) : int =
+    let mutable v = System.Numerics.Vector2(float32 n, 0.0f)
+    if n = 0 then int r else go &v.X (n - 1)
+let run () =
+    let mutable h = 9.0f
+    go &h 3""")>]
+    [<InlineData("tupled self call with &x", "call", "1", """
+let rec go (r: byref<int>, n: int) : int =
+    let mutable x = n
+    if n = 0 then r else go (&x, n - 1)
+let run () =
+    let mutable h = 9
+    go (&h, 3)""")>]
+    [<InlineData("self call with a span over a local", "call", "1", """
+let rec go (s: Span<int>) (n: int) : int =
+    let mutable x = n
+    if n = 0 then s.[0] else go (Span<int>(&x)) (n - 1)
+let run () = go (Span<int>([| 9 |])) 3""")>]
+    [<InlineData("self call with a span over a field of a local", "call", "1", """
+let rec go (s: Span<int>) (n: int) : int =
+    let mutable x = { F = n }
+    if n = 0 then s.[0] else go (Span<int>(&x.F)) (n - 1)
+let run () = go (Span<int>([| 9 |])) 3""")>]
+    [<InlineData("self call with a span converted to a ReadOnlySpan", "call", "1", """
+let rec go (s: ReadOnlySpan<int>) (n: int) : int =
+    let mutable x = n
+    if n = 0 then s.[0] else go (Span<int>(&x)) (n - 1)
+let run () = go (ReadOnlySpan<int>([| 9 |])) 3""")>]
+    [<InlineData("self call with a span passed through a function", "call", "1", """
+let rec go (s: Span<int>) (n: int) : int =
+    let mutable x = n
+    if n = 0 then s.[0] else go (same (Span<int>(&x))) (n - 1)
+let run () = go (Span<int>([| 9 |])) 3""")>]
+    [<InlineData("self call with a span from a tupled member", "call", "1", """
+let rec go (s: Span<int>) (n: int) : int =
+    let mutable x = n
+    if n = 0 then s.[0] else go (C.Wrap(&x, 0)) (n - 1)
+let run () = go (Span<int>([| 9 |])) 3""")>]
+    [<InlineData("loop over Slice", "loop", "1000000", """
+let rec go (s: ReadOnlySpan<char>) (acc: int) : int =
+    if s.IsEmpty then acc else go (s.Slice 1) (acc + 1)
+let run () = go (String('a', 1000000).AsSpan()) 0""")>]
+    [<InlineData("loop passing its byref on", "loop", "1000000", """
+let rec go (r: byref<int>) (n: int) : int =
+    if n = 0 then r
+    else
+        r <- r + 1
+        go &r (n - 1)
+let run () =
+    let mutable h = 0
+    go &h 1000000""")>]
+    [<InlineData("loop passing a field of an incoming byref", "loop", "1000000", """
+let rec go (s: byref<S>) (r: byref<int>) (n: int) : int =
+    if n = 0 then r
+    else
+        r <- r + 1
+        go &s &s.F (n - 1)
+let run () =
+    let mutable s = { F = 0 }
+    go &s &s.F 1000000""")>]
+    [<InlineData("loop passing the address of a field of a class", "loop", "1000000", """
+let rec go (r: byref<int>) (b: Box) (n: int) : int =
+    if n = 0 then r
+    else
+        r <- r + 1
+        go &b.V b (n - 1)
+let run () =
+    let b = Box()
+    go &b.V b 1000000""")>]
+    [<InlineData("loop passing a span over an array", "loop", "5", """
+let rec go (s: Span<int>) (a: int[]) (n: int) : int =
+    if n = 0 then s.[0] else go (Span<int>(a)) a (n - 1)
+let run () = go (Span<int>([| 9 |])) [| 5 |] 1000000""")>]
+    [<InlineData("loop passing the address of a module value", "loop", "1000000", """
+let mutable total = 0
+let rec go (r: byref<int>) (n: int) : int =
+    if n = 0 then r
+    else
+        r <- r + 1
+        go &total (n - 1)
+let run () = go &total 1000000""")>]
+    [<InlineData("loop passing a span from a struct's member", "loop", "5", """
+let rec go (s: Span<int>) (b: Buf) (n: int) : int =
+    let mutable c = b
+    if n = 0 then s.[0] else go (c.AsSpan()) b (n - 1)
+let run () = go (Span<int>([| 9 |])) (Buf [| 5 |]) 1000000""")>]
+    [<InlineData("loop passing a bool an IL method made from &d", "loop", "1", """
+let rec go (n: int) (ok: bool) : int =
+    let mutable d = 0
+    if n = 0 then (if ok then 1 else 0) else go (n - 1) (Int32.TryParse("7", &d))
+let run () = go 1000000 false""")>]
+    [<InlineData("loop passing a bool a member made from &d", "loop", "1", """
+let rec go (n: int) (ok: bool) : int =
+    let mutable d = 0
+    if n = 0 then (if ok then 1 else 0) else go (n - 1) (C.Parse("7", &d))
+let run () = go 1000000 false""")>]
+    [<InlineData("tail call with an int", "tail", "7", """
+let f = Func<int, int>(fun i -> i)
+let run () = f.Invoke 7""")>]
+    [<InlineData("tail call passing an incoming span on", "tail", "7", """
+let forward (s: Span<int>) : int = read s
+let run () =
+    let mutable x = 7
+    let y = forward (Span<int>(&x))
+    y + 0""")>]
+    [<InlineData("tail calls over Slice in mutual recursion", "tail", "1", """
+let rec even (s: ReadOnlySpan<char>) : int = if s.IsEmpty then 1 else odd (s.Slice 1)
+and odd (s: ReadOnlySpan<char>) : int = if s.IsEmpty then 0 else even (s.Slice 1)
+let run () = even (String('a', 1000000).AsSpan())""")>]
+    let ``Tail calls and loops with the address of a local`` (_case: string) (shape: string) (expected: string) (source: string) =
+        let main = "\n[<EntryPoint>]\nlet main _ =\n    printfn \"%d\" (run ())\n    0\n"
+
+        let result =
+            FSharp(addressOfLocalPrelude + source + main)
+            |> asExe
+            |> ignoreWarnings
+            |> withOptions [ "--optimize+"; "--tailcalls+" ]
+            |> compile
+            |> shouldSucceed
+
+        match shape with
+        | "call" -> result |> verifyILNotPresent [ "tail."; "br.s       IL_0000" ]
+        | "loop" -> result |> verifyILPresent [ "br.s       IL_0000" ]
+        | _ -> result |> verifyILPresent [ "tail." ]
+
+        result |> run |> shouldSucceed |> verifyOutput (expected + "\n") |> ignore
