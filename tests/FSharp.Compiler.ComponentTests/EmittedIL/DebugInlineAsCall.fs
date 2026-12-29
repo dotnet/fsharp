@@ -1907,19 +1907,19 @@ namespace ProtectedBase {
             FsSource """
 module Lib
 
-type C() =
+type C<'T>() =
     member _.Secret() = 1
     member this.R() =
         let inline f y = this.Secret() + int y
         f 2
 
-printfn "%d" (C().R())
+printfn "%d" (C<int>().R())
 """
         Fsi """
 module Lib
 
-type C =
-    new: unit -> C
+type C<'T> =
+    new: unit -> C<'T>
     member private Secret: unit -> int
     member R: unit -> int
 """
