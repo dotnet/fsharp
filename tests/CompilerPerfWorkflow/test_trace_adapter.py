@@ -26,6 +26,7 @@ class TraceAdapterTests(unittest.TestCase):
 
     def reduce(self, trace, pid, name="reduction.json"):
         output = self.work / name
+        output.unlink(missing_ok=True)
         result = subprocess.run(
             ["dotnet", "fsi", "--exec", str(ADAPTER), str(trace), str(output), str(pid)],
             cwd=ROOT, capture_output=True, text=True, timeout=180,
@@ -86,12 +87,21 @@ class TraceAdapterTests(unittest.TestCase):
         trace = self.work / "input.nettrace"
         payload = b"Nettrace" + bytes(range(32))
         digest = hashlib.sha256(payload).hexdigest()
-        cases = (("identical", str(trace), "123"),
-                 ("relative", os.path.relpath(trace, ROOT), "123"),
-                 ("invalid-pid", str(trace), "not-a-pid"))
-        for name, output, pid in cases:
+        hardlink = self.work / "hardlink.json"
+        symlink = self.work / "symlink.json"
+        cases = (("identical", str(trace), "123", None),
+                 ("relative", os.path.relpath(trace, ROOT), "123", None),
+                 ("invalid-pid", str(trace), "not-a-pid", None),
+                 ("hardlink", str(hardlink), "not-a-pid", lambda: os.link(trace, hardlink)),
+                 ("symlink", str(symlink), "not-a-pid", lambda: os.symlink(trace, symlink)))
+        for name, output, pid, alias in cases:
             with self.subTest(case=name):
                 trace.write_bytes(payload)
+                if alias:
+                    try:
+                        alias()
+                    except OSError as error:
+                        self.skipTest(f"{name} unavailable: {error}")
                 result = subprocess.run(
                     ["dotnet", "fsi", "--exec", str(ADAPTER), str(trace), output, pid],
                     cwd=ROOT, capture_output=True, text=True, timeout=180,
@@ -99,8 +109,11 @@ class TraceAdapterTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(trace.read_bytes(), payload)
                 self.assertEqual(hashlib.sha256(trace.read_bytes()).hexdigest(), digest)
-                self.assertIn("Trace input and output must differ", result.stderr)
-                self.assertEqual(list(self.work.iterdir()), [trace])
+                self.assertIn("Trace output must not already exist", result.stderr)
+                self.assertFalse(list(self.work.glob("*.etlx*")))
+                for path in (hardlink, symlink):
+                    if os.path.lexists(path):
+                        os.unlink(path)
 
     @unittest.skipUnless(os.environ.get("COMPILER_PERF_LIVE") == "1",
                          "set COMPILER_PERF_LIVE=1 for real EventPipe collection")

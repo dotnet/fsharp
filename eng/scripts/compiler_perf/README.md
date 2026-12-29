@@ -1327,8 +1327,9 @@ to uploading plaintext. Removal is a filesystem unlink, not a claim of forensic
 erasure. Public summaries still require human review for sensitive content.
 
 Limits are fixed: one replay per invocation, 180 seconds for the target,
-512 MiB per trace, 1 GiB per other artifact, 2 GiB total, 1 MiB per tool stream,
-and 16 MiB per JSON reduction. Dump capture/validation each allow 120 seconds;
+512 MiB per trace, 1 GiB per other artifact, 2 GiB total, 1 MiB per tool stream
+(32 MiB per isolated validation stream, so unfiltered test discovery and execution
+output reconcile in full), and 16 MiB per JSON reduction. Dump capture/validation each allow 120 seconds;
 the diagnostic rebuild allows 600 seconds. Only owned children are terminated.
 Windows children start suspended, join a private kill-on-close job, then resume;
 job assignment failure blocks launch without executing the child. Jobs and POSIX

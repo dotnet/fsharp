@@ -197,9 +197,14 @@ if args.Length <> 3 then
     exit 1
 
 let output = Path.GetFullPath args[1]
-if String.Equals(Path.GetFullPath args[0], output, StringComparison.OrdinalIgnoreCase) then
-    eprintfn "Trace reduction blocked: Trace input and output must differ"
+// Refusing any existing entry (including symlinks and hard links) keeps the input trace from being overwritten.
+if Path.Exists output || not (isNull (FileInfo(output).LinkTarget)) then
+    eprintfn "Trace reduction blocked: Trace output must not already exist"
     exit 1
+
+let writeNew (bytes: byte array) =
+    use stream = new FileStream(output, FileMode.CreateNew, FileAccess.Write)
+    stream.Write(bytes, 0, bytes.Length)
 
 let cache = output + "." + Guid.NewGuid().ToString("N") + ".etlx"
 try
@@ -210,12 +215,12 @@ try
             | _ -> invalidOp "Expected process PID must be a positive integer"
         let data = reduce args[0] pid cache |> JsonSerializer.SerializeToUtf8Bytes
         require (data.Length <= 16 * 1024 * 1024) "Trace reduction exceeds 16 MiB"
-        File.WriteAllBytes(output, data)
+        writeNew data
     finally
         File.Delete cache
         File.Delete(cache + ".new")
 with error ->
     let message = "Trace reduction blocked: " + error.Message
-    File.WriteAllBytes(output, JsonSerializer.SerializeToUtf8Bytes {| schema_version = 1; kind = "trace-reduction"; complete = false; error = message |})
+    writeNew (JsonSerializer.SerializeToUtf8Bytes {| schema_version = 1; kind = "trace-reduction"; complete = false; error = message |})
     eprintfn "%s" message
     exit 1

@@ -28,6 +28,7 @@ if os.name == "nt":
 HERE, REPO = m.HERE, m.REPO
 LIMITS = {"duration_seconds": 180, "artifact_bytes": 1024**3, "trace_bytes": 512 * 1024**2,
           "total_bytes": 2 * 1024**3, "log_bytes": 1024**2, "json_bytes": 16 * 1024**2,
+          "runner_log_bytes": 32 * 1024**2,
           "minimum_memory_bytes": 512 * 1024**2, "collections": 1}
 TOOL_VERSION = "8.0.547301"
 DUMP_TOOL_VERSION = "10.0.750501"
@@ -90,8 +91,8 @@ def select_compiler_process(candidates, expected):
     return matches[0]
 
 
-def read_bounded_json(path):
-    m.require(Path(path).stat().st_size <= LIMITS["json_bytes"], "JSON size budget exceeded")
+def read_bounded_json(path, limit=None):
+    m.require(Path(path).stat().st_size <= (limit or LIMITS["json_bytes"]), "JSON size budget exceeded")
     return m.read_json(path)
 
 
@@ -402,8 +403,9 @@ def unlink_closed(path):
 class Command:
     """Own a child tree and bounded private streams; persist only sanitized text."""
 
-    def __init__(self, arguments, cwd, environment, root, phase, input_file=None):
+    def __init__(self, arguments, cwd, environment, root, phase, input_file=None, log_bytes=None):
         self.root, self.phase, self.arguments = Path(root), phase, arguments
+        self.log_bytes = log_bytes or LIMITS["log_bytes"]
         stem = f"{phase}-{uuid.uuid4().hex[:8]}"
         self.paths = [self.root / f"{stem}.{part}.raw" for part in ("stdout", "stderr")]
         self.streams = [p.open("wb") for p in self.paths]
@@ -436,12 +438,12 @@ class Command:
         self.start = time.monotonic()
 
     def check(self):
-        m.require(all(p.stat().st_size <= LIMITS["log_bytes"] for p in self.paths), "budget_exceeded")
+        m.require(all(p.stat().st_size <= self.log_bytes for p in self.paths), "budget_exceeded")
         check_budget(self.root)
 
     def output(self):
         with self.paths[0].open("rb") as stream:
-            return stream.read(LIMITS["log_bytes"]).decode("utf-8", errors="replace")
+            return stream.read(self.log_bytes).decode("utf-8", errors="replace")
 
     def stop(self):
         if not self.stopped:
@@ -466,7 +468,7 @@ class Command:
         raw = []
         for path in self.paths:
             with path.open("rb") as stream:
-                data = stream.read(LIMITS["log_bytes"])
+                data = stream.read(self.log_bytes)
             raw.append(data)
             text = sanitize(data.decode("utf-8", errors="replace"))
             texts.append(text)
@@ -488,7 +490,7 @@ class Command:
 
 
 def run_tool(arguments, cwd, environment, root, phase, timeout=180, monitor=None, input_bytes=None, input_file=None,
-             raw_stdout=False):
+             raw_stdout=False, log_bytes=None):
     command = None
     try:
         m.require(input_bytes is None or input_file is None, "Only one tool input is allowed")
@@ -497,8 +499,7 @@ def run_tool(arguments, cwd, environment, root, phase, timeout=180, monitor=None
                 input_file = stack.enter_context(tempfile.TemporaryFile())
                 input_file.write(input_bytes)
                 input_file.seek(0)
-            command = Command(arguments, cwd, environment, root, phase,
-                              *((input_file,) if input_file is not None else ()))
+            command = Command(arguments, cwd, environment, root, phase, input_file, log_bytes)
             while True:
                 command.check()
                 if monitor:

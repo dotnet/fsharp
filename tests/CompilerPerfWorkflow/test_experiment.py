@@ -92,17 +92,31 @@ class ExperimentTests(ExperimentStateCases, unittest.TestCase):
     def test_runner_capture_bound_is_not_silent_truncation(self):
         from test_memory import captured_command
 
-        with tempfile.TemporaryDirectory() as directory:
+        # Unfiltered component-test discovery exceeds the generic 1 MiB tool log bound.
+        self.assertGreaterEqual(e.c.LIMITS["runner_log_bytes"], 16 * e.c.LIMITS["log_bytes"])
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.dict(e.c.LIMITS, runner_log_bytes=2 * e.c.LIMITS["log_bytes"]):
             root = Path(directory)
-            for size in (e.c.LIMITS["log_bytes"] - 1, e.c.LIMITS["log_bytes"], e.c.LIMITS["log_bytes"] + 1):
+            limit = e.c.LIMITS["runner_log_bytes"]
+            for size in (e.c.LIMITS["log_bytes"] + 1, limit - 1, limit, limit + 1):
                 with self.subTest(size=size):
                     text = "x" * size
                     record = captured_command(root, str(size), ["dotnet", "--version"], str(root), text)
-                    if size < e.c.LIMITS["log_bytes"]:
+                    if size < limit:
                         self.assertEqual(e.runner_capture(record, ["dotnet", "--version"], str(root)), text)
                     else:
                         with self.assertRaisesRegex(ValueError, "Truncated"):
                             e.runner_capture(record, ["dotnet", "--version"], str(root))
+
+    def test_isolated_commands_use_runner_capture_allowance(self):
+        isolation = object.__new__(e.Isolation)
+        isolation.tool = {"path": "/usr/bin/bwrap", "sha256": "0" * 64}
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(e.m, "verify_files"), \
+                mock.patch.object(e.Isolation, "argv", return_value=["tool"]), \
+                mock.patch.object(e.c, "run_tool", return_value={}) as run_tool:
+            isolation.command(["dotnet", "test"], directory, {}, directory, "discovery", 60)
+        self.assertEqual(run_tool.call_args.kwargs["log_bytes"], e.c.LIMITS["runner_log_bytes"])
 
     def test_recorded_runner_results_and_strict_framing(self):
         fixtures = mem.m.read_json(Path(__file__).parent / "fixtures" / "RunnerResults.json")["cases"]

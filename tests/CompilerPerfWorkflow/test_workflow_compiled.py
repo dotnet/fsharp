@@ -29,6 +29,11 @@ def code(item):
     return item.get("run", "") + item.get("with", {}).get("script", "")
 
 
+def awf_config(engine):
+    match = re.search(r"printf '%s\\n' '(\{.*?\})' > \"\$\{RUNNER_TEMP\}/gh-aw/awf-config\.json\"", code(engine))
+    return json.loads(match[1]) if match else {}
+
+
 def assert_graph(test, graph):
     test.assertEqual(set(graph["on"]), {"schedule", "workflow_dispatch"})
     test.assertEqual(graph["on"]["schedule"], [{"cron": "17 3 * * 1"}])
@@ -86,6 +91,9 @@ def assert_graph(test, graph):
         test.assertNotIn(key, ("GH_TOKEN", "GITHUB_TOKEN", "ACTIONS_RUNTIME_TOKEN"))
         test.assertNotIn("SESSION_TIMEOUT", key)
     test.assertIn("compiler_perf_harness.cjs", code(engine))
+    # An unlisted gpt-5.<minor> name falls back to the broad gpt-5 alias and may be substituted.
+    test.assertEqual(awf_config(engine).get("apiProxy", {}).get("models", {}).get("gpt-5.6-sol"),
+                     ["copilot/gpt-5.6-sol", "openai/gpt-5.6-sol"])
     test.assertEqual(engine["env"]["COMPILER_PERF_EXECUTION_DEADLINE_MS"],
                      "${{ steps.controller.outputs.execution_deadline_ms }}")
     for tool in ("shell", "write", "safeoutputs", "task"):
@@ -139,7 +147,11 @@ class CompiledWorkflowTests(unittest.TestCase):
             return yaml.load(path.read_text(encoding="utf-8").split("---", 2)[1], Loader=yaml.BaseLoader)
         local = frontmatter(WORKFLOW.with_suffix(".md"))
         shared = frontmatter(WORKFLOW.parent / "shared" / "model-defaults.md")
-        self.assertEqual(local["models"], shared["models"])
+        aliases = frontmatter(WORKFLOW.parent / "shared" / "model-aliases.md")
+        # gh aw v0.76.1 renders models into the AWF proxy only from imports.
+        self.assertNotIn("models", local)
+        self.assertIn("shared/model-aliases.md", local["imports"])
+        self.assertEqual(aliases, {"models": shared["models"]})
         self.assertEqual(local["engine"]["model"], shared["engine"]["model"])
         self.assertEqual(local["engine"]["env"]["GH_AW_REASONING_EFFORT"],
                          shared["engine"]["env"]["GH_AW_REASONING_EFFORT"])
@@ -163,6 +175,8 @@ class CompiledWorkflowTests(unittest.TestCase):
             "native-writer": lambda g: g["jobs"]["safe_outputs"]["env"].update(GH_AW_SAFE_OUTPUTS_STAGED="false"),
             "unprotected-finalizer": lambda g: step(g, "publisher").update({"if": "always()"}),
             "raw-upload": lambda g: step(g, "quarantine").update({"with": {"script": "noop"}}),
+            "model-alias-dropped": lambda g: step(g, "agentic_execution").update(
+                run=code(step(g, "agentic_execution")).replace('"gpt-5.6-sol":', '"gpt-5.6-other":')),
             "disabled-controller": lambda g: step(g, "controller").update({"if": "false"}),
             "skipped-provision": lambda g: step(g, "provision").update({"if": "false"}),
             "unguarded-owner-job": lambda g: g["jobs"].update(other_publisher={

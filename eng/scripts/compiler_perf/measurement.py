@@ -367,15 +367,13 @@ def run_process(arguments, cwd, environment, log):
                 process.wait()
                 unavailable = {metric: "Per-process rusage collection requires Linux"
                                for metric in METRICS[1:]}
-        except BaseException:
-            # Kill descendants before reaping the wrapper; never target the caller's group.
+        finally:
+            # Kill descendants left by a failed or completed wrapper; never target the caller's group.
             if process is not None and job is None:
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass  # The entire owned group has already exited.
-            raise
-        finally:
             if job is not None:
                 job.close()
             if process is not None and process.returncode is None:

@@ -435,6 +435,17 @@ class CollectionTests(unittest.TestCase):
                     self.assertEqual(result["reason"], expected)
                     self.assertIn("exit_status", result)
 
+    def test_tool_output_allowance_is_per_command(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(c.LIMITS, log_bytes=10000):
+            root = Path(directory)
+            script = "print('x' * 20000)"
+            result = c.run_tool([sys.executable, "-c", script], root, dict(os.environ), root,
+                                "fixture", timeout=30, log_bytes=30000)
+            self.assertEqual(result["status"], "collected", result)
+            self.assertEqual(result["stdout"].strip(), "x" * 20000)
+            result = c.run_tool([sys.executable, "-c", script], root, dict(os.environ), root, "fixture", timeout=30)
+            self.assertEqual(result["reason"], "budget_exceeded")
+
     def test_tool_input_does_not_block_supervision(self):
         for reason in ("timeout", "monitor", "cancelled", "budget_exceeded"):
             with self.subTest(reason=reason), tempfile.TemporaryDirectory() as directory, \

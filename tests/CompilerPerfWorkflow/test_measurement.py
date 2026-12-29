@@ -658,6 +658,8 @@ class MeasurementTests(unittest.TestCase):
                          mock.patch.object(m.subprocess, "Popen", return_value=process) as popen, \
                          mock.patch.object(m.os, "wait4", return_value=(process.pid, raw_status, usage), create=True) as wait4, \
                          mock.patch.object(m.os, "waitstatus_to_exitcode", return_value=status, create=True) as decode, \
+                         mock.patch.object(m.os, "killpg", create=True) as killpg, \
+                         mock.patch.object(m.signal, "SIGKILL", 9, create=True), \
                          mock.patch.object(m.time, "perf_counter_ns", side_effect=(10_000_000, 14_500_000)):
                         result = m.run_process(args, root, environment, root / "process.log")
                     popen.assert_called_once_with(args, cwd=root, env=environment, stdin=subprocess.DEVNULL,
@@ -667,8 +669,10 @@ class MeasurementTests(unittest.TestCase):
                     if host == "win32":
                         job.return_value.assign_and_resume.assert_called_once_with(process)
                         job.return_value.close.assert_called_once_with()
+                        killpg.assert_not_called()
                     else:
                         job.assert_not_called()
+                        killpg.assert_called_once_with(process.pid, 9)
                     self.assertEqual(result["elapsed_ms"], 4.5)
                     self.assertEqual(result["exit_status"], status)
                     self.assertEqual(result["complete"], status == 0)
@@ -716,6 +720,23 @@ class MeasurementTests(unittest.TestCase):
                     killpg.assert_called_once_with(process.pid, 9)
                     terminate.assert_not_called()
                 self.assertEqual(process.wait.call_count, 1 if host == "linux" else 2)
+
+    def test_process_completion_terminates_remaining_group(self):
+        for host, exited in (("linux", False), ("linux", True), ("darwin", False)):
+            with self.subTest(host=host, exited=exited), tempfile.TemporaryDirectory() as directory:
+                process = mock.Mock(pid=12345, returncode=None)
+                usage = mock.Mock(ru_utime=1, ru_stime=1, ru_maxrss=1)
+                process.wait.side_effect = lambda: setattr(process, "returncode", 0)
+                with mock.patch.object(m.sys, "platform", host), \
+                     mock.patch.object(m.subprocess, "Popen", return_value=process), \
+                     mock.patch.object(m.os, "killpg", side_effect=ProcessLookupError if exited else None,
+                                       create=True) as killpg, \
+                     mock.patch.object(m.signal, "SIGKILL", 9, create=True), \
+                     mock.patch.object(m.os, "wait4", return_value=(process.pid, 0, usage), create=True), \
+                     mock.patch.object(m.os, "waitstatus_to_exitcode", return_value=0, create=True):
+                    result = m.run_process(["controlled"], directory, {}, Path(directory) / "process.log")
+                self.assertTrue(result["complete"])
+                killpg.assert_called_once_with(process.pid, 9)
 
     def test_process_cancellation_terminates_real_descendants(self):
         """Real wrapper/child/grandchild lifetimes, not performance measurements."""

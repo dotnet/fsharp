@@ -2,8 +2,8 @@
 name: Compiler Self Profile
 description: Weekly controller-owned compiler-source profiling and independently gated draft optimization.
 
-models:
-  gpt-5.6-sol: [copilot/gpt-5.6-sol, openai/gpt-5.6-sol]
+imports:
+  - shared/model-aliases.md
 
 engine:
   id: copilot

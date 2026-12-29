@@ -394,9 +394,14 @@ def test_counts(path, *, platform_exclusions=False, required_test=None, allowed_
     return result
 
 
+def read_capture(path):
+    # Captures embed both streams as escaped JSON text.
+    return c.read_bounded_json(path, c.LIMITS["json_bytes"] + 4 * c.LIMITS["runner_log_bytes"])
+
+
 def runner_capture(record, command, cwd, receipt=None):
     m.verify_files([record])
-    capture = c.read_bounded_json(record["path"])
+    capture = read_capture(record["path"])
     require(capture["command"] == command and capture["cwd"] == cwd and
             capture["status"] == "collected" and capture["exit_status"] == 0,
             "Runner invocation did not complete successfully")
@@ -407,7 +412,7 @@ def runner_capture(record, command, cwd, receipt=None):
     texts = []
     for log in capture["logs"]:
         path = Path(log["path"])
-        require(unredirected(path) and path.stat().st_size < c.LIMITS["log_bytes"],
+        require(unredirected(path) and path.stat().st_size < c.LIMITS["runner_log_bytes"],
                 "Truncated or redirected runner capture")
         texts.append(path.read_text(encoding="utf-8"))
     require(texts == [capture["stdout"].replace("\r\n", "\n"), capture["stderr"].replace("\r\n", "\n")] and
@@ -531,7 +536,8 @@ class Isolation:
         m.verify_files([self.tool])
         with tempfile.TemporaryDirectory(prefix="compiler-perf-accounts-") as accounts:
             invocation = self.argv(args, cwd, environment, accounts)
-            result = c.run_tool(invocation, cwd, environment, logs, phase, timeout=timeout)
+            result = c.run_tool(invocation, cwd, environment, logs, phase, timeout=timeout,
+                                log_bytes=c.LIMITS["runner_log_bytes"])
         result.update(command=args, cwd=str(cwd), started_at=started,
                       finished_at=datetime.now(timezone.utc).isoformat(), isolation=self.tool)
         return result
@@ -737,7 +743,7 @@ def validate_correctness(checks, candidate, policy, *, current=False, passed=Tru
                 for command in evidence["commands"]:
                     if "capture" in command:
                         require(command["capture"] in evidence["files"], "Missing compatibility capture")
-                        captured = c.read_bounded_json(command["capture"]["path"])
+                        captured = read_capture(command["capture"]["path"])
                         require(all(captured[k] == command[k] for k in ("status", "exit_status")),
                                 "Compatibility capture differs")
                 verify_compatibility_output(result["stdout"], evidence["expected"])
