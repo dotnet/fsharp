@@ -670,7 +670,14 @@ module SyntaxTraversal =
                             for pat in pats do
                                 yield dive pat pat.Range traversePat
 
-                            yield dive body body.Range traverseSynExpr
+                            // The body is desugared and its range covers non-simple patterns ("fun (U x) -> ..." becomes a match on U x).
+                            let bodyRange =
+                                match List.tryLast pats with
+                                | Some lastPat when posLt body.Range.Start lastPat.Range.End ->
+                                    mkRange body.Range.FileName lastPat.Range.End body.Range.End
+                                | _ -> body.Range
+
+                            yield dive body bodyRange traverseSynExpr
                         | None -> ()
                     ]
                     |> pick expr

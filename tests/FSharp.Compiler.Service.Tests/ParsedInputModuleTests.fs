@@ -77,6 +77,16 @@ let ``tryPick exception member`` () =
     |> Option.defaultWith (fun _ -> failwith "Did not visit exception member")
 
 [<Fact>]
+let ``tryPick lambda argument pattern`` () =
+    let source = "let g = fun (U0 x) -> ()"
+    let parseTree = parseSourceCode ("C:\\test.fs", source)
+
+    (mkPos 1 13, parseTree)
+    ||> ParsedInput.tryPick (fun _path node -> match node with SyntaxNode.SynPat(SynPat.LongIdent _ as pat) -> Some pat.Range | _ -> None)
+    |> Option.defaultWith (fun _ -> failwith "Did not visit lambda pattern")
+    |> fun m -> Assert.Equal((1, 13, 1, 17), (m.StartLine, m.StartColumn, m.EndLine, m.EndColumn))
+
+[<Fact>]
 let ``tryPick recursive let binding`` () =
     let source = "let rec fib n = if n < 2 then n else fib (n - 1) + fib (n - 2) in fib 10"
     let parseTree = parseSourceCode ("C:\\test.fs", source)
