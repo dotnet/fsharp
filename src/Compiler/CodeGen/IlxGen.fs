@@ -3650,7 +3650,18 @@ and CodeGenMethodForExprWithQuotedMemberRoots
              alreadyUsedArgs,
              selfArgOpt,
              (fun cgbuf eenv ->
-                 GenQuotedMemberRoots cenv cgbuf (EnvForTypars rootTypars eenv) expr0.Range quotedMembers
+                 let eenv =
+                     match quotedMembers with
+                     | [] -> eenv
+                     | _ ->
+                         GenQuotedMemberRoots cenv cgbuf (EnvForTypars rootTypars eenv) expr0.Range quotedMembers
+                         // Self tail calls branch here, so loops do not run the roots again
+                         let bodyStart = CG.GenerateMark cgbuf "mbodystart"
+
+                         { eenv with
+                             innerVals = eenv.innerVals |> List.map (fun (v, (kind, _)) -> v, (kind, bodyStart))
+                         }
+
                  GenExpr cenv cgbuf eenv expr0 sequel0),
              expr0.Range)
 
@@ -9880,10 +9891,16 @@ and GenBindingAfterDebugPoint cenv cgbuf eenv bind isStateVar startMarkOpt =
 
         let hasWitnessEntry = cenv.g.generateWitnesses && not witnessInfos.IsEmpty
 
+        let quotedMemberRoots =
+            match ReflectedDefinitionQuotedMembers cenv vspec with
+            | tps, quotedMembers when tps.Length = methLambdaTypars.Length -> tps, quotedMembers
+            | _ -> [], []
+
         GenMethodForBinding
             cenv
             cgbuf.mgbuf
             eenv
+            quotedMemberRoots
             (vspec,
              mspec,
              hasWitnessEntry,
@@ -9913,6 +9930,7 @@ and GenBindingAfterDebugPoint cenv cgbuf eenv bind isStateVar startMarkOpt =
                 cenv
                 cgbuf.mgbuf
                 eenv
+                quotedMemberRoots
                 (vspec,
                  mspecW,
                  hasWitnessEntry,
@@ -10615,6 +10633,7 @@ and GenMethodForBinding
     cenv
     mgbuf
     eenv
+    quotedMemberRoots
     (
         v: Val,
         mspec,
@@ -10812,11 +10831,6 @@ and GenMethodForBinding
                 match selfMethodVars with
                 | [ h ] -> Some h
                 | _ -> None
-
-            let quotedMemberRoots =
-                match ReflectedDefinitionQuotedMembers cenv v with
-                | tps, quotedMembers when tps.Length = methLambdaTypars.Length -> tps, quotedMembers
-                | _ -> [], []
 
             let ilLazyCode =
                 DelayCodeGenMethodForExpr

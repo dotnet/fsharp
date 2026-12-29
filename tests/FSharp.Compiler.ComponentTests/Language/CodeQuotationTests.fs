@@ -653,6 +653,18 @@ let viaInline () = inlined "s"
         |> shouldSucceed
         |> verifyILPresent [ $"ldtoken    {expectedToken}" ]
 
+    [<Fact>]
+    let ``QuotationTrimRoots - self tail calls of reflected definitions skip the roots`` () =
+        let result =
+            FSharp $"{quotationTrimRootsSource}\n[<ReflectedDefinition>]\nlet rec loop n u = if n = 0 then (match u with Case1 x -> x | _ -> 0) else loop (n - 1) u"
+            |> asLibrary
+            |> withOptimize
+            |> compile
+            |> shouldSucceed
+
+        result |> verifyILPresent [ "IL_0000:  ldtoken" ]
+        result |> verifyILNotPresent [ "br.s       IL_0000"; "br         IL_0000" ]
+
     [<Theory>]
     [<InlineData("NB", "Test/Functions/NU")>]
     [<InlineData("SNB", "Test/Functions/SNU")>]
