@@ -168,7 +168,19 @@ module IFSharpCodeFixProviderExtensions =
                     |> CancellableTask.whenAll
 
                 let codeFixes = codeFixOpts |> Seq.map ValueOption.toOption |> Seq.choose id
-                let changes = codeFixes |> Seq.collect (fun codeFix -> codeFix.Changes)
+                let changes =
+                    codeFixes
+                    |> Seq.collect (fun codeFix -> codeFix.Changes)
+                    |> Seq.sortBy (fun c -> c.Span.Start, -c.Span.Length)
+                    |> Seq.fold
+                        (fun (acc, lastEnd) change ->
+                            if change.Span.Start >= lastEnd then
+                                change :: acc, max lastEnd change.Span.End
+                            else
+                                acc, lastEnd)
+                        ([], -1)
+                    |> fst
+                    |> List.rev
                 let updatedDoc = doc.WithText(sourceText.WithChanges changes)
 
                 let name =
