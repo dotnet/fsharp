@@ -305,6 +305,8 @@ System.Console.WriteLine(format="Hello, {0}",arg0="World")
     [<InlineData("this.Pa(1, \"\", [| 2 |])", "this.Pa(1, \"\", [| 2 |]", "a b rest")>]
     [<InlineData("this.Nm(0, a = 1)", "this.Nm(0, a", "x a c")>]
     [<InlineData("this.Tc(0, b = true, ", "this.Tc(0, b = true, ", "a b c")>]
+    [<InlineData("this.Zz(42)", "this.Zz(", "a")>]
+    [<InlineData("this.Zz()", "this.Zz(", "")>]
     let ``Selected overload with named arguments`` (call: string, marker: string, expectedParameters: string) =
         let fileContents =
             $"""
@@ -323,6 +325,8 @@ type Foo() =
     member _.Nm(x: int, ?a: int, ?c: int) = ()
     member _.Tc(a: int, ?b: bool, ?c: bool) = ()
     member _.Tc(a: int, x: string, ?b: bool, ?c: bool) = ()
+    member _.Zz() = ()
+    member _.Zz(a: int) = ()
     member this.Test() =
         {call}
 """

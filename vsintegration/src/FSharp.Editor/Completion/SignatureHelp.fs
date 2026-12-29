@@ -295,10 +295,13 @@ type internal FSharpSignatureHelpProvider [<ImportingConstructor>] (serviceProvi
                         |> Array.filter (fun a -> not a.IsNamedArgument)
                         |> Array.map (fun a -> checkFileResults.TryGetCapturedType a.ArgumentRange)
 
+                    // "WriteLine(|42)" displays zero arguments but still passes one.
+                    let suppliedArgCount = max argumentCount paramLocations.ArgumentLocations.Length
+
                     let positionalArgCount =
                         paramLocations.NamedParamNames
                         |> Array.tryFindIndex Option.isSome
-                        |> Option.defaultValue argumentCount
+                        |> Option.defaultValue suppliedArgCount
 
                     let score (m: MethodGroupItem) =
                         let parameters = parametersOf m
@@ -341,7 +344,7 @@ type internal FSharpSignatureHelpProvider [<ImportingConstructor>] (serviceProvi
                                 |> Array.sumBy (fun (i, p) -> if isRequired i p then 1 else 0))
 
                         if
-                            (paramArrayIndex >= 0 || argumentCount <= parameters.Length)
+                            (paramArrayIndex >= 0 || suppliedArgCount <= parameters.Length)
                             && namedArgs
                                |> Array.forall (fun name ->
                                    match Array.tryFindIndex ((=) name) paramNames with
