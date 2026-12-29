@@ -678,6 +678,14 @@ module ExtendedFixedBindings =
         |> shouldSucceed
 
     [<Theory; InlineData("preview")>]
+    let ``Pinned expression is evaluated once`` langVersion =
+        FsFromPath (__SOURCE_DIRECTORY__ ++ "PinEvaluatesExpressionOnce.fs")
+        |> withLangVersion langVersion
+        |> withNoWarn 9
+        |> compileExeAndRun
+        |> shouldSucceed
+
+    [<Theory; InlineData("preview")>]
     let ``Pin null value of type with GetPinnableReference`` langVersion =
         FsFromPath (__SOURCE_DIRECTORY__ ++ "PinNullValueOfTypeWithGetPinnableReference.fs")
         |> withLangVersion langVersion

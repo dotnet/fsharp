@@ -11536,10 +11536,6 @@ and TcAndBuildFixedExpr (cenv: cenv) env (overallPatTy, fixedExpr, overallExprTy
         match getPinnableReferenceMInfo with
         | Some mInfo ->
             let mInst = FreshenMethInfo g env.TraitContext mBinding mInfo
-            let pinnableReference, actualRetTy = BuildPossiblyConditionalMethodCall cenv env NeverMutates mBinding false mInfo NormalValUse mInst [ fixedExpr ] [] None
-
-            let elemTy = destByrefTy g actualRetTy
-            UnifyTypes cenv env mBinding (mkNativePtrTy g elemTy) overallPatTy
 
             // For value types:
             // let ptr: nativeptr<elem> =
@@ -11548,21 +11544,29 @@ and TcAndBuildFixedExpr (cenv: cenv) env (overallPatTy, fixedExpr, overallExprTy
 
             // For reference types:
             // let ptr: nativeptr<elem> =
-            //   if isNull expr then
+            //   let tmpObj: 'a = expr
+            //   if isNull tmpObj then
             //     (nativeint) 0
             //   else
-            //     let pinned x = &(expr: 'a).GetPinnableReference()
+            //     let pinned x = &tmpObj.GetPinnableReference()
             //     (nativeint) x
 
-            let pinnedBinding =
+            let mkPinnedBinding objExpr =
+                let pinnableReference, actualRetTy = BuildPossiblyConditionalMethodCall cenv env NeverMutates mBinding false mInfo NormalValUse mInst [ objExpr ] [] None
+
+                let elemTy = destByrefTy g actualRetTy
+                UnifyTypes cenv env mBinding (mkNativePtrTy g elemTy) overallPatTy
+
                 mkCompGenLetIn mBinding "pinnedByref" actualRetTy pinnableReference (fun (v, ve) ->
                     v.SetIsFixed()
                     mkConvToNativeInt g ve mBinding)
 
             if isStructTy g overallExprTy then
-                Some pinnedBinding
+                Some (mkPinnedBinding fixedExpr)
             else
-                Some (mkNullTest g mBinding fixedExpr pinnedBinding zero)
+                // The null test and the call both use the object, so it is bound first: the expression must be evaluated once
+                Some (mkCompGenLetIn mBinding "tmpObj" overallExprTy fixedExpr (fun (_, ve) ->
+                    mkNullTest g mBinding ve (mkPinnedBinding ve) zero))
         | None ->
             None
 
