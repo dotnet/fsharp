@@ -53,6 +53,7 @@ type SignatureHelpData =
         ArgumentIndex: int
         ArgumentCount: int
         ArgumentName: string option
+        SelectedItemIndex: int option
         CurrentSignatureHelpSessionKind: CurrentSignatureHelpSessionKind
     }
 
@@ -99,6 +100,9 @@ type internal FSharpSignatureHelpProvider [<ImportingConstructor>] (serviceProvi
                 assert (parenLine < textLines.Count)
                 let parenLineText = sourceText.GetSubText(textLines.[parenLine].Span)
                 parenCol < parenLineText.Length && parenLineText.[parenCol] = '<'
+
+            let parametersOf (m: MethodGroupItem) =
+                if isStaticArgTip then m.StaticParameters else m.Parameters
 
             let filteredMethods =
                 [|
@@ -196,6 +200,47 @@ type internal FSharpSignatureHelpProvider [<ImportingConstructor>] (serviceProvi
                     else
                         None
 
+                let selectedItemIndex =
+                    let namedArgs = paramLocations.NamedParamNames |> Array.choose id
+
+                    let positionalArgCount =
+                        match paramLocations.NamedParamNames |> Array.tryFindIndex Option.isSome with
+                        | Some i -> i
+                        | None when paramLocations.ArgumentLocations.Length = 0 -> 0
+                        | None -> paramLocations.TupleEndLocations.Length
+
+                    let rank (m: MethodGroupItem) =
+                        let parameters = parametersOf m
+                        let paramNames = parameters |> Array.map _.ParameterName
+
+                        let namedArgFits name =
+                            Array.tryFindIndex ((=) name) paramNames
+                            |> Option.exists (fun i -> i >= positionalArgCount)
+
+                        if
+                            (m.HasParamArrayArg || positionalArgCount <= parameters.Length)
+                            && Array.forall namedArgFits namedArgs
+                        then
+                            let requiredParams =
+                                parameters
+                                |> Array.indexed
+                                |> Array.filter (fun (i, p) -> not p.IsOptional && not (m.HasParamArrayArg && i = parameters.Length - 1))
+
+                            let requiredCovered =
+                                requiredParams
+                                |> Array.forall (fun (i, p) -> i < positionalArgCount || Array.contains p.ParameterName namedArgs)
+
+                            Some(requiredCovered, positionalArgCount <= requiredParams.Length)
+                        else
+                            None
+
+                    methods
+                    |> Array.indexed
+                    |> Array.choose (fun (i, m) -> rank m |> Option.map (fun r -> i, r))
+                    |> Seq.sortByDescending snd
+                    |> Seq.tryHead
+                    |> Option.map fst
+
                 let results =
                     [|
                         for method in methods do
@@ -212,14 +257,8 @@ type internal FSharpSignatureHelpProvider [<ImportingConstructor>] (serviceProvi
                             )
 
                             let parameters =
-                                let parameters =
-                                    if isStaticArgTip then
-                                        method.StaticParameters
-                                    else
-                                        method.Parameters
-
                                 [|
-                                    for p in parameters do
+                                    for p in parametersOf method do
                                         let doc = ResizeArray()
                                         let parts = ResizeArray()
 
@@ -277,6 +316,7 @@ type internal FSharpSignatureHelpProvider [<ImportingConstructor>] (serviceProvi
                         ArgumentIndex = argumentIndex
                         ArgumentCount = argumentCount
                         ArgumentName = namedArgumentName
+                        SelectedItemIndex = selectedItemIndex
                         CurrentSignatureHelpSessionKind = MethodCall
                     }
 
@@ -593,6 +633,7 @@ type internal FSharpSignatureHelpProvider [<ImportingConstructor>] (serviceProvi
                             ArgumentIndex = argumentIndex
                             ArgumentCount = displayArgs.Count
                             ArgumentName = None
+                            SelectedItemIndex = None
                             CurrentSignatureHelpSessionKind = FunctionApplication
                         }
 
@@ -771,7 +812,8 @@ type internal FSharpSignatureHelpProvider [<ImportingConstructor>] (serviceProvi
                                     signatureHelpData.ApplicableSpan,
                                     signatureHelpData.ArgumentIndex,
                                     signatureHelpData.ArgumentCount,
-                                    Option.toObj signatureHelpData.ArgumentName
+                                    Option.toObj signatureHelpData.ArgumentName,
+                                    selectedItem = Option.toNullable signatureHelpData.SelectedItemIndex
                                 )
                                 |> Some
                     }
