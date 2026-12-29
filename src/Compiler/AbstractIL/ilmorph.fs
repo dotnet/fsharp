@@ -440,5 +440,18 @@ let morphILTypeRefsInILModuleMemoized isInKnownSet f modul =
     let fTy = Tables.memoize (morphILTypeRefsInILType f)
     morphILTypeInILModule isInKnownSet (fun _ _ _ ty -> fTy ty) modul
 
+let morphILTypesInILTypeDef isInKnownSet (fActual: ILType -> ILType) (fFormalOfMemberOwner: ILTypeRef -> ILType -> ILType) tdef =
+    let fFormal _instr (memberRef: formal_scopeCtxt) =
+        match memberRef with
+        | Choice1Of2 mspec -> fFormalOfMemberOwner mspec.MethodRef.DeclaringTypeRef
+        | Choice2Of2 fspec -> fFormalOfMemberOwner fspec.FieldRef.DeclaringTypeRef
+
+    let fInstr = morphILTypesInILInstr ((fun _ -> fActual), fFormal)
+
+    let fMethodDefs _ =
+        mdefs_ty2ty_ilmbody2ilmbody ((fun _ -> fActual), (fun _ -> ilmbody_instr2instr_ty2ty (fInstr, fActual)))
+
+    tdef_ty2ty_ilmbody2ilmbody_mdefs2mdefs isInKnownSet [] ((fun _ _ -> fActual), fMethodDefs) tdef
+
 let morphILScopeRefsInILModuleMemoized isInKnownSet f modul =
     morphILTypeRefsInILModuleMemoized isInKnownSet (morphILScopeRefsInILTypeRef f) modul
