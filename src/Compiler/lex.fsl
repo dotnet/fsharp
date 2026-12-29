@@ -504,6 +504,7 @@ rule token (args: LexArgs) (skip: bool) = parse
          BIGNUM (removeUnderscores (lexemeTrimRight lexbuf 1), s.[s.Length-1..s.Length-1]) }
 
  | floate ident_char+
+ | int '.' ('e' | 'E')
        { fail args lexbuf (FSComp.SR.lexInvalidNumericLiteral()) (INT32(0,false)) }
 
  | int '.' (letter | '_'+ letter) ident_char*

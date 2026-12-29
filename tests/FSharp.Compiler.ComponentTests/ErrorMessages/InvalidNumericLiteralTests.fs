@@ -49,6 +49,7 @@ module ``Numeric Literals`` =
 
     [<Theory>]
     [<InlineData("1.e5x")>]
+    [<InlineData("1.e")>]
     [<InlineData("1._1")>]
     let ``Float literal followed by identifier characters is invalid numeric literal`` literal =
         FSharp ("let x = " + literal)
