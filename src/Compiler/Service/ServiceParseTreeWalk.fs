@@ -354,10 +354,11 @@ module SyntaxTraversal =
                     synTypeDefnList
                     |> List.map (fun x -> dive x x.Range (traverseSynTypeDefn path))
                     |> pick decl
-                | SynModuleDecl.Exception(SynExceptionDefn(members = members), _range) ->
-                    members
-                    |> normalizeMembersToDealWithPeculiaritiesOfGettersAndSetters path (fun _ -> None)
-                    |> List.ofSeq
+                | SynModuleDecl.Exception(SynExceptionDefn(exnRepr = repr; members = members), _range) ->
+                    [
+                        dive repr repr.Range (fun _ -> None)
+                        yield! normalizeMembersToDealWithPeculiaritiesOfGettersAndSetters path (fun _ -> None) members
+                    ]
                     |> pick decl
                 | SynModuleDecl.Open(_target, _range) -> None
                 | SynModuleDecl.Attributes(attributes, _) -> attributeApplicationDives path attributes |> pick decl
@@ -915,7 +916,6 @@ module SyntaxTraversal =
                         match synTypeDefnRepr with
                         | SynTypeDefnRepr.Exception _ ->
                             // This node is generated in CheckExpressions.fs, not in the AST.
-                            // But note exception declarations are missing from this tree walk.
                             ()
                         | SynTypeDefnRepr.ObjectModel(synTypeDefnKind, synMemberDefns, _oRange) ->
                             // traverse inherit function is used to capture type specific data required for processing Inherit part

@@ -76,6 +76,10 @@ let ``tryPick exception member`` () =
     ||> ParsedInput.tryPick (fun _path node -> match node with SyntaxNode.SynExpr(SynExpr.Const _) -> Some() | _ -> None)
     |> Option.defaultWith (fun _ -> failwith "Did not visit exception member")
 
+    (mkPos 1 16, parseTree)
+    ||> ParsedInput.tryPick (fun _path node -> match node with SyntaxNode.SynPat _ -> Some() | _ -> None)
+    |> Option.iter (fun _ -> failwith "Should not visit exception member from its declaration")
+
 [<Fact>]
 let ``tryPick lambda argument pattern`` () =
     let source = "let g = fun (U0 x) -> ()"
