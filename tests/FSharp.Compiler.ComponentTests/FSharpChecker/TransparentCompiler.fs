@@ -1820,13 +1820,15 @@ let ``After an edit of an implementation file that has a signature, same-named f
         let warmChecker = createChecker ()
         let dir = TestFramework.createTemporaryDirectory().FullName
 
-        // Only the project check: file-level caches deliberately ignore the versions of implementation files that have a signature.
         let nameOfLastFile (checker: FSharpChecker) (options: FSharpProjectOptions) =
             task {
                 let fileB = Array.last options.SourceFiles
                 let! projectResults = checker.ParseAndCheckProject(options)
                 let implB = projectResults.AssemblyContents.ImplementationFiles |> List.find (fun f -> f.FileName = fileB)
-                return implB.QualifiedName
+                let! _, answer = checker.ParseAndCheckFileInProject(fileB, 0, SourceText.ofString (File.ReadAllText fileB), options)
+                match answer with
+                | FSharpCheckFileAnswer.Succeeded results -> return implB.QualifiedName, results.ImplementationFile.Value.QualifiedName
+                | FSharpCheckFileAnswer.Aborted -> return failwith "the check was aborted"
             }
 
         // The background compiler leaves the implementation files that have a signature out of the numbering.
@@ -1838,6 +1840,6 @@ let ``After an edit of an implementation file that has a signature, same-named f
 
             let! warmName = nameOfLastFile warmChecker options
             let! freshName = nameOfLastFile (createChecker ()) options
-            Assert.Equal(expectedName, freshName)
+            Assert.Equal(expectedName, fst freshName)
             Assert.Equal(freshName, warmName)
     }

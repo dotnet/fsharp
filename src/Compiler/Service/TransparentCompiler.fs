@@ -1860,6 +1860,28 @@ type internal TransparentCompiler
         let parseTree = EmptyParsedInput(fileName, (false, false))
         FSharpParseFileResults(diagnostics, parseTree, true, [||])
 
+    /// Module names are numbered in project order, so they depend on the implementation files that have a signature,
+    /// whose versions the file keys leave out.
+    let ComputeModuleNamesVersion (projectSnapshot: ProjectSnapshot) =
+        async {
+            let implFilesThatHaveSignatures = getImplFilesThatHaveSignatures projectSnapshot
+
+            if implFilesThatHaveSignatures.IsEmpty then
+                return ""
+            else
+                match! ComputeBootstrapInfo projectSnapshot with
+                | None, _ -> return ""
+                | Some bootstrapInfo, _ ->
+                    let! implFiles = LoadSources bootstrapInfo (projectSnapshot.OnlyWith implFilesThatHaveSignatures)
+
+                    let! parsedFiles =
+                        implFiles.SourceFiles
+                        |> Seq.map (ComputeParseFile implFiles bootstrapInfo.TcConfig)
+                        |> MultipleDiagnosticsLoggers.Parallel
+
+                    return parsedFiles |> Seq.map _.ParsedInput.QualifiedName.Text |> String.concat ","
+        }
+
     let ComputeParseAndCheckFileInProject (scope: FileCheckScope) (fileName: string) (projectSnapshot: ProjectSnapshot) =
         let computation =
             async {
@@ -1975,7 +1997,22 @@ type internal TransparentCompiler
         // and must not be handed results that only hold the dependencies.
         match scope with
         | FileCheckScope.AllPriorFiles ->
-            caches.ParseAndCheckFileInProject.Get(projectSnapshot.FileKeyWithExtraFileSnapshotVersion fileName, computation)
+            async {
+                let! moduleNamesVersion = ComputeModuleNamesVersion(projectSnapshot.UpTo fileName)
+                let fileKey = projectSnapshot.FileKeyWithExtraFileSnapshotVersion fileName
+
+                let key =
+                    { new ICacheKey<_, _> with
+                        member _.GetLabel() = fileKey.GetLabel()
+                        member _.GetKey() = fileKey.GetKey()
+
+                        member _.GetVersion() =
+                            let version, fileVersion = fileKey.GetVersion()
+                            version + moduleNamesVersion, fileVersion
+                    }
+
+                return! caches.ParseAndCheckFileInProject.Get(key, computation)
+            }
         | FileCheckScope.DependenciesOnly -> computation
 
     let ComputeParseAndCheckAllFilesInProject (bootstrapInfo: BootstrapInfo) (projectSnapshot: ProjectSnapshotWithSources) =
