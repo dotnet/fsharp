@@ -118,8 +118,7 @@ type FSharpEmitBaseline =
         SynthesizedNameSnapshotSource: SynthesizedNameSnapshotSource
         EncMethodDebugInfos: Map<int, EncMethodDebugInformation>
         EncClosureNames: Map<int, Map<int list, string>>
-        /// The baseline owns this copy of the assembly image.
-        Image: byte[]
+        Image: ImmutableArray<byte>
         Definitions: HotReloadMetadataIdentity.DefinitionTokens
         Chain: DeltaChain
     }
@@ -486,13 +485,15 @@ let tryReadFromAssemblyAndPdbBytes (assemblyBytes: byte[]) (portablePdbBytes: by
                 | Some expectedContentId -> portablePdbBytes |> Option.bind (toPortablePdbSnapshot expectedContentId)
                 | None -> None
 
-            use peReader =
-                new PEReader(System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsImmutableArray image)
+            let ownedImage =
+                System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsImmutableArray image
+
+            use peReader = new PEReader(ownedImage)
 
             let definitions =
                 HotReloadMetadataIdentity.readDefinitionTokens (System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader peReader)
 
-            Some(createCore image moduleId metadata portablePdb (buildTokenMaps reader) definitions)
+            Some(createCore ownedImage moduleId metadata portablePdb (buildTokenMaps reader) definitions)
         | _ -> None
     with
     | :? BadImageFormatException
