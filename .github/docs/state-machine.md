@@ -29,7 +29,7 @@ This document catalogs all 21 workflow sources in `.github/workflows/` for engin
 | 9 | `regression-pr-shepherd.md` | 4-hour schedule, manual (`L11-15`) | none | ⚠️ Excluded — too complex for accurate automated documentation |
 | 10 | `regression-triage.md` | issue opened/reopened/labeled (`L8-13`) | none | Add `Regression` when evidence supports it (`L35-39`, `L46-49`) |
 | 11 | `repo-assist-scheduled.md` | twice-daily schedule, manual (`L20-25`) | none | ⚠️ Excluded — too complex for accurate automated documentation |
-| 12 | `add_to_project.yml` | issue opened/transferred, PR opened to `main` (`L3-11`) | none | For issues only: delete completed runs, add label, set milestone (`L17-58`) |
+| 12 | `add_to_project.yml` | issue opened/transferred; PR-open trigger is fully gated off (`L3-11`, `L20`, `L35`, `L48`) | none | For issues only: delete completed runs, add label, set milestone (`L17-58`) |
 | 13 | `backport.yml` | comment created, daily schedule (`L2-7`) | none | Delegate guarded work to Arcade (`L15-34`) |
 | 14 | `branch-merge.yml` | push to `release/*` or `main` (`L4-8`) | none | Delegate inter-branch merge to Arcade (`L14-18`) |
 | 15 | `build-failure-analysis-test-failure.yml` | test workflow completed (`L3-6`) | none | ⚠️ Excluded — too complex for accurate automated documentation |
@@ -155,8 +155,6 @@ stateDiagram-v2
 direction LR
 state ATP_Opened
 state ATP_Transferred
-state ATP_PROpen
-state ATP_PRDead
 state ATP_Fork <<fork>>
 state ATP_DeleteRuns
 state ATP_Label
@@ -164,11 +162,8 @@ state ATP_Milestone
 state ATP_Join <<join>>
 [*] --> ATP_Opened : 👤 issue opened
 [*] --> ATP_Transferred : 👤 issue transferred
-[*] --> ATP_PROpen : 👤 PR opened to main
 ATP_Opened --> ATP_Fork : ⚙️ issue event accepted
 ATP_Transferred --> ATP_Fork : ⚙️ issue event accepted
-ATP_PROpen --> ATP_PRDead : ⚙️ all three job guards are false
-ATP_PRDead --> [*] : ⚙️ no job executes
 ATP_Fork --> ATP_DeleteRuns : ⚙️ cleanup_old_runs job
 ATP_Fork --> ATP_Label : 🤖 add Needs-Triage
 ATP_Fork --> ATP_Milestone : 🤖 set milestone 29
@@ -191,7 +186,7 @@ state RT_Noop
 RT_Opened --> RT_Guard : ⚙️ evaluate workflow guard
 RT_Reopened --> RT_Guard : ⚙️ evaluate workflow guard
 RT_Labeled --> RT_Guard : ⚙️ evaluate workflow guard
-RT_Guard --> RT_Read : ⚙️ open issue, Needs-Triage, matching action
+RT_Guard --> RT_Read : ⚙️ issue not PR, open, Needs-Triage, matching action
 RT_Guard --> [*] : ⚙️ guard false
 RT_Read --> RT_Regression : ⚙️ read report, discussion, and direct links
 RT_Regression --> RT_Label : ⚙️ meaningful previously-working comparison
@@ -214,7 +209,6 @@ state BFT_Manual
 state BFT_Checkout
 state BFT_Dotnet
 state BFT_PyYAML
-state BFT_InstallAw
 state BFT_Compile
 state BFT_Tests
 [*] --> BFT_PR : 👤 pull_request
@@ -227,8 +221,7 @@ BFT_Schedule --> BFT_Checkout : ⚙️ start regression job
 BFT_Manual --> BFT_Checkout : ⚙️ start regression job
 BFT_Checkout --> BFT_Dotnet : ⚙️ checkout without credentials
 BFT_Dotnet --> BFT_PyYAML : ⚙️ setup .NET 10
-BFT_PyYAML --> BFT_InstallAw : ⚙️ install PyYAML 6.0.3
-BFT_InstallAw --> BFT_Compile : ⚙️ install gh-aw pinned to v1.4.5
+BFT_PyYAML --> BFT_Compile : ⚙️ install PyYAML, then pinned gh-aw and compile
 BFT_Compile --> BFT_Tests : ⚙️ strict validate callers and require clean lock diff
 BFT_Tests --> [*] : ⚙️ run workflow unit tests
 ```
@@ -430,6 +423,14 @@ SV_Fail --> [*] : ⚙️ summary written and step failed
 |---|---|---:|---|
 | `aw-auto-update` | `noop` | default | failure and unchanged steady state are not reported as issues |
 | `aw-auto-update` | `create-agent-session` | 1 | base `main` |
+| `build-failure-analysis-command` | `add-comment` | 1 | target verified PR; hide older comments; 25-file patch cap |
+| `build-failure-analysis-command` | `push-to-pull-request-branch` | 1 | target verified PR; no fallback PR; protected files blocked; 64 KiB patch |
+| `build-failure-analysis-command` | `create-pull-request-review-comment` | 3 | target verified PR and head commit; right side only |
+| `build-failure-analysis-command` | `noop` | 1 | failure issue reporting disabled |
+| `build-failure-analysis` | `add-comment` | 1 | target verified PR; hide older comments; 25-file patch cap |
+| `build-failure-analysis` | `push-to-pull-request-branch` | 1 | target verified PR; no fallback PR; protected files blocked; 64 KiB patch |
+| `build-failure-analysis` | `create-pull-request-review-comment` | 3 | target verified PR and head commit; right side only |
+| `build-failure-analysis` | `noop` | 1 | failure issue reporting disabled |
 | `labelops-flake-fix` | `create-pull-request` | 1 | title `[LabelOps Flake] `; labels `automation`, `Flaky`, `NO_RELEASE_NOTES`; protected fallback |
 | `labelops-flake-fix` | `create-issue` | 1 | title `[LabelOps Flake] `; labels `Flaky`, `automation` |
 | `labelops-flake-fix` | `add-comment` | 1 | originator selected by the agent |
@@ -444,8 +445,18 @@ SV_Fail --> [*] : ⚙️ summary written and step failed
 | `Needs-Triage` | imperative | `add_to_project` | — | regression triage | Added through `github-script` (`add_to_project.yml:L44`) |
 | `Regression` | agent-add | regression triage | — | — | Allowed only when `Needs-Triage` remains (`regression-triage.md:L35-37`) |
 | `NO_RELEASE_NOTES` | always-applied | flake fixer, Repo Assist | — | release-note check | Applied to created PRs and read as an exemption (`labelops-flake-fix.md:L55-60`, `repo-assist-scheduled.md:L63-69`, `check_release_notes.yml:L285-306`) |
-| `AI-Issue-Regression-PR` | always-applied | Repo Assist | — | regression shepherd | Labels generated regression-test PRs for later shepherding (`repo-assist-scheduled.md:L63-69`, `regression-pr-shepherd.md:L72-89`) |
+| `AI-Issue-Regression-PR` | always-applied | Repo Assist, regression shepherd | — | Repo Assist, regression shepherd, LabelOps maintenance | Applied to regression-test PRs and used for dedupe, ownership, and exclusion (`repo-assist-scheduled.md:L63-69`, `L227`, `regression-pr-shepherd.md:L39`, `L74-80`, `labelops-pr-maintenance.md:L80`, `L102`) |
 | `Flaky` | always-applied | flake fixer | — | — | Applied to flake-fix PRs and issues (`labelops-flake-fix.md:L55-67`) |
-| `automation` | always-applied | flake fixer | — | — | Applied to flake-fix PRs and issues (`labelops-flake-fix.md:L55-67`) |
+| `automation` | always-applied | flake fixer, MSBuild quality, Repo Assist | — | MSBuild quality | Applied to generated PRs/issues and used for audit dedupe (`labelops-flake-fix.md:L55-67`, `msbuild-quality-review.md:L39-44`, `L151`, `repo-assist-scheduled.md:L78`) |
+| `Area-ProjectsAndBuild` | always-applied | MSBuild quality | — | MSBuild quality | Applied to and used to dedupe audit reports (`msbuild-quality-review.md:L39-44`, `L151`) |
+| `repo-assist` | always-applied | Repo Assist | — | Repo Assist | Applied to monthly/activity issues (`repo-assist-scheduled.md:L78`, `L351-352`) |
+| `AI-Auto-Resolve-CI`, `AI-Auto-Resolve-Conflicts` | filter (read-only) | — | — | LabelOps maintenance | Select and classify maintenance PRs (`labelops-pr-maintenance.md:L71`, `L97-106`) |
+| `AI-needs-CI-fix-input` | agent-add | LabelOps maintenance | — | LabelOps maintenance | Blocks repeat CI fixes until a new commit (`labelops-pr-maintenance.md:L61`, `L108-120`) |
+| `AI-Tooling-Check-Bypassed`, `AI-Tooling-Check-Scanned-Clean` | agent-add | tooling safety scan | — | tooling safety scan | Bypass or clean outcomes (`labelops-pr-security-scan.md:L67`, `L97`) |
+| `⚠️ Affects-*` | agent-add | tooling safety scan | — | tooling safety scan | Build-Infra, Restore, Agent-Config, Bootstrap, Compiler-Output, Design-Time, Test-Tooling (`labelops-pr-security-scan.md:L67`) |
+| `⚠️ Suspicious-Prompting`, `⚠️ Scope-Review-Needed` | agent-add | tooling safety scan | — | tooling safety scan | Warning categories (`labelops-pr-security-scan.md:L67`) |
+| `AI-thinks-issue-fixed` | agent-add + agent-remove | Repo Assist | Repo Assist, regression shepherd | Repo Assist, regression shepherd | Drives regression-test verification and is removed when the bug still reproduces (`repo-assist-scheduled.md:L85-89`, `L223`, `regression-pr-shepherd.md:L46`, `L61`) |
+| `AI-thinks-windows-only` | agent-add + agent-remove | Repo Assist | Repo Assist | Repo Assist | Marks and revisits genuinely VS-only reports (`repo-assist-scheduled.md:L85-89`, `L315-345`) |
+| `Bug` | filter (read-only) | — | — | Repo Assist | Selects issue-investigation candidates (`repo-assist-scheduled.md:L185`) |
 
-<!-- generator-version: 0a4ffb404f199a1f  source-shas: 082b0ce3,0a4ffb40,1bdcfc4d,1f0cb264,36b2b857,5e9a1344,6a61e437,79bd71e8,7da2da49,8ad46878,98d92f32,ab4fdcd5,acf12bdf,aeced464,b5c04ea8,c1a79db2,c5cd7890,cb8e1630,df4ddd7d,e231aea6,ec5fa486,  sources: agentic-state-machine.md:0a4ffb40,aw-auto-update.md:79bd71e8,build-failure-analysis-command.md:ab4fdcd5,build-failure-analysis.md:c1a79db2,labelops-flake-fix.md:7da2da49,labelops-pr-maintenance.md:1bdcfc4d,labelops-pr-security-scan.md:aeced464,msbuild-quality-review.md:8ad46878,regression-pr-shepherd.md:df4ddd7d,regression-triage.md:082b0ce3,repo-assist-scheduled.md:cb8e1630,add_to_project.yml:98d92f32,backport.yml:5e9a1344,branch-merge.yml:ec5fa486,build-failure-analysis-test-failure.yml:c5cd7890,build-failure-analysis-tests.yml:6a61e437,check_release_notes.yml:e231aea6,copilot-setup-steps.yml:36b2b857,pr-validation.yml:1f0cb264,repository_lockdown_check.yml:acf12bdf,skill-validation.yml:b5c04ea8 -->
+<!-- generator-version: 0a4ffb404f199a1f  source-shas: 082b0ce3,0a4ffb40,1bdcfc4d,1f0cb264,36b2b857,5514573c,5e9a1344,6a61e437,79bd71e8,7da2da49,8ad46878,98d92f32,acf12bdf,aeced464,b5c04ea8,c5cd7890,cb8e1630,d32d84e1,df4ddd7d,e231aea6,ec5fa486,  sources: agentic-state-machine.md:0a4ffb40,aw-auto-update.md:79bd71e8,build-failure-analysis-command.md:d32d84e1,build-failure-analysis.md:5514573c,labelops-flake-fix.md:7da2da49,labelops-pr-maintenance.md:1bdcfc4d,labelops-pr-security-scan.md:aeced464,msbuild-quality-review.md:8ad46878,regression-pr-shepherd.md:df4ddd7d,regression-triage.md:082b0ce3,repo-assist-scheduled.md:cb8e1630,add_to_project.yml:98d92f32,backport.yml:5e9a1344,branch-merge.yml:ec5fa486,build-failure-analysis-test-failure.yml:c5cd7890,build-failure-analysis-tests.yml:6a61e437,check_release_notes.yml:e231aea6,copilot-setup-steps.yml:36b2b857,pr-validation.yml:1f0cb264,repository_lockdown_check.yml:acf12bdf,skill-validation.yml:b5c04ea8 -->
