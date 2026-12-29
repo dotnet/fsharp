@@ -1010,27 +1010,24 @@ module PrintTypes =
         | TType_app (tc, args, nullness) ->
             let prefix, denv = usePrefix denv tc
             let demangledCompilationPathOpt, args =
-                let path = tc.CompilationPath.DemangledPath
-                if not (path |> List.exists (fun s -> s.IndexOf('`') >= 0)) then
+                // Only IL types have enclosing generic types; F# module names may contain `N too.
+                let path = if tc.IsILTycon then tc.CompilationPath.DemangledPath else []
+                // Foo`3 indicates that there are three parameters in args that belong to this segment.
+                let arityOf (segment: string) =
+                    let m = genericArityRegex.Match(segment)
+                    if m.Success then int (m.Value.Substring 1) else 0
+                let arities = path |> List.map arityOf
+                let enclosingArgCount = List.sum arities
+                if enclosingArgCount = 0 || enclosingArgCount > args.Length then
                     None, args
                 else
-                    let path, skip =
-                        (0, path)
-                        ||> List.mapFold (fun skip segment ->
-                            // Foo`3 indicates that there are three parameters in args that belong to this segment.
-                            let m = genericArityRegex.Match(segment)
-                            if not m.Success then
-                                (segment, []), skip
-                            else
-                                let take = m.Value.Replace("`", "") |> int
-                                let genericArgsL =
-                                    List.skip skip args
-                                    |> List.take take
-                                    |> List.map (layoutTypeWithInfoAndPrec denv env 2)
-                                (segment, genericArgsL), (skip + take)
-                        )
+                    let path, rest =
+                        (args, List.zip path arities)
+                        ||> List.mapFold (fun rest (segment, arity) ->
+                            let genericArgsL = List.take arity rest |> List.map (layoutTypeWithInfoAndPrec denv env 2)
+                            (segment, genericArgsL), List.skip arity rest)
 
-                    if skip = 0 then None, args else Some path, List.skip skip args
+                    Some path, rest
 
             let part1 =
                 layoutTypeAppWithInfoAndPrec

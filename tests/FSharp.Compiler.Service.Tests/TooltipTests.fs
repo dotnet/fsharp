@@ -442,6 +442,8 @@ exception E of x: (int * int) * y: int
 [<InlineData("let a = E{caret}((1,2),3)", "exception E of x: (int * int) * y: int")>]
 [<InlineData("type R{caret} = { P: int * int }", "type R =\n  { P: int * int }")>]
 [<InlineData("type Foo{caret} =\n| F = 1\n| G = 2", "type Foo =\n  | F = 1\n  | G = 2")>]
+[<InlineData("module ``N`1`` =\n    type T = A | B\nlet v{caret} : ``N`1``.T = ``N`1``.A", "val v: N`1.T")>]
+[<InlineData("module ``N`1`` =\n    type G<'a> = G of 'a\nlet v{caret} : ``N`1``.G<int> = ``N`1``.G 1", "val v: N`1.G<int>")>]
 let ``Tooltip signature text`` (source: string, expected: string) =
     Checker.getTooltip ("module M\n" + tupledNamedFieldsSource + source)
     |> assertAndGetSingleToolTipText
