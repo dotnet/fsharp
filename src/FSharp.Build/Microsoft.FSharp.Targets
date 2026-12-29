@@ -364,8 +364,8 @@ this file.
             <_FscEnvironmentVariables>$(FscEnvironmentVariables)</_FscEnvironmentVariables>
         </PropertyGroup>
         <PropertyGroup Condition="'$(FscRuntimeTuning)' != 'false'">
-            <_FscEnvironmentVariables Condition="'$(DOTNET_TieredPGO)' == '' and '$(COMPlus_TieredPGO)' == '' and !$([System.Text.RegularExpressions.Regex]::IsMatch(';$(FscEnvironmentVariables)', '(?i)[;\s](DOTNET|COMPlus)_TieredPGO='))">$(_FscEnvironmentVariables);DOTNET_TieredPGO=0</_FscEnvironmentVariables>
-            <_FscEnvironmentVariables Condition="'$(DOTNET_TC_CallCountingDelayMs)' == '' and '$(COMPlus_TC_CallCountingDelayMs)' == '' and !$([System.Text.RegularExpressions.Regex]::IsMatch(';$(FscEnvironmentVariables)', '(?i)[;\s](DOTNET|COMPlus)_TC_CallCountingDelayMs='))">$(_FscEnvironmentVariables);DOTNET_TC_CallCountingDelayMs=0</_FscEnvironmentVariables>
+            <_FscEnvironmentVariables Condition="'$(DOTNET_TieredPGO)' == '' and '$(COMPlus_TieredPGO)' == '' and !$([System.Text.RegularExpressions.Regex]::IsMatch(';$(FscEnvironmentVariables)', '(?i);\s*(DOTNET|COMPlus)_TieredPGO='))">$(_FscEnvironmentVariables);DOTNET_TieredPGO=0</_FscEnvironmentVariables>
+            <_FscEnvironmentVariables Condition="'$(DOTNET_TC_CallCountingDelayMs)' == '' and '$(COMPlus_TC_CallCountingDelayMs)' == '' and !$([System.Text.RegularExpressions.Regex]::IsMatch(';$(FscEnvironmentVariables)', '(?i);\s*(DOTNET|COMPlus)_TC_CallCountingDelayMs='))">$(_FscEnvironmentVariables);DOTNET_TC_CallCountingDelayMs=0</_FscEnvironmentVariables>
         </PropertyGroup>
 
         <!-- Condition is to filter out the _CoreCompileResourceInputs so that it doesn't pass in culture resources to the compiler -->

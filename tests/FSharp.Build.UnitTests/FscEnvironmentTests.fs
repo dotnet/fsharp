@@ -47,7 +47,7 @@ let private fscToolEnvironment (log: string) =
     | None -> []
     | Some header ->
         lines[header + 1 ..]
-        |> Array.takeWhile (fun line -> Regex.IsMatch(line, "^[A-Za-z_][A-Za-z0-9_]*=\\S*$"))
+        |> Array.takeWhile (fun line -> Regex.IsMatch(line, "^[A-Za-z_][A-Za-z0-9_]*=.*$"))
         |> Array.toList
 
 [<Theory>]
@@ -59,6 +59,8 @@ let private fscToolEnvironment (log: string) =
 [<InlineData("", "", "<FscRuntimeTuning>false</FscRuntimeTuning><FscEnvironmentVariables>FOO=1</FscEnvironmentVariables>", "", "FOO=1")>]
 [<InlineData("", "", "<FscEnvironmentVariables>DOTNET_TieredPGO=1</FscEnvironmentVariables>", "", "DOTNET_TieredPGO=1;DOTNET_TC_CallCountingDelayMs=0")>]
 [<InlineData("", "", "<FscEnvironmentVariables>COMPlus_TieredPGO=1;COMPlus_TC_CallCountingDelayMs=100</FscEnvironmentVariables>", "", "COMPlus_TieredPGO=1;COMPlus_TC_CallCountingDelayMs=100")>]
+[<InlineData("", "", "<FscEnvironmentVariables>FOO=prefix DOTNET_TieredPGO=1 COMPlus_TC_CallCountingDelayMs=1</FscEnvironmentVariables>", "", "FOO=prefix DOTNET_TieredPGO=1 COMPlus_TC_CallCountingDelayMs=1;DOTNET_TieredPGO=0;DOTNET_TC_CallCountingDelayMs=0")>]
+[<InlineData("", "", "<FscEnvironmentVariables>FOO=1; DOTNET_TieredPGO=1</FscEnvironmentVariables>", "", "FOO=1;DOTNET_TieredPGO=1;DOTNET_TC_CallCountingDelayMs=0")>]
 [<InlineData("", "", "", "-p:FscEnvironmentVariables=FOO=1", "FOO=1;DOTNET_TieredPGO=0;DOTNET_TC_CallCountingDelayMs=0")>]
 let ``Fsc receives runtime tuning variables the user has not set`` (userVariable: string, userValue: string, extraProperties: string, arguments: string, expected: string) =
     let environment = if userVariable = "" then [] else [ userVariable, userValue ]
