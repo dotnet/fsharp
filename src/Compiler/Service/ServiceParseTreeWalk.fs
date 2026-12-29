@@ -768,6 +768,7 @@ module SyntaxTraversal =
                 | SynExpr.WhileBang(whileExpr = synExpr1; doExpr = synExpr2)
                 | SynExpr.DotIndexedGet(objectExpr = synExpr1; indexArgs = synExpr2)
                 | SynExpr.JoinIn(lhsExpr = synExpr1; rhsExpr = synExpr2)
+                | SynExpr.Dynamic(funcExpr = synExpr1; argExpr = synExpr2)
                 | SynExpr.NamedIndexedPropertySet(expr1 = synExpr1; expr2 = synExpr2) ->
                     [
                         dive synExpr1 synExpr1.Range traverseSynExpr
@@ -794,7 +795,6 @@ module SyntaxTraversal =
                     ]
                     |> pick expr
 
-                | SynExpr.Dynamic _
                 | SynExpr.Ident _
                 | SynExpr.LongIdent _
                 | SynExpr.Typar _

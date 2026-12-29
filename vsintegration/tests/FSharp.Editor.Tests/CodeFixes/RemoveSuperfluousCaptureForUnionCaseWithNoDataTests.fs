@@ -194,6 +194,8 @@ module M =
 [<InlineData("let g = fun (L x) -> ()", "let g = fun (L) -> ()")>]
 [<InlineData("let g = fun a (None _) -> ()", "let g = fun a (None) -> ()")>]
 [<InlineData("let g = List.map (fun (None x) -> ()) []", "let g = List.map (fun (None) -> ()) []")>]
+[<InlineData("let (?) (_: obj) (s: string) = s\nlet f (x: int option) = (box x) ? (match x with | None n -> \"none\" | Some _ -> \"some\")",
+             "let (?) (_: obj) (s: string) = s\nlet f (x: int option) = (box x) ? (match x with | None -> \"none\" | Some _ -> \"some\")")>]
 [<InlineData("let f x y = match x, y with | E.A, L -> () | _ -> ()", null)>]
 let ``Removes arguments of literal and case patterns that take none`` (input: string, expected: string) =
     let expected =
