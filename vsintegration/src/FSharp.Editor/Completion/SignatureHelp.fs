@@ -134,27 +134,25 @@ type internal FSharpSignatureHelpProvider [<ImportingConstructor>] (serviceProvi
         else
             ValueNone
 
+    static let typeFullName (ty: FSharpType) =
+        let ty = ty.StripAbbreviations()
+
+        if ty.HasTypeDefinition then
+            ty.TypeDefinition.TryFullName
+        else
+            None
+
     /// False only when the argument is a primitive that no conversion turns into the primitive parameter type.
-    static let argumentTypeMayFit (argTy: FSharpType) (paramTypeName: string) =
-        let argTy = argTy.StripAbbreviations()
-
-        let argTypeName =
-            if argTy.HasTypeDefinition then
-                argTy.TypeDefinition.TryFullName
-            else
-                None
-
-        match argTypeName with
-        | Some argTypeName when
-            argTypeName <> paramTypeName
-            && primitiveTypeNames.Contains argTypeName
+    static let argumentTypeMayFit (argTypeName: string) (paramTypeName: string) =
+        argTypeName = paramTypeName
+        || not (
+            primitiveTypeNames.Contains argTypeName
             && primitiveTypeNames.Contains paramTypeName
-            ->
-            not (
-                unconvertibleTypeNames.Contains argTypeName
-                || unconvertibleTypeNames.Contains paramTypeName
-            )
-        | _ -> true
+        )
+        || not (
+            unconvertibleTypeNames.Contains argTypeName
+            || unconvertibleTypeNames.Contains paramTypeName
+        )
 
     let mutable possibleCurrentSignatureHelpSessionKind = None
 
@@ -289,11 +287,7 @@ type internal FSharpSignatureHelpProvider [<ImportingConstructor>] (serviceProvi
 
                 let selectedItemIndex =
                     let namedArgs = paramLocations.NamedParamNames |> Array.choose id
-
-                    let positionalArgTypes =
-                        paramLocations.ArgumentLocations
-                        |> Array.filter (fun a -> not a.IsNamedArgument)
-                        |> Array.map (fun a -> checkFileResults.TryGetCapturedType a.ArgumentRange)
+                    let isNamed name = Array.contains name namedArgs
 
                     // "WriteLine(|42)" displays zero arguments but still passes one.
                     let suppliedArgCount = max argumentCount paramLocations.ArgumentLocations.Length
@@ -303,45 +297,14 @@ type internal FSharpSignatureHelpProvider [<ImportingConstructor>] (serviceProvi
                         |> Array.tryFindIndex Option.isSome
                         |> Option.defaultValue suppliedArgCount
 
-                    let score (m: MethodGroupItem) =
+                    let acceptsArgumentShape (m: MethodGroupItem) =
                         let parameters = parametersOf m
                         let paramNames = parameters |> Array.map _.ParameterName
-                        let isNamed name = Array.contains name namedArgs
 
                         let paramArrayIndex =
                             match Array.tryLast paramNames with
                             | Some last when m.HasParamArrayArg && not (isNamed last) -> parameters.Length - 1
                             | _ -> -1
-
-                        let isRequired i (p: MethodGroupItemParameter) =
-                            not p.IsOptional && i <> paramArrayIndex
-
-                        let paramTypeNameAt i =
-                            if paramArrayIndex >= 0 && i >= paramArrayIndex then
-                                paramArrayElementTypeName parameters[paramArrayIndex].CanonicalTypeTextForSorting
-                            elif i < parameters.Length then
-                                ValueSome parameters[i].CanonicalTypeTextForSorting
-                            else
-                                ValueNone
-
-                        let argTypesFit =
-                            positionalArgTypes
-                            |> Array.indexed
-                            |> Array.forall (fun (i, argTy) ->
-                                match argTy, paramTypeNameAt i with
-                                | Some ty, ValueSome paramTypeName -> argumentTypeMayFit ty paramTypeName
-                                | _ -> true)
-
-                        let requiredParamsCovered =
-                            parameters
-                            |> Array.indexed
-                            |> Array.forall (fun (i, p) -> not (isRequired i p) || i < positionalArgCount || isNamed p.ParameterName)
-
-                        let positionalArgsFillRequiredOnly =
-                            positionalArgCount
-                            <= (parameters
-                                |> Array.indexed
-                                |> Array.sumBy (fun (i, p) -> if isRequired i p then 1 else 0))
 
                         if
                             (paramArrayIndex >= 0 || suppliedArgCount <= parameters.Length)
@@ -351,19 +314,68 @@ type internal FSharpSignatureHelpProvider [<ImportingConstructor>] (serviceProvi
                                    | Some i -> i >= positionalArgCount
                                    | None -> false)
                         then
-                            ValueSome(struct (argTypesFit, requiredParamsCovered, positionalArgsFillRequiredOnly))
+                            ValueSome(struct (parameters, paramArrayIndex))
                         else
                             ValueNone
 
                     let candidates =
                         methods
                         |> Array.indexed
-                        |> Array.choose (fun (i, m) -> score m |> ValueOption.map (fun s -> i, s) |> ValueOption.toOption)
+                        |> Array.choose (fun (i, m) ->
+                            match acceptsArgumentShape m with
+                            | ValueSome shape -> Some(i, shape)
+                            | ValueNone -> None)
 
-                    if candidates.Length = 0 then
-                        None
-                    else
-                        candidates |> Array.maxBy snd |> fst |> Some
+                    match candidates with
+                    | [||] -> None
+                    | [| i, _ |] -> Some i
+                    | _ ->
+                        let positionalArgTypeNames =
+                            paramLocations.ArgumentLocations
+                            |> Array.filter (fun a -> not a.IsNamedArgument)
+                            |> Array.map (fun a -> checkFileResults.TryGetCapturedType a.ArgumentRange |> Option.bind typeFullName)
+
+                        let score (struct (parameters: MethodGroupItemParameter[], paramArrayIndex)) =
+                            let isRequired i (p: MethodGroupItemParameter) =
+                                not p.IsOptional && i <> paramArrayIndex
+
+                            let paramTypeNameAt i =
+                                if paramArrayIndex >= 0 && i >= paramArrayIndex then
+                                    paramArrayElementTypeName parameters[paramArrayIndex].CanonicalTypeTextForSorting
+                                elif i < parameters.Length then
+                                    ValueSome parameters[i].CanonicalTypeTextForSorting
+                                else
+                                    ValueNone
+
+                            let knownArgParamTypeNames =
+                                positionalArgTypeNames
+                                |> Array.indexed
+                                |> Array.choose (fun (i, argTypeName) ->
+                                    match argTypeName, paramTypeNameAt i with
+                                    | Some argTypeName, ValueSome paramTypeName -> Some(argTypeName, paramTypeName)
+                                    | _ -> None)
+
+                            let argTypesFit =
+                                knownArgParamTypeNames
+                                |> Array.forall (fun (argTypeName, paramTypeName) -> argumentTypeMayFit argTypeName paramTypeName)
+
+                            let requiredParamsCovered =
+                                parameters
+                                |> Array.indexed
+                                |> Array.forall (fun (i, p) -> not (isRequired i p) || i < positionalArgCount || isNamed p.ParameterName)
+
+                            let positionalArgsFillRequiredOnly =
+                                positionalArgCount
+                                <= (parameters
+                                    |> Array.indexed
+                                    |> Array.sumBy (fun (i, p) -> if isRequired i p then 1 else 0))
+
+                            let exactTypeMatches =
+                                knownArgParamTypeNames |> Array.sumBy (fun (a, p) -> if a = p then 1 else 0)
+
+                            struct (argTypesFit, requiredParamsCovered, positionalArgsFillRequiredOnly, exactTypeMatches)
+
+                        candidates |> Array.maxBy (snd >> score) |> fst |> Some
 
                 let results =
                     [|

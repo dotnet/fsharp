@@ -288,25 +288,28 @@ System.Console.WriteLine(format="Hello, {0}",arg0="World")
         assertSignatureHelpForMethodCalls fileContents marker (Some("[7..64)", 1, 2, Some "arg0"))
 
     [<Theory>]
-    [<InlineData("this.Bar(0, b = \"\", c = false)", "this.Bar(0, b = \"\", c", "a b c")>]
-    [<InlineData("this.Bar(0, b = \"\", c = false)", "this.Bar(0, b", "a b c")>]
-    [<InlineData("this.Bar(0, b = \"\", c = false)", "this.Bar(0", "a b c")>]
-    [<InlineData("this.Bar(0, b = \"\", c = ", "this.Bar(0, b = \"\", c = ", "a b c")>]
-    [<InlineData("this.Bar(0, \"\")", "this.Bar(0, \"\"", "a b c")>]
-    [<InlineData("this.Bar(0, c = true)", "this.Bar(0, c", "a c")>]
-    [<InlineData("this.Baz(1, 2, 3)", "this.Baz(1, 2, 3", "a rest")>]
+    [<InlineData("this.Bar(0, b = \"\", c = false)", "this.Bar(0, b = \"\", c", "a: int, b: string, ?c bool")>]
+    [<InlineData("this.Bar(0, b = \"\", c = false)", "this.Bar(0, b", "a: int, b: string, ?c bool")>]
+    [<InlineData("this.Bar(0, b = \"\", c = false)", "this.Bar(0", "a: int, b: string, ?c bool")>]
+    [<InlineData("this.Bar(0, b = \"\", c = ", "this.Bar(0, b = \"\", c = ", "a: int, b: string, ?c bool")>]
+    [<InlineData("this.Bar(0, \"\")", "this.Bar(0, \"\"", "a: int, b: string, ?c bool")>]
+    [<InlineData("this.Bar(0, c = true)", "this.Bar(0, c", "a: int, ?c bool")>]
+    [<InlineData("this.Baz(1, 2, 3)", "this.Baz(1, 2, 3", "a: int, [<System.ParamArray>] rest: int array")>]
     [<InlineData("this.Bar(0, zz = 1)", "this.Bar(0, zz", "")>]
-    [<InlineData("this.Bar(0, true)", "this.Bar(0, true", "a c")>]
-    [<InlineData("this.Bar(0, ", "this.Bar(0, ", "a b c")>]
-    [<InlineData("this.Qux(1, 2, rest = [||])", "this.Qux(1, 2, rest", "a b rest")>]
-    [<InlineData("this.Quux(0, c = true)", "this.Quux(0, c", "a c d e")>]
-    [<InlineData("this.Pa(1, \"\", 2)", "this.Pa(1, \"\", 2", "a b rest")>]
-    [<InlineData("this.Pa(1, true, false)", "this.Pa(1, true, false", "a rest")>]
-    [<InlineData("this.Pa(1, \"\", [| 2 |])", "this.Pa(1, \"\", [| 2 |]", "a b rest")>]
-    [<InlineData("this.Nm(0, a = 1)", "this.Nm(0, a", "x a c")>]
-    [<InlineData("this.Tc(0, b = true, ", "this.Tc(0, b = true, ", "a b c")>]
-    [<InlineData("this.Zz(42)", "this.Zz(", "a")>]
+    [<InlineData("this.Bar(0, true)", "this.Bar(0, true", "a: int, ?c bool")>]
+    [<InlineData("this.Bar(0, ", "this.Bar(0, ", "a: int, b: string, ?c bool")>]
+    [<InlineData("this.Qux(1, 2, rest = [||])", "this.Qux(1, 2, rest", "a: int, b: int, rest: int array")>]
+    [<InlineData("this.Quux(0, c = true)", "this.Quux(0, c", "a: int, ?c bool, ?d int, ?e int")>]
+    [<InlineData("this.Pa(1, \"\", 2)", "this.Pa(1, \"\", 2", "a: int, b: string, [<System.ParamArray>] rest: int array")>]
+    [<InlineData("this.Pa(1, true, false)", "this.Pa(1, true, false", "a: int, [<System.ParamArray>] rest: bool array")>]
+    [<InlineData("this.Pa(1, \"\", [| 2 |])", "this.Pa(1, \"\", [| 2 |]", "a: int, b: string, [<System.ParamArray>] rest: int array")>]
+    [<InlineData("this.Nm(0, a = 1)", "this.Nm(0, a", "x: int, ?a int, ?c int")>]
+    [<InlineData("this.Tc(0, b = true, ", "this.Tc(0, b = true, ", "a: int, ?b bool, ?c bool")>]
+    [<InlineData("this.Zz(42)", "this.Zz(", "a: int")>]
     [<InlineData("this.Zz()", "this.Zz(", "")>]
+    [<InlineData("System.Console.WriteLine(\"hello\")", "System.Console.WriteLine(", "value: string")>]
+    [<InlineData("System.Math.Max(1.0, 2.0)", "System.Math.Max(1.0, 2.0", "val1: float, val2: float")>]
+    [<InlineData("System.Math.Abs(5L)", "System.Math.Abs(5L", "value: int64")>]
     let ``Selected overload with named arguments`` (call: string, marker: string, expectedParameters: string) =
         let fileContents =
             $"""
@@ -336,7 +339,10 @@ type Foo() =
             | Some {
                        SignatureHelpItems = items
                        SelectedItemIndex = Some i
-                   } -> items[i].Parameters |> Array.map _.ParameterName |> String.concat " "
+                   } ->
+                items[i].Parameters
+                |> Array.map (fun p -> p.DisplayParts |> Seq.map _.Text |> String.concat "")
+                |> String.concat ", "
             | Some _ -> ""
             | None -> failwith "Expected signature help"
 
