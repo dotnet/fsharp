@@ -28,7 +28,7 @@ on:
             memory = JSON.parse(Buffer.from(data.content, 'base64').toString());
           } catch (e) { if (e.status !== 404) throw e; }
           const record = memory?.[p.number], names = live.labels.map(label => label.name), normalize = name => name.replace(/^⚠️\s*/, '').trim(), normalized = names.map(normalize);
-          fs.writeFileSync(baselinePath, JSON.stringify(record?.c ?? names));
+          fs.writeFileSync(baselinePath, JSON.stringify([...(record?.c ?? []), ...names]));
           // A recorded head counts as scanned only while its labels are on the PR; fork title/body edits always rescan.
           const labelled = (record?.c ?? []).length ? record.c.every(c => normalized.includes(normalize(c))) : names.some(name => /^AI-Tooling-Check-(Scanned-Clean|Bypassed)$/.test(name));
           const metadataEdited = context.payload.action === 'edited' && p.head.repo?.fork !== false && !!(context.payload.changes?.title || context.payload.changes?.body);
