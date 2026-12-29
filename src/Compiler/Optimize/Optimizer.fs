@@ -512,6 +512,8 @@ type IncrementalOptimizationEnv =
       /// functions that nested calls inline are new code, so they are always searched.
       noRuntimeAsyncCode: bool
 
+      /// The expression being optimized belongs to a member of a generic class or struct.
+      inGenericTypeMember: bool
     }
 
     static member Empty =
@@ -528,7 +530,8 @@ type IncrementalOptimizationEnv =
           referencedCcus = []
           earlierImplFileSignatures = []
           runtimeAsyncContext = false
-          noRuntimeAsyncCode = false }
+          noRuntimeAsyncCode = false
+          inGenericTypeMember = false }
 
     override x.ToString() = "<IncrementalOptimizationEnv>"
 
@@ -4160,11 +4163,17 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
 
             let capturedArgGroups = if List.isEmpty capturedVals then [] else [ capturedVals ]
 
+            // A helper in a generic class would need the class instantiation, which it is not given, so it
+            // is emitted at module scope instead. Elsewhere it stays in the class, so calling a class member
+            // does not run the file's top-level initialization.
+            let relocateToModule = env.inGenericTypeMember
+
             // Captured values are passed by value, so writes to a mutable local would be lost -
             // LowerLocalMutables promotes those to reference cells only after this loop. 'base' calls and
-            // protected members cannot leave their member at all: the helper is emitted outside the class.
+            // protected members cannot leave their member, nor the class when the helper is relocated.
             let cannotLift =
-                usesMethodLocalConstructsOrProtectedField cenv specLambdaRFvs specLambdaR
+                ((relocateToModule || not (List.isEmpty capturedVals))
+                 && usesMethodLocalConstructsOrProtectedField cenv specLambdaRFvs specLambdaR)
                 || capturedVals |> List.exists (fun v -> v.IsMutable)
 
             if cannotLift then
@@ -4173,13 +4182,14 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
 
             let debugValName = $"<{vref.LogicalName}>__debug"
 
-            // The static method is emitted at module scope (IlxGen redirects non-member top-level
-            // values there), so it does not depend on the type arguments of a generic enclosing class.
-            // Under --realsig+ that scope cannot see IL-private members of the class, and the closure
-            // form, which stays nested in the class, has to be used.
+            // Under --realsig+ a relocated static method cannot see IL-private members of the class, and the
+            // closure form, which stays nested in the class, has to be used.
             let mustCompileAsClosure =
                 freeTyparsNeedWitnesses
-                || (not mustInlineRuntimeAsync && g.realsig && BodyReferencesTypeScopedPrivate cenv.signatureRemap specLambdaR)
+                || (relocateToModule
+                    && not mustInlineRuntimeAsync
+                    && g.realsig
+                    && BodyReferencesTypeScopedPrivate cenv.signatureRemap specLambdaR)
 
             // The closure form is an FSharpFunc<_, _> over reference Tuple<> args, so it cannot carry
             // byref-like arguments or results. If witnesses force the closure, skip specialization
@@ -4234,7 +4244,7 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
 
                     let debugVal =
                         Construct.NewVal(debugValName, m, None, debugValTy, Immutable, true, valReprInfo, taccessPublic, ValNotInRecScope, None,
-                            NormalVal, [], ValInline.InlinedDefinition, XmlDoc.Empty, false, false, false, false, false, false, None,
+                            NormalVal, [], ValInline.InlinedDefinition, XmlDoc.Empty, not relocateToModule, false, false, false, false, false, None,
                             ParentNone)
 
                     let callExpr = mkApps g ((exprForVal m debugVal, debugValTy), typeInstForCall, capturedArgs @ argsR, m)
@@ -5006,6 +5016,10 @@ and OptimizeBinding cenv isRec env (TBind(vref, expr, spBind)) =
         
         let exprOptimized, einfo =
             let env = if vref.IsCompilerGenerated && Option.isSome env.latestBoundId then env else {env with latestBoundId=Some vref.Id} 
+            let env =
+                match vref.TryDeclaringEntity with
+                | Parent eref -> { env with inGenericTypeMember = not eref.IsModuleOrNamespace && not eref.Typars.IsEmpty }
+                | ParentNone -> env
             // Bodies of inline bindings are prepared for export (optimized later, at the expansion
             // site), which is why diagnostics depending on a complete environment are suppressed.
             let cenv = if vref.InlineInfo.ShouldInline then { cenv with optimizing=false} else cenv

@@ -1932,6 +1932,33 @@ type C =
         |> shouldSucceed
         |> withStdOutContains "3"
 
+    [<Theory; InlineData(true); InlineData(false)>]
+    let ``Inline call in non-generic class member does not run file initialization`` (realsig: bool) =
+        let lib =
+            FSharp """
+module Lib
+
+let boom : int = failwith "boom"
+
+type N() =
+    member _.M() = [1; 2] |> List.sum
+"""
+            |> withName "InitLib"
+            |> withDebug
+            |> withNoOptimize
+            |> withRealInternalSignature realsig
+            |> asLibrary
+
+        FSharp """printfn "N %d" (Lib.N().M())"""
+        |> withDebug
+        |> withNoOptimize
+        |> withRealInternalSignature realsig
+        |> withReferences [ lib ]
+        |> asExe
+        |> compileAndRun
+        |> shouldSucceed
+        |> withStdOutContains "N 3"
+
     [<Fact>]
     let ``Resumable 01`` () =
         FSharp """
