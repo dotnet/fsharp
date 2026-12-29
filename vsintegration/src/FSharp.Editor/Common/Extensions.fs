@@ -4,6 +4,7 @@
 module internal Microsoft.VisualStudio.FSharp.Editor.Extensions
 
 open System
+open System.Buffers
 open System.IO
 open System.Collections.Immutable
 open System.Collections.Generic
@@ -110,11 +111,16 @@ let subscribeToTextViewEvents (textView: IVsTextView, onChangeCaretHandler, onKi
         match cpContainer.FindConnectionPoint(ref riid) with
         | null -> ValueNone
         | cp ->
-            ValueSome(
-                cp.Advise(handler, &cookie)
+            cp.Advise(handler, &cookie)
 
+            // `Unadvise` throws when called twice with the same cookie.
+            let unadvised = ref 0
+
+            ValueSome(
                 { new IDisposable with
-                    member _.Dispose() = cp.Unadvise(cookie)
+                    member _.Dispose() =
+                        if Interlocked.Exchange(&unadvised.contents, 1) = 0 then
+                            cp.Unadvise(cookie)
                 }
             )
     | _ -> ValueNone
@@ -295,6 +301,22 @@ type SourceText with
 
     member this.ToFSharpSourceText() =
         SourceText.weakTable.GetValue(this, Runtime.CompilerServices.ConditionalWeakTable<_, _>.CreateValueCallback(SourceText.create))
+
+    /// The slices point into a pooled copy of the text and are valid only until the callback returns.
+    member this.WithLinesAsMemory(f: ReadOnlyMemory<char>[] -> 'T) =
+        let buffer = ArrayPool<char>.Shared.Rent this.Length
+
+        try
+            this.CopyTo(0, buffer, 0, this.Length)
+
+            let lines =
+                Array.init this.Lines.Count (fun i ->
+                    let line = this.Lines[i]
+                    ReadOnlyMemory<char>(buffer, line.Start, line.End - line.Start))
+
+            f lines
+        finally
+            ArrayPool<char>.Shared.Return buffer
 
 type NavigationItem with
 
@@ -614,6 +636,12 @@ module List =
         match list with
         | [] -> ValueNone
         | h :: t -> if predicate h then ValueSome h else tryFindV predicate t
+
+    let rec tryLastV list =
+        match list with
+        | [] -> ValueNone
+        | [ last ] -> ValueSome last
+        | _ :: rest -> tryLastV rest
 
 [<RequireQualifiedAccess>]
 module Exception =

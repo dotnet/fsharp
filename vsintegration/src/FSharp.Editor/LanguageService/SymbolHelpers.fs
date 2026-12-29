@@ -102,10 +102,38 @@ module internal SymbolHelpers =
                 TelemetryReporter.ReportSingleEvent(TelemetryEvents.GetSymbolUsesInProjectsFinished, props)
             }
 
+    let private findXmlDocUsesInDeclaringFiles
+        (symbol: FSharpSymbol)
+        (currentDocument: Document)
+        (onFound: Document -> range -> CancellableTask<unit>)
+        =
+        cancellableTask {
+            let declaringFiles =
+                [| symbol.DeclarationLocation; symbol.SignatureLocation |]
+                |> Seq.choose (Option.map _.FileName)
+                |> Seq.distinct
+
+            for file in declaringFiles do
+                match currentDocument.Project.Solution.TryGetDocumentFromPath file with
+                | ValueSome doc ->
+                    let! _, checkFileResults = doc.GetFSharpParseAndCheckResultsAsync("findXmlDocUsesInDeclaringFiles")
+                    let codeRanges = checkFileResults.GetUsesOfSymbolInFile(symbol) |> Seq.map _.Range
+
+                    let docRanges =
+                        checkFileResults.GetUsesOfSymbolInFile(symbol, relatedSymbolKinds = RelatedSymbolUseKind.XmlDocParameter)
+                        |> Seq.map _.Range
+                        |> Seq.except codeRanges
+
+                    for docRange in docRanges do
+                        do! onFound doc docRange
+                | ValueNone -> ()
+        }
+
     let findSymbolUses
         (symbolUse: FSharpSymbolUse)
         (currentDocument: Document)
         (checkFileResults: FSharpCheckFileResults)
+        (relatedSymbolKinds: RelatedSymbolUseKind)
         (onFound: Document -> range -> CancellableTask<unit>)
         =
         cancellableTask {
@@ -113,7 +141,7 @@ module internal SymbolHelpers =
 
             | Some SymbolScope.CurrentDocument ->
                 let symbolUses =
-                    checkFileResults.GetUsesOfSymbolInFile(symbolUse.Symbol, relatedSymbolKinds = RelatedSymbolUseKind.All)
+                    checkFileResults.GetUsesOfSymbolInFile(symbolUse.Symbol, relatedSymbolKinds = relatedSymbolKinds)
 
                 do!
                     symbolUses
@@ -135,7 +163,7 @@ module internal SymbolHelpers =
                 let symbolUses =
                     (checkFileResults, currentDocument) :: otherFileCheckResults
                     |> Seq.collect (fun (checkFileResults, doc) ->
-                        checkFileResults.GetUsesOfSymbolInFile(symbolUse.Symbol, relatedSymbolKinds = RelatedSymbolUseKind.All)
+                        checkFileResults.GetUsesOfSymbolInFile(symbolUse.Symbol, relatedSymbolKinds = relatedSymbolKinds)
                         |> Seq.map (fun symbolUse -> (doc, symbolUse.Range)))
 
                 do! symbolUses |> Seq.map ((<||) onFound) |> CancellableTask.whenAll
@@ -170,23 +198,33 @@ module internal SymbolHelpers =
                         | None -> Seq.toList currentDocument.Project.Solution.Projects
 
                 do! getSymbolUsesInProjects (symbolUse.Symbol, projectsToCheck, onFound)
+
+                if relatedSymbolKinds.HasFlag RelatedSymbolUseKind.XmlDocParameter then
+                    do! findXmlDocUsesInDeclaringFiles symbolUse.Symbol currentDocument onFound
         }
 
-    let getSymbolUses (symbolUse: FSharpSymbolUse) (currentDocument: Document) (checkFileResults: FSharpCheckFileResults) =
+    let getSymbolUses
+        (symbolUse: FSharpSymbolUse)
+        (currentDocument: Document)
+        (checkFileResults: FSharpCheckFileResults)
+        (relatedSymbolKinds: RelatedSymbolUseKind)
+        =
         cancellableTask {
             let symbolUses = ConcurrentBag()
 
             let onFound =
                 fun document range -> cancellableTask { symbolUses.Add(document, range) }
 
-            do! findSymbolUses symbolUse currentDocument checkFileResults onFound
+            do! findSymbolUses symbolUse currentDocument checkFileResults relatedSymbolKinds onFound
 
             return symbolUses |> seq
         }
 
-    let getSymbolUsesInSolution (symbolUse: FSharpSymbolUse, checkFileResults: FSharpCheckFileResults, document: Document) =
+    let getSymbolUsesInSolution
+        (symbolUse: FSharpSymbolUse, checkFileResults: FSharpCheckFileResults, document: Document, relatedSymbolKinds: RelatedSymbolUseKind)
+        =
         cancellableTask {
-            let! symbolUses = getSymbolUses symbolUse document checkFileResults
+            let! symbolUses = getSymbolUses symbolUse document checkFileResults relatedSymbolKinds
 
             let symbolUsesWithDocumentId =
                 symbolUses |> Seq.map (fun (doc, range) -> doc.Id, range)

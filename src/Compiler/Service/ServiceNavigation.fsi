@@ -99,8 +99,10 @@ type NavigableContainerType =
     | Type
     | Exception
 
-[<Sealed>]
 type NavigableContainer =
+    | File of fileName: string
+    | Container of containerType: NavigableContainerType * nameParts: string list * parent: NavigableContainer
+
     /// The kind of container.
     member Type: NavigableContainerType
 

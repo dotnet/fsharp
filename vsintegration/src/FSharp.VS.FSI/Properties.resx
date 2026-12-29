@@ -162,6 +162,12 @@
   <data name="FSharpInteractiveUseNetCoreDescr" xml:space="preserve">
     <value>Enable .NET Core script editing and execution for all F# scripts and the F# Interactive window</value>
   </data>
+  <data name="FSharpInteractiveUseInteractiveWindow" xml:space="preserve">
+    <value>Use the Interactive Window</value>
+  </data>
+  <data name="FSharpInteractiveUseInteractiveWindowDescr" xml:space="preserve">
+    <value>Open F# Interactive in the Visual Studio Interactive Window, which runs dotnet fsi from the .NET SDK that the solution's global.json selects. When off, F# Interactive opens in its classic window.</value>
+  </data>
   <data name="FSharpCompilerMisc" xml:space="preserve">
     <value>Compiler</value>
   </data>

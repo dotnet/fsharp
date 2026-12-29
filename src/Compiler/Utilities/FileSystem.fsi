@@ -3,6 +3,8 @@
 namespace FSharp.Compiler.IO
 
 open System
+open System.Collections.Generic
+open System.Collections.Immutable
 open System.IO
 open System.IO.MemoryMappedFiles
 open System.Reflection
@@ -86,6 +88,8 @@ type internal ReadOnlyByteMemory =
 
     member CopyTo: Stream -> unit
 
+    member CopyTo: destination: Span<byte> -> unit
+
     member Copy: srcOffset: int * dest: byte[] * destOffset: int * count: int -> unit
 
     member ToArray: unit -> byte[]
@@ -96,9 +100,11 @@ type internal ReadOnlyByteMemory =
 module internal MemoryMappedFileExtensions =
     type MemoryMappedFile with
 
-        static member TryFromByteMemory: bytes: ReadOnlyByteMemory -> MemoryMappedFile option
+        /// Creates one section holding the given chunks one after the other. <c>length</c> is the sum of their lengths.
+        static member TryFromByteMemories:
+            chunks: IReadOnlyList<ReadOnlyByteMemory> * length: int64 -> MemoryMappedFile voption
 
-        static member TryFromMemory: bytes: ReadOnlyMemory<byte> -> MemoryMappedFile option
+        static member TryFromMemory: bytes: ReadOnlyMemory<byte> -> MemoryMappedFile voption
 
 /// Filesystem helpers
 [<RequireQualifiedAccess>]
@@ -412,6 +418,11 @@ type internal ByteStorage =
 
     /// Creates a ByteStorage whose backing bytes are the given byte array. Does not make a copy.
     static member FromByteArray: byte[] -> ByteStorage
+
+    /// Creates a ByteStorage for each chunk, each with a copy of the chunk.
+    /// With useBackingMemoryMappedFile all the copies are slices of one memory mapped section.
+    static member FromByteMemoriesAndCopy:
+        chunks: IReadOnlyList<ReadOnlyByteMemory> * useBackingMemoryMappedFile: bool -> ImmutableArray<ByteStorage>
 
     /// Creates a ByteStorage that has a copy of the given ByteMemory.
     static member FromByteMemoryAndCopy: ReadOnlyByteMemory * useBackingMemoryMappedFile: bool -> ByteStorage

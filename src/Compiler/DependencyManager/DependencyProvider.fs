@@ -481,8 +481,13 @@ type ReflectionDependencyManagerProvider
 /// Provides DependencyManagement functions.
 /// Class is IDisposable
 type DependencyProvider
-    internal (assemblyProbingPaths: AssemblyResolutionProbe option, nativeProbingRoots: NativeResolutionProbe option, useResultsCache: bool)
-    =
+    internal
+    (
+        assemblyProbingPaths: AssemblyResolutionProbe option,
+        nativeProbingRoots: NativeResolutionProbe option,
+        useResultsCache: bool,
+        fsharpBinariesDirOverride: string option
+    ) =
 
     // Note: creating a NativeDllResolveHandler currently installs process-wide handlers
     let dllResolveHandler = new NativeDllResolveHandler(nativeProbingRoots)
@@ -491,16 +496,18 @@ type DependencyProvider
     let assemblyResolveHandler =
         new AssemblyResolveHandler(assemblyProbingPaths) :> IDisposable
 
-    // Resolution Path = Location of FSharp.Compiler.Service.dll
     let assemblySearchPaths =
         lazy
-            [
-                let assemblyLocation =
-                    typeof<IDependencyManagerProvider>.GetTypeInfo().Assembly.Location
+            match fsharpBinariesDirOverride with
+            | Some dir -> [ dir ]
+            | None ->
+                [
+                    let assemblyLocation =
+                        typeof<IDependencyManagerProvider>.GetTypeInfo().Assembly.Location
 
-                yield !!(Path.GetDirectoryName assemblyLocation)
-                yield AppDomain.CurrentDomain.BaseDirectory
-            ]
+                    yield !!(Path.GetDirectoryName assemblyLocation)
+                    yield AppDomain.CurrentDomain.BaseDirectory
+                ]
 
     let enumerateDependencyManagerAssemblies compilerTools (reportError: ResolvingErrorReport) =
         getCompilerToolsDesignTimeAssemblyPaths compilerTools
@@ -557,16 +564,19 @@ type DependencyProvider
         ConcurrentDictionary<_, Result<IResolveDependenciesResult, _>>(HashIdentity.Structural)
 
     new(assemblyProbingPaths: AssemblyResolutionProbe, nativeProbingRoots: NativeResolutionProbe) =
-        new DependencyProvider(Some assemblyProbingPaths, Some nativeProbingRoots, true)
+        new DependencyProvider(Some assemblyProbingPaths, Some nativeProbingRoots, true, None)
 
     new(assemblyProbingPaths: AssemblyResolutionProbe, nativeProbingRoots: NativeResolutionProbe, useResultsCache) =
-        new DependencyProvider(Some assemblyProbingPaths, Some nativeProbingRoots, useResultsCache)
+        new DependencyProvider(Some assemblyProbingPaths, Some nativeProbingRoots, useResultsCache, None)
 
-    new(nativeProbingRoots: NativeResolutionProbe, useResultsCache) = new DependencyProvider(None, Some nativeProbingRoots, useResultsCache)
+    new(nativeProbingRoots: NativeResolutionProbe, useResultsCache) =
+        new DependencyProvider(None, Some nativeProbingRoots, useResultsCache, None)
 
-    new(nativeProbingRoots: NativeResolutionProbe) = new DependencyProvider(None, Some nativeProbingRoots, true)
+    new(nativeProbingRoots: NativeResolutionProbe) = new DependencyProvider(None, Some nativeProbingRoots, true, None)
 
-    new() = new DependencyProvider(None, None, true)
+    new() = new DependencyProvider(None, None, true, None)
+
+    internal new(fsharpBinariesDirOverride: string option) = new DependencyProvider(None, None, true, fsharpBinariesDirOverride)
 
     /// Returns a formatted help messages for registered dependencymanagers for the host to present
     member _.GetRegisteredDependencyManagerHelpText(compilerTools, outputDir: string | null, sdkDirOverride: string option, errorReport) =

@@ -23,8 +23,8 @@ type OverloadResolutionCacheKey =
         ArgTypeStructures: TypeStructure[]
         /// Type structure for expected return type (if any), to differentiate calls with different expected types
         ReturnTypeStructure: TypeStructure voption
-        /// Number of caller-provided type arguments (to distinguish calls with different type instantiations)
-        CallerTyArgCount: int
+        /// Type structures for explicit type arguments; ValueNone for implicit instantiation
+        ExplicitTyArgStructures: TypeStructure[] voption
     }
 
 /// Result of cached overload resolution
@@ -53,7 +53,7 @@ val computeMethInfoHash: MethInfo -> int64
 val tryGetTypeStructureForOverloadCache: g: TcGlobals -> ty: TType -> TypeStructure voption
 
 /// Try to compute a cache key for overload resolution.
-/// Returns None if the resolution cannot be cached (e.g., unresolved type variables, named arguments).
+/// Returns ValueNone for uncacheable resolutions, including unresolved explicit type arguments and named arguments.
 val tryComputeOverloadCacheKey:
     g: TcGlobals ->
     calledMethGroup: CalledMeth<'T> list ->

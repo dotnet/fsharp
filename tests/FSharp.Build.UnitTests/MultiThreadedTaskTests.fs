@@ -12,6 +12,44 @@ open FSharp.Build
 open Xunit
 open BuildTaskTestHelpers
 
+[<AutoOpen>]
+module private DotnetHost =
+    // CI only installs <repo>/.dotnet when the agent lacks the global.json SDK; otherwise Arcade puts the machine SDK first on PATH.
+    let resolveDotnetHost () =
+        let exe = if RuntimeInformation.IsOSPlatform OSPlatform.Windows then "dotnet.exe" else "dotnet"
+
+        let candidates =
+            [
+                Path.Combine(TestFramework.repoRoot, ".dotnet", exe)
+                Environment.GetEnvironmentVariable "DOTNET_HOST_PATH"
+                yield!
+                    (Environment.GetEnvironmentVariable "PATH" |> Option.ofObj |> Option.defaultValue "").Split(Path.PathSeparator)
+                    |> Seq.filter (String.IsNullOrWhiteSpace >> not)
+                    |> Seq.map (fun dir -> Path.Combine(dir, exe))
+            ]
+
+        candidates
+        |> List.tryFind (fun path -> not (String.IsNullOrEmpty path) && Path.GetFileName path = exe && File.Exists path)
+        |> Option.map Path.GetFullPath
+        |> Option.defaultWith (fun () -> failwith $"Could not locate '{exe}' in <repo>/.dotnet, DOTNET_HOST_PATH or PATH.")
+
+    // A relative path cannot cross drives, so reach the dotnet directory through a link inside the project directory.
+    let linkDotnetDirectory (directory: DirectoryInfo) name =
+        let link = Path.Combine(directory.FullName, name)
+        let target = Path.GetDirectoryName(resolveDotnetHost ())
+
+        // Shell out: net472 has neither Directory.CreateSymbolicLink nor ProcessStartInfo.ArgumentList.
+        let tool, arguments =
+            if RuntimeInformation.IsOSPlatform OSPlatform.Windows then "cmd.exe", $"/c mklink /J \"{link}\" \"{target}\""
+            else "ln", $"-s \"{target}\" \"{link}\""
+
+        use linker = Diagnostics.Process.Start(Diagnostics.ProcessStartInfo(tool, arguments, UseShellExecute = false, CreateNoWindow = true))
+        linker.WaitForExit()
+        Assert.Equal(0, linker.ExitCode)
+
+        { new IDisposable with
+            member _.Dispose() = Directory.Delete link }
+
 type FauxHostObject(?executeCompiler: bool) =
     let mutable flags: string[] = [||]
     let mutable sources: string[] = [||]
@@ -74,6 +112,15 @@ type MultiThreadedTaskTests() =
             |> Seq.map (fun row -> (row[0] :?> Type).FullName)
             |> Set.ofSeq
         Assert.Equal<Set<string>>(reviewed, discovered)
+
+    [<Fact>]
+    member _.``barrier workers do not use the shared thread pool``() =
+        let run release =
+            release ()
+            Thread.CurrentThread.IsThreadPoolThread
+
+        let results = runConcurrentlyWithBarrier "dedicated barrier workers" [ run; run ]
+        Assert.All(results, fun isThreadPoolThread -> Assert.False isThreadPoolThread)
 
     [<Fact>]
     member _.``failed preparation releases waiting workers``() =
@@ -210,9 +257,8 @@ type FscFsiMultiThreadedTaskTests() =
                                 toolPaths.Add pathToTool
                                 base.GetProcessStartInfo(pathToTool, commands, responseFileSwitch) }
 
-                let toolDirectory = Path.GetFullPath(Path.Combine(TestFramework.repoRoot, ".dotnet")) + string Path.DirectorySeparatorChar
-                let projectDirectory = Uri(directory.FullName + string Path.DirectorySeparatorChar)
-                task.ToolPath <- projectDirectory.MakeRelativeUri(Uri(toolDirectory)).ToString() |> Uri.UnescapeDataString
+                use _ = linkDotnetDirectory directory "dotnet-host"
+                task.ToolPath <- "dotnet-host"
                 task.ToolExe <- if RuntimeInformation.IsOSPlatform OSPlatform.Windows then "dotnet.exe" else "dotnet"
                 task.BuildEngine <- engine
                 task.HostObject <- FauxHostObject(executeCompiler = true)

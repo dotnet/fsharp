@@ -37,6 +37,7 @@ type public FSharpChecker =
     /// <param name="documentSource">Default: FileSystem. You can use Custom source to provide a function that will return the source for a given file path instead of reading it from the file system. Note that with this option the FSharpChecker will also not monitor the file system for file changes. It will expect to be notified of changes via the NotifyFileChanged method.</param>
     /// <param name="useTransparentCompiler">Default: false. Indicates whether we use a new experimental background compiler. This does not yet support all features</param>
     /// <param name="transparentCompilerCacheSizes">Default: None. The cache sizes for the transparent compiler</param>
+    /// <param name="fsharpBinariesDirOverride">Default: None. The directory that holds FSharp.Core.dll, FSharp.Compiler.Interactive.Settings.dll and the dependency manager assemblies. By default they are found next to the loaded assemblies, which have no location in a single-file application.</param>
     static member Create:
         ?projectCacheSize: int *
         ?keepAssemblyContents: bool *
@@ -55,7 +56,8 @@ type public FSharpChecker =
         [<Experimental "This parameter is experimental and likely to be removed in the future.">] ?useTransparentCompiler:
             bool *
         [<Experimental "This parameter is experimental and likely to be removed in the future.">] ?transparentCompilerCacheSizes:
-            CacheSizes ->
+            CacheSizes *
+        ?fsharpBinariesDirOverride: string ->
             FSharpChecker
 
     [<Experimental("This FCS API is experimental and subject to change.")>]

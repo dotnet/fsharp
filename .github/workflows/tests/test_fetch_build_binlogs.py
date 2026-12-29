@@ -25,6 +25,14 @@ for case in cases.AsArray() do
         with Skip _ -> false
     printfn "%s %b" (case?name.AsString()) accepted
 """
+LOG_JOBS = LOAD_SCRIPT + r"""
+let case = System.IO.File.ReadAllText(fsi.CommandLineArgs[1]) |> JsonValue.Parse
+for artifact in case?artifacts.AsArray() do
+    printfn "%s %b" (artifact?name.AsString()) (logArtifact (artifact?name.AsString()) (artifact?``type``.AsString()))
+let jobs = Map [ System.Guid.Empty, "job" ]
+for record in case?records.AsArray() do
+    printfn "%s %b" (record?result.AsString()) (publishedLogJobs jobs [| record |] |> Set.isEmpty |> not)
+"""
 FETCH = LOAD_SCRIPT + r"""
 try
     fetch false fsi.CommandLineArgs[1] 2. (fun response cancellation ->
@@ -241,6 +249,37 @@ class FetchBuildBinlogsTests(unittest.TestCase):
             self.assertEqual(
                 result.stdout.splitlines(),
                 [f"{name} {str(name == 'current').lower()}" for name, *_ in cases],
+            )
+
+    def test_log_artifacts_and_published_log_tasks(self):
+        artifacts = (
+            ("Linux_Attempt1", "PipelineArtifact", True),
+            ("Windows Release build binlogs", "Container", True),
+            ("Determinism_Release Attempt 1 Logs", "PipelineArtifact", True),
+            ("Trim Test Logs Attempt 2 Logs trimming", "PipelineArtifact", True),
+            ("Determinism_Release Attempt 1 Logs", "Container", False),
+            ("FSharpCoreArtifacts", "PipelineArtifact", False),
+        )
+        results = (("succeeded", True), ("succeededWithIssues", False), ("failed", False))
+        case = {
+            "artifacts": [{"name": name, "type": kind} for name, kind, _ in artifacts],
+            "records": [
+                {"type": "Task", "name": "Publish Logs", "result": result,
+                 "parentId": "00000000-0000-0000-0000-000000000000"}
+                for result, _ in results
+            ],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            harness, inputs = root / "logs.fsx", root / "inputs.json"
+            harness.write_text(LOG_JOBS, encoding="utf-8")
+            inputs.write_text(json.dumps(case), encoding="utf-8")
+            result = self.run_script(root, inputs, script=harness)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                result.stdout.splitlines(),
+                [f"{name} {str(selected).lower()}" for name, _, selected in artifacts]
+                + [f"{name} {str(published).lower()}" for name, published in results],
             )
 
     def test_exact_copy_budgets_charge_failed_attempts_before_writing(self):

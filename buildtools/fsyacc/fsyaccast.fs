@@ -205,11 +205,9 @@ let ProcessWorkList start f =
     let work = ref (start : 'a list)
     let queueWork = (fun x -> work := x :: !work)
     while not (List.isEmpty !work) do
-        match !work with
-        | [] -> ()
-        | x::t ->
-            work := t;
-            f queueWork x
+        let x = List.head !work
+        work := List.tail !work
+        f queueWork x
 
 /// A standard utility to compute a least fixed point of a set under a generative computation
 let LeastFixedPoint f set =

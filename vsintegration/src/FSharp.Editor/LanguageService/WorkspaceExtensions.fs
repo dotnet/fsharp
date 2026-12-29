@@ -15,8 +15,6 @@ open FSharp.Compiler.BuildGraph
 
 open CancellableTasks
 
-open System.IO
-
 open Internal.Utilities.Collections
 open Newtonsoft.Json
 open Newtonsoft.Json.Linq
@@ -33,71 +31,11 @@ module internal ProjectCache =
     let Projects =
         ConditionalWeakTable<Project, FSharpChecker * FSharpProjectOptionsManager * FSharpParsingOptions * FSharpProjectOptions>()
 
-module internal SolutionConfigCache =
-
-    type FSharpExtensionConfig =
-        {
-            GetDiagnosticsFrom: string
-            GetSemanticHighlightingFrom: string
-        }
-
-        static member Old = "old"
-        static member Lsp = "lsp"
-        static member Both = "both"
-
-        static member Default =
-            {
-                GetDiagnosticsFrom = FSharpExtensionConfig.Both
-                GetSemanticHighlightingFrom = FSharpExtensionConfig.Both
-            }
-
-        member this.ShouldProduceDiagnostics() =
-            Set.contains this.GetDiagnosticsFrom (set [ FSharpExtensionConfig.Old; FSharpExtensionConfig.Both ])
-
-        member this.ShouldProduceSemanticHighlighting() =
-            Set.contains this.GetSemanticHighlightingFrom (set [ FSharpExtensionConfig.Old; FSharpExtensionConfig.Both ])
-
-    let readFSharpExtensionConfig (solutionPath: string) =
-        if String.IsNullOrEmpty(solutionPath) then
-            System.Diagnostics.Trace.TraceWarning("Solution path is null or empty. Using default config.")
-            FSharpExtensionConfig.Default
-        else
-            let configFilePath =
-                Path.Combine(solutionPath, "extensibility.settings.VisualStudio.json")
-
-            if File.Exists configFilePath then
-                try
-                    let json = File.ReadAllText configFilePath
-                    let jObject = JObject.Parse json
-
-                    {
-                        GetDiagnosticsFrom = jObject["fsharp.getDiagnosticsFrom"].ToString().ToLower()
-                        GetSemanticHighlightingFrom = jObject["fsharp.getSemanticHighlightingFrom"].ToString().ToLower()
-                    }
-                with ex ->
-                    System.Diagnostics.Trace.TraceError($"Error reading FSharpExtensionConfig from {configFilePath}", ex)
-                    FSharpExtensionConfig.Default
-            else
-                System.Diagnostics.Trace.TraceInformation(
-                    $"extensibility.settings.VisualStudio.json not found in {solutionPath}. Using default config."
-                )
-
-                FSharpExtensionConfig.Default
-
-    let ExtensionConfig = ConditionalWeakTable<Solution, FSharpExtensionConfig>()
-
 type Solution with
 
     /// Get the instance of IFSharpWorkspaceService.
     member internal this.GetFSharpWorkspaceService() =
         this.Workspace.Services.GetRequiredService<IFSharpWorkspaceService>()
-
-    member internal this.GetFSharpExtensionConfig() =
-        SolutionConfigCache.ExtensionConfig.GetValue(
-            this,
-            ConditionalWeakTable<_, _>.CreateValueCallback(fun _ ->
-                SolutionConfigCache.readFSharpExtensionConfig (Path.GetDirectoryName this.FilePath))
-        )
 
 module internal FSharpProjectSnapshotSerialization =
 
@@ -212,17 +150,20 @@ module private CheckerExtensions =
         |> CancellableTask.whenAll
         |> CancellableTask.map (Seq.map (fun x -> x.ToString()) >> Set)
 
-    let getOnDiskReferences (options: FSharpProjectOptions) =
-        options.OtherOptions
-        |> Seq.filter (fun x -> x.StartsWith("-r:"))
-        |> Seq.map (fun x ->
-            let path = x.Substring(3)
+    let getOnDiskReferences (stamps: IReferenceStamps) (options: FSharpProjectOptions) =
+        [
+            for path in ReferenceStamps.referencePaths options do
+                {
+                    Path = path
+                    LastModified = stamps.GetLastWriteTimeUtc path
+                }
+        ]
 
-            {
-                Path = path
-                LastModified = System.IO.File.GetLastWriteTimeUtc path
-            })
-        |> Seq.toList
+    let referencesOnDiskChanged (project: Project) (oldSnapshot: FSharpProjectSnapshot) options =
+        let stamps =
+            project.Solution.GetFSharpWorkspaceService().FSharpProjectOptionsManager.ReferenceStamps
+
+        ReferenceStamps.changed stamps (getOnDiskReferences stamps options) oldSnapshot.ProjectSnapshot.ReferencesOnDisk
 
     let createProjectSnapshot (snapshotAccumulatorOpt) (project: Project) (options: FSharpProjectOptions option) =
         cancellableTask {
@@ -246,9 +187,7 @@ module private CheckerExtensions =
                     System.Diagnostics.Trace.TraceWarning "Reference versions changed"
                     None
 
-                | true, (true, (_, _, _, _, oldSnapshot: FSharpProjectSnapshot)) when
-                    oldSnapshot.ProjectSnapshot.ReferencesOnDisk <> (getOnDiskReferences options)
-                    ->
+                | true, (true, (_, _, _, _, oldSnapshot: FSharpProjectSnapshot)) when referencesOnDiskChanged project oldSnapshot options ->
                     System.Diagnostics.Trace.TraceWarning "References on disk changed"
                     None
 
@@ -295,7 +234,6 @@ module private CheckerExtensions =
                 | _ -> None
 
             let! newSnapshot =
-
                 match updatedSnapshot with
                 | Some snapshot -> snapshot
                 | _ ->
@@ -616,7 +554,6 @@ type Document with
             let! checker, _, _, projectOptions = this.GetFSharpCompilationOptionsAsync(userOpName)
 
             let! symbolUses =
-
                 if this.Project.UseTransparentCompiler then
                     checker.FindBackgroundReferencesInFile(this.FilePath, projectSnapshot, symbol)
                 else

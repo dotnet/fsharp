@@ -128,7 +128,7 @@ function Print-Usage() {
     Write-Host "  -testCompilerService          Run FSharpCompilerService unit tests"
     Write-Host "  -testCompilerComponentTests   Run FSharpCompilerService component tests"
     Write-Host "  -testDesktop                  Run tests against full .NET Framework"
-    Write-Host "  -testDesktopBatch <1|2|3>       Run a specific batch of the desktop test split (implies -testDesktop)"
+    Write-Host "  -testDesktopBatch <1|2>         Run a specific batch of the desktop test split (implies -testDesktop)"
     Write-Host "  -testCoreClr                  Run tests against CoreCLR"
     Write-Host "  -testUsingModules             Run aggregate tests concurrently from already-built modules"
     Write-Host "  -testFSharpCore               Run FSharpCore unit tests"
@@ -501,9 +501,9 @@ function Collect-ApexDiagnostics([string] $screenshotPath, [string] $destination
 }
 # ===== END Apex CI diagnostics helpers (Phase 2) =====
 
-function TestApexUsingVSTest([string] $targetFramework) {
-    $projectName = "FSharp.Editor.Apex.IntegrationTests"
-    $apexProject = Join-Path $RepoRoot "vsintegration\tests\$projectName\$projectName.csproj"
+function TestApexUsingVSTest([string] $targetFramework, [string] $testProject) {
+    $apexProject = Join-Path $RepoRoot $testProject
+    $projectName = [System.IO.Path]::GetFileNameWithoutExtension($apexProject)
 
     # Create the results directory up-front so the CI 'publish test logs' step never fails on a missing
     # path, even when the run is skipped below (a marker file records the skip reason).
@@ -621,6 +621,11 @@ function TestApexUsingVSTest([string] $targetFramework) {
         "/logger:trx;LogFileName=$trxFileName",
         "/ResultsDirectory:$testResultsDir"
     )
+
+    $runSettings = Join-Path (Split-Path -Parent $apexProject) ".runsettings"
+    if (Test-Path $runSettings) {
+        $vstestArgs += "/Settings:$runSettings"
+    }
 
     Write-Host "$vstestConsole $($vstestArgs -join ' ')"
 
@@ -801,7 +806,7 @@ function TryDownloadDotnetFrameworkSdk() {
 }
 
 function EnablePreviewSdks() {
-    if (Test-Path variable:global:_MSBuildExe) {
+    if ($msbuildEngine -eq "dotnet" -or (Test-Path variable:global:_MSBuildExe)) {
         return
     }
     $vsInfo = LocateVisualStudio
@@ -950,6 +955,7 @@ try {
 
     if ($testEditor -and -not $noVisualStudio) {
         TestUsingMSBuild -testProject "$RepoRoot\vsintegration\tests\FSharp.Editor.Tests\FSharp.Editor.Tests.fsproj" -targetFramework $script:desktopTargetFramework
+        TestUsingMSBuild -testProject "$RepoRoot\tests\FSharp.VisualStudio.Extension.Tests\FSharp.VisualStudio.Extension.Tests.csproj" -targetFramework "$($script:coreclrTargetFramework)-windows8.0"
     }
 
     if ($testVs -and -not $noVisualStudio) {
@@ -961,7 +967,8 @@ try {
     }
 
     if ($testApex) {
-        TestApexUsingVSTest -targetFramework $script:desktopTargetFramework
+        TestApexUsingVSTest -targetFramework $script:desktopTargetFramework -testProject "vsintegration\tests\FSharp.Editor.Apex.IntegrationTests\FSharp.Editor.Apex.IntegrationTests.csproj"
+        TestApexUsingVSTest -targetFramework $script:desktopTargetFramework -testProject "tests\FSharp.Compiler.LanguageServer.IntegrationTests\FSharp.Compiler.LanguageServer.IntegrationTests.csproj"
     }
 
     if ($testAOT) {
