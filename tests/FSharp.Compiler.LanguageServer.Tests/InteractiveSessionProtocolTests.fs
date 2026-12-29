@@ -88,6 +88,9 @@ let sessionWith submissions =
 [<InlineData("let it = \"\"", "(* a\nb *) [ 1\n       2 ] // c", "let r: int list = it")>]
 [<InlineData("let it = \"\"", "let a = 1;; let b = a\n            (* c *)\n            b + 1", "let r: int = it")>]
 [<InlineData("let it = \"\"", "\"\"; 2", "let r: int = it")>]
+[<InlineData("let it = \"\"", "1 + 1\n#time \"on\"", "let r: int = it")>]
+[<InlineData("let it = \"\"", "let a = 1\na + 1\n#time \"on\"", "let r: string = it")>]
+[<InlineData("let it = \"\"", "[ 1\n  2 ]\n#time \"on\"\nlet a = it", "let r: int list = a")>]
 let ``An input sees the earlier interactions`` (first: string) (second: string) (input: string) =
     task {
         let! client, uri = sessionWith [ first; second ]
@@ -290,6 +293,35 @@ let ``The directives of an input search where an earlier interaction said`` () =
     }
 
 [<Fact>]
+let ``A search path of an earlier interaction starts in the directory of the session`` () =
+    task {
+        let! client = initializeLanguageServer None
+        let workingDirectory = Directory.CreateDirectory(Path.Combine(directory.Value, "the session's")).FullName
+        let folder = Directory.CreateDirectory(Path.Combine(workingDirectory, "libs"))
+        File.WriteAllText(Path.Combine(folder.FullName, "InSession.fsx"), "let found = 1")
+
+        do! notify client InteractiveMethods.StartSession { sessionId = session; workingDirectory = workingDirectory; options = ValueNone }
+        do! submit client "#I \"libs\"" ValueNone ValueNone
+        let uri = inputUri ()
+        do! addInput client uri
+        do! openDocument client uri "#load \"InSession.fsx\"\nlet r: string = InSession.found" 1
+        do! waitForErrors client uri [| "FS0001 (1,16)" |]
+    }
+
+[<Fact>]
+let ``A script stays a script when the session it is added to is unknown`` () =
+    task {
+        let! client = initializeLanguageServer None
+        let uri = inputUri ()
+        do! openDocument client uri "let r: string = 1" 1
+        do! waitForErrors client uri [| "FS0001 (0,16)" |]
+        do! addInput client uri
+        // An answer to a later request: the notification has been handled.
+        let! errors = errors client uri
+        Assert.Equal<string>([| "FS0001 (0,16)" |], errors)
+    }
+
+[<Fact>]
 let ``An input can be added again after its document was closed`` () =
     task {
         let! client, uri = sessionWith [ "let x = 1" ]
@@ -320,6 +352,7 @@ let ``Adding an open input again keeps its text`` () =
 [<Theory>]
 [<InlineData(InteractiveMethods.StartSession, "{}")>]
 [<InlineData(InteractiveMethods.StartSession, """{ "sessionId": "other" }""")>]
+[<InlineData(InteractiveMethods.StartSession, """{ "sessionId": "session" }""")>]
 [<InlineData(InteractiveMethods.EndSession, "{}")>]
 [<InlineData(InteractiveMethods.AddInput, "{}")>]
 [<InlineData(InteractiveMethods.AddInput, """{ "sessionId": "session" }""")>]
