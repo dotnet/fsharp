@@ -187,7 +187,10 @@ let GetRecdInfo env = match env.eCtorInfo with None -> RecdExpr | Some ctorInfo 
 
 let AdjustCtorShapeCounter f env = {env with eCtorInfo = Option.map (fun ctorInfo -> { ctorInfo with ctorShapeCounter = f ctorInfo.ctorShapeCounter }) env.eCtorInfo }
 
-let ExitCtorShapeRegion env = AdjustCtorShapeCounter (fun _ -> 0) env
+let ExitCtorShapeRegion env =
+    match env.eCtorInfo with
+    | None -> env
+    | Some _ -> { env with eCtorInfo = None }
 
 /// Add a type to the TcEnv, i.e. register it as ungeneralizable.
 let addFreeItemOfTy ty eUngeneralizableItems =
@@ -5624,7 +5627,7 @@ and RecordNameAndTypeResolutionsDelayed (cenv: cenv) env tpenv delayed =
 and TcExprOfUnknownType (cenv: cenv) env tpenv synExpr =
     let g = cenv.g
     let exprTy = NewInferenceType g
-    let expr, tpenv = TcExpr cenv (MustEqual exprTy) env tpenv synExpr
+    let expr, tpenv = TcExprThatCantBeCtorBody cenv (MustEqual exprTy) env tpenv synExpr
     expr, exprTy, tpenv
 
 // This is the old way of introducing flexibility via subtype constraints, still active
@@ -5647,7 +5650,7 @@ and TcExprFlex (cenv: cenv) flex compat (desiredTy: TType) (env: TcEnv) tpenv (s
         TcExprFlex2 cenv desiredTy env false tpenv synExpr
 
 and TcExprFlex2 (cenv: cenv) desiredTy env isMethodArg tpenv synExpr =
-    TcExpr cenv (MustConvertTo (isMethodArg, desiredTy)) env tpenv synExpr
+    TcExprThatCantBeCtorBody cenv (MustConvertTo (isMethodArg, desiredTy)) env tpenv synExpr
 
 and TcExpr (cenv: cenv) ty (env: TcEnv) tpenv (synExpr: SynExpr) =
 
@@ -5714,12 +5717,12 @@ and TcExprThatCanBeCtorBody (cenv: cenv) overallTy env tpenv synExpr =
 
 /// This is used to typecheck legitimate 'non-main body of object constructor' expressions
 and TcExprThatCantBeCtorBody (cenv: cenv) overallTy env tpenv synExpr =
-    let env = if AreWithinCtorShape env then ExitCtorShapeRegion env else env
+    let env = ExitCtorShapeRegion env
     TcExpr cenv overallTy env tpenv synExpr
 
 /// This is used to typecheck legitimate 'non-main body of object constructor' expressions
 and TcStmtThatCantBeCtorBody (cenv: cenv) env tpenv synExpr =
-    let env = if AreWithinCtorShape env then ExitCtorShapeRegion env else env
+    let env = ExitCtorShapeRegion env
     TcStmt cenv env tpenv synExpr
 
 and TcStmt (cenv: cenv) env tpenv synExpr =
@@ -11451,7 +11454,7 @@ and TcMatchPattern (cenv: cenv) inputTy env tpenv (synPat: SynPat) (synWhenExprO
         match synWhenExprOpt with
         | Some synWhenExpr ->
             let guardEnv = { envinner with eContextInfo = ContextInfo.PatternMatchGuard synWhenExpr.Range }
-            let whenExprR, tpenv = TcExpr cenv (MustEqual g.bool_ty) guardEnv tpenv synWhenExpr
+            let whenExprR, tpenv = TcExprThatCantBeCtorBody cenv (MustEqual g.bool_ty) guardEnv tpenv synWhenExpr
             Some whenExprR, tpenv
         | None -> None, tpenv
 
