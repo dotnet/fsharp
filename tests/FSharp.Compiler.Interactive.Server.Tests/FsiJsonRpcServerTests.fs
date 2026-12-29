@@ -491,7 +491,7 @@ let ``reports the references and files that directives loaded`` () =
 [<InlineData("let a = 1", "let a = 1")>]
 [<InlineData("let a = 1;;\nlet b = 2;;", "let a = 1;;\nlet b = 2;;")>]
 [<InlineData("let a = 1;;\nlet b = missing;;\nlet c = 3;;", "let a = 1;;")>]
-[<InlineData("let a = \";;\";; let b = failwith \"stop\";;", "let a = \";;\";;")>]
+[<InlineData("let a = \";;\";; let b: unit = failwith \"stop\";;", "let a = \";;\";;")>]
 [<InlineData("let a = 1;; let b = ;;", "let a = 1;;")>]
 [<InlineData("let a = missing", "")>]
 let ``reports the part of the input that stays in the session`` (code: string) (executed: string) =
@@ -508,6 +508,27 @@ let ``reports the part of the input that stays in the session`` (code: string) (
             )
 
         Assert.Equal(executed, positioned.executedCode))
+
+[<Fact>]
+let ``reports no executed part when the event loop fails before it evaluates`` () =
+    withInitializedSession (fun session ->
+        // Run blocks, because the session ends when it returns.
+        let replaced =
+            session.Execute
+                """
+fsi.EventLoop <-
+    { new FSharp.Compiler.Interactive.IEventLoop with
+        member _.Run() = System.Threading.Thread.Sleep -1; false
+        member _.Invoke _ = failwith "no loop"
+        member _.ScheduleRestart() = () }"""
+
+        Assert.True(succeeded replaced, describe session replaced)
+
+        // Both shorter and longer than the input before it.
+        for code in [ "1"; String('1', 1000) ] do
+            let result = session.Execute code
+            Assert.False(succeeded result, describe session result)
+            Assert.Equal("", result.executedCode))
 
 [<Fact>]
 let ``reports references although a later part of the input failed`` () =
