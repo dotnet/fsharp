@@ -21,7 +21,7 @@ let private qualifiedName (reader: MetadataReader) (ns: StringHandle) (name: Str
 
     match reader.GetString ns with
     | "" -> name
-    | ns -> ns + "." + name
+    | ns -> $"{ns}.{name}"
 
 let rec private typeDefinitionPathAt depth (reader: MetadataReader) (handle: TypeDefinitionHandle) path =
     if depth > MaxNestingDepth then
@@ -196,10 +196,10 @@ type DefinitionTokens =
         Fields: Map<FieldDefinitionKey, int>
     }
 
-let private uniqueTokens (entries: seq<'Key * int>) =
+let private uniqueTokens (entries: seq<struct ('Key * int)>) =
     let tokens = Dictionary<'Key, int voption>(HashIdentity.Structural)
 
-    for key, token in entries do
+    for struct (key, token) in entries do
         tokens[key] <-
             if tokens.ContainsKey key then
                 ValueNone
@@ -220,15 +220,15 @@ let readDefinitionTokens (reader: MetadataReader) =
     {
         Types =
             reader.TypeDefinitions
-            |> Seq.map (fun handle -> typeDefinitionName reader handle, token (TypeDefinitionHandle.op_Implicit handle))
+            |> Seq.map (fun handle -> struct (typeDefinitionName reader handle, token (TypeDefinitionHandle.op_Implicit handle)))
             |> uniqueTokens
         Methods =
             reader.MethodDefinitions
-            |> Seq.map (fun handle -> methodDefinitionKey reader handle, token (MethodDefinitionHandle.op_Implicit handle))
+            |> Seq.map (fun handle -> struct (methodDefinitionKey reader handle, token (MethodDefinitionHandle.op_Implicit handle)))
             |> uniqueTokens
         Fields =
             reader.FieldDefinitions
-            |> Seq.map (fun handle -> fieldDefinitionKey reader handle, token (FieldDefinitionHandle.op_Implicit handle))
+            |> Seq.map (fun handle -> struct (fieldDefinitionKey reader handle, token (FieldDefinitionHandle.op_Implicit handle)))
             |> uniqueTokens
     }
 
@@ -236,7 +236,7 @@ type TypeShape =
     {
         Attributes: TypeAttributes
         GenericArity: int
-        Extends: ILType option
+        Extends: ILType voption
         Interfaces: ILType list
         Fields: (FieldDefinitionKey * FieldAttributes) list
         Methods: (MethodDefinitionKey * MethodAttributes * MethodImplAttributes) list
@@ -259,9 +259,9 @@ let typeShape (reader: MetadataReader) (handle: TypeDefinitionHandle) =
         GenericArity = arity
         Extends =
             if typeDef.BaseType.IsNil then
-                None
+                ValueNone
             else
-                Some(decodeTypeDefOrSpec reader arity typeDef.BaseType)
+                ValueSome(decodeTypeDefOrSpec reader arity typeDef.BaseType)
         Interfaces =
             typeDef.GetInterfaceImplementations()
             |> Seq.map (fun impl -> decodeTypeDefOrSpec reader arity (reader.GetInterfaceImplementation(impl).Interface))
@@ -286,12 +286,12 @@ let assemblyReferenceIdentity (reader: MetadataReader) (handle: AssemblyReferenc
 
     let blob (handle: BlobHandle) =
         match reader.GetBlobBytes handle with
-        | [||] -> None
-        | bytes -> Some bytes
+        | [||] -> ValueNone
+        | bytes -> ValueSome bytes
 
     let publicKey =
         blob row.PublicKeyOrToken
-        |> Option.map (fun bytes ->
+        |> ValueOption.map (fun bytes ->
             if row.Flags.HasFlag AssemblyFlags.PublicKey then
                 PublicKey bytes
             else
@@ -301,8 +301,8 @@ let assemblyReferenceIdentity (reader: MetadataReader) (handle: AssemblyReferenc
 
     ILAssemblyRef.Create(
         reader.GetString row.Name,
-        blob row.HashValue,
-        publicKey,
+        blob row.HashValue |> ValueOption.toOption,
+        publicKey |> ValueOption.toOption,
         row.Flags.HasFlag AssemblyFlags.Retargetable,
         Some(ILVersionInfo(uint16 version.Major, uint16 version.Minor, uint16 version.Build, uint16 version.Revision)),
         (match reader.GetString row.Culture with
