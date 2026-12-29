@@ -13,6 +13,9 @@ open Microsoft.FSharp.Collections
 /// <remarks>See the <see cref="T:Microsoft.FSharp.Collections.MapModule"/> module for further operations on maps.
 ///
 /// All members of this class are thread-safe and may be used concurrently from multiple threads.</remarks>
+#if NETSTANDARD2_1_OR_GREATER || NET
+[<System.Runtime.CompilerServices.CollectionBuilder(typeof<Map>, "Create")>]
+#endif
 [<CompiledName("FSharpMap`2")>]
 [<Sealed>]
 type Map<[<EqualityConditionalOn>] 'Key, [<EqualityConditionalOn; ComparisonConditionalOn>] 'Value when 'Key: comparison>
@@ -239,6 +242,25 @@ type Map<[<EqualityConditionalOn>] 'Key, [<EqualityConditionalOn; ComparisonCond
     interface System.Collections.IEnumerable
     interface IReadOnlyCollection<KeyValuePair<'Key, 'Value>>
     interface IReadOnlyDictionary<'Key, 'Value>
+
+#if NETSTANDARD2_1_OR_GREATER || NET
+/// <summary>Contains methods for compiler use related to maps.</summary>
+and [<CompilerMessage("This type is for compiler use and should not be used directly", 1204, IsHidden = true);
+      Sealed;
+      AbstractClass;
+      CompiledName("FSharpMap")>] Map =
+    /// <summary>Creates a map with the specified bindings. If a key occurs more than once, the last binding for it is used.</summary>
+    ///
+    /// <param name="items">The bindings to store in the map.</param>
+    ///
+    /// <returns>A map containing the specified bindings.</returns>
+    ///
+    /// <remarks>This is an O(n log n) operation, where n is the number of bindings in the span.</remarks>
+    [<CompilerMessage("This method is for compiler use and should not be used directly", 1204, IsHidden = true)>]
+    static member Create:
+        [<System.Runtime.CompilerServices.ScopedRef>] items: ReadOnlySpan<KeyValuePair<'Key, 'Value>> ->
+            Map<'Key, 'Value>
+#endif
 
 /// <summary>Contains operations for working with values of type <see cref="T:Microsoft.FSharp.Collections.FSharpMap`2"/>.</summary>
 [<CompilationRepresentation(CompilationRepresentationFlags.ModuleSuffix)>]
