@@ -109,8 +109,10 @@ type SemanticClassificationPolicyTests() =
             let projectId = ProjectId.CreateNewId()
             let source = "module Test\nlet x = 1"
 
+            let loader = HeldTextLoader source
+
             let documentInfo =
-                RoslynTestHelpers.CreateDocumentInfo projectId "C:\\test.fs" source
+                DocumentInfo.Create(DocumentId.CreateNewId projectId, "C:\\test.fs", loader = loader, filePath = "C:\\test.fs")
 
             workspace.AddProject(RoslynTestHelpers.CreateProjectInfo projectId "C:\\test.fsproj" [ documentInfo ])
             |> ignore
@@ -123,16 +125,23 @@ type SemanticClassificationPolicyTests() =
                 :> IFSharpClassificationService
 
             let result = List<ClassifiedSpan>()
-            let ct = CancellationToken(callerCancelled)
+            use cts = new CancellationTokenSource()
 
-            let classify () =
-                service.AddSemanticClassificationsAsync(document, TextSpan(0, source.Length), result, ct)
+            let classification =
+                service.AddSemanticClassificationsAsync(document, TextSpan(0, source.Length), result, cts.Token)
+
+            do! loader.Requested
 
             if callerCancelled then
-                let! _ = Assert.ThrowsAnyAsync<OperationCanceledException>(classify)
+                cts.Cancel()
+
+            loader.Release()
+
+            if callerCancelled then
+                let! _ = Assert.ThrowsAnyAsync<OperationCanceledException>(fun () -> classification)
                 ()
             else
-                do! classify ()
+                do! classification
 
             Assert.Empty(result)
         }
