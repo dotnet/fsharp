@@ -8859,9 +8859,13 @@ and Propagate (cenv: cenv) (overallTy: OverallTy) (env: TcEnv) tpenv (expr: Appl
         | DelayedApp (atomicFlag, isSugar, synLeftExprOpt, synArg, mExprAndArg) :: delayedList' ->
             let denv = env.DisplayEnv
 
+            // A return marker continues as an ordinary function, so that the expected type reaches its argument.
             match expr.Expr with
             | RuntimeAsyncReturnFunction g _ ->
                 checkLanguageFeatureAndRecover g.langVersion LanguageFeature.RuntimeAsync mExpr
+            | _ -> ()
+
+            match expr.Expr with
             | OpPipeRight g (_, _, fExpr, _)
             | OpPipeRight2 g (_, _, _, fExpr, _)
             | OpPipeRight3 g (_, _, _, _, fExpr, _)
