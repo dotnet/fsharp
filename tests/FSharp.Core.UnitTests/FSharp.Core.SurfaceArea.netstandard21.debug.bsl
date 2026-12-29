@@ -257,6 +257,7 @@ Microsoft.FSharp.Collections.FSharpList`1[T]: T get_Head()
 Microsoft.FSharp.Collections.FSharpList`1[T]: T get_HeadOrDefault()
 Microsoft.FSharp.Collections.FSharpList`1[T]: T get_Item(Int32)
 Microsoft.FSharp.Collections.FSharpList`1[T]: Void .ctor(T, Microsoft.FSharp.Collections.FSharpList`1[T])
+Microsoft.FSharp.Collections.FSharpMap: Microsoft.FSharp.Collections.FSharpMap`2[TKey,TValue] Create[TKey,TValue](System.ReadOnlySpan`1[System.Collections.Generic.KeyValuePair`2[TKey,TValue]])
 Microsoft.FSharp.Collections.FSharpMap`2[TKey,TValue]: Boolean ContainsKey(TKey)
 Microsoft.FSharp.Collections.FSharpMap`2[TKey,TValue]: Boolean Equals(System.Object)
 Microsoft.FSharp.Collections.FSharpMap`2[TKey,TValue]: Boolean IsEmpty
