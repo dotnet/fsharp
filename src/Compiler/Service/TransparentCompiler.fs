@@ -2331,7 +2331,7 @@ type internal TransparentCompiler
 
     let ComputeSemanticClassification (fileName: string, projectSnapshot: ProjectSnapshot) =
         caches.SemanticClassification.Get(
-            projectSnapshot.FileKeyWithAllFileVersions fileName,
+            projectSnapshot.FileKey fileName,
             async {
                 use _ =
                     Activity.start "ComputeSemanticClassification" [| Activity.Tags.fileName, fileName |> Path.GetFileName |> (!!) |]
@@ -2362,7 +2362,7 @@ type internal TransparentCompiler
 
     let ComputeItemKeyStore (fileName: string, projectSnapshot: ProjectSnapshot) =
         caches.ItemKeyStore.Get(
-            projectSnapshot.FileKeyWithAllFileVersions fileName,
+            projectSnapshot.FileKey fileName,
             async {
                 use _ =
                     Activity.start "ComputeItemKeyStore" [| Activity.Tags.fileName, fileName |> Path.GetFileName |> (!!) |]
