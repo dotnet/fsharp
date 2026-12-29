@@ -97,9 +97,10 @@ type InteractiveSessionHandler(sessions: InteractiveSessions, syntheticProjects:
         [<LanguageServerEndpoint(InteractiveMethods.AddInput, LanguageServerConstants.DefaultLanguageName)>]
         member _.HandleNotificationAsync(request: AddInteractiveInputParams, _context, _cancellationToken: CancellationToken) =
             handle (fun () ->
-                // A document opened before this notification was taken for a loose script.
-                syntheticProjects.Remove request.uri
-                sessions.AddInput(request.sessionId, request.uri)
+                if sessions.AddInput(request.sessionId, request.uri) then
+                    // A document opened before this notification was taken for a loose script.
+                    syntheticProjects.Remove request.uri
+
                 Task.CompletedTask)
 
     interface INotificationHandler<AddInteractiveSubmissionParams, FSharpRequestContext> with
