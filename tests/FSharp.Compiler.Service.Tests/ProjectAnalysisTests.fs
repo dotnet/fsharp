@@ -159,6 +159,17 @@ module FinisherDiagnosticsTests =
         |> Async.RunSynchronously
 
     [<Fact>]
+    let ``Issue 20516 - Same-named files in independent directories are deduplicated like fsc in the transparent compiler`` () =
+        let options =
+            createProjectOptionsFromNamedSources
+                [ Path.Combine("a", "Lib.fs"), "namespace N1\ntype T = int"
+                  Path.Combine("b", "Lib.fs"), "namespace N2\ntype U = string" ]
+                []
+
+        (checkProject options).Diagnostics |> shouldEqual [||]
+        checkFile options 1 |> fst |> shouldEqual [||]
+
+    [<Fact>]
     let ``Issue 20516 - Finisher diagnostics do not leak to the ambient logger in the transparent compiler`` () =
         let options = createProjectOptions sources []
 

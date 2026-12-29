@@ -1496,6 +1496,15 @@ type internal TransparentCompiler
             computeDependencyGraph tcConfig (projectSnapshot.SourceFiles |> Seq.map (fun f -> f.ParsedInput)) id
         )
 
+    /// Like fsc, deduplicates the module name against all preceding files: graph dependencies miss independent files.
+    let deduplicateModuleName (projectSnapshot: ProjectSnapshotBase<FSharpParsedFile>) (index: FileIndex) =
+        let moduleNamesDictOfPrecedingFiles =
+            projectSnapshot.SourceFiles
+            |> Array.take index
+            |> Array.fold (fun dict file -> DeduplicateParsedInputModuleName dict file.ParsedInput |> snd) Map.empty
+
+        DeduplicateParsedInputModuleName moduleNamesDictOfPrecedingFiles projectSnapshot.SourceFiles[index].ParsedInput
+
     let ComputeTcIntermediate
         (projectSnapshot: ProjectSnapshotBase<FSharpParsedFile>)
         (dependencyGraph: Graph<FileIndex>)
@@ -1571,8 +1580,7 @@ type internal TransparentCompiler
                     file.ParseDiagnostics
                     |> Array.exists (fun diagnostic -> diagnostic.Severity = FSharpDiagnosticSeverity.Error)
 
-                let input, moduleNamesDict =
-                    DeduplicateParsedInputModuleName prevTcInfo.moduleNamesDict input
+                let input, moduleNamesDict = deduplicateModuleName projectSnapshot index
 
                 //let! ct = NodeCode.CancellationToken
 
@@ -1663,7 +1671,7 @@ type internal TransparentCompiler
                         fileNode,
                         (fun tcInfo ->
 
-                            let parsedInput = projectSnapshot.SourceFiles[index].ParsedInput
+                            let parsedInput, _ = deduplicateModuleName projectSnapshot index
                             let prefixPathOpt = None
                             // Retrieve the type-checked signature information and add it to the TcEnvFromImpls.
                             let partialResult, tcState =
