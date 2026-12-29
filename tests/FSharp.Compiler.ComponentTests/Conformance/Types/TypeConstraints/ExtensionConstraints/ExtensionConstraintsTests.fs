@@ -1394,3 +1394,128 @@ if x09 <> [Some ["1"]] then failwith $"Expected [Some [\"1\"]], got {x09}"
         |> withLangVersionPreview
         |> compileAndRun
         |> shouldSucceed
+
+    let private typeLevelNatLib = """
+namespace TL
+
+type BoolTypeError<'a>() =
+  static member inline IfThenElse (_, _, _) = Unchecked.defaultof<'a>
+
+and AggregatedBoolTypeError<'a>() =
+  inherit BoolTypeError<AggregatedBoolTypeError<'a>>()
+
+type True = True with
+  static member inline IfThenElse (True, x, _) = x
+
+and  False = False with
+  static member inline IfThenElse (False, _, y) = y
+
+module TypeBool =
+  let inline IfThenElse (cond: ^Bool) (a: 'a) (b: 'b) = (^Bool: (static member IfThenElse: _*_*_->'Result) cond,a,b)
+
+type NatTypeError<'a>() =
+  static member inline Pred _ = Unchecked.defaultof<'a>
+  static member inline IsZero = Unchecked.defaultof<AggregatedBoolTypeError<'a>>
+  static member inline ( -^ ) (_, _) = Unchecked.defaultof<'a>
+
+type OverflowError() =
+  inherit NatTypeError<OverflowError>()
+
+type S< 'n > = S of 'n with
+  static member inline Pred (S n) = n
+  static member inline IsZero = False
+  static member inline ( -^ ) (x: ^X, S y: S< ^Y >) =
+    (^Y: (static member ( -^ ):_*_->_) (^X: (static member Pred:_->_) x),y)
+  static member inline ( <=^ ) (S x: S< ^X >, y: ^Y) =
+    TypeBool.IfThenElse (^Y: (static member IsZero: _) ())
+      False
+      (^X: (static member (<=^):_*_->_)x,(^Y:(static member Pred:_->_)y))
+  static member inline ( /^ ) (x, y: S<_>) =
+    TypeBool.IfThenElse (y <=^ x) (
+      let x': ^X' = x -^ y
+      S (^X': (static member ( /^ ): _*_->_) x', y)
+    ) Z
+
+and  Z = Z with
+  static member inline Pred Z = Unchecked.defaultof<OverflowError>
+  static member inline IsZero = True
+  static member inline ( -^ ) (x, Z) = x
+  static member inline ( /^ ) (Z, S _) = Z
+  static member inline ( <=^ ) (Z, _) = True
+
+[<AutoOpen>]
+module NatOp =
+  let inline ( -^ ) (x: ^X) (y: ^Y) = (^Y: (static member ( -^ ):_*_->_) x,y)
+  let inline ( /^ ) (x: ^X) (y: ^Y) = (^Y: (static member ( /^ ):_*_->_) x,y)
+  let inline ( <=^ ) (x: ^X) (y: ^Y) = (^X: (static member ( <=^ ):_*_->_) x,y)
+"""
+
+    let private natTypeErrorMinus = "  static member inline ( -^ ) (_, _) = Unchecked.defaultof<'a>"
+
+    let private libAndApp crossAssembly libSource appSource =
+        if crossAssembly then
+            FSharp appSource |> withReferences [ FSharp libSource |> withName "Lib" |> asLibrary ]
+        else
+            FSharpWithFileName "Lib.fs" libSource
+            |> withAdditionalSourceFile (FsSourceWithFileName "Program.fs" appSource)
+        |> asExe
+
+    // https://github.com/dotnet/fsharp/issues/21272
+    [<Theory>]
+    [<InlineData(true, "default", "--optimize+", true)>]
+    [<InlineData(true, "default", "--optimize-", true)>]
+    [<InlineData(true, "preview", "--optimize+", true)>]
+    [<InlineData(true, "preview", "--optimize-", true)>]
+    [<InlineData(true, "default", "--optimize+", false)>]
+    [<InlineData(true, "preview", "--optimize-", false)>]
+    [<InlineData(true, "11.0", "--optimize+", true)>]
+    [<InlineData(false, "default", "--optimize+", true)>]
+    [<InlineData(false, "preview", "--optimize-", true)>]
+    let ``Issue 21272 - type-level SRTP arithmetic from a library resolves`` crossAssembly langVersion optimize withNatTypeErrorMinus =
+        let lib = if withNatTypeErrorMinus then typeLevelNatLib else typeLevelNatLib.Replace(natTypeErrorMinus, "")
+
+        libAndApp crossAssembly lib """
+module Repro
+open TL
+let check expected actual =
+    let actual = sprintf "%A" actual
+    if actual <> expected then failwith $"Expected {expected}, got {actual}"
+check "S (S Z)" (S (S Z) /^ S Z)
+check "S (S Z)" (S (S (S (S Z))) /^ S (S Z))
+        """
+        |> withLangVersion langVersion
+        |> withOptions [ optimize ]
+        |> compileAndRun
+        |> shouldSucceed
+
+    [<Fact>]
+    let ``Issue 21272 - ill-typed type-level SRTP arithmetic from a library reports a type error`` () =
+        libAndApp true typeLevelNatLib """
+module Repro
+open TL
+let r = 1 /^ S Z
+        """
+        |> compile
+        |> shouldFail
+        |> withErrorCode 1
+        |> withDiagnosticMessageMatches "lacks the required \(real or built-in\) member 'Pred'"
+
+    [<Theory>]
+    [<InlineData(true)>]
+    [<InlineData(false)>]
+    let ``SRTP solution with a unit of measure in the method instantiation resolves`` crossAssembly =
+        libAndApp crossAssembly """
+module MeasureLib
+[<Measure>] type m
+[<Measure>] type s
+type Ops =
+    static member inline Twice<[<Measure>] 'u> (x: float<'u>) : float<'u> = x * 2.0
+let inline twice (x: ^T) = ((^T or Ops) : (static member Twice: ^T -> ^T) x)
+        """ """
+module Program
+open MeasureLib
+let r = twice (6.0<m> / 2.0<s>)
+if r <> 6.0<m/s> then failwith $"Expected 6.0, got {r}"
+        """
+        |> compileAndRun
+        |> shouldSucceed

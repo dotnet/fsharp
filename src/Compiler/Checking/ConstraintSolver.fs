@@ -2319,16 +2319,15 @@ and MemberConstraintSolutionOfMethInfo css m minfo minst staticTyOpt =
     ignore css
 #endif
     let g = css.g
-    // C#-style (IL) extension solutions need a fully concrete method instantiation, so strip typar
-    // indirections from minst. Gate on ExtensionConstraintSolutions so feature-off witness solutions keep
-    // their prior (unstripped) form and emit byte-identical IL.
-    let minst =
-        if g.langVersion.SupportsFeature LanguageFeature.ExtensionConstraintSolutions then
-            minst |> List.map (stripTyEqnsAndMeasureEqns g)
-        else
-            minst
     match minfo with
     | ILMeth(_, ilMeth, _) ->
+       // C#-style extension solutions need a fully concrete method instantiation. F# solutions keep
+       // their typar cells, which carry the selected evidence of nested traits.
+       let minst =
+           if g.langVersion.SupportsFeature LanguageFeature.ExtensionConstraintSolutions then
+               minst |> List.map (stripTyEqnsAndMeasureEqns g)
+           else
+               minst
        let mref = IL.mkRefToILMethod (ilMeth.DeclaringTyconRef.CompiledRepresentationForNamedType, ilMeth.RawMetadata)
        let iltref = ilMeth.ILExtensionMethodDeclaringTyconRef |> Option.map (fun tcref -> tcref.CompiledRepresentationForNamedType)
        ILMethSln(ilMeth.ApparentEnclosingType, iltref, mref, minst, staticTyOpt)
