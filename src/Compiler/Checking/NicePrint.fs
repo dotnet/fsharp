@@ -1215,7 +1215,8 @@ module PrintTypes =
 
         let paramsL, lastColonColumn = layoutParamLines paramsAndSeparators
         let retTyDelim = if denv.useColonForReturnType then colon else arrow
-        let retL = wordL retTyDelim ^^ layoutReturnType denv env retTy --- layoutConstraintsWithInfo denv env cxs
+        let typarCount = typarCountOf denv.g (retTy :: List.collect (List.map fst) argInfos) cxs
+        let retL = wordL retTyDelim ^^ layoutReturnType denv env retTy --- layoutConstraintsWithInfo denv env typarCount cxs
 
         if isEmptyL paramsL then
             retL
