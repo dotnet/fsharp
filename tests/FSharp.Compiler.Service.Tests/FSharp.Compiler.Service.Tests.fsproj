@@ -71,7 +71,7 @@
     <Compile Include="QuickParseTests.fs" />
     <Compile Include="CompilerTestHelpers.fs" />
     <Compile Include="ManglingNameOfProvidedTypes.fs" />
-    <Compile Include="ILMorphTests.fs" />
+    <Compile Include="StaticLinkingTests.fs" />
     <Compile Include="TypeProviderDesignTimeLookupTests.fs" />
     <Compile Include="UnlinkedEntityTests.fs" />
     <Compile Include="RewriteExprTests.fs" />

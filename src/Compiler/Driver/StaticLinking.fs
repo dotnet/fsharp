@@ -478,6 +478,24 @@ let FindProviderGeneratedILModules (ctok, tcImports: TcImports, providerGenerate
                 (ccu, dllInfo.ILScopeRef, modul), (ilAssemRef.Name, provAssemStaticLinkInfo)
             | None -> ()
     ]
+
+let ProviderGeneratedSubtree root =
+    let rec loop (ProviderGeneratedType(_, _, xs) as node) = node :: List.collect loop xs
+    loop root
+
+let CanonicalRelocations (ilTypeMaps: Collections.Generic.IDictionary<ILTypeRef, ILTypeRef> list) (roots: ProviderGeneratedType list) =
+    let relocations = Collections.Generic.Dictionary<ILTypeRef, ILTypeRef>()
+
+    for ilTypeMap in ilTypeMaps do
+        for KeyValue(k, v) in ilTypeMap do
+            relocations[k] <- v
+
+    for root in roots do
+        for ProviderGeneratedType(ilOrigTyRef, ilTgtTyRef, _) in ProviderGeneratedSubtree root do
+            if relocations.ContainsKey ilOrigTyRef then
+                relocations[ilOrigTyRef] <- ilTgtTyRef
+
+    relocations :> Collections.Generic.IDictionary<_, _>
 #endif
 
 /// Split the list into left, middle and right parts at the first element satisfying 'p'. If no element matches return
@@ -567,14 +585,15 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                 FindProviderGeneratedILModules(ctok, tcImports, providerGeneratedAssemblies)
 
             // A provided type declared by several [<Generate>] type abbreviations is relocated once per abbreviation,
-            // while the morph below rewrites all references to it to the last relocation recorded.
-            let lastRelocations =
-                dict
+            // while the morph below rewrites all references to it to one canonical relocation. Types are checked in
+            // parallel, so the canonical relocations of a type and of its nested types are taken from the same root.
+            let canonicalRelocations =
+                CanonicalRelocations
                     [
-                        for _, (_, provAssemStaticLinkInfo) in providerGeneratedILModules do
-                            for KeyValue(k, v) in provAssemStaticLinkInfo.ILTypeMap do
-                                (k, v)
+                        for _, (_, provAssemStaticLinkInfo) in providerGeneratedILModules ->
+                            provAssemStaticLinkInfo.ILTypeMap :> Collections.Generic.IDictionary<_, _>
                     ]
+                    tcImports.ProviderGeneratedTypeRoots
 
             // Transform the ILTypeRefs references in the IL of all provider-generated assemblies so that the references
             // are now local.
@@ -585,11 +604,10 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                     let ilAssemStaticLinkMap =
                         dict
                             [
-                                for _, (_, provAssemStaticLinkInfo) in providerGeneratedILModules do
-                                    for KeyValue(k, v) in provAssemStaticLinkInfo.ILTypeMap do
-                                        (k, v)
-                                for KeyValue(k, v) in localProvAssemStaticLinkInfo.ILTypeMap do
-                                    (ILTypeRef.Create(ILScopeRef.Local, k.Enclosing, k.Name), v)
+                                for KeyValue(k, v) in canonicalRelocations do
+                                    (k, v)
+                                for KeyValue(k, _) in localProvAssemStaticLinkInfo.ILTypeMap do
+                                    (ILTypeRef.Create(ILScopeRef.Local, k.Enclosing, k.Name), canonicalRelocations[k])
                             ]
 
                     let ilModule =
@@ -639,12 +657,9 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                     for ProviderGeneratedType(ilOrigTyRef, _, _) in tcImports.ProviderGeneratedTypeRoots do
                         printfn "Have [<Generate>] root '%s'" ilOrigTyRef.QualifiedName
 
-                // Each root re-targets references from the last relocation of a type in its subtree to its own relocation,
+                // Each root re-targets references from the canonical relocation of a type in its subtree to its own relocation,
                 // so that each copy owns its members. A member reference keeps the signature emitted by the root owning
-                // the member, while types staying in the provider assemblies keep referring to the last relocations.
-                let rec providerGeneratedSubtree (ProviderGeneratedType(_, _, xs) as node) =
-                    node :: List.collect providerGeneratedSubtree xs
-
+                // the member, while types staying in the provider assemblies keep referring to the canonical relocations.
                 let retargetTypeRef (retargets: Collections.Generic.IDictionary<ILTypeRef, ILTypeRef>) tref =
                     match retargets.TryGetValue tref with
                     | true, v -> v
@@ -656,9 +671,9 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                             let retargets =
                                 dict
                                     [
-                                        for ProviderGeneratedType(ilOrigTyRef, ilTgtTyRef, _) in providerGeneratedSubtree root do
-                                            match lastRelocations.TryGetValue ilOrigTyRef with
-                                            | true, lastTgtTyRef when lastTgtTyRef <> ilTgtTyRef -> (lastTgtTyRef, ilTgtTyRef)
+                                        for ProviderGeneratedType(ilOrigTyRef, ilTgtTyRef, _) in ProviderGeneratedSubtree root do
+                                            match canonicalRelocations.TryGetValue ilOrigTyRef with
+                                            | true, canonical when canonical <> ilTgtTyRef -> (canonical, ilTgtTyRef)
                                             | _ -> ()
                                     ]
 
@@ -672,7 +687,7 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                     dict
                         [
                             for root, _, retarget in rootRetargets do
-                                for ProviderGeneratedType(_, ilTgtTyRef, _) in providerGeneratedSubtree root do
+                                for ProviderGeneratedType(_, ilTgtTyRef, _) in ProviderGeneratedSubtree root do
                                     (ilTgtTyRef, retarget)
                         ]
 

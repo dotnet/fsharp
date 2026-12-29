@@ -161,29 +161,34 @@ let fspec_ty2ty ((factualTy, fformalTy: formal_scopeCtxt -> ILType -> ILType)) f
         DeclaringType = factualTy fspec.DeclaringType
     }
 
-let rec celem_ty2ty f celem =
+let rec celem_ty2ty (fActual, fFormal as fs) celem =
     match celem with
-    | ILAttribElem.Type(Some ty) -> ILAttribElem.Type(Some(f ty))
-    | ILAttribElem.TypeRef(Some tref) -> ILAttribElem.TypeRef(Some (f (mkILBoxedType (mkILNonGenericTySpec tref))).TypeRef)
-    | ILAttribElem.Array(elemTy, elems) -> ILAttribElem.Array(f elemTy, List.map (celem_ty2ty f) elems)
-    | ILAttribElem.Enum(enumTy, value) -> ILAttribElem.Enum(f enumTy, celem_ty2ty f value)
+    | ILAttribElem.Type(Some ty) -> ILAttribElem.Type(Some(fActual ty))
+    | ILAttribElem.TypeRef(Some tref) -> ILAttribElem.TypeRef(Some (fActual (mkILBoxedType (mkILNonGenericTySpec tref))).TypeRef)
+    | ILAttribElem.Array(elemTy, elems) -> ILAttribElem.Array(fFormal elemTy, List.map (celem_ty2ty fs) elems)
+    | ILAttribElem.Enum(enumTy, value) -> ILAttribElem.Enum(fFormal enumTy, celem_ty2ty fs value)
     | _ -> celem
 
-let cnamedarg_ty2ty f ((nm, ty, isProp, elem): ILAttributeNamedArg) = (nm, f ty, isProp, celem_ty2ty f elem)
+let cnamedarg_ty2ty (_, fFormal as fs) ((nm, ty, isProp, elem): ILAttributeNamedArg) =
+    (nm, fFormal ty, isProp, celem_ty2ty fs elem)
 
-let cattr_ty2ty f (c: ILAttribute) =
-    let meth = mspec_ty2ty (f, (fun _ -> f)) c.Method
+/// Morph an attribute whose values are morphed by 'fActual' and whose signature, including the types of its
+/// enum arguments, is morphed by 'fFormal'.
+let cattr_ty2ty_formal (fActual, fFormal as fs) (c: ILAttribute) =
+    let meth = mspec_ty2ty (fActual, (fun _ -> fFormal)) c.Method
     // dev11 M3 defensive coding: if anything goes wrong with attribute decoding or encoding, then back out.
     if morphCustomAttributeData then
         try
             let elems, namedArgs = decodeILAttribData c
-            let elems = elems |> List.map (celem_ty2ty f)
-            let namedArgs = namedArgs |> List.map (cnamedarg_ty2ty f)
+            let elems = elems |> List.map (celem_ty2ty fs)
+            let namedArgs = namedArgs |> List.map (cnamedarg_ty2ty fs)
             mkILCustomAttribMethRef (meth, elems, namedArgs)
         with _ ->
             c.WithMethod(meth)
     else
         c.WithMethod(meth)
+
+let cattr_ty2ty f c = cattr_ty2ty_formal (f, f) c
 
 let cattrs_ty2ty fAttr (cs: ILAttributes) =
     mkILCustomAttrs (List.map fAttr (cs.AsList()))
@@ -451,7 +456,7 @@ let morphILTypesInILTypeDef isInKnownSet (fActual: ILType -> ILType) (fFormalOfM
     let fInstr = morphILTypesInILInstr ((fun _ -> fActual), fFormal)
 
     let mkAttr _ (attr: ILAttribute) =
-        cattr_ty2ty (fFormalOfMemberOwner attr.Method.MethodRef.DeclaringTypeRef) attr
+        cattr_ty2ty_formal (fActual, fFormalOfMemberOwner attr.Method.MethodRef.DeclaringTypeRef) attr
 
     let fMethodDefs _ =
         mdefs_ty2ty_ilmbody2ilmbody mkAttr ((fun _ -> fActual), (fun _ -> ilmbody_instr2instr_ty2ty (fInstr, fActual)))

@@ -20,8 +20,8 @@ val morphILTypeRefsInILType: (ILTypeRef -> ILTypeRef) -> ILType -> ILType
 val morphILTypeRefsInILModuleMemoized: (string -> bool) -> (ILTypeRef -> ILTypeRef) -> ILModuleDef -> ILModuleDef
 
 /// Morph the types throughout a type definition and its nested types. The formal signature of a member
-/// reference, and a whole custom attribute including its arguments, is morphed by the function given for the
-/// declaring type of the member or attribute constructor, so that it keeps matching the definition of the member.
+/// reference, and of a custom attribute constructor together with the types of its enum arguments, is morphed by
+/// the function given for the declaring type of the member, so that it keeps matching the definition of the member.
 val morphILTypesInILTypeDef:
     (string -> bool) -> (ILType -> ILType) -> (ILTypeRef -> ILType -> ILType) -> ILTypeDef -> ILTypeDef
 
