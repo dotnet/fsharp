@@ -1883,6 +1883,8 @@ type internal TransparentCompiler
         caches.ImplFileWithSignatureNames.Get(
             projectSnapshot.BaseCacheKeyWith("ImplFileWithSignatureNames", version),
             async {
+                use! _holder = Cancellable.UseToken()
+
                 match! ComputeBootstrapInfo projectSnapshot with
                 | None, _ -> return [||]
                 | Some bootstrapInfo, _ ->
