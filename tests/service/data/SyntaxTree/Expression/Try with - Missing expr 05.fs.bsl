@@ -27,5 +27,4 @@ ImplFile
         WarnDirectives = []
         CodeComments = [] }, set []))
 
-(5,0)-(5,6) parse error Unexpected syntax or possible incorrect indentation: this token is offside of context started at position (3:1). Try indenting this further.
 (5,0)-(5,6) parse error Expecting expression

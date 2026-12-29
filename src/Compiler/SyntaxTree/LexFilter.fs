@@ -2171,7 +2171,7 @@ type LexFilterImpl (
                     | ValueNone -> false) ->
             if debug then dprintf "%+A at %a terminates context at position %a\n" token outputPos tokenStartPos outputPos ctxt.StartPos
             let tokenLineCol = struct (tokenStartPos.Line, tokenStartCol)
-            if lastDeclTerminatorReported <> tokenLineCol then
+            if ctxt.IsCtxtMatchClauses && lastDeclTerminatorReported <> tokenLineCol then
                 lastDeclTerminatorReported <- tokenLineCol
                 match tryExprContextAboveDeclBlock offsideStack with
                 | ValueSome struct (outerCtxt, _) when outerCtxt.StartPos.Line < tokenStartPos.Line ->
