@@ -140,16 +140,25 @@ do ()
     // The fixed product version keeps the build/revision wildcard expansion of AssemblyVersion("1.0.*").
     [<Fact>]
     let ``Win32 version resource expands wildcard informational version in fixed product version`` () =
+        // The compiler's revision wraps to 65535 in the first two seconds of a UTC day; compare it as -1.
         let buildAndRevision () =
             let now = DateTime.UtcNow
-            int (now - DateTime(2000, 1, 1)).TotalDays - 1, int (uint16 (now.TimeOfDay.TotalSeconds / 2.0) - 1us)
+            int (now - DateTime(2000, 1, 1)).TotalDays - 1, int (now.TimeOfDay.TotalSeconds / 2.0) - 1
 
-        let before = buildAndRevision ()
+        let beforeBuild, beforeRevision = buildAndRevision ()
         let actual = compileWithInformationalVersion "1.0.*" |> win32VersionResource
-        let after = buildAndRevision ()
+        let afterBuild, afterRevision = buildAndRevision ()
 
         Assert.Equal("1.0.*", actual["ProductVersion"])
 
         match actual["FixedProductVersion"].Split '.' |> Array.map int with
-        | [| 1; 0; build; revision |] -> Assert.InRange((build, revision), before, after)
+        | [| 1; 0; build; revision |] ->
+            let revision = if revision = 65535 then -1 else revision
+            Assert.InRange(build, beforeBuild, afterBuild)
+
+            // Build and revision are sampled separately, so across midnight the revision may come from either day.
+            if beforeBuild = afterBuild then
+                Assert.InRange(revision, beforeRevision, afterRevision)
+            else
+                Assert.True(revision >= beforeRevision || revision <= afterRevision, $"Unexpected revision %d{revision}")
         | _ -> Assert.Fail $"""Unexpected FixedProductVersion {actual["FixedProductVersion"]}"""
