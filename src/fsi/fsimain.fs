@@ -351,6 +351,7 @@ let evaluateSession (argv: string[]) =
             ))
 
         console.SetCtrlCHandler(fun () -> fsiSession.Interrupt())
+        fsiSession.PromptHandlesCtrlC <- fun () -> console.OwnsCtrlCSignal
 
         match fsiSession.JsonRpcServerPipeName with
 #if FSI_JSONRPC_SERVER

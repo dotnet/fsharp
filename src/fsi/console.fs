@@ -241,16 +241,36 @@ type internal ReadLineConsole() =
 
     static let supportsBufferHeightChange = RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
 
+    static let isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
+
     let mutable complete: (string option * string -> seq<string>) =
         fun (_s1, _s2) -> Seq.empty
 
     [<VolatileField>]
     let mutable interrupt: (unit -> unit) option = None
 
+    [<VolatileField>]
+    let mutable reading = false
+
+    [<VolatileField>]
+    let mutable ctrlCSignalled = false
+
+    // On Unix, Console.TreatControlCAsInput clears ISIG, which would also disable Ctrl+Z and Ctrl+\,
+    // so there Ctrl+C at the prompt is taken from SIGINT instead.
+    let subscribeToCtrlCSignal =
+        lazy
+            Console.CancelKeyPress.Add(fun args ->
+                if reading && args.SpecialKey = ConsoleSpecialKey.ControlC then
+                    args.Cancel <- true
+                    ctrlCSignalled <- true)
+
     member _.SetCompletionFunction f = complete <- f
 
     /// Called when Ctrl+C discards the input at the prompt; ReadLine then returns null.
     member _.SetCtrlCHandler f = interrupt <- Some f
+
+    /// True while ReadLine waits for keys on Unix, where it takes a Ctrl+C signal itself.
+    member _.OwnsCtrlCSignal = reading && not isWindows
 
     /// Inset all inputs by this amount
     member _.Prompt = "> "
@@ -551,19 +571,34 @@ type internal ReadLineConsole() =
             anchor.PlaceAt(x.Inset, 0)
 
         let setTreatControlCAsInput value =
-            try
-                Console.TreatControlCAsInput <- value
-            with _ ->
-                ()
+            if isWindows then
+                try
+                    Console.TreatControlCAsInput <- value
+                with _ ->
+                    ()
 
         let treatControlCAsInput =
-            try
-                Console.TreatControlCAsInput
-            with _ ->
-                false
+            isWindows
+            && (try
+                    Console.TreatControlCAsInput
+                with _ ->
+                    false)
+
+        let readKey () =
+            if isWindows then
+                Console.ReadKey true
+            else
+                while not ctrlCSignalled && not Console.KeyAvailable do
+                    System.Threading.Thread.Sleep 20
+
+                if ctrlCSignalled then
+                    ctrlCSignalled <- false
+                    ConsoleKeyInfo('\003', ConsoleKey.C, false, false, true)
+                else
+                    Console.ReadKey true
 
         let rec read () =
-            let key = Console.ReadKey true
+            let key = readKey ()
 
             match key.Key with
             | ConsoleKey.Backspace ->
@@ -682,7 +717,14 @@ type internal ReadLineConsole() =
 
         setTreatControlCAsInput true
 
+        if not isWindows then
+            subscribeToCtrlCSignal.Force()
+
+        ctrlCSignalled <- false
+        reading <- true
+
         try
             read ()
         finally
+            reading <- false
             setTreatControlCAsInput treatControlCAsInput

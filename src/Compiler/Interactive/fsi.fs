@@ -3263,6 +3263,9 @@ type internal FsiInterruptController
     [<VolatileField>]
     let mutable interruptRequested = false
 
+    [<VolatileField>]
+    let mutable promptHandlesCtrlC = fun () -> false
+
     member _.Exit() =
         if exitViaKillThread then
             killThreadRequest <- ExitRequest
@@ -3287,6 +3290,10 @@ type internal FsiInterruptController
     member _.Interrupt() =
         interruptRequested <- true
         ctrlEventActions |> List.iter (fun act -> act ())
+
+    /// While true, the console reader takes a Ctrl+C signal itself and calls Interrupt().
+    member _.PromptHandlesCtrlC
+        with set v = promptHandlesCtrlC <- v
 
     member _.EventHandlers = ctrlEventHandlers
 
@@ -3331,7 +3338,9 @@ type internal FsiInterruptController
 
         let fsiInterruptHandler (args: ConsoleCancelEventArgs) =
             args.Cancel <- true
-            ctrlEventHandlers |> List.iter (fun handler -> handler.Invoke(CTRL_C) |> ignore)
+
+            if not (args.SpecialKey = ConsoleSpecialKey.ControlC && promptHandlesCtrlC ()) then
+                ctrlEventHandlers |> List.iter (fun handler -> handler.Invoke(CTRL_C) |> ignore)
 
         do Console.CancelKeyPress.Add(fsiInterruptHandler)
 
@@ -5011,6 +5020,9 @@ type FsiEvaluationSession
     /// Load the dummy interaction, load the initial files, and,
     /// if interacting, start the background thread to read the standard input.
     member _.Interrupt() = fsiInterruptController.Interrupt()
+
+    member internal _.PromptHandlesCtrlC
+        with set v = fsiInterruptController.PromptHandlesCtrlC <- v
 
     /// A host calls this to get the completions for a long identifier, e.g. in the console
     member _.GetCompletions(longIdent) =
