@@ -24,7 +24,7 @@ If you can't find an existing issue, log a new issue in this GitHub repository.
 - **DO** specify a detailed description of the issue or requested feature.
 - **DO** provide the following for bug reports
   - Describe the expected behavior and the actual behavior. If it is not self-evident such as in the case of a crash, provide an explanation for why the expected behavior is expected.
-  - Provide an example with source code / projects that reproduce the issue.
+  - Provide a small example that reproduces the issue, as text in the issue. Attach a zip file only as a last resort.
   - Specify any relevant exception messages and stack traces.
 - **DO** subscribe to notifications for the created issue in case there are any follow up questions.
 

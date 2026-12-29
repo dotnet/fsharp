@@ -22,8 +22,11 @@ Provide the steps required to reproduce the problem:
 1. Step A
 2. Step B
 
-When possible, include a small reproduction as text. If possible attach a zip file with the repro case. This often makes it easier for others to reproduce.
-The zip file should ideally represent the situation just before the call/step that is problematic.
+Make the reproduction as small as you can, and share it as text that we can read and search:
+
+* Best: all code in this issue, with one code block per file.
+* Too long for the issue: the important code here, and a link to a [gist](https://gist.github.com) with the rest.
+* Last resort: a zip file, only if text cannot show the problem (for example, it needs a binary file). Say why.
 
 **Expected behavior**
 

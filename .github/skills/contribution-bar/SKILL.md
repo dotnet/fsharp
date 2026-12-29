@@ -44,7 +44,11 @@ No approved suggestion → ask user before coding:
   - My user wants to contribute to F#, so I looked for a bug to fix.
   - My user asked me to find bugs in popular open-source projects.
   - A code inspection found this possible problem.
-- `Reproduction`: minimal single-file repro (ideally no packages) + action (`dotnet build`, "hover `x` in Visual Studio").
+- `Reproduction`: compact, clear repro + action (`dotnet build`, "hover `x` in Visual Studio"). Take your time, this is the most useful part of the issue:
+  - Remove each file, project, package, option, and line that the problem does not need; run again after each cut. Ideal: one file, no packages.
+  - Keep only the failing case; no control projects, test matrices, or helper scripts.
+  - Run the final text exactly as posted; paste its real output.
+  - Where: inline in the issue, one code block per file → too long: key code inline + [gist](https://gist.github.com) link → last resort: `.zip`, only if text cannot show the problem (e.g. needs a binary); say why. Maintainers may not open archives.
 - `Expected and actual behavior`: for a crash, no justification needed.
 - `Version`: F#/.NET SDK (+ last good if regression).
 - `Agent info`: `<tool> + <model> + Guide version 1`.
