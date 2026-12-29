@@ -40,8 +40,6 @@ module internal UnifiedSettingsMigration =
             [|
                 "EnableInMemoryCrossProjectReferences"
                 "TransparentCompilerCacheFactor"
-                "AllowStaleCompletionResults"
-                "TimeUntilStaleCompletion"
                 "EnableParallelReferenceResolution"
                 "EnableFastFindReferencesAndRename"
                 "EnablePartialTypeChecking"
