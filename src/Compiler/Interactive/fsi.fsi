@@ -164,7 +164,7 @@ type FsiEvaluationSession =
     member Interrupt: unit -> unit
 
     /// fsi.exe sets this so that a Ctrl+C signal while its console reads a line is left to the console.
-    member internal PromptHandlesCtrlC: (unit -> bool) with set
+    member internal SetPromptHandlesCtrlC: promptHandlesCtrlC: (unit -> bool) -> unit
 
     /// A host calls this to get the completions for a long identifier, e.g. in the console
     ///

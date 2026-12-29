@@ -5021,8 +5021,8 @@ type FsiEvaluationSession
     /// if interacting, start the background thread to read the standard input.
     member _.Interrupt() = fsiInterruptController.Interrupt()
 
-    member internal _.PromptHandlesCtrlC
-        with set v = fsiInterruptController.PromptHandlesCtrlC <- v
+    member internal _.SetPromptHandlesCtrlC(promptHandlesCtrlC) =
+        fsiInterruptController.PromptHandlesCtrlC <- promptHandlesCtrlC
 
     /// A host calls this to get the completions for a long identifier, e.g. in the console
     member _.GetCompletions(longIdent) =
