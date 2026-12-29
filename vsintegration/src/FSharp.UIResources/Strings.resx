@@ -159,17 +159,8 @@
   <data name="Show_Inlay_Type_Hints" xml:space="preserve">
     <value>Display inlay type hints (preview)</value>
   </data>
-  <data name="Time_until_stale_completion" xml:space="preserve">
-    <value>Time until stale results are used (in milliseconds)</value>
-  </data>
-  <data name="IntelliSense_Performance" xml:space="preserve">
-    <value>IntelliSense Performance Options</value>
-  </data>
   <data name="Project_Performance" xml:space="preserve">
     <value>F# Project and Caching Performance Options</value>
-  </data>
-  <data name="Enable_Stale_IntelliSense_Results" xml:space="preserve">
-    <value>Enable stale data for IntelliSense features</value>
   </data>
   <data name="Tooltip_in_memory_cross_project_references" xml:space="preserve">
     <value>In-memory cross-project references store project-level data in memory to allow IDE features to work across projects.</value>

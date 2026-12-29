@@ -3363,6 +3363,71 @@ let ``Test ProjectForWitnesses2`` () =
       |> shouldEqual expected
 
 //---------------------------------------------------------------------------------------------------------
+// Conversion of calls of generic functions with and without trait constraints
+
+module internal ProjectForWitnessesWithAndWithoutTraits =
+
+    let fileSource1 = """
+module M
+
+let ident (x: 'a) = x
+
+let callIdent() = ident 1
+
+let callAdd (a: int) (b: int) = a + b
+    """
+
+    let createOptions() = createProjectOptions [fileSource1] ["--langversion:8.0"]
+
+    let callCount = 300
+
+    let manyCallsSource =
+        let calls =
+            [ for i in 1 .. callCount -> $"let call{i}() = ident {i}" ]
+            |> String.concat "\n"
+
+        $"module M\n\nlet ident (x: 'a) = x\n\n{calls}\n"
+
+let private checkImplementationFile (options: FSharpProjectOptions) =
+    let exprChecker = FSharpChecker.Create(keepAssemblyContents=true, useTransparentCompiler=CompilerAssertHelpers.UseTransparentCompiler)
+    let wholeProjectResults = exprChecker.ParseAndCheckProject(options) |> Async.RunSynchronouslyImmediate
+    wholeProjectResults.Diagnostics.Length |> shouldEqual 0
+    wholeProjectResults.AssemblyContents.ImplementationFiles.Length |> shouldEqual 1
+    wholeProjectResults.AssemblyContents.ImplementationFiles[0]
+
+[<Fact>]
+let ``Calls of generic functions keep witness arguments only where trait constraints exist`` () =
+    let file1 = checkImplementationFile (ProjectForWitnessesWithAndWithoutTraits.createOptions())
+
+    let expected =
+        ["type M";
+         "let ident(x) = x @ (4,20--4,21)";
+         "let callIdent(unitVar0) = M.ident<Microsoft.FSharp.Core.int> (1) @ (6,18--6,25)";
+         "let callAdd(a) (b) = Operators.op_Addition<Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int> (fun arg0_0 -> fun arg1_0 -> LanguagePrimitives.AdditionDynamic<Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int> (arg0_0,arg1_0),a,b) @ (8,32--8,37)"]
+
+    let actual =
+        printDeclarations None (List.ofSeq file1.Declarations)
+        |> Seq.toList
+
+    actual |> shouldEqual expected
+
+#if NETCOREAPP
+[<Fact>]
+let ``Converting calls of a generic function without trait constraints does not allocate a solver state per call`` () =
+    let file1 = checkImplementationFile (createProjectOptions [ProjectForWitnessesWithAndWithoutTraits.manyCallsSource] ["--langversion:8.0"])
+    let warmup = checkImplementationFile (ProjectForWitnessesWithAndWithoutTraits.createOptions())
+    printDeclarations None (List.ofSeq warmup.Declarations) |> Seq.toList |> ignore
+
+    let before = GC.GetAllocatedBytesForCurrentThread()
+    let printed = printDeclarations None (List.ofSeq file1.Declarations) |> Seq.toList
+    let allocated = GC.GetAllocatedBytesForCurrentThread() - before
+    Assert.NotEmpty printed
+
+    let allocatedPerCall = allocated / int64 ProjectForWitnessesWithAndWithoutTraits.callCount
+    Assert.True(allocatedPerCall < 30000L, $"Converting the calls allocated {allocated} bytes, {allocatedPerCall} bytes per call.")
+#endif
+
+//---------------------------------------------------------------------------------------------------------
 // Repeated reads of the declarations of an implementation file
 
 [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
@@ -4183,3 +4248,56 @@ let apply (r: R<'T>) = r.F 1
 
     List.forall2 (fun before after -> obj.ReferenceEquals(before, after)) typarsBefore typarsAfter
     |> shouldEqual true
+
+module internal ProjectForMutableValueReads =
+
+    let source = """
+module M
+
+let add3 a b c = a + b + c
+
+let partialOfMutable () =
+    let mutable m = 1
+    let g = add3 m
+    m <- 5
+    g 2 0
+
+let matchOfMutable () =
+    let mutable m = 1
+    match m with
+    | n when (m <- 5; n > 0) -> n
+    | _ -> m
+
+let typeTestOfMutable () =
+    let mutable o = box "a"
+    match o with
+    | :? string as s when (o <- box "b"; true) -> s
+    | _ -> ""
+
+let partialOfImmutable () =
+    let x = 1
+    let g = add3 x
+    g 2 0
+"""
+
+[<Fact>]
+let ``Compiler-generated values bound to a mutable value keep their binding`` () =
+    let options = createProjectOptions [ ProjectForMutableValueReads.source ] []
+    let exprChecker = FSharpChecker.Create(keepAssemblyContents=true, useTransparentCompiler=CompilerAssertHelpers.UseTransparentCompiler)
+    let wholeProjectResults = exprChecker.ParseAndCheckProject(options) |> Async.RunSynchronouslyImmediate
+    wholeProjectResults.Diagnostics |> shouldBeEmpty
+
+    let actual =
+        printDeclarations None (List.ofSeq wholeProjectResults.AssemblyContents.ImplementationFiles[0].Declarations)
+        |> Seq.toList
+    printfn "actual:\n\n%A" actual
+
+    let expected =
+        [ "type M"
+          "let add3(a) (b) (c) = Operators.op_Addition<Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int> (fun arg0_0 -> fun arg1_0 -> LanguagePrimitives.AdditionDynamic<Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int> (arg0_0,arg1_0),Operators.op_Addition<Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int> (fun arg0_0 -> fun arg1_0 -> LanguagePrimitives.AdditionDynamic<Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int,Microsoft.FSharp.Core.int> (arg0_0,arg1_0),a,b),c) @ (4,17--4,26)"
+          "let partialOfMutable(unitVar0) = let mutable m: Microsoft.FSharp.Core.int = 1 in let g: Microsoft.FSharp.Core.int -> Microsoft.FSharp.Core.int -> Microsoft.FSharp.Core.int = let a: Microsoft.FSharp.Core.int = m in fun b -> fun c -> M.add3 (a,b,c) in (m <- 5; g 2 0) @ (7,16--7,17)"
+          "let matchOfMutable(unitVar0) = let mutable m: Microsoft.FSharp.Core.int = 1 in let matchValue: Microsoft.FSharp.Core.int = m in (if let n: Microsoft.FSharp.Core.int = matchValue in (m <- 5; Operators.op_GreaterThan<Microsoft.FSharp.Core.int> (n,0)) then let n: Microsoft.FSharp.Core.int = matchValue in n else m) @ (13,16--13,17)"
+          "let typeTestOfMutable(unitVar0) = let mutable o: Microsoft.FSharp.Core.objnull = Operators.Box<Microsoft.FSharp.Core.string> (\"a\") in let matchValue: Microsoft.FSharp.Core.objnull = o in match (if matchValue :? Microsoft.FSharp.Core.string then (if let s: Microsoft.FSharp.Core.string = IntrinsicFunctions.UnboxGeneric<Microsoft.FSharp.Core.string> (matchValue) in (o <- Operators.Box<Microsoft.FSharp.Core.string> (\"b\"); True) then $0 else $1) else $1) targets ... @ (19,16--19,17)"
+          "let partialOfImmutable(unitVar0) = let x: Microsoft.FSharp.Core.int = 1 in let g: Microsoft.FSharp.Core.int -> Microsoft.FSharp.Core.int -> Microsoft.FSharp.Core.int = fun b -> fun c -> M.add3 (x,b,c) in g 2 0 @ (25,8--25,9)" ]
+
+    actual |> shouldEqual expected
