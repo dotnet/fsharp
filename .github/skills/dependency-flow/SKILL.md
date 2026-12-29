@@ -111,7 +111,7 @@ BUILDING_USING_DOTNET=false dotnet restore vsintegration/src/FSharp.Editor/FShar
 
 Restore all `vsintegration/src/*/*.??proj` and `vsintegration/tests/*/*.??proj`. Zero NU1109 is the bar.
 
-One inserting F# branch per VS branch. Output must be empty, except moving VS branches (`rel/insiders`, `rel/stable`): older F# branches keep the stale name, only the newest inserts.
+One inserting F# branch per VS branch. Output must be empty. Moving VS branches (`rel/insiders`, `rel/stable`) may show up: older F# branches keep their stale names, only the newest inserts. Any other line is a conflict: fix that branch's `azure-pipelines.yml` or tell its owners.
 
 ```bash
 git fetch -q origin '+refs/heads/main:refs/remotes/origin/main' '+refs/heads/release/*:refs/remotes/origin/release/*'
