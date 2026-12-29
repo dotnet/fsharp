@@ -853,7 +853,10 @@ type TcConfig with
                 |]
 
             let resolutions =
-                tcConfig.MsBuildResolve(toMsBuild, mode, errorAndWarningRange, true)
+                if Array.isEmpty toMsBuild then
+                    [||]
+                else
+                    tcConfig.MsBuildResolve(toMsBuild, mode, errorAndWarningRange, true)
 
             // Map back to original assembly resolutions.
             let resolvedByMsbuild =
