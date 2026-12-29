@@ -1718,8 +1718,9 @@ tyconDefn:
            SynTypeDefn($1, SynTypeDefnRepr.Simple(SynTypeDefnSimpleRepr.None(mName), mName), members, None, mWhole, trivia) }
 
   | typeNameInfo barAndgrabXmlDoc attrUnionCaseDecls
-     { let mRepr = rhs2 parseState 2 3
-       let cases = $3 $2
+     { let cases = $3 $2
+       let caseRanges = cases |> List.map (function Choice1Of2(SynEnumCase(range = m)) | Choice2Of2(SynUnionCase(range = m)) -> m)
+       let mRepr = (rhs2 parseState 2 3, caseRanges) ||> List.fold unionRanges
        // LexFilter reads the '=' of an enum case as the '=' of the type, so the case value has already failed to parse.
        let unionCases = cases |> List.choose (function Choice2Of2 unionCase -> Some unionCase | Choice1Of2 _ -> None)
        let repr =
