@@ -28,13 +28,22 @@ let private unloadedNames =
 /// Set on a run's workers only, so a worker outliving a timed-out run cannot count reads in a later one
 let private currentRun = AsyncLocal<obj>()
 
-let private buildTcImportsWith implicitlyResolveAssemblies (configure: TcConfigBuilder -> unit) =
+let private buildWith implicitlyResolveAssemblies (configure: TcConfigBuilder -> unit) =
     let builder = getArbitraryTcConfigBuilder ()
     builder.legacyReferenceResolver <- SimulatedMSBuildReferenceResolver.getResolver ()
     builder.implicitlyResolveAssemblies <- implicitlyResolveAssemblies
     configure builder
-    let tcConfigP = TcConfigProvider.Constant(TcConfig.Create(builder, validate = false))
-    TcImports.BuildTcImports(tcConfigP, new DependencyProvider()) |> Async.RunSynchronously |> snd
+    let tcConfig = TcConfig.Create(builder, validate = false)
+
+    let tcGlobals, tcImports =
+        TcImports.BuildTcImports(TcConfigProvider.Constant tcConfig, new DependencyProvider())
+        |> Async.RunSynchronously
+
+    tcConfig, tcGlobals, tcImports
+
+let private buildTcImportsWith implicitlyResolveAssemblies configure =
+    let _, _, tcImports = buildWith implicitlyResolveAssemblies configure
+    tcImports
 
 let private importCount (tcImports: TcImports) name =
     tcImports.GetImportedAssemblies()
@@ -168,7 +177,7 @@ let private copyAs (file: string) dir name =
     target
 
 let private buildOver lib (configure: TcConfigBuilder -> unit) =
-    buildTcImportsWith true (fun builder ->
+    buildWith true (fun builder ->
         builder.AddIncludePath(range0, lib, lib)
         builder.parallelReferenceResolution <- ParallelReferenceResolution.On
         configure builder)
@@ -179,7 +188,7 @@ let ``Implicitly loading a file whose assembly refers to the file's name returns
         let foo = compileLibrary dir "Foo" "module Foo\ntype T = { X: int }\n" []
         let bar = compileLibrary dir "Bar" "module Bar\nlet f (t: Foo.T) = t.X\n" [ foo ]
         // lib/Foo.dll holds assembly Bar, whose signature refers to Foo
-        let tcImports = buildOver (copyAs bar dir "Foo.dll") ignore
+        let _, _, tcImports = buildOver (copyAs bar dir "Foo.dll") ignore
 
         let lookup = Task.Run(fun () -> findCcu tcImports "Foo")
         Assert.True(lookup.Wait(TimeSpan.FromSeconds 30.), "loading Foo.dll did not return")
@@ -207,10 +216,71 @@ let ``Concurrent loads of two files whose assemblies refer to each other's file 
 
                     None }
 
-        let tcImports = buildOver lib (fun builder -> builder.xmlDocInfoLoader <- Some loader)
+        let _, _, tcImports = buildOver lib (fun builder -> builder.xmlDocInfoLoader <- Some loader)
 
         runWithReadBarrier [] 1 [ for name in [ "Foo"; "Baz" ] -> fun () -> findCcu tcImports name |> ignore ]
         |> ignore
 
         Assert.Equal(1, importCount tcImports "Bar")
         Assert.Equal(1, importCount tcImports "Qux"))
+
+[<Theory>]
+[<InlineData(true)>]
+[<InlineData(false)>]
+let ``Concurrent explicit and implicit loads of one assembly resolve to the same ccu`` (explicitFirst: bool) =
+    withTempDir (fun dir ->
+        let lib = copyAs (compileLibrary dir "Foo" "module Foo\ntype T = { X: int }\n" []) dir "Foo.dll"
+        let firstImporting = new ManualResetEventSlim()
+        let secondDone = new ManualResetEventSlim()
+
+        // The first load to import Foo.dll waits between registering its binary and its ccu for the second to finish
+        let loader =
+            { new IXmlDocumentationInfoLoader with
+                member _.TryLoad assemblyFileName =
+                    if Path.GetFileName assemblyFileName = "Foo.dll" && not firstImporting.IsSet then
+                        firstImporting.Set()
+                        secondDone.Wait(TimeSpan.FromSeconds 2.) |> ignore
+
+                    None }
+
+        let tcConfig, tcGlobals, tcImports =
+            buildOver lib (fun builder -> builder.xmlDocInfoLoader <- Some loader)
+
+        let ctok = CompilationThreadToken()
+        let tcEnv, _ = FSharp.Compiler.ParseAndCheckInputs.GetInitialTcEnv("Test", range0, tcConfig, tcImports, tcGlobals)
+
+        let explicitLoad () =
+            let resolutions =
+                tcImports.ResolveAssemblyReference(
+                    ctok,
+                    AssemblyReference(range0, Path.Combine(lib, "Foo.dll"), None),
+                    ResolveAssemblyReferenceMode.ReportErrors
+                )
+
+            let _, asms = RequireReferences(ctok, tcImports, tcEnv, "Test", resolutions)
+            (List.exactlyOne asms).FSharpViewOfMetadata
+
+        let implicitLoad () =
+            match findCcu tcImports "Foo" with
+            | ResolvedCcu ccu -> ccu
+            | UnresolvedCcu n -> failwith $"{n} was not resolved"
+
+        let first, second =
+            if explicitFirst then
+                explicitLoad, implicitLoad
+            else
+                implicitLoad, explicitLoad
+
+        let firstLoad = Task.Run first
+        Assert.True(firstImporting.Wait(TimeSpan.FromSeconds 30.), "the first load did not import Foo.dll")
+
+        let secondLoad =
+            Task.Run(fun () ->
+                try
+                    second ()
+                finally
+                    secondDone.Set())
+
+        Assert.Same(firstLoad.Result, secondLoad.Result)
+        Assert.Equal(1, importCount tcImports "Foo")
+        Assert.True(tcImports.DllTable.ContainsKey "Foo"))

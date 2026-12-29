@@ -1468,6 +1468,10 @@ and [<Sealed>] TcImports
     let implicitLoadGates =
         ConcurrentDictionary<string, Threading.SemaphoreSlim>(StringComparer.Ordinal)
 
+    /// Binaries registered whose ccus are not yet, with an event set once they are
+    let pendingCcus =
+        ConcurrentDictionary<string, Threading.ManualResetEventSlim>(StringComparer.Ordinal)
+
     let mutable disposed = false // this doesn't need locking, it's only for debugging
     let mutable tcGlobals = None // this doesn't need locking, it's set during construction of the TcImports
 
@@ -1479,6 +1483,9 @@ and [<Sealed>] TcImports
         CheckDisposed()
         (disposal :> IDisposable).Dispose()
 
+    // Async work the fixups start continues on other threads, still on behalf of the tciLock holder
+    let fixingUpOrphans = Threading.AsyncLocal<bool>()
+
     //   Get a snapshot of the current unFixedUp ccuThunks.
     //   for each of those thunks, remove them from the dictionary, so any parallel threads can't do this work
     //      If it successfully removed it from the dictionary then do the fixup
@@ -1488,18 +1495,27 @@ and [<Sealed>] TcImports
         tciLock.AcquireLock(fun tcitok ->
             RequireTcImportsLock(tcitok, ccuThunks)
             let contents = ccuThunks |> Seq.toArray
+            let outer = fixingUpOrphans.Value
+            fixingUpOrphans.Value <- true
 
             let unsuccessful =
-                [
-                    for ccuThunk, func in contents do
-                        if ccuThunk.IsUnresolvedReference then
-                            func ()
+                try
+                    [
+                        for ccuThunk, func in contents do
+                            if ccuThunk.IsUnresolvedReference then
+                                func ()
 
-                        if ccuThunk.IsUnresolvedReference then
-                            (ccuThunk, func)
-                ]
+                            if ccuThunk.IsUnresolvedReference then
+                                (ccuThunk, func)
+                    ]
+                finally
+                    fixingUpOrphans.Value <- outer
 
             ccuThunks <- ResizeArray unsuccessful)
+
+    /// Waiting for another load here could deadlock: that load may need tciLock to finish
+    let actsForTciLockHolder () =
+        tciLock.IsHeldByCurrentThread || fixingUpOrphans.Value
 
     let availableToOptionalCcu =
         function
@@ -1570,14 +1586,29 @@ and [<Sealed>] TcImports
             dllTable <- NameMap.add (getNameOfScopeRef dllInfo.ILScopeRef) dllInfo dllTable)
 
     /// Registers dllInfo unless an assembly with this short name is registered already; false if it was.
+    /// When true, the caller must call CompleteCcuRegistration once it has registered the ccus.
     member tcImports.TryRegisterDll(ilShortAssemName, dllInfo) =
         tciLock.AcquireLock(fun _ ->
             let isNew = not (tcImports.IsAlreadyRegistered ilShortAssemName)
 
             if isNew then
                 tcImports.RegisterDll dllInfo
+                pendingCcus[ilShortAssemName] <- new Threading.ManualResetEventSlim()
 
             isNew)
+
+    member _.CompleteCcuRegistration ilShortAssemName =
+        let mutable registered = Unchecked.defaultof<Threading.ManualResetEventSlim>
+
+        if pendingCcus.TryRemove(ilShortAssemName, &registered) then
+            registered.Set()
+
+    /// Waits until the ccus of a registered binary are registered too. The registering thread needs tciLock,
+    /// so this must not run on behalf of a thread holding it.
+    member _.WaitForCcuRegistration ilShortAssemName =
+        match pendingCcus.TryGetValue ilShortAssemName with
+        | true, registered -> registered.Wait()
+        | _ -> ()
 
     member _.GetDllInfos() : ImportedBinary list =
         tciLock.AcquireLock(fun tcitok ->
@@ -2753,6 +2784,8 @@ and [<Sealed>] TcImports
                 }
 
             if not (tcImports.TryRegisterDll(ilShortAssemName, dllinfo)) then
+                if not (actsForTciLockHolder ()) then
+                    tcImports.WaitForCcuRegistration ilShortAssemName
 
                 let phase2 () =
                     [ tcImports.FindCcuInfo(ctok, m, ilShortAssemName, lookupOnly = true) ]
@@ -2760,17 +2793,20 @@ and [<Sealed>] TcImports
                 async { return phase2 () }
             else
                 let phase2 =
-                    if assemblyData.HasAnyFSharpSignatureDataAttribute then
-                        if not assemblyData.HasMatchingFSharpSignatureDataAttribute then
-                            errorR (Error(FSComp.SR.buildDifferentVersionMustRecompile fileName, m))
-                            tcImports.PrepareToImportReferencedILAssembly(ctok, m, fileName, dllinfo, ?shared = shared)
+                    try
+                        if assemblyData.HasAnyFSharpSignatureDataAttribute then
+                            if not assemblyData.HasMatchingFSharpSignatureDataAttribute then
+                                errorR (Error(FSComp.SR.buildDifferentVersionMustRecompile fileName, m))
+                                tcImports.PrepareToImportReferencedILAssembly(ctok, m, fileName, dllinfo, ?shared = shared)
+                            else
+                                try
+                                    tcImports.PrepareToImportReferencedFSharpAssembly(ctok, m, fileName, dllinfo, ?shared = shared)
+                                with e ->
+                                    error (Error(FSComp.SR.buildErrorOpeningBinaryFile (fileName, e.Message), m))
                         else
-                            try
-                                tcImports.PrepareToImportReferencedFSharpAssembly(ctok, m, fileName, dllinfo, ?shared = shared)
-                            with e ->
-                                error (Error(FSComp.SR.buildErrorOpeningBinaryFile (fileName, e.Message), m))
-                    else
-                        tcImports.PrepareToImportReferencedILAssembly(ctok, m, fileName, dllinfo, ?shared = shared)
+                            tcImports.PrepareToImportReferencedILAssembly(ctok, m, fileName, dllinfo, ?shared = shared)
+                    finally
+                        tcImports.CompleteCcuRegistration ilShortAssemName
 
                 async { return phase2 () }
 
@@ -2781,8 +2817,9 @@ and [<Sealed>] TcImports
 
             let runMethod computations =
                 match tcConfig.parallelReferenceResolution with
-                | ParallelReferenceResolution.On -> MultipleDiagnosticsLoggers.Parallel computations
-                | ParallelReferenceResolution.Off -> MultipleDiagnosticsLoggers.Sequential computations
+                // Another thread would wait for the tciLock this caller holds while it waits for them
+                | ParallelReferenceResolution.On when not (actsForTciLockHolder ()) -> MultipleDiagnosticsLoggers.Parallel computations
+                | _ -> MultipleDiagnosticsLoggers.Sequential computations
 
             let! assemblyData = nms |> List.map tryGetAssemblyData |> runMethod
 
@@ -2877,8 +2914,7 @@ and [<Sealed>] TcImports
                 if not (tryFile onRegistered dllPath) then
                     tryFile onRegistered (assemblyName + ".exe") |> ignore
 
-            // A thread holding tciLock (fixupOrphanCcus) must not wait for a gate whose owner waits for tciLock
-            if tciLock.IsHeldByCurrentThread then
+            if actsForTciLockHolder () then
                 load ignore
             else
                 // Held only until the load registers its ccus: fixing up their references can look up further
@@ -2899,6 +2935,8 @@ and [<Sealed>] TcImports
                         load release
                 finally
                     release ()
+
+                tcImports.WaitForCcuRegistration assemblyName
 
 #if !NO_TYPEPROVIDERS
     member tcImports.TryFindProviderGeneratedAssemblyByName(ctok, assemblyName: string) : Assembly option =
