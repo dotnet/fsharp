@@ -128,6 +128,49 @@ let rec IsILTypeByref inp =
     | ILType.Modified(_, _, nestedTy) -> IsILTypeByref nestedTy
     | _ -> false
 
+/// Does a call argument hold the address of a local or parameter of the method being generated, or of a field of one
+/// that is a struct: '&x', '&x.F', or a byref-like
+/// value that a constructor or method makes from '&x' given as an argument (not as its receiver), as in 'Span<int>(&x)'
+/// or its conversion to a ReadOnlySpan?
+/// A 'tail.' call permits the runtime to discard the frame that address points into, and a self call compiled as a
+/// branch reuses it. A made value counts even if its maker did not keep the address: the call site cannot tell.
+let ArgHoldsAddressOfLocal g (arg: Expr) =
+    let isAddressOfLocal expr =
+        match stripDebugPoints expr with
+        | Expr.Op(TOp.LValueOp(LAddrOf _, vref), _, _, _) -> not vref.IsCompiledAsTopLevel
+        | _ -> false
+
+    // The elements of a tuple are the arguments of an F# method that takes its arguments tupled
+    let untupled args =
+        args
+        |> List.collect (fun arg ->
+            match stripDebugPoints arg with
+            | Expr.Op(TOp.Tuple _, _, elems, _) -> elems
+            | _ -> [ arg ])
+
+    let rec holdsAddressOfLocal expr =
+        isAddressOfLocal expr
+        || match stripDebugPoints expr with
+           | Expr.Op(TOp.ILCall(_, _, _, isCtor, _, _, _, ilMethRef, _, _, _), _, args, m) as e when isByrefLikeTy g m (tyOfExpr g e) ->
+               let args =
+                   match args with
+                   | _receiver :: rest when ilMethRef.CallingConv.IsInstance && not isCtor -> rest
+                   | _ -> args
+
+               List.exists holdsAddressOfLocal args
+           | Expr.App(f, _, _, args, m) as e when isByrefLikeTy g m (tyOfExpr g e) ->
+               let args =
+                   match stripDebugPoints f, args with
+                   | Expr.Val(vref, _, _), _receiver :: rest when vref.IsInstanceMember -> rest
+                   | _ -> args
+
+               untupled args |> List.exists holdsAddressOfLocal
+           // The address of a field of a struct, given the address of the struct
+           | Expr.Op((TOp.ValFieldGetAddr _ | TOp.ILAsm([ I_ldflda _ ], _)), _, [ objAddr ], _) -> holdsAddressOfLocal objAddr
+           | _ -> false
+
+    untupled [ arg ] |> List.exists holdsAddressOfLocal
+
 let mainMethName = CompilerGeneratedName "main"
 
 /// Used to query custom attributes when emitting COM interop code.
@@ -4634,6 +4677,9 @@ and IsBranchTailcall (cenv: cenv) eenv (v: ValRef, tyargs, curriedArgs: _ list) 
 
          arityInfo.Length = curriedArgs.Length)
         &&
+        // a branch reuses this frame, so no argument may hold the address of one of its locals
+        not (curriedArgs |> List.exists (ArgHoldsAddressOfLocal g))
+        &&
         // no tailcall out of exception handler, etc.
         (match sequelIgnoringEndScopesAndDiscard sequel with
          | Return
@@ -4845,7 +4891,10 @@ and GenApp (cenv: cenv) cgbuf eenv (f, fty, tyargs, curriedArgs, m) sequel =
             let isTailCall =
                 if isNil laterArgs && not isSelfInit then
                     let isDllImport = IsValRefIsDllImport g vref
-                    let hasByrefArg = mspec.FormalArgTypes |> List.exists IsILTypeByref
+
+                    let hasByrefArg =
+                        mspec.FormalArgTypes |> List.exists IsILTypeByref
+                        || nowArgs |> List.exists (ArgHoldsAddressOfLocal g)
 
                     let makesNoCriticalTailcalls =
                         vref.MakesNoCriticalTailcalls
@@ -5025,6 +5074,7 @@ and CanTailcall
     ) =
 
     // Can't tailcall with a struct object arg since it involves a byref
+    // Can't tailcall with a byref argument, or one holding the address of a local (ArgHoldsAddressOfLocal)
     // Can't tailcall with a .NET 2.0 generic constrained call since it involves a byref
     // Can't tailcall when there are pinned locals since the stack frame must remain alive
     // Runtime-async methods forbid .tail according to the CLI spec.
@@ -5987,7 +6037,9 @@ and GenILCall
     (virt, valu, newobj, valUseFlags, isDllImport, ilMethRef: ILMethodRef, enclArgTys, methArgTys, argExprs, returnTys, m)
     sequel
     =
-    let hasByrefArg = ilMethRef.ArgTypes |> List.exists IsILTypeByref
+    let hasByrefArg =
+        ilMethRef.ArgTypes |> List.exists IsILTypeByref
+        || argExprs |> List.exists (ArgHoldsAddressOfLocal cenv.g)
 
     let isSuperInit =
         match valUseFlags with
@@ -9861,8 +9913,9 @@ and GenBindingAfterDebugPoint cenv cgbuf eenv bind isStateVar startMarkOpt =
         let storage = StorageForVal m vspec eenv
 
         match storage, rhsExpr with
-        // locals are zero-init, no need to initialize them, except if you are in a loop and the local is mutable.
-        | Local(_, realloc, _), Expr.Const(Const.Zero, _, _) when not realloc && not (eenv.isInLoop && vspec.IsMutable) ->
+        // locals are zero-init, no need to initialize them, except if SkipLocalsInit is active,
+        // or if you are in a loop and the local is mutable.
+        | Local(_, realloc, _), Expr.Const(Const.Zero, _, _) when eenv.initLocals && not realloc && not (eenv.isInLoop && vspec.IsMutable) ->
             CommitStartScope cgbuf startMarkOpt
         | _ ->
             GetStoreValCtxt cgbuf eenv vspec
@@ -10467,6 +10520,8 @@ and GenMethodForBinding
             // Replace the body of ValInline.PseudoVal "must inline" methods with a 'throw'
             // For witness-passing methods, don't do this if `isLegacy` flag specified
             // on the attribute. Older compilers
+            // An inline template that suspends outside a runtime-async body would run the suspension
+            // in an ordinary method when called directly, so it throws as well.
             let bodyExpr =
                 let hasNoDynInvocTrue =
                     ValHasWellKnownAttribute cenv.g WellKnownValAttributes.NoDynamicInvocationAttribute_True v
@@ -10474,9 +10529,15 @@ and GenMethodForBinding
                 let hasNoDynInvocFalse =
                     ValHasWellKnownAttribute cenv.g WellKnownValAttributes.NoDynamicInvocationAttribute_False v
 
+                let isSuspendingInlineTemplate =
+                    eenvForMeth.inInlineMethod
+                    && not isRuntimeAsync
+                    && ContainsSuspensionOutsideMarkers g body
+
                 if
                     (not generateWitnessArgs && (hasNoDynInvocTrue || hasNoDynInvocFalse))
                     || (generateWitnessArgs && hasNoDynInvocFalse)
+                    || isSuspendingInlineTemplate
                 then
                     let exnArg =
                         mkString cenv.g m (FSComp.SR.ilDynamicInvocationNotSupported (v.CompiledName g.CompilerGlobalState))
