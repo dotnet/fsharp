@@ -1585,9 +1585,7 @@ let emitMethodBodyDelta (request: MethodBodyDeltaRequest) =
             }
 
         try
-            use original =
-                new PEReader(ImmutableCollectionsMarshal.AsImmutableArray owned.Baseline.Image)
-
+            use original = new PEReader(owned.Baseline.Image)
             use fresh = new PEReader(ImmutableCollectionsMarshal.AsImmutableArray owned.Image)
             Ok(ValueSome(Emission(owned, original, fresh).Run updatedMethods))
         with Refused refusal ->
