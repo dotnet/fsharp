@@ -1468,7 +1468,7 @@ and [<Sealed>] TcImports
     let implicitLoadGates =
         ConcurrentDictionary<string, Threading.SemaphoreSlim>(StringComparer.Ordinal)
 
-    /// Binaries registered whose ccus are not yet, with an event set once they are
+    /// Registered binaries whose ccus are not registered yet, with an event set once they are
     let pendingCcus =
         ConcurrentDictionary<string, Threading.ManualResetEventSlim>(StringComparer.Ordinal)
 
