@@ -638,7 +638,14 @@ type CcuLoadFailureAction =
 type TcImportsLockToken() =
     interface LockToken
 
-type TcImportsLock = Lock<TcImportsLockToken>
+[<Sealed>]
+type TcImportsLock() =
+    let lockObj = obj ()
+
+    member _.AcquireLock f =
+        lock lockObj (fun () -> f (AssumeLockWithoutEvidence<TcImportsLockToken>()))
+
+    member _.IsHeldByCurrentThread = Threading.Monitor.IsEntered lockObj
 
 let RequireTcImportsLock (_tcitok: TcImportsLockToken, _thingProtected: 'T) = ()
 
@@ -1458,6 +1465,9 @@ and [<Sealed>] TcImports
         new TcImportsSafeDisposal(tciLock, disposeActions, disposeTypeProviderActions)
     //---- End protected by tciLock -------
 
+    let implicitLoadGates =
+        ConcurrentDictionary<string, Threading.SemaphoreSlim>(StringComparer.Ordinal)
+
     let mutable disposed = false // this doesn't need locking, it's only for debugging
     let mutable tcGlobals = None // this doesn't need locking, it's set during construction of the TcImports
 
@@ -1558,6 +1568,16 @@ and [<Sealed>] TcImports
             tcImportsWeak.SetDllInfos dllInfos
 #endif
             dllTable <- NameMap.add (getNameOfScopeRef dllInfo.ILScopeRef) dllInfo dllTable)
+
+    /// Registers dllInfo unless an assembly with this short name is registered already; false if it was.
+    member tcImports.TryRegisterDll(ilShortAssemName, dllInfo) =
+        tciLock.AcquireLock(fun _ ->
+            let isNew = not (tcImports.IsAlreadyRegistered ilShortAssemName)
+
+            if isNew then
+                tcImports.RegisterDll dllInfo
+
+            isNew)
 
     member _.GetDllInfos() : ImportedBinary list =
         tciLock.AcquireLock(fun tcitok ->
@@ -2539,7 +2559,8 @@ and [<Sealed>] TcImports
         phase2
 
     // NOTE: When used in the Language Service this can cause the transitive checking of projects. Hence it must be cancellable.
-    member tcImports.RegisterAndImportReferencedAssemblies(ctok, nms: AssemblyResolution list) =
+    /// onRegistered runs once every binary and ccu is registered, before any reference is fixed up.
+    member tcImports.RegisterAndImportReferencedAssemblies(ctok, nms: AssemblyResolution list, ?onRegistered: unit -> unit) =
         let frameworkLayer: SharedImportedCcus.FrameworkLayer =
             let layer = tcImports.KeyPinnedLayer
 
@@ -2718,28 +2739,26 @@ and [<Sealed>] TcImports
                     | _ -> None
                 | _ -> None
 
-            if tcImports.IsAlreadyRegistered ilShortAssemName then
+            let dllinfo =
+                {
+                    RawMetadata = assemblyData
+                    FileName = fileName
+#if !NO_TYPEPROVIDERS
+                    ProviderGeneratedAssembly = None
+                    IsProviderGenerated = false
+                    ProviderGeneratedStaticLinkMap = None
+#endif
+                    ILScopeRef = ilScopeRef
+                    ILAssemblyRefs = assemblyData.ILAssemblyRefs
+                }
+
+            if not (tcImports.TryRegisterDll(ilShortAssemName, dllinfo)) then
 
                 let phase2 () =
                     [ tcImports.FindCcuInfo(ctok, m, ilShortAssemName, lookupOnly = true) ]
 
                 async { return phase2 () }
             else
-                let dllinfo =
-                    {
-                        RawMetadata = assemblyData
-                        FileName = fileName
-#if !NO_TYPEPROVIDERS
-                        ProviderGeneratedAssembly = None
-                        IsProviderGenerated = false
-                        ProviderGeneratedStaticLinkMap = None
-#endif
-                        ILScopeRef = ilScopeRef
-                        ILAssemblyRefs = assemblyData.ILAssemblyRefs
-                    }
-
-                tcImports.RegisterDll dllinfo
-
                 let phase2 =
                     if assemblyData.HasAnyFSharpSignatureDataAttribute then
                         if not assemblyData.HasMatchingFSharpSignatureDataAttribute then
@@ -2789,6 +2808,8 @@ and [<Sealed>] TcImports
 
             let phase2s = resolved |> List.map (registerDll keys)
 
+            onRegistered |> Option.iter (fun f -> f ())
+
             fixupOrphanCcus ()
 
             let! ccuinfos = phase2s |> runMethod
@@ -2827,7 +2848,7 @@ and [<Sealed>] TcImports
         let tcConfig = tcConfigP.Get ctok
 
         if not lookupOnly && tcConfig.implicitlyResolveAssemblies then
-            let tryFile speculativeFileName =
+            let tryFile onRegistered speculativeFileName =
                 let foundFile =
                     tcImports.TryResolveAssemblyReference(
                         ctok,
@@ -2839,7 +2860,7 @@ and [<Sealed>] TcImports
                 | OkResult(warns, res) ->
                     ReportWarnings warns
 
-                    tcImports.RegisterAndImportReferencedAssemblies(ctok, res)
+                    tcImports.RegisterAndImportReferencedAssemblies(ctok, res, onRegistered)
                     |> Async.RunSynchronously
                     |> ignore
 
@@ -2848,14 +2869,36 @@ and [<Sealed>] TcImports
                     // Throw away warnings and errors - this is speculative loading
                     false
 
-            let dllPath =
-                tcImports.TryFindExistingFullyQualifiedPathBySimpleAssemblyName assemblyName
-                |> Option.defaultValue (assemblyName + ".dll")
+            let load onRegistered =
+                let dllPath =
+                    tcImports.TryFindExistingFullyQualifiedPathBySimpleAssemblyName assemblyName
+                    |> Option.defaultValue (assemblyName + ".dll")
 
-            if tryFile dllPath then
-                ()
+                if not (tryFile onRegistered dllPath) then
+                    tryFile onRegistered (assemblyName + ".exe") |> ignore
+
+            // A thread holding tciLock (fixupOrphanCcus) must not wait for a gate whose owner waits for tciLock
+            if tciLock.IsHeldByCurrentThread then
+                load ignore
             else
-                tryFile (assemblyName + ".exe") |> ignore
+                // Held only until the load registers its ccus: fixing up their references can look up further
+                // assemblies on other threads, which must not wait for this gate
+                let gate =
+                    implicitLoadGates.GetOrAdd(assemblyName, fun _ -> new Threading.SemaphoreSlim(1, 1))
+
+                let held = ref 1
+
+                let release () =
+                    if Threading.Interlocked.Exchange(&held.contents, 0) = 1 then
+                        gate.Release() |> ignore
+
+                gate.Wait()
+
+                try
+                    if not (tcImports.IsAlreadyRegistered assemblyName) then
+                        load release
+                finally
+                    release ()
 
 #if !NO_TYPEPROVIDERS
     member tcImports.TryFindProviderGeneratedAssemblyByName(ctok, assemblyName: string) : Assembly option =
