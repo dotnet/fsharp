@@ -311,15 +311,22 @@ type internal FsiRpcTarget
 
         try
             values.Clear()
+            // Stays zero if the event loop fails before it evaluates: the session still has the length of the last input.
+            let executedLength = ref 0
 
             let outcome, diagnostics =
-                evaluateOnEventLoop (fun () -> fsiSession.EvalInteractionNonThrowing(prefix + code, scriptPath, cancellation.Token))
+                evaluateOnEventLoop (fun () ->
+                    let result =
+                        fsiSession.EvalInteractionNonThrowing(prefix + code, scriptPath, cancellation.Token)
+
+                    executedLength.Value <- fsiSession.ExecutedLength
+                    result)
 
             flushConsole ()
             let struct (references, sourceFiles) = fsiSession.TakeLoadedInputs()
 
             { toExecutionResult outcome diagnostics (values.ToArray()) cancellation.IsCancellationRequested with
-                executedCode = code.Substring(0, max 0 (fsiSession.ExecutedLength - prefix.Length))
+                executedCode = code.Substring(0, max 0 (executedLength.Value - prefix.Length))
                 references = references
                 sourceFiles = sourceFiles
             }

@@ -1624,7 +1624,8 @@ type FsiDynamicCompilerState =
         // Why is this not in FsiOptions?
         timing: bool
         debugBreak: bool
-        // Part of the state, so that an interaction that fails drops its own.
+        // Part of the state, so that an interaction that fails drops its own. Only the JSON-RPC server takes them, so
+        // other sessions leave them empty.
         loadedReferences: ImmutableArray<string>
         loadedSourceFiles: ImmutableArray<string>
     }
@@ -2810,7 +2811,11 @@ type internal FsiDynamicCompiler
         let istate =
             { addCcusToIncrementalEnv istate asms with
                 tcState = tcState.NextStateAfterIncrementalFragment(tcEnv)
-                loadedReferences = istate.loadedReferences.AddRange(resolutions |> Seq.map _.resolvedPath)
+                loadedReferences =
+                    if fsiOptions.IsJsonRpcServer then
+                        istate.loadedReferences.AddRange(resolutions |> Seq.map _.resolvedPath)
+                    else
+                        istate.loadedReferences
             }
 
         istate
@@ -3047,9 +3052,12 @@ type internal FsiDynamicCompiler
             let istate =
                 fsiDynamicCompiler.EvalParsedSourceFiles(ctok, diagnosticsLogger, istate, inputs, m)
 
-            { istate with
-                loadedSourceFiles = istate.loadedSourceFiles.AddRange sourceFiles
-            }
+            if fsiOptions.IsJsonRpcServer then
+                { istate with
+                    loadedSourceFiles = istate.loadedSourceFiles.AddRange sourceFiles
+                }
+            else
+                istate
 
     member _.GetBoundValues istate =
         let cenv =
