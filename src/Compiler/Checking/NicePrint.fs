@@ -225,7 +225,7 @@ module internal PrintUtilities =
                     match genericArgsL with
                     | [] -> wordL (tagUnknownEntity segment)
                     | _ ->
-                        wordL (tagUnknownEntity (segment.Substring(0, segment.IndexOf('`'))))
+                        wordL (tagUnknownEntity (DemangleGenericTypeName segment))
                         ^^ SepL.leftAngle ^^ sepListL SepL.comma genericArgsL ^^ RightL.rightAngle
 
                 let pathL =
@@ -573,8 +573,6 @@ module PrintTypes =
 
         // let stat = if memFlags.IsFinal then stat ++ wordL "final" else stat in
         stat
-
-    let private genericArityRegex = System.Text.RegularExpressions.Regex(@"\`\d+")
 
     /// Layout a single attribute arg, following the cases of 'gen_attr_arg' in ilxgen.fs
     /// This is the subset of expressions we display in the NicePrint pretty printer
@@ -1010,24 +1008,27 @@ module PrintTypes =
         | TType_app (tc, args, nullness) ->
             let prefix, denv = usePrefix denv tc
             let demangledCompilationPathOpt, args =
-                // Only IL types have enclosing generic types; F# module names may contain `N too.
-                let path = if tc.IsILTycon then tc.CompilationPath.DemangledPath else []
-                // Foo`3 indicates that there are three parameters in args that belong to this segment.
-                let arityOf (segment: string) =
-                    let m = genericArityRegex.Match(segment)
-                    if m.Success then int (m.Value.Substring 1) else 0
-                let arities = path |> List.map arityOf
-                let enclosingArgCount = List.sum arities
-                if enclosingArgCount = 0 || enclosingArgCount > args.Length then
-                    None, args
-                else
-                    let path, rest =
-                        (args, List.zip path arities)
-                        ||> List.mapFold (fun rest (segment, arity) ->
-                            let genericArgsL = List.take arity rest |> List.map (layoutTypeWithInfoAndPrec denv env 2)
-                            (segment, genericArgsL), List.skip arity rest)
+                let path = tc.CompilationPath.DemangledPath
+                match tc.TypeReprInfo with
+                | TILObjectRepr(TILObjectReprData(_, (_ :: _ as enclosingTypeDefs), _)) when path.Length >= enclosingTypeDefs.Length ->
+                    // IL nested types repeat the generic parameters of their enclosing types.
+                    let enclosingArities, enclosingArgCount =
+                        (0, enclosingTypeDefs)
+                        ||> List.mapFold (fun outerCount tdef ->
+                            let count = tdef.GenericParams.Length
+                            max 0 (count - outerCount), max outerCount count)
+                    if enclosingArgCount = 0 || enclosingArgCount > args.Length then
+                        None, args
+                    else
+                        let arities = List.replicate (path.Length - enclosingTypeDefs.Length) 0 @ enclosingArities
+                        let path, rest =
+                            (args, List.zip path arities)
+                            ||> List.mapFold (fun rest (segment, arity) ->
+                                let genericArgsL = List.take arity rest |> List.map (layoutTypeWithInfoAndPrec denv env 2)
+                                (segment, genericArgsL), List.skip arity rest)
 
-                    Some path, rest
+                        Some path, rest
+                | _ -> None, args
 
             let part1 =
                 layoutTypeAppWithInfoAndPrec
@@ -1164,12 +1165,13 @@ module PrintTypes =
         ^^
         wordL rightAngle
 
-    let typarCountOfTypes g tys = (freeInTypesLeftToRight g false tys).Length
+    let typarCountOf g tys (cxs: (Typar * TyparConstraint) list) =
+        freeInTypesLeftToRight g false tys @ List.map fst cxs |> ListSet.setify typarEq |> List.length
 
     /// Layout a single type used as the type of a member or value
     let layoutTopType denv env argInfos retTy cxs =
         let retTyL = layoutReturnType denv env retTy
-        let typarCount = typarCountOfTypes denv.g (retTy :: List.collect (List.map fst) argInfos)
+        let typarCount = typarCountOf denv.g (retTy :: List.collect (List.map fst) argInfos) cxs
         let cxsL = layoutConstraintsWithInfo denv env typarCount cxs
         match argInfos with
         | [] -> retTyL --- cxsL
@@ -1210,7 +1212,7 @@ module PrintTypes =
         let env = SimplifyTypes.CollectInfo true (prettyRetTy :: prettyTys) cxs
         let prettyTysL = List.map (layoutTypeWithInfo denv env) prettyTys
         let prettyRetTyL = layoutTopType denv env [[]] prettyRetTy []
-        prettyTyparInst, (prettyTys, prettyRetTy), (prettyTysL, prettyRetTyL), layoutConstraintsWithInfo denv env (typarCountOfTypes denv.g (prettyRetTy :: prettyTys)) env.postfixConstraints
+        prettyTyparInst, (prettyTys, prettyRetTy), (prettyTysL, prettyRetTyL), layoutConstraintsWithInfo denv env (typarCountOf denv.g (prettyRetTy :: prettyTys) env.postfixConstraints) env.postfixConstraints
 
     let prettyLayoutOfTopTypeInfoAux denv prettyArgInfos prettyRetTy cxs =
         let env = SimplifyTypes.CollectInfo true (prettyRetTy :: List.collect (List.map fst) prettyArgInfos) cxs
@@ -1313,7 +1315,7 @@ module PrintTypes =
             argInfos, retTy, genParamTys, typarsAndCxs
 
         let env = SimplifyTypes.CollectInfo true (List.collect (List.map fst) [argInfos]) cxs
-        let typarCount = typarCountOfTypes denv.g (retTy :: genParamTys @ List.map fst argInfos)
+        let typarCount = typarCountOf denv.g (retTy :: genParamTys @ List.map fst argInfos) env.postfixConstraints
         let cxsL = layoutConstraintsWithInfo denv env typarCount env.postfixConstraints
 
         (List.foldBack (---) (layoutCurriedArgInfos denv env [argInfos]) cxsL,
@@ -1323,7 +1325,7 @@ module PrintTypes =
     let prettyLayoutOfType denv ty =
         let ty, cxs = PrettyTypes.PrettifyType denv.g ty
         let env = SimplifyTypes.CollectInfo true [ty] cxs
-        let cxsL = layoutConstraintsWithInfo denv env (typarCountOfTypes denv.g [ty]) env.postfixConstraints
+        let cxsL = layoutConstraintsWithInfo denv env (typarCountOf denv.g [ty] env.postfixConstraints) env.postfixConstraints
         layoutTypeWithInfoAndPrec denv env 2 ty --- cxsL
 
     let prettyLayoutOfTrait denv traitInfo =
@@ -2975,7 +2977,7 @@ let layoutOfParamData denv paramData = InfoMemberPrinting.layoutParamData denv p
 let layoutExnDef denv infoReader x = x |> TastDefinitionPrinting.layoutExnDefn denv infoReader
 
 let richTextOfTyparConstraints denv x =
-    let typarCount = x |> List.map fst |> ListSet.setify typarEq |> List.length
+    let typarCount = PrintTypes.typarCountOf denv.g [] x
     x |> PrintTypes.layoutConstraintsWithInfo denv SimplifyTypes.typeSimplificationInfo0 typarCount |> toRichText
 
 let stringOfTyparConstraints denv x = (richTextOfTyparConstraints denv x).Text

@@ -429,6 +429,8 @@ exception E of x: (int * int) * y: int
 [<InlineData("let h{caret}<'a, 'b, 'c when 'a : not struct and 'b : equality and 'c : (new: unit -> 'c)> (x: 'a) (y: 'b) (z: 'c) = ()",
              "val h: x: 'a -> y: 'b -> z: 'c -> unit (requires 'a: not struct and 'b: equality and 'c: (new: unit -> 'c))")>]
 [<InlineData("let k{caret} (x: 'a) (y: 'b) = (x = x)", "val k: x: 'a -> y: 'b -> bool (requires 'a: equality)")>]
+[<InlineData("let u{caret}<'a, 'b when 'a : equality and 'b : comparison> (x: 'a) = ()",
+             "val u<'a,'b (requires 'a: equality and 'b: comparison)> : x: 'a -> unit (requires 'a: equality and 'b: comparison)")>]
 [<InlineData("type T2{caret}<'a, 'b when 'a : equality>() = class end", "type T2<'a,'b (requires 'a: equality)> =\n  new: unit -> T2<'a,'b>")>]
 [<InlineData("let s{caret} (x: 'a) = (x = x)", "val s: x: 'a -> bool (requires equality)")>]
 #if NETCOREAPP
