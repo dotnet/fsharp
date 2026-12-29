@@ -1854,10 +1854,24 @@ type K<'T>() =
     member _.R() = K<'T>.P 0
 
 printfn "%d" (K<int>().R())
-""", "5";
-          // Protected and private protected members of an IL base class
-          for memberAccess, expected in [ "ProtF", "11"; "ProtM()", "12"; "PrivProtF", "13"; "PrivProtM()", "14" ] do
-              ($"""
+""", "5" ]
+        // The prepared body of an inline function, reused in members of both kinds in either order
+        @ [ for first, second in [ "N", "K<'T>"; "K<'T>", "N" ] do
+                ($"""
+let inline f (x: ^a) = [x; x + x] |> List.sum
+let inline g (x: ^a) = ([1; 2] |> List.sum) + int x
+
+type {first}() =
+    member _.M() = f 1 + g 0
+
+type {second}() =
+    member _.M() = f 1 + g 0
+
+printfn "%%d %%d" (N().M()) (K<int>().M())
+""", "6 6") ]
+        // Protected and private protected members of an IL base class
+        @ [ for memberAccess, expected in [ "ProtF", "11"; "ProtM()", "12"; "PrivProtF", "13"; "PrivProtM()", "14" ] do
+                ($"""
 type D<'U>() =
     inherit ProtectedBase.B()
     static member inline private P (x: ^T) = ProtectedBase.B.{memberAccess} + int x
@@ -1902,6 +1916,26 @@ namespace ProtectedBase {
         |> withStdOutContains expected
 
     [<Theory; InlineData(true); InlineData(false)>]
+    let ``Local function calling a private protected member compiles`` (realsig: bool) =
+        FSharp """
+module GenericClassTest
+
+type D<'U>() =
+    inherit ProtectedBase.B()
+    member _.R() =
+        let f () = ProtectedBase.B.PrivProtM()
+        f () + 10
+"""
+        |> withName "GenericClassTest"
+        |> withDebug
+        |> withNoOptimize
+        |> withRealInternalSignature realsig
+        |> withReferences [ protectedBase ]
+        |> asLibrary
+        |> compile
+        |> shouldSucceed
+
+    [<Theory; InlineData(true); InlineData(false)>]
     let ``Inline call to member made private by signature runs`` (realsig: bool) =
         let impl =
             FsSource """
@@ -1933,14 +1967,24 @@ type C<'T> =
         |> withStdOutContains "3"
 
     [<Theory; InlineData(true); InlineData(false)>]
-    let ``Inline call in non-generic class member does not run file initialization`` (realsig: bool) =
+    let ``Inline call in class member does not run file initialization`` (realsig: bool) =
         let lib =
             FSharp """
 module Lib
 
 let boom : int = failwith "boom"
 
+let inline f (x: ^a) = [x; x + x] |> List.sum
+
+type K<'T>() =
+    member _.M() = f 1
+    member _.L() = [1; 2] |> List.sum
+
 type N() =
+    member _.M() = f 1
+    member _.L() = [1; 2] |> List.sum
+
+type U<[<Measure>] 'u>() =
     member _.M() = [1; 2] |> List.sum
 """
             |> withName "InitLib"
@@ -1949,7 +1993,7 @@ type N() =
             |> withRealInternalSignature realsig
             |> asLibrary
 
-        FSharp """printfn "N %d" (Lib.N().M())"""
+        FSharp """printfn "R %d %d %d %d %d" (Lib.N().M()) (Lib.N().L()) (Lib.K<int>().M()) (Lib.K<int>().L()) (Lib.U<1>().M())"""
         |> withDebug
         |> withNoOptimize
         |> withRealInternalSignature realsig
@@ -1957,7 +2001,7 @@ type N() =
         |> asExe
         |> compileAndRun
         |> shouldSucceed
-        |> withStdOutContains "N 3"
+        |> withStdOutContains "R 3 3 3 3 3"
 
     [<Fact>]
     let ``Resumable 01`` () =
