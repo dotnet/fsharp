@@ -110,7 +110,8 @@ class TraceAdapterTests(unittest.TestCase):
                 self.assertEqual(trace.read_bytes(), payload)
                 self.assertEqual(hashlib.sha256(trace.read_bytes()).hexdigest(), digest)
                 self.assertIn("Trace output must not already exist", result.stderr)
-                self.assertFalse(list(self.work.glob("*.etlx*")))
+                self.assertEqual({p.name for p in self.work.iterdir()},
+                                 {trace.name} | ({Path(output).name} if alias else set()))
                 for path in (hardlink, symlink):
                     if os.path.lexists(path):
                         os.unlink(path)
