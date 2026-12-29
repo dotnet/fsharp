@@ -571,12 +571,6 @@ module List =
 
         res
 
-    let rec tryLastV (l: 'T list) =
-        match l with
-        | [] -> ValueNone
-        | [ last ] -> ValueSome last
-        | _ :: rest -> tryLastV rest
-
     let inline lengthsEqAndForall2 ([<InlineIfLambda>] p) l1 l2 =
         List.length l1 = List.length l2 && ListInline.forall2 p l1 l2
 

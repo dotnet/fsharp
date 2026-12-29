@@ -38,7 +38,7 @@ type internal InteractiveHistory =
         Source: string
         /// In the order they take effect. A repeated one counts again, because it changes what shadows what.
         Opens: ImmutableArray<string>
-        /// The #I and #i directives, which say where later directives search.
+        /// The #I and #i directives, which say where later directives search. A relative #I is resolved already.
         SearchPaths: ImmutableArray<string>
         References: ImmutableArray<string>
         /// The files the interactions loaded with #load, in compilation order.
@@ -107,14 +107,24 @@ module internal InteractiveHistory =
         interactions.Add(String.Concat(String(' ', startColumn).AsSpan(), text.AsSpan start))
         interactions.MoveToImmutable()
 
-    /// Appends the interaction as a module. Its last expression, if it starts at itStart, becomes the value of `it`.
+    /// The expression whose value F# Interactive binds to `it`. A directive splits an interaction into groups. The last
+    /// one may end with the expression, an earlier one has to be nothing else.
+    let rec private tryFindIt found group declarations =
+        match declarations, group with
+        | [], SynModuleDecl.Expr(_, range) :: _ -> ValueSome range
+        | [], _ -> found
+        | SynModuleDecl.HashDirective _ :: rest, [ SynModuleDecl.Expr(_, range) ] -> tryFindIt (ValueSome range) [] rest
+        | SynModuleDecl.HashDirective _ :: rest, _ -> tryFindIt found [] rest
+        | declaration :: rest, _ -> tryFindIt found (declaration :: group) rest
+
+    /// Appends the interaction as a module. The expression at itRange becomes the value of `it`.
     let private appendModule
         (source: StringBuilder)
         (name: string)
         (code: string)
         (directiveLines: HashSet<int>)
         column
-        (itStart: pos voption)
+        (itRange: range voption)
         =
         source.Append("module ").Append(name).Append(" =\n") |> ignore
         let mutable line = 1
@@ -128,26 +138,33 @@ module internal InteractiveHistory =
 
             // The indentation also lands in multi-line strings. Only their types matter here.
             if not (directiveLines.Contains line) then
-                match itStart with
-                | ValueSome itStart when line = itStart.Line ->
+                match itRange with
+                | ValueSome it when line = it.StartLine ->
                     source
                         // A comment can precede the expression on its line.
                         .Append(' ', 4)
-                        .Append(code, start, itStart.Column)
+                        .Append(code, start, it.StartColumn)
                         .Append('\n')
                         .Append(' ', 4 + column)
                         .Append("let it =\n")
-                        .Append(' ', 8 + itStart.Column)
-                        .Append(code, start + itStart.Column, length - itStart.Column)
+                        .Append(' ', 8 + it.StartColumn)
+                        .Append(code, start + it.StartColumn, length - it.StartColumn)
                     |> ignore
-                | ValueSome itStart when line > itStart.Line -> source.Append(' ', 8).Append(code, start, length) |> ignore
+                | ValueSome it when line > it.StartLine && line <= it.EndLine -> source.Append(' ', 8).Append(code, start, length) |> ignore
                 | _ -> source.Append(' ', 4).Append(code, start, length) |> ignore
 
             source.Append('\n') |> ignore
             line <- line + 1
             start <- start + length + 1
 
-    let private addInteraction (checker: FSharpChecker) (options: FSharpParsingOptions) (source: StringBuilder) history (code: string) =
+    let private addInteraction
+        (checker: FSharpChecker)
+        (options: FSharpParsingOptions)
+        workingDirectory
+        (source: StringBuilder)
+        history
+        (code: string)
+        =
         async {
             let text = SourceText.ofString code
             let! parsed = checker.ParseFile(options.SourceFiles[0], text, options, cache = false)
@@ -169,10 +186,13 @@ module internal InteractiveHistory =
             for declaration in declarations do
                 match declaration with
                 // F# Interactive has carried the directive out. Its effect is in the references and the source files.
-                | SynModuleDecl.HashDirective(ParsedHashDirective(ident = name), range) ->
-                    match name with
-                    | "I"
-                    | "i" -> searchPaths.Add(text.GetSubTextFromRange range)
+                | SynModuleDecl.HashDirective(ParsedHashDirective(name, arguments, _), range) ->
+                    match name, arguments with
+                    // Relative to the session, while the directives of an input are relative to its own directory.
+                    | "I", [ ParsedHashDirectiveArgument.String(value = path) ] ->
+                        let path = Path.Combine(workingDirectory, path.Trim()).Replace("\"", "\"\"")
+                        searchPaths.Add $"#I @\"{path}\""
+                    | ("I" | "i"), _ -> searchPaths.Add(text.GetSubTextFromRange range)
                     | _ -> ()
 
                     directiveLines.UnionWith(seq { range.StartLine .. range.EndLine })
@@ -191,12 +211,7 @@ module internal InteractiveHistory =
             match column with
             | ValueNone -> return history
             | ValueSome column ->
-                let itStart =
-                    match List.tryLastV declarations with
-                    | ValueSome(SynModuleDecl.Expr(_, range)) -> ValueSome range.Start
-                    | _ -> ValueNone
-
-                appendModule source name code directiveLines column itStart
+                appendModule source name code directiveLines column (tryFindIt ValueNone [] declarations)
 
                 for line in opens do
                     source.Append(line).Append('\n') |> ignore
@@ -209,14 +224,14 @@ module internal InteractiveHistory =
         }
 
     /// Adds an input that ran to completion.
-    let add checker options code (references: ImmutableArray<string>) (sourceFiles: ImmutableArray<string>) history =
+    let add checker options workingDirectory code (references: ImmutableArray<string>) (sourceFiles: ImmutableArray<string>) history =
         async {
             // Only what is new: the source so far is long, and a builder would copy it twice.
             let source = StringBuilder()
             let mutable history = history
 
             for interaction in interactions options code do
-                let! next = addInteraction checker options source history interaction
+                let! next = addInteraction checker options workingDirectory source history interaction
                 history <- next
 
             return
@@ -253,6 +268,7 @@ type private InteractiveSession =
     {
         /// The history has no file on disk: its content only lives in the workspace.
         HistoryPath: string
+        WorkingDirectory: string
         ParsingOptions: FSharpParsingOptions
         Options: string[]
         /// The references and options of an empty script, once they are known.
@@ -382,6 +398,7 @@ type InteractiveSessions
                 workspace.Files.Close(Uri session.HistoryPath)
         | _ -> ()
 
+    /// False if there is no such session.
     let update id change =
         lock gate (fun () ->
             match sessions.TryGetValue id with
@@ -389,7 +406,10 @@ type InteractiveSessions
                 let session = change session
                 sessions[id] <- session
                 registerAllLocked session
-            | _ -> logger.LogWarning("Unknown F# Interactive session.", [| id :> obj |]))
+                true
+            | _ ->
+                logger.LogWarning("Unknown F# Interactive session.", [| id :> obj |])
+                false)
 
     /// Finds the references and files of a script in the background, and gives them to the session.
     let resolveScript
@@ -481,6 +501,9 @@ type InteractiveSessions
 
     /// Starts a session, or starts it over after a reset. The inputs of the earlier one are forgotten.
     member _.Start(id: string, workingDirectory: string, options: ImmutableArray<string>) =
+        // Fails without a directory, so it comes before the earlier session ends.
+        let emptyScriptPath = Path.Combine(workingDirectory, "stdin.fsx")
+
         let historyPath =
             Path.Combine(Path.GetTempPath(), "fsi-session-" + Guid.NewGuid().ToString("N"), "History.fsx")
 
@@ -495,6 +518,7 @@ type InteractiveSessions
         let session =
             {
                 HistoryPath = historyPath
+                WorkingDirectory = workingDirectory
                 ParsingOptions = parsingOptions
                 Options = Seq.toArray options
                 EmptyScript = ValueNone
@@ -507,14 +531,15 @@ type InteractiveSessions
             sessions[id] <- session)
 
         // Inputs only get lexical colours until then.
-        resolveScript id session (Path.Combine(workingDirectory, "stdin.fsx")) "" (fun script current ->
+        resolveScript id session emptyScriptPath "" (fun script current ->
             { current with
                 EmptyScript = ValueSome script
             })
 
     member _.End(id: string) = lock gate (fun () -> endLocked id)
 
-    /// Makes a document an input of the session. The client may have opened the document already.
+    /// Makes a document an input of the session. The client may have opened the document already. False if there is no
+    /// such session.
     member _.AddInput(id: string, uri: Uri) =
         let path = uri.LocalPath
 
@@ -544,7 +569,13 @@ type InteractiveSessions
             | true, session ->
                 let! history =
                     session.History
-                    |> InteractiveHistory.add workspace.Checker session.ParsingOptions (code.Replace("\r\n", "\n")) references sourceFiles
+                    |> InteractiveHistory.add
+                        workspace.Checker
+                        session.ParsingOptions
+                        session.WorkingDirectory
+                        (code.Replace("\r\n", "\n"))
+                        references
+                        sourceFiles
 
                 update id (fun session ->
                     // The search paths may be new.
@@ -553,6 +584,7 @@ type InteractiveSessions
                         match input.Text with
                         | ValueSome text -> setText id session path text
                         | ValueNone -> session))
+                |> ignore
             | _ -> logger.LogWarning("Unknown F# Interactive session.", [| id :> obj |])
         }
 
