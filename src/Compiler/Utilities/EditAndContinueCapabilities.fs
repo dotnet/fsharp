@@ -84,9 +84,9 @@ type internal EditAndContinueCapabilities private (capabilities: ImmutableHashSe
                     |> fun capabilities -> capabilities.Add EditAndContinueCapability.AddStaticFieldToExistingType
                     |> fun capabilities -> capabilities.Add EditAndContinueCapability.AddInstanceFieldToExistingType
                 | _ ->
-                    match Map.tryFind name capabilitiesByName with
-                    | Some capability -> acc.Add capability
-                    | None -> acc)
+                    match capabilitiesByName.TryGetValue name with
+                    | true, capability -> acc.Add capability
+                    | _ -> acc)
 
         if parsed.IsEmpty then
             baselineOnly
