@@ -11,8 +11,8 @@ type SemanticClassificationView =
     /// Iterate through the stored SemanticClassificationItem entries from the store and apply the passed function on each entry.
     member ForEach: (SemanticClassificationItem -> unit) -> unit
 
-/// Stores a list of semantic classification key strings and their ranges in a memory mapped file.
-/// Provides a view to iterate over the contents of the file.
+/// Stores a list of semantic classification key strings and their ranges.
+/// Provides a view to iterate over the contents of the store.
 [<Sealed>]
 type internal SemanticClassificationKeyStore =
     interface IDisposable
