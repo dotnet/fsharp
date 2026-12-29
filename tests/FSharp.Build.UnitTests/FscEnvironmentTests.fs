@@ -33,8 +33,10 @@ let private createLibrary extraProperties =
 let private build userEnvironment arguments directory =
     let unsetTuning =
         [ for name in [ "DOTNET_TieredPGO"; "COMPlus_TieredPGO"; "DOTNET_TC_CallCountingDelayMs"; "COMPlus_TC_CallCountingDelayMs" ] -> name, "" ]
+    // fscToolEnvironment matches MSBuild's English log header.
+    let uiLanguage = [ "DOTNET_CLI_UI_LANGUAGE", "en" ]
     let exitCode, stdout, stderr =
-        Commands.executeProcessWithEnvironment [ yield! unsetTuning; yield! userEnvironment ] initialConfig.DotNetExe $"build -v:d --disable-build-servers {arguments}" directory
+        Commands.executeProcessWithEnvironment [ yield! unsetTuning; yield! uiLanguage; yield! userEnvironment ] initialConfig.DotNetExe $"build -v:d --disable-build-servers {arguments}" directory
     Assert.True((exitCode = 0), stdout + stderr)
     stdout
 
@@ -49,15 +51,18 @@ let private fscToolEnvironment (log: string) =
         |> Array.toList
 
 [<Theory>]
-[<InlineData("", "", "", "DOTNET_TieredPGO=0;DOTNET_TC_CallCountingDelayMs=0")>]
-[<InlineData("DOTNET_TieredPGO", "1", "", "DOTNET_TC_CallCountingDelayMs=0")>]
-[<InlineData("COMPlus_TC_CallCountingDelayMs", "100", "", "DOTNET_TieredPGO=0")>]
-[<InlineData("", "", "<FscRuntimeTuning>false</FscRuntimeTuning>", "")>]
-[<InlineData("", "", "<FscEnvironmentVariables>FOO=1</FscEnvironmentVariables>", "FOO=1;DOTNET_TieredPGO=0;DOTNET_TC_CallCountingDelayMs=0")>]
-[<InlineData("", "", "<FscRuntimeTuning>false</FscRuntimeTuning><FscEnvironmentVariables>FOO=1</FscEnvironmentVariables>", "FOO=1")>]
-let ``Fsc receives runtime tuning variables the user has not set`` (userVariable: string, userValue: string, extraProperties: string, expected: string) =
+[<InlineData("", "", "", "", "DOTNET_TieredPGO=0;DOTNET_TC_CallCountingDelayMs=0")>]
+[<InlineData("DOTNET_TieredPGO", "1", "", "", "DOTNET_TC_CallCountingDelayMs=0")>]
+[<InlineData("COMPlus_TC_CallCountingDelayMs", "100", "", "", "DOTNET_TieredPGO=0")>]
+[<InlineData("", "", "<FscRuntimeTuning>false</FscRuntimeTuning>", "", "")>]
+[<InlineData("", "", "<FscEnvironmentVariables>FOO=1</FscEnvironmentVariables>", "", "FOO=1;DOTNET_TieredPGO=0;DOTNET_TC_CallCountingDelayMs=0")>]
+[<InlineData("", "", "<FscRuntimeTuning>false</FscRuntimeTuning><FscEnvironmentVariables>FOO=1</FscEnvironmentVariables>", "", "FOO=1")>]
+[<InlineData("", "", "<FscEnvironmentVariables>DOTNET_TieredPGO=1</FscEnvironmentVariables>", "", "DOTNET_TieredPGO=1;DOTNET_TC_CallCountingDelayMs=0")>]
+[<InlineData("", "", "<FscEnvironmentVariables>COMPlus_TieredPGO=1;COMPlus_TC_CallCountingDelayMs=100</FscEnvironmentVariables>", "", "COMPlus_TieredPGO=1;COMPlus_TC_CallCountingDelayMs=100")>]
+[<InlineData("", "", "", "-p:FscEnvironmentVariables=FOO=1", "FOO=1;DOTNET_TieredPGO=0;DOTNET_TC_CallCountingDelayMs=0")>]
+let ``Fsc receives runtime tuning variables the user has not set`` (userVariable: string, userValue: string, extraProperties: string, arguments: string, expected: string) =
     let environment = if userVariable = "" then [] else [ userVariable, userValue ]
-    let log = createLibrary extraProperties |> build environment ""
+    let log = createLibrary extraProperties |> build environment arguments
     Assert.Equal<string list>(expected.Split([| ';' |], StringSplitOptions.RemoveEmptyEntries) |> Array.toList, fscToolEnvironment log)
 
 [<Fact>]
