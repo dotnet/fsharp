@@ -90,7 +90,7 @@ Make the smallest change in `src/Compiler` that addresses it. Then:
 
 1. Rebuild the compiler: `./.dotnet/dotnet build src/fsc/fscProject/fsc.fsproj -c Release`.
 2. Run the tests that cover the changed code, e.g.
-   `./.dotnet/dotnet test tests/FSharp.Compiler.ComponentTests -c Release --filter-class "<area>*"`.
+   `./.dotnet/dotnet test --project tests/FSharp.Compiler.ComponentTests -c Release -- --filter-class "<area>*"`.
 3. Measure noise, then the change. Both arms compile the same sources, so the comparison is fair
    even though the workload includes your edit.
 
@@ -101,8 +101,8 @@ Make the smallest change in `src/Compiler` that addresses it. Then:
    ```
 
 Keep the change only if the tests pass and the candidate's improvement in elapsed time or peak RSS
-is clearly larger than the A/A difference. Otherwise revert it, record why in the notes, and either
-try the next hot spot or stop.
+is clearly larger than the A/A difference. Otherwise revert it and record why in the notes. Try
+another hot spot only if fewer than 150 minutes have passed since you started; then go to step 4.
 
 ## 4. Report
 
