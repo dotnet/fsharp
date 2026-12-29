@@ -3634,6 +3634,7 @@ type FsiStdinLexerProvider
         fsiConsoleInput: FsiConsoleInput,
         fsiConsoleOutput: FsiConsoleOutput,
         fsiOptions: FsiCommandLineOptions,
+        fsiInterruptController: FsiInterruptController,
         lexResourceManager: LexResourceManager
     ) =
 
@@ -3708,10 +3709,24 @@ type FsiStdinLexerProvider
         let lexbuf =
             match fsiConsoleInput.TryGetConsole() with
             | Some console when fsiOptions.EnableConsoleKeyProcessing && not fsiOptions.UseServerPrompt ->
-                LexbufFromLineReader fsiStdinSyphon (fun () ->
-                    match fsiConsoleInput.TryGetFirstLine() with
-                    | Some firstLine -> firstLine
-                    | None -> console ())
+                let rec lexbuf: UnicodeLexing.Lexbuf =
+                    LexbufFromLineReader fsiStdinSyphon (fun () ->
+                        let line: string | null =
+                            match fsiConsoleInput.TryGetFirstLine() with
+                            | Some firstLine -> firstLine
+                            | None ->
+                                fsiInterruptController.FsiInterruptStdinState <- StdinNormal
+                                console ()
+
+                        match line with
+                        | Null when fsiInterruptController.FsiInterruptStdinState = StdinEOFPermittedBecauseCtrlCRecentlyPressed ->
+                            // Ctrl+C at the prompt: abandon the unfinished interaction before the parser sees an end of input.
+                            // The stdin loop then sees the end of this lexbuf and continues with a fresh lexer.
+                            lexbuf.IsPastEndOfStream <- true
+                            raise StopProcessing
+                        | _ -> line)
+
+                lexbuf
             | _ -> LexbufFromLineReader fsiStdinSyphon (fun () -> fsiConsoleInput.In.ReadLine() |> removeZeroCharsFromString)
 
         fsiStdinSyphon.Reset()
@@ -4906,7 +4921,15 @@ type FsiEvaluationSession
     let initialInteractiveState = fsiDynamicCompiler.GetInitialInteractiveState()
 
     let fsiStdinLexerProvider =
-        FsiStdinLexerProvider(tcConfigB, fsiStdinSyphon, fsiConsoleInput, fsiConsoleOutput, fsiOptions, lexResourceManager)
+        FsiStdinLexerProvider(
+            tcConfigB,
+            fsiStdinSyphon,
+            fsiConsoleInput,
+            fsiConsoleOutput,
+            fsiOptions,
+            fsiInterruptController,
+            lexResourceManager
+        )
 
     let fsiInteractionProcessor =
         FsiInteractionProcessor(
@@ -4965,6 +4988,9 @@ type FsiEvaluationSession
     /// Load the dummy interaction, load the initial files, and,
     /// if interacting, start the background thread to read the standard input.
     member _.Interrupt() = fsiInterruptController.Interrupt()
+
+    member internal _.CtrlCPressedAtPrompt =
+        fsiInterruptController.FsiInterruptStdinState = StdinEOFPermittedBecauseCtrlCRecentlyPressed
 
     /// A host calls this to get the completions for a long identifier, e.g. in the console
     member _.GetCompletions(longIdent) =

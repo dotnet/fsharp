@@ -244,7 +244,13 @@ type internal ReadLineConsole() =
     let mutable complete: (string option * string -> seq<string>) =
         fun (_s1, _s2) -> Seq.empty
 
+    [<VolatileField>]
+    let mutable ctrlCPressed = fun () -> false
+
     member _.SetCompletionFunction f = complete <- f
+
+    /// ReadLine discards the input and returns null once this returns true.
+    member _.SetCtrlCPressed f = ctrlCPressed <- f
 
     /// Inset all inputs by this amount
     member _.Prompt = "> "
@@ -545,8 +551,23 @@ type internal ReadLineConsole() =
             anchor.PlaceAt(x.Inset, 0)
 
         let rec read () =
-            let key = Console.ReadKey true
+            if ctrlCPressed () then
+                // Like a terminal on interrupt, drop keys typed but not yet read.
+                while Console.KeyAvailable do
+                    Console.ReadKey true |> ignore
 
+                // The interrupt message goes to stderr, which may be redirected.
+                if Console.CursorLeft <> 0 then
+                    Console.WriteLine()
+
+                null
+            elif Console.KeyAvailable then
+                readKey (Console.ReadKey true)
+            else
+                System.Threading.Thread.Sleep 20
+                read ()
+
+        and readKey (key: ConsoleKeyInfo) =
             match key.Key with
             | ConsoleKey.Backspace ->
                 backspace ()
