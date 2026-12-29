@@ -20,7 +20,7 @@ type internal RemoveSuperfluousCaptureForUnionCaseWithNoDataCodeFixProvider [<Im
 
     static let title = SR.RemoveUnusedBinding()
 
-    override _.FixableDiagnosticIds = ImmutableArray.Create("FS0725", "FS3548") // cannot happen at once
+    override _.FixableDiagnosticIds = ImmutableArray.Create("FS0725", "FS3548", "FS3191") // cannot happen at once
 
     override this.RegisterCodeFixesAsync ctx =
         if ctx.Document.Project.IsFSharpCodeFixesUnusedDeclarationsEnabled then
@@ -44,7 +44,10 @@ type internal RemoveSuperfluousCaptureForUnionCaseWithNoDataCodeFixProvider [<Im
 
                 return
                     classifications
-                    |> Array.tryFindV (fun c -> c.Type = SemanticClassificationType.UnionCase)
+                    |> Array.tryFindV (fun c ->
+                        c.Type = SemanticClassificationType.UnionCase
+                        || c.Type = SemanticClassificationType.Literal
+                        || c.Type = SemanticClassificationType.Enumeration)
                     |> ValueOption.map (fun unionCaseItem ->
                         // The error/warning captures entire pattern match, like "Ns.Type.DuName bindingName". We want to keep type info when suggesting a replacement, and only remove "bindingName".
                         let typeInfoLength = unionCaseItem.Range.EndColumn - m.StartColumn
