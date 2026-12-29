@@ -33,6 +33,30 @@ module ``Numeric Literals`` =
         |> withSingleDiagnostic (Error 1156, Line 1, Col 9, Line 1, Col (9 + (String.length literal)),
                                  "This is not a valid numeric literal. Valid numeric literals include 1, 0x1, 0o1, 0b1, 1l (int/int32), 1u (uint/uint32), 1L (int64), 1UL (uint64), 1s (int16), 1us (uint16), 1y (int8/sbyte), 1uy (uint8/byte), 1.0 (float/double), 1.0f (float32/single), 1.0m (decimal), 1I (bigint).")
 
+    // https://github.com/dotnet/fsharp/issues/12516
+    [<Theory>]
+    [<InlineData("1.A", "1", "A")>]
+    [<InlineData("1.ToString", "1", "ToString")>]
+    [<InlineData("1_000.Foo'", "1_000", "Foo'")>]
+    [<InlineData("1._foo", "1", "_foo")>]
+    [<InlineData("1.Exp", "1", "Exp")>]
+    let ``Member access on an integer literal`` (literal: string, number: string, name: string) =
+        FSharp ("let x = " + literal)
+        |> typecheck
+        |> shouldFail
+        |> withSingleDiagnostic (Error 3926, Line 1, Col 9, Line 1, Col (9 + literal.Length),
+                                 $"'{literal}' is read as the numeric literal '{number}.' followed by '{name}'. To access a member of an integer literal, put it in parentheses: '({number}).{name}'.")
+
+    [<Theory>]
+    [<InlineData("1.e5x")>]
+    [<InlineData("1._1")>]
+    let ``Float literal followed by identifier characters is invalid numeric literal`` literal =
+        FSharp ("let x = " + literal)
+        |> typecheck
+        |> shouldFail
+        |> withSingleDiagnostic (Error 1156, Line 1, Col 9, Line 1, Col (9 + String.length literal),
+                                 "This is not a valid numeric literal. Valid numeric literals include 1, 0x1, 0o1, 0b1, 1l (int/int32), 1u (uint/uint32), 1L (int64), 1UL (uint64), 1s (int16), 1us (uint16), 1y (int8/sbyte), 1uy (uint8/byte), 1.0 (float/double), 1.0f (float32/single), 1.0m (decimal), 1I (bigint).")
+
     [<Fact>]
     let ``3_(dot)1415F is invalid numeric literal``() =
         FSharp "let x = 3_.1415F"

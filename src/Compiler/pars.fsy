@@ -1717,6 +1717,21 @@ tyconDefn:
            let trivia = { SynTypeDefnTrivia.Zero with LeadingKeyword = leadingKeyword }
            SynTypeDefn($1, SynTypeDefnRepr.Simple(SynTypeDefnSimpleRepr.None(mName), mName), members, None, mWhole, trivia) }
 
+  | typeNameInfo barAndgrabXmlDoc attrUnionCaseDecls
+     { let mRepr = rhs2 parseState 2 3
+       let cases = $3 $2
+       // LexFilter reads the '=' of an enum case as the '=' of the type, so the case value has already failed to parse.
+       let unionCases = cases |> List.choose (function Choice2Of2 unionCase -> Some unionCase | Choice1Of2 _ -> None)
+       let repr =
+           if unionCases.Length = cases.Length then
+               reportParseErrorAt (rhs parseState 2) (FSComp.SR.parsMissingEqualsInTypeDefinition ())
+               SynTypeDefnSimpleRepr.Union(None, unionCases, mRepr)
+           else
+               SynTypeDefnSimpleRepr.None mRepr
+       fun leadingKeyword ->
+           let trivia = { SynTypeDefnTrivia.Zero with LeadingKeyword = leadingKeyword }
+           SynTypeDefn($1, SynTypeDefnRepr.Simple(repr, mRepr), [], None, unionRanges $1.Range mRepr, trivia) }
+
 /* The right-hand-side of a type definition */
 tyconDefnRhsBlock:
   /* This rule allows members to be given for record and union types in the #light syntax */

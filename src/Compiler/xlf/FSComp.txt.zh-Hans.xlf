@@ -707,6 +707,11 @@
         <target state="new">#elif has no matching #if</target>
         <note />
       </trans-unit>
+      <trans-unit id="lexIntegerLiteralMemberAccess">
+        <source>'{0}' is read as the numeric literal '{1}.' followed by '{2}'. To access a member of an integer literal, put it in parentheses: '({3}).{4}'.</source>
+        <target state="new">'{0}' is read as the numeric literal '{1}.' followed by '{2}'. To access a member of an integer literal, put it in parentheses: '({3}).{4}'.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="lexInvalidAsciiByteLiteral">
         <source>This is not a valid byte character literal. The value must be less than or equal to '\127'B.</source>
         <target state="new">This is not a valid byte character literal. The value must be less than or equal to '\127'B.</target>
@@ -1045,6 +1050,11 @@
       <trans-unit id="parsIncompleteTyparExpr2">
         <source>Incomplete operator expression (example a^b) or qualified type invocation (example: ^T.Name)</source>
         <target state="translated">运算符表达式不完整(示例: a^b)或限定类型调用(示例: ^T.Name)</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="parsMissingEqualsInTypeDefinition">
+        <source>Missing '=' in type definition.</source>
+        <target state="new">Missing '=' in type definition.</target>
         <note />
       </trans-unit>
       <trans-unit id="parsMissingKeyword">

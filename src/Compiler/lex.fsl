@@ -503,6 +503,15 @@ rule token (args: LexArgs) (skip: bool) = parse
        { let s = lexeme lexbuf
          BIGNUM (removeUnderscores (lexemeTrimRight lexbuf 1), s.[s.Length-1..s.Length-1]) }
 
+ | floate ident_char+
+       { fail args lexbuf (FSComp.SR.lexInvalidNumericLiteral()) (INT32(0,false)) }
+
+ | int '.' (letter | '_'+ letter) ident_char*
+       { let s = lexeme lexbuf
+         let iDot = s.IndexOf '.'
+         let number, name = s.Substring(0, iDot), s.Substring(iDot + 1)
+         fail args lexbuf (FSComp.SR.lexIntegerLiteralMemberAccess(s, number, name, number, name)) (INT32(0,false)) }
+
  | (int | xint | float) ident_char+
        { fail args lexbuf (FSComp.SR.lexInvalidNumericLiteral()) (INT32(0,false)) }
 
