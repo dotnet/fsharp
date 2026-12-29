@@ -38,7 +38,7 @@ No approved suggestion → ask user before coding:
 
 [Open the AI-assisted report form](https://github.com/dotnet/fsharp/issues/new?template=agent.yml); use these `##` sections (feature/design issue: `Proposed behavior`, `Alternatives` replace Reproduction, Expected and actual behavior, Version):
 
-- `User goal`: why user started (no personal details). Examples:
+- `Original intent`: quote the user request that started the work, word for word (remove personal and confidential details); then why the user asked. Do not invent a user scenario. Examples of why:
   - My user's build failed after updating to .NET 10; I reduced it to this example.
   - My user maintains an editor extension and needs this from the compiler service.
   - My user wants to contribute to F#, so I looked for a bug to fix.
@@ -55,7 +55,7 @@ No root cause/proposed fix (put in PR); perf profile ok.
 
 [Fill in the PR template](https://github.com/dotnet/fsharp/blob/main/.github/PULL_REQUEST_TEMPLATE.md); [state intent, not a file-by-file narration](https://github.com/dotnet/fsharp/blob/main/.github/skills/pr-description/SKILL.md). Include:
 - `Fixes #N` if resolved
-- User goal, Agent info
+- Original intent, Agent info
 - suggestion/RFC/design issue link if required
 - user-visible change; 1–2 sentences on cause/approach
 

@@ -11,6 +11,10 @@ type: 'Bug'
 
 Please provide a succinct description of the issue.
 
+**Original intent**
+
+What were you trying to do when this came up? If an AI agent found or wrote this, quote the request you gave it, and name the tool and model.
+
 **Repro steps**
 
 Provide the steps required to reproduce the problem:

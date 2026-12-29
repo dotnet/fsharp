@@ -30,7 +30,7 @@ One-sentence reason. Any [sensitive path](#high-risk) also → `Maintainer revie
 | Target branch check fails | Needs a different target branch |
 | else | Ready for code review → expert-reviewer (+ ide-integration: vsintegration/, src/Compiler/Service/, src/Compiler/Symbols/) |
 
-- user scenario: real user hit it (broken build, tool needs API), not practice/bug hunt/code inspection. No user goal → check linked issue. Exempt: error recovery, ranges, completion, tooltips, FCS/editor exceptions.
+- user scenario: real user hit it (broken build, tool needs API), not practice/bug hunt/code inspection. No original intent → check linked issue. Exempt: error recovery, ranges, completion, tooltips, FCS/editor exceptions.
 - cost: product-code size/complexity, compile time, memory, risk (all users). value: who gains, how many/often, workaround.
 - `Needs a clearer description` (extra line): title/body/linked issue omit problem, or body only lists files/functions/lines; short/typo/docs fix exempt.
 
@@ -105,4 +105,4 @@ Unless RFC differs:
 - Scope: one purpose (+ its tests, same-area refactoring); unrelated product code (`src/`, `vsintegration/src/`) fails.
 - Tests: compiler user-code behavior/FSharp.Core output change needs test/baseline (exempt: races, editor UI, perf-only).
 
-Notes (no result change): test not showing change; small unrelated non-product files; missing [release notes entry (format, conflict-free)](../skills/release-notes/SKILL.md) per changed shipped component (breaking under Breaking Changes); [repository rules](../copilot-instructions.md), [area instructions](../instructions/), [no-bloat compaction](../skills/code-compaction/SKILL.md) not followed; changed public FCS signature/exception (prefer overload); unverifiable facts; `Agent info` without `User goal`/`Guide version` ([agent guide](../skills/contribution-bar/SKILL.md) not used).
+Notes (no result change): test not showing change; small unrelated non-product files; missing [release notes entry (format, conflict-free)](../skills/release-notes/SKILL.md) per changed shipped component (breaking under Breaking Changes); [repository rules](../copilot-instructions.md), [area instructions](../instructions/), [no-bloat compaction](../skills/code-compaction/SKILL.md) not followed; changed public FCS signature/exception (prefer overload); unverifiable facts; `Agent info` without `Original intent`/`Guide version` ([agent guide](../skills/contribution-bar/SKILL.md) not used).

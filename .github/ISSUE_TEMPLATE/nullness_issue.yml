@@ -10,6 +10,13 @@ body:
         description: A concise description of what you're experiencing.
     validations:
       required: true
+  - type: textarea
+    id: original-intent
+    attributes:
+      label: Original intent
+      description: What were you trying to do when this came up? If an AI agent found or wrote this, quote the request you gave it, and name the tool and model.
+    validations:
+      required: false
   - type: markdown
     attributes:
       value: |

@@ -11,4 +11,4 @@ AI agents: follow https://github.com/dotnet/fsharp/blob/main/.github/skills/cont
 
 Fixes # (issue, if applicable)
 
-<!-- Why is this change needed? -->
+<!-- Why is this change needed? If an AI agent wrote it, quote the original user request. -->
