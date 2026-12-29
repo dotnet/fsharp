@@ -415,6 +415,9 @@ let isAtomicExprEndToken token =
     | NULL | FALSE | TRUE | UNDERSCORE -> true
     | _ -> false
 
+let isSignatureFile (pos: Position) =
+    (FSharp.Compiler.Text.FileIndex.fileOfFileIndex pos.FileIndex).EndsWith(".fsi", StringComparison.OrdinalIgnoreCase)
+
 /// Tokens that start an expression and never a type definition element
 let isExprOnlyStartToken token =
     match token with
@@ -429,14 +432,15 @@ let (|DeclBlock|_|) stack =
     | CtxtSeqBlock(_, pos, _) :: ((CtxtModuleBody _ | CtxtNamespaceBody _) :: _ | []) -> ValueSome pos
     | _ -> ValueNone
 
-/// The column of the innermost module or namespace declaration block, when contexts other than parens lie above it
-let rec tryDeclBlockColumnBelowExprContexts stack =
+/// The outermost context above the innermost module or namespace declaration block, and that block's column,
+/// when no parens lie in between
+let rec tryExprContextAboveDeclBlock stack =
     match stack with
     | DeclBlock _
     | CtxtParen _ :: _
     | [] -> ValueNone
-    | _ :: DeclBlock pos -> ValueSome pos.Column
-    | _ :: rest -> tryDeclBlockColumnBelowExprContexts rest
+    | ctxt :: DeclBlock pos -> ValueSome struct (ctxt, pos.Column)
+    | _ :: rest -> tryExprContextAboveDeclBlock rest
 
 //----------------------------------------------------------------------------
 // give a 'begin' token, does an 'end' token match?
@@ -753,6 +757,7 @@ type LexFilterImpl (
 
     let mutable initialized = false
     let mutable offsideStack = []
+    let mutable lastDeclTerminatorReported = struct (-1, -1)
     let mutable prevWasAtomicEnd = false
 
     let peekInitial() =
@@ -1925,7 +1930,8 @@ type LexFilterImpl (
                 when useBlockRule
                     && isExprOnlyStartToken token
                     && tokenStartCol = offsidePos.Column
-                    && tokenStartPos.Line <> offsidePos.Line ->
+                    && tokenStartPos.Line <> offsidePos.Line
+                    && not (isSignatureFile tokenStartPos) ->
             error tokenTup (FSComp.SR.lexfltExpressionInTypeDefinition())
             popCtxt()
             popCtxt()
@@ -2160,10 +2166,17 @@ type LexFilterImpl (
         | (MODULE | TYPE), ctxt :: _ when
                 not compilingFSharpCore
                 && tokenTup.LastTokenPos.Line < tokenStartPos.Line
-                && (match tryDeclBlockColumnBelowExprContexts offsideStack with
-                    | ValueSome col -> tokenStartCol <= col
+                && (match tryExprContextAboveDeclBlock offsideStack with
+                    | ValueSome struct (_, col) -> tokenStartCol <= col
                     | ValueNone -> false) ->
             if debug then dprintf "%+A at %a terminates context at position %a\n" token outputPos tokenStartPos outputPos ctxt.StartPos
+            let tokenLineCol = struct (tokenStartPos.Line, tokenStartCol)
+            if lastDeclTerminatorReported <> tokenLineCol then
+                lastDeclTerminatorReported <- tokenLineCol
+                match tryExprContextAboveDeclBlock offsideStack with
+                | ValueSome struct (outerCtxt, _) when outerCtxt.StartPos.Line < tokenStartPos.Line ->
+                    error tokenTup (FSComp.SR.lexfltTokenIsOffsideOfContextStartedEarlier(warningStringOfPosition outerCtxt.StartPos))
+                | _ -> ()
             popCtxt()
             match endTokenForACtxt ctxt with
             | Some tok -> insertToken tok
