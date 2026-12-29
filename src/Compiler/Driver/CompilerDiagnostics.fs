@@ -677,18 +677,61 @@ let OutputTypesNotInEqualityRelationContextInfo contextInfo (ty1: RichText) (ty2
     | ContextInfo.PatternMatchGuard range when equals range m -> os.Append(FSComp.SR.patternMatchGuardIsNotBool (ty2))
     | contextInfo -> fallback contextInfo
 
+let isFunctionMissingArgs g expectedTy actualTy =
+    isFunTy g actualTy && not (isFunTy g expectedTy || isTyparTy g expectedTy)
+
+/// Finds the mismatching pair 'tyA'/'tyB' inside 'expectedTy = actualTy' and returns whether 'tyA' is on the expected side.
+/// A nested mismatch does not keep the outer orientation: ConstraintSolver.SolveFunTypeEqn unifies function domains in reverse.
+let rec tryIsTyAExpected g tyA tyB expectedTy actualTy =
+    if typeEquiv g expectedTy tyA && typeEquiv g actualTy tyB then
+        ValueSome true
+    elif typeEquiv g expectedTy tyB && typeEquiv g actualTy tyA then
+        ValueSome false
+    else
+        let rec tryPairs expectedTys actualTys =
+            match expectedTys, actualTys with
+            | expectedTy :: expectedTys, actualTy :: actualTys ->
+                match tryIsTyAExpected g tyA tyB expectedTy actualTy with
+                | ValueNone -> tryPairs expectedTys actualTys
+                | res -> res
+            | _ -> ValueNone
+
+        match stripTyEqns g expectedTy, stripTyEqns g actualTy with
+        | TType_fun(domainTy1, rangeTy1, _), TType_fun(domainTy2, rangeTy2, _) -> tryPairs [ domainTy1; rangeTy1 ] [ domainTy2; rangeTy2 ]
+        | TType_app(tcref1, tinst1, _), TType_app(tcref2, tinst2, _) when tyconRefEq g tcref1 tcref2 -> tryPairs tinst1 tinst2
+        | TType_tuple(_, elemTys1), TType_tuple(_, elemTys2) -> tryPairs elemTys1 elemTys2
+        | _ -> ValueNone
+
 type Exception with
 
     member exn.Output(os: RichTextBuilder, suggestNames) =
 
         let typeEquationMessage g ty2 normalE tupleE = if isAnyTupleTy g ty2 then tupleE else normalE
 
-        let isFunctionMissingArgs g expectedTy actualTy =
-            isFunTy g actualTy && not (isFunTy g expectedTy) && not (isTyparTy g expectedTy)
+        // 'ty1IsExpected' is false when the mismatch is nested under a function domain, where the solver reverses the order.
+        let outputTypesNotInEqualityRelation (denv: DisplayEnv) ty1 ty2 (m: range) (m2: range) contextInfo ty1IsExpected =
+            // REVIEW: consider if we need to show _cxs (the type parameter constraints)
+            let ty1Text, ty2Text, _cxs = NicePrint.minimalRichTextsOfTwoTypes denv ty1 ty2
 
-        let appendFunctionMissingArgsHint (funTyText: RichText) =
-            os.Append(Environment.NewLine)
-            os.Append(FSComp.SR.typeMismatchFunctionMayNeedArgs funTyText)
+            match ty1, ty2 with
+            | TType_measure _, TType_measure _ -> os.Append(ConstraintSolverTypesNotInEqualityRelation1E(), ty1Text, ty2Text)
+            | _ ->
+                OutputTypesNotInEqualityRelationContextInfo contextInfo ty1Text ty2Text m os (fun _ ->
+                    os.Append(ConstraintSolverTypesNotInEqualityRelation2E(), ty1Text, ty2Text)
+
+                    if ty1IsExpected && isFunctionMissingArgs denv.g ty1 ty2 then
+                        os.Append(Environment.NewLine)
+                        os.Append(FSComp.SR.typeMismatchFunctionMayNeedArgs ty2Text))
+
+            if m.StartLine <> m2.StartLine then
+                os.Append(SeeAlsoE().Format(stringOfRange m))
+
+        let outputNestedError g ty1 ty2 (e: exn) =
+            match e with
+            | ConstraintSolverTypesNotInEqualityRelation(denv, ty1b, ty2b, m, m2, contextInfo) ->
+                let ty1bIsExpected = tryIsTyAExpected g ty1b ty2b ty1 ty2 <> ValueSome false
+                outputTypesNotInEqualityRelation denv ty1b ty2b m m2 contextInfo ty1bIsExpected
+            | e -> e.Output(os, suggestNames)
 
         match exn with
         // TODO: this is now unused...?
@@ -785,20 +828,7 @@ type Exception with
                 os.Append(SeeAlsoE().Format(stringOfRange m))
 
         | ConstraintSolverTypesNotInEqualityRelation(denv, ty1, ty2, m, m2, contextInfo) ->
-            // REVIEW: consider if we need to show _cxs (the type parameter constraints)
-            let ty1Text, ty2Text, _cxs = NicePrint.minimalRichTextsOfTwoTypes denv ty1 ty2
-
-            match ty1, ty2 with
-            | TType_measure _, TType_measure _ -> os.Append(ConstraintSolverTypesNotInEqualityRelation1E(), ty1Text, ty2Text)
-            | _ ->
-                OutputTypesNotInEqualityRelationContextInfo contextInfo ty1Text ty2Text m os (fun _ ->
-                    os.Append(ConstraintSolverTypesNotInEqualityRelation2E(), ty1Text, ty2Text)
-
-                    if isFunctionMissingArgs denv.g ty1 ty2 then
-                        appendFunctionMissingArgsHint ty2Text)
-
-            if m.StartLine <> m2.StartLine then
-                os.Append(SeeAlsoE().Format(stringOfRange m))
+            outputTypesNotInEqualityRelation denv ty1 ty2 m m2 contextInfo true
 
         | ConstraintSolverTypesNotInSubsumptionRelation(denv, ty1, ty2, m, m2) ->
             // REVIEW: consider if we need to show _cxs (the type parameter constraints)
@@ -821,6 +851,7 @@ type Exception with
                 typeEquationMessage g ty2 ErrorFromAddingTypeEquation1E ErrorFromAddingTypeEquation1TupleE
 
             let actualIsFunctionMissingArgs = isFunctionMissingArgs g ty1 ty2
+
             let ty1, ty2, tpcs = NicePrint.minimalRichTextsOfTwoTypes denv ty1 ty2
 
             OutputTypesNotInEqualityRelationContextInfo contextInfo ty1 ty2 m os (fun contextInfo ->
@@ -835,16 +866,17 @@ type Exception with
                     os.Append(typeEquation1E (), ty2, ty1, tpcs)
 
                     if actualIsFunctionMissingArgs then
-                        appendFunctionMissingArgsHint ty2)
+                        os.Append(Environment.NewLine)
+                        os.Append(FSComp.SR.typeMismatchFunctionMayNeedArgs ty2))
 
-        | ErrorFromAddingTypeEquation(_, _, _, _, (ConstraintSolverTypesNotInEqualityRelation(_, _, _, _, _, contextInfo) as e), _) when
+        | ErrorFromAddingTypeEquation(g, _, ty1, ty2, (ConstraintSolverTypesNotInEqualityRelation(_, _, _, _, _, contextInfo) as e), _) when
             (match contextInfo with
              | ContextInfo.NoContext -> false
              | ContextInfo.NullnessCheckOfCapturedArg _ -> false
              | ContextInfo.MemberAccessOnNullable _ -> false
              | _ -> true)
             ->
-            e.Output(os, suggestNames)
+            outputNestedError g ty1 ty2 e
 
         | ErrorFromAddingTypeEquation(error = ConstraintSolverTypesNotInSubsumptionRelation _ as e) -> e.Output(os, suggestNames)
 
@@ -901,7 +933,7 @@ type Exception with
                         ConstraintSolverTypesNotInEqualityRelation(env, ty2b, ty1b, m, m2, contextInfo)
                     | _ -> e
 
-            e.Output(os, suggestNames)
+            outputNestedError g ty1 ty2 e
 
         | ErrorFromApplyingDefault(_, denv, _, defaultType, e, _) ->
             os.Append(ErrorFromApplyingDefault1E(), NicePrint.minimalRichTextOfType denv defaultType)
