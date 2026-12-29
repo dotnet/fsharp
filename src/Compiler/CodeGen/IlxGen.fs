@@ -3627,7 +3627,16 @@ and GenRuntimeAsyncReturnAsStartedTask cenv cgbuf eenv expr sequel =
 and GenExprs cenv cgbuf eenv es =
     List.iter (fun e -> GenExpr cenv cgbuf eenv e Continue) es
 
-and CodeGenMethodForExpr cenv mgbuf isRuntimeAsync (entryPointInfo, methodName, eenv, alreadyUsedArgs, selfArgOpt, expr0, sequel0) =
+and CodeGenMethodForExpr cenv mgbuf isRuntimeAsync args =
+    CodeGenMethodForExprWithQuotedMemberRoots cenv mgbuf isRuntimeAsync ([], []) args
+
+and CodeGenMethodForExprWithQuotedMemberRoots
+    cenv
+    mgbuf
+    isRuntimeAsync
+    (rootTypars, quotedMembers)
+    (entryPointInfo, methodName, eenv, alreadyUsedArgs, selfArgOpt, expr0: Expr, sequel0)
+    =
     let eenv = { eenv with exitSequel = sequel0 }
 
     let _, code =
@@ -3640,12 +3649,14 @@ and CodeGenMethodForExpr cenv mgbuf isRuntimeAsync (entryPointInfo, methodName, 
              eenv,
              alreadyUsedArgs,
              selfArgOpt,
-             (fun cgbuf eenv -> GenExpr cenv cgbuf eenv expr0 sequel0),
+             (fun cgbuf eenv ->
+                 GenQuotedMemberRoots cenv cgbuf (EnvForTypars rootTypars eenv) expr0.Range quotedMembers
+                 GenExpr cenv cgbuf eenv expr0 sequel0),
              expr0.Range)
 
     code
 
-and DelayCodeGenMethodForExpr cenv mgbuf isRuntimeAsync (_, _, eenv, _, _, _, _ as args) =
+and DelayCodeGenMethodForExpr cenv mgbuf isRuntimeAsync quotedMemberRoots (_, _, eenv, _, _, _, _ as args) =
     let change3rdOutOf7 (a1, a2, _, a4, a5, a6, a7) newA3 = (a1, a2, newA3, a4, a5, a6, a7)
 
     if eenv.delayCodeGen then
@@ -3657,12 +3668,12 @@ and DelayCodeGenMethodForExpr cenv mgbuf isRuntimeAsync (_, _, eenv, _, _, _, _ 
         let newArgs = change3rdOutOf7 args { eenv with delayCodeGen = false }
 
         let lazyMethodBody =
-            InterruptibleLazy(fun _ -> CodeGenMethodForExpr cenv mgbuf isRuntimeAsync newArgs)
+            InterruptibleLazy(fun _ -> CodeGenMethodForExprWithQuotedMemberRoots cenv mgbuf isRuntimeAsync quotedMemberRoots newArgs)
 
         cenv.delayedGenMethods.Enqueue(fun () -> lazyMethodBody.Force() |> ignore)
         lazyMethodBody
     else
-        notlazy (CodeGenMethodForExpr cenv mgbuf isRuntimeAsync args)
+        notlazy (CodeGenMethodForExprWithQuotedMemberRoots cenv mgbuf isRuntimeAsync quotedMemberRoots args)
 
 //--------------------------------------------------------------------------
 // Generate sequels
@@ -6124,10 +6135,15 @@ and GenQuotedMemberRoots cenv cgbuf eenv m quotedMembers =
         let cuspec, cidx = GenUnionCaseSpec cenv m eenv.tyenv ucref tyargs
         let baseTy = baseTyOfUnionSpec cuspec
 
+        let fieldAccess =
+            match cuspec.HasHelpers with
+            | IlxUnionHasHelpers.SpecialFSharpListHelpers -> DataAccess.ViaListHelpers
+            | _ -> DataAccess.ViaHelpers
+
         let fieldGetterTokens =
             [
                 for fidx in 0 .. (altOfUnionSpec cuspec cidx).FieldDefs.Length - 1 do
-                    match mkLdData (DataAccess.ViaHelpers, cuspec, cidx, fidx) with
+                    match mkLdData (fieldAccess, cuspec, cidx, fidx) with
                     | I_call(_, mspec, _) -> ILToken.ILMethod mspec
                     | _ -> ()
             ]
@@ -6135,7 +6151,8 @@ and GenQuotedMemberRoots cenv cgbuf eenv m quotedMembers =
         match cuspec.HasHelpers with
         // Without the Tags class, which nothing references, FSharpType.GetUnionCases finds cases through their makers
         | IlxUnionHasHelpers.AllHelpers
-        | IlxUnionHasHelpers.SpecialFSharpOptionHelpers ->
+        | IlxUnionHasHelpers.SpecialFSharpOptionHelpers
+        | IlxUnionHasHelpers.SpecialFSharpListHelpers ->
             [
                 for alt in cuspec.AlternativesArray do
                     if alt.IsNullary then
@@ -6166,7 +6183,6 @@ and GenQuotedMemberRoots cenv cgbuf eenv m quotedMembers =
 
                 yield! fieldGetterTokens
             ]
-        | IlxUnionHasHelpers.SpecialFSharpListHelpers -> []
 
     let rec exnTokens (tcref: TyconRef) =
         match tcref.ExceptionInfo with
@@ -6231,6 +6247,37 @@ and GenQuotedMemberRoots cenv cgbuf eenv m quotedMembers =
         | ILToken.ILMethod _ -> emitLdtoken g.iltyp_RuntimeMethodHandle token
 
         CG.EmitInstr cgbuf (pop 1) Push0 AI_pop
+
+/// Expr.TryGetReflectedDefinition binds the members of a reflected definition by name, so the code of the definition roots them.
+/// Returns the type parameters the members are expressed in, and the members.
+and ReflectedDefinitionQuotedMembers cenv (vspec: Val) =
+    match vspec.PublicPath, vspec.ReflectedDefinition with
+    | Some _, Some expr ->
+        let tps =
+            match expr with
+            | Expr.TyLambda(_, tps, _, _, _) -> tps
+            | _ -> []
+
+        let qscope =
+            QuotationTranslator.QuotationGenerationScope.Create(
+                cenv.g,
+                cenv.amap,
+                cenv.viewCcu,
+                cenv.tcVal,
+                QuotationTranslator.IsReflectedDefinition.Yes
+            )
+
+        // GenerateResourcesForQuotations reports the diagnostics of the same translation
+        suppressErrorReporting (fun () ->
+            try
+                QuotationTranslator.ConvReflectedDefinition qscope (vspec.CompiledName cenv.g.CompilerGlobalState) vspec expr
+                |> ignore
+
+                let (_, quotedMembers), _, _ = qscope.Close()
+                tps, quotedMembers
+            with QuotationTranslator.InvalidQuotedTerm _ ->
+                [], [])
+    | _ -> [], []
 
 //--------------------------------------------------------------------------
 // Generate calls to IL methods
@@ -9908,7 +9955,12 @@ and GenBindingAfterDebugPoint cenv cgbuf eenv bind isStateVar startMarkOpt =
 
         let ilMethodDef =
             let ilLazyCode =
-                DelayCodeGenMethodForExpr cenv cgbuf.mgbuf false ([], ilGetterMethSpec.Name, eenv, 0, None, rhsExpr, Return)
+                DelayCodeGenMethodForExpr
+                    cenv
+                    cgbuf.mgbuf
+                    false
+                    (ReflectedDefinitionQuotedMembers cenv vspec)
+                    ([], ilGetterMethSpec.Name, eenv, 0, None, rhsExpr, Return)
 
             let ilMethodBody = MethodBody.IL(ilLazyCode)
 
@@ -10102,6 +10154,10 @@ and GenBindingAfterDebugPoint cenv cgbuf eenv bind isStateVar startMarkOpt =
                         .WithSpecialName
 
                 cgbuf.mgbuf.AddMethodDef(ilTypeRefForProperty, setterMethod)
+
+            if not isStateVar then
+                let _, quotedMembers = ReflectedDefinitionQuotedMembers cenv vspec
+                GenQuotedMemberRoots cenv cgbuf eenv m quotedMembers
 
             GenBindingRhs cenv cgbuf eenv vspec rhsExpr
             CommitStartScope cgbuf startMarkOpt
@@ -10757,8 +10813,18 @@ and GenMethodForBinding
                 | [ h ] -> Some h
                 | _ -> None
 
+            let quotedMemberRoots =
+                match ReflectedDefinitionQuotedMembers cenv v with
+                | tps, quotedMembers when tps.Length = methLambdaTypars.Length -> tps, quotedMembers
+                | _ -> [], []
+
             let ilLazyCode =
-                DelayCodeGenMethodForExpr cenv mgbuf isRuntimeAsync (tailCallInfo, mspec.Name, eenvForMeth, 0, selfValOpt, bodyExpr, sequel)
+                DelayCodeGenMethodForExpr
+                    cenv
+                    mgbuf
+                    isRuntimeAsync
+                    quotedMemberRoots
+                    (tailCallInfo, mspec.Name, eenvForMeth, 0, selfValOpt, bodyExpr, sequel)
 
             // This is the main code generation for most methods
             false, MethodBody.IL(ilLazyCode), false

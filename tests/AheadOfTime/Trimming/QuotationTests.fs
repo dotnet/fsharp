@@ -75,6 +75,15 @@ module Targets =
 
     let inline add (a: ^T) (b: ^T) : ^T = a + b
 
+    type ReflectedUnion =
+        | ReflectedCase1 of int
+        | ReflectedCase2
+
+    type ReflectedRecord = { RA: int }
+
+    [<ReflectedDefinition>]
+    let reflectedMatch u r = (match u with ReflectedCase1 x -> x | ReflectedCase2 -> 0) + r.RA
+
 open Targets
 
 let spliced<'T> (x: 'T) = <@@ Target.H x @@>
@@ -119,6 +128,12 @@ let private quotations : (string * (unit -> Expr)) list =
       "option Some", (fun () -> <@@ Some 1 @@>)
       "option None", (fun () -> <@@ (None: int option) @@>)
       "option match", (fun () -> <@@ fun (o: int option) -> match o with Some x -> x | None -> 0 @@>)
+      "list construction", (fun () -> <@@ [ 1 ] @@>)
+      "list match", (fun () -> <@@ fun (l: int list) -> match l with x :: _ -> x | [] -> 0 @@>)
+      "reflected definition", (fun () ->
+        match <@@ reflectedMatch @@> with
+        | Lambda(_, Lambda(_, Call(_, mi, _))) -> (Expr.TryGetReflectedDefinition mi).Value
+        | e -> failwith $"unexpected quotation: %A{e}")
       "exception constructor", (fun () -> <@@ MyException "x" @@>)
       "exception alias", (fun () -> <@@ AliasException @@>)
       "exception field", (fun () -> <@@ fun (e: exn) -> match e with E x -> x | _ -> 0 @@>)

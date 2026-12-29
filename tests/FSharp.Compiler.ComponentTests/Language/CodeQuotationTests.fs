@@ -630,8 +630,24 @@ let viaInline () = inlined "s"
     [<InlineData("Some 1", "method class [FSharp.Core]Microsoft.FSharp.Core.FSharpOption`1<!0> class [FSharp.Core]Microsoft.FSharp.Core.FSharpOption`1<int32>::Some(!0)")>]
     [<InlineData("(None: int option)", "method class [FSharp.Core]Microsoft.FSharp.Core.FSharpOption`1<!0> class [FSharp.Core]Microsoft.FSharp.Core.FSharpOption`1<int32>::get_None()")>]
     [<InlineData("fun (o: int option) -> match o with Some x -> x | None -> 0", "method instance !0 class [FSharp.Core]Microsoft.FSharp.Core.FSharpOption`1<int32>::get_Value()")>]
+    [<InlineData("([]: int list)", "method class [FSharp.Core]Microsoft.FSharp.Collections.FSharpList`1<!0> class [FSharp.Core]Microsoft.FSharp.Collections.FSharpList`1<int32>::get_Empty()")>]
+    [<InlineData("([]: int list)", "method class [FSharp.Core]Microsoft.FSharp.Collections.FSharpList`1<!0> class [FSharp.Core]Microsoft.FSharp.Collections.FSharpList`1<int32>::Cons(!0,")>]
+    [<InlineData("fun (l: int list) -> match l with x :: _ -> x | [] -> 0", "method instance !0 class [FSharp.Core]Microsoft.FSharp.Collections.FSharpList`1<int32>::get_HeadOrDefault()")>]
+    [<InlineData("fun (l: int list) -> match l with x :: _ -> x | [] -> 0", "method instance class [FSharp.Core]Microsoft.FSharp.Collections.FSharpList`1<!0> class [FSharp.Core]Microsoft.FSharp.Collections.FSharpList`1<int32>::get_TailOrNull()")>]
     let ``QuotationTrimRoots - quoted members are rooted at the quotation site`` (quoted: string, expectedToken: string) =
         FSharp $"{quotationTrimRootsSource}\nlet q () = <@@ {quoted} @@>"
+        |> asLibrary
+        |> compile
+        |> shouldSucceed
+        |> verifyILPresent [ $"ldtoken    {expectedToken}" ]
+
+    [<Theory>]
+    [<InlineData("let rf u = match u with Case1 x -> x | _ -> 0", "method instance int32 Test/Functions/U/Case1::get_Item()")>]
+    [<InlineData("let rf (r: GenR<'T>) = r.Item", "method instance !0 class Test/Functions/GenR`1<!!T>::get_Item()")>]
+    [<InlineData("let rv = { SX = 1 }.SX", "method instance void Test/Functions/SR::.ctor(int32)")>]
+    [<InlineData("type RC() =\n    member _.M u = match u with Case2(s, _) -> s | _ -> \"\"", "method instance string Test/Functions/U/Case2::get_Item1()")>]
+    let ``QuotationTrimRoots - members of reflected definitions are rooted`` (definition: string, expectedToken: string) =
+        FSharp $"{quotationTrimRootsSource}\n[<ReflectedDefinition>]\n{definition}"
         |> asLibrary
         |> compile
         |> shouldSucceed
@@ -695,8 +711,15 @@ module M =
             [ (fun () -> <@@ pf 1 @@>); (fun () -> <@@ this.P() @@>); (fun () -> <@@ secret <- 2 @@>)
               (fun () -> <@@ { X = 1 }.X @@>); (fun () -> <@@ { Y = 1 }.Y @@>); (fun () -> <@@ PA 1 @@>)
               (fun () -> <@@ PE 1 @@>) ]
+    [<ReflectedDefinition>]
+    let reflected u = match u with PA x -> pf x + { X = 1 }.X | PB -> 0
+    let pa = PA 1
 for q in M.C().Quotations do
     q () |> ignore
+if M.reflected M.pa <> 3 then failwith "reflected"
+match <@ M.reflected @> with
+| Quotations.Patterns.Lambda(_, Quotations.Patterns.Call(_, mi, _)) when (Quotations.Expr.TryGetReflectedDefinition mi).IsSome -> ()
+| q -> failwith $"%A{q}"
 """
         |> asExe
         |> withRealInternalSignature realsig

@@ -8,6 +8,7 @@
     <NoWarn>3879</NoWarn>
     <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
     <OtherFlags>--standalone</OtherFlags>
+    <DefineConstants>$(DefineConstants);STANDALONE</DefineConstants>
   </PropertyGroup>
 
   <PropertyGroup>
