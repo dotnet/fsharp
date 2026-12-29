@@ -1125,7 +1125,8 @@ type Exception with
                 os.Append(
                     match hint with
                     | NotAFunctionHint.ArgNeedsParens funcName -> FSComp.SR.notAFunctionArgNeedsParens (RichText.mkLocal funcName)
-                    | NotAFunctionHint.NegativeArg argText -> FSComp.SR.notAFunctionNegativeArgHint (RichText.mkText argText)
+                    | NotAFunctionHint.NegativeLiteralArg -> RichText.mkText (FSComp.SR.notAFunctionNegativeLiteralArgHint ())
+                    | NotAFunctionHint.NegatedIdentArg argText -> FSComp.SR.notAFunctionNegativeArgHint (RichText.mkText argText)
                 )
             | ValueNone -> ()
 

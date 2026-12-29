@@ -61,7 +61,8 @@ exception FunctionExpected of DisplayEnv * TType * range
 [<RequireQualifiedAccess>]
 type NotAFunctionHint =
     | ArgNeedsParens of funcName: string
-    | NegativeArg of argText: string
+    | NegativeLiteralArg
+    | NegatedIdentArg of argText: string
 
 exception NotAFunction of DisplayEnv * TType * range * range * NotAFunctionHint voption
 
@@ -666,50 +667,44 @@ let UnifyFunctionTypeAndRecover extraInfo (cenv: cenv) denv mFunExpr ty =
         let resultTy = NewInferenceType g
         domainTy, resultTy
 
-/// The source text of a numeric literal written with a leading '-', e.g. '-1L' or '-1.0'.
+/// Whether 'synExpr' is a numeric literal written with a leading '-'.
 /// A hex, octal or binary literal such as '0xFFFFFFFF' can also decode to a negative value, but its
-/// width is never below the shortest negative hex spelling of its type ('0x80000000'), so only a
-/// shorter decimal spelling that exactly fills the literal's range proves a written minus.
-[<return: Struct>]
-let (|WrittenNegativeNumber|_|) synExpr =
-    let floatText (text: string) = if text.IndexOfAny [| '.'; 'E' |] >= 0 then text else text + ".0"
-    let invariant = System.Globalization.CultureInfo.InvariantCulture
-
+/// width is never below the shortest negative hex spelling of its type ('0x80000000').
+/// The literal's spelling itself is not recoverable ('-2e0' and '-2.0' decode alike), so it is not reported.
+let isWrittenNegativeNumber synExpr =
     match synExpr with
     | SynExpr.Const(synConst, m) when m.StartLine = m.EndLine ->
-        let textAndShortestHexWidth =
+        let shortestHexWidth =
             match synConst with
-            | SynConst.SByte n when n < 0y -> ValueSome(string n + "y", "0x80y".Length)
-            | SynConst.Int16 n when n < 0s -> ValueSome(string n + "s", "0x8000s".Length)
-            | SynConst.Int32 n when n < 0 -> ValueSome(string n, "0x80000000".Length)
-            | SynConst.Int64 n when n < 0L -> ValueSome(string n + "L", "0x8000000000000000L".Length)
-            | SynConst.IntPtr n when n < 0L -> ValueSome(string n + "n", "0x8000000000000000n".Length)
-            | SynConst.Single n when n < 0.0f -> ValueSome(floatText (n.ToString("R", invariant)) + "f", "0x80000000lf".Length)
-            | SynConst.Double n when n < 0.0 -> ValueSome(floatText (n.ToString("R", invariant)), "0x8000000000000000LF".Length)
-            | SynConst.Decimal n when n < 0M -> ValueSome(string n + "M", Int32.MaxValue)
-            | SynConst.UserNum(value, suffix) when value.StartsWithOrdinal "-" -> ValueSome(value + suffix, Int32.MaxValue)
-            | _ -> ValueNone
+            | SynConst.SByte n when n < 0y -> "0x80y".Length
+            | SynConst.Int16 n when n < 0s -> "0x8000s".Length
+            | SynConst.Int32 n when n < 0 -> "0x80000000".Length
+            | SynConst.Int64 n when n < 0L -> "0x8000000000000000L".Length
+            | SynConst.IntPtr n when n < 0L -> "0x8000000000000000n".Length
+            | SynConst.Single n when n < 0.0f -> "0x80000000lf".Length
+            | SynConst.Double n when n < 0.0 -> "0x8000000000000000LF".Length
+            | SynConst.Decimal n when n < 0M -> Int32.MaxValue
+            | SynConst.UserNum(value, _) when value.StartsWithOrdinal "-" -> Int32.MaxValue
+            | _ -> 0
 
-        match textAndShortestHexWidth with
-        | ValueSome(text, shortestHexWidth) when text.Length < shortestHexWidth && m.EndColumn - m.StartColumn = text.Length ->
-            ValueSome text
-        | _ -> ValueNone
-    | _ -> ValueNone
+        m.EndColumn - m.StartColumn < shortestHexWidth
+    | _ -> false
 
 /// Explains a syntactic shape behind applying 'synArg' to a non-function.
 /// 'argDomainTy' is the parameter type that received the last argument of 'synLeftExpr', if known.
 let NotAFunctionHintOfSyntax g (env: TcEnv) argDomainTy synLeftExprOpt synArg =
+    let isFunctionPassedAsNonFunctionArg (id: Ident) =
+        match argDomainTy, env.NameEnv.eUnqualifiedItems |> Map.tryFind id.idText with
+        | ValueSome domainTy, Some(Item.Value vref) -> isForallFunctionTy g vref.Type && not (isFunTy g domainTy || isTyparTy g domainTy)
+        | _ -> false
+
     match synLeftExprOpt, synArg with
-    | _, WrittenNegativeNumber argText -> ValueSome(NotAFunctionHint.NegativeArg argText)
+    | Some(SynExpr.App(argExpr = SynExpr.Ident id)), _ when isFunctionPassedAsNonFunctionArg id ->
+        ValueSome(NotAFunctionHint.ArgNeedsParens id.idText)
+    | _, synArg when isWrittenNegativeNumber synArg -> ValueSome NotAFunctionHint.NegativeLiteralArg
     | _, SynExpr.App(_, false, SingleIdent opId, (LongOrSingleIdent(false, SynLongIdent(id = lid), None, _) as operand), _)
         when opId.idText = "op_UnaryNegation" && posEq opId.idRange.End operand.Range.Start ->
-        ValueSome(NotAFunctionHint.NegativeArg("-" + textOfLid lid))
-    | Some(SynExpr.App(argExpr = SynExpr.Ident id)), _ ->
-        match argDomainTy, env.NameEnv.eUnqualifiedItems |> Map.tryFind id.idText with
-        | ValueSome domainTy, Some(Item.Value vref) when
-            isForallFunctionTy g vref.Type && not (isFunTy g domainTy || isTyparTy g domainTy) ->
-            ValueSome(NotAFunctionHint.ArgNeedsParens id.idText)
-        | _ -> ValueNone
+        ValueSome(NotAFunctionHint.NegatedIdentArg("-" + textOfLid lid))
     | _ -> ValueNone
 
 /// Extract the localized warning message from a WarnOnWithoutNullArgumentAttribute, if present.

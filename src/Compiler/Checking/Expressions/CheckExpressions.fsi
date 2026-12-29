@@ -40,8 +40,10 @@ exception FunctionExpected of DisplayEnv * TType * range
 type NotAFunctionHint =
     /// 'f a g b' where 'g' is a function: 'g b' was probably meant as one argument.
     | ArgNeedsParens of funcName: string
-    /// 'x -1' or 'x -y': a subtraction written without a space after '-'.
-    | NegativeArg of argText: string
+    /// 'x -1': a subtraction written without a space after '-'.
+    | NegativeLiteralArg
+    /// 'x -y': a subtraction written without a space after '-'.
+    | NegatedIdentArg of argText: string
 
 exception NotAFunction of DisplayEnv * TType * range * range * NotAFunctionHint voption
 
