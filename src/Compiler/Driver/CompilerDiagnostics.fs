@@ -700,6 +700,8 @@ let rec tryIsTyAExpected g tyA tyB expectedTy actualTy =
         | TType_fun(domainTy1, rangeTy1, _), TType_fun(domainTy2, rangeTy2, _) -> tryPairs [ domainTy1; rangeTy1 ] [ domainTy2; rangeTy2 ]
         | TType_app(tcref1, tinst1, _), TType_app(tcref2, tinst2, _) when tyconRefEq g tcref1 tcref2 -> tryPairs tinst1 tinst2
         | TType_tuple(_, elemTys1), TType_tuple(_, elemTys2) -> tryPairs elemTys1 elemTys2
+        | TType_anon(anonInfo1, fieldTys1), TType_anon(anonInfo2, fieldTys2) when anonInfoEquiv anonInfo1 anonInfo2 ->
+            tryPairs fieldTys1 fieldTys2
         | _ -> ValueNone
 
 type Exception with
@@ -729,7 +731,11 @@ type Exception with
         let outputNestedError g ty1 ty2 (e: exn) =
             match e with
             | ConstraintSolverTypesNotInEqualityRelation(denv, ty1b, ty2b, m, m2, contextInfo) ->
-                let ty1bIsExpected = tryIsTyAExpected g ty1b ty2b ty1 ty2 <> ValueSome false
+                let ty1bIsExpected =
+                    match tryIsTyAExpected g ty1b ty2b ty1 ty2 with
+                    | ValueSome isExpected -> isExpected
+                    | ValueNone -> typeEquiv g ty1 ty2
+
                 outputTypesNotInEqualityRelation denv ty1b ty2b m m2 contextInfo ty1bIsExpected
             | e -> e.Output(os, suggestNames)
 

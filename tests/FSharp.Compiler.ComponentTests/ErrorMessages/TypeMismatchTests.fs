@@ -509,6 +509,7 @@ let f () : string = struct(1, 2)
     [<InlineData("let g (x: int) = x\nlet fs = [ g ]\nlet a: int list = fs", 1, "function type", true)>]
     [<InlineData("let xs: int list = []\nlet ys: (int -> int) list = xs", 1, "function type", false)>]
     [<InlineData("let g : (int -> int) -> int = List.length", 1, "function type", false)>]
+    [<InlineData("let f (x: {| A: int |}) = 0\nlet g : {| A: int -> int |} -> int = f", 1, "function type", false)>]
     let ``Function application hints`` (source: string) (errorNumber: int) (hint: string) (hintExpected: bool) =
         FSharp source
         |> typecheck
