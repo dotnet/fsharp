@@ -197,24 +197,9 @@
         <target state="translated">Mostrar los nodos de esquematización y contraíbles del código de F#</target>
         <note />
       </trans-unit>
-      <trans-unit id="Time_until_stale_completion">
-        <source>Time until stale results are used (in milliseconds)</source>
-        <target state="translated">Tiempo hasta que se utilizan los resultados obsoletos (en milisegundos)</target>
-        <note />
-      </trans-unit>
-      <trans-unit id="IntelliSense_Performance">
-        <source>IntelliSense Performance Options</source>
-        <target state="translated">Opciones de rendimiento de IntelliSense</target>
-        <note />
-      </trans-unit>
       <trans-unit id="Project_Performance">
         <source>F# Project and Caching Performance Options</source>
         <target state="translated">Opciones de rendimiento de almacenamiento en caché y proyectos de F#</target>
-        <note />
-      </trans-unit>
-      <trans-unit id="Enable_Stale_IntelliSense_Results">
-        <source>Enable stale data for IntelliSense features</source>
-        <target state="translated">Habilitar datos obsoletos para características de IntelliSense</target>
         <note />
       </trans-unit>
       <trans-unit id="Tooltip_in_memory_cross_project_references">
