@@ -19,8 +19,9 @@ See `docs/postmortems/regression-sourcebuild-cpm-runtime-version-floor.md` for w
 VS cut: net472, one `devenv.exe` process with Roslyn and MSBuild. It has a second ceiling:
 
 - Roslyn and MSBuild must not be newer than the VS that `VSInsertionTargetBranchName` in `azure-pipelines.yml` names.
-- A newer Roslyn or MSBuild in a flow PR means a wrong Maestro channel. Fix the channel, not the pins.
+- A newer Roslyn or MSBuild that arrived through Maestro means a wrong channel. Fix the channel, not the pins.
+- Exception: a Roslyn or MSBuild branch for a servicing VS branch can have no Maestro channel or public feed. Then pin it with `Pinned="true"` in `eng/Version.Details.xml` (see the `dependency-flow` skill, rule 2, and #20950).
 - Raise a `Microsoft.VisualStudio.*` pin only to the version that NU1109 names for that Roslyn or MSBuild. Never align pins to a newer VS.
-- In a flow PR, add no literal versions, no `VersionOverride` and no floors.
+- In a flow PR, keep the versions darc writes. Add no other manual pins, no `VersionOverride` and no floors.
 
 See the `dependency-flow` skill for darc, Maestro, owners and recipes.

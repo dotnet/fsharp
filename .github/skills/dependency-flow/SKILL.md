@@ -73,7 +73,9 @@ build of repo X, branch B
 4. `System.*`: use `$(System*Version)` directly.
    - Raise them in `eng/Version.Details.*`.
    - See `docs/postmortems/regression-sourcebuild-cpm-runtime-version-floor.md`.
-5. No literal versions, no `VersionOverride`, no floors in a flow PR.
+5. Keep the versions darc writes to `eng/Version.Details.{xml,props}` and `global.json`.
+   - Add no manual pins, no `VersionOverride` and no floors in a flow PR.
+   - Exceptions: rule 2 `Pinned="true"` and rule 3 NU1109 pins.
 6. Same failure on the base branch or on other flow PRs = base-wide. Fix it once in its owner, not in each flow PR.
 7. PR A needs a version that PR B brings → merge B first, then merge the base branch into A.
 
@@ -95,7 +97,7 @@ Roslyn in a VS branch:
 
 ```bash
 AZ=$(az account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798 --query accessToken -o tsv)
-curl -s -H "Authorization: Bearer $AZ" "https://dev.azure.com/devdiv/DevDiv/_apis/git/repositories/VS/items?path=/src/ConfigData/Packages/roslyn.props&versionDescriptor.version=rel/d18.11-ltsc&versionDescriptor.versionType=branch" | grep "<RoslynVersion>"
+curl -s -H "Authorization: Bearer $AZ" "https://dev.azure.com/devdiv/DevDiv/_apis/git/repositories/VS/items?path=/src/ConfigData/Packages/roslyn.props&versionDescriptor.version=rel/d18.11-ltsc&versionDescriptor.versionType=branch&includeContent=true&api-version=7.1" | grep -o "<RoslynVersion>[^<]*"
 ```
 
 VS closure check, on any OS:
