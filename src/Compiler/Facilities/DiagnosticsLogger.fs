@@ -960,7 +960,8 @@ module StackGuardMetrics =
 /// Guard against depth of expression nesting, by moving to new stack when a maximum depth is reached
 type StackGuard(name: string) =
 
-    let depth = new ThreadLocal<int>()
+    [<ThreadStatic; DefaultValue>]
+    static val mutable private depth: int
 
     static member inline IsStackSufficient() =
 
@@ -977,15 +978,17 @@ type StackGuard(name: string) =
 #endif
 
     [<DebuggerHidden; DebuggerStepThrough>]
-    member _.EnterGuard() = depth.Value <- depth.Value + 1
+    member _.EnterGuard() =
+        StackGuard.depth <- StackGuard.depth + 1
 
     [<DebuggerHidden; DebuggerStepThrough>]
-    member _.ExitGuard() = depth.Value <- depth.Value - 1
+    member _.ExitGuard() =
+        StackGuard.depth <- StackGuard.depth - 1
 
     [<DebuggerHidden; DebuggerStepThrough>]
     member _.RunOnNewStack(f: unit -> 'T, memberName: string, path: string, line: int) : 'T =
         let fileName = System.IO.Path.GetFileName(path)
-        let depthWhenJump = depth.Value
+        let depthWhenJump = StackGuard.depth
 
         StackGuardMetrics.countJump memberName $"{fileName}:{line}" depthWhenJump
 
