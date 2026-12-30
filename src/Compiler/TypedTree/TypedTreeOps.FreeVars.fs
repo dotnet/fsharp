@@ -1359,7 +1359,7 @@ module internal MemberRepresentation =
         sepListL SepL.dot (List.map (tagNamespace >> wordL) p)
 
     let displayPathSegment (s: string) =
-        if s.IndexOf('`') >= 0 then
+        if (TryDemangleGenericNameAndPos s).IsSome then
             s
         else
             NormalizeIdentifierBackticks s
