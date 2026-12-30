@@ -119,7 +119,8 @@ let private pathSegment = Regex @"[^/\\]+"
 /// A key is a file name, or a prefix of file names that ends with `*`; the most specific one wins.
 /// The compiler writes a mapped path with a double slash, `/_//src/a.fs`, and not every host accepts that in an address.
 let private tryGetUrl (name: string) (sourceLink: byte[]) =
-    use map = JsonDocument.Parse(ReadOnlyMemory sourceLink)
+    use map =
+        JsonDocument.Parse(ReadOnlyMemory sourceLink, JsonDocumentOptions(AllowTrailingCommas = true))
 
     map.RootElement.GetProperty("documents").EnumerateObject()
     |> Seq.sortByDescending _.Name.Length

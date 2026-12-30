@@ -39,10 +39,13 @@ let private buildElsewhere (options: string list) =
     let directory = createTemporaryDirectory().FullName
     build directory (pathMap directory :: options)
 
-let private buildWithSourceLink () =
+let private buildWithMap (json: string) =
     let map = Path.Combine(createTemporaryDirectory().FullName, "sourcelink.json")
-    File.WriteAllText(map, """{"documents":{"/_/*":"https://example.com/repository/*"}}""")
+    File.WriteAllText(map, json)
     buildElsewhere [ "--debug:embedded"; $"--sourcelink:{map}" ]
+
+let private buildWithSourceLink () =
+    buildWithMap """{"documents":{"/_/*":"https://example.com/repository/*"}}"""
 
 let private reference (library: string) =
     task {
@@ -145,6 +148,20 @@ let ``a downloaded file is used only when it is what was compiled`` (newLine: st
         let! result = find null (sourceLink download) library
         Assert.Equal<string>([ "https://example.com/repository/Library.fs" ], requested)
         if used then assertFound result else assertNotFound result
+    }
+
+[<Fact>]
+let ``a Source Link map can have a trailing comma`` () =
+    task {
+        let! library = buildWithMap """{"documents":{"/_/*":"https://example.com/repository/*",}}"""
+        let downloaded = Path.ChangeExtension(library, "downloaded")
+        File.WriteAllText(downloaded, source)
+
+        let download _ =
+            Task.FromResult(SourceLinkResult(SourceLinkResultStatus.Succeeded, downloaded, null))
+
+        let! result = find null (sourceLink download) library
+        assertFound result
     }
 
 let private defaultServers =
