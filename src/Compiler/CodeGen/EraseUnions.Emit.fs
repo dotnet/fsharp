@@ -412,9 +412,14 @@ let private emitCaseSwitch ilg (cg: ICodeGen<'Mark>) access cuspec (layout: Unio
             cg.SetMarkToHere failLab
 
     | DiscriminateByTagField _ ->
+        // Compact forms only where they drop at least 64 table entries (256 IL bytes); elsewhere the full
+        // table is kept, because its range check never fails and Dynamic PGO can move its hot case first.
+        let caseCount = cuspec.AlternativesArray.Length
+        let tags = List.map fst cases
+
         match cases with
         | [] -> cg.EmitInstr AI_pop
-        | _ when cases.Length <= 4 && 2 * cases.Length < 1 + List.max (List.map fst cases) ->
+        | _ when caseCount > 64 && cases.Length <= 2 && 2 * cases.Length < 1 + List.max tags ->
             let tag = cg.GenLocal ilg.typ_Int32
             cg.EmitInstrs [ mkGetTag ilg cuspec; mkStloc tag ]
 
@@ -433,9 +438,19 @@ let private emitCaseSwitch ilg (cg: ICodeGen<'Mark>) access cuspec (layout: Unio
                 | true, res -> res
                 | _ -> cg.CodeLabel failLab
 
-            let dests = Array.init (1 + Seq.max dict.Keys) emitCase
+            let minTag, maxTag =
+                if caseCount - (List.max tags - List.min tags + 1) >= 64 then
+                    List.min tags, List.max tags
+                else
+                    0, caseCount - 1
+
+            let dests = [ for i in minTag..maxTag -> emitCase i ]
             cg.EmitInstr(mkGetTag ilg cuspec)
-            cg.EmitInstr(I_switch(Array.toList dests))
+
+            if minTag > 0 then
+                cg.EmitInstrs [ mkLdcInt32 minTag; AI_sub ]
+
+            cg.EmitInstr(I_switch dests)
             cg.SetMarkToHere failLab
 
     | NoDiscrimination _ ->
