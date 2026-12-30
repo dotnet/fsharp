@@ -7372,7 +7372,12 @@ and GenSequenceExpr
             let methodEnv =
                 eenvinner |> AddStorageForLocalVals g [ (cancellationTokenArg, Arg 1) ]
 
-            let body = mkValSet m cancellationTokenValRef cancellationTokenArgExpr
+            // The class has a field for the token only if the recipe uses the token.
+            let body =
+                if cloFreeVars |> List.exists (valEq cancellationTokenValRef.Deref) then
+                    mkValSet m cancellationTokenValRef cancellationTokenArgExpr
+                else
+                    mkUnit g m
 
             let ilCode =
                 CodeGenMethodForExpr cenv cgbuf.mgbuf false ([], "SetCancellationToken", methodEnv, 2, None, body, discardAndReturnVoid)
