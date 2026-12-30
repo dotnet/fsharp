@@ -11517,6 +11517,10 @@ and TcAndBuildFixedExpr (cenv: cenv) env (overallPatTy, fixedExpr, overallExprTy
 
     let g = cenv.g
 
+    // The null branch of a null test must be a native pointer, like the other branch. The null object reference itself would
+    // make the JIT merge an object reference with a native int, and it may then report the pinned address to the GC as an object.
+    let zero = mkConvToNativeInt g (mkInt32 g mBinding 0) mBinding
+
     // Search for GetPinnableReference (like https://learn.microsoft.com/en-us/dotnet/api/system.span-1.getpinnablereference?view=net-7.0)
     // on the target expression, and, if it exists, call it
     let tryBuildGetPinnableReferenceCall () =
@@ -11532,10 +11536,6 @@ and TcAndBuildFixedExpr (cenv: cenv) env (overallPatTy, fixedExpr, overallExprTy
         match getPinnableReferenceMInfo with
         | Some mInfo ->
             let mInst = FreshenMethInfo g env.TraitContext mBinding mInfo
-            let pinnableReference, actualRetTy = BuildPossiblyConditionalMethodCall cenv env NeverMutates mBinding false mInfo NormalValUse mInst [ fixedExpr ] [] None
-
-            let elemTy = destByrefTy g actualRetTy
-            UnifyTypes cenv env mBinding (mkNativePtrTy g elemTy) overallPatTy
 
             // For value types:
             // let ptr: nativeptr<elem> =
@@ -11544,21 +11544,29 @@ and TcAndBuildFixedExpr (cenv: cenv) env (overallPatTy, fixedExpr, overallExprTy
 
             // For reference types:
             // let ptr: nativeptr<elem> =
-            //   if isNull expr then
-            //     (nativeint) expr
+            //   let tmpObj: 'a = expr
+            //   if isNull tmpObj then
+            //     (nativeint) 0
             //   else
-            //     let pinned x = &(expr: 'a).GetPinnableReference()
+            //     let pinned x = &tmpObj.GetPinnableReference()
             //     (nativeint) x
 
-            let pinnedBinding =
+            let mkPinnedBinding objExpr =
+                let pinnableReference, actualRetTy = BuildPossiblyConditionalMethodCall cenv env NeverMutates mBinding false mInfo NormalValUse mInst [ objExpr ] [] None
+
+                let elemTy = destByrefTy g actualRetTy
+                UnifyTypes cenv env mBinding (mkNativePtrTy g elemTy) overallPatTy
+
                 mkCompGenLetIn mBinding "pinnedByref" actualRetTy pinnableReference (fun (v, ve) ->
                     v.SetIsFixed()
                     mkConvToNativeInt g ve mBinding)
 
             if isStructTy g overallExprTy then
-                Some pinnedBinding
+                Some (mkPinnedBinding fixedExpr)
             else
-                Some (mkNullTest g mBinding fixedExpr pinnedBinding fixedExpr)
+                // The null test and the call both use the object, so it is bound first: the expression must be evaluated once
+                Some (mkCompGenLetIn mBinding "tmpObj" overallExprTy fixedExpr (fun (_, ve) ->
+                    mkNullTest g mBinding ve (mkPinnedBinding ve) zero))
         | None ->
             None
 
@@ -11581,7 +11589,10 @@ and TcAndBuildFixedExpr (cenv: cenv) env (overallPatTy, fixedExpr, overallExprTy
             //
             //    let ptr: nativeptr<char> =
             //        let pinned s = str
-            //        (nativeptr)s + get_OffsettoStringData()
+            //        if isNull s then
+            //            (nativeint) 0
+            //        else
+            //            (nativeint) s + get_OffsetToStringData()
 
             mkCompGenLetIn mBinding "pinnedString" g.string_ty fixedExpr (fun (v, ve) ->
                 v.SetIsFixed()
@@ -11589,7 +11600,7 @@ and TcAndBuildFixedExpr (cenv: cenv) env (overallPatTy, fixedExpr, overallExprTy
                 let stringAsNativeInt = mkConvToNativeInt g ve mBinding
                 let plusOffset = Expr.Op (TOp.ILAsm ([ AI_add ], [ g.nativeint_ty ]), [], [stringAsNativeInt; addrOffset], mBinding)
                 // check for non-null
-                mkNullTest g mBinding ve plusOffset ve)
+                mkNullTest g mBinding ve plusOffset zero)
 
     | ty when isArray1DTy g ty ->
         let elemTy = destArrayTy g overallExprTy
@@ -11610,10 +11621,9 @@ and TcAndBuildFixedExpr (cenv: cenv) env (overallPatTy, fixedExpr, overallExprTy
         mkCompGenLetIn mBinding "tmpArray" overallExprTy fixedExpr (fun (_, ve) ->
             // This is &arr.[0]
             let elemZeroAddress = mkArrayElemAddress g (false, ILReadonly.NormalAddress, false, ILArrayShape.SingleDimensional, elemTy, [ve; mkInt32 g mBinding 0], mBinding)
-            // check for non-null and non-empty
-            let zero = mkConvToNativeInt g (mkInt32 g mBinding 0) mBinding
             // This is arr.Length
             let arrayLengthExpr = mkCallArrayLength g mBinding elemTy ve
+            // check for non-null and non-empty
             mkNullTest g mBinding ve
                 (mkNullTest g mBinding arrayLengthExpr
                     (mkCompGenLetIn mBinding "pinnedByref" (mkByrefTy g elemTy) elemZeroAddress (fun (v, ve) ->

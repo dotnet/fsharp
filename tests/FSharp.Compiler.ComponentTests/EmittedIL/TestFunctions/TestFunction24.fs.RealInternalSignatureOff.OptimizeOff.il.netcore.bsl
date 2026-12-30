@@ -750,52 +750,56 @@
     .maxstack  6
     .locals init (string V_0,
              native int V_1,
-             char& pinned V_2,
-             native int V_3,
-             int32 V_4,
-             native int V_5,
-             int32 V_6)
+             string V_2,
+             char& pinned V_3,
+             native int V_4,
+             int32 V_5,
+             native int V_6,
+             int32 V_7)
     IL_0000:  ldstr      "Hello World"
     IL_0005:  stloc.0
     IL_0006:  ldloc.0
-    IL_0007:  brfalse.s  IL_0015
+    IL_0007:  stloc.2
+    IL_0008:  ldloc.2
+    IL_0009:  brfalse.s  IL_0017
 
-    IL_0009:  ldloc.0
-    IL_000a:  callvirt   instance char& modreq([runtime]System.Runtime.InteropServices.InAttribute) [runtime]System.String::GetPinnableReference()
-    IL_000f:  stloc.2
-    IL_0010:  ldloc.2
-    IL_0011:  conv.i
-    IL_0012:  nop
-    IL_0013:  br.s       IL_0017
+    IL_000b:  ldloc.2
+    IL_000c:  callvirt   instance char& modreq([runtime]System.Runtime.InteropServices.InAttribute) [runtime]System.String::GetPinnableReference()
+    IL_0011:  stloc.3
+    IL_0012:  ldloc.3
+    IL_0013:  conv.i
+    IL_0014:  nop
+    IL_0015:  br.s       IL_001a
 
-    IL_0015:  ldloc.0
-    IL_0016:  nop
-    IL_0017:  stloc.1
-    IL_0018:  ldloc.1
-    IL_0019:  stloc.3
-    IL_001a:  ldc.i4.0
-    IL_001b:  stloc.s    V_4
-    IL_001d:  ldloc.3
-    IL_001e:  ldloc.s    V_4
-    IL_0020:  conv.i
-    IL_0021:  sizeof     [runtime]System.Char
-    IL_0027:  mul
-    IL_0028:  add
-    IL_0029:  ldobj      [runtime]System.Char
-    IL_002e:  ldloc.1
-    IL_002f:  stloc.s    V_5
-    IL_0031:  ldc.i4.1
-    IL_0032:  stloc.s    V_6
-    IL_0034:  ldloc.s    V_5
-    IL_0036:  ldloc.s    V_6
-    IL_0038:  conv.i
-    IL_0039:  sizeof     [runtime]System.Char
-    IL_003f:  mul
-    IL_0040:  add
-    IL_0041:  ldobj      [runtime]System.Char
-    IL_0046:  newobj     instance void class [runtime]System.Tuple`2<char,char>::.ctor(!0,
+    IL_0017:  ldc.i4.0
+    IL_0018:  conv.i
+    IL_0019:  nop
+    IL_001a:  stloc.1
+    IL_001b:  ldloc.1
+    IL_001c:  stloc.s    V_4
+    IL_001e:  ldc.i4.0
+    IL_001f:  stloc.s    V_5
+    IL_0021:  ldloc.s    V_4
+    IL_0023:  ldloc.s    V_5
+    IL_0025:  conv.i
+    IL_0026:  sizeof     [runtime]System.Char
+    IL_002c:  mul
+    IL_002d:  add
+    IL_002e:  ldobj      [runtime]System.Char
+    IL_0033:  ldloc.1
+    IL_0034:  stloc.s    V_6
+    IL_0036:  ldc.i4.1
+    IL_0037:  stloc.s    V_7
+    IL_0039:  ldloc.s    V_6
+    IL_003b:  ldloc.s    V_7
+    IL_003d:  conv.i
+    IL_003e:  sizeof     [runtime]System.Char
+    IL_0044:  mul
+    IL_0045:  add
+    IL_0046:  ldobj      [runtime]System.Char
+    IL_004b:  newobj     instance void class [runtime]System.Tuple`2<char,char>::.ctor(!0,
                                                                                               !1)
-    IL_004b:  ret
+    IL_0050:  ret
   } 
 
 } 
