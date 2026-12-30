@@ -177,7 +177,8 @@ module IFSharpCodeFixProviderExtensions =
                             if change.Span.Start >= lastEnd then
                                 change :: acc, max lastEnd change.Span.End
                             else
-                                acc, lastEnd)
+                                acc, lastEnd
+                        )
                         ([], -1)
                     |> fst
                     |> List.rev
