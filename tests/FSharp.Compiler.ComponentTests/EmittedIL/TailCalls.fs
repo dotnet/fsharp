@@ -518,6 +518,55 @@ let rec go (s: Span<int>) (b: Buf) (n: int) : int =
     let mutable c = b
     if n = 0 then s.[0] else go (c.AsSpan()) b (n - 1)
 let run () = go (Span<int>([| 9 |])) (Buf [| 5 |]) 1000000""")>]
+    [<InlineData("self call with a span bound by let", "call", "7101", """
+let rec go (s: Span<int>) (n: int) : int =
+    let mutable x = n + 7000
+    if n = 0 then s.[0]
+    else
+        let t = Span<int>(&x)
+        t.[0] <- t.[0] + 100
+        go t (n - 1)
+let run () = go (Span<int>([| 9 |])) 3""")>]
+    [<InlineData("self call with a slice of a span over a local", "call", "7001", """
+let rec go (s: Span<int>) (n: int) : int =
+    let mutable x = n + 7000
+    if n = 0 then s.[0] else go (Span<int>(&x).Slice 0) (n - 1)
+let run () = go (Span<int>([| 9 |])) 3""")>]
+    [<InlineData("self call with a span chosen by if", "call", "7001", """
+let rec go (s: Span<int>) (n: int) : int =
+    let mutable x = n + 7000
+    if n = 0 then s.[0] else go (if n > 100 then s else Span<int>(&x)) (n - 1)
+let run () = go (Span<int>([| 9 |])) 3""")>]
+    [<InlineData("self call with a span chosen by match", "call", "7001", """
+let rec go (s: Span<int>) (n: int) : int =
+    let mutable x = n + 7000
+    if n = 0 then s.[0] else go (match n with 100 -> s | _ -> Span<int>(&x)) (n - 1)
+let run () = go (Span<int>([| 9 |])) 3""")>]
+    [<InlineData("self call with a span assigned to a local", "call", "7001", """
+let rec go (s: Span<int>) (n: int) : int =
+    let mutable x = n + 7000
+    let mutable t = s
+    if n = 0 then s.[0]
+    else
+        t <- Span<int>(&x)
+        go t (n - 1)
+let run () = go (Span<int>([| 9 |])) 3""")>]
+    [<InlineData("self call with the address of a span", "call", "1", """
+let rec go (r: byref<Span<int>>) (n: int) : int =
+    let mutable t = Span<int>([| n |])
+    if n = 0 then r.[0] else go &t (n - 1)
+let run () =
+    let mutable s = Span<int>([| 9 |])
+    go &s 3""")>]
+    [<InlineData("loop slicing a span next to a span over a local", "loop", "1000000", """
+let bump (s: Span<int>) : unit = s.[0] <- s.[0] + 1
+let rec go (s: Span<int>) (acc: int) : int =
+    if s.IsEmpty then acc
+    else
+        let mutable x = s.[0]
+        bump (Span<int>(&x))
+        go (s.Slice 1) (acc + x)
+let run () = go (Span<int>(Array.zeroCreate<int> 1000000)) 0""")>]
     [<InlineData("loop passing a bool an IL method made from &d", "loop", "1", """
 let rec go (n: int) (ok: bool) : int =
     let mutable d = 0
