@@ -337,12 +337,31 @@ let private tryPartiallyAppliedFunction (source: Source) (body: SynExpr) =
 
     tryForwardedFunction body |> ValueOption.filter isPartiallyApplied
 
+let private hasTypeArguments (source: Source) (name: Ident) =
+    source.Text.Lines[name.idRange.EndLine - 1].ToString().AsSpan(name.idRange.EndColumn).StartsWith("<".AsSpan(), StringComparison.Ordinal)
+
+/// Whether no argument gives the function's result its type, so every call takes it at a type of its own.
+let private hasFreeResultType (mfv: FSharpMemberOrFunctionOrValue) =
+    let rec mentions (typar: FSharpGenericParameter) (ty: FSharpType) =
+        // A type parameter has no generic arguments to look into, and asking for them throws.
+        if ty.IsGenericParameter then
+            ty.GenericParameter = typar
+        else
+            ty.GenericArguments |> Seq.exists (mentions typar)
+
+    let result = mfv.ReturnParameter.Type
+
+    // A member may also take the type from the object it is called on.
+    not mfv.IsMember
+    && result.IsGenericParameter
+    && mfv.CurriedParameterGroups
+       |> Seq.concat
+       |> Seq.forall (fun parameter -> not (mentions result.GenericParameter parameter.Type))
+
 /// Whether the use only throws, so it takes either tuple kind unless a type argument pins one.
 let private onlyThrows (source: Source) (name: Ident) (mfv: FSharpMemberOrFunctionOrValue) =
-    let rest = source.Text.Lines[name.idRange.EndLine - 1].ToString().Substring(name.idRange.EndColumn)
-
     String.Equals(mfv.Assembly.SimpleName, "FSharp.Core", StringComparison.Ordinal)
-    && not (rest.StartsWith("<", StringComparison.Ordinal))
+    && not (hasTypeArguments source name)
     && match mfv.DisplayName with
        | "raise"
        | "reraise"
@@ -352,6 +371,53 @@ let private onlyThrows (source: Source) (name: Ident) (mfv: FSharpMemberOrFuncti
        | "invalidOp"
        | "nullArg" -> true
        | _ -> false
+
+let private tryFunctionBody (source: Source) (declaration: range) =
+    (ValueNone, source.Tree)
+    ||> ParsedInput.fold (fun found _ node ->
+        match node with
+        | SyntaxNode.SynBinding(SynBinding(headPat = SynPat.LongIdent(longDotId = SynLongIdent(id = ids)); expr = body)) when
+            List.tryLast ids |> Option.exists (startsAt declaration.Start)
+            ->
+            ValueSome body
+        | _ -> found)
+
+/// Whether the function only throws whatever the type of its result, as `failwith` does. It follows the functions of
+/// its own file that it ends in.
+let private isGenericThrower (source: Source) (declaration: range) (mfv: FSharpMemberOrFunctionOrValue) =
+    let seen = HashSet<int * int>()
+
+    let rec functionThrows (declaration: range) (mfv: FSharpMemberOrFunctionOrValue) =
+        hasFreeResultType mfv
+        && seen.Add((declaration.StartLine, declaration.StartColumn))
+        && tryFunctionBody source declaration |> ValueOption.exists throws
+
+    and headThrows (name: Ident) =
+        match symbolUseAt source name |> Option.map _.Symbol with
+        | Some(:? FSharpMemberOrFunctionOrValue as mfv) when not (hasTypeArguments source name) ->
+            let declaration = mfv.DeclarationLocation
+
+            onlyThrows source name mfv
+            || String.Equals(declaration.FileName, source.Document.FilePath, StringComparison.OrdinalIgnoreCase)
+               && functionThrows declaration mfv
+        | _ -> false
+
+    and throws (expr: SynExpr) =
+        match expr with
+        | SynExpr.Paren(expr = inner)
+        | SynExpr.Typed(expr = inner) -> throws inner
+        | SynExpr.Sequential(expr2 = last) -> throws last
+        | SynExpr.LetOrUse letOrUse -> throws letOrUse.Body
+        | SynExpr.IfThenElse(thenExpr = thenExpr; elseExpr = Some elseExpr) -> throws thenExpr && throws elseExpr
+        | SynExpr.Match(clauses = clauses) ->
+            clauses
+            |> List.forall (fun (SynMatchClause(resultExpr = result)) -> throws result)
+        | SynExpr.App(isInfix = false; funcExpr = func) -> throws func
+        | SynExpr.Ident name -> headThrows name
+        | SynExpr.LongIdent(longDotId = SynLongIdent(id = ids)) -> List.tryLast ids |> Option.exists headThrows
+        | _ -> false
+
+    functionThrows declaration mfv
 
 /// Whether the parameter is generic: it takes a tuple of either kind, and every call keeps its own.
 let private isGenericParameter (mfv: FSharpMemberOrFunctionOrValue) (group: int) (index: int voption) =
@@ -490,6 +556,8 @@ type private Engine(solution: Solution, toStruct: bool, userOpName: string) =
     member this.EnqueueResult (source: Source) (name: Ident) =
         match symbolUseAt source name |> Option.map _.Symbol with
         | Some(:? FSharpMemberOrFunctionOrValue as mfv) when onlyThrows source name mfv -> ()
+        // A type argument pins the tuple kind where the conversion does not go.
+        | Some(:? FSharpMemberOrFunctionOrValue as mfv) when hasFreeResultType mfv && hasTypeArguments source name -> this.LoseTrack()
         | _ ->
             match tryFunctionUse source name with
             | ValueSome functionUse -> this.Enqueue (keyOf "R" functionUse.Symbol) (Slot.Result(functionUse, source))
@@ -769,9 +837,12 @@ type private Engine(solution: Solution, toStruct: bool, userOpName: string) =
             match tryDeclarationDocument functionUse.Symbol, functionUse.Symbol with
             | ValueSome(struct (declaration, document)), (:? FSharpMemberOrFunctionOrValue as mfv) ->
                 let! definition = this.Load document
-                this.DefineResult definition declaration
-                let groups = groupCount mfv
-                do! this.ForEachUse functionUse source declaration (this.FlowOutOfResultUse groups)
+
+                // Every call of a function that only throws keeps its own tuple kind, so none of them is linked.
+                if not (isGenericThrower definition declaration mfv) then
+                    this.DefineResult definition declaration
+                    let groups = groupCount mfv
+                    do! this.ForEachUse functionUse source declaration (this.FlowOutOfResultUse groups)
             | _ -> ()
         }
 

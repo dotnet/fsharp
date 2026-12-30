@@ -269,6 +269,12 @@ module B
 
 let chosen flag = if flag then A.pair else failwith<int * int> "no"
 """)>]
+[<InlineData("""
+module B
+
+let fail msg : 'T = failwith msg
+let chosen flag = if flag then A.pair else fail<int * int> "no"
+""")>]
 let ``No action when a use in another file cannot be followed`` (using: string) =
     let declaring =
         """
@@ -326,6 +332,36 @@ let chosen flag = if flag then (1, 2) else snd (0, (3, 4))
     let structs =
         """
 let chosen flag = if flag then struct (1, 2) else snd (0, (3, 4))
+"""
+
+    Assert.Equal(structs, refactored reference "1, 2")
+
+[<Fact>]
+let ``Tuple beside a call of a generic function that only throws converts alone`` () =
+    let reference =
+        """
+let fail msg : 'T = failwith msg
+
+let failTwice msg : 'T =
+    let doubled = msg + msg
+    fail doubled
+
+let chosen flag = if flag then (1, 2) else failTwice "no"
+
+let other () : string * string = failTwice "x"
+"""
+
+    let structs =
+        """
+let fail msg : 'T = failwith msg
+
+let failTwice msg : 'T =
+    let doubled = msg + msg
+    fail doubled
+
+let chosen flag = if flag then struct (1, 2) else failTwice "no"
+
+let other () : string * string = failTwice "x"
 """
 
     Assert.Equal(structs, refactored reference "1, 2")
