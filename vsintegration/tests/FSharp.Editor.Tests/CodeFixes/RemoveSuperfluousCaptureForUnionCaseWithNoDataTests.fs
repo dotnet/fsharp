@@ -224,3 +224,30 @@ let f x =
     let actual = codeFix |> tryFix code Auto
 
     Assert.Equal(expected, actual)
+
+[<Fact>]
+let ``Fixes FS3191 - qualified IL enum field`` () =
+    let code =
+        """
+let f x =
+    match x with
+    | System.DayOfWeek.Monday y -> ()
+    | _ -> ()
+"""
+
+    let expected =
+        Some
+            {
+                Message = "Remove unused binding"
+                FixedCode =
+                    """
+let f x =
+    match x with
+    | System.DayOfWeek.Monday -> ()
+    | _ -> ()
+"""
+            }
+
+    let actual = codeFix |> tryFix code Auto
+
+    Assert.Equal(expected, actual)
