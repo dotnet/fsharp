@@ -36,6 +36,29 @@ type QueryShapeTests() =
     [<Theory; MemberData(nameof QueryShapeTests.MethodSyntax)>]
     member _.``Method syntax``(scenario: Scenario) = Scenario.check scenario
 
+    /// SQLProvider finds the table of the last 'for' only by that name
+    [<Fact>]
+    member _.``Each SelectMany of a chain calls its element as the first one does``() =
+        let customers = Queryable.AsQueryable<Customer> Seq.empty
+        let products = Queryable.AsQueryable<Product> Seq.empty
+        let chain = query { for c in customers do for o in c.Orders do for p in products do select (c.Name, o.Id, p.Name) }
+        let names = ResizeArray<string>()
+
+        let visitor =
+            { new ExpressionVisitor() with
+                override this.VisitMethodCall call =
+                    if call.Method.Name = "SelectMany" then
+                        for argument in Seq.skip 1 call.Arguments do
+                            match argument with
+                            | :? UnaryExpression as quote -> names.Add((quote.Operand :?> LambdaExpression).Parameters.[0].Name)
+                            | _ -> ()
+
+                    base.VisitMethodCall call }
+
+        visitor.Visit chain.Expression |> ignore
+        Assert.Equal(4, names.Count)
+        Assert.Single(Seq.distinct names) |> ignore
+
 /// Trees built by hand, the way a C# compiler builds them, to check the validator itself. They do not depend on how
 /// FSharp.Core translates a query, so they mean the same in every branch.
 module private ValidatorTrees =
