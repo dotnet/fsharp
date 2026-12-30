@@ -6,7 +6,7 @@ module ListExpressionSteppingTest3 =
         let mutable x = 0
         [ while x < 4 do
              x <- x + 1
-             printn "hello"
+             printfn "hello"
              yield x ]
 
     let _ = f2()

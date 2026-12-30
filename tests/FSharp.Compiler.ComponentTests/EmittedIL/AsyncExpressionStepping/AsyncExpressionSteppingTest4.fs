@@ -10,6 +10,6 @@ module AsyncExpressionSteppingTest4 =
                     return z
                 finally
                    x.Value <- x.Value
-                   printn "done" }
+                   printfn "done" }
 
     let _ = f4() |> Async.RunSynchronously

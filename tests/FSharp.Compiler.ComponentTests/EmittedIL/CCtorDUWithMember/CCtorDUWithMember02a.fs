@@ -1,9 +1,9 @@
 // #NoMono #NoMT #CodeGen #EmittedIL #Unions
 module CCtorDUWithMember02a
-printn "hello1"
+printfn "hello1"
 
 module M =
-    printn "hello2"
+    printfn "hello2"
     let mutable x = ("1".Length)
 
-let y = (printn "hello3"; M.x)
+let y = (printfn "hello3"; M.x)

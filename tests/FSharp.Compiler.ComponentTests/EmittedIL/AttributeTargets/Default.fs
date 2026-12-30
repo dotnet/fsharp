@@ -9,4 +9,4 @@ type ExportAttribute() =
    inherit Attribute()
 
 [< Export >]
-let T = (printn "hello"; 1)
+let T = (printfn "hello"; 1)

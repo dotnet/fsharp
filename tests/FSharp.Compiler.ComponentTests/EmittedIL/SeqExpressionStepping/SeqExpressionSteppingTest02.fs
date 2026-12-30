@@ -2,9 +2,9 @@
 module SeqExpressionSteppingTest2 // Regression test for FSHARP1.0:4058
 module SeqExpressionSteppingTest2 =
     let f1 () =
-        seq { printn "hello"
+        seq { printfn "hello"
               yield 1
-              printn "goodbye"
+              printfn "goodbye"
               yield 2 }
 
     let _ = f1()|> Seq.length

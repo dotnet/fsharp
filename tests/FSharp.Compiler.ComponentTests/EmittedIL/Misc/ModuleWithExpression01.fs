@@ -5,5 +5,5 @@
 
 
 module M =
-    printn "hello"
+    printfn "hello"
     let x = 1

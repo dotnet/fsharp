@@ -4,10 +4,10 @@ module SeqExpressionSteppingTest6 =
     let es = [1;2;3]
     let f7 () =
         seq { for x in es do
-                 printn "hello"
+                 printfn "hello"
                  yield x
               for x in es do
-                 printn "goodbye"
+                 printfn "goodbye"
                  yield x }
 
     let _ = f7() |> Seq.length

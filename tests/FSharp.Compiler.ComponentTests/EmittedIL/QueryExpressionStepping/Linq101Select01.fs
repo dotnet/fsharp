@@ -61,7 +61,7 @@ let lowNums =
         where (n < 5)
         select digits.[n]
     } |> Seq.toList
-if lowNums <> ["four"; "one"; "three"; "two"; "zero"] then printn "lowNums failed"; exit 1
+if lowNums <> ["four"; "one"; "three"; "two"; "zero"] then printfn "lowNums failed"; exit 1
 
 // SelectMany - Compound from 1
 let numbersA = [0; 2; 4; 5; 6; 8; 9]

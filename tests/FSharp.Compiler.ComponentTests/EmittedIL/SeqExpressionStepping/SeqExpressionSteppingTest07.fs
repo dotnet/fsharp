@@ -71,5 +71,5 @@ let testSimpleForEachIntLoopDownWithTwoStatements (start, stop) =
 
 let ListExpressionSteppingTest7 () =
     [ for x in 1..4 do
-            printn "hello"
+            printfn "hello"
             yield x ]

@@ -2,8 +2,8 @@
 
 
 let TestFunction1() =
-    printn "Hello";
-    printn "World";
+    printfn "Hello";
+    printfn "World";
     3+4
 
 let TestFunction3b() =
@@ -11,5 +11,5 @@ let TestFunction3b() =
        let x = TestFunction1()
        failwith "hello"
     with Failure _ ->
-       printn "World"
+       printfn "World"
 

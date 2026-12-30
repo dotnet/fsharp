@@ -3,9 +3,9 @@
 module ListExpressionSteppingTest2
 module ListExpressionSteppingTest2 =
     let f1 () =
-        [ printn "hello"
+        [ printfn "hello"
           yield 1
-          printn "goodbye"
+          printfn "goodbye"
           yield 2]
 
     let _ = f1()

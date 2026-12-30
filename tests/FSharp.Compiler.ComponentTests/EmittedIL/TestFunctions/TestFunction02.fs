@@ -2,12 +2,12 @@
 
 
 let TestFunction1() =
-    printn "Hello";
-    printn "World";
+    printfn "Hello";
+    printfn "World";
     3+4
 
 let TestFunction2() =
     let x = TestFunction1()
-    printn "Hello";
-    printn "World"
+    printfn "Hello";
+    printfn "World"
 

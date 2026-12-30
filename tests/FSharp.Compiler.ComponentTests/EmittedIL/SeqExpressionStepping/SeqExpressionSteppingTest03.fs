@@ -6,7 +6,7 @@ module SeqExpressionSteppingTest3 =
         seq {
             while x < 4 do
                  x <- x + 1
-                 printn "hello"
+                 printfn "hello"
                  yield x
             }
 
