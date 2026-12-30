@@ -354,12 +354,7 @@ module SyntaxTraversal =
                     synTypeDefnList
                     |> List.map (fun x -> dive x x.Range (traverseSynTypeDefn path))
                     |> pick decl
-                | SynModuleDecl.Exception(SynExceptionDefn(exnRepr = repr; members = members), _range) ->
-                    [
-                        dive repr repr.Range (fun _ -> None)
-                        yield! normalizeMembersToDealWithPeculiaritiesOfGettersAndSetters path (fun _ -> None) members
-                    ]
-                    |> pick decl
+                | SynModuleDecl.Exception(_synExceptionDefn, _range) -> None
                 | SynModuleDecl.Open(_target, _range) -> None
                 | SynModuleDecl.Attributes(attributes, _) -> attributeApplicationDives path attributes |> pick decl
                 | SynModuleDecl.HashDirective(parsedHashDirective, range) -> visitor.VisitHashDirective(path, parsedHashDirective, range)
@@ -671,14 +666,7 @@ module SyntaxTraversal =
                             for pat in pats do
                                 yield dive pat pat.Range traversePat
 
-                            // The body is desugared and its range covers non-simple patterns ("fun (U x) -> ..." becomes a match on U x).
-                            let bodyRange =
-                                match List.tryLast pats with
-                                | Some lastPat when posLt body.Range.Start lastPat.Range.End ->
-                                    mkRange body.Range.FileName lastPat.Range.End body.Range.End
-                                | _ -> body.Range
-
-                            yield dive body bodyRange traverseSynExpr
+                            yield dive body body.Range traverseSynExpr
                         | None -> ()
                     ]
                     |> pick expr
@@ -768,7 +756,6 @@ module SyntaxTraversal =
                 | SynExpr.WhileBang(whileExpr = synExpr1; doExpr = synExpr2)
                 | SynExpr.DotIndexedGet(objectExpr = synExpr1; indexArgs = synExpr2)
                 | SynExpr.JoinIn(lhsExpr = synExpr1; rhsExpr = synExpr2)
-                | SynExpr.Dynamic(funcExpr = synExpr1; argExpr = synExpr2)
                 | SynExpr.NamedIndexedPropertySet(expr1 = synExpr1; expr2 = synExpr2) ->
                     [
                         dive synExpr1 synExpr1.Range traverseSynExpr
@@ -795,6 +782,7 @@ module SyntaxTraversal =
                     ]
                     |> pick expr
 
+                | SynExpr.Dynamic _
                 | SynExpr.Ident _
                 | SynExpr.LongIdent _
                 | SynExpr.Typar _
@@ -916,6 +904,7 @@ module SyntaxTraversal =
                         match synTypeDefnRepr with
                         | SynTypeDefnRepr.Exception _ ->
                             // This node is generated in CheckExpressions.fs, not in the AST.
+                            // But note exception declarations are missing from this tree walk.
                             ()
                         | SynTypeDefnRepr.ObjectModel(synTypeDefnKind, synMemberDefns, _oRange) ->
                             // traverse inherit function is used to capture type specific data required for processing Inherit part

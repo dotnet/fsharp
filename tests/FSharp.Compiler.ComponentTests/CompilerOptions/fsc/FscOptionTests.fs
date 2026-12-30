@@ -4,7 +4,6 @@ namespace CompilerOptions.Fsc
 
 open Xunit
 open FSharp.Compiler.CompilerOptions
-open FSharp.Test
 open FSharp.Test.Compiler
 
 module FscOptionTests =
@@ -54,26 +53,24 @@ module FscOptionTests =
         |> withErrorCode 1
         |> ignore
 
-    // --consolecolors sets process-global state that help_options prints.
-    [<Collection(nameof NotThreadSafeResourceCollection)>]
-    module ConsoleColors =
+    // --consolecolors
 
-        [<InlineData("--consolecolors")>]
-        [<InlineData("--consolecolors+")>]
-        [<InlineData("--consolecolors-")>]
-        [<Theory>]
-        let ``fsc --consolecolors switch`` option =
-            let saved = enableConsoleColoring
+    [<InlineData("--consolecolors")>]
+    [<InlineData("--consolecolors+")>]
+    [<InlineData("--consolecolors-")>]
+    [<Theory>]
+    let ``fsc --consolecolors switch`` option =
+        let saved = enableConsoleColoring
 
-            try
-                Fs """printfn "Hello, World" """
-                |> asExe
-                |> withOptions [option]
-                |> compile
-                |> shouldSucceed
-                |> ignore
-            finally
-                enableConsoleColoring <- saved
+        try
+            Fs """printfn "Hello, World" """
+            |> asExe
+            |> withOptions [option]
+            |> compile
+            |> shouldSucceed
+            |> ignore
+        finally
+            enableConsoleColoring <- saved
 
     // --preferreduilang
 
