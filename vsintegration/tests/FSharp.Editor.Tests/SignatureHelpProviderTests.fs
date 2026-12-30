@@ -304,6 +304,8 @@ System.Console.WriteLine(format="Hello, {0}",arg0="World")
     [<InlineData("this.Zz(42)", "this.Zz(", "a")>]
     [<InlineData("this.Zz()", "this.Zz(", "")>]
     [<InlineData("this.Zz( )", "this.Zz( ", "")>]
+    [<InlineData("this.Zz 42", "this.Zz 4", "a")>]
+    [<InlineData("this.Om(1)", "this.Om(", "a r s")>]
     let ``Selected overload matches argument shape`` (call: string, marker: string, expectedParameters: string) =
         let fileContents =
             $"""
@@ -322,6 +324,8 @@ type Foo() =
     member _.Tc(a: int, ?b: bool, ?c: bool) = ()
     member _.Zz(a: int) = ()
     member _.Zz() = ()
+    member _.Om(a: int, b: int) = ()
+    member _.Om(a: int, r: outref<int>, s: outref<int>) = r <- a; s <- a
     member this.Test() =
         {call}
 """

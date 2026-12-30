@@ -3860,7 +3860,9 @@ FSharp.Compiler.EditorServices.MethodGroupItem: FSharp.Compiler.Symbols.FSharpXm
 FSharp.Compiler.EditorServices.MethodGroupItem: FSharp.Compiler.Text.RichText ReturnTypeText
 FSharp.Compiler.EditorServices.MethodGroupItem: FSharp.Compiler.Text.RichText get_ReturnTypeText()
 FSharp.Compiler.EditorServices.MethodGroupItemParameter: Boolean IsOptional
+FSharp.Compiler.EditorServices.MethodGroupItemParameter: Boolean IsOut
 FSharp.Compiler.EditorServices.MethodGroupItemParameter: Boolean get_IsOptional()
+FSharp.Compiler.EditorServices.MethodGroupItemParameter: Boolean get_IsOut()
 FSharp.Compiler.EditorServices.MethodGroupItemParameter: FSharp.Compiler.Text.RichText Display
 FSharp.Compiler.EditorServices.MethodGroupItemParameter: FSharp.Compiler.Text.RichText get_Display()
 FSharp.Compiler.EditorServices.MethodGroupItemParameter: System.String CanonicalTypeTextForSorting

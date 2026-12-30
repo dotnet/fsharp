@@ -527,7 +527,7 @@ module DeclarationListHelpers =
 
 /// Represents one parameter for one method (or other item) in a group.
 [<Sealed>]
-type MethodGroupItemParameter(name: string, canonicalTypeTextForSorting: string, display: RichText, isOptional: bool) =
+type MethodGroupItemParameter(name: string, canonicalTypeTextForSorting: string, display: RichText, isOptional: bool, isOut: bool) =
 
     /// The name of the parameter.
     member _.ParameterName = name
@@ -541,6 +541,9 @@ type MethodGroupItemParameter(name: string, canonicalTypeTextForSorting: string,
 
     /// Is the parameter optional
     member _.IsOptional = isOptional
+
+    /// Is the parameter an out parameter
+    member _.IsOut = isOut
 
 [<AutoOpen>]
 module internal DescriptionListsImpl =
@@ -564,7 +567,8 @@ module internal DescriptionListsImpl =
           name = f.DisplayNameCore,
           canonicalTypeTextForSorting = printCanonicalizedTypeName g denv f.FormalType,
           display = display,
-          isOptional=false)
+          isOptional=false,
+          isOut=false)
 
     let PrettyParamOfUnionCaseField g denv isGenerated (i: int) (f: RecdField) =
         let initial = PrettyParamOfRecdField g denv f
@@ -579,22 +583,24 @@ module internal DescriptionListsImpl =
           name=initial.ParameterName,
           canonicalTypeTextForSorting=initial.CanonicalTypeTextForSorting,
           display=display,
-          isOptional=false)
+          isOptional=false,
+          isOut=false)
 
-    let ParamOfParamData g denv (ParamData(_isParamArrayArg, _isInArg, _isOutArg, optArgInfo, _callerInfo, nmOpt, _reflArgInfo, pty) as paramData) =
+    let ParamOfParamData g denv (ParamData(_isParamArrayArg, _isInArg, isOutArg, optArgInfo, _callerInfo, nmOpt, _reflArgInfo, pty) as paramData) =
         let display = layoutOfParamData denv paramData
         let display = toRichText display
         MethodGroupItemParameter(
           name = (match nmOpt with None -> "" | Some pn -> pn.idText),
           canonicalTypeTextForSorting = printCanonicalizedTypeName g denv pty,
           display = display,
-          isOptional=optArgInfo.IsOptional)
+          isOptional=optArgInfo.IsOptional,
+          isOut=isOutArg)
 
     // TODO this code is similar to NicePrint.fs:formatParamDataToBuffer, refactor or figure out why different?
     let PrettyParamsOfParamDatas g denv typarInst (paramDatas:ParamData list) paramTy =
         let paramInfo, paramTypes =
             paramDatas
-            |> List.map (fun (ParamData(isParamArrayArg, _isInArg, _isOutArg, optArgInfo, _callerInfo, nmOpt, _reflArgInfo, pty)) ->
+            |> List.map (fun (ParamData(isParamArrayArg, _isInArg, isOutArg, optArgInfo, _callerInfo, nmOpt, _reflArgInfo, pty)) ->
                 let isOptArg = optArgInfo.IsOptional
                 match nmOpt, isOptArg, tryDestOptionTy denv.g pty with
                 // Layout an optional argument
@@ -602,10 +608,10 @@ module internal DescriptionListsImpl =
                     let nm = id.idText
                     // detect parameter type, if ptyOpt is None - this is .NET style optional argument
                     let pty = match ptyOpt with ValueSome x -> x | _ -> pty
-                    (nm, isOptArg, SepL.questionMark ^^ (wordL (tagParameter nm))),  pty
+                    (nm, isOptArg, isOutArg, SepL.questionMark ^^ (wordL (tagParameter nm))),  pty
                 // Layout an unnamed argument
                 | None, _, _ ->
-                    ("", isOptArg, emptyL), pty
+                    ("", isOptArg, isOutArg, emptyL), pty
                 // Layout a named argument
                 | Some id, _, _ ->
                     let nm = id.idText
@@ -619,7 +625,7 @@ module internal DescriptionListsImpl =
                             wordL (tagParameter nm) ^^
                             RightL.colon
                             //sprintf "%s: " nm
-                    (nm, isOptArg, prefix), pty)
+                    (nm, isOptArg, isOutArg, prefix), pty)
             |> List.unzip
 
         // Prettify everything
@@ -628,14 +634,15 @@ module internal DescriptionListsImpl =
 
         // Remake the params using the prettified versions
         let prettyParams =
-          (paramInfo, prettyParamTys, prettyParamTysL) |||> List.map3 (fun (nm, isOptArg, paramPrefix) tauTy tyL ->
+          (paramInfo, prettyParamTys, prettyParamTysL) |||> List.map3 (fun (nm, isOptArg, isOutArg, paramPrefix) tauTy tyL ->
             let display = paramPrefix ^^ tyL
             let display = toRichText display
             MethodGroupItemParameter(
               name = nm,
               canonicalTypeTextForSorting = printCanonicalizedTypeName g denv tauTy,
               display = display,
-              isOptional=isOptArg
+              isOptional=isOptArg,
+              isOut=isOutArg
             ))
 
         prettyTyparInst, prettyParams, prettyRetTyL, prettyConstraintsL
@@ -655,7 +662,8 @@ module internal DescriptionListsImpl =
                     name = "",
                     canonicalTypeTextForSorting = printCanonicalizedTypeName g denv paramTy,
                     display =  display,
-                    isOptional=false
+                    isOptional=false,
+                    isOut=false
                 ))
 
         // Return the results
@@ -683,7 +691,8 @@ module internal DescriptionListsImpl =
                       canonicalTypeTextForSorting = showL spKind,
                       display = display,
                       //display = sprintf "%s%s: %s" (if spOpt then "?" else "") spName spKind,
-                      isOptional=spOpt))
+                      isOptional=spOpt,
+                      isOut=false))
         | _ -> [| |]
 #endif
 

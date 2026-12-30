@@ -95,11 +95,17 @@ type internal FSharpSignatureHelpProvider [<ImportingConstructor>] (serviceProvi
 
             do! Option.guard (methods.Length > 0 && not (methodGroup.MethodName.EndsWith("> )")))
 
-            let isStaticArgTip =
+            let charAtOpenParen =
                 let parenLine, parenCol = Position.toZ paramLocations.OpenParenLocation
                 assert (parenLine < textLines.Count)
                 let parenLineText = sourceText.GetSubText(textLines.[parenLine].Span)
-                parenCol < parenLineText.Length && parenLineText.[parenCol] = '<'
+
+                if parenCol < parenLineText.Length then
+                    ValueSome parenLineText.[parenCol]
+                else
+                    ValueNone
+
+            let isStaticArgTip = charAtOpenParen = ValueSome '<'
 
             let parametersOf (m: MethodGroupItem) =
                 if isStaticArgTip then m.StaticParameters else m.Parameters
@@ -206,7 +212,7 @@ type internal FSharpSignatureHelpProvider [<ImportingConstructor>] (serviceProvi
                     let positionalArgCount =
                         match paramLocations.NamedParamNames |> Array.tryFindIndex Option.isSome with
                         | Some i -> i
-                        | None when paramLocations.ArgumentLocations.Length = 0 -> 0
+                        | None when paramLocations.ArgumentLocations.Length = 0 && charAtOpenParen = ValueSome '(' -> 0
                         | None -> paramLocations.TupleEndLocations.Length
 
                     let rank (m: MethodGroupItem) =
@@ -221,10 +227,15 @@ type internal FSharpSignatureHelpProvider [<ImportingConstructor>] (serviceProvi
                             (m.HasParamArrayArg || positionalArgCount <= parameters.Length)
                             && Array.forall namedArgFits namedArgs
                         then
+                            let isOmittable i (p: MethodGroupItemParameter) =
+                                p.IsOptional
+                                || (m.HasParamArrayArg && i = parameters.Length - 1)
+                                || (p.IsOut && parameters[i..] |> Array.forall (fun p -> p.IsOptional || p.IsOut))
+
                             let requiredParams =
                                 parameters
                                 |> Array.indexed
-                                |> Array.filter (fun (i, p) -> not p.IsOptional && not (m.HasParamArrayArg && i = parameters.Length - 1))
+                                |> Array.filter (fun (i, p) -> not (isOmittable i p))
 
                             let requiredCovered =
                                 requiredParams
