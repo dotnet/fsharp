@@ -594,7 +594,8 @@ let service () = task {
         use script = new FSharpScript(additionalArgs = [| "--optimize+"; "--warnon:3511" |])
         let _, diag = script.Eval(code)
         Assert.Empty(diag)
-        #endif
+#endif
+
     [<FSharp.Test.TheorySkipOnSignedBuild>]
     [<InlineData("""#r "nuget:envdte,usepackagetargets=true" """, true, "")>]
     [<InlineData("""#r "nuget:envdte,usepackagetargets=false" """, true, "")>]
