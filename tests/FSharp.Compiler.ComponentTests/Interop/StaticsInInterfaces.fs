@@ -379,7 +379,7 @@ module Test =
   .class interface abstract auto ansi serializable nested public IAdditionOperator`1<T>
   {
     .custom instance void [FSharp.Core]Microsoft.FSharp.Core.CompilationMappingAttribute::.ctor(valuetype [FSharp.Core]Microsoft.FSharp.Core.SourceConstructFlags) = ( 01 00 03 00 00 00 00 00 ) 
-    .method public hidebysig static abstract virtual 
+    .method public hidebysig specialname static abstract virtual 
             !T  op_Addition(!T A_0,
                             !T A_1) cil managed
     {
@@ -486,6 +486,118 @@ module Test =
   } 
 
 } 
+            """
+        ]
+
+    // https://github.com/dotnet/fsharp/issues/21300
+    let fsharpOperatorInterfaceLib =
+        FSharp """
+namespace Ops
+
+type IOps<'T when 'T :> IOps<'T>> =
+    static abstract (+): 'T * 'T -> 'T
+    static abstract (~-): 'T -> 'T
+    static abstract op_Equality: 'T * 'T -> bool
+    static abstract op_Implicit: int -> 'T
+    static abstract op_Explicit: 'T -> int
+
+type Num(v: int) =
+    member _.Value = v
+    interface IOps<Num> with
+        static member (+)(x: Num, y: Num) = Num(x.Value + y.Value)
+        static member (~-)(x: Num) = Num(-x.Value)
+        static member op_Equality(x: Num, y: Num) = x.Value = y.Value
+        static member op_Implicit(x: int) = Num(x)
+        static member op_Explicit(x: Num) = x.Value
+"""
+        |> withLangVersion80
+        |> withName "FsOpsLib"
+        |> withOptions ["--nowarn:3535"]
+
+    [<FactForNETCOREAPP>]
+    let ``C# can use operators declared as static abstract in F# interface`` () =
+        CSharp """
+using Ops;
+
+static class Program
+{
+    static T Add<T>(T a, T b) where T : IOps<T> => a + b;
+    static T Neg<T>(T a) where T : IOps<T> => -a;
+    static bool Eq<T>(T a, T b) where T : IOps<T> => a == b;
+    static T FromInt<T>(int x) where T : IOps<T> => x;
+    static int ToInt<T>(T a) where T : IOps<T> => (int)a;
+
+    static void Main()
+    {
+        if (ToInt(Neg(Add(FromInt<Num>(3), new Num(4)))) != -7 || !Eq(new Num(1), new Num(1)) || Eq(new Num(1), new Num(2)))
+            throw new System.Exception("incorrect value");
+    }
+}
+"""
+        |> withReferences [fsharpOperatorInterfaceLib]
+        |> withCSharpLanguageVersion CSharpLanguageVersion.Preview
+        |> withName "CsOpsProgram"
+        |> compileExeAndRun
+        |> shouldSucceed
+
+    [<FactForNETCOREAPP>]
+    let ``F# can implement and call static abstract operators from another assembly`` () =
+        FSharp """
+open Ops
+
+type Other(v: int) =
+    member _.Value = v
+    interface IOps<Other> with
+        static member (+)(x: Other, y: Other) = Other(x.Value + y.Value)
+        static member (~-)(x: Other) = Other(-x.Value)
+        static member op_Equality(x: Other, y: Other) = x.Value = y.Value
+        static member op_Implicit(x: int) = Other(x)
+        static member op_Explicit(x: Other) = x.Value
+
+let addNeg<'T when 'T :> IOps<'T>> (x: 'T) (y: 'T) = 'T.op_UnaryNegation('T.op_Addition(x, y))
+
+if (addNeg (Num 3) (Num 4)).Value <> -7 || (addNeg (Other 1) (Other 2)).Value <> -3 then
+    failwith "incorrect value"
+"""
+        |> withReferences [fsharpOperatorInterfaceLib]
+        |> withLangVersion80
+        |> withOptions ["--nowarn:3535"]
+        |> asExe
+        |> compileAndRun
+        |> shouldSucceed
+
+    [<FactForNETCOREAPP>]
+    let ``F# static abstract operators are specialname, other abstract slots are not`` () =
+        FSharp """
+namespace Ops
+
+type IOps<'T> =
+    static abstract op_Addition: 'T * 'T -> 'T
+    static abstract Add: 'T * 'T -> 'T
+    abstract op_Addition: 'T -> 'T
+"""
+        |> withLangVersion80
+        |> withOptions ["--nowarn:3535"; "--nowarn:1173"; "--nowarn:1174"]
+        |> compile
+        |> shouldSucceed
+        |> verifyIL [
+            """
+.method public hidebysig specialname static abstract virtual 
+        !T  op_Addition(!T A_0,
+                        !T A_1) cil managed
+{
+} 
+
+.method public hidebysig static abstract virtual 
+        !T  Add(!T A_0,
+                !T A_1) cil managed
+{
+} 
+
+.method public hidebysig abstract virtual 
+        instance !T  op_Addition(!T A_1) cil managed
+{
+}
             """
         ]
 

@@ -12127,7 +12127,10 @@ and GenAbstractBinding cenv eenv tref (vref: ValRef) =
             let mdef = mdef.With(customAttrs = mkILCustomAttrs ilAttrs)
 
             let mdef =
-                if vref.Deref.val_flags.IsGeneratedEventVal then
+                if
+                    vref.Deref.val_flags.IsGeneratedEventVal
+                    || (not compileAsInstance && mdef.Name.StartsWithOrdinal("op_"))
+                then
                     mdef.WithSpecialName
                 else
                     mdef
