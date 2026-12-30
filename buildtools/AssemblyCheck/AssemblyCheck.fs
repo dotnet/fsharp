@@ -110,7 +110,7 @@ module AssemblyCheck =
             printfn "The following assemblies had a version of %A or %A" versionZero versionOne
             printfn "%s" <| String.Join(Environment.NewLine, failedVersionCheck)
         else
-            printfn "All shipping assemblies had an appropriate version number."
+            printn "All shipping assemblies had an appropriate version number."
 
         // verify that all assemblies have a commit hash
         let failedCommitHash =
@@ -122,10 +122,10 @@ module AssemblyCheck =
                 not (commitHashPattern.IsMatch(fileProductVersion) || devVersionPattern.IsMatch(fileProductVersion)))
 
         if failedCommitHash.Length > 0 then
-            printfn "The following assemblies don't have a commit hash set"
+            printn "The following assemblies don't have a commit hash set"
             printfn "%s%s" (String.Join(Environment.NewLine, failedCommitHash)) Environment.NewLine
         else
-            printfn "All shipping assemblies had an appropriate commit hash."
+            printn "All shipping assemblies had an appropriate commit hash."
 
         // verify that all assemblies have an embedded pdb
         let failedVerifyEmbeddedPdb =
@@ -133,10 +133,10 @@ module AssemblyCheck =
             |> List.filter (fun a -> not (verifyEmbeddedPdb a))
 
         if failedVerifyEmbeddedPdb.Length > 0 then
-            printfn "The following assemblies don't have an embedded pdb"
+            printn "The following assemblies don't have an embedded pdb"
             printfn "%s%s" (String.Join(Environment.NewLine, failedVerifyEmbeddedPdb)) Environment.NewLine
         else
-            printfn "All shipping assemblies had an embedded PDB."
+            printn "All shipping assemblies had an embedded PDB."
 
         // return code is the number of failures
         failedVersionCheck.Length + failedCommitHash.Length + failedVerifyEmbeddedPdb.Length
@@ -145,7 +145,7 @@ module AssemblyCheck =
 [<EntryPoint>]
 let main (argv:string array) =
     if argv.Length <> 1 then
-        printfn "Usage: dotnet AssemblyCheck.dll -- path/to/binaries"
+        printn "Usage: dotnet AssemblyCheck.dll -- path/to/binaries"
         1
     else
         AssemblyCheck.verifyAssemblies argv.[0]

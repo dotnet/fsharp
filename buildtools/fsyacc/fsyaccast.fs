@@ -379,7 +379,7 @@ let CompilerLalrParserSpec logf (spec : ProcessedParserSpec): CompiledSpec =
     let errorTerminalIdx = termTab.ToIndex "error"
 
     // Compute the FIRST function
-    printf  "computing first function..."; stdout.Flush();
+    print  "computing first function..."; stdout.Flush();
 
     let computedFirstTable =
         let seed =
@@ -574,7 +574,7 @@ let CompilerLalrParserSpec logf (spec : ProcessedParserSpec): CompiledSpec =
         Set.ofSeq acc
 
     // Build the full set of LR(0) kernels
-    reportTime(); printf "building kernels..."; stdout.Flush();
+    reportTime(); print "building kernels..."; stdout.Flush();
     let startItems = List.mapi (fun i _ -> prodIdx_to_item0 (startNonTerminalIdx_to_prodIdx i)) fakeStartNonTerminals
     let startKernels = List.map Set.singleton startItems
     let kernels =
@@ -592,7 +592,7 @@ let CompilerLalrParserSpec logf (spec : ProcessedParserSpec): CompiledSpec =
 
         !acc |> Seq.toList |> List.map (Set.filter IsKernelItem)
 
-    reportTime(); printf "building kernel table..."; stdout.Flush();
+    reportTime(); print "building kernel table..."; stdout.Flush();
     // Give an index to each LR(0) kernel, and from now on refer to them only by index
     let kernelTab = KernelTable(kernels)
     let startKernelIdxs = List.map kernelTab.Index startKernels
@@ -657,7 +657,7 @@ let CompilerLalrParserSpec logf (spec : ProcessedParserSpec): CompiledSpec =
     //   - verify if we really have to do these enormous closure computations
     //   - assess if it's possible to use the symbol we're looking for to help trim the jset
 
-    reportTime(); printf "computing lookahead relations..."; stdout.Flush();
+    reportTime(); print "computing lookahead relations..."; stdout.Flush();
 
 
     let spontaneous, propagate  =
@@ -669,7 +669,7 @@ let CompilerLalrParserSpec logf (spec : ProcessedParserSpec): CompiledSpec =
         let count = ref 0
 
         for kernelIdx in kernelTab.Indexes do
-            printf  "."; stdout.Flush();
+            print  "."; stdout.Flush();
             //printf  "kernelIdx = %d\n" kernelIdx; stdout.Flush();
             let kernel = kernelTab.Kernel(kernelIdx)
             for item0 in kernel do
@@ -701,7 +701,7 @@ let CompilerLalrParserSpec logf (spec : ProcessedParserSpec): CompiledSpec =
     //exit 0;
     // Repeatedly use the "spontaneous" and "propagate" maps to build the full set
     // of lookaheads for each LR(0) kernelItem.
-    reportTime(); printf  "building lookahead table..."; stdout.Flush();
+    reportTime(); print  "building lookahead table..."; stdout.Flush();
     let lookaheadTable =
 
         // Seed the table with the startKernelItems and the spontaneous info
@@ -725,7 +725,7 @@ let CompilerLalrParserSpec logf (spec : ProcessedParserSpec): CompiledSpec =
 
     //printf  "built lookahead table, #lookaheads = %d\n" lookaheadTable.Count; stdout.Flush();
 
-    reportTime(); printf "building action table..."; stdout.Flush();
+    reportTime(); print "building action table..."; stdout.Flush();
     let shiftReduceConflicts = ref 0
     let reduceReduceConflicts = ref 0
     let actionTable, immediateActionTable =
@@ -885,12 +885,12 @@ let CompilerLalrParserSpec logf (spec : ProcessedParserSpec): CompiledSpec =
 
     // The goto table is much simpler - it is based on LR(0) kernels alone.
 
-    reportTime(); printf  "        building goto table..."; stdout.Flush();
+    reportTime(); print  "        building goto table..."; stdout.Flush();
     let gotoTable =
          let gotos kernelIdx = Array.ofList (List.map (fun nt -> gotoKernel (GotoItemIdx(kernelIdx,PNonTerminal nt))) ntTab.Indexes)
          Array.ofList (List.map gotos kernelTab.Indexes)
 
-    reportTime(); printfn  "        returning tables."; stdout.Flush();
+    reportTime(); printn  "        returning tables."; stdout.Flush();
     if !shiftReduceConflicts > 0 then printfn  "        %d shift/reduce conflicts" !shiftReduceConflicts; stdout.Flush();
     if !reduceReduceConflicts > 0 then printfn  "        %d reduce/reduce conflicts" !reduceReduceConflicts; stdout.Flush();
     if !shiftReduceConflicts > 0 || !reduceReduceConflicts > 0 then printfn  "        consider setting precedences explicitly using %%left %%right and %%nonassoc on terminals and/or setting explicit precedence on rules using %%prec"
@@ -900,7 +900,7 @@ let CompilerLalrParserSpec logf (spec : ProcessedParserSpec): CompiledSpec =
     let prods = Array.ofList (List.map (fun (Production(nt,_,syms,code)) -> (nt, ntTab.ToIndex nt, syms,code)) prods)
 
     logf (fun logStream ->
-        printfn  "writing tables to log"; stdout.Flush();
+        printn  "writing tables to log"; stdout.Flush();
         OutputLalrTables logStream     (prods, states, startKernelIdxs, actionTable, immediateActionTable, gotoTable, (termTab.ToIndex endOfInputTerminal), errorTerminalIdx));
 
     let states = states |> Array.map (Set.toList >> List.map prodIdx_of_item0)

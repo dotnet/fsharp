@@ -161,7 +161,7 @@ module Scripting =
             // See: https://learn.microsoft.com/dotnet/api/system.diagnostics.process.waitforexit
             p.WaitForExit()
 
-            printf $"{string out}"
+            print $"{string out}"
             eprintf $"{string err}"
 
             match p.ExitCode with

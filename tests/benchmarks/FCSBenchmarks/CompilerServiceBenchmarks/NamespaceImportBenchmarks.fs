@@ -276,7 +276,7 @@ module CheckFileProbe =
         let pid = System.Diagnostics.Process.GetCurrentProcess().Id
         printfn "checked %s (%d errors)" (Path.GetFileName fileToCheck) errs
         printfn "PID %d retained %.1f MB" pid (float held / 1024.0 / 1024.0)
-        printfn "READY_FOR_DUMP"
+        printn "READY_FOR_DUMP"
         Console.Out.Flush()
 
         // Hold everything rooted while the external dump is collected.
@@ -390,7 +390,7 @@ module RetainedMemoryProbe =
             "ImportAll" (float (after - before) / 1024.0) (float allocated / 1024.0) entityCount
 
     let run () =
-        printfn "Retained-memory probe (lower is better; compare across branches):"
+        printn "Retained-memory probe (lower is better; compare across branches):"
         measureOne "Narrow" "narrow.fsx" narrowSource
         measureOne "Wide" "wide.fsx" wideSource
         measureReadAll ()

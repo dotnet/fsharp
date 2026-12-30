@@ -98,7 +98,7 @@ type FileCascadeBenchmarks() =
 
     [<GlobalSetup>]
     member this.Setup() =
-        printfn $"Running Setup(). Partial = {this.PartialCheck}, FSIGen = {this.GenerateFSI}"
+        printn $"Running Setup(). Partial = {this.PartialCheck}, FSIGen = {this.GenerateFSI}"
         this.Checker <- FSharpChecker.Create(
                 projectCacheSize = 5,
                 enablePartialTypeChecking = this.PartialCheck)
@@ -149,7 +149,7 @@ type FileCascadeBenchmarks() =
         let project = x.GetProject()
         let lastFile = project.SourceFiles |> Array.last
         let pr,cr = x.Checker.ParseAndCheckFileInProject(lastFile,999,x.FinalFileContents,project) |> Async.RunSynchronously
-        printfn $"ParseError = {pr.ParseHadErrors}; Check = {match cr with | FSharpCheckFileAnswer.Succeeded _ -> '+' | _ -> '-' }"
+        printn $"ParseError = {pr.ParseHadErrors}; Check = {match cr with | FSharpCheckFileAnswer.Succeeded _ -> '+' | _ -> '-' }"
         for e in pr.Diagnostics do
             printfn "Error:= %s" (e.ToString())
 

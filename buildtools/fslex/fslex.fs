@@ -58,11 +58,11 @@ let main() =
                | _ -> e.Message)
             exit 1
 
-    printfn "compiling to dfas (can take a while...)"
+    printn "compiling to dfas (can take a while...)"
     let perRuleData, dfaNodes = compileSpec spec parseContext
     printfn "%d states" dfaNodes.Length
 
-    printfn "writing output"
+    printn "writing output"
 
     let output =
         match out with

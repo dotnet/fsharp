@@ -101,7 +101,7 @@ let spaceBeforeColon =
 
 printfn "Top files that have extra space before colon:\n%A" (Array.truncate 10 spaceBeforeColon)
 
-printfn "------ Internal spacing----------"
+printn "------ Internal spacing----------"
 
 
 let internalSpacing =
@@ -117,7 +117,7 @@ let internalSpacing =
 
 printfn "Top files that have internal spacing in lines:\n%A" (Array.truncate 10 internalSpacing)
 
-printfn "------ cenv.g ----------"
+printn "------ cenv.g ----------"
 
 let cenv_dot_g =
     let re =  Regex("cenv\.g")
@@ -132,7 +132,7 @@ let cenv_dot_g =
 
 printfn "Top files that have endless cenv.g:\n%A" (Array.truncate 10 cenv_dot_g)
 
-printfn "------ parenthesized atomic expressions (id) ----------"
+printn "------ parenthesized atomic expressions (id) ----------"
 
 let parens_id =
     let re =  Regex("\([a-zA-Z0-9]+\)")

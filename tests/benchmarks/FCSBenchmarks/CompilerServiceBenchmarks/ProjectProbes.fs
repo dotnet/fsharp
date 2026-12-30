@@ -57,7 +57,7 @@ module CheckProjectProbe =
         let checker = FSharpChecker.Create(projectCacheSize = 1, keepAssemblyContents = true)
         forceGC ()
         let baseHeap = GC.GetTotalMemory true
-        printfn $"serverGC={System.Runtime.GCSettings.IsServerGC}"
+        printn $"serverGC={System.Runtime.GCSettings.IsServerGC}"
         for i in 1..iterations do
             if i > 1 then checker.InvalidateConfiguration options
             forceGC ()

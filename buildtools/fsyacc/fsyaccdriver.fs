@@ -36,7 +36,7 @@ let printTokens filename codePage =
 
     try
       while true do
-        printf "tokenize - getting one token";
+        print "tokenize - getting one token";
         let t = Lexer.token lexbuf in
         (*F# printf "tokenize - got %s" (Parser.token_to_string t); F#*)
         if t = Parser.EOF then exit 0
