@@ -543,20 +543,38 @@ module private OptionalParameterConversion =
             && isConverted parameter candidate
             && isOptionType (not parameter.IsStruct) candidate.Type.ErasedType)
 
+    let rec private baseTypesOf (entity: FSharpEntity) : FSharpEntity seq =
+        seq {
+            match entity.BaseType with
+            | Some baseType ->
+                let baseType = baseType.StripAbbreviations()
+
+                if baseType.HasTypeDefinition then
+                    yield baseType.TypeDefinition
+                    yield! baseTypesOf baseType.TypeDefinition
+            | None -> ()
+        }
+
     let collidesWithOverload (parameter: Parameter) (mfv: FSharpMemberOrFunctionOrValue) =
         match mfv.DeclaringEntity with
         | Some entity ->
-            let overloads =
+            let overloadsOf (entity: FSharpEntity) =
                 entity.MembersFunctionsAndValues
                 |> Seq.filter (fun other ->
                     String.Equals(other.LogicalName, mfv.LogicalName, StringComparison.Ordinal)
                     && other.IsInstanceMember = mfv.IsInstanceMember)
-                |> Seq.toArray
 
-            match overloads |> Array.tryFindV _.IsEffectivelySameAs(mfv) with
+            let declared = overloadsOf entity |> Seq.toArray
+
+            match declared |> Array.tryFindV _.IsEffectivelySameAs(mfv) with
             | ValueSome ownAsListedByEntity ->
-                overloads
-                |> Array.exists (fun other ->
+                seq {
+                    yield! declared
+                    // An inherited overload takes part in the resolution of a call as well.
+                    for baseType in baseTypesOf entity do
+                        yield! overloadsOf baseType
+                }
+                |> Seq.exists (fun other ->
                     not (obj.ReferenceEquals(other, ownAsListedByEntity))
                     && (hasConvertedSignature parameter ownAsListedByEntity other
                         || takesConvertedArgument parameter other))

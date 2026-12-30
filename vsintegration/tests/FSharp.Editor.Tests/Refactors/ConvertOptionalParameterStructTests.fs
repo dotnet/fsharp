@@ -343,6 +343,27 @@ type C() =
     static member M(a: obj, ?x: int) = 0
     static member M(a: string, [<Struct>] ?x: string) = 1""",
              "?x: int")>]
+[<InlineData("overload of a base type that would take the call",
+             """type B() =
+    member _.M(a: string, [<Struct>] ?x: string) = 1
+
+type D() =
+    inherit B()
+    member _.M(a: obj, ?x: int) = 0""",
+             "?x: int")>]
+[<InlineData("overload of an indirect base type behind an abbreviation",
+             """type A() =
+    static member M(a: string, [<Struct>] ?x: string) = 1
+
+type B() =
+    inherit A()
+
+type Base = B
+
+type D() =
+    inherit Base()
+    static member M(a: obj, ?x: int) = 0""",
+             "?x: int")>]
 [<InlineData("overload of a type int32 widens to",
              """type C() =
     static member M(a: int64, ?x: int) = 0
