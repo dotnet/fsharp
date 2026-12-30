@@ -19,5 +19,5 @@ do
                             with
                                | _ -> "undefined!"
     let expectedvalue    = "What's your configuration?"
-    printfn $"Expected {expectedvalue}; Actual: {actualvalue}"
+    printn $"Expected {expectedvalue}; Actual: {actualvalue}"
     if not (actualvalue = expectedvalue) then raise(new Exception($"Expected {expectedvalue}; Actual: {actualvalue}"))

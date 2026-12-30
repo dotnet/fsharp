@@ -12,5 +12,5 @@ let _ =
             ()
         exit 0
     with
-        | :? System.NullReferenceException as nre -> printfn "NullReferenceException caught"
+        | :? System.NullReferenceException as nre -> printn "NullReferenceException caught"
                                                      exit 1

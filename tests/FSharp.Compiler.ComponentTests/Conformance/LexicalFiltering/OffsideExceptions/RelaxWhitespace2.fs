@@ -3471,14 +3471,14 @@ type message =
 let climateControl1 = MailboxProcessor.Start( fun inbox ->
     // NOTE compiles
     let rec heating() = async {
-        printfn "Heating"
+        printn "Heating"
         let! msg = inbox.Receive()
         match msg with
         | CoolDown -> return! cooling()
         | _ -> return! heating()
     } // NOTE placement of }
     and cooling() = async {
-        printfn "Cooling"
+        printn "Cooling"
         let! msg = inbox.Receive()
         match msg with
         | HeatUp -> return! heating()
@@ -3491,7 +3491,7 @@ let climateControl1 = MailboxProcessor.Start( fun inbox ->
 let climateControl2 = MailboxProcessor.Start(fun inbox ->
     // NOTE compiles
     let rec heating() = async {
-        printfn "Heating"
+        printn "Heating"
         let! msg = inbox.Receive()
         match msg with
         | CoolDown -> return ()
@@ -3503,14 +3503,14 @@ let climateControl2 = MailboxProcessor.Start(fun inbox ->
 let climateControl3 = MailboxProcessor.Start(fun inbox ->
     // NOTE does not compile
     let rec heating() = async {
-        printfn "Heating"
+        printn "Heating"
         let! msg = inbox.Receive()
         match msg with
         | CoolDown -> return! cooling()
         | _ -> return! heating()
     } // NOTE placement of }
     and cooling() = async {
-        printfn "Cooling"
+        printn "Cooling"
         let! msg = inbox.Receive()
         match msg with
         | HeatUp -> return! heating()

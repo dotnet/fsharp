@@ -12,6 +12,6 @@ printfn "//<Expects status=\"success\">SignatureValue = null;</Expects>"
 printfn "//<Expects status=\"success\">SignedInfo = null;}</Expects>"
 
 printfn "#r @\"%s\";;" path
-printfn "let f() = System.Security.Cryptography.Xml.Signature();;"
-printfn "f();;"
-printfn "exit 0;;"
+printn "let f() = System.Security.Cryptography.Xml.Signature();;"
+printn "f();;"
+printn "exit 0;;"

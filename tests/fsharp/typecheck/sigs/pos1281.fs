@@ -7,11 +7,11 @@ let c = Cond.Foo
 
 match c with
 | Baz ->
-    printfn "Baz"
+    printn "Baz"
 | Foo & SetV "and" kwd
 | Bar & SetV "or" kwd ->
     printfn "Keyword: %s" kwd
 | Baz -> failwith "wat"
 
-printfn "test completed"
+printn "test completed"
 exit 0

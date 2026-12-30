@@ -10,5 +10,5 @@ let result = f ( new System.Func<_>(fun _ -> 10) )
 if result <> 11 then
     failwith "Expected 11"
 
-printfn "Test passed"
+printn "Test passed"
 

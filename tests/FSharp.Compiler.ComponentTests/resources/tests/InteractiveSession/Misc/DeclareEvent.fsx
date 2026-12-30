@@ -3,7 +3,7 @@
 
 type T() =
     do 
-        printfn "Executing .ctor"
+        printn "Executing .ctor"
         printfn "EventName: %s" (typeof<T>.GetEvents().[0].Name)
         ()
 

@@ -27,7 +27,7 @@ module Tester =
     open System
     open CodeGenHelper
 
-    printfn "Testing..."
+    printn "Testing..."
 
     try
 

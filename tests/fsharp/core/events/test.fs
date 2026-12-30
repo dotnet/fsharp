@@ -513,7 +513,7 @@ module EventWithNonPublicDelegateTypes_DevDiv271288 =
         let private requestFinishedEvent = Event<RequestFinishedDelegate, unit>()
         let _ =
             let p = requestFinishedEvent.Publish
-            use s = p.Subscribe(fun () -> printfn "called EventWithNonPublicDelegateTypes_DevDiv271288.ActualRepro: OK")
+            use s = p.Subscribe(fun () -> printn "called EventWithNonPublicDelegateTypes_DevDiv271288.ActualRepro: OK")
             requestFinishedEvent.Trigger( null, () )
 
     // Same as above, "public" instead of "internal"
@@ -522,7 +522,7 @@ module EventWithNonPublicDelegateTypes_DevDiv271288 =
         let private requestFinishedEvent = Event<RequestFinishedDelegate, unit>()
         let _ =
             let p = requestFinishedEvent.Publish
-            use s = p.Subscribe(fun () -> printfn "called EventWithNonPublicDelegateTypes_DevDiv271288.WithPublic: OK")
+            use s = p.Subscribe(fun () -> printn "called EventWithNonPublicDelegateTypes_DevDiv271288.WithPublic: OK")
             requestFinishedEvent.Trigger( null, () )
 
     // Similar, but involving a different signature
@@ -531,11 +531,11 @@ module EventWithNonPublicDelegateTypes_DevDiv271288 =
         let private requestFinishedEvent = Event<RequestFinishedDelegate, unit * unit>()
         let _ =
             let p = requestFinishedEvent.Publish
-            use s = p.Subscribe(fun (_,_) -> printfn "called EventWithNonPublicDelegateTypes_DevDiv271288.AnotherVariation: OK")
+            use s = p.Subscribe(fun (_,_) -> printn "called EventWithNonPublicDelegateTypes_DevDiv271288.AnotherVariation: OK")
             requestFinishedEvent.Trigger( null, ((), ()) )
 
 let _ =
   if failures.Length > 0 then (printfn "Tests Failed: %A" failures; exit 1)
   else (stdout.WriteLine "Test Passed";
-        printf "TEST PASSED OK";
+        print "TEST PASSED OK";
         exit 0)

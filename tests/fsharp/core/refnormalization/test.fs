@@ -20,10 +20,10 @@ let main args =
         |]
 
     if (Seq.compareWith (fun a v -> if a <> v then 1 else 0) args versions) <> 0 then
-        printfn "References don't match"
+        printn "References don't match"
         printfn "Expected: %A " args
         printfn "Actual: %A "   versions
         1
     else
-        printf "TEST PASSED OK" ;
+        print "TEST PASSED OK" ;
         0

@@ -16,7 +16,7 @@ let f3() =
 let f4() =
     query { for c in [1] do
             join e in   }
-    printfn "recover"
+    printn "recover"
 
 let f5() =
     query { for c in [1] do

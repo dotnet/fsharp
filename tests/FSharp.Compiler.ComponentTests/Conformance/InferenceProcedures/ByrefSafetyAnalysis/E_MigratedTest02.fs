@@ -125,7 +125,7 @@ module NegativeTests =
     let test8 (x: byref<int>) = (&x, 1)
 
     let test9 (x: byref<int>) =
-        printfn "test9"
+        printn "test9"
         fun (y: byref<int>) -> ()
 
     let test10 (x: (byref<int> -> unit) * int) = ()
@@ -156,7 +156,7 @@ module NegativeTests =
 
     let test15 () =
         let x =
-            printfn "test"
+            printn "test"
             testHelper1 1
         ()
 
@@ -174,7 +174,7 @@ module NegativeTests =
 
     let test19 () =
         let x =
-            printfn "test"
+            printn "test"
             testHelper1
         ()
 
@@ -189,7 +189,7 @@ module NegativeTests =
 
     let test22 () =
         let x =
-            printfn "test"
+            printn "test"
             StaticTest.Test
         ()
 

@@ -239,7 +239,7 @@ let SampleForLoop1() =
 let SampleForLoop2() =
     for i = 0 to 9 do 
         for j = 0 to i-1 do 
-            printf " "
+            print " "
         for j = i to 9 do 
             printf "%d" j
         printf "\n"
@@ -262,7 +262,7 @@ let SampleWhileLoop2() =
     printf "Waiting...\n"
     // Here's the loop
     while diff DateTime.Now start < duration do
-        printf "."
+        print "."
     // OK, we're ...
     let span = diff DateTime.Now start 
     printf "\nAttempted to busy-wait 8ms, actually waited %dms\n" span.Milliseconds
@@ -351,7 +351,7 @@ let ListSample1() =
         | 1::rest    -> printf "matched a 1\n";       rest
         | 2::3::rest -> printf "matched a 2 and 3\n"; rest 
         | [4]        -> printf "matched a 4\n";       []
-        | _          -> printf "unexpected!";         [] 
+        | _          -> print "unexpected!";         [] 
     let data = consume data 
     let data = consume data 
     let data = consume data 
@@ -750,7 +750,7 @@ let test27834() =
     if true then
       3
     else 
-      if true then printf "hello";
+      if true then print "hello";
       4 
 
 let test278343() = 
@@ -767,7 +767,7 @@ let test273343() =
     if true then
       3
     else 
-      if true then printf "hello";
+      if true then print "hello";
       4
  
 let test278342() = 
@@ -918,14 +918,14 @@ end
 begin 
    [ while false  do
        if false then
-         do printfn "hello"
+         do printn "hello"
          yield 5 ]
 end
 begin 
    [ while false  do
        let x = 1
        if false then
-         do printfn "hello"
+         do printn "hello"
          yield 5 ]
 end
 begin 
@@ -933,7 +933,7 @@ begin
      while false  do
        let x = 1
        if false then
-         do printfn "hello"
+         do printn "hello"
          yield 5 ]
 end
 begin 
@@ -942,7 +942,7 @@ begin
        let x = 1
        while false  do
          if false then
-           do printfn "hello"
+           do printn "hello"
            yield 5 ]
 end
 begin 
@@ -1381,9 +1381,9 @@ module AdhocIndentationTests =
 
     let f2() = 
          fffffffffffffffff (
-           printf "hello"
-           printf "hello"
-           printf "hello"
+           print "hello"
+           print "hello"
+           print "hello"
            true)
 
 
@@ -1539,13 +1539,13 @@ module LeftAssignmentWithStructuredRightHandSide =
            4
 
       x <- 
-          printfn "hello"
+          printn "hello"
           2 + 2
 
 module RecordExpressionsWithStructuredRightHandSide =
     let f3a() = 
       { contents = 
-          printfn "hello"
+          printn "hello"
           1 + 1 }
 
     let f3b() = 
@@ -1582,7 +1582,7 @@ module RecordExpressionsWithStructuredRightHandSide2 =
     let f3a() = 
       { name = "1" 
         contents = 
-          printfn "hello"
+          printn "hello"
           1 + 1 }
 
     let f3b() = 
@@ -1624,7 +1624,7 @@ module RecordExpressionsWithStructuredRightHandSide3 =
     type r = { contents : int; name : string }
     let f3a() = 
       { contents = 
-          printfn "hello"
+          printn "hello"
           1 + 1
         name = "1" }
 
@@ -1727,7 +1727,7 @@ module ActualReproAndVariations =
 module MiscRecordTEsts = 
     let _ = 
         { contents = 
-            printfn "hello"
+            printn "hello"
             1 + 1 }
 
     let rrrrrr = ref 1
@@ -1740,7 +1740,7 @@ module MiscRecordTEsts =
 module AdHocTests = 
     let f4() = 
       { contents = fun _ ->
-          printfn "hello"
+          printn "hello"
           1 + 1 }
 
 
@@ -1820,7 +1820,7 @@ let aa =
   match !failures with 
   | false -> 
       stdout.WriteLine "Test Passed"
-      printf "TEST PASSED OK" ;
+      print "TEST PASSED OK" ;
       exit 0
   | _ -> 
       stdout.WriteLine "Test Failed"

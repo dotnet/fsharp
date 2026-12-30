@@ -38,16 +38,16 @@ type Project() =
 
     [<Fact>]
     member public _.NewFolderOnProjectMenu() =
-        printfn "starting..."
+        printn "starting..."
         let package = new FSharpProjectPackage()
         let project = new FSharpProjectNode(package)
         let guidCmdGroup = VsMenus.guidStandardCommandSet97
         let cmdEnum = Microsoft.VisualStudio.VSConstants.VSStd97CmdID.NewFolder
         let mutable result = new QueryStatusResult()
         let (pCmdText : IntPtr) = 0n
-        printfn "call qson..."
+        printn "call qson..."
         let x = project.QueryStatusOnNode(guidCmdGroup, uint32(cmdEnum), pCmdText, &result)
-        printfn "and..."
+        printn "and..."
         AssertEqual x VSConstants.S_OK
         if (result &&& QueryStatusResult.ENABLED) <> QueryStatusResult.ENABLED then
             Assert.Fail("Unexpected: New Folder was not enabled")

@@ -117,9 +117,9 @@ type TheTests() =
             let _ = project.BaseURI // This property needs to be touched at least once while the .BuildProject is populated
             let mutable cancelled = 0
             let mutable guid = Guid.NewGuid()
-            printfn "about to load .fsproj"
+            printn "about to load .fsproj"
             project.Load(filename, null, null, 2u, &guid, &cancelled)
-            printfn "loaded"
+            printn "loaded"
 
             let slfpe = new SolutionListenerForProjectEvents(project.Site)
             project.ProjectEventsProvider <- (slfpe :> IProjectEvents)
@@ -233,7 +233,7 @@ type TheTests() =
         TheTests.FsprojTextWithProjectReferencesAndOtherFlags(compileItems, references, projectReferences, otherflags, other, null)
 
     static member AssertSameTree(expectation : Tree<string>, node : HierarchyNode) =
-        printfn "actual hierarchy in solution explorer:"
+        printn "actual hierarchy in solution explorer:"
         TheTests.PrintHierarchy(node)
         TheTests.AssertSameTreeHelper(expectation, node)
 

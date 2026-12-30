@@ -21,4 +21,4 @@ if  (int x2) <> (int y2) then
     printfn "x2 = %x, y2 = %x" (int x2) (int y2)
     raise (new Exception("exit 3"))
 
-printfn "Finished"
+printn "Finished"

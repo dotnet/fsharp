@@ -8,11 +8,11 @@ let res6 =
     eventually {
         let mutable x = 1
         while x > 0 do
-            printfn "hello"
-            printfn "hello"
-            printfn "hello"
-            printfn "hello"
-            printfn "hello"
+            printn "hello"
+            printn "hello"
+            printn "hello"
+            printn "hello"
+            printn "hello"
             x <- x - 1
         return 1
     }

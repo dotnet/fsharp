@@ -17,6 +17,6 @@ module OtherModule =
 
   let _ =
           stdout.WriteLine "Test Passed"
-          printf "TEST PASSED OK" ;
+          print "TEST PASSED OK" ;
           exit 0
 

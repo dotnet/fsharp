@@ -41,14 +41,14 @@ match 42 with UpperCase -> ()
 type Record = { Name: string; Age: int }
 
 match { Name = "Alice"; Age = 30 } with
-| { Name = Al } -> printfn "Alice"
-| { Name = Bob } -> printfn "Bob"
-| { Name = P } -> printfn "Pepe"
+| { Name = Al } -> printn "Alice"
+| { Name = Bob } -> printn "Bob"
+| { Name = P } -> printn "Pepe"
 
 match { Name = "Alice"; Age = 30 } with
-| { Name = Al } as Foo -> printfn "Alice"
-| { Name = Al } as Fo -> printfn "Alice"
-| { Name = Al } as F -> printfn "Alice"
+| { Name = Al } as Foo -> printn "Alice"
+| { Name = Al } as Fo -> printn "Alice"
+| { Name = Al } as F -> printn "Alice"
 
 match customerId with
 | CustomerId BBB as Foo -> ()

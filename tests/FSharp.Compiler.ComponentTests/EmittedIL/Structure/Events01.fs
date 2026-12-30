@@ -38,7 +38,7 @@ namespace Test
         open CodeGenHelper
         open System
 
-        printfn "Testing..."
+        printn "Testing..."
 
         try
 

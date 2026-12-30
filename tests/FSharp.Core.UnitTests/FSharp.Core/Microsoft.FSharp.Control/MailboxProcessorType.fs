@@ -433,19 +433,19 @@ type MailboxProcessorType() =
             try
               for i in Seq.initInfinite (fun i -> i) do
                 if i % 10000000 = 0 then
-                  printfn "good async working..."
+                  printn "good async working..."
             finally
-              printfn "good async exited - that's what we want"
+              printn "good async exited - that's what we want"
               gotGood <- true
           }
 
         let badAsync (mbox:MailboxProcessor<AsyncReplyChannel<int>>) = async {
             try
-              printfn "bad async working..."
+              printn "bad async working..."
               let! result = mbox.PostAndAsyncReply id // <- got stuck in here forever
               printfn "%d" result
             finally
-              printfn "bad async exited - that's what we want" // <- we never got here
+              printn "bad async exited - that's what we want" // <- we never got here
               gotBad <- true
           }
 

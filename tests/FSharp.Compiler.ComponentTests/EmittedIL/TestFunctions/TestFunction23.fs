@@ -10,6 +10,6 @@ type C() =
 
 let f(x) =
     let g() =
-        printfn "Hello"
-        printfn "Hello"
+        printn "Hello"
+        printn "Hello"
     g(), g()

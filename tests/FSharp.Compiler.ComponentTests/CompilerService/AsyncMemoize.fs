@@ -19,7 +19,7 @@ let internal observe (cache: AsyncMemoize<_,_,_>) =
         let rec loop events = async {
             let! (e, (_, k, _)) = inbox.Receive()
             let events = (e, k) :: events
-            printfn $"{k}: {e}"
+            printn $"{k}: {e}"
             collected.Post events
             do! loop events
         }

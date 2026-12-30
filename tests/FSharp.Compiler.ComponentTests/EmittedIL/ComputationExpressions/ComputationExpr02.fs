@@ -6,6 +6,6 @@ open Library
 
 let res2 =
     eventually {
-        let x = (printfn "hello"; "hello".Length)
+        let x = (printn "hello"; "hello".Length)
         return x + x }
 res2 |> Eventually.force

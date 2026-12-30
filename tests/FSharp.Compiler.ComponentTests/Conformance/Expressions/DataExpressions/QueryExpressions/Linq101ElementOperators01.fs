@@ -13,7 +13,7 @@ let products12 =
         where (p.ProductID = 12)
         head
     }
-if products12.ProductName <> "Queso Manchego La Pastora" then printfn "products12 failed"; exit 1
+if products12.ProductName <> "Queso Manchego La Pastora" then printn "products12 failed"; exit 1
 
 // First - Condition
 let strings = [ "zero"; "one"; "two"; "three"; "four"; "five"; "six"; "seven"; "eight"; "nine" ]
@@ -24,7 +24,7 @@ let startsWithO =
         where (s.[0] = 'o')
         head
     }
-if startsWithO <> "one" then printfn "startsWithO failed"; exit 1
+if startsWithO <> "one" then printn "startsWithO failed"; exit 1
 
 // FirstOrDefault - Simple
 let numbers : int list = []
@@ -33,7 +33,7 @@ let firstNumOrDefault =
         for n in numbers do
         headOrDefault
     }
-if firstNumOrDefault <> 0 then printfn "firstNumOrDefault failed"; exit 1
+if firstNumOrDefault <> 0 then printn "firstNumOrDefault failed"; exit 1
 
 // ElementAt
 let numbers2 = [ 5; 4; 1; 3; 9; 8; 6; 7; 2; 0 ]
@@ -44,4 +44,4 @@ let fourthLowNum =
         where (n > 5)
         nth 1
     }
-if fourthLowNum <> 8 then printfn "fourthLowNum failed"; exit 1
+if fourthLowNum <> 8 then printn "fourthLowNum failed"; exit 1

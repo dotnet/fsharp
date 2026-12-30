@@ -2,8 +2,8 @@
 module FlagCheck
 #nowarn "22"
 #if INTERACTIVE
-printfn "INTERACTIVE is defined"
+printn "INTERACTIVE is defined"
 #endif
 #if COMPILED
-printfn "COMPILED is defined"
+printn "COMPILED is defined"
 #endif

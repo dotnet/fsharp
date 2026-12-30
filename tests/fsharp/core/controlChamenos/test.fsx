@@ -79,7 +79,7 @@ let meetingPlace chams n = MailboxProcessor.Start(fun (processor : MailboxProces
                 reply.Reply None
                 return! fadingLoop (total - 1)
             else
-                printfn "Done"
+                printn "Done"
         }
     let rec mainLoop curr = 
         async   {
@@ -123,6 +123,6 @@ let aa =
       exit 1
   else   
       stdout.WriteLine "Test Passed"
-      printf "TEST PASSED OK" ;
+      print "TEST PASSED OK" ;
       exit 0
 #endif

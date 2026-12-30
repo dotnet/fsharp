@@ -1,3 +1,3 @@
 let func = (fun () ->
-    printfn "This shouldn't work"
+    printn "This shouldn't work"
 ) )

@@ -163,7 +163,7 @@ open System
 
     types |> Array.iter (fun (ty,name,fsvalue,_) -> printfn "[<%s(%s, N1 = %s)>]" name fsvalue fsvalue)
 
-    printfn "type ClassWithAttrs() = "
+    printn "type ClassWithAttrs() = "
 
     types |> Array.iter (fun (ty,name,fsvalue,_) -> printfn "    [<%s(%s, N1 = %s)>]" name fsvalue fsvalue)
 

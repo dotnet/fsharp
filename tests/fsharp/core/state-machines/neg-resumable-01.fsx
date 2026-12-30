@@ -18,7 +18,7 @@ module ``No warning for resumable code that is just a sequential expression`` =
     
     let inline f1 () =
         ResumableCode<int,int>(fun sm -> 
-             printfn "hello"
+             printn "hello"
              true)
 
 module ``No warning for protected use of __resumeAt`` =

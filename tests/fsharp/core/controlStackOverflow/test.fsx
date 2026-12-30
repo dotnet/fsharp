@@ -415,6 +415,6 @@ let aa =
   else   
       stdout.WriteLine "Test Passed"
       log "ALL OK, HAPPY HOLIDAYS, MERRY CHRISTMAS!"
-      printf "TEST PASSED OK" ;
+      print "TEST PASSED OK" ;
       exit 0
 #endif

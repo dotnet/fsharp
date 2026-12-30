@@ -47,9 +47,9 @@ let result =
                     ()
         }
 
-if result <> () then printfn "failed"; exit 1
+if result <> () then printn "failed"; exit 1
 
-if workflow.CombineCalledWith <> [| "()"; "()" |] then printfn "failed"; exit 1
+if workflow.CombineCalledWith <> [| "()"; "()" |] then printn "failed"; exit 1
 
 if workflow.LoopedElements <>
     [|
@@ -64,7 +64,7 @@ if workflow.LoopedElements <>
                 "Int 1";
                     "Char 'a'"; "Char 'b'";
                 "Int 2";
-                    "Char 'a'"; "Char 'b'" |] then printfn "failed"; exit 1
+                    "Char 'a'"; "Char 'b'" |] then printn "failed"; exit 1
 
-printfn "Succeeded"
+printn "Succeeded"
 exit 0

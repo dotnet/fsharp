@@ -1008,4 +1008,4 @@ let expectedValues() =
     let mutable x = x + 1
     x
 printfn "expectedValues() = %A" (expectedValues())
-printf "TEST PASSED OK" ;
+print "TEST PASSED OK" ;

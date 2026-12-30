@@ -2,6 +2,6 @@
 // Add some code so that you don't get the 'empty module' warning.
 
 if false then
-    printfn "Hello, World!"
+    printn "Hello, World!"
 
 exit 0

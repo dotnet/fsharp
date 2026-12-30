@@ -2,7 +2,7 @@
 // Regression test for FSharp1.0:5686
 // Title: Need a "protect" in async api, based on code review
 
-Async.TryCancelled (async { while true do printfn "step"; do! Async.Sleep 100 }, (fun _ -> failwith "fail fail fail") )  |> Async.Start
+Async.TryCancelled (async { while true do printn "step"; do! Async.Sleep 100 }, (fun _ -> failwith "fail fail fail") )  |> Async.Start
     
 Async.CancelDefaultToken()
 

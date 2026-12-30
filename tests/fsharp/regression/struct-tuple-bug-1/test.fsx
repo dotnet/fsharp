@@ -11,10 +11,10 @@ with ex -> report_failure (ex.ToString())
 
 let _ =
     if !failures then 
-        printfn "Test Failed"
+        printn "Test Failed"
         exit 1
     else
-        printf "TEST PASSED OK" 
-        printf "TEST PASSED OK" ;
+        print "TEST PASSED OK" 
+        print "TEST PASSED OK" ;
         exit 0
 ()

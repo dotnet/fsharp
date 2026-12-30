@@ -5,13 +5,13 @@ let (|A|B|) x = if x < 0 then A else B
 
 let _ =
     match -1 with
-    | A -> printfn "So far so good..."
+    | A -> printn "So far so good..."
     | B -> failwith "Failed: 1"
 
 let _ =
     match 10 with
     | A -> failwith "Failed: 2"
-    | B -> printfn "Great!"
+    | B -> printn "Great!"
 
 
 

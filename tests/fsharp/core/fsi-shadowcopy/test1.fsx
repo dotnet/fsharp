@@ -22,9 +22,9 @@ let next = compiled 30000;;
   
 //compile will fail because shadow copy is disabled
 if next = false then
-    printfn "Succeeded -- compile fail because file locked due to --shadowcopyreferences-"
-    printf "TEST PASSED OK" ;
+    printn "Succeeded -- compile fail because file locked due to --shadowcopyreferences-"
+    print "TEST PASSED OK" ;
 else
-    printfn "Failed -- compile succeeded but should have failed due to file lock because of --shadowcopyReferences-.  Suspect test error";;
+    printn "Failed -- compile succeeded but should have failed due to file lock because of --shadowcopyReferences-.  Suspect test error";;
 
 #quit;; 

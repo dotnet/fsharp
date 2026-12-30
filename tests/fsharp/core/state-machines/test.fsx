@@ -128,7 +128,7 @@ module ``Check resumable code may contain sequential statements without resumpti
         __stateMachine<int, int>
             (MoveNextMethodImpl<_>(fun sm -> 
                 if __useResumableCode then
-                    printfn "step1" 
+                    printn "step1" 
                     sm.Data <- y + 2
                 else
                     sm.Data <- 0xdeadbeef // if we get this result it means we've failed to compile as resumable code
@@ -647,10 +647,10 @@ module ``Check after code may include closures`` =
             (AfterCode<_,_>(fun smref -> 
                 let sm = smref // deref the byref so we can rvalue copy-capture the state machine
                 let f (x:int ) = 
-                    printfn "large closure"
-                    printfn "large closure"
-                    printfn "large closure"
-                    printfn "large closure"
+                    printn "large closure"
+                    printn "large closure"
+                    printn "large closure"
+                    printn "large closure"
                     let mutable sm = sm 
                     MoveOnce(&sm)
                 f 3))
@@ -676,7 +676,7 @@ let aa =
   match !failures with 
   | [] -> 
       stdout.WriteLine "Test Passed"
-      printf "TEST PASSED OK" ;
+      print "TEST PASSED OK" ;
       exit 0
   | _ -> 
       stdout.WriteLine "Test Failed"

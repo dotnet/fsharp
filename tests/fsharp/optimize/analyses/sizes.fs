@@ -23,4 +23,4 @@ module BasicSizeTests =
     let forLoop1 f x  = for i = 1 to 5 do f () // note, size 6, seems reasonable
     let whileLoop1 f x  = while true do f () // note, size 6, seems reasonable
 
-printfn "hello"
+printn "hello"

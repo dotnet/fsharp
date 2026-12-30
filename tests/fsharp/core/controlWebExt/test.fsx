@@ -63,7 +63,7 @@ module WebResponseTests =
     //for cancellation logic paths � we count the number of request routines that have successfully entered 
     //a try/finally that increments/decrements a counter. We check that the counter is zero at the end.  
     let repeatedFetchAndCancelTest() = 
-        printfn "starting requests and cancellation routines..." 
+        printn "starting requests and cancellation routines..." 
         let active = ref 0
         for i = 0 to 100 do 
           for sleep in [0;2;10] do 
@@ -103,7 +103,7 @@ module WebClientTests =
     //for cancellation logic paths � we count the number of request routines that have successfully entered 
     //a try/finally that increments/decrements a counter. We check that the counter is zero at the end.  
     let repeatedFetchStringAndCancelTest() = 
-        printfn "starting requests and cancellation routines..." 
+        printn "starting requests and cancellation routines..." 
         let active = ref 0
         for i = 0 to 100 do 
           for sleep in [0;2;10] do 
@@ -142,7 +142,7 @@ module WebClientTests =
     //for cancellation logic paths � we count the number of request routines that have successfully entered 
     //a try/finally that increments/decrements a counter. We check that the counter is zero at the end.  
     let repeatedFetchDataAndCancelTest() = 
-        printfn "starting requests and cancellation routines..." 
+        printn "starting requests and cancellation routines..." 
         let active = ref 0
         for i = 0 to 100 do 
           for sleep in [0;2;10] do 
@@ -181,7 +181,7 @@ module WebClientTests =
     //for cancellation logic paths � we count the number of request routines that have successfully entered 
     //a try/finally that increments/decrements a counter. We check that the counter is zero at the end.  
     let repeatedFetchFileAndCancelTest() = 
-        printfn "starting requests and cancellation routines..." 
+        printn "starting requests and cancellation routines..." 
         let active = ref 0
         for i = 0 to 100 do 
           for sleep in [0;2;10] do 
@@ -233,7 +233,7 @@ let aa =
   if not failures.IsEmpty then (stdout.WriteLine("Test Failed, failures = {0}", failures); exit 1) 
   else (stdout.WriteLine "Test Passed"; 
         log "ALL OK, HAPPY HOLIDAYS, MERRY CHRISTMAS!"
-        printf "TEST PASSED OK"; 
+        print "TEST PASSED OK"; 
 // debug: why is the fsi test failing?  is it because test.ok does not exist?
         if System.IO.File.Exists("test.ok") then
             stdout.WriteLine ("test.ok found at {0}", System.IO.FileInfo("test.ok").FullName)

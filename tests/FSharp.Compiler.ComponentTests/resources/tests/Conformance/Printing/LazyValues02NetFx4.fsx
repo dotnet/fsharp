@@ -15,4 +15,4 @@ lazy12;;
 lazy 13;;
 lazy 13;;
 it;;
-printfn "Finished";;
+printn "Finished";;

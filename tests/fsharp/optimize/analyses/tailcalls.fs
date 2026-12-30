@@ -123,4 +123,4 @@ module BasicAnalysisTests =
                 | _ -> failwith "veryComplexDataConstructionFunction"
             else complexDataConstructionFunction t1 k t2
 
-printfn "Test run"
+printn "Test run"

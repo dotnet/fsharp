@@ -25,7 +25,7 @@ Matrix.Create 10 10;;
 
 type Array2D1<'T> =
   new(a: 'T[,]) =
-    printfn "start"
+    printn "start"
     {
     };;
 

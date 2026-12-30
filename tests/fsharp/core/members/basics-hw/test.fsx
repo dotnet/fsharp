@@ -1867,7 +1867,7 @@ module ExplicitSyntaxCtor = begin
            new(a,b,c,d) = 
                new C(a+b+c+d)
                then
-                 printf "hello"
+                 print "hello"
        end
 
 
@@ -2189,11 +2189,11 @@ module MoreOptionalArgTests =
     test "optional arg test" (14 = T.TwoOptional(arg1=3,arg2=11))
     test "optional arg test" (14 = T.TwoOptional(3,11))
     test "optional arg test" (14 = T.TwoOptional(3,arg2=11))
-    do printfn "Done MoreOptionalArgTests"
+    do printn "Done MoreOptionalArgTests"
 
 
 module MoreRandomTests = 
-    do printfn "MoreRandomTests"
+    do printn "MoreRandomTests"
 
     let memoize f = 
         let cache = ref Map.empty
@@ -2230,7 +2230,7 @@ module MemberTakingOptionalArgumentUsedAsFirstClassFunctionValue =
     snd pf ()
 
 module StillMoreRandomTests = 
-    do printfn "StillMoreRandomTests"
+    do printn "StillMoreRandomTests"
 
     type Var = string
 
@@ -2325,7 +2325,7 @@ module StillMoreRandomTests =
     eval Map.empty (Forall("a",Forall("b",Var("a") === Var("b")))) = true
 
 module MemoizeSample = 
-    do printfn "MemoizeSample"
+    do printn "MemoizeSample"
 
     type Function<'a,'b> = interface
         abstract Item : 'a -> 'b with get
@@ -2345,20 +2345,20 @@ module MemoizeSample =
                   lookasideTable.Clear() }
                   
 
-    do printfn "MemoizeSample - #0"
+    do printn "MemoizeSample - #0"
     let rec fibFast = memoize (fun n -> if n <= 2 then 1 else fibFast.[n-1] + fibFast.[n-2])
 
-    do printfn "Memoize #1"
+    do printn "Memoize #1"
     fibFast.[3]
-    do printfn "Memoize #2"
+    do printn "Memoize #2"
     fibFast.[30]
-    do printfn "Memoize #3"
+    do printn "Memoize #3"
     fibFast.Clear()
-    do printfn "Memoize #4"
+    do printn "Memoize #4"
     
 (*
 module NameLookupServiceExample = 
-    do printfn "NameLookupServiceExample"
+    do printn "NameLookupServiceExample"
     type NameLookupService = 
         abstract Contains : string -> bool
         abstract ClosestPrefixMatch : string -> string 
@@ -2403,7 +2403,7 @@ module NameLookupServiceExample =
 
 module ConstraintsInMembers =
 
-    do printfn "ConstraintsInMembers"
+    do printn "ConstraintsInMembers"
     type IDuplex = 
       interface 
       end
@@ -2449,7 +2449,7 @@ module DelegateImmediateInvoke3 =
 
 module InterfaceCastingTests =
 
-    do printfn "InterfaceCastingTests"
+    do printn "InterfaceCastingTests"
     type IBar = 
         interface
         end
@@ -2524,7 +2524,7 @@ module InterfaceCastingTests =
         (downcast l : D)
 
 module MiscGenericOverrideTest = 
-   do printfn "MiscGenericOverrideTest"
+   do printn "MiscGenericOverrideTest"
    type 'a Class2 = 
       class
         inherit obj 
@@ -2534,7 +2534,7 @@ module MiscGenericOverrideTest =
 
 module GlobalTickTock = 
    //let x = 1
-   do printfn "GlobalTickTock"
+   do printn "GlobalTickTock"
    type TickTock = Tick | Tock
    type time = float
    let private x = ref Tick
@@ -2568,7 +2568,7 @@ module DefaultImplementationsOfAbstractProperties =
       abstract Prop : int with set
       abstract Prop : int with get
       default x.Prop 
-        with get()  = printf "A::Prop.get"; 6
+        with get()  = print "A::Prop.get"; 6
         and  set(v) = printf "A::Prop.set(%d)" v
     end    
 
@@ -2694,7 +2694,7 @@ module FSharp_1_0_bug_1748_Problem_Calling_A_Base_Member_B = begin
     type PrintAdd<'c when 'c :> Exp<'c>>(left:'c, right:'c) =
         member x.Left = left
         member x.Right = right
-        member x.BasePrint() = x.Left.Print(); printf "+"; x.Right.Print()
+        member x.BasePrint() = x.Left.Print(); print "+"; x.Right.Print()
         interface Exp<'c> with
             member x.Print() = x.BasePrint()
 
@@ -2750,12 +2750,12 @@ module Test1 = begin
 
     type Impl() = 
         interface ITest  with
-            override this.Read (orgList : #C) = printfn "done"
+            override this.Read (orgList : #C) = printn "done"
         end
 
     let impl() = 
         { new ITest  with
-            override this.Read (orgList : #C) = printfn "done"
+            override this.Read (orgList : #C) = printn "done"
         }
 end
 
@@ -2769,12 +2769,12 @@ module Test2 = begin
 
     type Impl() = 
         interface ITest <int> with
-            override this.Read (orgList : #C<'b>) = printfn "done"
+            override this.Read (orgList : #C<'b>) = printn "done"
         end
 
     let impl() = 
         { new ITest <int> with
-            override this.Read (orgList : #C<'b>) = printfn "done"
+            override this.Read (orgList : #C<'b>) = printn "done"
         }
 
 end
@@ -2790,12 +2790,12 @@ module Test3 = begin
 
     type Impl() = 
         interface ITest <int> with
-            override this.Read<'c when 'c :> C<int> >  _ = printfn "done"
+            override this.Read<'c when 'c :> C<int> >  _ = printn "done"
         end
 
     let impl() = 
         { new ITest <int> with
-            override this.Read<'c when 'c :> C<int> >  _ = printfn "done"
+            override this.Read<'c when 'c :> C<int> >  _ = printn "done"
         }
 
 end
@@ -2809,12 +2809,12 @@ module Test4 = begin
 
     type Impl() = 
         interface ITest <int> with
-            override this.Read _ = printfn "done"
+            override this.Read _ = printn "done"
         end
 
     let impl() = 
         { new ITest <int> with
-            override this.Read _ = printfn "done"
+            override this.Read _ = printn "done"
         }
 
 end
@@ -2827,12 +2827,12 @@ module Test5 = begin
 
     type Impl() = 
         interface ITest with
-            override this.Read _ = printfn "done"
+            override this.Read _ = printn "done"
         end
 
     let impl() = 
         { new ITest with
-            override this.Read _ = printfn "done"
+            override this.Read _ = printn "done"
         }
 
 end
@@ -2846,12 +2846,12 @@ module Test6 = begin
 
     type Impl<'e>() = 
         interface ITest <'e> with
-            override this.Read (orgList : int) = printfn "done"
+            override this.Read (orgList : int) = printn "done"
         end
 
     let impl<'e>() = 
         { new ITest <'e> with
-            override this.Read (orgList : int) = printfn "done"
+            override this.Read (orgList : int) = printn "done"
         }
 
 end
@@ -2865,12 +2865,12 @@ module Test7 = begin
 
     type Impl<'e>() = 
         interface ITest <'e> with
-            override this.Read (orgList : 'e) = printfn "done"
+            override this.Read (orgList : 'e) = printn "done"
         end
 
     let impl() = 
         { new ITest <'e> with
-            override this.Read (orgList : 'e) = printfn "done"
+            override this.Read (orgList : 'e) = printn "done"
         }
 
 end
@@ -2887,12 +2887,12 @@ module Test8 = begin
 
     type Impl<'f>() = 
         interface ITest <'f> with
-            override this.Read (orgList : #C<'f>) = printfn "done"
+            override this.Read (orgList : #C<'f>) = printn "done"
         end
 
     let impl() = 
         { new ITest <'f> with
-            override this.Read (orgList : #C<'f>) = printfn "done"
+            override this.Read (orgList : #C<'f>) = printn "done"
         }
 
 end
@@ -2909,11 +2909,11 @@ module Test9 = begin
 
     type Impl<'t>() = 
         interface ITest<'t>  with
-            override this.Read (orgList : #IList<'t>) = printfn "done"
+            override this.Read (orgList : #IList<'t>) = printn "done"
 
 
     let impl = {new ITest<'t> with
-                     override this.Read orgList = printfn "done"};
+                     override this.Read orgList = printn "done"};
                  
 end
 
@@ -3051,9 +3051,9 @@ module Check_Static_Let_Bindings_In_Structs =
     [<Struct>]
     type S(x:int) = 
         static let mutable v = 3
-        static do printfn "Initialize S"
+        static do printn "Initialize S"
         static do v <- v + 1
-        //do printfn "hello"
+        //do printn "hello"
         //do incr r
         member y.P = x
         static member V = v
@@ -3067,88 +3067,88 @@ module Check_Static_Let_Bindings_In_Structs =
 
 module UnitArgs = 
     let f () = 
-       printfn "hello from f"
-       printfn "hello from f"
-       printfn "hello from f"
-       printfn "hello from f"
-       printfn "hello from f"
-       printfn "hello from f"
+       printn "hello from f"
+       printn "hello from f"
+       printn "hello from f"
+       printn "hello from f"
+       printn "hello from f"
+       printn "hello from f"
        1+2
 
     let f2 (c:unit) = 
-        printfn "hello  from f2";
-        printfn "hello";
-        printfn "hello";
-        printfn "hello";
-        printfn "hello";
-        printfn "hello";
-        printfn "hello";
+        printn "hello  from f2";
+        printn "hello";
+        printn "hello";
+        printn "hello";
+        printn "hello";
+        printn "hello";
+        printn "hello";
         1+2
 
     let f3 = fun () -> 
-        printfn "hello  from f3";
-        printfn "hello";
-        printfn "hello";
-        printfn "hello";
-        printfn "hello";
-        printfn "hello";
-        printfn "hello";
+        printn "hello  from f3";
+        printn "hello";
+        printn "hello";
+        printn "hello";
+        printn "hello";
+        printn "hello";
+        printn "hello";
         1+2
 
     let f4 = function () -> 
-                        printfn "hello  from f4";
-                        printfn "hello";
-                        printfn "hello";
-                        printfn "hello";
-                        printfn "hello";
-                        printfn "hello";
-                        printfn "hello";
+                        printn "hello  from f4";
+                        printn "hello";
+                        printn "hello";
+                        printn "hello";
+                        printn "hello";
+                        printn "hello";
+                        printn "hello";
                         1+2
 
     let f5 = (fun () -> 
-        printfn "hello  from f5";
-        printfn "hello";
-        printfn "hello";
-        printfn "hello";
-        printfn "hello";
-        printfn "hello";
-        printfn "hello";
+        printn "hello  from f5";
+        printn "hello";
+        printn "hello";
+        printn "hello";
+        printn "hello";
+        printn "hello";
+        printn "hello";
         1+2)
 
 
     type C(x:int) = 
         static member M() = 
-           printfn "hello from C.M"
-           printfn "hello from C.M"
-           printfn "hello from C.M"
-           printfn "hello from C.M"
-           printfn "hello from C.M"
-           printfn "hello from C.M"
+           printn "hello from C.M"
+           printn "hello from C.M"
+           printn "hello from C.M"
+           printn "hello from C.M"
+           printn "hello from C.M"
+           printn "hello from C.M"
            1+2
 
         member x.M2() = 
-           printfn "hello from C.M2"
-           printfn "hello from C.M2"
-           printfn "hello from C.M2"
-           printfn "hello from C.M2"
-           printfn "hello from C.M2"
-           printfn "hello from C.M2"
+           printn "hello from C.M2"
+           printn "hello from C.M2"
+           printn "hello from C.M2"
+           printn "hello from C.M2"
+           printn "hello from C.M2"
+           printn "hello from C.M2"
            1+2
         member x.M3 = fun () ->
-           printfn "hello from C.M3"
-           printfn "hello from C.M3"
-           printfn "hello from C.M3"
-           printfn "hello from C.M3"
-           printfn "hello from C.M3"
-           printfn "hello from C.M3"
+           printn "hello from C.M3"
+           printn "hello from C.M3"
+           printn "hello from C.M3"
+           printn "hello from C.M3"
+           printn "hello from C.M3"
+           printn "hello from C.M3"
            1+2
         member x.M4 () ()  = 
-           printfn "hello from C.M4"
-           printfn "hello from C.M4"
-           printfn "hello from C.M4"
-           printfn "hello from C.M4"
-           printfn "hello from C.M4"
-           printfn "hello from C.M4"
+           printn "hello from C.M4"
+           printn "hello from C.M4"
+           printn "hello from C.M4"
+           printn "hello from C.M4"
+           printn "hello from C.M4"
+           printn "hello from C.M4"
            1+2
     f()
     List.map f [();();()]
@@ -3599,14 +3599,14 @@ module First_class_use_of_non_overloaded_method_should_detuple_1 =
 
     let count = ref 0
     type A() = 
-        let f (x,y) = incr count; printfn "hello"; incr count
+        let f (x,y) = incr count; printn "hello"; incr count
         member this.M0 () = f (1,2)
         member this.M1 (x:int) = f (x,x)
         member this.M2 (x:int,y:float) = f (x,y)
 
-        static member SM0 () = incr count; printfn "hello"; incr count
-        static member SM1 (x:int) = incr count; printfn "hello"; incr count
-        static member SM2 (x:int,y:float) = incr count; printfn "hello"; incr count
+        static member SM0 () = incr count; printn "hello"; incr count
+        static member SM1 (x:int) = incr count; printn "hello"; incr count
+        static member SM2 (x:int,y:float) = incr count; printn "hello"; incr count
 
 
     [| (1,3.0) |] |> Array.iter (fun (x,y) -> A.SM2 (x,y))
@@ -3634,14 +3634,14 @@ module First_class_use_of_non_overloaded_method_should_detuple_2 =
 
     let count = ref 0
     type A<'a>() = 
-        let f (x,y) = incr count; printfn "hello"; incr count
+        let f (x,y) = incr count; printn "hello"; incr count
         member this.M0 () = f (1,2)
         member this.M1 (x:'a) = f (x,x)
         member this.M2 (x:'a,y:'a) = f (x,y)
 
-        static member SM0 () = incr count; printfn "hello"; incr count
-        static member SM1 (x:'a) = incr count; printfn "hello"; incr count
-        static member SM2 (x:'a,y:'a) = incr count; printfn "hello"; incr count
+        static member SM0 () = incr count; printn "hello"; incr count
+        static member SM1 (x:'a) = incr count; printn "hello"; incr count
+        static member SM2 (x:'a,y:'a) = incr count; printn "hello"; incr count
 
 
     [| (1,3) |] |> Array.iter (fun (x,y) -> A.SM2 (x,y))
@@ -3869,7 +3869,7 @@ module MoreConstraintTEsts =
     let f x = new C8<_>()
 
 module FinalizerTEst = 
-    type S<'a>(x:'a) =   class [<DefaultValue(false)>] val mutable x : 'a override x.Finalize() = printfn "hello" end
+    type S<'a>(x:'a) =   class [<DefaultValue(false)>] val mutable x : 'a override x.Finalize() = printn "hello" end
 
     let x = S(3) |> box
 
@@ -5605,7 +5605,7 @@ module Devdiv2_Bug_5385 =
 
     check "fe09ekn" res 2
 
-    printfn "test passed ok without NullReferenceException"
+    printn "test passed ok without NullReferenceException"
 
 module Devdiv2_5385_repro2 = 
 
@@ -5630,7 +5630,7 @@ module Devdiv2_5385_repro2 =
 
     check "kjnecwwe9" res 50
 
-    printfn "test passed ok without NullReferenceException"
+    printn "test passed ok without NullReferenceException"
 
 module Fix11816 =
     type IFoo<'T> = 
@@ -5663,7 +5663,7 @@ let aa =
   match !failures with 
   | [] -> 
       stdout.WriteLine "Test Passed"
-      printf "TEST PASSED OK" ;
+      print "TEST PASSED OK" ;
       exit 0
   | _ -> 
       stdout.WriteLine "Test Failed"

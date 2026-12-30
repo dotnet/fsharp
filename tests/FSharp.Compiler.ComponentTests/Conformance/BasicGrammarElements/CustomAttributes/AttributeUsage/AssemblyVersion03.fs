@@ -10,7 +10,7 @@ let tspan = System.TimeSpan(System.DateTime.UtcNow.Ticks - System.DateTime(2000,
 let defaultBuild = (uint16)tspan.Days % System.UInt16.MaxValue - 1us
 let defaultRevision = (uint16)(System.DateTime.UtcNow.TimeOfDay.TotalSeconds / 2.0) % System.UInt16.MaxValue - 1us
 
-printfn $"Version:  {asm.Version.ToString()} defaultBuild: {defaultBuild} defaultRevision: {defaultRevision}"
+printn $"Version:  {asm.Version.ToString()} defaultBuild: {defaultBuild} defaultRevision: {defaultRevision}"
 
 let success =
     asm.Version.Major = 1 &&

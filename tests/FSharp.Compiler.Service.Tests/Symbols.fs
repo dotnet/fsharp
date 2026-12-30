@@ -1049,7 +1049,7 @@ module GetValSignatureText =
                 let expected = expected.Replace("\r", "")
                 let signature = mfv.GetValSignatureText(symbolUse.DisplayContext, symbolUse.Range)
                 if expected <> signature.Value then
-                    printfn $"Expected:\n{expected}\n\n\nActual:\n{signature.Value}"
+                    printn $"Expected:\n{expected}\n\n\nActual:\n{signature.Value}"
                 Assert.Equal(expected, signature.Value)
             | symbol -> failwith $"Expected FSharpMemberOrFunctionOrValue, got %A{symbol}"
 

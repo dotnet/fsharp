@@ -5,8 +5,8 @@
 type SomeClass() =
 
     member this.Foo (x:int->int) =
-        printfn "method 1"
+        printn "method 1"
 
     // Overloaded method signature is the same as previous, error expected
     member this.Foo (x:FSharpFunc<int,int>) =
-        printfn "method 2"
+        printn "method 2"

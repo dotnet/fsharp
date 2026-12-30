@@ -52,7 +52,7 @@ let internal recordEvents groupBy =
     let check key expected =
         let events = getEvents()
         let actual = events |> Seq.filter (fun e -> fst e = key) |> Seq.map snd |> Seq.toList
-        printfn $"{key}: %A{actual}"
+        printn $"{key}: %A{actual}"
         Assert.Equal<JobEvent>(expected, actual)
 
     observe, check

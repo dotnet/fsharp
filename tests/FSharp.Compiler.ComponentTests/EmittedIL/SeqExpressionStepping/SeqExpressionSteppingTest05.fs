@@ -12,7 +12,7 @@ module SeqExpressionSteppingTest5 =
                 yield z
             finally
                 x <- x + 1
-                printfn "done"
+                printn "done"
         }
 
     let _ = f4()|> Seq.length

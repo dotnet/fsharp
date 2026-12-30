@@ -23,15 +23,15 @@ let result =
         | Some fieldInfo -> 
             if fieldInfo.IsLiteral = true then 0 else 2
         | None -> 
-            printfn "Failed to find fieldliteralFieldX ="
+            printn "Failed to find fieldliteralFieldX ="
             3
     | None ->
-        printfn "Failed to find module public MyLiteralFields ="
+        printn "Failed to find module public MyLiteralFields ="
         1
 
 if result = 0 then 
-    printf "TEST PASSED OK"; 
-    printfn "Succeeded" 
+    print "TEST PASSED OK"; 
+    printn "Succeeded" 
 else
     printfn "Failed: %d" result
 exit result

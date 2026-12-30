@@ -7,9 +7,9 @@ type DuA =
     | B of DuB
     | C of DuC
 
-    static do printfn "DuA init"
+    static do printn "DuA init"
     static let allVals =
-        printfn "DuA allVals access"
+        printn "DuA allVals access"
         seq {yield DuA.A1.ToString();yield! DuB.AllValues; yield! DuC.AllValues}
     static member AllValues = allVals
 
@@ -19,9 +19,9 @@ type DuB =
     | A of DuA
     | C of DuC
 
-    static do printfn "DuB init"
+    static do printn "DuB init"
     static let allVals =
-        printfn "DuB allVals access"
+        printn "DuB allVals access"
         seq {yield DuB.B1.ToString();yield! DuA.AllValues; yield! DuC.AllValues}
     static member AllValues = allVals
 
@@ -31,9 +31,9 @@ type DuC =
     | A of DuA
     | B of DuB
 
-    static do printfn "DuC init"
+    static do printn "DuC init"
     static let allVals =
-        printfn "DuC allVals access"
+        printn "DuC allVals access"
         seq {yield DuC.C1.ToString();yield! DuA.AllValues; yield! DuB.AllValues}
     static member AllValues = allVals
 

@@ -369,7 +369,7 @@ module Helpers =
 type Basics() =
     [<Fact>]
     member _.testShortCircuitResult() =
-        printfn "Running testShortCircuitResult..."
+        printn "Running testShortCircuitResult..."
         let t =
             task {
                 let! x = Task.FromResult(1)
@@ -382,21 +382,21 @@ type Basics() =
 
     [<Fact>]
     member _.testDelay() =
-        printfn "Running testDelay..."
+        printn "Running testDelay..."
         let mutable x = 0
         let t =
             task {
                 do! Task.Delay(50)
                 x <- x + 1
             }
-        printfn "task created and first step run...."
+        printn "task created and first step run...."
         require (x = 0) "task already ran"
-        printfn "waiting...."
+        printn "waiting...."
         t.Wait()
 
     [<Fact>]
     member _.testNoDelay() =
-        printfn "Running testNoDelay..."
+        printn "Running testNoDelay..."
         let mutable x = 0
         let t =
             task {
@@ -409,7 +409,7 @@ type Basics() =
 
     [<Fact>]
     member _.testNonBlocking() =
-        printfn "Running testNonBlocking..."
+        printn "Running testNonBlocking..."
         let allowContinue = new SemaphoreSlim(0)
         let continueToFinish = new ManualResetEventSlim(false)
         let finished = new ManualResetEventSlim()
@@ -426,7 +426,7 @@ type Basics() =
 
     [<Fact>]
     member _.testCatching1() =
-        printfn "Running testCatching1..."
+        printn "Running testCatching1..."
         let mutable x = 0
         let mutable y = 0
         let t =
@@ -450,7 +450,7 @@ type Basics() =
 
     [<Fact>]
     member _.testCatching2() =
-        printfn "Running testCatching2..."
+        printn "Running testCatching2..."
         let mutable x = 0
         let mutable y = 0
         let t =
@@ -473,7 +473,7 @@ type Basics() =
 
     [<Fact>]
     member _.testCatchingInApplicative() =
-        printfn "Running testCatchingInApplicative..."
+        printn "Running testCatchingInApplicative..."
         let mutable x = 0
         let mutable y = 0
         let t =
@@ -500,7 +500,7 @@ type Basics() =
 
     [<Fact>]
     member _.testNestedCatching() =
-        printfn "Running testNestedCatching..."
+        printn "Running testNestedCatching..."
         let mutable counter = 1
         let mutable caughtInner = 0
         let mutable caughtOuter = 0
@@ -537,7 +537,7 @@ type Basics() =
 
     [<Fact>]
     member _.testWhileLoopSync() =
-        printfn "Running testWhileLoopSync..."
+        printn "Running testWhileLoopSync..."
         let t =
             task {
                 let mutable i = 0
@@ -551,7 +551,7 @@ type Basics() =
 
     [<Fact>]
     member _.testWhileLoopAsyncZeroIteration() =
-        printfn "Running testWhileLoopAsyncZeroIteration..."
+        printn "Running testWhileLoopAsyncZeroIteration..."
         for i in 1 .. 5 do
             let t =
                 task {
@@ -566,7 +566,7 @@ type Basics() =
 
     [<Fact>]
     member _.testWhileLoopAsyncOneIteration() =
-        printfn "Running testWhileLoopAsyncOneIteration..."
+        printn "Running testWhileLoopAsyncOneIteration..."
         for i in 1 .. 5 do
             let t =
                 task {
@@ -581,7 +581,7 @@ type Basics() =
 
     [<Fact>]
     member _.testWhileLoopAsync() =
-        printfn "Running testWhileLoopAsync..."
+        printn "Running testWhileLoopAsync..."
         for i in 1 .. 5 do
             let t =
                 task {
@@ -596,7 +596,7 @@ type Basics() =
 
     [<Fact>]
     member _.testTryFinallyHappyPath() =
-        printfn "Running testTryFinallyHappyPath..."
+        printn "Running testTryFinallyHappyPath..."
         for i in 1 .. 5 do
             let mutable ran = false
             let t =
@@ -612,7 +612,7 @@ type Basics() =
             require ran "never ran"
     [<Fact>]
     member _.testTryFinallySadPath() =
-        printfn "Running testTryFinallySadPath..."
+        printn "Running testTryFinallySadPath..."
         for i in 1 .. 5 do
             let mutable ran = false
             let t =
@@ -633,7 +633,7 @@ type Basics() =
 
     [<Fact>]
     member _.testTryFinallyCaught() =
-        printfn "Running testTryFinallyCaught..."
+        printn "Running testTryFinallyCaught..."
         for i in 1 .. 5 do
             let mutable ran = false
             let t =
@@ -655,7 +655,7 @@ type Basics() =
 
     [<Fact>]
     member _.testUsing() =
-        printfn "Running testUsing..."
+        printn "Running testUsing..."
         for i in 1 .. 5 do
             let mutable disposed = false
             let t =
@@ -671,7 +671,7 @@ type Basics() =
 #if NETCOREAPP
     [<Fact>]
     member _.testUsingAsyncDisposableSync() =
-        printfn "Running testUsingAsyncDisposableSync..."
+        printn "Running testUsingAsyncDisposableSync..."
         for i in 1 .. 5 do 
             let mutable disposed = 0
             let t =
@@ -696,7 +696,7 @@ type Basics() =
 
     [<Fact>]
     member _.testUsingAsyncDisposableAsync() =
-        printfn "Running testUsingAsyncDisposableAsync..."
+        printn "Running testUsingAsyncDisposableAsync..."
         for i in 1 .. 5 do 
             let mutable disposed = 0
             let t =
@@ -720,7 +720,7 @@ type Basics() =
 
     [<Fact>]
     member _.testUsingAsyncDisposableExnAsync() =
-        printfn "Running testUsingAsyncDisposableExnAsync..."
+        printn "Running testUsingAsyncDisposableExnAsync..."
         for i in 1 .. 5 do 
             let mutable disposed = 0
             let t =
@@ -745,7 +745,7 @@ type Basics() =
 
     [<Fact>]
     member _.testUsingAsyncDisposableExnSync() =
-        printfn "Running testUsingAsyncDisposableExnSync..."
+        printn "Running testUsingAsyncDisposableExnSync..."
         for i in 1 .. 5 do 
             let mutable disposed = 0
             let t =
@@ -770,7 +770,7 @@ type Basics() =
 
     [<Fact>]
     member _.testUsingAsyncDisposableDelayExnSync() =
-        printfn "Running testUsingAsyncDisposableDelayExnSync..."
+        printn "Running testUsingAsyncDisposableDelayExnSync..."
         for i in 1 .. 5 do 
             let mutable disposed = 0
             let t =
@@ -798,7 +798,7 @@ type Basics() =
     [<Fact>]
     // Test use! resolves
     member _.testUsingBindAsyncDisposableSync() =
-        printfn "Running testUsingBindAsyncDisposableSync..."
+        printn "Running testUsingBindAsyncDisposableSync..."
         for i in 1 .. 5 do 
             let mutable disposed = 0
             let t =
@@ -827,7 +827,7 @@ type Basics() =
 
     [<Fact>]
     member _.testUsingAsyncDisposableSyncSupportingBothDisposables() =
-        printfn "Running testUsingAsyncDisposableSyncSupportingBothDisposables..."
+        printn "Running testUsingAsyncDisposableSyncSupportingBothDisposables..."
         for i in 1 .. 5 do 
             let disp = new SupportBothDisposables()
             let t =
@@ -845,7 +845,7 @@ type Basics() =
 
     [<Fact>]
     member _.testUsingFromTask() =
-        printfn "Running testUsingFromTask..."
+        printn "Running testUsingFromTask..."
         let mutable disposedInner = false
         let mutable disposed = false
         let t =
@@ -867,7 +867,7 @@ type Basics() =
 
     [<Fact>]
     member _.testUsingSadPath() =
-        printfn "Running testUsingSadPath..."
+        printn "Running testUsingSadPath..."
         let mutable disposedInner = false
         let mutable disposed = false
         let t =
@@ -884,7 +884,7 @@ type Basics() =
                     ()
                 with
                 | TestException msg ->
-                    printfn "caught TestException"
+                    printn "caught TestException"
                     require disposedInner "did not dispose inner after task completion"
                     require (not disposed) "disposed way early"
                     do! Task.Delay(50)
@@ -896,11 +896,11 @@ type Basics() =
 
     [<Fact>]
     member _.testForLoopA() =
-        printfn "Running testForLoopA..."
+        printn "Running testForLoopA..."
         let list = ["a"; "b"; "c"] |> Seq.ofList
         let t =
             task {
-                printfn "entering loop..."
+                printn "entering loop..."
                 let mutable x = Unchecked.defaultof<_>
                 let e = list.GetEnumerator()
                 while e.MoveNext() do
@@ -913,7 +913,7 @@ type Basics() =
 
     [<Fact>]
     member _.testForLoopComplex() =
-        printfn "Running testForLoopComplex..."
+        printn "Running testForLoopComplex..."
         let mutable disposed = false
         let wrapList =
             let raw = ["a"; "b"; "c"] |> Seq.ofList
@@ -945,7 +945,7 @@ type Basics() =
             task {
                 let mutable index = 0
                 do! Task.Yield()
-                printfn "entering loop..."
+                printn "entering loop..."
                 for x in wrapList do
                     printfn "x = %A, index = %d" x index
                     do! Task.Yield()
@@ -958,11 +958,11 @@ type Basics() =
                     | 2 -> require (x = "c") "wrong third value"
                     | _ -> require false "iterated too far!"
                     index <- index + 1
-                    printfn "yield again"
+                    printn "yield again"
                     do! Task.Yield()
-                    printfn "yield again again"
+                    printn "yield again again"
                     do! Task.Yield()
-                    printfn "looping again..."
+                    printn "looping again..."
                 do! Task.Yield()
                 return 1
             }
@@ -972,7 +972,7 @@ type Basics() =
 
     [<Fact>]
     member _.testForLoopSadPath() =
-        printfn "Running testForLoopSadPath..."
+        printn "Running testForLoopSadPath..."
         for i in 1 .. 5 do
             let wrapList = ["a"; "b"; "c"]
             let t =
@@ -988,7 +988,7 @@ type Basics() =
 
     [<Fact>]
     member _.testForLoopSadPathComplex() =
-        printfn "Running testForLoopSadPathComplex..."
+        printn "Running testForLoopSadPathComplex..."
         for i in 1 .. 5 do
             let mutable disposed = false
             let wrapList =
@@ -1076,7 +1076,7 @@ type Basics() =
 
     [<Fact>]
     member _.testExceptionAttachedToTaskWithAwait() =
-        printfn "running testExceptionAttachedToTaskWithAwait"
+        printn "running testExceptionAttachedToTaskWithAwait"
         for i in 1 .. 5 do
             let mutable ranA = false
             let mutable ranB = false
@@ -1111,7 +1111,7 @@ type Basics() =
 
     [<Fact>]
     member _.testExceptionThrownInFinally() =
-        printfn "running testExceptionThrownInFinally"
+        printn "running testExceptionThrownInFinally"
         for i in 1 .. 5 do
             use stepOutside = new SemaphoreSlim(0)
             use ranInitial = new ManualResetEventSlim()
@@ -1141,7 +1141,7 @@ type Basics() =
 
     [<Fact>]
     member _.test2ndExceptionThrownInFinally() =
-        printfn "running test2ndExceptionThrownInFinally"
+        printn "running test2ndExceptionThrownInFinally"
         for i in 1 .. 5 do
             use ranInitial = new ManualResetEventSlim()
             use continueTask = new SemaphoreSlim(0)
@@ -1171,7 +1171,7 @@ type Basics() =
 
     [<Fact>]
     member _.testFixedStackWhileLoop() =
-        printfn "running testFixedStackWhileLoop"
+        printn "running testFixedStackWhileLoop"
         for i in 1 .. 100 do
             let t =
                 task {
@@ -1193,7 +1193,7 @@ type Basics() =
     [<Fact>]
     member _.testFixedStackForLoop() =
         for i in 1 .. 100 do
-            printfn "running testFixedStackForLoop"
+            printn "running testFixedStackForLoop"
             let mutable ran = false
             let t =
                 task {
@@ -1226,7 +1226,7 @@ type Basics() =
 
     [<Fact>]
     member _.testNoStackOverflowWithImmediateResult() =
-        printfn "running testNoStackOverflowWithImmediateResult"
+        printn "running testNoStackOverflowWithImmediateResult"
         let longLoop =
             task {
                 let mutable n = 0
@@ -1238,7 +1238,7 @@ type Basics() =
 
     [<Fact>]
     member _.testNoStackOverflowWithYieldResult() =
-        printfn "running testNoStackOverflowWithYieldResult"
+        printn "running testNoStackOverflowWithYieldResult"
         let longLoop =
             task {
                 let mutable n = 0
@@ -1255,7 +1255,7 @@ type Basics() =
 
     [<Fact>]
     member _.testSmallTailRecursion() =
-        printfn "running testSmallTailRecursion"
+        printn "running testSmallTailRecursion"
         let rec loop n =
             task {
                 if n < 100 then
@@ -1273,7 +1273,7 @@ type Basics() =
 
     [<Fact>]
     member _.testTryOverReturnFrom() =
-        printfn "running testTryOverReturnFrom"
+        printn "running testTryOverReturnFrom"
         let inner() =
             task {
                 do! Task.Yield()
@@ -1292,7 +1292,7 @@ type Basics() =
 
     [<Fact>]
     member _.testTryFinallyOverReturnFromWithException() =
-        printfn "running testTryFinallyOverReturnFromWithException"
+        printn "running testTryFinallyOverReturnFromWithException"
         let inner() =
             task {
                 do! Task.Yield()
@@ -1316,7 +1316,7 @@ type Basics() =
 
     [<Fact>]
     member _.testTryFinallyOverReturnFromWithoutException() =
-        printfn "running testTryFinallyOverReturnFromWithoutException"
+        printn "running testTryFinallyOverReturnFromWithoutException"
         let inner() =
             task {
                 do! Task.Yield()
@@ -1408,7 +1408,7 @@ type Basics() =
 
     [<Fact; >]
     member _.testTaskUsesSyncContext() =
-        printfn "Running testBackgroundTask..."
+        printn "Running testBackgroundTask..."
         for i in 1 .. 5 do
             let mutable ran = false
             let mutable posted = false
@@ -1438,7 +1438,7 @@ type Basics() =
 
     [<Fact; >]
     member _.testBackgroundTaskEscapesSyncContext() =
-        printfn "Running testBackgroundTask..."
+        printn "Running testBackgroundTask..."
         for i in 1 .. 5 do
             let mutable ran = false
             let mutable posted = false
@@ -1459,7 +1459,7 @@ type Basics() =
 
     [<Fact; >]
     member _.testBackgroundTaskStaysOnSameThreadIfAlreadyOnBackground() =
-        printfn "Running testBackgroundTask..."
+        printn "Running testBackgroundTask..."
         for i in 1 .. 5 do
             let mutable ran = false
             let taskOuter =
@@ -1482,7 +1482,7 @@ type Basics() =
 
     [<Fact; >]
     member _.testGenericBackgroundTasks() =
-        printfn "Running testBackgroundTask..."
+        printn "Running testBackgroundTask..."
         for i in 1 .. 5 do
             let mutable ran = false
             let mutable posted = false

@@ -61,7 +61,7 @@ let x5 =
 
 let x6 =
     query { for c in [1..10] do
-            printfn "hello"
+            printn "hello"
             yield 1 }
 
 let x7 =

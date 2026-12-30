@@ -35,7 +35,7 @@ query {
     try 
         yield 1
     finally
-        printfn "1"
+        printn "1"
 }
 
 // custom operators are not allowed in if\then\else

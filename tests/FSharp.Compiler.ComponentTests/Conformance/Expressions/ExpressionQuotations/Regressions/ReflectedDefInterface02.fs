@@ -30,7 +30,7 @@ try
            | _ -> ()
     0
 with
-| _ -> printfn "FAIL: exception detected (did DevDiv:361318 regress?)"
+| _ -> printn "FAIL: exception detected (did DevDiv:361318 regress?)"
        1
 |> exit
 

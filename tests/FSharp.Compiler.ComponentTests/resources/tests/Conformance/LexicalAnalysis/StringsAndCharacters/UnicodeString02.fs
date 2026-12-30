@@ -5,14 +5,14 @@ let mutable failure = false
 let checkStr (inputStr:string) expectedChars expectedStr =
     let charCodes = inputStr.ToCharArray() |> Array.map int
     if charCodes <> expectedChars then
-        printfn "Character encodings don't match"
+        printn "Character encodings don't match"
         printfn "  Expected %A" expectedChars
         printfn "  Actual   %A" charCodes
         false
     else
     match expectedStr with
     | Some(exp) when exp <> inputStr ->
-        printfn "String representation doesn't match"
+        printn "String representation doesn't match"
         printfn "  Expected %s" exp
         printfn "  Actual   %s" inputStr
         false

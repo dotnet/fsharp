@@ -7,10 +7,10 @@
 let reduce gen = 
   match gen with 
   | [_; _] -> 
-     printfn "path1"
+     printn "path1"
      1
   | [_] -> 
-     printfn "path2"
+     printn "path2"
      2
   | _ -> 
      3

@@ -3,9 +3,9 @@
 // See https://github.com/dotnet/fsharp/pull/12420 and https://github.com/dotnet/fsharp/issues/12322
 
 type ReproBuilder () =
-    member _.Delay x = printfn "Delay"; x ()
-    member _.Yield  (x) = printfn "Yield"; x
-    member _.Combine (x, y) = printfn "Combine"; x + y
+    member _.Delay x = printn "Delay"; x ()
+    member _.Yield  (x) = printn "Yield"; x
+    member _.Combine (x, y) = printn "Combine"; x + y
 
 let repro = ReproBuilder ()
 
@@ -319,7 +319,7 @@ let reallyBigComputationExpression () =
         3
     }
 
-let f x = printfn "call"; printfn "call"; printfn "call"; printfn "call"; x
+let f x = printn "call"; printn "call"; printn "call"; printn "call"; x
 
 let manyPipes () =
     1 |> f |> f |> f |> f |> f |> f |> f |> f |> f |> f
@@ -1489,6 +1489,6 @@ module LotsOfLets =
 
 // This is a compilation test, not a lot actually happens in the test
 do (System.Console.Out.WriteLine "Test Passed"; 
-    printf "TEST PASSED OK" ; 
+    print "TEST PASSED OK" ; 
     exit 0)
 

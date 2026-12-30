@@ -632,7 +632,7 @@ module MoreTests4 =
     let test x = x + 1
     Test().Test (test)
 
-printfn "test done"
+printn "test done"
 
 module DelegateNameFix =
     open System
@@ -644,7 +644,7 @@ let aa =
   match failures with 
   | [] -> 
       stdout.WriteLine "Test Passed"
-      printf "TEST PASSED OK" ;
+      print "TEST PASSED OK" ;
       exit 0
   | _ -> 
       printfn "Test Failed, failures = %A" failures

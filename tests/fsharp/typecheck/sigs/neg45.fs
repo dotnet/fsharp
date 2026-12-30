@@ -4,9 +4,9 @@ module RequiresExplicitTypeArgumentsAttributeNotRespectedForMembers_FSharp_1_0_6
 
     type G1() =
         [<RequiresExplicitTypeArgumentsAttribute>]
-        member x.Foo<'a>(y:'a) = printfn "first"
+        member x.Foo<'a>(y:'a) = printn "first"
         [<RequiresExplicitTypeArgumentsAttribute>]
-        member x.Foo<'a>(y:'a, ?z:int) = printfn "second"
+        member x.Foo<'a>(y:'a, ?z:int) = printn "second"
 
     let g1 = new G1()
     g1.Foo(42)         // first
@@ -17,7 +17,7 @@ module RequiresExplicitTypeArgumentsAttributeNotRespectedForMembers_FSharp_1_0_6
 
     type G2() =
         [<RequiresExplicitTypeArgumentsAttribute>]
-        member x.Foo<'a>(y:'a, ?z:int) = printfn "second"
+        member x.Foo<'a>(y:'a, ?z:int) = printn "second"
 
     let g2 = new G2()
     g2.Foo(42)         // second
@@ -49,7 +49,7 @@ module ActivePatternsShouldNotBeAllowedOnMembers =
             | Bir -> ()
 
     match 1,2 with
-    | FooBir.Foo -> printfn "hi"  // The field, constructor or member 'Foo' is not defined
+    | FooBir.Foo -> printn "hi"  // The field, constructor or member 'Foo' is not defined
     | _ -> ()
 
     type FooBir2() =

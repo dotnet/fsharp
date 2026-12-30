@@ -11,4 +11,4 @@ let f ( d : System.Func<int> ) = d.Invoke() + 1;;
 
 if f ( new System.Func<_>(fun _ -> 10) ) <> 11 then raise (new Exception("if f ( new System.Func<_>(fun _ -> 10) ) <> 11"))
 
-printfn "Finished"
+printn "Finished"

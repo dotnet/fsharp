@@ -2,4 +2,4 @@
 #load "a1.fs"
 #load "a2.fs"
 
-printf "TEST PASSED OK" ; 
+print "TEST PASSED OK" ; 

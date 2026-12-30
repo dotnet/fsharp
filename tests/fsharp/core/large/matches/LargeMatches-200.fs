@@ -306,4 +306,4 @@ let expectedValues() =
     | None ->
     4
 printfn "expectedValues() = %A" (expectedValues())
-printf "TEST PASSED OK" ;
+print "TEST PASSED OK" ;

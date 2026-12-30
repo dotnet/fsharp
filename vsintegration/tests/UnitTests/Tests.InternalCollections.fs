@@ -149,7 +149,7 @@ type AgedLookup() =
                     al.Put(atok, i, large)
                     large<-null
             finally
-                printfn "ensure these objects are never on the stack of the top-level test"
+                printn "ensure these objects are never on the stack of the top-level test"
         f()
 
         // At this point, item 0 should be long gone.
@@ -163,7 +163,7 @@ type AgedLookup() =
                 AssertCached(198,hold198)
                 AssertCached(199,hold199)
             finally
-                printfn "ensure these objects are never on the stack of the top-level test"
+                printn "ensure these objects are never on the stack of the top-level test"
         f()
 
         // Release a strongly held item (unless n=0) and see that it hasn't fallen out
@@ -178,7 +178,7 @@ type AgedLookup() =
                 else
                     AssertNotCached(199)
             finally
-                printfn "ensure these objects are never on the stack of the top-level test"
+                printn "ensure these objects are never on the stack of the top-level test"
         f()
 
         // Release a strongly held item (unless n<=1) and see that it hasn't fallen out
@@ -192,7 +192,7 @@ type AgedLookup() =
                 else
                     AssertNotCached(198)
             finally
-                printfn "ensure these objects are never on the stack of the top-level test"
+                printn "ensure these objects are never on the stack of the top-level test"
         f()
 
         // Release a strongly held item (unless n<=2) and see that it hasn't fallen out
@@ -205,7 +205,7 @@ type AgedLookup() =
                 else
                     AssertNotCached(197)
             finally
-                printfn "ensure these objects are never on the stack of the top-level test"
+                printn "ensure these objects are never on the stack of the top-level test"
         f()
 
         // Let go of everything else.

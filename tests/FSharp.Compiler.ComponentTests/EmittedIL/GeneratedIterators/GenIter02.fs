@@ -3,5 +3,5 @@
 
 let squaresOfOneToTenB() =
     [ for x in 0 .. 2 do
-           printfn "hello"
+           printn "hello"
            yield x * x ]

@@ -4,7 +4,7 @@
 open System.Runtime.CompilerServices
 
 [<MethodImpl(MethodImplOptions.NoInlining)>]
-let inline g() = printfn "Hey!"
+let inline g() = printn "Hey!"
 
 let inline f() = g()
 

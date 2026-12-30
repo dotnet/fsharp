@@ -13,7 +13,7 @@ let q2 (ds : seq<int>)=
         let add3 = add 3
         select (add3 i)
     } |> Seq.toList
-if q2 ie <> [4;5;6;7;8] then printfn "q2 failed"; exit 1
-if q2 iq <> [4;5;6;7;8] then printfn "q2 failed"; exit 1
+if q2 ie <> [4;5;6;7;8] then printn "q2 failed"; exit 1
+if q2 iq <> [4;5;6;7;8] then printn "q2 failed"; exit 1
 
 exit 0

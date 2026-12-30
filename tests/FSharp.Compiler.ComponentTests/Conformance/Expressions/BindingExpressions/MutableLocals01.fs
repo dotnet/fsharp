@@ -99,11 +99,11 @@ module IntTests =
 
         let mutable ix1d = 1
         let f () =
-            printfn "don't inline me"
-            printfn "don't inline me"
-            printfn "don't inline me"
-            printfn "don't inline me"
-            printfn "don't inline me"
+            printn "don't inline me"
+            printn "don't inline me"
+            printn "don't inline me"
+            printn "don't inline me"
+            printn "don't inline me"
             ix1d <- ix1d + 1
         f()
         f()
@@ -119,11 +119,11 @@ module IntTests =
     let test1f() =
         let mutable ix1f_NOT_IF_OPT = 1
         let f () =
-            printfn "don't inline me"
-            printfn "don't inline me"
-            printfn "don't inline me"
-            printfn "don't inline me"
-            printfn "don't inline me"
+            printn "don't inline me"
+            printn "don't inline me"
+            printn "don't inline me"
+            printn "don't inline me"
+            printn "don't inline me"
             ix1f_NOT_IF_OPT <- ix1f_NOT_IF_OPT + 1
         f() // immediate use of a function does get inlined
 

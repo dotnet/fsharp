@@ -2,4 +2,4 @@
 #load "b1.fs"
 #load "b2.fsi" "b2.fs" 
 
-printf "TEST PASSED OK" ; 
+print "TEST PASSED OK" ; 

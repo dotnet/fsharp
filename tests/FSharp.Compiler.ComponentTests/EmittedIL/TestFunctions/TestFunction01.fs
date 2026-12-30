@@ -2,6 +2,6 @@
 
 
 let TestFunction1() =
-    printfn "Hello";
-    printfn "World";
+    printn "Hello";
+    printn "World";
     3+4

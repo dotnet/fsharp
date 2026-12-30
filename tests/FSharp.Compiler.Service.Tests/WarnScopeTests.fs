@@ -101,10 +101,10 @@ let mkProjectOptionsAndChecker langVersion =
 
 let private checkDiagnostics (expected: Expected list) (diagnostics: FSharpDiagnostic list) =
     let fail() =
-        printfn $"expected:"
-        for exp in expected do printfn $"{exp}"
-        printfn $"actual:"
-        for diag in diagnostics do printfn $"{diag.Severity} {diag.ErrorNumber} {diag.StartLine}"
+        printn $"expected:"
+        for exp in expected do printn $"{exp}"
+        printn $"actual:"
+        for diag in diagnostics do printn $"{diag.Severity} {diag.ErrorNumber} {diag.StartLine}"
         Assert.Fail "unexpected diagnostics"
     let unexpected(exp, diag: FSharpDiagnostic) =
         match exp with

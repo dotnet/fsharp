@@ -85,7 +85,7 @@ module NegativeTestsActualRepro3 =
     [<AbstractClass>]
     type Dog() =                     // Expect an error here - incomplete interface implementation
         interface IThing with
-            member x.Action = [("bites", fun () -> printfn "ouch")]
+            member x.Action = [("bites", fun () -> printn "ouch")]
 
     type MyDog() =   // expect an error here - Name not implemented
         inherit Dog()
@@ -209,7 +209,7 @@ module MissingInterfaceMemberTests =
         [<AbstractClass>]
         type Dog() =                      // Expect an error here - Name not implemented
             interface IThing with
-                member x.Action = [("bites", fun () -> printfn "ouch")]
+                member x.Action = [("bites", fun () -> printn "ouch")]
 
         let MyDog() =    { new Dog() with member x.ToString() = "2" }
 

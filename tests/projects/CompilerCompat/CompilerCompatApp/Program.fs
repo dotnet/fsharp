@@ -10,16 +10,16 @@ let main _argv =
             if dotnetPath <> "N/A" && dotnetPath <> "" then dotnetPath else fallbackPath
 
         // Print detailed build information to verify which compiler was used
-        printfn "=== BUILD VERIFICATION ==="
-        printfn "Library Build Info:"
+        printn "=== BUILD VERIFICATION ==="
+        printn "Library Build Info:"
         printfn "  SDK Version: %s" LibBuildInfo.sdkVersion
         printfn "  F# Compiler Path: %s" (getActualCompilerPath LibBuildInfo.dotnetFscCompilerPath LibBuildInfo.fsharpCompilerPath)
         printfn "  Is Local Build: %b" LibBuildInfo.isLocalBuild
-        printfn "Application Build Info:"
+        printn "Application Build Info:"
         printfn "  SDK Version: %s" AppBuildInfo.sdkVersion
         printfn "  F# Compiler Path: %s" (getActualCompilerPath AppBuildInfo.dotnetFscCompilerPath AppBuildInfo.fsharpCompilerPath)
         printfn "  Is Local Build: %b" AppBuildInfo.isLocalBuild
-        printfn "=========================="
+        printn "=========================="
 
         // Test basic anonymous record functionality
         let record = Library.getAnonymousRecord()
@@ -27,10 +27,10 @@ let main _argv =
 
         // Verify expected values
         if record.X <> 42 || record.Y <> "hello" then
-            printfn "ERROR: Basic record values don't match expected"
+            printn "ERROR: Basic record values don't match expected"
             1
         else
-            printfn "SUCCESS: Basic record test passed"
+            printn "SUCCESS: Basic record test passed"
 
             // Test complex anonymous record functionality
             let complex = Library.getComplexAnonymousRecord()
@@ -62,13 +62,13 @@ let main _argv =
             let attrObj = CompilerCompatLib.Library.TypeWithLiteralAttrArg()
             printfn "LiteralAttr: %s" (attrObj.GetValue())
             if attrObj.GetValue() <> CompilerCompatLib.Library.LiteralAttrArg then
-                printfn "ERROR: Literal attr arg value mismatch"
+                printn "ERROR: Literal attr arg value mismatch"
                 1
             elif processed <> "Processed: X=123, Y=test" then
-                printfn "ERROR: Processed result doesn't match expected"
+                printn "ERROR: Processed result doesn't match expected"
                 1
             else
-                printfn "SUCCESS: Anonymous record tests passed"
+                printn "SUCCESS: Anonymous record tests passed"
 
                 // ---- RFC FS-1043 breaking change compat tests ----
 
@@ -78,7 +78,7 @@ let main _argv =
                     printfn "ERROR: addOneConcrete 41 = %d, expected 42" addOneResult
                     1
                 else
-                    printfn "SUCCESS: addOneConcrete test passed"
+                    printn "SUCCESS: addOneConcrete test passed"
 
                     // T4b: inline negate via concrete wrapper
                     let negateResult = Library.negateConcrete 7
@@ -86,7 +86,7 @@ let main _argv =
                         printfn "ERROR: negateConcrete 7 = %d, expected -7" negateResult
                         1
                     else
-                        printfn "SUCCESS: negateConcrete test passed"
+                        printn "SUCCESS: negateConcrete test passed"
 
                         // T4c: pass concrete wrapper as function value
                         let applyResult = Library.applyToInt Library.addOneConcrete 41
@@ -94,7 +94,7 @@ let main _argv =
                             printfn "ERROR: applyToInt addOneConcrete 41 = %d, expected 42" applyResult
                             1
                         else
-                            printfn "SUCCESS: applyToInt test passed"
+                            printn "SUCCESS: applyToInt test passed"
 
                             // T5: custom type operator via concrete wrapper
                             let n1 = { Library.V = 3 }
@@ -104,7 +104,7 @@ let main _argv =
                                 printfn "ERROR: addNumsConcrete {V=3} {V=4} = {V=%d}, expected {V=7}" numResult.V
                                 1
                             else
-                                printfn "SUCCESS: custom type operator compat test passed"
+                                printn "SUCCESS: custom type operator compat test passed"
 
                                 // T6: extension operator on StringRep via concrete wrapper
                                 let repeatResult = Library.repeatRepConcrete { Library.Value = "ab" } 3
@@ -112,7 +112,7 @@ let main _argv =
                                     printfn "ERROR: repeatRepConcrete {Value=\"ab\"} 3 = \"%s\", expected \"ababab\"" repeatResult.Value
                                     1
                                 else
-                                    printfn "SUCCESS: extension string repeat compat test passed"
+                                    printn "SUCCESS: extension string repeat compat test passed"
 
                                     // T7: extension operator on generic Wrapper via concrete wrapper
                                     let w1 = { Library.Inner = 42 }
@@ -122,7 +122,7 @@ let main _argv =
                                         printfn "ERROR: mergeWrappersConcrete {Inner=42} {Inner=99} = {Inner=%d}, expected {Inner=42}" mergeResult.Inner
                                         1
                                     else
-                                        printfn "SUCCESS: extension generic wrapper compat test passed"
+                                        printn "SUCCESS: extension generic wrapper compat test passed"
 
                                         // T8: record constructor syntax cross-compiler compat (from main)
                                         let viaInline = Library.makeRecordCtorPoint 7 9

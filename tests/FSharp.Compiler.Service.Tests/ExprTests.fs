@@ -782,7 +782,7 @@ let ``Test Unoptimized Declarations Project1`` () =
          "let testMutableVar = N.mutableVar (1) @ (28,21--28,33)";
          "let testMutableConst = N.mutableConst (()) @ (29,23--29,38)"]
 
-    printfn "// unoptimized"
+    printn "// unoptimized"
     printfn "let expected =\n%A" (printDeclarations None (List.ofSeq file1.Declarations) |> Seq.toList)
     printfn "let expected2 =\n%A" (printDeclarations None (List.ofSeq file2.Declarations) |> Seq.toList)
     printDeclarations None (List.ofSeq file1.Declarations)
@@ -921,7 +921,7 @@ let ``Test Optimized Declarations Project1`` () =
          "let testMutableConst = N.mutableConst (()) @ (29,23--29,38)"]
 
     // printFSharpDecls "" file2.Declarations |> Seq.iter (printfn "%s")
-    printfn "// optimized"
+    printn "// optimized"
     printfn "let expected =\n%A" (printDeclarations None (List.ofSeq file1.Declarations) |> Seq.toList)
     printfn "let expected2 =\n%A" (printDeclarations None (List.ofSeq file2.Declarations) |> Seq.toList)
     printDeclarations None (List.ofSeq file1.Declarations)
@@ -987,15 +987,15 @@ let testOperators dnName fsName excludedTests expectedUnoptimized expectedOptimi
             |> printDeclarations None
             |> Seq.toList
 
-        printfn "    let expectedUnoptimized = ["
+        printn "    let expectedUnoptimized = ["
         for s in resultUnoptimized do
                 printfn "        [], %A" s
-        printfn "      ]"
+        printn "      ]"
 
-        printfn "    let expectedOptimized = ["
+        printn "    let expectedOptimized = ["
         for s in resultOptimized do
                 printfn "        [%s], %A" (if s.Contains("ToStringOperator") then "FC47; FC50" else "") s
-        printfn "      ]"
+        printn "      ]"
 
         let mutable countFC45 = 0
         let mutable countFC46 = 0

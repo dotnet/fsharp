@@ -18,7 +18,7 @@ type PrintLit<'c when 'c :> Exp<'c>>(value) =
 type PrintAdd<'c when 'c :> Exp<'c>>(left:'c, right:'c) =
     member x.Left = left
     member x.Right = right
-    member x.BasePrint() = x.Left.Print(); printf "+"; x.Right.Print()
+    member x.BasePrint() = x.Left.Print(); print "+"; x.Right.Print()
     interface Exp<'c> with
         member x.Print() = x.BasePrint()
 

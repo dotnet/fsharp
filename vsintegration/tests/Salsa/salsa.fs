@@ -643,7 +643,7 @@ module internal Salsa =
             if versionFile<>null then Append (sprintf "        <VersionFile>%s</VersionFile>" versionFile)
             if otherFlags<>null then Append (sprintf "        <OtherFlags>%s --resolutions</OtherFlags>" otherFlags)
 //            if targetFrameworkVersion<>null then
-//                Append(sprintf "       <AllowCrossTargeting>true</AllowCrossTargeting>")
+//                Append("       <AllowCrossTargeting>true</AllowCrossTargeting>")
 //                Append(sprintf "       <TargetFrameworkVersion>%s</TargetFrameworkVersion>" targetFrameworkVersion)
 //            else
             Append(sprintf "       <TargetFrameworkVersion>%s</TargetFrameworkVersion>" "4.7.2")
@@ -669,8 +669,8 @@ module internal Salsa =
             for (reference,specificVersion) in references do
                 Append (sprintf "        <Reference Include=\"%s\">" reference)
                 if specificVersion then
-                    Append (sprintf "            <SpecificVersion>true</SpecificVersion>")
-                Append (sprintf "        </Reference>")
+                    Append ("            <SpecificVersion>true</SpecificVersion>")
+                Append ("        </Reference>")
 
             for projectReference in projectReferences do
                 Append (sprintf "        <ProjectReference Include=\"%s\">" projectReference)

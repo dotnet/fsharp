@@ -659,7 +659,7 @@ fails (fun () -> [0.0 .. 1.1 .. nan])                   |> check    "x .. y .. n
 
 
 module M = 
-    do printfn "hello"
+    do printn "hello"
 
 module M2 = begin 
     System.DateTime.Now
@@ -720,7 +720,7 @@ module MoreSequenceSyntaxTests =
                 
     module SeqTests = 
 
-        let x0a0 : seq<int> = seq { do printfn "ello hello" }  
+        let x0a0 : seq<int> = seq { do printn "ello hello" }  
         let x0a0a = do ()
         let x0a0b = do ()
 
@@ -739,29 +739,29 @@ module MoreSequenceSyntaxTests =
             seq { use e = { new System.IDisposable with member x.Dispose() = counter := !counter + 1 } 
                   for i in 0 .. 3 do
                       if true  then
-                          do printfn "hello"
+                          do printn "hello"
                       yield i*2 }
         do doTest "x0a1" x0a1
         let x0a2 =
             seq { use e = { new System.IDisposable with member x.Dispose() = counter := !counter + 1 } 
                   for i in 0 .. 3 do
                       if true  then
-                          printfn "hello"
+                          printn "hello"
                       yield i*2 }
         do doTest "x0a2" x0a2
         let x0a3 =
             seq { use e = { new System.IDisposable with member x.Dispose() = counter := !counter + 1 } 
                   for i in 0 .. 3 do
                       if true  then
-                          printfn "hello"
-                          printfn "hello"
-                          printfn "hello"
+                          printn "hello"
+                          printn "hello"
+                          printn "hello"
                           yield i*2 
                       else 
                           yield i*2
-                          printfn "hello"
-                          do printfn "hello"
-                          printfn "hello"
+                          printn "hello"
+                          do printn "hello"
+                          printn "hello"
                       yield i*2 
                       yield i*2 }
         do doTest "x0a1" x0a3
@@ -776,20 +776,20 @@ module MoreSequenceSyntaxTests =
                         yield 1 }  
         let x0g = seq { let rec f x = f x + 1 
                         yield 1 }  
-        let x0h = seq { do printfn "hello"
+        let x0h = seq { do printn "hello"
                         yield 1 }  
-        let x0i = seq { printfn "hello"
+        let x0i = seq { printn "hello"
                         yield 1 }  
         let x0i1 = seq { yield 1
                          yield 2 }  
-        let x0i2 = seq { printfn "hello"
+        let x0i2 = seq { printn "hello"
                          yield 1
                          yield 2 }  
         let x0i3 = seq { yield 1
-                         printfn "hello"
+                         printn "hello"
                          yield 2 }  
         let x0i4 = seq { yield 1
-                         printfn "hello" }  
+                         printn "hello" }  
         let x0j = seq { use x = { new System.IDisposable with 
                                       member x.Dispose() = counter := !counter + 1 } 
                         yield 1 } 
@@ -797,7 +797,7 @@ module MoreSequenceSyntaxTests =
         let x0k = seq { try 
                             yield 1
                         finally 
-                            printfn "hello" }  
+                            printn "hello" }  
 
         let x0l = [ yield 1
                     if true then 
@@ -827,11 +827,11 @@ module MoreSequenceSyntaxTests =
                           return 1 }  
         let x0g = async { let rec f x = f x + 1
                           return 1 }
-        let x0h = async { do printfn "hello"
+        let x0h = async { do printn "hello"
                           return 1 } 
-        let x0i = async { printfn "hello"
+        let x0i = async { printn "hello"
                           return 1 } 
-        let x0i2 = async { printfn "hello"
+        let x0i2 = async { printn "hello"
                            return () } 
         let x0j = async { use x = { new System.IDisposable with 
                                         member x.Dispose() = () } 
@@ -839,12 +839,12 @@ module MoreSequenceSyntaxTests =
         let x0k = async { try 
                             return 1
                           finally 
-                            printfn "hello" }  
+                            printn "hello" }  
         let x0l = async { try 
                             return 1
                           with _ ->  
                             return 2 }  
-        let x0m = async { printfn "hello" }
+        let x0m = async { printn "hello" }
 
 #if TESTS_AS_APP
 #else
@@ -866,22 +866,22 @@ module MoreSequenceSyntaxTests =
     module ExpressionTests = 
 
         module M = 
-           do printfn "hello" 
+           do printn "hello" 
            let x = 1
            
         let f101 () = 
-            do printfn "hello" 
+            do printn "hello" 
 
         let f102 () = 
-            do printfn "hello" 
-            do printfn "hello" 
+            do printn "hello" 
+            do printn "hello" 
             1+1
 
         let f104 () = 
             if 1>2 then 
-                do printfn "hello"
+                do printn "hello"
             else
-                do printfn "world"
+                do printn "world"
 
 
 module SyncMonad = 
@@ -917,13 +917,13 @@ module SyncMonad =
             sync { let rec f x = f x + 1
                    return 1 }
         let x0h  : Sync<int> = 
-            sync { do printfn "hello"
+            sync { do printn "hello"
                    return 1 } 
         let x0i  : Sync<int> = 
-            sync { printfn "hello"
+            sync { printn "hello"
                    return 1 } 
         let x0i2  : Sync<unit> = 
-            sync { printfn "hello"
+            sync { printn "hello"
                    return () } 
         let x0i2b  : Sync<unit> = 
             sync { if true then 
@@ -936,14 +936,14 @@ module SyncMonad =
             sync { try 
                       return 1
                    finally 
-                      printfn "hello" }  
+                      printn "hello" }  
         let x0l : Sync<int> = 
             sync { try 
                        return 1
                    with _ ->  
                        return 2 }  
         let x0m : Sync<unit> = 
-           sync { printfn "hello" }
+           sync { printn "hello" }
 
 
 #if TESTS_AS_APP
@@ -970,13 +970,13 @@ module SyncMonad =
             thread { let rec f x = f x + 1
                      return 1 }
         let x0h  : int = 
-            thread { do printfn "hello"
+            thread { do printn "hello"
                      return 1 } 
         let x0i  : int = 
-            thread { printfn "hello"
+            thread { printn "hello"
                      return 1 } 
         let x0i2  : unit = 
-            thread { printfn "hello"
+            thread { printn "hello"
                      return () } 
         let x0i2b  : unit = 
             thread { if true then 
@@ -989,14 +989,14 @@ module SyncMonad =
             thread { try 
                       return 1
                      finally 
-                      printfn "hello" }  
+                      printn "hello" }  
         let x0l : int = 
             thread { try 
                        return 1
                      with _ ->  
                        return 2 }  
         let x0m : unit = 
-           thread { printfn "hello" }
+           thread { printn "hello" }
 #endif
    
 module ContMonad = 
@@ -1040,13 +1040,13 @@ module ContMonad =
             cont { let rec f x = f x + 1
                    return 1 }
         let x0h  : Cont<int> = 
-            cont { do printfn "hello"
+            cont { do printn "hello"
                    return 1 } 
         let x0i  : Cont<int> = 
-            cont { printfn "hello"
+            cont { printn "hello"
                    return 1 } 
         let x0i2  : Cont<unit> = 
-            cont { printfn "hello"
+            cont { printn "hello"
                    return () } 
         let x0i2b  : Cont<unit> = 
             cont { if true then 
@@ -1059,14 +1059,14 @@ module ContMonad =
             cont { try 
                       return 1
                    finally 
-                      printfn "hello" }  
+                      printn "hello" }  
         let x0l : Cont<int> = 
             cont { try 
                        return 1
                    with _ ->  
                        return 2 }  
         let x0m : Cont<unit> = 
-           cont { printfn "hello" }
+           cont { printn "hello" }
 
 
     module ContDisposalTest0 = 
@@ -1169,7 +1169,7 @@ module ExistsMonad =
                    let z = ref 3
                    while !z < 10 do
                       if (x + y + !z = 2009) then 
-                          printfn "found it"
+                          printn "found it"
                       incr z 
 
     exists { for x in 0..1000 do
@@ -1200,13 +1200,13 @@ module ExistsMonad =
             exists { let rec f x = f x + 1
                      yield true }
         let x0h  : bool = 
-            exists { do printfn "hello"
+            exists { do printn "hello"
                      yield true } 
         let x0i  : bool = 
-            exists { printfn "hello"
+            exists { printn "hello"
                      yield true } 
         let x0i2  : bool = 
-            exists { printfn "hello"
+            exists { printn "hello"
                      yield true } 
         let x0j  : bool = 
             exists { use x = { new System.IDisposable with 
@@ -1216,14 +1216,14 @@ module ExistsMonad =
             exists { try 
                        yield true
                      finally 
-                        printfn "hello" }  
+                        printn "hello" }  
         let x0l : bool = 
             exists { try 
                        yield true
                      with _ ->  
                        yield false }  
         let x0m : bool = 
-           exists { printfn "hello" }
+           exists { printn "hello" }
 
 
 
@@ -1470,14 +1470,14 @@ module SideEffectListMonad =
             let calledZero = ref 0
             let onZero () = calledZero := !calledZero + 1
             sideEffectListWithReturn onReturn onZero { yield 1
-                                                       do! printfn "hello" }, !calledReturn, !calledZero
+                                                       do! printn "hello" }, !calledReturn, !calledZero
         test "x0a" (x0a = ([1], 1, 0))
 
         let x0b : list<int> * int =
             let calledZero = ref 0
             let onZero () = calledZero := !calledZero + 1
             sideEffectListWithZero onZero { yield 1
-                                            do! printfn "hello" }, !calledZero
+                                            do! printn "hello" }, !calledZero
         test "x0b" (x0b = ([1], 1))
 
 
@@ -1488,7 +1488,7 @@ let aa =
   match !failures with 
   | [] -> 
       stdout.WriteLine "Test Passed"
-      printf "TEST PASSED OK" ;
+      print "TEST PASSED OK" ;
       exit 0
   | _ -> 
       stdout.WriteLine "Test Failed"

@@ -2,14 +2,14 @@
 
 
 let TestFunction1() =
-    printfn "Hello";
-    printfn "World";
+    printn "Hello";
+    printn "World";
     3+4
 
 let TestFunction3() =
     try
        let x = TestFunction1()
-       printfn "Hello";
+       printn "Hello";
     with _ ->
-       printfn "World"
+       printn "World"
 

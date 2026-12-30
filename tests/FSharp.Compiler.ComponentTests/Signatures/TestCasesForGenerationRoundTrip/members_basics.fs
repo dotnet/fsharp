@@ -2690,7 +2690,7 @@ module SomeMoreCtorCases = begin
            new(a,b,c,d) =
                new C(a+b+c+d)
                then
-                 printf "hello"
+                 print "hello"
        end
 
 end
@@ -3259,17 +3259,17 @@ module AutoProps = begin
     type C(ppppp:int) =
         /// Test doc StaticProperty
         static let ssss = 11
-        member val Property = printfn "Property..."; ppppp
-        member val PropertyExplicitGet = printfn "PropertyExplicitGet..."; ppppp with get
+        member val Property = printn "Property..."; ppppp
+        member val PropertyExplicitGet = printn "PropertyExplicitGet..."; ppppp with get
 
-        static member val StaticProperty = printfn "StaticProperty..."; 3 + ssss
-        static member val StaticPropertyExplicitGet = printfn "StaticPropertyExplicitGet..."; 3 + ssss with get
+        static member val StaticProperty = printn "StaticProperty..."; 3 + ssss
+        static member val StaticPropertyExplicitGet = printn "StaticPropertyExplicitGet..."; 3 + ssss with get
 
         /// Test doc SettableProperty
-        member val SettableProperty = printfn "SettableProperty..."; ppppp with get, set
+        member val SettableProperty = printn "SettableProperty..."; ppppp with get, set
 
         /// Test doc MutableStaticProperty
-        static member val SettableStaticProperty = printfn "SettableStaticProperty..."; 4 + 5  with get, set
+        static member val SettableStaticProperty = printn "SettableStaticProperty..."; 4 + 5  with get, set
 
         // --- these have type definitions
 
@@ -3285,21 +3285,21 @@ module AutoProps = begin
 
         // --- use them
 
-        member this.PUse = printfn "PUse..."; this.Property + 9
-        member this.PEGUse = printfn "PUse..."; this.PropertyExplicitGet + 9
-        member this.QUse = printfn "QUse..."; this.SettableProperty + 10
-        member this.QSet() = printfn "QUse..."; this.SettableProperty <- 11
-        static member SPUse = printfn "SPUse..."; C.StaticProperty + 12
-        static member SPEGUse = printfn "SPUse..."; C.StaticPropertyExplicitGet + 12
-        static member SQUse = printfn "SQUse..."; C.SettableStaticProperty + 13
-        static member SQSet() = printfn "SQUse..."; C.SettableStaticProperty <- 14
+        member this.PUse = printn "PUse..."; this.Property + 9
+        member this.PEGUse = printn "PUse..."; this.PropertyExplicitGet + 9
+        member this.QUse = printn "QUse..."; this.SettableProperty + 10
+        member this.QSet() = printn "QUse..."; this.SettableProperty <- 11
+        static member SPUse = printn "SPUse..."; C.StaticProperty + 12
+        static member SPEGUse = printn "SPUse..."; C.StaticPropertyExplicitGet + 12
+        static member SQUse = printn "SQUse..."; C.SettableStaticProperty + 13
+        static member SQSet() = printn "SQUse..."; C.SettableStaticProperty <- 14
 
-        member this.TPUse = printfn "PUse..."; this.PropertyWithType + 15
-        member this.TQUse = printfn "QUse..."; this.SettablePropertyWithType + 16
-        member this.TQSet() = printfn "QUse..."; this.SettablePropertyWithType <- 17
-        static member TSPUse = printfn "SPUse..."; C.StaticPropertyWithType + 18
-        static member TSQUse = printfn "SQUse..."; C.SettableStaticPropertyWithType + 19
-        static member TSQSet() = printfn "SQUse..."; C.SettableStaticPropertyWithType <- 20
+        member this.TPUse = printn "PUse..."; this.PropertyWithType + 15
+        member this.TQUse = printn "QUse..."; this.SettablePropertyWithType + 16
+        member this.TQSet() = printn "QUse..."; this.SettablePropertyWithType <- 17
+        static member TSPUse = printn "SPUse..."; C.StaticPropertyWithType + 18
+        static member TSQUse = printn "SQUse..."; C.SettableStaticPropertyWithType + 19
+        static member TSQSet() = printn "SQUse..."; C.SettableStaticPropertyWithType <- 20
 
     let c = C(3)
 

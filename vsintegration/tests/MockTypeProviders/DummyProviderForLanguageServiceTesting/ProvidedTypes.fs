@@ -7799,7 +7799,7 @@ namespace ProviderImplementation.ProvidedTypes
                         | ty -> Some ty
                     | Choice2Of2 _err -> None
                 | _ ->
-                    printfn "unexpected non-forwarder during binding"
+                    printn "unexpected non-forwarder during binding"
                     None
             | None -> None
 
@@ -8556,7 +8556,7 @@ namespace ProviderImplementation.ProvidedTypes
                 | _ ->
                     let msg =
                         if toTgt then sprintf "The design-time type '%O' utilized by a type provider was not found in the target reference assembly set '%A'. You may be referencing a profile which contains fewer types than those needed by the type provider you are using." t (getTargetAssemblies() |> Seq.toList)
-                        elif getSourceAssemblies() |> Seq.length = 0 then sprintf "A failure occurred while determining compilation references"
+                        elif getSourceAssemblies() |> Seq.length = 0 then "A failure occurred while determining compilation references"
                         else sprintf "The target type '%O' utilized by a type provider was not found in the design-time assembly set '%A'. Please report this problem to the project site for the type provider." t (getSourceAssemblies() |> Seq.toList)
                     failwith msg
 
@@ -9819,7 +9819,7 @@ namespace ProviderImplementation.ProvidedTypes
 
         let GetTypeAsMemberRefParent cenv env ty =
             match GetTypeAsTypeDefOrRef cenv env ty with
-            | (tag, _) when tag = TypeDefOrRefOrSpecTag.TypeDef -> printfn "GetTypeAsMemberRefParent: mspec should have been encoded as mdtMethodDef?"; MemberRefParent (MemberRefParentTag.TypeRef, 1)
+            | (tag, _) when tag = TypeDefOrRefOrSpecTag.TypeDef -> printn "GetTypeAsMemberRefParent: mspec should have been encoded as mdtMethodDef?"; MemberRefParent (MemberRefParentTag.TypeRef, 1)
             | (tag, tok) when tag = TypeDefOrRefOrSpecTag.TypeRef -> MemberRefParent (MemberRefParentTag.TypeRef, tok)
             | (tag, tok) when tag = TypeDefOrRefOrSpecTag.TypeSpec -> MemberRefParent (MemberRefParentTag.TypeSpec, tok)
             | _ -> failwith "GetTypeAsMemberRefParent"
@@ -9959,7 +9959,7 @@ namespace ProviderImplementation.ProvidedTypes
               cenv.methodDefIdxsByKey.AddUniqueEntry
                  "method"
                  (fun (key:MethodDefKey) ->
-                   printfn "Duplicate in method table is:"
+                   printn "Duplicate in method table is:"
                    printfn "%s" ("  Type index: "+string key.TypeIdx)
                    printfn "%s" ("  Method name: "+key.Name)
                    printfn "%s" ("  Method arity (num generic params): "+string key.GenericArity)
@@ -10493,7 +10493,7 @@ namespace ProviderImplementation.ProvidedTypes
                                 false
 
                           newWhere := !newWhere + i_length
-                          if !newWhere <> newCode.Position then printfn "mismatch between newWhere and newCode"
+                          if !newWhere <> newCode.Position then printn "mismatch between newWhere and newCode"
 
                           tgs |> List.iter (fun tg ->
                                 let origFixupLoc = !origWhere
@@ -10507,10 +10507,10 @@ namespace ProviderImplementation.ProvidedTypes
                                     newReqdBrFixups := (!newWhere, newEndOfInstrIfBig, tg, false) :: !newReqdBrFixups
                                     newCode.EmitInt32 0xf00dd00f (* sanity check *)
                                     newWhere := !newWhere + 4
-                                if !newWhere <> newCode.Position then printfn "mismatch between newWhere and newCode"
+                                if !newWhere <> newCode.Position then printn "mismatch between newWhere and newCode"
                                 origWhere := !origWhere + 4)
 
-                          if !origWhere <> origEndOfInstr then printfn "mismatch between origWhere and origEndOfInstr"
+                          if !origWhere <> origEndOfInstr then printn "mismatch between origWhere and origEndOfInstr"
 
                   let adjuster  =
                     let arr = Array.ofList (List.rev !adjustments)
@@ -11873,7 +11873,7 @@ namespace ProviderImplementation.ProvidedTypes
                     if isDll then 0x0
                     else getUncodedToken (if epHere then ILTableNames.Method else ILTableNames.File) tok
                 | None ->
-                    if not isDll then printfn "warning: no entrypoint specified in executable binary"
+                    if not isDll then printn "warning: no entrypoint specified in executable binary"
                     0x0
 
 #if EMIT_DEBUG_INFO

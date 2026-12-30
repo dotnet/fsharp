@@ -12,7 +12,7 @@ let first3Numbers =
         for n in numbers do
         take 3
     } |> Seq.toList
-if first3Numbers <> [5;4;1] then printfn "first3Numbers failed"; exit 1
+if first3Numbers <> [5;4;1] then printn "first3Numbers failed"; exit 1
 
 // Take - nested
 let customers = getCustomerList()
@@ -23,7 +23,7 @@ let WAOrders =
         where (c.Region = "WA")
         select (c.CustomerID, o.OrderID, o.OrderDate)
     } |> Seq.toArray
-if WAOrders |> Seq.take 3 |> Seq.toArray <> WAOrders.[0..2]  then printfn "first3WAOrders failed"; exit 1
+if WAOrders |> Seq.take 3 |> Seq.toArray <> WAOrders.[0..2]  then printn "first3WAOrders failed"; exit 1
 
 // Skip - simple
 let allButFirst4Numbers =
@@ -31,7 +31,7 @@ let allButFirst4Numbers =
         for n in numbers do
         skip 4
     } |> Seq.toList
-if allButFirst4Numbers <> [9; 8; 6; 7; 2; 0] then printfn "allbutFirst4Numbers failed"; exit 1
+if allButFirst4Numbers <> [9; 8; 6; 7; 2; 0] then printn "allbutFirst4Numbers failed"; exit 1
 
 // Skip - Nested
 let WAOrders2 =
@@ -41,7 +41,7 @@ let WAOrders2 =
         where (c.Region = "WA")
         select (c.CustomerID, o.OrderID, o.OrderDate)
     } |> Seq.skip 2 |> Seq.toList
-if WAOrders2.Count() <> 17 then printfn "WAOrders2 failed"; exit 1
+if WAOrders2.Count() <> 17 then printn "WAOrders2 failed"; exit 1
 
 // TakeWhile - simple
 let firstNumbersLessThan6 =
@@ -49,7 +49,7 @@ let firstNumbersLessThan6 =
         for n in numbers do
         takeWhile (n < 6)
     } |> Seq.toList
-if firstNumbersLessThan6 <> [5;4;1;3] then printfn "firstNumbersLessThan6 failed"; exit 1
+if firstNumbersLessThan6 <> [5;4;1;3] then printn "firstNumbersLessThan6 failed"; exit 1
 
 // SkipWhile - simple
 let allButFirst3Numbers =
@@ -57,4 +57,4 @@ let allButFirst3Numbers =
         for n in numbers do
         skipWhile (n % 3 <> 0)
     } |> Seq.toList
-if allButFirst3Numbers <> [3; 9; 8; 6; 7; 2; 0] then printfn "allButFirst3Numbers"; exit 1
+if allButFirst3Numbers <> [3; 9; 8; 6; 7; 2; 0] then printn "allButFirst3Numbers"; exit 1

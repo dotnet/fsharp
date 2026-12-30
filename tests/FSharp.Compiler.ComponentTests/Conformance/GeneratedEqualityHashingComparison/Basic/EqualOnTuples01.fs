@@ -12,6 +12,6 @@ try
     | false -> 0
     | x -> (printfn "Unexpected value '%A'" x); 1
 with
-| _ -> (printfn "Exception caught - did we regress?"); 1
+| _ -> (printn "Exception caught - did we regress?"); 1
 
 |> exit

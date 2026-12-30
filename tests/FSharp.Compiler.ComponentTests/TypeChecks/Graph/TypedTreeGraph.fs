@@ -176,7 +176,7 @@ let ``Create Graph from typed tree`` (projectArgumentsFilePath: string) =
                 let depsFromTypedTree = Map.find idx typedTreeMap
 
                 if Set.isEmpty depsFromTypedTree && not (Set.isEmpty depsFromHeuristic) then
-                    printfn $"{source}:{relativePath fileName} has %A{(depNames depsFromHeuristic)} while the typed tree had none!"
+                    printn $"{source}:{relativePath fileName} has %A{(depNames depsFromHeuristic)} while the typed tree had none!"
                 else
                     let isSuperSet = Set.isSuperset depsFromHeuristic depsFromTypedTree
                     let delta = Set.difference depsFromTypedTree depsFromHeuristic

@@ -2,7 +2,7 @@ module Test
 
 type EmptyT =
     static let x = 5
-    static do printfn "init"
+    static do printn "init"
     static let mutable counter = 0
     static member Incr() =
         counter <- counter  + 1

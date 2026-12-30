@@ -126,19 +126,19 @@ module TypedTest = begin
     test "check OrElse - encoded" ((<@ true || false @> |> (function IfThenElse(Bool(true),Bool(true),Bool(false)) -> true | _ -> false))) 
 
 
-    test "check ForIntegerRangeLoop"   (<@ for i = 1 to 10 do printf "hello" @> |> (function ForIntegerRangeLoop(v,Int32(1),Int32(10),b) -> true | _ -> false))
-    test "check ForIntegerRangeLoop"   (<@ for i in 1 .. 10 do printf "hello" @> |> (function ForIntegerRangeLoop(v,Int32(1),Int32(10),b) -> true | _ -> false))
+    test "check ForIntegerRangeLoop"   (<@ for i = 1 to 10 do print "hello" @> |> (function ForIntegerRangeLoop(v,Int32(1),Int32(10),b) -> true | _ -> false))
+    test "check ForIntegerRangeLoop"   (<@ for i in 1 .. 10 do print "hello" @> |> (function ForIntegerRangeLoop(v,Int32(1),Int32(10),b) -> true | _ -> false))
     // In this example, the types of the start and end points are not known at the point the loop
     // is typechecked. There was a bug (6064) where the transformation to a ForIntegerRangeLoop was only happening
     // when types were known
-    test "check ForIntegerRangeLoop"    (<@ for i in failwith "" .. failwith "" do printf "hello" @> |> (function ForIntegerRangeLoop(v,_,_,b) -> true | _ -> false))
+    test "check ForIntegerRangeLoop"    (<@ for i in failwith "" .. failwith "" do print "hello" @> |> (function ForIntegerRangeLoop(v,_,_,b) -> true | _ -> false))
     // Checks that foreach over non-integer ranges should have the shape of foreach implemented in terms of GetEnumerator
-    test "check ForEachInSeq"           (<@ for i in seq {for x in 0..10 -> x} do printf "hello" @> |> (function ForEachShape(_) -> true | _ -> false))
-    test "check ForEachInList"          (<@ for i in "123" do printf "hello" @> |> (function ForEachShape(_) -> true | _ -> false))
-    test "check ForEachInString"        (<@ for i in [1;2;3] do printf "hello" @> |> (function ForEachShape(_) -> true | _ -> false))
+    test "check ForEachInSeq"           (<@ for i in seq {for x in 0..10 -> x} do print "hello" @> |> (function ForEachShape(_) -> true | _ -> false))
+    test "check ForEachInList"          (<@ for i in "123" do print "hello" @> |> (function ForEachShape(_) -> true | _ -> false))
+    test "check ForEachInString"        (<@ for i in [1;2;3] do print "hello" @> |> (function ForEachShape(_) -> true | _ -> false))
     // A slight non orthogonality is that all other 'for' loops go to (quite complex) the desugared form
-    test "check Other Loop"   (<@ for i in 1 .. 2 .. 10 do printf "hello" @> |> (function Let(v,_,b) -> true | _ -> false))
-    test "check Other Loop"   (<@ for i in 1L .. 10L do printf "hello" @> |> (function Let(v,_,b) -> true | _ -> false))
+    test "check Other Loop"   (<@ for i in 1 .. 2 .. 10 do print "hello" @> |> (function Let(v,_,b) -> true | _ -> false))
+    test "check Other Loop"   (<@ for i in 1L .. 10L do print "hello" @> |> (function Let(v,_,b) -> true | _ -> false))
 
     let mutable mutableX = 1
     test "check mutableX top level set"   ((<@  mutableX  <- 10 @> |> (function PropertySet(None,pinfo,[],Int32 10) when pinfo.Name = "mutableX" -> true | _ -> false))) 
@@ -1716,8 +1716,8 @@ module MoreQuotationsTests =
 
 module QuotationConstructionTests = 
     let arr = [| 1;2;3;4;5 |]
-    let f : int -> int = printfn "hello"; (fun x -> x)
-    let f2 : int * int -> int -> int = printfn "hello"; (fun (x,y) z -> x + y + z)
+    let f : int -> int = printn "hello"; (fun x -> x)
+    let f2 : int * int -> int -> int = printn "hello"; (fun (x,y) z -> x + y + z)
     let F (x:int) = x
     let F2 (x:int,y:int) (z:int) = x + y + z
 
@@ -2163,8 +2163,8 @@ module IndexedPropertySetTest =
         //printfn "%A" bexpr
 
         let result = bexpr.Equals(expr)
-        if result then printfn "Test OK."
-        else printfn "Test KO."
+        if result then printn "Test OK."
+        else printn "Test KO."
 
     do testExprPropertySet ()
 
@@ -3195,7 +3195,7 @@ module QuotationStructTupleTests =
 module TestStaticCtor = 
     [<ReflectedDefinition>]
     type T() =
-        static do printfn "Hello" // removing this makes the RD lookup work
+        static do printn "Hello" // removing this makes the RD lookup work
         static member Ident (x:int) = x
 
     let testStaticCtor() = 
@@ -3272,13 +3272,13 @@ module WitnessTests =
                 witnessArgs.Length = 1 &&
                 (printfn "checking args.Length = %d... args.Length"; true) &&
                 args.Length = 2 &&
-                (printfn "checking witnessArgs is a Lambda..."; true) &&
+                (printn "checking witnessArgs is a Lambda..."; true) &&
                 (match witnessArgs with [ Lambda _ ] -> true | _ -> false) &&
-                (printfn "checking witnessArg is the expected call..."; true) &&
+                (printn "checking witnessArg is the expected call..."; true) &&
                 (match witnessArgs with [ Lambda (v1A, Lambda (v2A, Call(None, m, [ Patterns.Var v1B; Patterns.Var v2B]))) ] when m.Name = "op_Addition" && v1A = v1B && v2A = v2B -> true | _ -> false)
-                (printfn "checking witnessArg is not a CalWithWitnesses..."; true) &&
+                (printn "checking witnessArg is not a CalWithWitnesses..."; true) &&
                 (match witnessArgs with [ Lambda (v1A, Lambda (v2A, CallWithWitnesses _)) ] -> false | _ -> true) &&
-                (printfn "checking args..."; true) &&
+                (printn "checking args..."; true) &&
                 (match args with [ Int32 _; Int32 _ ] -> true | _ -> false)
             | _ -> false)
 
@@ -3287,12 +3287,12 @@ module WitnessTests =
          |> function 
             | CallWithWitnesses(None, minfo1, minfo2, witnessArgs, args) -> 
                 minfo1.Name = "op_Addition" && 
-                (printfn "checking minfo1.GetParameters().Length..."; true) &&
+                (printn "checking minfo1.GetParameters().Length..."; true) &&
                 minfo1.GetParameters().Length = 2 && 
                 minfo2.Name = "op_Addition$W" &&
-                (printfn "checking minfo2.GetParameters().Length..."; true) &&
+                (printn "checking minfo2.GetParameters().Length..."; true) &&
                 minfo2.GetParameters().Length = 3 && 
-                (printfn "checking witnessArgs.Length..."; true) &&
+                (printn "checking witnessArgs.Length..."; true) &&
                 witnessArgs.Length = 1 &&
                 (printfn "checking witnessArg is the expected call, witnessArgs = %A" witnessArgs; true) &&
                 (match witnessArgs with 
@@ -3306,14 +3306,14 @@ module WitnessTests =
                 (printfn "checking witnessArg is not a CallWithWitnesses, witnessArgs = %A" witnessArgs; true) &&
                 (match witnessArgs with [ Lambda (v1A, Lambda (v2A, CallWithWitnesses args)) ] -> printfn "unexpected! %A" args; false | _ -> true) &&
                 args.Length = 2 &&
-                (printfn "checking args..."; true) &&
+                (printn "checking args..."; true) &&
                 (match args with [ _; _ ] -> true | _ -> false) &&
                 (match witnessArgs with [ Lambda _ ] -> true | _ -> false)
             | CallWithWitnesses _ -> 
-                printfn "no object"
+                printn "no object"
                 false
             | _ -> 
-                printfn "incorrect node"
+                printn "incorrect node"
                 false)
 
     test "check Call (DateTime + TimeSpan)"      
@@ -3321,7 +3321,7 @@ module WitnessTests =
          |> function 
             | Call(None, minfo1, args) -> 
                 minfo1.Name = "op_Addition" && 
-                (printfn "checking minfo1.GetParameters().Length..."; true) &&
+                (printn "checking minfo1.GetParameters().Length..."; true) &&
                 minfo1.GetParameters().Length = 2 && 
                 //minfo2.GetParameters().[0].Name = "op_Addition" && 
                 args.Length = 2 &&
@@ -3338,22 +3338,22 @@ module WitnessTests =
             | CallWithWitnesses(None, minfo1, minfo2, witnessArgs, args) -> 
                 minfo1.IsStatic && 
                 minfo1.Name = "StaticAdd" && 
-                (printfn "checking minfo1.GetParameters().Length..."; true) &&
+                (printn "checking minfo1.GetParameters().Length..."; true) &&
                 minfo1.GetParameters().Length = 2 && 
                 minfo2.IsStatic && 
                 minfo2.Name = "StaticAdd$W" &&
                 (printfn "checking minfo2.GetParameters().Length = %d..." (minfo2.GetParameters().Length); true) &&
                 minfo2.GetParameters().Length = 3 && 
-                (printfn "checking witnessArgs.Length..."; true) &&
+                (printn "checking witnessArgs.Length..."; true) &&
                 witnessArgs.Length = 1 &&
-                (printfn "checking args.Length..."; true) &&
+                (printn "checking args.Length..."; true) &&
                 args.Length = 2 &&
-                (printfn "witnessArgs..."; true) &&
+                (printn "witnessArgs..."; true) &&
                 (match witnessArgs with [ Lambda _ ] -> true | _ -> false) &&
-                (printfn "args..."; true) &&
+                (printn "args..."; true) &&
                 (match args with [ _; _ ] -> true | _ -> false)
             | CallWithWitnesses(None, minfo1, minfo2, witnessArgs, args) -> 
-                printfn "no object..."
+                printn "no object..."
                 false
             | _ -> false)
 
@@ -3363,22 +3363,22 @@ module WitnessTests =
             | CallWithWitnesses(Some _obj, minfo1, minfo2, witnessArgs, args) -> 
                 not minfo1.IsStatic && 
                 minfo1.Name = "InstanceAdd" && 
-                (printfn "checking minfo1.GetParameters().Length..."; true) &&
+                (printn "checking minfo1.GetParameters().Length..."; true) &&
                 minfo1.GetParameters().Length = 2 && 
                 not minfo2.IsStatic && 
                 minfo2.Name = "InstanceAdd$W" &&
                 (printfn "checking minfo2.GetParameters().Length = %d..." (minfo2.GetParameters().Length); true) &&
                 minfo2.GetParameters().Length = 3 && 
-                (printfn "checking witnessArgs.Length..."; true) &&
+                (printn "checking witnessArgs.Length..."; true) &&
                 witnessArgs.Length = 1 &&
-                (printfn "checking args.Length..."; true) &&
+                (printn "checking args.Length..."; true) &&
                 args.Length = 2 &&
-                (printfn "witnessArgs..."; true) &&
+                (printn "witnessArgs..."; true) &&
                 (match witnessArgs with [ Lambda _ ] -> true | _ -> false) &&
-                (printfn "args..."; true) &&
+                (printn "args..."; true) &&
                 (match args with [ _; _ ] -> true | _ -> false)
             | CallWithWitnesses(None, minfo1, minfo2, witnessArgs, args) -> 
-                printfn "no object..."
+                printn "no object..."
                 false
             | _ -> false)
 
@@ -4945,19 +4945,19 @@ module WitnessTests =
     (*
                (printfn "checking minfo2.GetParameters().Length = %d..." (minfo2.GetParameters().Length); true) &&
                minfo2.GetParameters().Length = 3 && 
-               (printfn "checking witnessArgs.Length..."; true) &&
+               (printn "checking witnessArgs.Length..."; true) &&
                witnessArgs.Length = 1 &&
-               (printfn "checking args.Length..."; true) &&
+               (printn "checking args.Length..."; true) &&
                args.Length = 2 &&
-               (printfn "witnessArgs..."; true) &&
+               (printn "witnessArgs..."; true) &&
                (match witnessArgs with [ Lambda _ ] -> true | _ -> false) &&
-               (printfn "args..."; true) &&
+               (printn "args..."; true) &&
                (match args with [ _; _ ] -> true | _ -> false)
                *)
-               (printfn "<-- Successfully checked with Quotations.Patterns.(|CallWithWitnesses|_|)"; true)
-               || (printfn "<-- FAILURE, failed after matching with Quotations.Patterns.(|CallWithWitnesses|_|)"; true)
+               (printn "<-- Successfully checked with Quotations.Patterns.(|CallWithWitnesses|_|)"; true)
+               || (printn "<-- FAILURE, failed after matching with Quotations.Patterns.(|CallWithWitnesses|_|)"; true)
            | _ ->
-               printfn "<!! FAILURE, it did not match Quotations.Patterns.(|CallWithWitnesses|_|)"
+               printn "<!! FAILURE, it did not match Quotations.Patterns.(|CallWithWitnesses|_|)"
                false) |> Array.forall id) // Don't short circuit on a failed test
                
     test "check non-CallWithWitnesses operators"       
@@ -5416,10 +5416,10 @@ module WitnessTests =
            &&
            match test with
            | CallWithWitnesses(None, minfo1, minfo2, witnessArgs, args) ->
-               printfn "<!! FAILURE, it matched Quotations.Patterns.(|CallWithWitnesses|_|)"
+               printn "<!! FAILURE, it matched Quotations.Patterns.(|CallWithWitnesses|_|)"
                false
            | _ ->
-               printfn "<-- Success, it did not match Quotations.Patterns.(|CallWithWitnesses|_|)"
+               printn "<-- Success, it did not match Quotations.Patterns.(|CallWithWitnesses|_|)"
                true) |> Array.forall id) // Don't short circuit on a failed test
 module MoreWitnessTests =
 
@@ -5936,7 +5936,7 @@ let aa =
   match !failures with 
   | [] -> 
       stdout.WriteLine "Test Passed"
-      printf "TEST PASSED OK" ;
+      print "TEST PASSED OK" ;
       exit 0
   | errs -> 
       printfn "Test Failed, errors = %A" errs

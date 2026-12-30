@@ -75,5 +75,5 @@ let aa =
   if !failures then (stdout.WriteLine "Test Failed"; exit 1) 
 
 do (stdout.WriteLine "Test Passed";
-    printf "TEST PASSED OK";
+    print "TEST PASSED OK";
     exit 0)

@@ -1,2 +1,2 @@
 // #Conformance #FSI 
-printfn "Hello"
+printn "Hello"

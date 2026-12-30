@@ -560,13 +560,13 @@ module CheckNoWarningOnUsingImplicitForAPI =
     API.M(3)
     API.M(3.1)
 
-printfn "test done"
+printn "test done"
 
 let aa =
   match failures with 
   | [] -> 
       stdout.WriteLine "Test Passed"
-      printf "TEST PASSED OK" ;
+      print "TEST PASSED OK" ;
       exit 0
   | _ -> 
       printfn "Test Failed, failures = %A" failures

@@ -63,7 +63,7 @@ let testBindingPatterns() =
     let undisposed = constructed - disposedSet
 
     if not undisposed.IsEmpty then
-        printfn $"Undisposed instances: %A{undisposed}"
+        printn $"Undisposed instances: %A{undisposed}"
         failwithf "Not all disposables were properly disposed"
 
     // Verify each object was disposed exactly once
@@ -73,7 +73,7 @@ let testBindingPatterns() =
         |> snd
 
     if not incorrectlyDisposed.IsEmpty then
-        printfn $"Objects with incorrect disposal count: %A{incorrectlyDisposed}"
+        printn $"Objects with incorrect disposal count: %A{incorrectlyDisposed}"
         failwithf "Some disposables were not disposed exactly once"
 
     let idChecks =
@@ -86,6 +86,6 @@ let testBindingPatterns() =
     if not ((List.forall id) idChecks) then
         failwithf "Not all disposable IDs were properly handled"
 
-    printfn $"Success! All %d{constructed.Count} disposables were properly disposed exactly once, including repeated patterns"
+    printn $"Success! All %d{constructed.Count} disposables were properly disposed exactly once, including repeated patterns"
 
 testBindingPatterns()

@@ -26,7 +26,7 @@ let d () = task {
     while! d' DateTime.Now do
         try
             while true do
-                printfn "yup"
+                printn "yup"
         with _ ->
             do! Async.Sleep 1000
 }

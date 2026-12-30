@@ -19,8 +19,8 @@ let q1 (ds : seq<int>) =
             f
         select (aFunc i)
     } |> Seq.toList
-if q1 ie <> [2;3;4;5;6] then printfn "q1 failed"; exit 1
-if q1 iq <> [2;3;4;5;6] then printfn "q1 failed"; exit 1
+if q1 ie <> [2;3;4;5;6] then printn "q1 failed"; exit 1
+if q1 iq <> [2;3;4;5;6] then printn "q1 failed"; exit 1
 
 let q1' (ds : seq<int>) =
     query {
@@ -30,8 +30,8 @@ let q1' (ds : seq<int>) =
             f
         select (aFunc i)
     } |> Seq.toList
-if q1' ie <> [2;3;4;5;6] then printfn "q1' failed"; exit 1
-if q1' iq <> [2;3;4;5;6] then printfn "q1' failed"; exit 1
+if q1' ie <> [2;3;4;5;6] then printn "q1' failed"; exit 1
+if q1' iq <> [2;3;4;5;6] then printn "q1' failed"; exit 1
 
 let q1''' (ds : seq<int>) =
     query {
@@ -41,7 +41,7 @@ let q1''' (ds : seq<int>) =
             fact1
         select (aFunc i)
     } |> Seq.toList
-if q1''' ie <> [1;2;6;24;120] then printfn "q1''' failed"; exit 1
-if q1''' iq <> [1;2;6;24;120] then printfn "q1''' failed"; exit 1
+if q1''' ie <> [1;2;6;24;120] then printn "q1''' failed"; exit 1
+if q1''' iq <> [1;2;6;24;120] then printn "q1''' failed"; exit 1
 
 exit 0

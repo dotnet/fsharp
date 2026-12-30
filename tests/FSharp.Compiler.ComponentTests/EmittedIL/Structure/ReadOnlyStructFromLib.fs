@@ -11,4 +11,4 @@ printfn "MyStruct.WriteableFoo = %x" myStruct.WriteableFoo
 // Previous error: The address of the variable 'copyOfStruct' cannot be used at this point
 printfn "MyStruct.ReadonlyFoo = %x" myStruct.ReadonlyFoo
 
-printfn "Finished"
+printn "Finished"

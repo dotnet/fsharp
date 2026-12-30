@@ -23,7 +23,7 @@ let queries (dataSource : seq<Customer>) =
             for c in dataSource do
             yield c
         }
-    if (q1 |> Seq.length <> 6) then printfn "Failed on for/yield"; exit 1
+    if (q1 |> Seq.length <> 6) then printn "Failed on for/yield"; exit 1
 
     // Where
     let q2 =
@@ -32,7 +32,7 @@ let queries (dataSource : seq<Customer>) =
             where (c.Age > 25)
             yield c
         }
-    if (q2 |> Seq.length <> 3) then printfn "Failed on where"; exit 1
+    if (q2 |> Seq.length <> 3) then printn "Failed on where"; exit 1
 
     // sumBy
     let q3 =
@@ -40,7 +40,7 @@ let queries (dataSource : seq<Customer>) =
             for c in dataSource do
             sumBy c.Age
         }
-    if q3 <> 191 then printfn "Failed on sumBy"; exit 1
+    if q3 <> 191 then printn "Failed on sumBy"; exit 1
 
     // maxBy
     let q4 =
@@ -48,7 +48,7 @@ let queries (dataSource : seq<Customer>) =
             for c in dataSource do
             maxBy c.Age
         }
-    if q4 <> 62 then printfn "Failed on maxBy"; exit 1
+    if q4 <> 62 then printn "Failed on maxBy"; exit 1
 
     // averageBy
     let q5 =
@@ -56,7 +56,7 @@ let queries (dataSource : seq<Customer>) =
             for c in dataSource do
             averageBy (float c.Age)
         } |> int
-    if q5 <> 31 then printfn "Failed on averageBy"; exit 1
+    if q5 <> 31 then printn "Failed on averageBy"; exit 1
 
     // sortBy
     let q6 =
@@ -64,7 +64,7 @@ let queries (dataSource : seq<Customer>) =
             for c in dataSource do
             sortBy (c.Age)
         }
-    if (q6 |> Seq.head).Name <> "Annie" then printfn "Failed on sortBy"; exit 1
+    if (q6 |> Seq.head).Name <> "Annie" then printn "Failed on sortBy"; exit 1
 
     // thenBy
     let q7 =
@@ -73,7 +73,7 @@ let queries (dataSource : seq<Customer>) =
             sortBy (c.Age)
             thenBy (c.Name)
         }
-    if (q7 |> Seq.head).Name <> "Annie" then printfn "Failed on theBy"; exit 1
+    if (q7 |> Seq.head).Name <> "Annie" then printn "Failed on theBy"; exit 1
 
     // sortByDescending
     let q8 =
@@ -82,7 +82,7 @@ let queries (dataSource : seq<Customer>) =
             sortByDescending (c.Age)
             select c
         }
-    if (q8 |> Seq.head).Name <> "Pierce" then printfn "Failed on sortByDescending"; exit 1
+    if (q8 |> Seq.head).Name <> "Pierce" then printn "Failed on sortByDescending"; exit 1
 
     // thenByDescending
     let q9 =
@@ -92,7 +92,7 @@ let queries (dataSource : seq<Customer>) =
             thenByDescending (c.Name)
             select c
         }
-    if (q9 |> Seq.head).Name <> "Pierce" then printfn "Failed on theByDescending"; exit 1
+    if (q9 |> Seq.head).Name <> "Pierce" then printn "Failed on theByDescending"; exit 1
 
     // exists
     let q10 =
@@ -100,7 +100,7 @@ let queries (dataSource : seq<Customer>) =
             for c in dataSource do
             exists (c.Name = "Pierce")
         }
-    if not q10 then printfn "Failed on exists"; exit 1
+    if not q10 then printn "Failed on exists"; exit 1
 
     // all
     let q11 =
@@ -108,7 +108,7 @@ let queries (dataSource : seq<Customer>) =
             for c in dataSource do
             all (c.Age > 18)
         }
-    if not q11 then  printfn "Failed on all"; exit 1
+    if not q11 then  printn "Failed on all"; exit 1
 
     // nested query
     let q12 =
@@ -122,7 +122,7 @@ let queries (dataSource : seq<Customer>) =
                 }
             yield (c,q)
         }
-    if (q12 |> Seq.length) <> 6 then printfn "Failed on nested query"; exit 1
+    if (q12 |> Seq.length) <> 6 then printn "Failed on nested query"; exit 1
 
     // yield!
     let q13 =
@@ -136,7 +136,7 @@ let queries (dataSource : seq<Customer>) =
                 }
             yield! q
         }
-    if (q13 |> Seq.length) <> 12 then printfn "Failed on yield!"; exit 1
+    if (q13 |> Seq.length) <> 12 then printn "Failed on yield!"; exit 1
 
     // distinct
     let q14 =
@@ -150,7 +150,7 @@ let queries (dataSource : seq<Customer>) =
             select (c,q)
         }
     let c,q = (q14 |> Seq.head)
-    if (q |> Seq.length <> 3) then  printfn "Failed on distinct"; exit 1
+    if (q |> Seq.length <> 3) then  printn "Failed on distinct"; exit 1
 
     // groupBy
     let q15 =
@@ -159,7 +159,7 @@ let queries (dataSource : seq<Customer>) =
             groupBy c
         }
 
-    if (q15 |> Seq.head).Key.Name <> "Jeff" then printfn "Failed on groupBy"; exit 1
+    if (q15 |> Seq.head).Key.Name <> "Jeff" then printn "Failed on groupBy"; exit 1
     if q15 |> Seq.length <> 6 then exit 1
 
     // last
@@ -169,7 +169,7 @@ let queries (dataSource : seq<Customer>) =
             last
         }
 
-    if q16.Name <> "Britta" then printfn "Failed on last"; exit 1
+    if q16.Name <> "Britta" then printn "Failed on last"; exit 1
 
     // lastOrDefault
     let q17 =
@@ -178,7 +178,7 @@ let queries (dataSource : seq<Customer>) =
             lastOrDefault
         }
 
-    if q17 <> 0 then printfn "Failed on lastOrDefault"; exit 1
+    if q17 <> 0 then printn "Failed on lastOrDefault"; exit 1
 
     // head
     let q18 =
@@ -187,7 +187,7 @@ let queries (dataSource : seq<Customer>) =
             head
         }
 
-    if q18.Name <> "Jeff" then printfn "Failed on head"; exit 1
+    if q18.Name <> "Jeff" then printn "Failed on head"; exit 1
 
     // headOrDefault
     let q19 =
@@ -196,7 +196,7 @@ let queries (dataSource : seq<Customer>) =
             headOrDefault
         }
 
-    if q19 <> 0 then printfn "Failed on headOfDefault"; exit 1
+    if q19 <> 0 then printn "Failed on headOfDefault"; exit 1
 
     // exactlyOne
     let q20 =
@@ -205,7 +205,7 @@ let queries (dataSource : seq<Customer>) =
             exactlyOne
         }
 
-    if q20.Name <> "Jeff" then printfn "Failed on exactlyOne";  exit 1
+    if q20.Name <> "Jeff" then printn "Failed on exactlyOne";  exit 1
 
     try
         let q21 =
@@ -213,7 +213,7 @@ let queries (dataSource : seq<Customer>) =
                 for c in dataSource do
                 exactlyOne
             }
-        printfn "Failed on exactlyOne"
+        printn "Failed on exactlyOne"
         exit 1
     with
         :? InvalidOperationException -> ()
@@ -224,7 +224,7 @@ let queries (dataSource : seq<Customer>) =
                 for c in ([] : int list) do
                 exactlyOne
             }
-        printfn "Failed on exactlyOne"
+        printn "Failed on exactlyOne"
         exit 1
     with
         :? InvalidOperationException -> ()
@@ -236,7 +236,7 @@ let queries (dataSource : seq<Customer>) =
                 for c in dataSource do
                 exactlyOneOrDefault
             }
-        printfn "Failed on exactlyOneOrDefault"
+        printn "Failed on exactlyOneOrDefault"
         exit 1
     with
         :? InvalidOperationException -> ()
@@ -248,7 +248,7 @@ let queries (dataSource : seq<Customer>) =
             exactlyOneOrDefault
         }
 
-    if q24 <> 0 then printfn "Failed on exactlyOneOrDefault";  exit 1
+    if q24 <> 0 then printn "Failed on exactlyOneOrDefault";  exit 1
 
     let q25 =
         query {
@@ -256,7 +256,7 @@ let queries (dataSource : seq<Customer>) =
             exactlyOneOrDefault
         }
 
-    if q25.Name <> "Jeff" then printfn "Failed on exactlyOneOrDefault";   exit 1
+    if q25.Name <> "Jeff" then printn "Failed on exactlyOneOrDefault";   exit 1
 
     // count
     let q26 =
@@ -265,7 +265,7 @@ let queries (dataSource : seq<Customer>) =
             count
         }
 
-    if q26 <> 6 then printfn "Failed on count";   exit 1
+    if q26 <> 6 then printn "Failed on count";   exit 1
 
     // nth
     let q27 =
@@ -274,7 +274,7 @@ let queries (dataSource : seq<Customer>) =
             nth 3
         }
 
-    if q27.Name <> "Troy" then printfn "Failed on nth";   exit 1
+    if q27.Name <> "Troy" then printn "Failed on nth";   exit 1
 
     // skip
     let q28 =
@@ -283,7 +283,7 @@ let queries (dataSource : seq<Customer>) =
             skip 2
         }
 
-    if q28 |> Seq.length <> 4 then printfn "Failed on skip";   exit 1
+    if q28 |> Seq.length <> 4 then printn "Failed on skip";   exit 1
 
     // skipWhile
     let q29 =
@@ -292,7 +292,7 @@ let queries (dataSource : seq<Customer>) =
             skipWhile (c.Age > 26)
         }
 
-    if q29 |> Seq.length <> 5 then printfn "Failed on skipWhile";   exit 1
+    if q29 |> Seq.length <> 5 then printn "Failed on skipWhile";   exit 1
 
     // take
     let q30 =
@@ -301,7 +301,7 @@ let queries (dataSource : seq<Customer>) =
             take 2
         }
 
-    if q30 |> Seq.length <> 2 then printfn "Failed on take";   exit 1
+    if q30 |> Seq.length <> 2 then printn "Failed on take";   exit 1
 
     // takeWhile
     let q31 =
@@ -310,7 +310,7 @@ let queries (dataSource : seq<Customer>) =
             takeWhile (c.Age > 20)
         }
 
-    if q31 |> Seq.length <> 1 then printfn "Failed on takeWhile";   exit 1
+    if q31 |> Seq.length <> 1 then printn "Failed on takeWhile";   exit 1
 
     // find
     let q33 =
@@ -319,7 +319,7 @@ let queries (dataSource : seq<Customer>) =
             find (c.Age < 26 && c.Age > 20)
         }
 
-    if q33.Name <> "Abed" then printfn "Failed on find";   exit 1
+    if q33.Name <> "Abed" then printn "Failed on find";   exit 1
 
     // minBy
     let q34 =
@@ -328,7 +328,7 @@ let queries (dataSource : seq<Customer>) =
             minBy c.Age
         }
 
-    if q34 <> 19 then printfn "Failed on minBy";   exit 1
+    if q34 <> 19 then printn "Failed on minBy";   exit 1
 
     // maxBy
     let q35 =
@@ -337,7 +337,7 @@ let queries (dataSource : seq<Customer>) =
             maxBy c.Age
         }
 
-    if q35 <> 62 then printfn "Failed on maxBy";   exit 1
+    if q35 <> 62 then printn "Failed on maxBy";   exit 1
 
     // groupValBy
     let q35 =
@@ -346,7 +346,7 @@ let queries (dataSource : seq<Customer>) =
             groupValBy c c.Age
         } |> Seq.toArray
     let r = q35.[2] |> Seq.toArray
-    if q35.Length <> 5 || r.Length <> 2 then printfn "Failed on groupValBy";   exit 1
+    if q35.Length <> 5 || r.Length <> 2 then printn "Failed on groupValBy";   exit 1
 
 queries CustomerRecords1
 queries CustomerRecords2

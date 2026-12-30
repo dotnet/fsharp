@@ -19,7 +19,7 @@ module Bug1433 = begin
         interface IFoo with
             member public this.NamedMeth1 (arg1, arg2, arg3, arg4) = 2.718
         end
-        member x.Stuff() = printfn "Foo"
+        member x.Stuff() = printn "Foo"
     end
 
     let y = new Foo() :> IFoo

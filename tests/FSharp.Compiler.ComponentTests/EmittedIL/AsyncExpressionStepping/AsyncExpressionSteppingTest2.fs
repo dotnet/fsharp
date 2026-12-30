@@ -5,7 +5,7 @@ module AsyncExpressionSteppingTest2 =
         let x = ref 0
         async { while x.Value < 4 do
                    x.Value <- x.Value + 1
-                   printfn "hello" }
+                   printn "hello" }
 
 
     let _ = f2() |> Async.RunSynchronously

@@ -55,7 +55,7 @@ let testBindingPatterns() =
     let undisposed = constructed - disposedSet
 
     if not undisposed.IsEmpty then
-        printfn $"Undisposed instances: %A{undisposed}"
+        printn $"Undisposed instances: %A{undisposed}"
         failwithf "Not all disposables were properly disposed"
 
     let multipleDisposed =
@@ -63,9 +63,9 @@ let testBindingPatterns() =
         |> Map.filter (fun _ count -> count > 1)
 
     if not multipleDisposed.IsEmpty then
-        printfn $"Objects disposed multiple times: %A{multipleDisposed}"
+        printn $"Objects disposed multiple times: %A{multipleDisposed}"
         failwithf "Some disposables were disposed multiple times"
 
-    printfn $"Success! All %d{constructed.Count} disposables were properly disposed exactly once"
+    printn $"Success! All %d{constructed.Count} disposables were properly disposed exactly once"
 
 testBindingPatterns()

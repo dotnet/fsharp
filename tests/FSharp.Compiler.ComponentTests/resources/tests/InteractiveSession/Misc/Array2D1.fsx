@@ -5,7 +5,7 @@
 
 type Array2D1<'T> =
   new(a: 'T[,]) =
-    printfn "start"
+    printn "start"
     {
     }
 

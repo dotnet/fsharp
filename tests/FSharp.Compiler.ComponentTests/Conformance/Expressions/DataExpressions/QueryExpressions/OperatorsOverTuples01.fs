@@ -22,7 +22,7 @@ let queries (dataSource : seq<_>) =
             for c in dataSource do
             yield c
         }
-    if (q1 |> Seq.length <> 6) then printfn "Failed on for/yield"; exit 1
+    if (q1 |> Seq.length <> 6) then printn "Failed on for/yield"; exit 1
 
     // Where
     let q2 =
@@ -31,7 +31,7 @@ let queries (dataSource : seq<_>) =
             where (a > 25)
             yield n
         }
-    if (q2 |> Seq.length <> 3) then printfn "Failed on where"; exit 1
+    if (q2 |> Seq.length <> 3) then printn "Failed on where"; exit 1
 
     // sumBy
     let q3 =
@@ -39,7 +39,7 @@ let queries (dataSource : seq<_>) =
             for (n,a) in dataSource do
             sumBy a
         }
-    if q3 <> 191 then printfn "Failed on sumBy"; exit 1
+    if q3 <> 191 then printn "Failed on sumBy"; exit 1
 
     // maxBy
     let q4 =
@@ -47,7 +47,7 @@ let queries (dataSource : seq<_>) =
             for (n,a) in dataSource do
             maxBy a
         }
-    if q4 <> 62 then printfn "Failed on maxBy"; exit 1
+    if q4 <> 62 then printn "Failed on maxBy"; exit 1
 
     // averageBy
     let q5 =
@@ -55,7 +55,7 @@ let queries (dataSource : seq<_>) =
             for (n,a) in dataSource do
             averageBy (float a)
         } |> int
-    if q5 <> 31 then printfn "Failed on averageBy"; exit 1
+    if q5 <> 31 then printn "Failed on averageBy"; exit 1
 
     // sortBy
     let q6 =
@@ -64,7 +64,7 @@ let queries (dataSource : seq<_>) =
             sortBy (a)
             select n
         }
-    if (q6 |> Seq.head) <> "Annie" then printfn "Failed on sortBy"; exit 1
+    if (q6 |> Seq.head) <> "Annie" then printn "Failed on sortBy"; exit 1
 
     // thenBy
     let q7 =
@@ -73,7 +73,7 @@ let queries (dataSource : seq<_>) =
             sortBy (a)
             thenBy (n)
         }
-    if (q7 |> Seq.head) <> ("Annie",19) then printfn "Failed on theBy"; exit 1
+    if (q7 |> Seq.head) <> ("Annie",19) then printn "Failed on theBy"; exit 1
 
     // sortByDescending
     let q8 =
@@ -82,7 +82,7 @@ let queries (dataSource : seq<_>) =
             sortByDescending (a)
             select n
         }
-    if (q8 |> Seq.head) <> "Pierce" then printfn "Failed on sortByDescending"; exit 1
+    if (q8 |> Seq.head) <> "Pierce" then printn "Failed on sortByDescending"; exit 1
 
     // thenByDescending
     let q9 =
@@ -92,7 +92,7 @@ let queries (dataSource : seq<_>) =
             thenByDescending (n)
             select n
         }
-    if (q9 |> Seq.head) <> "Pierce" then printfn "Failed on theByDescending"; exit 1
+    if (q9 |> Seq.head) <> "Pierce" then printn "Failed on theByDescending"; exit 1
 
     // exists
     let q10 =
@@ -100,7 +100,7 @@ let queries (dataSource : seq<_>) =
             for (n,a) in dataSource do
             exists (n = "Pierce")
         }
-    if not q10 then printfn "Failed on exists"; exit 1
+    if not q10 then printn "Failed on exists"; exit 1
 
     // all
     let q11 =
@@ -108,7 +108,7 @@ let queries (dataSource : seq<_>) =
             for (n,a) in dataSource do
             all (a > 18)
         }
-    if not q11 then  printfn "Failed on all"; exit 1
+    if not q11 then  printn "Failed on all"; exit 1
 
     // nested query
     let q12 =
@@ -122,7 +122,7 @@ let queries (dataSource : seq<_>) =
                 }
             yield (n,q)
         }
-    if (q12 |> Seq.length) <> 6 then printfn "Failed on nested query"; exit 1
+    if (q12 |> Seq.length) <> 6 then printn "Failed on nested query"; exit 1
 
     // yield!
     let q13 =
@@ -136,7 +136,7 @@ let queries (dataSource : seq<_>) =
                 }
             yield! q
         }
-    if (q13 |> Seq.length) <> 12 then printfn "Failed on yield!"; exit 1
+    if (q13 |> Seq.length) <> 12 then printn "Failed on yield!"; exit 1
 
     // distinct
     let q14 =
@@ -150,7 +150,7 @@ let queries (dataSource : seq<_>) =
             select (n,q)
         }
     let c,q = (q14 |> Seq.head)
-    if (q |> Seq.length <> 3) then  printfn "Failed on distinct"; exit 1
+    if (q |> Seq.length <> 3) then  printn "Failed on distinct"; exit 1
 
     // groupBy
     let q15 =
@@ -159,7 +159,7 @@ let queries (dataSource : seq<_>) =
             groupBy c
         }
 
-    if (q15 |> Seq.head).Key <> ("Jeff",34) then printfn "Failed on groupBy"; exit 1
+    if (q15 |> Seq.head).Key <> ("Jeff",34) then printn "Failed on groupBy"; exit 1
     if q15 |> Seq.length <> 6 then exit 1
 
     // last
@@ -169,7 +169,7 @@ let queries (dataSource : seq<_>) =
             last
         }
 
-    if q16 <> ("Britta",26) then printfn "Failed on last"; exit 1
+    if q16 <> ("Britta",26) then printn "Failed on last"; exit 1
 
     // lastOrDefault
     let q17 =
@@ -178,7 +178,7 @@ let queries (dataSource : seq<_>) =
             lastOrDefault
         }
 
-    if q17 <> 0 then printfn "Failed on lastOrDefault"; exit 1
+    if q17 <> 0 then printn "Failed on lastOrDefault"; exit 1
 
     // head
     let q18 =
@@ -187,7 +187,7 @@ let queries (dataSource : seq<_>) =
             head
         }
 
-    if q18 <> ("Jeff", 34) then printfn "Failed on head"; exit 1
+    if q18 <> ("Jeff", 34) then printn "Failed on head"; exit 1
 
     // headOrDefault
     let q19 =
@@ -196,7 +196,7 @@ let queries (dataSource : seq<_>) =
             headOrDefault
         }
 
-    if q19 <> 0 then printfn "Failed on headOfDefault"; exit 1
+    if q19 <> 0 then printn "Failed on headOfDefault"; exit 1
 
     // exactlyOne
     let q20 =
@@ -205,7 +205,7 @@ let queries (dataSource : seq<_>) =
             exactlyOne
         }
 
-    if q20 <> ("Jeff", 34) then printfn "Failed on exactlyOne";  exit 1
+    if q20 <> ("Jeff", 34) then printn "Failed on exactlyOne";  exit 1
 
     try
         let q21 =
@@ -213,7 +213,7 @@ let queries (dataSource : seq<_>) =
                 for c in dataSource do
                 exactlyOne
             }
-        printfn "Failed on exactlyOne"
+        printn "Failed on exactlyOne"
         exit 1
     with
         :? InvalidOperationException -> ()
@@ -224,7 +224,7 @@ let queries (dataSource : seq<_>) =
                 for c in ([] : int list) do
                 exactlyOne
             }
-        printfn "Failed on exactlyOne"
+        printn "Failed on exactlyOne"
         exit 1
     with
         :? InvalidOperationException -> ()
@@ -236,7 +236,7 @@ let queries (dataSource : seq<_>) =
                 for c in dataSource do
                 exactlyOneOrDefault
             }
-        printfn "Failed on exactlyOneOrDefault"
+        printn "Failed on exactlyOneOrDefault"
         exit 1
     with
         :? InvalidOperationException -> ()
@@ -248,7 +248,7 @@ let queries (dataSource : seq<_>) =
             exactlyOneOrDefault
         }
 
-    if q24 <> 0 then printfn "Failed on exactlyOneOrDefault";  exit 1
+    if q24 <> 0 then printn "Failed on exactlyOneOrDefault";  exit 1
 
     let q25 =
         query {
@@ -256,7 +256,7 @@ let queries (dataSource : seq<_>) =
             exactlyOneOrDefault
         }
 
-    if q25 <> ("Jeff", 34) then printfn "Failed on exactlyOneOrDefault";   exit 1
+    if q25 <> ("Jeff", 34) then printn "Failed on exactlyOneOrDefault";   exit 1
 
     // count
     let q26 =
@@ -265,7 +265,7 @@ let queries (dataSource : seq<_>) =
             count
         }
 
-    if q26 <> 6 then printfn "Failed on count";   exit 1
+    if q26 <> 6 then printn "Failed on count";   exit 1
 
     // nth
     let q27 =
@@ -274,7 +274,7 @@ let queries (dataSource : seq<_>) =
             nth 3
         }
 
-    if q27 <> ("Troy", 25) then printfn "Failed on nth";   exit 1
+    if q27 <> ("Troy", 25) then printn "Failed on nth";   exit 1
 
     // skip
     let q28 =
@@ -283,7 +283,7 @@ let queries (dataSource : seq<_>) =
             skip 2
         }
 
-    if q28 |> Seq.length <> 4 then printfn "Failed on skip";   exit 1
+    if q28 |> Seq.length <> 4 then printn "Failed on skip";   exit 1
 
     // skipWhile
     let q29 =
@@ -292,7 +292,7 @@ let queries (dataSource : seq<_>) =
             skipWhile (a > 26)
         }
 
-    if q29 |> Seq.length <> 5 then printfn "Failed on skipWhile";   exit 1
+    if q29 |> Seq.length <> 5 then printn "Failed on skipWhile";   exit 1
 
     // take
     let q30 =
@@ -301,7 +301,7 @@ let queries (dataSource : seq<_>) =
             take 2
         }
 
-    if q30 |> Seq.length <> 2 then printfn "Failed on take";   exit 1
+    if q30 |> Seq.length <> 2 then printn "Failed on take";   exit 1
 
     // takeWhile
     let q31 =
@@ -310,7 +310,7 @@ let queries (dataSource : seq<_>) =
             takeWhile (a > 20)
         }
 
-    if q31 |> Seq.length <> 1 then printfn "Failed on takeWhile";   exit 1
+    if q31 |> Seq.length <> 1 then printn "Failed on takeWhile";   exit 1
 
     // find
     let q33 =
@@ -319,7 +319,7 @@ let queries (dataSource : seq<_>) =
             find (a < 26 && a > 20)
         }
 
-    if q33 <> ("Abed", 25) then printfn "Failed on find";   exit 1
+    if q33 <> ("Abed", 25) then printn "Failed on find";   exit 1
 
     // minBy
     let q34 =
@@ -328,7 +328,7 @@ let queries (dataSource : seq<_>) =
             minBy a
         }
 
-    if q34 <> 19 then printfn "Failed on minBy";   exit 1
+    if q34 <> 19 then printn "Failed on minBy";   exit 1
 
     // maxBy
     let q35 =
@@ -337,7 +337,7 @@ let queries (dataSource : seq<_>) =
             maxBy a
         }
 
-    if q35 <> 62 then printfn "Failed on maxBy";   exit 1
+    if q35 <> 62 then printn "Failed on maxBy";   exit 1
 
     // groupValBy
     let q35 =
@@ -347,7 +347,7 @@ let queries (dataSource : seq<_>) =
             groupValBy c a
         } |> Seq.toArray
     let r = q35.[2] |> Seq.toArray
-    if q35.Length <> 5 || r.Length <> 2 then printfn "Failed on groupValBy";   exit 1
+    if q35.Length <> 5 || r.Length <> 2 then printn "Failed on groupValBy";   exit 1
 
 queries CustomersTuples1
 queries CustomersTuples2

@@ -6,7 +6,7 @@ open Library
 
 let res2 =
     eventually {
-        let x = (printfn "hello"; "hello".Length)
+        let x = (printn "hello"; "hello".Length)
         return x + x }
 res2 |> Eventually.force
 
@@ -15,7 +15,7 @@ let res3 =
         let! x =  res2
         let! x =
             eventually {
-                let x = (printfn "hello"; "hello".Length)
+                let x = (printn "hello"; "hello".Length)
                 return 1
             }
         return 1

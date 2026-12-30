@@ -15,8 +15,8 @@ let q5 (ds : seq<int>) =
             | _ -> i * i
         select (x i)
     } |> Seq.toList
-if q5 ie <> [1;4;9;16;25] then printfn "q5 failed"; exit 1
-if q5 iq <> [1;4;9;16;25] then printfn "q5 failed"; exit 1
+if q5 ie <> [1;4;9;16;25] then printn "q5 failed"; exit 1
+if q5 iq <> [1;4;9;16;25] then printn "q5 failed"; exit 1
 
 let q5' (ds : seq<int>) =
     query {
@@ -26,7 +26,7 @@ let q5' (ds : seq<int>) =
              | 0 -> i
              | _ -> i * i) i)
     } |> Seq.toList
-if q5' ie <> [1;4;9;16;25] then printfn "q5' failed"; exit 1
-if q5' iq <> [1;4;9;16;25] then printfn "q5' failed"; exit 1
+if q5' ie <> [1;4;9;16;25] then printn "q5' failed"; exit 1
+if q5' iq <> [1;4;9;16;25] then printn "q5' failed"; exit 1
 
 exit 0

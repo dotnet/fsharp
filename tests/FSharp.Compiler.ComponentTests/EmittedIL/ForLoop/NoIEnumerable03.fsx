@@ -5,5 +5,5 @@ module M
 
 let loop3 a N = 
    for i in a .. N do
-      printfn "aaa"
+      printn "aaa"
 

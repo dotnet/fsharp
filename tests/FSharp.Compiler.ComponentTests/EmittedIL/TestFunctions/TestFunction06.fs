@@ -2,14 +2,14 @@
 
 
 let TestFunction1() =
-    printfn "Hello";
-    printfn "World";
+    printn "Hello";
+    printn "World";
     3+4
 
 let TestFunction6() =
     let f() =
        let y = TestFunction1()
-       printfn "Hello";
+       printn "Hello";
        y + y
     f() + f()
 

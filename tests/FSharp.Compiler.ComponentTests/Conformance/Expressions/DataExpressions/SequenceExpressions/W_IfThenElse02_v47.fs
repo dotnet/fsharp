@@ -7,5 +7,5 @@
 
 
 
-let p = [ if false then 1 else printfn "hello"; 3 ]
+let p = [ if false then 1 else printn "hello"; 3 ]
 (if p = [ 3 ] then 0 else 1) |> exit

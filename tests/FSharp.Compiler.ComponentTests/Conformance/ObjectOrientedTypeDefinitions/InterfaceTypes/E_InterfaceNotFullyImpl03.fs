@@ -12,7 +12,7 @@ type IThing =
 [<AbstractClass>]
 type Dog() =
    interface IThing with
-     member x.Action = [("bites", fun () -> printfn "ouch")]
+     member x.Action = [("bites", fun () -> printn "ouch")]
      /// type checker passes but compiler reports
      /// error FS0193: internal error: Method 'get_Name' in type 'MyDog' from assembly 'FSI-ASSEMBLY, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null' does not have an implementation.
      /// Please build a small example that reproduces this problem and report it to fsbugs@microsoft.com.

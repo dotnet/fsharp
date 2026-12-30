@@ -9,7 +9,7 @@ type DU =
      | ``d``
 
 
-     static do printfn "I am here"
+     static do printn "I am here"
 
      static let cachedVals = [| DU.an 42; DU.``d`` |]
 

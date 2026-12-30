@@ -85,7 +85,7 @@ let rec mkT w d = if d=0 then L else N (List.init w (fun i -> mkT w (d-1)))
 let tree w d =
   printf "[Building %d %d..." w d    
   let res = mkT w d in
-  printfn "done]"
+  printn "done]"
   res
 ;;  
 let tree_2_4  = tree 2 4  ;;

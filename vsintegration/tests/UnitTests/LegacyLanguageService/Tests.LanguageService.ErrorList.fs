@@ -40,7 +40,7 @@ type UsingMSBuild() as this =
 
         TakeCoffeeBreak(this.VS)
         let errors = GetErrors project
-        printfn "==="
+        printn "==="
         for err in errors do
             printfn "%s" err.Message
         f errors

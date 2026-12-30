@@ -979,9 +979,9 @@ module CheckNameResolutionRules =
         let f4 = C
         let C x1 = x1  // ok to define a function because "M3a1.C" is zero arity
     module Adhoc1 = 
-        let Exit(args) = printfn "exit!"  // Exit is an OCaml-compatible exception in the F# library. This is a common case where people try to redefine it.
+        let Exit(args) = printn "exit!"  // Exit is an OCaml-compatible exception in the F# library. This is a common case where people try to redefine it.
     module Adhoc2 = 
-        let Exit() = printfn "exit!"  // Exit is an OCaml-compatible exception in the F# library. This is a common case where people try to redefine it.
+        let Exit() = printn "exit!"  // Exit is an OCaml-compatible exception in the F# library. This is a common case where people try to redefine it.
         
 (*
 module BigIntAndBigNumPatternMatching = begin
@@ -1318,7 +1318,7 @@ module MatchBangSimple =
     
     async {
         match! fetchSuit () with
-        | Some Hearts -> printfn "hearts"
+        | Some Hearts -> printn "hearts"
         | Some Diamonds | Some Clubs | Some Spades | None -> report_failure "match! matched the wrong case" }
     |> Async.RunSynchronously
 
@@ -1353,7 +1353,7 @@ module StructActivePatternTest =
             ValueNone
 
     match "a" with
-    | InvariantEqual "A" -> printfn "a"
+    | InvariantEqual "A" -> printn "a"
     | _ -> ()
 
 (* check for failure else sign off "ok" *)
@@ -1733,7 +1733,7 @@ let aa =
   match !failures with 
   | [] -> 
       stdout.WriteLine "Test Passed"
-      printf "TEST PASSED OK" ;
+      print "TEST PASSED OK" ;
       exit 0
   | _ -> 
       stdout.WriteLine "Test Failed"

@@ -5,10 +5,10 @@ module ListExpressionSteppingTest6 =
     let es = [1;2;3]
     let f7 () =
         [ for x in es do
-             printfn "hello"
+             printn "hello"
              yield x
           for x in es do
-             printfn "goodbye"
+             printn "goodbye"
              yield x ]
 
     let _ = f7()

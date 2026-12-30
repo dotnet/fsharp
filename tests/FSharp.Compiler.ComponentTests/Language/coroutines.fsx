@@ -6,7 +6,7 @@
 // A coroutine is a value of type Coroutine normally constructed using this form:
 //
 //    coroutine {
-//       printfn "in t1"
+//       printn "in t1"
 //       yield ()
 //       printn "hey"
 //    }
@@ -218,32 +218,32 @@ let coroutine = CoroutineBuilder()
 let dumpCoroutine (t: Coroutine) =
     yieldFromFinalCallCount <- 0
     yieldFromCount <- 0
-    printfn "-----"
+    printn "-----"
     while ( //if verbose then printn $"[{t.Id}] calling t.MoveNext, will resume at {t.ResumptionPoint}"; 
             t.MoveNext()
             not t.IsCompleted) do 
         () // printn "yield"
-    printfn $"YieldFromFinal called {yieldFromFinalCallCount} times, YieldFrom called {yieldFromCount} times"
+    printn $"YieldFromFinal called {yieldFromFinalCallCount} times, YieldFrom called {yieldFromCount} times"
 
 let expect final standard t =
     dumpCoroutine t
     if yieldFromFinalCallCount <> final then failwithf "Expected yieldFromFinalCallCount = %d, got %d" final yieldFromFinalCallCount
     if yieldFromCount <> standard then failwithf "Expected yieldFromCount = %d, got %d" standard yieldFromCount
 
-let t0 () = coroutine { printfn "in t0" } 
+let t0 () = coroutine { printn "in t0" } 
 
 let t1 () = 
     coroutine {
-        printfn "in t1"
+        printn "in t1"
         yield ()
-        printfn "hey ho"
+        printn "hey ho"
         yield ()
-        printfn "This should YieldFromFinal because of final position"
+        printn "This should YieldFromFinal because of final position"
         yield! 
             coroutine{ 
-                printfn "hey yo"
+                printn "hey yo"
                 yield ()
-                printfn "hey go"
+                printn "hey go"
             }
     }
 
@@ -252,7 +252,7 @@ t1() |> expect 1 0
 let testNonTailcall () = 
     coroutine {
         try 
-            printfn "this should not be tailcall because of try/finally"
+            printn "this should not be tailcall because of try/finally"
             yield! t1()
         finally ()
     }
@@ -261,7 +261,7 @@ testNonTailcall() |> expect 1 1
 
 let testTailcallTiny () = 
     coroutine {
-        printfn "in testTailcallTiny"
+        printn "in testTailcallTiny"
         yield! t1()
     }
 
@@ -269,7 +269,7 @@ testTailcallTiny() |> expect 2 0
 
 let rec testTailcall (n: int) = 
     coroutine {
-        if n % 10_000 = 0 then printfn $"in testTailcall, n = {n}"
+        if n % 10_000 = 0 then printn $"in testTailcall, n = {n}"
         yield ()
         if n > 0 then
             yield! testTailcall(n-1)
@@ -281,14 +281,14 @@ testTailcall(1000000) |> expect 1000000 0
 
 let t2 () = 
     coroutine {
-        printfn "in t2"
+        printn "in t2"
         yield ()
-        printfn "in t2 b"
+        printn "in t2 b"
         yield! t1()
-        printfn "This should YieldFrom because of non final position"
+        printn "This should YieldFrom because of non final position"
         yield!
             coroutine {
-                printfn "hey yo"
+                printn "hey yo"
             }
         yield ()
     }
@@ -297,23 +297,23 @@ t2() |> expect 1 2
 
 let t3 () = 
     coroutine {
-        printfn "in t3"
+        printn "in t3"
         try
-            printfn "in t3 b"
+            printn "in t3 b"
             yield! t1()
             for x in 1 .. 3 do 
                 printfn "t2 - got %A" x
                 yield ()
                 yield! 
                     coroutine {
-                        printfn "hey yo"
+                        printn "hey yo"
                     }
             yield ()
-            printfn "This should YieldFrom because of try/with"
+            printn "This should YieldFrom because of try/with"
             yield!
                 coroutine {
-                    printfn "in t3 inner"
-                    printfn "hey yo"
+                    printn "in t3 inner"
+                    printn "hey yo"
                 }
         with _ -> ()
     }
@@ -322,7 +322,7 @@ t3() |> expect 1 5
 
 let negativeTest () = 
     coroutine {
-        printfn "in negativeTest"
+        printn "in negativeTest"
         try 
             yield! t0()
         finally ()
@@ -333,7 +333,7 @@ let negativeTest () =
         with
         | _ ->
             yield! t0 ()
-            printfn "in handler"
+            printn "in handler"
 
         let mutable x = 0
 
@@ -345,7 +345,7 @@ let negativeTest () =
 
         yield! t0 ()
 
-        printfn "done!"
+        printn "done!"
     }
 
 negativeTest () |> expect 0 13
@@ -366,7 +366,7 @@ let coroutineWithReturnFrom = CorutineBuilderWithReturnFrom()
 
 let mostlyNegativeTestReturnFrom () = 
     coroutineWithReturnFrom {
-        printfn "in mostlyNegativeTestReturnFrom"
+        printn "in mostlyNegativeTestReturnFrom"
         try 
             return! t0()
         finally ()
@@ -394,12 +394,12 @@ mostlyNegativeTestReturnFrom () |> expect 1 12
 // Test that yield! in try/with handler in tail position calls YieldFromFinal
 let testHandlerTailCall () = 
     coroutine {
-        printfn "in testHandlerTailCall"
+        printn "in testHandlerTailCall"
         try
             failwith "crash"
         with
         | _ ->
-            printfn "in handler, this yield! should be YieldFromFinal"
+            printn "in handler, this yield! should be YieldFromFinal"
             yield! t1()
     }
 
@@ -408,17 +408,17 @@ testHandlerTailCall () |> expect 2 0
 // Test that yield! in try/with handler in non-tail position calls YieldFrom
 let testHandlerNonTailCall () = 
     coroutine {
-        printfn "in testHandlerNonTailCall"
+        printn "in testHandlerNonTailCall"
         try
             failwith "crash"
         with
         | _ ->
-            printfn "in handler, this yield! should be YieldFrom"
+            printn "in handler, this yield! should be YieldFrom"
             yield! t0()
 
-        printfn "more code after try/with"
+        printn "more code after try/with"
         yield! t0()
-        printfn "done"
+        printn "done"
     }
 
 testHandlerNonTailCall () |> expect 0 2

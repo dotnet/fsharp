@@ -67,4 +67,4 @@ if MockAssert.Equal(1.0, 2.0, 5) <> "float-float-precision" then failwith "Faile
 
 if MockAssert.WithCallerInfo(42).StartsWith("caller-") |> not then failwith "Failed: WithCallerInfo"
 
-printfn "All arity filtering tests passed!"
+printn "All arity filtering tests passed!"

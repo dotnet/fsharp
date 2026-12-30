@@ -6,15 +6,15 @@
 type C() =
     [<RequiresExplicitTypeArgumentsAttribute>]
     abstract member Foo<'a> : 'a -> unit
-    default x.Foo<'a>(y:'a) = printfn "first"
+    default x.Foo<'a>(y:'a) = printn "first"
 
 type D() =
     inherit C()
-    override x.Foo<'a>(y:'a) = printfn "second"
+    override x.Foo<'a>(y:'a) = printn "second"
 
 type E() =
     inherit D()
-    override x.Foo<'a>(y:'a) = printfn "third"
+    override x.Foo<'a>(y:'a) = printn "third"
 
 let f (x : #D) =
     x.Foo(42)

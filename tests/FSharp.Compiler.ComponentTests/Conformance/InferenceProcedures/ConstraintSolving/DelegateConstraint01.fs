@@ -15,7 +15,7 @@ type DelegateUtils<'del when 'del : delegate<unit * unit, int> and 'del :> Syste
 
 let timesInvoked = ref 0
 let lambda = fun (_ : obj) (_ : unit) (_ : unit) ->
-                printfn "Lamda invoked!"
+                printn "Lamda invoked!"
                 timesInvoked := !timesInvoked + 1
                 !timesInvoked
 

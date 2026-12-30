@@ -958,7 +958,7 @@ module CancellableTasks =
         ///     computation tokenSource.Token |> ignore
         /// Thread.Sleep(6000)
         /// tokenSource.Cancel()
-        /// printfn "Tasks Finished"
+        /// printn "Tasks Finished"
         /// </code>
         /// This will print "2" 2 seconds from start, "3" 3 seconds from start, "5" 5 seconds from start, cease computation and then
         /// followed by "Tasks Finished".

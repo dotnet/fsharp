@@ -16,7 +16,7 @@ type RunOrFail(name) =
         if shouldFail && count = 42 then
             failwith $"{name}, failed as expected on {count}"
         else
-            printfn $"{name}, iteration {count} passed"
+            printn $"{name}, iteration {count} passed"
             count
 
 let passing = RunOrFail "Passing"
@@ -30,7 +30,7 @@ let ``TestConsole captures output`` () : Task =
             async {
                 use console = new TestConsole.ExecutionCapture()
                 do! Async.Sleep(rnd.Next 50)
-                printf $"Hello, world! {n}"
+                print $"Hello, world! {n}"
                 do! Async.Sleep(rnd.Next 50)
                 eprintf $"Some error {n}"
                 return console.OutText, console.ErrorText

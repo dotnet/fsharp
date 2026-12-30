@@ -57,4 +57,4 @@ module Tests =
     let test3 () =
         StaticTest.Test2 // is passing, but probably shouldn't be
 
-printf "TEST PASSED OK"
+print "TEST PASSED OK"

@@ -4,4 +4,4 @@ type T() =
 
 let t = T()
 t.P <- [|1|]
-if t.P <> [|1|] then printfn "array failed"; exit 1
+if t.P <> [|1|] then printn "array failed"; exit 1

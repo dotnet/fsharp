@@ -26,7 +26,7 @@ let check2 s expected actual = check s actual expected
 module CheckMutationOfArgumentValuesInOtherArguments = 
     let test1232() = 
         let mutable cell1 = 1
-        let f1 x = printfn "hello"; (fun y -> printfn "x = %A, y = %A" x y; (x,y))
+        let f1 x = printn "hello"; (fun y -> printfn "x = %A, y = %A" x y; (x,y))
         let f2 x y = printfn "x = %A, y = %A" x y; (x,y)
         cell1 <- 1 // reset
         let res = f1 (cell1 <- 11;  cell1) cell1
@@ -160,7 +160,7 @@ module CheckMutationOfArgumentValuesInOtherArguments =
 module CheckMutationOfArgumentValuesInOtherArgumentsWithIdFunction = 
     let test1232() = 
         let mutable cell1 = 1
-        let f1 x = printfn "hello"; (fun y -> printfn "x = %A, y = %A" x y; (x,y))
+        let f1 x = printn "hello"; (fun y -> printfn "x = %A, y = %A" x y; (x,y))
         let f2 x y = printfn "x = %A, y = %A" x y; (x,y)
         cell1 <- 1 // reset
         let res = id f1 (cell1 <- 11;  cell1) cell1
@@ -853,7 +853,7 @@ module DuplicateTestsWithCondensedArgs =
     module CheckMutationOfArgumentValuesInOtherArguments = 
         let test1232() = 
             let mutable cell1 = 1
-            let f1 (x:System.IComparable) = printfn "hello"; (fun (y:System.IComparable) -> printfn "x = %A, y = %A" x y; ((x :?> int),(y :?> int) ))
+            let f1 (x:System.IComparable) = printn "hello"; (fun (y:System.IComparable) -> printfn "x = %A, y = %A" x y; ((x :?> int),(y :?> int) ))
             let f2 (x:System.IComparable) (y:System.IComparable) = printfn "x = %A, y = %A" x y; ((x :?> int),(y :?> int) )
             cell1 <- 1 // reset
             let res = f1 (cell1 <- 11;  cell1) cell1
@@ -887,7 +887,7 @@ module DuplicateTestsWithCondensedArgs =
 
         let test1233() = 
             let cell1 = ref 1
-            let f1 (x:System.IComparable) = cell1 := 4; printfn "hello"; (fun (y:System.IComparable) -> printfn "x = %A, y = %A" x y; ((x :?> int),(y :?> int),!cell1 ))
+            let f1 (x:System.IComparable) = cell1 := 4; printn "hello"; (fun (y:System.IComparable) -> printfn "x = %A, y = %A" x y; ((x :?> int),(y :?> int),!cell1 ))
             let f2 (x:System.IComparable) (y:System.IComparable) = printfn "x = %A, y = %A" x y; ((x :?> int),(y :?> int), !cell1 )
             cell1 := 1
             let res = f1 (cell1 := 11;  !cell1) !cell1
@@ -1130,7 +1130,7 @@ let aa =
   match !failures with 
   | [] -> 
       stdout.WriteLine "Test Passed"
-      printf "TEST PASSED OK" ;
+      print "TEST PASSED OK" ;
       exit 0
   | _ -> 
       stdout.WriteLine "Test Failed"

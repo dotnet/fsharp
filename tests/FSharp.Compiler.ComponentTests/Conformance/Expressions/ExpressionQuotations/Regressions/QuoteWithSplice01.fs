@@ -18,18 +18,18 @@ exit <| if (x.Replace("\r\n", "\n") = x1.Replace("\r\n", "\n")) && (y.Replace("\
                                       0
                                 else
                                       if(x.Replace("\r\n", "\n") <> x1.Replace("\r\n", "\n")) then
-                                          printfn "Expected:"
-                                          printfn "========="
+                                          printn "Expected:"
+                                          printn "========="
                                           printfn "%s" x1
-                                          printfn "Actual:"
-                                          printfn "========="
+                                          printn "Actual:"
+                                          printn "========="
                                           printfn "%s" x
                                       if(y.Replace("\r\n", "\n") <> y1.Replace("\r\n", "\n")) then
-                                          printfn "Expected:"
-                                          printfn "========="
+                                          printn "Expected:"
+                                          printn "========="
                                           printfn "%s" y1
-                                          printfn "Actual:"
-                                          printfn "========="
+                                          printn "Actual:"
+                                          printn "========="
                                           printfn "%s" y
                                       1
 

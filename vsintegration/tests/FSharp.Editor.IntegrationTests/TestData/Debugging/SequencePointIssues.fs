@@ -48,5 +48,5 @@ let main _ =
     let _asyncResult = issue19248_asyncReturn ()
     let _taskResult = issue19255_taskUse ()
     let _listResult = issue13504_listComprehension ()
-    printfn "done"
+    printn "done"
     0

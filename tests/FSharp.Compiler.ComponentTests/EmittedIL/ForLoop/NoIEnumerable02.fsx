@@ -5,4 +5,4 @@ module M
 
 let loop2 N =
    for i in 100 .. N do
-      printfn "aaa"
+      printn "aaa"
