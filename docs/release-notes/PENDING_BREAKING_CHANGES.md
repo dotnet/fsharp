@@ -99,7 +99,7 @@ query { for c in db.Customers do join o in db.Orders on (c.Id = o.CustomerId); g
 // Now: ...Join(..).GroupBy(..).Select(g => new AnonymousObject`2(Item1 = g.Key, Item2 = g.Count()))
 ```
 
-**Impact:** A query that uses a group as an object of its own, for example one that passes a group, or a list, a tuple or a record that holds it, to `(=)`, `Equals`, `obj.ReferenceEquals`, `Contains` or a function of your own, or puts two groups of the same type in one tuple, still gets one object per group: the groups of such a query are built once, in the `Select` right after the `GroupBy`, as FSharp.Core 10.1 built them, and a provider gets the same expression as before. Every other query reads the provider's grouping: the key of a group, and counting, summing, averaging or searching it, are translated by the provider as part of the `GroupBy`.
+**Impact:** A query that uses a group as an object of its own, for example one that passes a group, or a list, a tuple or a record that holds it, to `(=)`, `Equals`, `obj.ReferenceEquals`, `Contains` or a function of your own, or puts two groups of the same type in one tuple, still gets the same objects as before: the groups of such a query are built where FSharp.Core 10.1 built them, one object per group after `into g` and one per row in a `for` right after it, and a provider gets the same expression as before. Every other query reads the provider's grouping: the key of a group, and counting, summing, averaging or searching it, are translated by the provider as part of the `GroupBy`.
 
 ---
 

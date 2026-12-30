@@ -382,7 +382,7 @@ let private groupings () =
                   select (g.Key, sameSequence items items)
               })
           (customers >> Seq.map _.City >> Seq.distinct >> Seq.map (fun city -> city, true))
-      |> Scenario.violating [| Violation.RuntimeHelperCall "Operators.CreateSequence"; yield! newGroup |]
+      |> Scenario.violating [| Violation.RuntimeHelperCall "Operators.CreateSequence"; yield! newGroups 2 |]
 
       Scenario.rows
           "groupValBy a tuple of values, the group compared with itself inside a list"
@@ -491,7 +491,7 @@ let private groupings () =
                   select (g.Key, true)
               })
           (customers >> Seq.map _.City >> Seq.distinct >> Seq.map (fun city -> city, true))
-      |> Scenario.violating newGroup
+      |> Scenario.violating (newGroups 2)
 
       Scenario.rows
           "groupValBy a tuple of values, a tuple of the group from the select before, compared with itself"
@@ -542,7 +542,7 @@ let private groupings () =
           (customers >> Seq.map _.City >> Seq.distinct >> Seq.map (fun city -> city, true))
       |> Scenario.violating [| Violation.RuntimeHelperCall "FSharpList`1.Cons"; Violation.RuntimeHelperCall "FSharpList`1.Cons"; yield! newGroup |]
 
-      // A group that a loop or a nested query gives more than once is still one object
+      // A group that a nested query gives more than once is still one object
       Scenario.rows
           "groupValBy a tuple of values, the group given by a nested query and made distinct"
           (fun db ->
@@ -575,14 +575,44 @@ let private groupings () =
                   select (g.Key, Seq.length (query { for i in [ 1; 2 ] do select pair; distinct }))
               })
           (customers >> Seq.map _.City >> Seq.distinct >> Seq.map (fun city -> city, 1))
-      |> Scenario.violating [| Violation.RuntimeHelperCall "FSharpList`1.Cons"; Violation.RuntimeHelperCall "FSharpList`1.Cons"; Violation.RuntimeHelperCall "SeqModule.Length"; yield! newGroup |]
+      |> Scenario.violating [| Violation.RuntimeHelperCall "FSharpList`1.Cons"; Violation.RuntimeHelperCall "FSharpList`1.Cons"; Violation.RuntimeHelperCall "SeqModule.Length"; yield! newGroups 2 |]
 
+      // A 'for' right after 'into g' builds the group for each row, so 'distinct' and 'groupBy' keep the rows apart
       Scenario.rows
           "groupValBy a tuple of values, the group given by a second for and made distinct"
           (fun db ->
               query {
                   for c in db.Customers do
                   groupValBy (c.Name, c.Age) c.City into g
+                  for i in [ 1; 2 ] do
+                  select g into same
+                  distinct into same
+                  select (same.Key, 1)
+              })
+          (customers >> Seq.map _.City >> Seq.distinct >> Seq.collect (fun city -> [ city, 1; city, 1 ]))
+      |> Scenario.violating [| Violation.RuntimeHelperCall "FSharpList`1.Cons"; Violation.RuntimeHelperCall "FSharpList`1.Cons"; yield! newGroup |]
+
+      Scenario.rows
+          "groupValBy a tuple of values, the group given by a second for as a key"
+          (fun db ->
+              query {
+                  for c in db.Customers do
+                  groupValBy (c.Name, c.Age) c.City into g
+                  for i in [ 1; 2 ] do
+                  groupBy g into same
+                  select (same.Key.Key, same.Count())
+              })
+          (customers >> Seq.map _.City >> Seq.distinct >> Seq.collect (fun city -> [ city, 1; city, 1 ]))
+      |> Scenario.violating [| Violation.RuntimeHelperCall "FSharpList`1.Cons"; Violation.RuntimeHelperCall "FSharpList`1.Cons"; yield! newGroups 2 |]
+
+      // An operator between the two builds each group once, before the rows are made
+      Scenario.rows
+          "groupValBy a tuple of values, filtered and then given by a second for and made distinct"
+          (fun db ->
+              query {
+                  for c in db.Customers do
+                  groupValBy (c.Name, c.Age) c.City into g
+                  where (g.Count() > 0)
                   for i in [ 1; 2 ] do
                   select g into same
                   distinct into same

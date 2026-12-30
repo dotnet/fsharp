@@ -1083,12 +1083,17 @@ module Query =
     let (|CallGroupValBy|_|) = (|SpecificCall3|_|) (methodhandleof (fun (query:QueryBuilder, arg1, arg2, arg3) -> query.GroupValBy(arg1, arg2, arg3)))
 
     [<return: Struct>]
-    let (|CallGroupsBuiltOnce|_|) (expr: Expr) =
+    let (|CallGroupsBuiltHere|_|) (expr: Expr) =
         match expr with
-        | Call(None, methodInfo, [ source ]) when
-            methodInfo.IsGenericMethod && methodInfo.GetGenericMethodDefinition() = GroupsBuiltOnceMeth
-            -> ValueSome source
+        | Call(None, methodInfo, [ value ]) when
+            methodInfo.IsGenericMethod && methodInfo.GetGenericMethodDefinition() = GroupsBuiltHereMeth
+            -> ValueSome value
         | _ -> ValueNone
+
+    let withoutGroupsBuiltHere (expr: Expr) =
+        match expr with
+        | CallGroupsBuiltHere value -> value
+        | _ -> expr
 
     let isGroupingTy (ty: Type) =
         ty.IsGenericType && ty.GetGenericTypeDefinition() = typedefof<IGrouping<_, _>>
@@ -1262,8 +1267,7 @@ module Query =
 
         match source with
         | CallGroupBy _
-        | CallGroupValBy _
-        | CallGroupsBuiltOnce _ -> false
+        | CallGroupValBy _ -> false
         | QueryOperator(struct ("Join", _)) -> true
         | QueryOperator(struct ("For", [ source; Lambda(_, body) ])) -> repeatsGroups source || isLoop body
         | QueryOperator(struct (_, source :: _)) -> repeatsGroups source
@@ -1321,7 +1325,8 @@ module Query =
     /// the query builds the groups it yields where it yields them.
     let rec UsesGroupAsObject (expr: Expr) =
         match expr with
-        | CallQueryBuilderYield(_, _, value) -> UsesGroupAsObject value
+        | CallQueryBuilderYield(_, _, value)
+        | CallGroupsBuiltHere value -> UsesGroupAsObject value
         // The translation expands these too
         | MacroReduction reduced -> UsesGroupAsObject reduced
         | CallQueryBuilderRunValue _
@@ -1360,9 +1365,10 @@ module Query =
         | ExprShape.ShapeLambda(_, body) -> UsesGroupAsObject body
         | ExprShape.ShapeCombination(_, args) -> List.exists UsesGroupAsObject args
 
-    /// Puts 'GroupsBuiltOnce' in front of every group of a query that uses a group as an object of its own, so that
-    /// each group is one object, as it was in FSharp.Core 10.1. A query that does not is left as it is.
-    let MarkGroupsBuiltOnce (query: Expr) =
+    /// Puts 'GroupsBuiltHere' around the group that a 'yield' or 'select' gives in a query that uses a group as an
+    /// object of its own, so that the groups are the same objects as in FSharp.Core 10.1: 'into g' gives one object per
+    /// group, and a 'for' right after it one per row. A query that does not is left as it is.
+    let MarkGroupsBuiltHere (query: Expr) =
         let rec makesGroups (expr: Expr) =
             match expr with
             | CallGroupBy _
@@ -1374,21 +1380,23 @@ module Query =
         if not (makesGroups query && (givesRepeatedGroups query || UsesGroupAsObject query)) then
             query
         else
-            let mark (groups: Expr) =
-                Expr.Call(GroupsBuiltOnceMeth.MakeGenericMethod [| groups.Type |], [ groups ])
+            // The groups in a tuple or a record that is given on were built where it was made
+            let mark (value: Expr) =
+                match value with
+                | CallGroupsBuiltHere _ -> value
+                | _ when isGroupingTy value.Type -> Expr.Call(GroupsBuiltHereMeth.MakeGenericMethod [| value.Type |], [ value ])
+                | _ -> value
 
             query
             |> RewriteExpr(fun walk expr ->
-                let walkInside (expr: Expr) =
-                    match expr with
-                    | ExprShape.ShapeCombination(comb, args) -> ExprShape.RebuildShapeCombination(comb, List.map walk args)
-                    | ExprShape.ShapeLambda(v, body) -> Expr.Lambda(v, walk body)
-                    | ExprShape.ShapeVar _ -> expr
-
                 match expr with
-                | CallGroupBy _
-                | CallGroupValBy _ -> Some(mark (walkInside expr))
-                | CallGroupsBuiltOnce groups -> Some(mark (walkInside groups))
+                | Call(Some builder, methodInfo, args) ->
+                    match expr, args with
+                    | QueryOperator(struct ("Yield", _)), [ value ] ->
+                        Some(Expr.Call(builder, methodInfo, [ mark (walk value) ]))
+                    | QueryOperator(struct ("Select", _)), [ source; Lambda(v, body) ] ->
+                        Some(Expr.Call(builder, methodInfo, [ walk source; Expr.Lambda(v, mark (walk body)) ]))
+                    | _ -> None
                 | _ -> None)
 
     let (|CallMinBy|_|) = (|SpecificCall2|_|) (methodhandleof (fun (query:QueryBuilder, arg1, arg2) -> query.MinBy(arg1, arg2)))
@@ -1638,6 +1646,7 @@ module Query =
                 //    ~~> TRANS(source.Select(selectorVar -> res)
                 | CallQueryBuilderYield(_, _, immutSelectorBody) ->
 
+                    let immutSelectorBody = withoutGroupsBuiltHere immutSelectorBody
                     let mutSelectorVar, mutSelectorBody = ConvertImmutableConsumerToMutableConsumer sourceConv (immutSelectorVar, MacroExpand immutSelectorBody)
                     let mutSelectorBody, selectorConv = ProduceMoreMutables TransInnerNoCheck mutSelectorBody
                     let mutSelectorBody = CleanupLeaf mutSelectorBody
@@ -1699,7 +1708,9 @@ module Query =
 
         | CallSelect (_, [_; qTy; _], mutSource, Lambda(immutSelectorVar, immutSelectorBody)) ->
 
-            let mutSource, sourceConv, mutSelectorVar, mutSelectorBody = TransInnerApplicative check mutSource (immutSelectorVar, immutSelectorBody)
+            let mutSource, sourceConv, mutSelectorVar, mutSelectorBody =
+                TransInnerApplicative check mutSource (immutSelectorVar, withoutGroupsBuiltHere immutSelectorBody)
+
             if YieldsConvertedElementItself sourceConv (immutSelectorVar, immutSelectorBody) then
                 mutSource, sourceConv
             else
@@ -1711,7 +1722,7 @@ module Query =
         | CallQueryBuilderYieldFrom (_, _, [source]) -> TransInner canElim check source
 
         | CallQueryBuilderYield (_, [elemTy; qTy], immutSelectorBody) ->
-            let immutSelectorBody = CleanupLeaf immutSelectorBody
+            let immutSelectorBody = CleanupLeaf(withoutGroupsBuiltHere immutSelectorBody)
             let enumExpr = Expr.Coerce (Expr.NewArray (elemTy, [ immutSelectorBody ]), MakeIEnumerableTy elemTy)
             let expr =
                 if qTyIsIQueryable qTy then
@@ -1790,14 +1801,6 @@ module Query =
         | CallTakeWhile(_, [_; qTy], source, Lambda(v, keySelector)) ->
             let source, sourceConv, v, keySelector = TransInnerApplicativeAndCommit check source (v, keySelector)
             TransInnerResult.Other(MakeTakeWhile (qTyIsIQueryable qTy, source, v, keySelector)), sourceConv
-
-        // The groups of a query that uses a group as an object of its own are built once, in a 'Select' right after
-        // the 'GroupBy', so that every operator after it sees one object per group, as in FSharp.Core 10.1
-        | CallGroupsBuiltOnce groups ->
-            let mutGroups, groupsConv = TransInnerAndCommit canElim check groups
-            match groupsConv with
-            | NoConv -> TransInnerResult.Other mutGroups, NoConv
-            | _ -> TransInnerResult.Other(ConvMutableToImmutable (SeqConv groupsConv) mutGroups), NoConv
 
         | CallGroupBy(_, [_; qTy; _], immutSource, Lambda(immutVar, immutKeySelector)) ->
             let mutSource, sourceConv = TransInnerAndCommit CanEliminate.Yes check immutSource
@@ -2176,7 +2179,7 @@ module Query =
     let EliminateNestedQueries q =
         q |> RewriteExpr (fun walk p ->
             match p with
-            | AnyNestedQuery e -> Some (walk (TransNestedOuter CanEliminate.No (MarkGroupsBuiltOnce e)))
+            | AnyNestedQuery e -> Some (walk (TransNestedOuter CanEliminate.No (MarkGroupsBuiltHere e)))
             | _ -> None)
 
     /// Evaluate the inner core of a query that actually produces a sequence of results.
@@ -2378,7 +2381,7 @@ module Query =
 
     let QueryExecute (p: Expr<'T>) : 'U =
         // We use Unchecked.unbox to allow headOrDefault, lastOrDefault and exactlyOneOrDefault to return Unchecked.defaultof<_> values for F# types
-        Unchecked.unbox (EvalNonNestedOuter CanEliminate.No (MarkGroupsBuiltOnce p))
+        Unchecked.unbox (EvalNonNestedOuter CanEliminate.No (MarkGroupsBuiltHere p))
 
     do ForwardDeclarations.Query <-
         {
