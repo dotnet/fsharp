@@ -496,7 +496,7 @@ printf "%s" (CsharpStruct<int>.Hi<MultiCaseUnion>())
         Fsx """
 open System
 
-let printTypeConstraintsNative<'T when 'T : unmanaged> () = print $"Hello: {typeof<'T>.FullName} is unmanaged"
+let printTypeConstraintsNative<'T when 'T : unmanaged> () = printf $"Hello: {typeof<'T>.FullName} is unmanaged"
 
 let Main() =
     let func (x:int) : 'T when 'T : unmanaged = Unchecked.defaultof<'T>

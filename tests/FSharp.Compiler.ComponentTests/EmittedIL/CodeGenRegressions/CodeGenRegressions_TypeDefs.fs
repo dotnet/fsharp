@@ -33,7 +33,7 @@ and 'T option = Option<'T>
 let v = Option.Some 42
 printfn "Value: %d" v.Value
 let n = Option<int>.None
-printn "None created successfully"
+printfn "None created successfully"
 """
         FSharp source
         |> asExe
@@ -96,9 +96,9 @@ type CarError =
 let main _ =
     let err = CarError.Overheated
     match err with
-    | Overheated -> printn "Got Overheated"
-    | LowOil -> printn "Got LowOil"
-    | DeviceNotPaired -> printn "Got DeviceNotPaired"
+    | Overheated -> printfn "Got Overheated"
+    | LowOil -> printfn "Got LowOil"
+    | DeviceNotPaired -> printfn "Got DeviceNotPaired"
     0
 """
         FSharp source
@@ -168,7 +168,7 @@ let main _ =
 
     if failures > 0 then
         failwithf "BUG: %d event accessors missing specialname" failures
-    printn "SUCCESS: All event accessors have specialname"
+    printfn "SUCCESS: All event accessors have specialname"
     0
 """
         FSharp source

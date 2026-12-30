@@ -86,7 +86,7 @@ let main _ =
     let yCloned = yField.GetValue(cloned) :?> int
     if xCloned <> "value" then failwithf "Roundtrip: Expected x='value', got '%s'" xCloned
     if yCloned <> 42 then failwithf "Roundtrip: Expected y=42, got %d" yCloned
-    printn "SUCCESS: Foo(value, 42) roundtripped correctly"
+    printfn "SUCCESS: Foo(value, 42) roundtripped correctly"
     0
 """
         FSharp source
@@ -143,7 +143,7 @@ let main _ =
     if field = null then failwith "Field Message@ not found"
     let clonedVal = field.GetValue(cloned) :?> string
     if clonedVal <> "hello" then failwithf "Roundtrip: Expected 'hello', got '%s'" clonedVal
-    printn "SUCCESS: exception Foo of Message:string roundtripped correctly"
+    printfn "SUCCESS: exception Foo of Message:string roundtripped correctly"
     0
 """
         FSharp source
@@ -186,7 +186,7 @@ let test () =
             System.Reflection.BindingFlags.Instance ||| System.Reflection.BindingFlags.NonPublic,
             null, ctorParams, null)
         if ctor = null then failwith "Deserialization ctor missing on MatchFailureException"
-        printn "Deserialization ctor present"
+        printfn "Deserialization ctor present"
 
         // GetObjectData should NOT be overridden on MatchFailureException
         // (FSharp.Core is SecurityTransparent, can't override SecurityCritical base)
@@ -195,7 +195,7 @@ let test () =
             null, ctorParams, null)
         if godMethod <> null && godMethod.DeclaringType = typeof<MatchFailureException> then
             failwith "GetObjectData should NOT be overridden on FSharp.Core exceptions"
-        printn "GetObjectData correctly not overridden"
+        printfn "GetObjectData correctly not overridden"
         0
 
 [<EntryPoint>]

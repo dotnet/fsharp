@@ -307,7 +307,7 @@ let test () =
 [<EntryPoint>]
 let main _ =
     test () |> ignore
-    printn "Hello, World!"
+    printfn "Hello, World!"
     0
 """
         |> ignoreWarnings
@@ -321,7 +321,7 @@ let main _ =
 let test = task { return 42 }
 if test.Result <> 42 then failwith "expected 42"
 
-task { printn "Hello, World!"; return 42 }
+task { printfn "Hello, World!"; return 42 }
 """
         |> runFsi
         |> shouldSucceed

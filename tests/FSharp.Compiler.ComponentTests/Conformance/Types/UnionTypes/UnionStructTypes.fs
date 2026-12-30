@@ -818,7 +818,7 @@ let matchOnVO arg =
 let result1 = matchOnVO nothing
 let result2 = matchOnVO someInt
 
-print $"{result1};{result2}"
+printf $"{result1};{result2}"
 
         """
         |> asExe
@@ -842,7 +842,7 @@ type MySharedStructDu =
 printf "Size=%i;" (sizeof<MySharedStructDu>)
 for value in [A 1L; B 2L;D('x',3L)] do
     let caseInfo, inner = FSharpValue.GetUnionFields(value, typeof<MySharedStructDu>)
-    print $"%s{caseInfo.Name}=%A{inner};"
+    printf $"%s{caseInfo.Name}=%A{inner};"
 
         """
         |> asExe

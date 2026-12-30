@@ -291,7 +291,7 @@ let sum =
             try
                 yield (10 /  x)
             with _ ->
-                printn "Crash"
+                printfn "Crash"
     }
     |> Seq.sum
 if sum <> 10 then
@@ -526,7 +526,7 @@ let typedSeq =
 
 
     [<Literal>]
-    let printCode = """ printn "Hello there" """
+    let printCode = """ printfn "Hello there" """
 
     [<Theory>]
     [<InlineData("()","()","()")>]

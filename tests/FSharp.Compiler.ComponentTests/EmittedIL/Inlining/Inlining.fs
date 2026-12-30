@@ -189,7 +189,7 @@ type private SecondType () =
 
         callFirstMethod (FirstType())
 
-printn $"{(SecondType ()).SecondMethod()}"
+printfn $"{(SecondType ()).SecondMethod()}"
             """
         |> withOptimize
         |> withRealInternalSignature realSig
@@ -221,7 +221,7 @@ type private SecondType () =
 
         callFirstMethodMostDeeply (FirstType())
 
-printn $"{(SecondType ()).SecondMethod()}"
+printfn $"{(SecondType ()).SecondMethod()}"
             """
         |> withOptimize
         |> withRealInternalSignature realSig

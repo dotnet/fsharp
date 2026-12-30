@@ -134,11 +134,11 @@ namespace N
             match x with
             | 0 ->
                 foo x           // OK: non-tail-recursive call to a function which doesn't share the current stack frame (i.e., 'bar' or 'baz').
-                printn "Zero"
+                printfn "Zero"
                 
             | 1 ->
                 bar (x - 1)     // Warning: this call is not tail-recursive
-                printn "Uno"
+                printfn "Uno"
                 baz x           // OK: tail-recursive call.
 
             | x ->
@@ -146,7 +146,7 @@ namespace N
                 bar (x - 1)     // OK: tail-recursive call.
                 
         and [<TailCall>] baz x =
-            printn "Baz!"
+            printfn "Baz!"
             bar (x - 1)         // OK: tail-recursive call.
         """
         |> FSharp
@@ -209,7 +209,7 @@ namespace N
         type C () =
             [<TailCall>]
             member this.M1() =
-                printn "M1 called"
+                printfn "M1 called"
                 this.M1()
 
         let c = C()
@@ -230,12 +230,12 @@ namespace N
         type C () =
             [<TailCall>]
             member this.M1() =
-                printn "M1 called"
+                printfn "M1 called"
                 this.M2()    // ok
 
             [<TailCall>]
             member this.M2() =
-                printn "M2 called"
+                printfn "M2 called"
                 this.M1()     // ok
         """
         |> FSharp
@@ -253,12 +253,12 @@ namespace N
         type F () =
             [<TailCall>]
             member this.M1() =
-                printn "M1 called"
+                printfn "M1 called"
                 this.M2() + 1   // should warn
 
             [<TailCall>]
             member this.M2() =
-                printn "M2 called"
+                printfn "M2 called"
                 this.M1() + 2    // should warn
         """
         |> withLangVersion80
@@ -467,7 +467,7 @@ namespace N
         let rec f () =
             let path = System.IO.Path.GetTempFileName()
             use file = System.IO.File.Open(path, System.IO.FileMode.Open)
-            printn "Hi!"
+            printfn "Hi!"
             f ()
         """
         |> FSharp
@@ -672,7 +672,7 @@ namespace N
 
         and CheckNothingAfterEntryPoint cenv =
             if true then
-                printn "foo"
+                printfn "foo"
 
         and [<TailCall>] CheckDefnInModule cenv env mdef =
             match mdef with

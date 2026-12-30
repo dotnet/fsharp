@@ -1629,12 +1629,12 @@ type Generic2InGeneric1<'T1, 'T2>() =
 
     member _.Run() = run (Task.FromResult 3)
 
-let checkEquals s e a = if e = a then printn $"test '{s}' passed" else failwith $"test '{s}' failed!, expected {e} got {a}"
+let checkEquals s e a = if e = a then printfn $"test '{s}' passed" else failwith $"test '{s}' failed!, expected {e} got {a}"
 Generic1InGeneric1<int>().Run().Result |> checkEquals "cwewe21" 3
 Generic1InGeneric1<string>().Run().Result |> checkEquals "cwewe22" 3
 Generic2InGeneric1<int, string>().Run().Result |> checkEquals "cwewe23" 3
 Generic2InGeneric1<string, int>().Run().Result |> checkEquals "cwewe24" 3
-printn "test passed"
+printfn "test passed"
 
             """)
 

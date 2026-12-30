@@ -725,7 +725,7 @@ module TupleElimination
 open System.Runtime.CompilerServices
 
 let testFunction(a,b) =
-    let x,y = printn "hello"; b*a,a*b
+    let x,y = printfn "hello"; b*a,a*b
     (fun () -> x + y)
          """
          |> compile
@@ -777,7 +777,7 @@ module TupleElimination
 open System.Runtime.CompilerServices
 
 let testFunction(a,b) =
-    let x,y = printn "hello"; b*a,a*b
+    let x,y = printfn "hello"; b*a,a*b
     (fun () -> x + y)
      """
      |> compile

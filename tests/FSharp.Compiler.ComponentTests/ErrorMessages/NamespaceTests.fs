@@ -79,7 +79,7 @@ do printn "test"
         |> typecheck
         |> shouldFail
         |> withDiagnostics [
-            (Error 201, Line 4, Col 1, Line 4, Col 18, "Namespaces cannot contain values. Consider using a module to hold your value declarations.")
+            (Error 201, Line 4, Col 1, Line 4, Col 17, "Namespaces cannot contain values. Consider using a module to hold your value declarations.")
         ]
 
 [<Fact>]

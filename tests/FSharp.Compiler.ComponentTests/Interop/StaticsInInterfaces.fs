@@ -515,13 +515,13 @@ let echo<'T when 'T :> Test.I> x = 'T.Echo(x)
 let inline echo_srtp<'T when 'T : (static member Echo: string -> string)> x = 'T.Echo(x)
 
 match echo<Imp> "a" with
-| "Imp.I.Echo: a" -> printn "success"
+| "Imp.I.Echo: a" -> printfn "success"
 | "Imp.Echo: a" -> failwith "incorrectly invoked the class 'Echo'"
 | "I.Echo: a" -> failwith "incorrectly invoked the base interface 'Echo'"
 | _ -> failwith "incorrect value"
 
 match echo_srtp<Imp> "a" with
-| "Imp.Echo: a" -> printn "success"
+| "Imp.Echo: a" -> printfn "success"
 | "Imp.I.Echo: a" -> failwith "incorrectly invoked the interface 'Echo'"
 | "I.Echo: a" -> failwith "incorrectly invoked the base interface 'Echo'"
 | _ -> failwith "incorrect value"

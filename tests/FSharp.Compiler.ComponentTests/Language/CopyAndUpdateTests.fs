@@ -451,7 +451,7 @@ type Record1 = { Foo: int; Bar: int; Baz: string }
 type Record2 = { Foo: Record1; A: int; B: int }
 
 let f () =
-    print "once"
+    printf "once"
     { A = 1; B = 2; Foo = { Foo = 99; Bar = 98; Baz = "a" } }
 
 let actual = { f () with Foo.Foo = 3; Foo.Baz = "b"; A = -1 }

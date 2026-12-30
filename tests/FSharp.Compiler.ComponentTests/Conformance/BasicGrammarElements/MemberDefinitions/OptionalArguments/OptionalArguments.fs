@@ -124,7 +124,7 @@ type X() =
     static member M([<StructAttribute>] ?x) =
         match x with
         | ValueSome x -> printfn "VSome %A" x
-        | ValueNone -> printn "VNone"
+        | ValueNone -> printfn "VNone"
 
 [<EntryPoint>]
 let main _ =
@@ -158,7 +158,7 @@ type X() =
     static member M(?x) =
         match x with
         | Some x -> printfn "Some %A" x
-        | None -> printn "None"
+        | None -> printfn "None"
 
 [<EntryPoint>]
 let main _ =
@@ -186,7 +186,7 @@ type X() =
     static member M(?x) =
         match x with
         | Some x -> printfn "Some %A" x
-        | None -> printn "None"
+        | None -> printfn "None"
 
 [<EntryPoint>]
 let main _ =
@@ -214,7 +214,7 @@ type X() =
     static member M([<Struct>] ?x) =
         match x with
         | ValueSome x -> printfn "VSome %A" x
-        | ValueNone -> printn "VNone"
+        | ValueNone -> printfn "VNone"
 
 [<EntryPoint>]
 let main _ =
@@ -242,7 +242,7 @@ type X() =
     static member M([<Struct>] ?x) =
         match x with
         | ValueSome x -> printfn "VSome %A" x
-        | ValueNone -> printn "VNone"
+        | ValueNone -> printfn "VNone"
 
 [<EntryPoint>]
 let main _ =
@@ -271,7 +271,7 @@ type X() =
     static member M([<StructAttribute>] ?x) =
         match x with
         | ValueSome x -> printfn "VSome %A" x
-        | ValueNone -> printn "VNone"
+        | ValueNone -> printfn "VNone"
 
 [<EntryPoint>]
 let main _ =
@@ -346,7 +346,7 @@ type X() =
     static member M([<StructAttribute>] ?x) =
         match x with
         | ValueSome x -> printfn "VSome %A" x
-        | ValueNone -> printn "VNone"
+        | ValueNone -> printfn "VNone"
 
 [<EntryPoint>]
 let main _ =
@@ -420,7 +420,7 @@ type X<'T>(?x: 'T) =
     member _.M() =
         match x with
         | Some x -> printfn "Some %A" x
-        | None -> printn "None"
+        | None -> printfn "None"
 
 [<EntryPoint>]
 let main _ =
@@ -450,7 +450,7 @@ type X<'T>(?x: 'T) =
     member _.M() =
         match x with
         | Some x -> printfn "Some %A" x
-        | None -> printn "None"
+        | None -> printfn "None"
 
 [<EntryPoint>]
 let main _ =
@@ -480,7 +480,7 @@ type X<'T>([<Struct>] ?x: 'T) =
     member _.M() =
         match x with
         | ValueSome x -> printfn "VSome %A" x
-        | ValueNone -> printn "VNone"
+        | ValueNone -> printfn "VNone"
 
 [<EntryPoint>]
 let main _ =
@@ -510,7 +510,7 @@ type X<'T>([<Struct>] ?x: 'T) =
     member _.M() =
         match x with
         | ValueSome x -> printfn "VSome %A" x
-        | ValueNone -> printn "VNone"
+        | ValueNone -> printfn "VNone"
 
 [<EntryPoint>]
 let main _ =
@@ -540,7 +540,7 @@ type X<'T>([<Struct>] ?x: 'T) =
     member _.M() =
         match x with
         | ValueSome x -> printfn "VSome %A" x
-        | ValueNone -> printn "VNone"
+        | ValueNone -> printfn "VNone"
 
 [<EntryPoint>]
 let main _ =
@@ -570,7 +570,7 @@ type X<'T>([<Struct>] ?x: 'T) =
     member _.M() =
         match x with
         | ValueSome x -> printfn "VSome %A" x
-        | ValueNone -> printn "VNone"
+        | ValueNone -> printfn "VNone"
 
 [<EntryPoint>]
 let main _ =
@@ -646,11 +646,11 @@ type OptionalArguments() =
     member _.NoProblem (?number : int32) =
         match number with
         | Some v -> printfn "RSome %d" v
-        | None -> printn "RNone"
+        | None -> printfn "RNone"
     member _.Problem ([<Struct>] ?number : int32) =
         match number with
         | ValueSome v -> printfn "VSome %d" v
-        | ValueNone -> printn "VNone"
+        | ValueNone -> printfn "VNone"
 
 [<EntryPoint>]
 let main _ =
@@ -684,7 +684,7 @@ type X<'T>([<Struct>] ?x : 'T) =
     member _.M() =
         match x with
         | ValueSome v -> printfn "VSome %A" v
-        | ValueNone -> printn "VNone"
+        | ValueNone -> printfn "VNone"
 
 [<EntryPoint>]
 let main _ =
