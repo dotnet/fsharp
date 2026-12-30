@@ -342,6 +342,10 @@ module Srtp =
     let inline pick< ^T when ^T: (static member Id: string -> string)> flag =
         (^T: (static member Id: string -> string) (if flag then Volatile.Read(&value) else Volatile.Read(&other)))
 
+    let inline upd< ^T when ^T: (static member Id: string -> string)> () =
+        Volatile.Write(&value, (^T: (static member Id: string -> string) Volatile.Read(&value)))
+        value
+
 module Forced =
     let mutable value = "forced"
     let inline get () = Volatile.Read(&value)
@@ -434,20 +438,29 @@ let main _ =
                 result |> verifyILNotPresent [ ilAbsent ]
 
     [<Theory>]
-    [<InlineData("State.Srtp.readDirect<T> ()")>]
-    [<InlineData("State.Srtp.readYes<T> ()")>]
-    [<InlineData("State.Srtp.pick<T> false")>]
-    let ``Issue 20912 - must-inline cross-assembly body taking address of module mutable warns`` (call: string) =
+    [<InlineData("State.Srtp.readDirect<T> ()", "--optimize+", 1)>]
+    [<InlineData("State.Srtp.readDirect<T> ()", "--optimize-", 1)>]
+    [<InlineData("State.Srtp.readYes<T> ()", "--optimize+", 1)>]
+    [<InlineData("State.Srtp.readYes<T> ()", "--optimize-", 1)>]
+    [<InlineData("State.Srtp.pick<T> false", "--optimize+", 1)>]
+    [<InlineData("State.Srtp.upd<T> ()", "--optimize+", 1)>]
+    [<InlineData("State.Srtp.upd<T> ()", "--optimize-", 1)>]
+    let ``Issue 20912 - must-inline cross-assembly body taking address of module mutable warns``
+        (call: string, exeOptimization: string, warnings: int)
+        =
         for realSig in [ false; true ] do
-            FSharp(issue20912App call)
-            |> withReferences [ issue20912Lib realSig ]
-            |> withOptions [ "--optimize+" ]
-            |> withRealInternalSignature realSig
-            |> asExe
-            |> compile
-            |> shouldFail
-            |> withWarningCodes [ 3926 ]
-            |> ignore
+            let result =
+                FSharp(issue20912App call)
+                |> withReferences [ issue20912Lib realSig ]
+                |> withOptions [ exeOptimization ]
+                |> withRealInternalSignature realSig
+                |> asExe
+                |> compile
+                |> shouldFail
+                |> withWarningCodes [ 3926 ]
+
+            Assert.Equal(warnings, result.Output.Diagnostics.Length)
+            Assert.All(result.Output.Diagnostics, fun d -> Assert.Equal(11, d.Range.StartLine))
 
     [<Fact>]
     let ``Issue 20912 - helper made internal only by signature is inlined into exported SRTP body`` () =

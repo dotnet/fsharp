@@ -461,9 +461,9 @@ type cenv =
       signatureNarrowedVals: Zset<Val>
 
       /// Inline functions from another assembly whose copied bodies took the address of a module-level mutable,
-      /// keyed by that mutable, with the range they were copied to. Reported once optimization shows the
-      /// address-taking code survived.
-      inlinedFieldAddressTakers: Dictionary<Stamp, ResizeArray<struct (range * string)>>
+      /// keyed by that mutable, with the range of the copied address and the call site. Reported once
+      /// optimization shows the address-taking code survived.
+      inlinedFieldAddressTakers: Dictionary<Stamp, ResizeArray<struct (range * range * string)>>
     }
 
     override x.ToString() = "<cenv>"
@@ -1566,6 +1566,23 @@ let foldAddressesOfStaticFields g includeLocal folder state expr =
 /// inaccessible where the expression may end up: another assembly's, or any in an exported must-inline body.
 let takesAddressOfInaccessibleStaticField cenv expr =
     foldAddressesOfStaticFields cenv.g cenv.exportingMustInline (fun _ _ _ -> true) false expr
+
+/// Records where another assembly's inline function body, copied to the call site m, takes the address of a
+/// module-level mutable. keepsRanges: the copy keeps the body's ranges instead of remarking them to m.
+let registerInlinedFieldAddresses cenv (vref: ValRef) keepsRanges body (m: range) =
+    if not vref.IsLocalRef then
+        let record () (field: ValRef) addrRange =
+            let takers =
+                match cenv.inlinedFieldAddressTakers.TryGetValue field.Deref.Stamp with
+                | true, takers -> takers
+                | _ ->
+                    let takers = ResizeArray()
+                    cenv.inlinedFieldAddressTakers[field.Deref.Stamp] <- takers
+                    takers
+
+            takers.Add(struct ((if keepsRanges then addrRange else m), m, vref.DisplayName))
+
+        foldAddressesOfStaticFields cenv.g false record () body
 
 /// Hide information because of a "let ... in ..." or "let rec ... in ... "
 let AbstractExprInfoByVars (cenv: cenv) (boundVars: Val list, boundTyVars) ivalue =
@@ -3690,18 +3707,7 @@ and TryOptimizeVal cenv env (vOpt: ValRef option, shouldInline, inlineIfLambda, 
             None
         else
             match vOpt with
-            | Some vref when shouldInline && not vref.IsLocalRef ->
-                let record () (field: ValRef) _ =
-                    let takers =
-                        match cenv.inlinedFieldAddressTakers.TryGetValue field.Deref.Stamp with
-                        | true, takers -> takers
-                        | _ ->
-                            let takers = ResizeArray()
-                            cenv.inlinedFieldAddressTakers[field.Deref.Stamp] <- takers
-                            takers
-                    takers.Add(struct (m, vref.DisplayName))
-
-                foldAddressesOfStaticFields g false record () expr
+            | Some vref when shouldInline -> registerInlinedFieldAddresses cenv vref inlineIfLambda expr m
             | _ -> ()
 
             let exprCopy = CopyExprForInlining cenv inlineIfLambda expr m
@@ -4155,6 +4161,7 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
 
         match lambdaInfo with
         | Some(CurriedLambdaValue(origLambdaId, _, _, origLambda, origLambdaTy)) ->
+            registerInlinedFieldAddresses cenv vref true origLambda m
             let f2R = CopyExprForInlining cenv true origLambda m
             let specLambda = MakeApplicationAndBetaReduce g (f2R, origLambdaTy, [tyargs], [], m)
             let specLambdaTy = tyOfExpr g specLambda
@@ -5402,15 +5409,20 @@ and OptimizeImplFileInternal cenv env isIncrementalFragment hidden implFile =
 /// Warn where code copied from another assembly's inline function still takes the address of a module-level
 /// mutable after specialization and simplification; its internal backing field is inaccessible here.
 let ReportSurvivingInlinedFieldAddresses cenv implFile =
+    let reported = HashSet<struct (Stamp * range)>()
+
     let report (field: ValRef) m =
         match cenv.inlinedFieldAddressTakers.TryGetValue field.Deref.Stamp with
         | true, takers ->
-            let struct (_, inlineName) =
-                takers
-                |> Seq.tryFind (fun struct (takerRange, _) -> Range.equals takerRange m)
-                |> Option.defaultValue takers[0]
+            let warnAt struct (_, site, inlineName) =
+                if reported.Add(struct (field.Deref.Stamp, site)) then
+                    warning(Error(FSComp.SR.optInlineTakesInaccessibleFieldAddress(inlineName, field.DisplayName), site))
 
-            warning(Error(FSComp.SR.optInlineTakesInaccessibleFieldAddress(inlineName, field.DisplayName), m))
+            match takers |> Seq.filter (fun struct (copiedRange, _, _) -> Range.equals copiedRange m) |> Seq.toList with
+            | [] ->
+                let struct (_, _, inlineName) = takers[0]
+                warnAt (struct (m, m, inlineName))
+            | copies -> List.iter warnAt copies
         | _ -> ()
 
     let folder =
@@ -5453,7 +5465,7 @@ let OptimizeImplFile (settings, ccu, tcGlobals: TcGlobals, tcVal, importMap, opt
           forcedInlineVals = Dictionary<Stamp, bool>()
           signatureHidingInfo = SignatureHidingInfo.Empty
           signatureNarrowedVals = Zset.empty valOrder
-          inlinedFieldAddressTakers = Dictionary<Stamp, ResizeArray<struct (range * string)>>()
+          inlinedFieldAddressTakers = Dictionary<Stamp, ResizeArray<struct (range * range * string)>>()
         }
 
     let env, implFileR, minfo, hidden = OptimizeImplFileInternal cenv optEnv isIncrementalFragment hidden mimpls
