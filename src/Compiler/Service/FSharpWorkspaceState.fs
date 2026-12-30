@@ -287,7 +287,7 @@ type FSharpWorkspaceFiles internal (depGraph: IThreadSafeDependencyGraph<_, _>) 
 
     /// Returns file paths for all source files of the given project.
     member _.OfProject(projectIdentifier: FSharpProjectIdentifier) =
-        depGraph.GetFilesOf projectIdentifier |> Seq.map _.FileName
+        depGraph.Transact(fun g -> g.GetFilesOf projectIdentifier |> Seq.map _.FileName |> Seq.toArray) :> seq<_>
 
     member internal _.GetFileContentIfOpen(path: string) =
         match openFiles.TryGetValue(path) with
