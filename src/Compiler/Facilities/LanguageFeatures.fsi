@@ -57,6 +57,7 @@ type LanguageFeature =
     | OptimizeClosureIfNotInlined
     | ReraiseInComputationExpressions
     | ConstantInterpolatedStrings
+    | WarnOnSpanOverLocalEscape
 
 /// LanguageVersion management
 type LanguageVersion =

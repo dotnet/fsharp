@@ -998,6 +998,146 @@ type outref<'T> with
         |> withOptions ["--warnaserror+"; "--nowarn:988"]
         |> compileExeAndRun
         |> shouldSucceed
+
+    // https://github.com/dotnet/fsharp/issues/21078
+    let spanOverLocalEscapeCases: obj[] seq =
+        let case langVersion (source: string) (ranges: (int * int * int * int) list) = [| box langVersion; box source; box ranges |]
+        [
+            case "preview" """
+module M
+open System
+let direct () : Span<int> =
+    let mutable x = 1
+    Span<int>(&x)
+let readOnly () : ReadOnlySpan<int> =
+    let mutable x = 1
+    ReadOnlySpan<int>(&x)
+"""             [ 6, 5, 6, 18; 9, 5, 9, 26 ]
+            case "preview" """
+module M
+open System
+let view (r: byref<int>) : Span<int> = Span<int>(&r)
+let viaCall () : Span<int> =
+    let mutable x = 1
+    view &x
+let viaParam (r: byref<int>) : Span<int> = view &r
+"""             [ 7, 5, 7, 12 ]
+            case "preview" """
+module M
+open System
+open System.Runtime.CompilerServices
+[<Struct; IsByRefLike>]
+type Holder =
+    val mutable S: Span<int>
+let store (dst: byref<Span<int>>) =
+    let mutable x = 1
+    dst <- Span<int>(&x)
+let fill (h: byref<Holder>) =
+    let mutable x = 1
+    h.S <- Span<int>(&x)
+let storeLocal () =
+    let mutable x = 1
+    let mutable s = Span<int>()
+    let r = &s
+    r <- Span<int>(&x)
+    s <- Span<int>(&x)
+    s.Length
+"""             [ 10, 5, 10, 25; 13, 5, 13, 25 ]
+            case "preview" """
+module M
+open System
+let bound () : Span<int> =
+    let mutable x = 1
+    let s = Span<int>(&x)
+    s
+let sliced () : Span<int> =
+    let mutable x = 1
+    let s = Span<int>(&x)
+    s.Slice(0)
+let reassigned () : Span<int> =
+    let mutable x = 1
+    let mutable s = Span<int>()
+    s <- Span<int>(&x)
+    s
+let deref () : Span<int> =
+    let mutable x = 1
+    let mutable s = Span<int>(&x)
+    let r = &s
+    r
+"""             [ 7, 5, 7, 6; 11, 5, 11, 15; 16, 5, 16, 6; 21, 5, 21, 6 ]
+            case "preview" """
+module M
+open System
+open System.Runtime.InteropServices
+let consume (s: Span<int>) = s.Length
+let local () =
+    let mutable x = 1
+    let s = Span<int>(&x)
+    s[0] <- 2
+    consume (Span<int>(&x)) + s[0]
+let heap (arr: int[]) : Span<int> = Span<int>(arr)
+let heapRef (arr: int[]) : Span<int> = Span<int>(&arr[0])
+let first (s: byref<Span<int>>) : Span<int> = s
+let heapLocal (arr: int[]) : Span<int> =
+    let mutable s = Span<int>(arr)
+    first &s
+let take (input: ReadOnlySpan<int>) : ReadOnlySpan<int> =
+    let mutable n = 0
+    Lib.Take(input, &n)
+let scopedArg (arr: int[]) : Span<int> =
+    let mutable n = 0
+    Lib.Scoped(arr, &n)
+let created () : Span<int> =
+    let mutable x = 1
+    MemoryMarshal.CreateSpan(&x, 1)
+"""             []
+            case "preview" """
+module M
+open System
+let captured () : Span<int> =
+    let mutable x = 1
+    Lib.Capture(&x)
+let inOut (arr: int[]) : Span<int> =
+    let mutable n = 0
+    Lib.InOut(arr, &n)
+let viaInstance () : Span<int> =
+    let mutable x = 1
+    Lib().CaptureInstance(&x)
+"""             [ 6, 5, 6, 20; 9, 5, 9, 23; 12, 5, 12, 30 ]
+            case "11.0" """
+module M
+open System
+let direct () : Span<int> =
+    let mutable x = 1
+    Span<int>(&x)
+"""             []
+        ]
+
+    [<Theory; MemberData(nameof spanOverLocalEscapeCases)>]
+    let ``Issue 21078 - Span over a local escapes`` (langVersion: string) (source: string) (ranges: (int * int * int * int) list) =
+        let csLib =
+            CSharp """
+using System;
+using System.Runtime.InteropServices;
+public class Lib {
+    public static ReadOnlySpan<int> Take(ReadOnlySpan<int> input, out int n) { n = input.Length; return input; }
+    public static Span<int> Scoped(int[] arr, scoped ref int n) { n = 1; return arr; }
+    public static Span<int> Capture(ref int x) => new Span<int>(ref x);
+    public static Span<int> InOut(int[] arr, [In, Out] ref int n) => new Span<int>(ref n);
+    public Span<int> CaptureInstance(ref int x) => new Span<int>(ref x);
+}"""
+            |> withCSharpLanguageVersionPreview
+            |> withName "SpanOverLocalEscapeLib"
+
+        FSharp source
+        |> asLibrary
+        |> withLangVersion langVersion
+        |> withReferences [ csLib ]
+        |> compile
+        |> withDiagnostics [
+            for l1, c1, l2, c2 in ranges ->
+                (Warning 3926, Line l1, Col c1, Line l2, Col c2, "This Span or IsByRefLike value may refer to the address of a local value and is used where it can outlive that value. Use it only within this function, or create it over heap memory such as an array.")
+        ]
 #endif
 
 #if NETCOREAPP
