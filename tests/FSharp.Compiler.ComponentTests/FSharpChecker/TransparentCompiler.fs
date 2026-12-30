@@ -1669,6 +1669,173 @@ let ``A custom document source that returns None reads the file from disk`` useT
         Assert.Equal("let onDisk = 1", text)
     }
 
+let private scriptsThatLoadEachOther =
+    [ "a.fsx", "#load \"b.fsx\"\nlet y = B.x"
+      "b.fsx", "module B\n#load \"c.fsx\"\nlet x = C.z"
+      "c.fsx", "module C\nlet z = 1" ]
+
+/// Writes a.fsx -> b.fsx -> c.fsx to disk.
+let private writeScriptsThatLoadEachOther () =
+    let directory = TestFramework.createTemporaryDirectory ()
+    let path name = Path.Combine(directory.FullName, name)
+    for name, text in scriptsThatLoadEachOther do
+        File.WriteAllText(path name, text)
+    path
+
+let private createCheckerReadingDisk useTransparentCompiler =
+    let getSource fileName = async { return if File.Exists fileName then Some(SourceText.ofString (File.ReadAllText fileName)) else None }
+    FSharpChecker.Create(useTransparentCompiler = useTransparentCompiler, documentSource = DocumentSource.Custom getSource)
+
+let private checkProjectOfA (checker: FSharpChecker) path =
+    async {
+        let script = path "a.fsx"
+        let! snapshot, _ = checker.GetProjectSnapshotFromScript(script, SourceTextNew.ofString (File.ReadAllText script))
+        let! results = checker.ParseAndCheckProject snapshot
+        return results.Diagnostics |> Array.map string |> Array.sort
+    }
+
+let private assertSameAsFreshChecker useTransparentCompiler checker path =
+    task {
+        let! expected = checkProjectOfA (createCheckerReadingDisk useTransparentCompiler) path
+        let! actual = checkProjectOfA checker path
+        Assert.Equal<string[]>(expected, actual)
+    }
+
+let private insertAfterFirstLine (text: string) (inserted: string) = text.Insert(text.IndexOf '\n' + 1, inserted)
+
+let private unresolvedReference = "#r \"DoesNotExist.dll\"\n"
+let private resolvedAndUnresolvedReferences = $"#r @\"{typeof<FactAttribute>.Assembly.Location}\"\n{unresolvedReference}"
+
+// https://github.com/dotnet/fsharp/issues/20750
+[<Theory>]
+[<InlineData(false, "b.fsx", true)>]
+[<InlineData(true, "b.fsx", true)>]
+[<InlineData(false, "c.fsx", true)>]
+[<InlineData(true, "c.fsx", true)>]
+[<InlineData(false, "b.fsx", false)>]
+[<InlineData(true, "b.fsx", false)>]
+[<InlineData(false, "c.fsx", false)>]
+[<InlineData(true, "c.fsx", false)>]
+let ``Script closure follows a change in a loaded file`` useTransparentCompiler editedFile addResolvedReference =
+    task {
+        let path = writeScriptsThatLoadEachOther ()
+        let checker = createCheckerReadingDisk useTransparentCompiler
+
+        do! assertSameAsFreshChecker useTransparentCompiler checker path
+
+        let originalText = File.ReadAllText(path editedFile)
+        let references = if addResolvedReference then resolvedAndUnresolvedReferences else unresolvedReference
+        File.WriteAllText(path editedFile, insertAfterFirstLine originalText references)
+        do! assertSameAsFreshChecker useTransparentCompiler checker path
+
+        File.WriteAllText(path editedFile, originalText)
+        do! assertSameAsFreshChecker useTransparentCompiler checker path
+    }
+
+[<Theory>]
+[<InlineData(false, "b.fsx", "#r \"DoesNotExist.dll\"\n", "c.fsx", "#r \"DoesNotExist.dll\"\n")>]
+[<InlineData(true, "b.fsx", "#r \"DoesNotExist.dll\"\n", "c.fsx", "#r \"DoesNotExist.dll\"\n")>]
+[<InlineData(false, "b.fsx", "#load \"missing1.fsx\"\n", "b.fsx", "#load \"missing2.fsx\"\n")>]
+[<InlineData(true, "b.fsx", "#load \"missing1.fsx\"\n", "b.fsx", "#load \"missing2.fsx\"\n")>]
+let ``Script closure diagnostics follow an edit that keeps their range`` useTransparentCompiler firstFile firstLine secondFile secondLine =
+    task {
+        let path = writeScriptsThatLoadEachOther ()
+        let checker = createCheckerReadingDisk useTransparentCompiler
+
+        let originalTexts = dict [ for name, _ in scriptsThatLoadEachOther -> name, File.ReadAllText(path name) ]
+        File.WriteAllText(path firstFile, insertAfterFirstLine originalTexts[firstFile] firstLine)
+        do! assertSameAsFreshChecker useTransparentCompiler checker path
+
+        File.WriteAllText(path firstFile, originalTexts[firstFile])
+        File.WriteAllText(path secondFile, insertAfterFirstLine originalTexts[secondFile] secondLine)
+        do! assertSameAsFreshChecker useTransparentCompiler checker path
+    }
+
+[<Theory>]
+[<InlineData(true)>]
+[<InlineData(false)>]
+let ``Script closure follows saving an edited buffer of a loaded file`` addResolvedReference =
+    task {
+        let path = writeScriptsThatLoadEachOther ()
+        let buffers = ConcurrentDictionary<string, string>()
+
+        let getSource fileName =
+            async {
+                match buffers.TryGetValue fileName with
+                | true, text -> return Some(SourceText.ofString text)
+                | _ -> return Some(SourceText.ofString (File.ReadAllText fileName))
+            }
+
+        let checker = FSharpChecker.Create(useTransparentCompiler = true, documentSource = DocumentSource.Custom getSource)
+        let! _ = checkProjectOfA checker path
+
+        let references = if addResolvedReference then resolvedAndUnresolvedReferences else unresolvedReference
+        let edited = insertAfterFirstLine (File.ReadAllText(path "b.fsx")) references
+        buffers[path "b.fsx"] <- edited
+        let! _ = checkProjectOfA checker path
+
+        File.WriteAllText(path "b.fsx", edited)
+        let! actual = checkProjectOfA checker path
+        let! expected = checkProjectOfA (createCheckerReadingDisk true) path
+        Assert.Contains("DoesNotExist.dll", String.concat "\n" expected)
+        Assert.Equal<string[]>(expected, actual)
+    }
+
+let private checkFileInProjectOfA (checker: FSharpChecker) path fileName =
+    async {
+        let script = path "a.fsx"
+        let! snapshot, _ = checker.GetProjectSnapshotFromScript(script, SourceTextNew.ofString (File.ReadAllText script))
+        let! _, answer = checker.ParseAndCheckFileInProject(path fileName, snapshot)
+        let diagnostics (results: FSharpCheckFileResults) = results.Diagnostics |> Array.map string |> Array.sort
+
+        match answer, checker.TryGetRecentCheckResultsForFile(path fileName, snapshot) with
+        | FSharpCheckFileAnswer.Succeeded results, Some(_, recentResults) ->
+            Assert.Equal<string[]>(diagnostics results, diagnostics recentResults)
+            return diagnostics results
+        | _ -> return failwith $"Check of {fileName} aborted or not recorded as recent"
+    }
+
+[<Theory>]
+[<InlineData(true, "#load \"missing.fsx\"\n")>]
+[<InlineData(false, "#load \"missing.fsx\"\n")>]
+[<InlineData(true, "#r \"DoesNotExist.dll\"\n")>]
+[<InlineData(false, "#r \"DoesNotExist.dll\"\n")>]
+let ``Script closure follows a loaded file changing on disk under an unchanged buffer`` checkFile insertedLine =
+    task {
+        let path = writeScriptsThatLoadEachOther ()
+        let bufferOfB = File.ReadAllText(path "b.fsx")
+
+        let getSource fileName =
+            async { return Some(SourceText.ofString (if fileName = path "b.fsx" then bufferOfB else File.ReadAllText fileName)) }
+
+        let createChecker () = FSharpChecker.Create(useTransparentCompiler = true, documentSource = DocumentSource.Custom getSource)
+        let check checker = if checkFile then checkFileInProjectOfA checker path "b.fsx" else checkProjectOfA checker path
+        let checker = createChecker ()
+        let! before = check checker
+
+        File.WriteAllText(path "b.fsx", insertAfterFirstLine bufferOfB insertedLine)
+        let! actual = check checker
+        let! expected = check (createChecker ())
+        Assert.NotEqual<string[]>(before, expected)
+        Assert.Equal<string[]>(expected, actual)
+    }
+
+[<Fact>]
+let ``Script closure is recomputed only when a loaded file changes`` () =
+    task {
+        let path = writeScriptsThatLoadEachOther ()
+        let checker = createCheckerReadingDisk true
+        let observe, check = recordEvents getFileNameKey
+        observe _.ScriptClosure checker
+
+        let! _ = checkProjectOfA checker path
+        let! _ = checkProjectOfA checker path
+        File.WriteAllText(path "b.fsx", "module B\n#load \"c.fsx\"\nlet x = C.z + 1")
+        let! _ = checkProjectOfA checker path
+
+        check "a.fsx" [ Requested; Started; Finished; Requested; Requested; Requested; Requested; Requested; Weakened; Requested; Started; Finished; Requested; Requested ]
+    }
+
 [<Fact>]
 let ``Parsing without cache and without project snapshot`` () =
     async {
