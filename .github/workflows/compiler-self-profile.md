@@ -38,7 +38,7 @@ safe-outputs:
   report-failure-as-issue: false
   noop:
     report-as-issue: false
-  # Strict mode fails detection on a threat verdict, so push_repo_memory does not persist the notes.
+  # Strict mode fails detection on a threat verdict or detector failure, so push_repo_memory does not persist the notes.
   threat-detection:
     continue-on-error: false
   create-pull-request:
