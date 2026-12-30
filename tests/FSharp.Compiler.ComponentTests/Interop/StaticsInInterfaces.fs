@@ -519,6 +519,20 @@ type Num(v: int) =
         CSharp """
 using Ops;
 
+class CsNum : IOps<CsNum>
+{
+    public readonly int Value;
+    public CsNum(int v) { Value = v; }
+    public static CsNum operator +(CsNum a, CsNum b) => new CsNum(a.Value + b.Value);
+    public static CsNum operator -(CsNum a) => new CsNum(-a.Value);
+    public static bool operator ==(CsNum a, CsNum b) => a.Value == b.Value;
+    public static bool operator !=(CsNum a, CsNum b) => a.Value != b.Value;
+    public static implicit operator CsNum(int x) => new CsNum(x);
+    public static explicit operator int(CsNum a) => a.Value;
+    public override bool Equals(object o) => o is CsNum n && n.Value == Value;
+    public override int GetHashCode() => Value;
+}
+
 static class Program
 {
     static T Add<T>(T a, T b) where T : IOps<T> => a + b;
@@ -531,6 +545,8 @@ static class Program
     {
         if (ToInt(Neg(Add(FromInt<Num>(3), new Num(4)))) != -7 || !Eq(new Num(1), new Num(1)) || Eq(new Num(1), new Num(2)))
             throw new System.Exception("incorrect value");
+        if (ToInt(Neg(Add(FromInt<CsNum>(3), new CsNum(4)))) != -7 || !Eq(new CsNum(1), new CsNum(1)))
+            throw new System.Exception("incorrect C# value");
     }
 }
 """
