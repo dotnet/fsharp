@@ -407,6 +407,32 @@ type Money() =
         generatedIds |> methodIdsOf "M:" |> shouldEqual (set [ "M:Docs.Money.op_Explicit(Docs.Money)~System.Int32" ])
         xmlDocSigs ["Docs"; "Money"] |> shouldEqual (set [ "M:Docs.Money.op_Explicit(Docs.Money)" ])
 
+    [<Fact>]
+    let ``XmlDocSig of methods with multi-dimensional array parameters falls back to the IDs of older XML files`` () =
+        let generatedIds, xmlDocSigs =
+            importWithoutInterfaceData """
+namespace Docs
+type Arrays() =
+    /// Rank 2.
+    static member Two(a: int[,]) = 0
+    /// Rank 3.
+    static member Three(a: int[,,]) = 0
+    /// Rank 2 to int.
+    static member op_Explicit(a: Arrays) : int[,] = Array2D.zeroCreate 0 0
+"""
+                // Older compilers wrote rank 'n' arrays as '[0:, 0:, ...]' with 'n - 1' dimensions and no '~ReturnType'.
+                (fun xml -> xml.Replace("[0:,0:,0:]", "[0:, 0:]").Replace("[0:,0:]", "[0:]").Replace("~System.Int32[0:]", ""))
+
+        generatedIds |> methodIdsOf "M:" |> shouldEqual (set [
+            "M:Docs.Arrays.Two(System.Int32[0:,0:])"
+            "M:Docs.Arrays.Three(System.Int32[0:,0:,0:])"
+            "M:Docs.Arrays.op_Explicit(Docs.Arrays)~System.Int32[0:,0:]" ])
+
+        xmlDocSigs ["Docs"; "Arrays"] |> shouldEqual (set [
+            "M:Docs.Arrays.Two(System.Int32[0:])"
+            "M:Docs.Arrays.Three(System.Int32[0:, 0:])"
+            "M:Docs.Arrays.op_Explicit(Docs.Arrays)" ])
+
 module Attributes =
     [<Fact>]
     let ``Emit conditional attributes`` () =

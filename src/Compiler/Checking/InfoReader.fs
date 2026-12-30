@@ -1328,16 +1328,19 @@ let rec GetXmlDocSigOfMethInfo (infoReader: InfoReader)  m (minfo: MethInfo) =
             let legacySig = "M:"+actualTypeName+"."+normalizedName+genericArity+argsEnc
             let docSig = legacySig + retTyEnc
 
-            // XML files written by older F# compilers have no '~ReturnType' suffix.
+            // XML files written by older F# compilers have no '~ReturnType' suffix and encode multi-dimensional arrays differently.
             let hasDoc xmlDocSig =
                 match ilminfo.DeclaringTyconRef with
                 | ERefNonLocal nlref -> (TryFindXmlDocByAssemblyNameAndSig infoReader nlref.Ccu.AssemblyName xmlDocSig).IsSome
                 | ERefLocal _ -> false
 
-            if retTyEnc <> "" && not (hasDoc docSig) && hasDoc legacySig then
-                Some (ccuFileName, legacySig)
-            else
-                Some (ccuFileName, docSig)
+            let legacySigs =
+                [ legacySig; XmlDocLegacyArrayEnc legacySig ] |> List.distinct |> List.filter (fun s -> s <> docSig)
+
+            match legacySigs with
+            | [] -> Some (ccuFileName, docSig)
+            | _ when hasDoc docSig -> Some (ccuFileName, docSig)
+            | _ -> Some (ccuFileName, legacySigs |> List.tryFind hasDoc |> Option.defaultValue docSig)
 
     | MethInfoWithModifiedReturnType(mi,_) -> GetXmlDocSigOfMethInfo infoReader m mi
     | DefaultStructCtor(g, ty) ->

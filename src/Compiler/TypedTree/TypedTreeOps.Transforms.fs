@@ -133,6 +133,17 @@ module internal XmlDocSignatures =
             + String.concat "," (List.map (typeEnc g (gtpsType, gtpsMethod)) argTys)
             + ")"
 
+    let private multiDimArrayEncRx =
+        System.Text.RegularExpressions.Regex(@"\[0:(,0:)+\]", System.Text.RegularExpressions.RegexOptions.Compiled)
+
+    let XmlDocLegacyArrayEnc (docSig: string) =
+        multiDimArrayEncRx.Replace(
+            docSig,
+            fun m ->
+                let rank = m.Groups[1].Captures.Count + 1
+                "[" + String.concat ", " (List.replicate (rank - 1) "0:") + "]"
+        )
+
     let private IsConversionOpName name =
         name = "op_Explicit" || name = "op_Implicit" || name = "op_CheckedExplicit"
 
