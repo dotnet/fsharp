@@ -1627,8 +1627,6 @@ and [<Sealed>] TcImports
 
     /// Waits until the ccus of a registered binary are registered too. The registering thread needs tciLock,
     /// so this must not run on behalf of a thread holding it.
-    /// Waits until the ccus of a registered binary are registered too. The registering thread needs tciLock,
-    /// so this must not run on behalf of a thread holding it.
     member _.AwaitCcuRegistration ilShortAssemName =
         async {
             match pendingCcus.TryGetValue ilShortAssemName with
@@ -1643,7 +1641,8 @@ and [<Sealed>] TcImports
             | _ -> ()
         }
 
-    member _.CcuRegistrationWaiters = ccuRegistrationWaiters.Value
+    member _.CcuRegistrationWaiters =
+        Threading.Volatile.Read &ccuRegistrationWaiters.contents
 
     member _.GetDllInfos() : ImportedBinary list =
         tciLock.AcquireLock(fun tcitok ->
