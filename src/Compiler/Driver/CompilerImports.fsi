@@ -133,6 +133,10 @@ type ImportedAssembly =
 #endif
       FSharpOptimizationData: InterruptibleLazy<LazyModuleInfo option> }
 
+type AvailableImportedAssembly =
+    | ResolvedImportedAssembly of ImportedAssembly * range
+    | UnresolvedImportedAssembly of string * range
+
 /// Tables of assembly resolutions
 [<Sealed>]
 type TcAssemblyResolutions =
@@ -220,6 +224,13 @@ type TcImports =
     member SystemRuntimeContainsType: string -> bool
 
     member internal Base: TcImports option
+
+    member internal RegisterAndImportReferencedAssemblies:
+        ctok: CompilationThreadToken * nms: AssemblyResolution list * ?onRegistered: (unit -> unit) ->
+            Async<AvailableImportedAssembly list>
+
+    /// The number of loads waiting for another load to register its ccus
+    member internal CcuRegistrationWaiters: int
 
     static member BuildFrameworkTcImports:
         TcConfigProvider * AssemblyResolution list * AssemblyResolution list -> Async<TcGlobals * TcImports>

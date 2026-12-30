@@ -1520,6 +1520,25 @@ and [<Sealed>] TcImports
     let actsForTciLockHolder () =
         tciLock.IsHeldByCurrentThread || fixingUpOrphans.Value
 
+    /// Names this logical flow is loading; a lookup from inside such a load must not wait for the load itself
+    let loadingInThisFlow = Threading.AsyncLocal<string list voption>()
+
+    let isLoadingInThisFlow name =
+        match loadingInThisFlow.Value with
+        | ValueSome names -> List.contains name names
+        | ValueNone -> false
+
+    let whileLoadingInThisFlow name f =
+        let outer = loadingInThisFlow.Value
+        loadingInThisFlow.Value <- ValueSome(name :: ValueOption.defaultValue [] outer)
+
+        try
+            f ()
+        finally
+            loadingInThisFlow.Value <- outer
+
+    let ccuRegistrationWaiters = ref 0
+
     let availableToOptionalCcu =
         function
         | ResolvedCcu ccu -> Some ccu
@@ -1608,10 +1627,23 @@ and [<Sealed>] TcImports
 
     /// Waits until the ccus of a registered binary are registered too. The registering thread needs tciLock,
     /// so this must not run on behalf of a thread holding it.
-    member _.WaitForCcuRegistration ilShortAssemName =
-        match pendingCcus.TryGetValue ilShortAssemName with
-        | true, registered -> registered.Wait()
-        | _ -> ()
+    /// Waits until the ccus of a registered binary are registered too. The registering thread needs tciLock,
+    /// so this must not run on behalf of a thread holding it.
+    member _.AwaitCcuRegistration ilShortAssemName =
+        async {
+            match pendingCcus.TryGetValue ilShortAssemName with
+            | true, registered ->
+                Threading.Interlocked.Increment &ccuRegistrationWaiters.contents |> ignore
+
+                try
+                    let! _ = Async.AwaitWaitHandle registered.WaitHandle
+                    ()
+                finally
+                    Threading.Interlocked.Decrement &ccuRegistrationWaiters.contents |> ignore
+            | _ -> ()
+        }
+
+    member _.CcuRegistrationWaiters = ccuRegistrationWaiters.Value
 
     member _.GetDllInfos() : ImportedBinary list =
         tciLock.AcquireLock(fun tcitok ->
@@ -2787,27 +2819,30 @@ and [<Sealed>] TcImports
                 }
 
             if not (tcImports.TryRegisterDll(ilShortAssemName, dllinfo)) then
-                if not (actsForTciLockHolder ()) then
-                    tcImports.WaitForCcuRegistration ilShortAssemName
+                let awaitRegistration =
+                    not (actsForTciLockHolder () || isLoadingInThisFlow ilShortAssemName)
 
-                let phase2 () =
-                    [ tcImports.FindCcuInfo(ctok, m, ilShortAssemName, lookupOnly = true) ]
+                async {
+                    if awaitRegistration then
+                        do! tcImports.AwaitCcuRegistration ilShortAssemName
 
-                async { return phase2 () }
+                    return [ tcImports.FindCcuInfo(ctok, m, ilShortAssemName, lookupOnly = true) ]
+                }
             else
                 let phase2 =
                     try
-                        if assemblyData.HasAnyFSharpSignatureDataAttribute then
-                            if not assemblyData.HasMatchingFSharpSignatureDataAttribute then
-                                errorR (Error(FSComp.SR.buildDifferentVersionMustRecompile fileName, m))
-                                tcImports.PrepareToImportReferencedILAssembly(ctok, m, fileName, dllinfo, ?shared = shared)
+                        whileLoadingInThisFlow ilShortAssemName (fun () ->
+                            if assemblyData.HasAnyFSharpSignatureDataAttribute then
+                                if not assemblyData.HasMatchingFSharpSignatureDataAttribute then
+                                    errorR (Error(FSComp.SR.buildDifferentVersionMustRecompile fileName, m))
+                                    tcImports.PrepareToImportReferencedILAssembly(ctok, m, fileName, dllinfo, ?shared = shared)
+                                else
+                                    try
+                                        tcImports.PrepareToImportReferencedFSharpAssembly(ctok, m, fileName, dllinfo, ?shared = shared)
+                                    with e ->
+                                        error (Error(FSComp.SR.buildErrorOpeningBinaryFile (fileName, e.Message), m))
                             else
-                                try
-                                    tcImports.PrepareToImportReferencedFSharpAssembly(ctok, m, fileName, dllinfo, ?shared = shared)
-                                with e ->
-                                    error (Error(FSComp.SR.buildErrorOpeningBinaryFile (fileName, e.Message), m))
-                        else
-                            tcImports.PrepareToImportReferencedILAssembly(ctok, m, fileName, dllinfo, ?shared = shared)
+                                tcImports.PrepareToImportReferencedILAssembly(ctok, m, fileName, dllinfo, ?shared = shared))
                     finally
                         tcImports.CompleteCcuRegistration ilShortAssemName
 
@@ -2917,7 +2952,9 @@ and [<Sealed>] TcImports
                 if not (tryFile onRegistered dllPath) then
                     tryFile onRegistered (assemblyName + ".exe") |> ignore
 
-            if actsForTciLockHolder () then
+            if isLoadingInThisFlow assemblyName then
+                ()
+            elif actsForTciLockHolder () then
                 load ignore
             else
                 // Held only until the load registers its ccus: fixing up their references can look up further
@@ -2935,11 +2972,11 @@ and [<Sealed>] TcImports
 
                 try
                     if not (tcImports.IsAlreadyRegistered assemblyName) then
-                        load release
+                        whileLoadingInThisFlow assemblyName (fun () -> load release)
                 finally
                     release ()
 
-                tcImports.WaitForCcuRegistration assemblyName
+                tcImports.AwaitCcuRegistration assemblyName |> Async.RunSynchronously
 
 #if !NO_TYPEPROVIDERS
     member tcImports.TryFindProviderGeneratedAssemblyByName(ctok, assemblyName: string) : Assembly option =

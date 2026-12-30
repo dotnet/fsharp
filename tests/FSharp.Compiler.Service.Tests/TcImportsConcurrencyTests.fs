@@ -203,7 +203,7 @@ let ``Concurrent loads of two files whose assemblies refer to each other's file 
         let lib = copyAs (compileLibrary dir "Bar" "module Bar\nlet f (t: Baz.T) = t.X\n" [ baz ]) dir "Foo.dll"
         copyAs (compileLibrary dir "Qux" "module Qux\nlet f (t: Foo.T) = t.X\n" [ foo ]) dir "Baz.dll" |> ignore
         let registered = new Barrier(2)
-        let imported = ConcurrentDictionary<string, unit>()
+        let imported = ConcurrentDictionary<string, bool>()
 
         // Each file's first import waits, once registering, until the other's is registering too
         let loader =
@@ -211,8 +211,8 @@ let ``Concurrent loads of two files whose assemblies refer to each other's file 
                 member _.TryLoad assemblyFileName =
                     let file = Path.GetFileName assemblyFileName
 
-                    if (file = "Foo.dll" || file = "Baz.dll") && imported.TryAdd(file, ()) then
-                        registered.SignalAndWait(TimeSpan.FromSeconds 5.) |> ignore
+                    if (file = "Foo.dll" || file = "Baz.dll") && imported.TryAdd(file, false) then
+                        imported[file] <- registered.SignalAndWait(TimeSpan.FromSeconds 5.)
 
                     None }
 
@@ -221,49 +221,65 @@ let ``Concurrent loads of two files whose assemblies refer to each other's file 
         runWithReadBarrier [] 1 [ for name in [ "Foo"; "Baz" ] -> fun () -> findCcu tcImports name |> ignore ]
         |> ignore
 
+        Assert.True(imported.Count = 2 && Seq.forall id imported.Values, "the imports did not overlap")
         Assert.Equal(1, importCount tcImports "Bar")
         Assert.Equal(1, importCount tcImports "Qux"))
+
+/// Imports over lib/Foo.dll that call onImport while registering Foo.dll, with its resolutions and an explicit and implicit load
+let private overFoo dir (onImport: TcImports -> unit) =
+    let lib = copyAs (compileLibrary dir "Foo" "module Foo\ntype T = { X: int }\n" []) dir "Foo.dll"
+    let imports = ref Unchecked.defaultof<TcImports>
+
+    let loader =
+        { new IXmlDocumentationInfoLoader with
+            member _.TryLoad assemblyFileName =
+                if Path.GetFileName assemblyFileName = "Foo.dll" then
+                    onImport imports.Value
+
+                None }
+
+    let tcConfig, tcGlobals, tcImports =
+        buildOver lib (fun builder -> builder.xmlDocInfoLoader <- Some loader)
+
+    imports.Value <- tcImports
+    let ctok = CompilationThreadToken()
+    let tcEnv, _ = FSharp.Compiler.ParseAndCheckInputs.GetInitialTcEnv("Test", range0, tcConfig, tcImports, tcGlobals)
+
+    let resolutions () =
+        tcImports.ResolveAssemblyReference(
+            ctok,
+            AssemblyReference(range0, Path.Combine(lib, "Foo.dll"), None),
+            ResolveAssemblyReferenceMode.ReportErrors
+        )
+
+    let explicitLoad () =
+        let _, asms = RequireReferences(ctok, tcImports, tcEnv, "Test", resolutions ())
+        (List.exactlyOne asms).FSharpViewOfMetadata
+
+    let implicitLoad () =
+        match findCcu tcImports "Foo" with
+        | ResolvedCcu ccu -> ccu
+        | UnresolvedCcu n -> failwith $"{n} was not resolved"
+
+    tcImports, resolutions, explicitLoad, implicitLoad
+
+let private waitingForCcuRegistration (tcImports: TcImports) =
+    SpinWait.SpinUntil((fun () -> tcImports.CcuRegistrationWaiters > 0), TimeSpan.FromSeconds 30.)
 
 [<Theory>]
 [<InlineData(true)>]
 [<InlineData(false)>]
 let ``Concurrent explicit and implicit loads of one assembly resolve to the same ccu`` (explicitFirst: bool) =
     withTempDir (fun dir ->
-        let lib = copyAs (compileLibrary dir "Foo" "module Foo\ntype T = { X: int }\n" []) dir "Foo.dll"
         let firstImporting = new ManualResetEventSlim()
-        let secondDone = new ManualResetEventSlim()
+        let secondWaited = ref false
 
-        // The first load to import Foo.dll waits between registering its binary and its ccu for the second to finish
-        let loader =
-            { new IXmlDocumentationInfoLoader with
-                member _.TryLoad assemblyFileName =
-                    if Path.GetFileName assemblyFileName = "Foo.dll" && not firstImporting.IsSet then
-                        firstImporting.Set()
-                        secondDone.Wait(TimeSpan.FromSeconds 2.) |> ignore
-
-                    None }
-
-        let tcConfig, tcGlobals, tcImports =
-            buildOver lib (fun builder -> builder.xmlDocInfoLoader <- Some loader)
-
-        let ctok = CompilationThreadToken()
-        let tcEnv, _ = FSharp.Compiler.ParseAndCheckInputs.GetInitialTcEnv("Test", range0, tcConfig, tcImports, tcGlobals)
-
-        let explicitLoad () =
-            let resolutions =
-                tcImports.ResolveAssemblyReference(
-                    ctok,
-                    AssemblyReference(range0, Path.Combine(lib, "Foo.dll"), None),
-                    ResolveAssemblyReferenceMode.ReportErrors
-                )
-
-            let _, asms = RequireReferences(ctok, tcImports, tcEnv, "Test", resolutions)
-            (List.exactlyOne asms).FSharpViewOfMetadata
-
-        let implicitLoad () =
-            match findCcu tcImports "Foo" with
-            | ResolvedCcu ccu -> ccu
-            | UnresolvedCcu n -> failwith $"{n} was not resolved"
+        // The first load to import Foo.dll waits between registering its binary and its ccu for the second to wait for it
+        let tcImports, _, explicitLoad, implicitLoad =
+            overFoo dir (fun tcImports ->
+                if not firstImporting.IsSet then
+                    firstImporting.Set()
+                    secondWaited.Value <- waitingForCcuRegistration tcImports)
 
         let first, second =
             if explicitFirst then
@@ -273,14 +289,61 @@ let ``Concurrent explicit and implicit loads of one assembly resolve to the same
 
         let firstLoad = Task.Run first
         Assert.True(firstImporting.Wait(TimeSpan.FromSeconds 30.), "the first load did not import Foo.dll")
+        let secondLoad = Task.Run second
 
-        let secondLoad =
-            Task.Run(fun () ->
-                try
-                    second ()
-                finally
-                    secondDone.Set())
-
+        Assert.True(Task.WaitAll([| firstLoad :> Task; secondLoad |], TimeSpan.FromSeconds 60.), "the loads did not finish")
+        Assert.True(secondWaited.Value, "the second load did not wait for the first to register Foo")
         Assert.Same(firstLoad.Result, secondLoad.Result)
         Assert.Equal(1, importCount tcImports "Foo")
         Assert.True(tcImports.DllTable.ContainsKey "Foo"))
+
+[<Theory>]
+[<InlineData(true)>]
+[<InlineData(false)>]
+let ``A load that looks up its own assembly while registering it returns`` (isExplicit: bool) =
+    withTempDir (fun dir ->
+        let tcImports, _, explicitLoad, implicitLoad =
+            overFoo dir (fun tcImports -> findCcu tcImports "Foo" |> ignore)
+
+        let run = if isExplicit then explicitLoad else implicitLoad
+        let load = Task.Run run
+
+        Assert.True(load.Wait(TimeSpan.FromSeconds 30.), "the load did not return")
+        Assert.Equal(1, importCount tcImports "Foo"))
+
+[<Fact>]
+let ``Cancelling an explicit load waiting for another load to register the assembly returns`` () =
+    withTempDir (fun dir ->
+        let firstImporting = new ManualResetEventSlim()
+        let releaseFirst = new ManualResetEventSlim()
+
+        let tcImports, resolutions, _, implicitLoad =
+            overFoo dir (fun _ ->
+                if not firstImporting.IsSet then
+                    firstImporting.Set()
+                    releaseFirst.Wait(TimeSpan.FromSeconds 60.) |> ignore)
+
+        let firstLoad = Task.Run implicitLoad
+        Assert.True(firstImporting.Wait(TimeSpan.FromSeconds 30.), "the first load did not import Foo.dll")
+
+        use cts = new CancellationTokenSource()
+
+        let explicitLoad =
+            Async.StartAsTask(
+                tcImports.RegisterAndImportReferencedAssemblies(CompilationThreadToken(), resolutions ()),
+                cancellationToken = cts.Token
+            )
+
+        Assert.True(waitingForCcuRegistration tcImports, "the explicit load did not wait for the first to register Foo")
+        cts.Cancel()
+
+        let returned =
+            try
+                explicitLoad.Wait(TimeSpan.FromSeconds 10.)
+            with :? AggregateException ->
+                true
+
+        releaseFirst.Set()
+        Assert.True(returned, "the cancelled load did not return")
+        Assert.True(explicitLoad.IsCanceled)
+        Assert.True(firstLoad.Wait(TimeSpan.FromSeconds 30.), "the first load did not finish"))
