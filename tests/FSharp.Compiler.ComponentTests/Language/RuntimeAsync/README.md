@@ -15,6 +15,7 @@ Produces cold, cancellable `Async2<'T>` computations. The cancellation token is 
 Produces `IAsyncEnumerable<'T>` using `__runtimeAsyncSequence`.
 
 * `let!` and `do!` accept tasks, value tasks, custom awaitables, `async2` and `Async` computations, and `CancellationToken -> Task` factories. Cold sources receive the enumeration's cancellation token.
+* The driver enumerator checks the cancellation token before each step, outside the sequence body. A `try/with` in the body cannot catch this cancellation; disposal runs the pending `finally` blocks.
 * `for` and `yield!` accept both `seq<'T>` and `IAsyncEnumerable<'T>`.
 * One driver enumerator runs nested `yield!` sources in a loop, so deep recursion does not grow the call stack.
 * A `yield!` in tail position (`YieldFromFinal`) hands off to the new source and releases the enumerator it came from. A `yield!` that isn't in tail position keeps its parent enumerator until the nested source finishes.
