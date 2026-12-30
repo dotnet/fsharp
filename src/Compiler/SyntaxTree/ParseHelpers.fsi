@@ -247,6 +247,9 @@ val mkSynUnionCase:
     (PreXmlDoc * range) ->
         SynUnionCase
 
+val mkSynUnionOrEnumRepr:
+    mStart: range -> access: SynAccess option -> cases: Choice<SynEnumCase, SynUnionCase> list -> SynTypeDefnSimpleRepr
+
 val mkAutoPropDefn:
     mVal: range ->
     access: SynAccess option ->
