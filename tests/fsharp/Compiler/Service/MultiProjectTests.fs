@@ -248,6 +248,10 @@ namespace CSharpTest
             OtherOptions = Array.append fsOptions.OtherOptions [|"""-r:Z:\csharp_test.dll"""|]
             ReferencedProjects = [|csRefProj|] }
 
+    // Not the shared checker: tests running in parallel would evict the builder whose reuse these tests observe
+    let private stampReuseChecker =
+        FSharpChecker.Create(projectCacheSize = 10, useTransparentCompiler = CompilerAssert.UseTransparentCompiler)
+
     let private checkUsesCSharpClass (options: FSharpProjectOptions) =
         let fsText =
             """
@@ -261,7 +265,7 @@ let test() =
             |> SourceText.ofString
 
         match
-            CompilerAssert.Checker.ParseAndCheckFileInProject("test.fs", 0, fsText, options)
+            stampReuseChecker.ParseAndCheckFileInProject("test.fs", 0, fsText, options)
             |> Async.RunSynchronouslyImmediate
             |> snd
         with
