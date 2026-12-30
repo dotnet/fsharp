@@ -3,7 +3,7 @@
 module Neg46
 
 type System.Random with
-       do printn "hello"
+       do printfn "hello"
        static member Factory() = 1
 
 type System.Random with

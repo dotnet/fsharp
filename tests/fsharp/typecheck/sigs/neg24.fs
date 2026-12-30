@@ -79,20 +79,20 @@ module ListPositive2 =
     // checks the statement without an expected type and then checks if the type of the resulting
     // expression has type 'unit'.
     let v3a =
-        [ printn "hello"
+        [ printfn "hello"
           if true then 1 else 2  // implicit yield enabled
         ]
 
     // In this example, implicit yield is enabled even though there is an explicit 'yield!'
     // This is because using 'yield!' is the only way to yield anything
     let v3b =
-        [ printn "hello"
+        [ printfn "hello"
           if true then 1 else 2
           yield! [] ]
 
     // This example checks subsumption is permitted when using implicit yield
     let v3c : obj list =
-        [ printn "hello"
+        [ printfn "hello"
           if true then 1 else obj() ]
 
     // Another check that implicit yield is enabled , even though there is a `yield!`
@@ -109,7 +109,7 @@ module ListPositive2 =
     // Another check that implicit yield is enabled
     let v3f =
         [ if true then
-            printn "hello"
+            printfn "hello"
             1
           else
             2 ]
@@ -119,14 +119,14 @@ module ListPositive2 =
         [ if true then
             1
           else
-            printn "hello"
+            printfn "hello"
             2 ]
 
     // Another check that implicit yield is enabled
     let v3h =
         [ for i in 1 .. 10 do
              10
-             printn "hello" ]
+             printfn "hello" ]
 
     // Another check that implicit yield is enabled
     let v5 =
@@ -134,13 +134,13 @@ module ListPositive2 =
 
     // Another check that implicit yield is enabled
     let v5a =
-        [ printn "hello";
+        [ printfn "hello";
           if true then 1 ]
 
     // Another check that implicit yield is enabled
     let v5b =
         [ if true then
-            printn "hello"
+            printfn "hello"
             1
         ]
 
@@ -152,21 +152,21 @@ module ArrayPositive2 =
         [| if true then 1 |]
 
     let l10 =
-        [ printn "hello"; yield 1; yield 2 ] // expect ok - the printfn has type unit and is not interpreted as a yield
+        [ printfn "hello"; yield 1; yield 2 ] // expect ok - the printfn has type unit and is not interpreted as a yield
 
     // simple case of explicit yield
     let l12 : int list =
-        [ printn "hello"
+        [ printfn "hello"
           if true then yield 1 else yield 2 ]
 
     // check subsumption is allowed when using explicit yield
     let l13 : obj list =
-        [ printn "hello"
+        [ printfn "hello"
           if true then yield 1 else yield 2 ]
 
     // check subsumption is allowed when using explicit yield
     let l14 : obj list =
-        [ printn "hello"
+        [ printfn "hello"
           if true then yield 1 ]
 
 module SeqPositive2 =
@@ -207,26 +207,26 @@ module BuilderPositive2 =
 
     let v3a =
         list {
-          printn "hello"
+          printfn "hello"
           if true then 1 else 2  // implicit yield enabled
         }
 
     let v3ay =
         list {
-          printn "hello"
+          printfn "hello"
           if true then yield 1 else yield 2  // equivalent explicit yield
         }
 
     let v3b =
         list {
-          printn "hello"
+          printfn "hello"
           if true then 1 else 2 // implicit yield, even though there is a `yield!`
           yield! empty
         }
 
     let v3bc =
         list {
-          printn "hello"
+          printfn "hello"
           if true then yield 1 else yield 2 // equivalent explicit yield
           yield! empty
         }
@@ -264,7 +264,7 @@ module BuilderPositive2 =
     let v3f =
         list {
           if true then
-            printn "hello"
+            printfn "hello"
             1
           else 2
         }
@@ -274,7 +274,7 @@ module BuilderPositive2 =
           if true then
             1
           else
-            printn "hello"
+            printfn "hello"
             2
         }
 
@@ -285,23 +285,23 @@ module BuilderPositive2 =
 
     let v5a =
         list {
-          printn "hello";
+          printfn "hello";
           if true then 1
         }
 
     let v5b =
         list {
           if true then
-            printn "hello"
+            printfn "hello"
             1
         }
 
 module ListNegative2 =
     let v4 = [ if true then 1 else yield 2 ] // expect warning about "1" being ignored. There is a 'yield' so statements are statements.
     let l11 = [ 4; yield 1; yield 2 ] // expect warning about "1" being ignored. There is a 'yield' so statements are statements.
-    let l9 = [ printn "hello"; 1; 2 ] // Note, this is interpreted as a "SimpleSemicolonSequence", so we get "All elements of a list must be implicitly convertible to the type of the first element, which here is 'unit'. This element..."
+    let l9 = [ printfn "hello"; 1; 2 ] // Note, this is interpreted as a "SimpleSemicolonSequence", so we get "All elements of a list must be implicitly convertible to the type of the first element, which here is 'unit'. This element..."
     let v3a : unit list =
-        [ printn "hello"
+        [ printfn "hello"
           if true then 1 else 2 ]
 
 module ArrayNegative2 =
@@ -327,13 +327,13 @@ module BuilderNegative2 =
 
     let v3c : L<obj>  =
         list {
-          printn "hello"
+          printfn "hello"
           if true then 1 else obj()
         }
 
     let v3c : L<obj>  =
         list {
-          printn "hello"
+          printfn "hello"
           if true then yield 1 else obj()
         }
 

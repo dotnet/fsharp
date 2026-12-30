@@ -2,7 +2,7 @@
 module Test
 
 type DoBindingInClassWithoutImplicitCtor =
-  static do printn "hello"
+  static do printfn "hello"
 
 type StaticLetBindingInClassWithoutImplicitCtor =
   static let x = 1
@@ -11,7 +11,7 @@ type LetBindingInClassWithoutImplicitCtor =
   let x = 1
 
 type DoBindingInClassWithoutImplicitCtor =
-  do printn "hello"
+  do printfn "hello"
 
 type LetAfterMember() =
   member x.P  = 1
