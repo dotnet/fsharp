@@ -1497,13 +1497,12 @@ type internal TransparentCompiler
         )
 
     /// Like fsc, deduplicates the module name against all preceding files: graph dependencies miss independent files.
-    let deduplicateModuleName (projectSnapshot: ProjectSnapshotBase<FSharpParsedFile>) (index: FileIndex) =
-        let moduleNamesDictOfPrecedingFiles =
-            projectSnapshot.SourceFiles
-            |> Array.take index
-            |> Array.fold (fun dict file -> DeduplicateParsedInputModuleName dict file.ParsedInput |> snd) Map.empty
-
-        DeduplicateParsedInputModuleName moduleNamesDictOfPrecedingFiles projectSnapshot.SourceFiles[index].ParsedInput
+    let deduplicateModuleNames (projectSnapshot: ProjectSnapshotBase<FSharpParsedFile>) =
+        (Map.empty, projectSnapshot.SourceFiles)
+        ||> Array.mapFold (fun dict file ->
+            let input, dict = DeduplicateParsedInputModuleName dict file.ParsedInput
+            (input, dict), dict)
+        |> fst
 
     let ComputeTcIntermediate
         (projectSnapshot: ProjectSnapshotBase<FSharpParsedFile>)
@@ -1512,6 +1511,7 @@ type internal TransparentCompiler
         (nodeToCheck: NodeToTypeCheck)
         bootstrapInfo
         (prevTcInfo: TcInfo)
+        (input: ParsedInput, moduleNamesDict: ModuleNamesDict)
         =
 
         ignore dependencyGraph
@@ -1533,7 +1533,6 @@ type internal TransparentCompiler
 
                 let file = projectSnapshot.SourceFiles[index]
 
-                let input = file.ParsedInput
                 let fileName = file.FileName
 
                 use _ =
@@ -1580,8 +1579,6 @@ type internal TransparentCompiler
                     file.ParseDiagnostics
                     |> Array.exists (fun diagnostic -> diagnostic.Severity = FSharpDiagnosticSeverity.Error)
 
-                let input, moduleNamesDict = deduplicateModuleName projectSnapshot index
-
                 //let! ct = NodeCode.CancellationToken
 
                 try
@@ -1620,13 +1617,22 @@ type internal TransparentCompiler
             }
         )
 
-    let processGraphNode projectSnapshot bootstrapInfo dependencyFiles collectSinks (fileNode: NodeToTypeCheck) tcInfo =
+    let processGraphNode
+        projectSnapshot
+        bootstrapInfo
+        dependencyFiles
+        collectSinks
+        (deduplicatedInputs: (ParsedInput * ModuleNamesDict) array)
+        (fileNode: NodeToTypeCheck)
+        tcInfo
+        =
         // TODO: should this be node?
         async {
             match fileNode with
             | NodeToTypeCheck.PhysicalFile index ->
 
-                let! tcIntermediate = ComputeTcIntermediate projectSnapshot dependencyFiles index fileNode bootstrapInfo tcInfo
+                let! tcIntermediate =
+                    ComputeTcIntermediate projectSnapshot dependencyFiles index fileNode bootstrapInfo tcInfo deduplicatedInputs[index]
 
                 let (Finisher(node = node; finisher = finisher)) = tcIntermediate.finisher
 
@@ -1671,7 +1677,7 @@ type internal TransparentCompiler
                         fileNode,
                         (fun tcInfo ->
 
-                            let parsedInput, _ = deduplicateModuleName projectSnapshot index
+                            let parsedInput, _ = deduplicatedInputs[index]
                             let prefixPathOpt = None
                             // Retrieve the type-checked signature information and add it to the TcEnvFromImpls.
                             let partialResult, tcState =
@@ -1822,7 +1828,7 @@ type internal TransparentCompiler
                 let! results, tcInfo =
                     processTypeCheckingGraph
                         graph
-                        (processGraphNode projectSnapshot bootstrapInfo dependencyFiles false)
+                        (processGraphNode projectSnapshot bootstrapInfo dependencyFiles false (deduplicateModuleNames projectSnapshot))
                         bootstrapInfo.InitialTcInfo
                         (getStandInPositions projectSnapshot dependencyFiles)
 
@@ -2012,7 +2018,7 @@ type internal TransparentCompiler
                 let! results, tcInfo =
                     processTypeCheckingGraph
                         graph
-                        (processGraphNode projectSnapshot bootstrapInfo dependencyFiles true)
+                        (processGraphNode projectSnapshot bootstrapInfo dependencyFiles true (deduplicateModuleNames projectSnapshot))
                         bootstrapInfo.InitialTcInfo
                         Map.empty
 
@@ -2043,7 +2049,7 @@ type internal TransparentCompiler
             let! results, tcInfo =
                 processTypeCheckingGraph
                     graph
-                    (processGraphNode projectSnapshot bootstrapInfo dependencyFiles false)
+                    (processGraphNode projectSnapshot bootstrapInfo dependencyFiles false (deduplicateModuleNames projectSnapshot))
                     bootstrapInfo.InitialTcInfo
                     (getStandInPositions projectSnapshot dependencyFiles)
 
