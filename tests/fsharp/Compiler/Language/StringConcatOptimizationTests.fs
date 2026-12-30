@@ -33,7 +33,9 @@ let test1 () =
   {
     
     .maxstack  7
-    .locals init (int32 V_0)
+    .locals init (int32 V_0,
+             int32 V_1,
+             int32 V_2)
     IL_0000:  ldc.i4.1
     IL_0001:  stloc.0
     IL_0002:  call       class [mscorlib]System.Collections.Generic.List`1<int32> Test::get_arr()
@@ -48,12 +50,12 @@ let test1 () =
                                                                 string,
                                                                 string)
     IL_0029:  ldc.i4.2
-    IL_002a:  stloc.0
+    IL_002a:  stloc.1
     IL_002b:  call       class [mscorlib]System.Collections.Generic.List`1<int32> Test::get_arr()
     IL_0030:  ldc.i4.2
     IL_0031:  callvirt   instance void class [mscorlib]System.Collections.Generic.List`1<int32>::Add(!0)
     IL_0036:  ldstr      "_"
-    IL_003b:  ldloca.s   V_0
+    IL_003b:  ldloca.s   V_1
     IL_003d:  constrained. [mscorlib]System.Int32
     IL_0043:  callvirt   instance string [mscorlib]System.Object::ToString()
     IL_0048:  ldstr      "_"
@@ -61,12 +63,12 @@ let test1 () =
                                                                 string,
                                                                 string)
     IL_0052:  ldc.i4.3
-    IL_0053:  stloc.0
+    IL_0053:  stloc.2
     IL_0054:  call       class [mscorlib]System.Collections.Generic.List`1<int32> Test::get_arr()
     IL_0059:  ldc.i4.3
     IL_005a:  callvirt   instance void class [mscorlib]System.Collections.Generic.List`1<int32>::Add(!0)
     IL_005f:  ldstr      "_"
-    IL_0064:  ldloca.s   V_0
+    IL_0064:  ldloca.s   V_2
     IL_0066:  constrained. [mscorlib]System.Int32
     IL_006c:  callvirt   instance string [mscorlib]System.Object::ToString()
     IL_0071:  ldstr      "_"
@@ -87,7 +89,10 @@ let test2 () =
   {
     
     .maxstack  8
-    .locals init (int32 V_0)
+    .locals init (int32 V_0,
+             int32 V_1,
+             int32 V_2,
+             int32 V_3)
     IL_0000:  ldc.i4.1
     IL_0001:  stloc.0
     IL_0002:  call       class [mscorlib]System.Collections.Generic.List`1<int32> Test::get_arr()
@@ -102,12 +107,12 @@ let test2 () =
                                                                 string,
                                                                 string)
     IL_0029:  ldc.i4.2
-    IL_002a:  stloc.0
+    IL_002a:  stloc.1
     IL_002b:  call       class [mscorlib]System.Collections.Generic.List`1<int32> Test::get_arr()
     IL_0030:  ldc.i4.2
     IL_0031:  callvirt   instance void class [mscorlib]System.Collections.Generic.List`1<int32>::Add(!0)
     IL_0036:  ldstr      "_"
-    IL_003b:  ldloca.s   V_0
+    IL_003b:  ldloca.s   V_1
     IL_003d:  constrained. [mscorlib]System.Int32
     IL_0043:  callvirt   instance string [mscorlib]System.Object::ToString()
     IL_0048:  ldstr      "_"
@@ -115,12 +120,12 @@ let test2 () =
                                                                 string,
                                                                 string)
     IL_0052:  ldc.i4.3
-    IL_0053:  stloc.0
+    IL_0053:  stloc.2
     IL_0054:  call       class [mscorlib]System.Collections.Generic.List`1<int32> Test::get_arr()
     IL_0059:  ldc.i4.3
     IL_005a:  callvirt   instance void class [mscorlib]System.Collections.Generic.List`1<int32>::Add(!0)
     IL_005f:  ldstr      "_"
-    IL_0064:  ldloca.s   V_0
+    IL_0064:  ldloca.s   V_2
     IL_0066:  constrained. [mscorlib]System.Int32
     IL_006c:  callvirt   instance string [mscorlib]System.Object::ToString()
     IL_0071:  ldstr      "_"
@@ -128,12 +133,12 @@ let test2 () =
                                                                 string,
                                                                 string)
     IL_007b:  ldc.i4.4
-    IL_007c:  stloc.0
+    IL_007c:  stloc.3
     IL_007d:  call       class [mscorlib]System.Collections.Generic.List`1<int32> Test::get_arr()
     IL_0082:  ldc.i4.4
     IL_0083:  callvirt   instance void class [mscorlib]System.Collections.Generic.List`1<int32>::Add(!0)
     IL_0088:  ldstr      "_"
-    IL_008d:  ldloca.s   V_0
+    IL_008d:  ldloca.s   V_3
     IL_008f:  constrained. [mscorlib]System.Int32
     IL_0095:  callvirt   instance string [mscorlib]System.Object::ToString()
     IL_009a:  ldstr      "_"
@@ -155,7 +160,11 @@ let test3 () =
   {
     
     .maxstack  8
-    .locals init (int32 V_0)
+    .locals init (int32 V_0,
+             int32 V_1,
+             int32 V_2,
+             int32 V_3,
+             int32 V_4)
     IL_0000:  ldc.i4.5
     IL_0001:  newarr     [mscorlib]System.String
     IL_0006:  dup
@@ -177,12 +186,12 @@ let test3 () =
     IL_0036:  dup
     IL_0037:  ldc.i4.1
     IL_0038:  ldc.i4.2
-    IL_0039:  stloc.0
+    IL_0039:  stloc.1
     IL_003a:  call       class [mscorlib]System.Collections.Generic.List`1<int32> Test::get_arr()
     IL_003f:  ldc.i4.2
     IL_0040:  callvirt   instance void class [mscorlib]System.Collections.Generic.List`1<int32>::Add(!0)
     IL_0045:  ldstr      "_"
-    IL_004a:  ldloca.s   V_0
+    IL_004a:  ldloca.s   V_1
     IL_004c:  constrained. [mscorlib]System.Int32
     IL_0052:  callvirt   instance string [mscorlib]System.Object::ToString()
     IL_0057:  ldstr      "_"
@@ -193,12 +202,12 @@ let test3 () =
     IL_0066:  dup
     IL_0067:  ldc.i4.2
     IL_0068:  ldc.i4.3
-    IL_0069:  stloc.0
+    IL_0069:  stloc.2
     IL_006a:  call       class [mscorlib]System.Collections.Generic.List`1<int32> Test::get_arr()
     IL_006f:  ldc.i4.3
     IL_0070:  callvirt   instance void class [mscorlib]System.Collections.Generic.List`1<int32>::Add(!0)
     IL_0075:  ldstr      "_"
-    IL_007a:  ldloca.s   V_0
+    IL_007a:  ldloca.s   V_2
     IL_007c:  constrained. [mscorlib]System.Int32
     IL_0082:  callvirt   instance string [mscorlib]System.Object::ToString()
     IL_0087:  ldstr      "_"
@@ -209,12 +218,12 @@ let test3 () =
     IL_0096:  dup
     IL_0097:  ldc.i4.3
     IL_0098:  ldc.i4.4
-    IL_0099:  stloc.0
+    IL_0099:  stloc.3
     IL_009a:  call       class [mscorlib]System.Collections.Generic.List`1<int32> Test::get_arr()
     IL_009f:  ldc.i4.4
     IL_00a0:  callvirt   instance void class [mscorlib]System.Collections.Generic.List`1<int32>::Add(!0)
     IL_00a5:  ldstr      "_"
-    IL_00aa:  ldloca.s   V_0
+    IL_00aa:  ldloca.s   V_3
     IL_00ac:  constrained. [mscorlib]System.Int32
     IL_00b2:  callvirt   instance string [mscorlib]System.Object::ToString()
     IL_00b7:  ldstr      "_"
@@ -225,21 +234,21 @@ let test3 () =
     IL_00c6:  dup
     IL_00c7:  ldc.i4.4
     IL_00c8:  ldc.i4.5
-    IL_00c9:  stloc.0
-    IL_00ca:  call       class [mscorlib]System.Collections.Generic.List`1<int32> Test::get_arr()
-    IL_00cf:  ldc.i4.5
-    IL_00d0:  callvirt   instance void class [mscorlib]System.Collections.Generic.List`1<int32>::Add(!0)
-    IL_00d5:  ldstr      "_"
-    IL_00da:  ldloca.s   V_0
-    IL_00dc:  constrained. [mscorlib]System.Int32
-    IL_00e2:  callvirt   instance string [mscorlib]System.Object::ToString()
-    IL_00e7:  ldstr      "_"
-    IL_00ec:  call       string [mscorlib]System.String::Concat(string,
+    IL_00c9:  stloc.s    V_4
+    IL_00cb:  call       class [mscorlib]System.Collections.Generic.List`1<int32> Test::get_arr()
+    IL_00d0:  ldc.i4.5
+    IL_00d1:  callvirt   instance void class [mscorlib]System.Collections.Generic.List`1<int32>::Add(!0)
+    IL_00d6:  ldstr      "_"
+    IL_00db:  ldloca.s   V_4
+    IL_00dd:  constrained. [mscorlib]System.Int32
+    IL_00e3:  callvirt   instance string [mscorlib]System.Object::ToString()
+    IL_00e8:  ldstr      "_"
+    IL_00ed:  call       string [mscorlib]System.String::Concat(string,
                                                                 string,
                                                                 string)
-    IL_00f1:  stelem     [mscorlib]System.String
-    IL_00f6:  call       string [mscorlib]System.String::Concat(string[])
-    IL_00fb:  ret
+    IL_00f2:  stelem     [mscorlib]System.String
+    IL_00f7:  call       string [mscorlib]System.String::Concat(string[])
+    IL_00fc:  ret
   }"""
 
         let test4Source = """
@@ -250,7 +259,17 @@ let test4 () =
   {
     
     .maxstack  8
-        .locals init (int32 V_0)
+        .locals init (int32 V_0,
+                 int32 V_1,
+                 int32 V_2,
+                 int32 V_3,
+                 int32 V_4,
+                 int32 V_5,
+                 int32 V_6,
+                 int32 V_7,
+                 int32 V_8,
+                 int32 V_9,
+                 int32 V_10)
         IL_0000:  ldc.i4.s   15
         IL_0002:  newarr     [runtime]System.String
         IL_0007:  dup
@@ -272,12 +291,12 @@ let test4 () =
         IL_0037:  dup
         IL_0038:  ldc.i4.1
         IL_0039:  ldc.i4.6
-        IL_003a:  stloc.0
+        IL_003a:  stloc.1
         IL_003b:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
         IL_0040:  ldc.i4.6
         IL_0041:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
         IL_0046:  ldstr      "_"
-        IL_004b:  ldloca.s   V_0
+        IL_004b:  ldloca.s   V_1
         IL_004d:  constrained. [runtime]System.Int32
         IL_0053:  callvirt   instance string [runtime]System.Object::ToString()
         IL_0058:  ldstr      "_"
@@ -288,12 +307,12 @@ let test4 () =
         IL_0067:  dup
         IL_0068:  ldc.i4.2
         IL_0069:  ldc.i4.7
-        IL_006a:  stloc.0
+        IL_006a:  stloc.2
         IL_006b:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
         IL_0070:  ldc.i4.7
         IL_0071:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
         IL_0076:  ldstr      "_"
-        IL_007b:  ldloca.s   V_0
+        IL_007b:  ldloca.s   V_2
         IL_007d:  constrained. [runtime]System.Int32
         IL_0083:  callvirt   instance string [runtime]System.Object::ToString()
         IL_0088:  ldstr      "_"
@@ -304,12 +323,12 @@ let test4 () =
         IL_0097:  dup
         IL_0098:  ldc.i4.3
         IL_0099:  ldc.i4.8
-        IL_009a:  stloc.0
+        IL_009a:  stloc.3
         IL_009b:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
         IL_00a0:  ldc.i4.8
         IL_00a1:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
         IL_00a6:  ldstr      "_"
-        IL_00ab:  ldloca.s   V_0
+        IL_00ab:  ldloca.s   V_3
         IL_00ad:  constrained. [runtime]System.Int32
         IL_00b3:  callvirt   instance string [runtime]System.Object::ToString()
         IL_00b8:  ldstr      "_"
@@ -320,133 +339,133 @@ let test4 () =
         IL_00c7:  dup
         IL_00c8:  ldc.i4.4
         IL_00c9:  ldc.i4.s   9
-        IL_00cb:  stloc.0
-        IL_00cc:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
-        IL_00d1:  ldc.i4.s   9
-        IL_00d3:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
-        IL_00d8:  ldstr      "_"
-        IL_00dd:  ldloca.s   V_0
-        IL_00df:  constrained. [runtime]System.Int32
-        IL_00e5:  callvirt   instance string [runtime]System.Object::ToString()
-        IL_00ea:  ldstr      "_"
-        IL_00ef:  call       string [runtime]System.String::Concat(string,
+        IL_00cb:  stloc.s    V_4
+        IL_00cd:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
+        IL_00d2:  ldc.i4.s   9
+        IL_00d4:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
+        IL_00d9:  ldstr      "_"
+        IL_00de:  ldloca.s   V_4
+        IL_00e0:  constrained. [runtime]System.Int32
+        IL_00e6:  callvirt   instance string [runtime]System.Object::ToString()
+        IL_00eb:  ldstr      "_"
+        IL_00f0:  call       string [runtime]System.String::Concat(string,
                                                                     string,
                                                                     string)
-        IL_00f4:  stelem     [runtime]System.String
-        IL_00f9:  dup
-        IL_00fa:  ldc.i4.5
-        IL_00fb:  ldc.i4.s   10
-        IL_00fd:  stloc.0
-        IL_00fe:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
-        IL_0103:  ldc.i4.s   10
-        IL_0105:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
-        IL_010a:  ldstr      "_"
-        IL_010f:  ldloca.s   V_0
-        IL_0111:  constrained. [runtime]System.Int32
-        IL_0117:  callvirt   instance string [runtime]System.Object::ToString()
-        IL_011c:  ldstr      "_"
-        IL_0121:  call       string [runtime]System.String::Concat(string,
+        IL_00f5:  stelem     [runtime]System.String
+        IL_00fa:  dup
+        IL_00fb:  ldc.i4.5
+        IL_00fc:  ldc.i4.s   10
+        IL_00fe:  stloc.s    V_5
+        IL_0100:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
+        IL_0105:  ldc.i4.s   10
+        IL_0107:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
+        IL_010c:  ldstr      "_"
+        IL_0111:  ldloca.s   V_5
+        IL_0113:  constrained. [runtime]System.Int32
+        IL_0119:  callvirt   instance string [runtime]System.Object::ToString()
+        IL_011e:  ldstr      "_"
+        IL_0123:  call       string [runtime]System.String::Concat(string,
                                                                     string,
                                                                     string)
-        IL_0126:  stelem     [runtime]System.String
-        IL_012b:  dup
-        IL_012c:  ldc.i4.6
-        IL_012d:  ldstr      "_50_"
-        IL_0132:  stelem     [runtime]System.String
-        IL_0137:  dup
-        IL_0138:  ldc.i4.7
-        IL_0139:  ldstr      "_60_"
-        IL_013e:  stelem     [runtime]System.String
-        IL_0143:  dup
-        IL_0144:  ldc.i4.8
-        IL_0145:  ldc.i4.s   100
-        IL_0147:  stloc.0
-        IL_0148:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
-        IL_014d:  ldc.i4.s   100
-        IL_014f:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
-        IL_0154:  ldstr      "_"
-        IL_0159:  ldloca.s   V_0
-        IL_015b:  constrained. [runtime]System.Int32
-        IL_0161:  callvirt   instance string [runtime]System.Object::ToString()
-        IL_0166:  ldstr      "_"
-        IL_016b:  call       string [runtime]System.String::Concat(string,
+        IL_0128:  stelem     [runtime]System.String
+        IL_012d:  dup
+        IL_012e:  ldc.i4.6
+        IL_012f:  ldstr      "_50_"
+        IL_0134:  stelem     [runtime]System.String
+        IL_0139:  dup
+        IL_013a:  ldc.i4.7
+        IL_013b:  ldstr      "_60_"
+        IL_0140:  stelem     [runtime]System.String
+        IL_0145:  dup
+        IL_0146:  ldc.i4.8
+        IL_0147:  ldc.i4.s   100
+        IL_0149:  stloc.s    V_6
+        IL_014b:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
+        IL_0150:  ldc.i4.s   100
+        IL_0152:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
+        IL_0157:  ldstr      "_"
+        IL_015c:  ldloca.s   V_6
+        IL_015e:  constrained. [runtime]System.Int32
+        IL_0164:  callvirt   instance string [runtime]System.Object::ToString()
+        IL_0169:  ldstr      "_"
+        IL_016e:  call       string [runtime]System.String::Concat(string,
                                                                     string,
                                                                     string)
-        IL_0170:  stelem     [runtime]System.String
-        IL_0175:  dup
-        IL_0176:  ldc.i4.s   9
-        IL_0178:  ldc.i4.s   101
-        IL_017a:  stloc.0
-        IL_017b:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
-        IL_0180:  ldc.i4.s   101
-        IL_0182:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
-        IL_0187:  ldstr      "_"
-        IL_018c:  ldloca.s   V_0
-        IL_018e:  constrained. [runtime]System.Int32
-        IL_0194:  callvirt   instance string [runtime]System.Object::ToString()
-        IL_0199:  ldstr      "_"
-        IL_019e:  call       string [runtime]System.String::Concat(string,
+        IL_0173:  stelem     [runtime]System.String
+        IL_0178:  dup
+        IL_0179:  ldc.i4.s   9
+        IL_017b:  ldc.i4.s   101
+        IL_017d:  stloc.s    V_7
+        IL_017f:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
+        IL_0184:  ldc.i4.s   101
+        IL_0186:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
+        IL_018b:  ldstr      "_"
+        IL_0190:  ldloca.s   V_7
+        IL_0192:  constrained. [runtime]System.Int32
+        IL_0198:  callvirt   instance string [runtime]System.Object::ToString()
+        IL_019d:  ldstr      "_"
+        IL_01a2:  call       string [runtime]System.String::Concat(string,
                                                                     string,
                                                                     string)
-        IL_01a3:  stelem     [runtime]System.String
-        IL_01a8:  dup
-        IL_01a9:  ldc.i4.s   10
-        IL_01ab:  ldc.i4.s   102
-        IL_01ad:  stloc.0
-        IL_01ae:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
-        IL_01b3:  ldc.i4.s   102
-        IL_01b5:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
-        IL_01ba:  ldstr      "_"
-        IL_01bf:  ldloca.s   V_0
-        IL_01c1:  constrained. [runtime]System.Int32
-        IL_01c7:  callvirt   instance string [runtime]System.Object::ToString()
-        IL_01cc:  ldstr      "_"
-        IL_01d1:  call       string [runtime]System.String::Concat(string,
+        IL_01a7:  stelem     [runtime]System.String
+        IL_01ac:  dup
+        IL_01ad:  ldc.i4.s   10
+        IL_01af:  ldc.i4.s   102
+        IL_01b1:  stloc.s    V_8
+        IL_01b3:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
+        IL_01b8:  ldc.i4.s   102
+        IL_01ba:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
+        IL_01bf:  ldstr      "_"
+        IL_01c4:  ldloca.s   V_8
+        IL_01c6:  constrained. [runtime]System.Int32
+        IL_01cc:  callvirt   instance string [runtime]System.Object::ToString()
+        IL_01d1:  ldstr      "_"
+        IL_01d6:  call       string [runtime]System.String::Concat(string,
                                                                     string,
                                                                     string)
-        IL_01d6:  stelem     [runtime]System.String
-        IL_01db:  dup
-        IL_01dc:  ldc.i4.s   11
-        IL_01de:  ldc.i4.s   103
-        IL_01e0:  stloc.0
-        IL_01e1:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
-        IL_01e6:  ldc.i4.s   103
-        IL_01e8:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
-        IL_01ed:  ldstr      "_"
-        IL_01f2:  ldloca.s   V_0
-        IL_01f4:  constrained. [runtime]System.Int32
-        IL_01fa:  callvirt   instance string [runtime]System.Object::ToString()
-        IL_01ff:  ldstr      "_"
-        IL_0204:  call       string [runtime]System.String::Concat(string,
+        IL_01db:  stelem     [runtime]System.String
+        IL_01e0:  dup
+        IL_01e1:  ldc.i4.s   11
+        IL_01e3:  ldc.i4.s   103
+        IL_01e5:  stloc.s    V_9
+        IL_01e7:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
+        IL_01ec:  ldc.i4.s   103
+        IL_01ee:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
+        IL_01f3:  ldstr      "_"
+        IL_01f8:  ldloca.s   V_9
+        IL_01fa:  constrained. [runtime]System.Int32
+        IL_0200:  callvirt   instance string [runtime]System.Object::ToString()
+        IL_0205:  ldstr      "_"
+        IL_020a:  call       string [runtime]System.String::Concat(string,
                                                                     string,
                                                                     string)
-        IL_0209:  stelem     [runtime]System.String
-        IL_020e:  dup
-        IL_020f:  ldc.i4.s   12
-        IL_0211:  ldstr      "_104_"
-        IL_0216:  stelem     [runtime]System.String
-        IL_021b:  dup
-        IL_021c:  ldc.i4.s   13
-        IL_021e:  ldstr      "_105_"
-        IL_0223:  stelem     [runtime]System.String
-        IL_0228:  dup
-        IL_0229:  ldc.i4.s   14
-        IL_022b:  ldc.i4.s   106
-        IL_022d:  stloc.0
-        IL_022e:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
-        IL_0233:  ldc.i4.s   106
-        IL_0235:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
-        IL_023a:  ldstr      "_"
-        IL_023f:  ldloca.s   V_0
-        IL_0241:  constrained. [runtime]System.Int32
-        IL_0247:  callvirt   instance string [runtime]System.Object::ToString()
-        IL_024c:  ldstr      "_"
-        IL_0251:  call       string [runtime]System.String::Concat(string,
+        IL_020f:  stelem     [runtime]System.String
+        IL_0214:  dup
+        IL_0215:  ldc.i4.s   12
+        IL_0217:  ldstr      "_104_"
+        IL_021c:  stelem     [runtime]System.String
+        IL_0221:  dup
+        IL_0222:  ldc.i4.s   13
+        IL_0224:  ldstr      "_105_"
+        IL_0229:  stelem     [runtime]System.String
+        IL_022e:  dup
+        IL_022f:  ldc.i4.s   14
+        IL_0231:  ldc.i4.s   106
+        IL_0233:  stloc.s    V_10
+        IL_0235:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
+        IL_023a:  ldc.i4.s   106
+        IL_023c:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
+        IL_0241:  ldstr      "_"
+        IL_0246:  ldloca.s   V_10
+        IL_0248:  constrained. [runtime]System.Int32
+        IL_024e:  callvirt   instance string [runtime]System.Object::ToString()
+        IL_0253:  ldstr      "_"
+        IL_0258:  call       string [runtime]System.String::Concat(string,
                                                                     string,
                                                                     string)
-        IL_0256:  stelem     [runtime]System.String
-        IL_025b:  call       string [runtime]System.String::Concat(string[])
-        IL_0260:  ret
+        IL_025d:  stelem     [runtime]System.String
+        IL_0262:  call       string [runtime]System.String::Concat(string[])
+        IL_0267:  ret
   }"""
 
         let test5Source = """
@@ -458,7 +477,17 @@ let test5 () =
     
 .maxstack  9
         .locals init (int32 V_0,
-                 string V_1)
+                 int32 V_1,
+                 int32 V_2,
+                 int32 V_3,
+                 int32 V_4,
+                 int32 V_5,
+                 int32 V_6,
+                 string V_7,
+                 int32 V_8,
+                 int32 V_9,
+                 int32 V_10,
+                 int32 V_11)
         IL_0000:  ldc.i4.s   14
         IL_0002:  newarr     [runtime]System.String
         IL_0007:  dup
@@ -480,12 +509,12 @@ let test5 () =
         IL_0037:  dup
         IL_0038:  ldc.i4.1
         IL_0039:  ldc.i4.6
-        IL_003a:  stloc.0
+        IL_003a:  stloc.1
         IL_003b:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
         IL_0040:  ldc.i4.6
         IL_0041:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
         IL_0046:  ldstr      "_"
-        IL_004b:  ldloca.s   V_0
+        IL_004b:  ldloca.s   V_1
         IL_004d:  constrained. [runtime]System.Int32
         IL_0053:  callvirt   instance string [runtime]System.Object::ToString()
         IL_0058:  ldstr      "_"
@@ -496,12 +525,12 @@ let test5 () =
         IL_0067:  dup
         IL_0068:  ldc.i4.2
         IL_0069:  ldc.i4.7
-        IL_006a:  stloc.0
+        IL_006a:  stloc.2
         IL_006b:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
         IL_0070:  ldc.i4.7
         IL_0071:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
         IL_0076:  ldstr      "_"
-        IL_007b:  ldloca.s   V_0
+        IL_007b:  ldloca.s   V_2
         IL_007d:  constrained. [runtime]System.Int32
         IL_0083:  callvirt   instance string [runtime]System.Object::ToString()
         IL_0088:  ldstr      "_"
@@ -512,12 +541,12 @@ let test5 () =
         IL_0097:  dup
         IL_0098:  ldc.i4.3
         IL_0099:  ldc.i4.8
-        IL_009a:  stloc.0
+        IL_009a:  stloc.3
         IL_009b:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
         IL_00a0:  ldc.i4.8
         IL_00a1:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
         IL_00a6:  ldstr      "_"
-        IL_00ab:  ldloca.s   V_0
+        IL_00ab:  ldloca.s   V_3
         IL_00ad:  constrained. [runtime]System.Int32
         IL_00b3:  callvirt   instance string [runtime]System.Object::ToString()
         IL_00b8:  ldstr      "_"
@@ -528,136 +557,136 @@ let test5 () =
         IL_00c7:  dup
         IL_00c8:  ldc.i4.4
         IL_00c9:  ldc.i4.s   9
-        IL_00cb:  stloc.0
-        IL_00cc:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
-        IL_00d1:  ldc.i4.s   9
-        IL_00d3:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
-        IL_00d8:  ldstr      "_"
-        IL_00dd:  ldloca.s   V_0
-        IL_00df:  constrained. [runtime]System.Int32
-        IL_00e5:  callvirt   instance string [runtime]System.Object::ToString()
-        IL_00ea:  ldstr      "_"
-        IL_00ef:  call       string [runtime]System.String::Concat(string,
+        IL_00cb:  stloc.s    V_4
+        IL_00cd:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
+        IL_00d2:  ldc.i4.s   9
+        IL_00d4:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
+        IL_00d9:  ldstr      "_"
+        IL_00de:  ldloca.s   V_4
+        IL_00e0:  constrained. [runtime]System.Int32
+        IL_00e6:  callvirt   instance string [runtime]System.Object::ToString()
+        IL_00eb:  ldstr      "_"
+        IL_00f0:  call       string [runtime]System.String::Concat(string,
                                                                     string,
                                                                     string)
-        IL_00f4:  stelem     [runtime]System.String
-        IL_00f9:  dup
-        IL_00fa:  ldc.i4.5
-        IL_00fb:  ldc.i4.s   10
-        IL_00fd:  stloc.0
-        IL_00fe:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
-        IL_0103:  ldc.i4.s   10
-        IL_0105:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
-        IL_010a:  ldstr      "_"
-        IL_010f:  ldloca.s   V_0
-        IL_0111:  constrained. [runtime]System.Int32
-        IL_0117:  callvirt   instance string [runtime]System.Object::ToString()
-        IL_011c:  ldstr      "_"
-        IL_0121:  call       string [runtime]System.String::Concat(string,
+        IL_00f5:  stelem     [runtime]System.String
+        IL_00fa:  dup
+        IL_00fb:  ldc.i4.5
+        IL_00fc:  ldc.i4.s   10
+        IL_00fe:  stloc.s    V_5
+        IL_0100:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
+        IL_0105:  ldc.i4.s   10
+        IL_0107:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
+        IL_010c:  ldstr      "_"
+        IL_0111:  ldloca.s   V_5
+        IL_0113:  constrained. [runtime]System.Int32
+        IL_0119:  callvirt   instance string [runtime]System.Object::ToString()
+        IL_011e:  ldstr      "_"
+        IL_0123:  call       string [runtime]System.String::Concat(string,
                                                                     string,
                                                                     string)
-        IL_0126:  stelem     [runtime]System.String
-        IL_012b:  dup
-        IL_012c:  ldc.i4.6
-        IL_012d:  ldstr      "_50_"
-        IL_0132:  stelem     [runtime]System.String
-        IL_0137:  dup
-        IL_0138:  ldc.i4.7
-        IL_0139:  ldstr      "_60_"
-        IL_013e:  stelem     [runtime]System.String
-        IL_0143:  dup
-        IL_0144:  ldc.i4.8
-        IL_0145:  ldc.i4.s   100
-        IL_0147:  stloc.0
-        IL_0148:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
-        IL_014d:  ldc.i4.s   100
-        IL_014f:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
-        IL_0154:  ldstr      "_"
-        IL_0159:  ldloca.s   V_0
-        IL_015b:  constrained. [runtime]System.Int32
-        IL_0161:  callvirt   instance string [runtime]System.Object::ToString()
-        IL_0166:  ldstr      "_"
-        IL_016b:  call       string [runtime]System.String::Concat(string,
+        IL_0128:  stelem     [runtime]System.String
+        IL_012d:  dup
+        IL_012e:  ldc.i4.6
+        IL_012f:  ldstr      "_50_"
+        IL_0134:  stelem     [runtime]System.String
+        IL_0139:  dup
+        IL_013a:  ldc.i4.7
+        IL_013b:  ldstr      "_60_"
+        IL_0140:  stelem     [runtime]System.String
+        IL_0145:  dup
+        IL_0146:  ldc.i4.8
+        IL_0147:  ldc.i4.s   100
+        IL_0149:  stloc.s    V_6
+        IL_014b:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
+        IL_0150:  ldc.i4.s   100
+        IL_0152:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
+        IL_0157:  ldstr      "_"
+        IL_015c:  ldloca.s   V_6
+        IL_015e:  constrained. [runtime]System.Int32
+        IL_0164:  callvirt   instance string [runtime]System.Object::ToString()
+        IL_0169:  ldstr      "_"
+        IL_016e:  call       string [runtime]System.String::Concat(string,
                                                                     string,
                                                                     string)
-        IL_0170:  stelem     [runtime]System.String
-        IL_0175:  dup
-        IL_0176:  ldc.i4.s   9
-        IL_0178:  ldc.i4.s   101
-        IL_017a:  stloc.0
-        IL_017b:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
-        IL_0180:  ldc.i4.s   101
-        IL_0182:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
-        IL_0187:  ldstr      "_"
-        IL_018c:  ldloca.s   V_0
-        IL_018e:  constrained. [runtime]System.Int32
-        IL_0194:  callvirt   instance string [runtime]System.Object::ToString()
-        IL_0199:  ldstr      "_"
-        IL_019e:  call       string [runtime]System.String::Concat(string,
+        IL_0173:  stelem     [runtime]System.String
+        IL_0178:  dup
+        IL_0179:  ldc.i4.s   9
+        IL_017b:  ldc.i4.s   101
+        IL_017d:  stloc.s    V_8
+        IL_017f:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
+        IL_0184:  ldc.i4.s   101
+        IL_0186:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
+        IL_018b:  ldstr      "_"
+        IL_0190:  ldloca.s   V_8
+        IL_0192:  constrained. [runtime]System.Int32
+        IL_0198:  callvirt   instance string [runtime]System.Object::ToString()
+        IL_019d:  ldstr      "_"
+        IL_01a2:  call       string [runtime]System.String::Concat(string,
                                                                     string,
                                                                     string)
-        IL_01a3:  ldc.i4.s   102
-        IL_01a5:  stloc.0
-        IL_01a6:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
-        IL_01ab:  ldc.i4.s   102
-        IL_01ad:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
-        IL_01b2:  ldstr      "_"
-        IL_01b7:  ldloca.s   V_0
-        IL_01b9:  constrained. [runtime]System.Int32
-        IL_01bf:  callvirt   instance string [runtime]System.Object::ToString()
-        IL_01c4:  ldstr      "_"
-        IL_01c9:  call       string [runtime]System.String::Concat(string,
-                                                                    string,
-                                                                    string)
+        IL_01a7:  ldc.i4.s   102
+        IL_01a9:  stloc.s    V_9
+        IL_01ab:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
+        IL_01b0:  ldc.i4.s   102
+        IL_01b2:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
+        IL_01b7:  ldstr      "_"
+        IL_01bc:  ldloca.s   V_9
+        IL_01be:  constrained. [runtime]System.Int32
+        IL_01c4:  callvirt   instance string [runtime]System.Object::ToString()
+        IL_01c9:  ldstr      "_"
         IL_01ce:  call       string [runtime]System.String::Concat(string,
+                                                                    string,
                                                                     string)
-        IL_01d3:  stloc.1
-        IL_01d4:  ldloc.1
-        IL_01d5:  call       void [runtime]System.Console::WriteLine(string)
-        IL_01da:  ldloc.1
-        IL_01db:  stelem     [runtime]System.String
-        IL_01e0:  dup
-        IL_01e1:  ldc.i4.s   10
-        IL_01e3:  ldc.i4.s   103
-        IL_01e5:  stloc.0
-        IL_01e6:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
+        IL_01d3:  call       string [runtime]System.String::Concat(string,
+                                                                    string)
+        IL_01d8:  stloc.s    V_7
+        IL_01da:  ldloc.s    V_7
+        IL_01dc:  call       void [runtime]System.Console::WriteLine(string)
+        IL_01e1:  ldloc.s    V_7
+        IL_01e3:  stelem     [runtime]System.String
+        IL_01e8:  dup
+        IL_01e9:  ldc.i4.s   10
         IL_01eb:  ldc.i4.s   103
-        IL_01ed:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
-        IL_01f2:  ldstr      "_"
-        IL_01f7:  ldloca.s   V_0
-        IL_01f9:  constrained. [runtime]System.Int32
-        IL_01ff:  callvirt   instance string [runtime]System.Object::ToString()
-        IL_0204:  ldstr      "_"
-        IL_0209:  call       string [runtime]System.String::Concat(string,
+        IL_01ed:  stloc.s    V_10
+        IL_01ef:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
+        IL_01f4:  ldc.i4.s   103
+        IL_01f6:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
+        IL_01fb:  ldstr      "_"
+        IL_0200:  ldloca.s   V_10
+        IL_0202:  constrained. [runtime]System.Int32
+        IL_0208:  callvirt   instance string [runtime]System.Object::ToString()
+        IL_020d:  ldstr      "_"
+        IL_0212:  call       string [runtime]System.String::Concat(string,
                                                                     string,
                                                                     string)
-        IL_020e:  stelem     [runtime]System.String
-        IL_0213:  dup
-        IL_0214:  ldc.i4.s   11
-        IL_0216:  ldstr      "_104_"
-        IL_021b:  stelem     [runtime]System.String
-        IL_0220:  dup
-        IL_0221:  ldc.i4.s   12
-        IL_0223:  ldstr      "_105_"
-        IL_0228:  stelem     [runtime]System.String
-        IL_022d:  dup
-        IL_022e:  ldc.i4.s   13
-        IL_0230:  ldc.i4.s   106
-        IL_0232:  stloc.0
-        IL_0233:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
-        IL_0238:  ldc.i4.s   106
-        IL_023a:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
-        IL_023f:  ldstr      "_"
-        IL_0244:  ldloca.s   V_0
-        IL_0246:  constrained. [runtime]System.Int32
-        IL_024c:  callvirt   instance string [runtime]System.Object::ToString()
-        IL_0251:  ldstr      "_"
-        IL_0256:  call       string [runtime]System.String::Concat(string,
+        IL_0217:  stelem     [runtime]System.String
+        IL_021c:  dup
+        IL_021d:  ldc.i4.s   11
+        IL_021f:  ldstr      "_104_"
+        IL_0224:  stelem     [runtime]System.String
+        IL_0229:  dup
+        IL_022a:  ldc.i4.s   12
+        IL_022c:  ldstr      "_105_"
+        IL_0231:  stelem     [runtime]System.String
+        IL_0236:  dup
+        IL_0237:  ldc.i4.s   13
+        IL_0239:  ldc.i4.s   106
+        IL_023b:  stloc.s    V_11
+        IL_023d:  call       class [runtime]System.Collections.Generic.List`1<int32> Test::get_arr()
+        IL_0242:  ldc.i4.s   106
+        IL_0244:  callvirt   instance void class [runtime]System.Collections.Generic.List`1<int32>::Add(!0)
+        IL_0249:  ldstr      "_"
+        IL_024e:  ldloca.s   V_11
+        IL_0250:  constrained. [runtime]System.Int32
+        IL_0256:  callvirt   instance string [runtime]System.Object::ToString()
+        IL_025b:  ldstr      "_"
+        IL_0260:  call       string [runtime]System.String::Concat(string,
                                                                     string,
                                                                     string)
-        IL_025b:  stelem     [runtime]System.String
-        IL_0260:  call       string [runtime]System.String::Concat(string[])
-        IL_0265:  ret
+        IL_0265:  stelem     [runtime]System.String
+        IL_026a:  call       string [runtime]System.String::Concat(string[])
+        IL_026f:  ret
   }"""
 
         let test6Source = """
@@ -670,7 +699,10 @@ let test6 () =
   {
     
     .maxstack  8
-    .locals init (int32 V_0)
+    .locals init (int32 V_0,
+             int32 V_1,
+             int32 V_2,
+             int32 V_3)
     IL_0000:  ldc.i4.1
     IL_0001:  stloc.0
     IL_0002:  call       class [mscorlib]System.Collections.Generic.List`1<int32> Test::get_arr()
@@ -685,12 +717,12 @@ let test6 () =
                                                                 string,
                                                                 string)
     IL_0029:  ldc.i4.2
-    IL_002a:  stloc.0
+    IL_002a:  stloc.1
     IL_002b:  call       class [mscorlib]System.Collections.Generic.List`1<int32> Test::get_arr()
     IL_0030:  ldc.i4.2
     IL_0031:  callvirt   instance void class [mscorlib]System.Collections.Generic.List`1<int32>::Add(!0)
     IL_0036:  ldstr      "_"
-    IL_003b:  ldloca.s   V_0
+    IL_003b:  ldloca.s   V_1
     IL_003d:  constrained. [mscorlib]System.Int32
     IL_0043:  callvirt   instance string [mscorlib]System.Object::ToString()
     IL_0048:  ldstr      "_"
@@ -698,12 +730,12 @@ let test6 () =
                                                                 string,
                                                                 string)
     IL_0052:  ldc.i4.3
-    IL_0053:  stloc.0
+    IL_0053:  stloc.2
     IL_0054:  call       class [mscorlib]System.Collections.Generic.List`1<int32> Test::get_arr()
     IL_0059:  ldc.i4.3
     IL_005a:  callvirt   instance void class [mscorlib]System.Collections.Generic.List`1<int32>::Add(!0)
     IL_005f:  ldstr      "_"
-    IL_0064:  ldloca.s   V_0
+    IL_0064:  ldloca.s   V_2
     IL_0066:  constrained. [mscorlib]System.Int32
     IL_006c:  callvirt   instance string [mscorlib]System.Object::ToString()
     IL_0071:  ldstr      "_"
@@ -711,12 +743,12 @@ let test6 () =
                                                                 string,
                                                                 string)
     IL_007b:  ldc.i4.4
-    IL_007c:  stloc.0
+    IL_007c:  stloc.3
     IL_007d:  call       class [mscorlib]System.Collections.Generic.List`1<int32> Test::get_arr()
     IL_0082:  ldc.i4.4
     IL_0083:  callvirt   instance void class [mscorlib]System.Collections.Generic.List`1<int32>::Add(!0)
     IL_0088:  ldstr      "_"
-    IL_008d:  ldloca.s   V_0
+    IL_008d:  ldloca.s   V_3
     IL_008f:  constrained. [mscorlib]System.Int32
     IL_0095:  callvirt   instance string [mscorlib]System.Object::ToString()
     IL_009a:  ldstr      "_"

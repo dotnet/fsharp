@@ -1331,6 +1331,10 @@ and IlxGenEnv =
         /// Really an integer set.
         liveLocals: IntMap<unit>
 
+        /// Locals of the current implementation file whose address is taken. Their IL slots are never shared,
+        /// since the address may be held (e.g. by a Span or native pointer) beyond the local's lexical scope.
+        addressTakenLocals: Zset<Val>
+
         /// Are we under the scope of a try, catch or finally? If so we can't tailcall. SEH = structured exception handling
         withinSEH: bool
 
@@ -3196,6 +3200,28 @@ let CodeGenThen (cenv: cenv) mgbuf (entryPointInfo, methodName, eenv, alreadyUse
 
     (ilLocals, maxStack, lab2pc, code, exnSpecs, localDebugSpecs, hasDebugPoints)
 
+[<return: Struct>]
+let (|AddrOfLocal|_|) g expr =
+    match expr with
+    | Expr.Op(TOp.LValueOp(LAddrOf _, vref), _, _, _) when not (isByrefTy g vref.Type) -> ValueSome vref
+    | _ -> ValueNone
+
+/// Folds the non-byref values whose address is taken into a set (see IlxGenEnv.addressTakenLocals).
+let AddressTakenLocalsFolder g =
+    { ExprFolder0 with
+        exprIntercept =
+            fun _recurseF noInterceptF z expr ->
+                match expr with
+                | AddrOfLocal g vref -> Zset.add vref.Deref z
+                | _ -> noInterceptF z expr
+    }
+
+/// Lowerings during code generation clone bodies into fresh locals, which must be added before allocating their slots.
+let AddAddressTakenLocals g eenv exprs =
+    { eenv with
+        addressTakenLocals = List.fold (FoldExpr(AddressTakenLocalsFolder g)) eenv.addressTakenLocals exprs
+    }
+
 /// Each method states whether it is runtime-async, so the flag never leaks from an enclosing method's env.
 let CodeGenMethod cenv mgbuf isRuntimeAsync (entryPointInfo, methodName, eenv, alreadyUsedArgs, selfArgOpt, codeGenFunction, m) =
     let eenv =
@@ -3343,7 +3369,7 @@ and GenExprPreSteps (cenv: cenv) (cgbuf: CodeGenBuffer) eenv expr sequel =
 
         match lowering with
         | Some altExpr ->
-            GenExpr cenv cgbuf eenv altExpr sequel
+            GenExpr cenv cgbuf (AddAddressTakenLocals g eenv [ altExpr ]) altExpr sequel
             true
         | None ->
 
@@ -3370,7 +3396,7 @@ and GenExprPreSteps (cenv: cenv) (cgbuf: CodeGenBuffer) eenv expr sequel =
                     // When prepping to generate a state machine, we can remove any trace of the template struct
                     // type for the internal state of any enclosing state machine, as they do not interact. This
                     // is important if the nested state machine generates dynamic code (LoweredStateMachineResult.UseAlternative).
-                    let eenv = RemoveTemplateReplacement eenv
+                    let eenv = AddAddressTakenLocals g (RemoveTemplateReplacement eenv) [ altExpr ]
                     warning (Error(FSComp.SR.reprStateMachineNotCompilable (RichText.mkText msg), expr.Range))
                     GenExpr cenv cgbuf eenv altExpr sequel
                     true
@@ -3564,7 +3590,7 @@ and GenRuntimeAsyncSequenceExpr cenv cgbuf eenv expr sequel =
 
     match LowerAsyncSeq.TryConvert g cenv.amap expr with
     | Some(LowerAsyncSeq.Evaluate expr) ->
-        GenExpr cenv cgbuf eenv expr sequel
+        GenExpr cenv cgbuf (AddAddressTakenLocals g eenv [ expr ]) expr sequel
         true
     | Some(LowerAsyncSeq.Sequence(info, cancellationTokenValRef)) ->
         GenSequenceExpr cenv cgbuf eenv true info cancellationTokenValRef sequel
@@ -6226,7 +6252,7 @@ and GenTraitCall (cenv: cenv) cgbuf eenv (traitInfo: TraitConstraintInfo, argExp
             ConstraintSolver.FinishCodegenTraitSolution cenv.tcVal g cenv.amap m traitInfo
             |> CommitOperationResult
 
-            GenExpr cenv cgbuf eenv expr sequel
+            GenExpr cenv cgbuf (AddAddressTakenLocals g eenv [ expr ]) expr sequel
 
 //--------------------------------------------------------------------------
 // Generate byref-related operations
@@ -6745,6 +6771,9 @@ and GenStructStateMachine cenv cgbuf eenvouter (res: LoweredStateMachine) sequel
                              (afterCodeThisVar, afterCodeBody))) =
         res
 
+    let eenvouter =
+        AddAddressTakenLocals cenv.g eenvouter [ moveNextBody; setStateMachineBody; afterCodeBody ]
+
     let m = moveNextBody.Range
     let g = cenv.g
     let amap = cenv.amap
@@ -7258,6 +7287,9 @@ and GenSequenceExpr
     =
 
     let g = cenv.g
+
+    let eenvouter =
+        AddAddressTakenLocals g eenvouter [ generateNextExpr; closeExpr; checkCloseExpr ]
 
     let stateVars = [ pcvref; currvref ] @ stateVars
 
@@ -9661,6 +9693,8 @@ and GenBindingAfterDebugPoint cenv cgbuf eenv bind isStateVar startMarkOpt =
         if hasWitnessEntry then
             let copyOfLambdaBody = copyExpr cenv.g CloneAll methLambdaBody
 
+            let eenv = AddAddressTakenLocals cenv.g eenv [ copyOfLambdaBody ]
+
             GenMethodForBinding
                 cenv
                 cgbuf.mgbuf
@@ -11131,11 +11165,14 @@ and CanRealloc isFixed eenv ty i (_, ty2, isFixed2, canBeReallocd) =
 
 /// Allocate IL locals
 and AllocLocal cenv cgbuf eenv compgen (v, ty, isFixed) (scopeMarks: Mark * Mark) : int * _ * _ =
+    AllocLocalWithSlotSharing cenv.options.localOptimizationsEnabled cgbuf eenv compgen (v, ty, isFixed) scopeMarks
+
+and AllocLocalWithSlotSharing canShareSlot cgbuf eenv compgen (v, ty, isFixed) (scopeMarks: Mark * Mark) : int * _ * _ =
     // The debug range for the local
     let ranges = if compgen then [] else [ (v, scopeMarks) ]
     // Get an index for the local
     let j, realloc =
-        if cenv.options.localOptimizationsEnabled then
+        if canShareSlot then
             let canBeReallocd = not (v = WellKnownNames.CopyOfStruct)
             cgbuf.ReallocLocal(CanRealloc isFixed eenv ty, ranges, ty, isFixed, canBeReallocd)
         else
@@ -11184,9 +11221,13 @@ and AllocLocalVal cenv cgbuf v eenv repr scopeMarks =
                 Local(idx, realloc, Some(ftyvs, ref (NamedLocalIlxClosureInfoGenerator cloinfoGenerate))), eenv
             | _ ->
                 // normal local
+                let canShareSlot =
+                    cenv.options.localOptimizationsEnabled
+                    && not (Zset.contains v eenv.addressTakenLocals)
+
                 let idx, realloc, eenv =
-                    AllocLocal
-                        cenv
+                    AllocLocalWithSlotSharing
+                        canShareSlot
                         cgbuf
                         eenv
                         v.IsCompilerGenerated
@@ -11797,6 +11838,7 @@ and GenImplFile cenv (mgbuf: AssemblyBuilder) mainInfoOpt eenv (implFile: Checke
         { eenv with
             cloc = withQName eenv.cloc
             moduleCloc = withQName eenv.moduleCloc
+            addressTakenLocals = FoldImplFile (AddressTakenLocalsFolder cenv.g) (Zset.empty valOrder) implFile.ImplFile
         }
 
     cenv.optimizeDuringCodeGen <- optimizeDuringCodeGen
@@ -13660,6 +13702,7 @@ let GetEmptyIlxGenEnv (g: TcGlobals) ccu =
         isFinalFile = false
         letBoundVars = []
         liveLocals = IntMap.empty ()
+        addressTakenLocals = Zset.empty valOrder
         innerVals = []
         sigToImplRemapInfo = [] (* "module remap info" *)
         withinSEH = false
