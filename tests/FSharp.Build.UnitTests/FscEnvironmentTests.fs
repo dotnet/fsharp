@@ -62,9 +62,21 @@ let private fscToolEnvironment (log: string) =
 [<InlineData("", "", "<FscEnvironmentVariables>FOO=prefix DOTNET_TieredPGO=1 COMPlus_TC_CallCountingDelayMs=1</FscEnvironmentVariables>", "", "FOO=prefix DOTNET_TieredPGO=1 COMPlus_TC_CallCountingDelayMs=1;DOTNET_TieredPGO=0;DOTNET_TC_CallCountingDelayMs=0")>]
 [<InlineData("", "", "<FscEnvironmentVariables>FOO=1; DOTNET_TieredPGO=1</FscEnvironmentVariables>", "", "FOO=1;DOTNET_TieredPGO=1;DOTNET_TC_CallCountingDelayMs=0")>]
 [<InlineData("", "", "", "-p:FscEnvironmentVariables=FOO=1", "FOO=1;DOTNET_TieredPGO=0;DOTNET_TC_CallCountingDelayMs=0")>]
+[<InlineData("", "", "<DOTNET_TieredPGO>1</DOTNET_TieredPGO>", "-p:COMPlus_TC_CallCountingDelayMs=100", "DOTNET_TieredPGO=0;DOTNET_TC_CallCountingDelayMs=0")>]
 let ``Fsc receives runtime tuning variables the user has not set`` (userVariable: string, userValue: string, extraProperties: string, arguments: string, expected: string) =
     let environment = if userVariable = "" then [] else [ userVariable, userValue ]
     let log = createLibrary extraProperties |> build environment arguments
+    Assert.Equal<string list>(expected.Split([| ';' |], StringSplitOptions.RemoveEmptyEntries) |> Array.toList, fscToolEnvironment log)
+
+// The runtime matches variable names case-insensitively on Windows only.
+[<Theory>]
+[<InlineData("dotnet_TieredPGO", "", "DOTNET_TC_CallCountingDelayMs=0", "DOTNET_TieredPGO=0;DOTNET_TC_CallCountingDelayMs=0")>]
+[<InlineData("", "dotnet_TieredPGO=1;complus_tc_callcountingdelayms=100", "dotnet_TieredPGO=1;complus_tc_callcountingdelayms=100", "dotnet_TieredPGO=1;complus_tc_callcountingdelayms=100;DOTNET_TieredPGO=0;DOTNET_TC_CallCountingDelayMs=0")>]
+let ``Runtime tuning variable names match with the platform's case sensitivity`` (userVariable: string, fscEnvironmentVariables: string, windowsExpected: string, unixExpected: string) =
+    let environment = if userVariable = "" then [] else [ userVariable, "1" ]
+    let extraProperties = if fscEnvironmentVariables = "" then "" else $"<FscEnvironmentVariables>{fscEnvironmentVariables}</FscEnvironmentVariables>"
+    let log = createLibrary extraProperties |> build environment ""
+    let expected = if OperatingSystem.IsWindows() then windowsExpected else unixExpected
     Assert.Equal<string list>(expected.Split([| ';' |], StringSplitOptions.RemoveEmptyEntries) |> Array.toList, fscToolEnvironment log)
 
 [<Fact>]
