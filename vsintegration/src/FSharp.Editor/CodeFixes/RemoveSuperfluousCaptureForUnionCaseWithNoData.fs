@@ -20,7 +20,7 @@ type internal RemoveSuperfluousCaptureForUnionCaseWithNoDataCodeFixProvider [<Im
 
     static let title = SR.RemoveUnusedBinding()
 
-    override _.FixableDiagnosticIds = ImmutableArray.Create("FS0725", "FS3548") // cannot happen at once
+    override _.FixableDiagnosticIds = ImmutableArray.Create("FS0725", "FS3191", "FS3548") // cannot happen at once
 
     override this.RegisterCodeFixesAsync ctx =
         if ctx.Document.Project.IsFSharpCodeFixesUnusedDeclarationsEnabled then
@@ -28,7 +28,17 @@ type internal RemoveSuperfluousCaptureForUnionCaseWithNoDataCodeFixProvider [<Im
         else
             Task.CompletedTask
 
-    override this.GetFixAllProvider() = this.RegisterFsharpFixAll()
+    override this.GetFixAllProvider() =
+        // Nested literal patterns ("E.A (E.B x)") each report FS3191; fixing the outermost removes the inner ones.
+        this.RegisterFsharpFixAll(fun diagnostics ->
+            diagnostics
+            |> Seq.filter (fun d ->
+                diagnostics
+                |> Seq.exists (fun outer ->
+                    outer.Location.SourceSpan <> d.Location.SourceSpan
+                    && outer.Location.SourceSpan.Contains d.Location.SourceSpan)
+                |> not)
+            |> Seq.toImmutableArray)
 
     interface IFSharpCodeFixProvider with
         member _.GetCodeFixIfAppliesAsync context =
@@ -42,15 +52,27 @@ type internal RemoveSuperfluousCaptureForUnionCaseWithNoDataCodeFixProvider [<Im
                 let classifications =
                     checkResults.GetSemanticClassification(Some m, RelatedSymbolUseKind.AllInCode)
 
+                // The diagnostic covers the whole pattern, like "Ns.Type.Case binding": keep the head and remove the rest.
+                // The head is the first case or literal not followed by '.' (an enum type classifies like its cases).
+                let headEnd (c: SemanticClassificationItem) =
+                    match c.Type with
+                    | SemanticClassificationType.UnionCase
+                    | SemanticClassificationType.Enumeration
+                    | SemanticClassificationType.Literal
+                    | SemanticClassificationType.Field ->
+                        RoslynHelpers.TryFSharpRangeToTextSpan(sourceText, c.Range)
+                        |> ValueOption.map _.End
+                        |> ValueOption.filter (fun e -> e < context.Span.End)
+                        |> ValueOption.map (fun e -> if sourceText[e] = ')' then e + 1 else e) // the operator in "M.(+) x"
+                        |> ValueOption.filter (fun e -> sourceText[e] <> '.')
+                    | _ -> ValueNone
+
                 return
                     classifications
-                    |> Array.tryFindV (fun c -> c.Type = SemanticClassificationType.UnionCase)
-                    |> ValueOption.map (fun unionCaseItem ->
-                        // The error/warning captures entire pattern match, like "Ns.Type.DuName bindingName". We want to keep type info when suggesting a replacement, and only remove "bindingName".
-                        let typeInfoLength = unionCaseItem.Range.EndColumn - m.StartColumn
-
-                        let reminderSpan =
-                            TextSpan(context.Span.Start + typeInfoLength, context.Span.Length - typeInfoLength)
+                    |> Array.sortBy (fun c -> c.Range.StartLine, c.Range.StartColumn)
+                    |> Array.tryPickV headEnd
+                    |> ValueOption.map (fun headEnd ->
+                        let reminderSpan = TextSpan.FromBounds(headEnd, context.Span.End)
 
                         {
                             Name = CodeFix.RemoveSuperfluousCapture
