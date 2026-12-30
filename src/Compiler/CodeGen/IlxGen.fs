@@ -3271,14 +3271,17 @@ let WithQuotationConversionData cenv expr =
     let rwenv =
         {
             PreIntercept =
-                Some(fun _ expr ->
+                Some(fun rewrite expr ->
                     match expr with
                     | Expr.Quote(ast, { contents = None }, isFromQueryExpression, m, ty) ->
-                        try
-                            let data = Some(ConvQuotation cenv true ast, ConvQuotation cenv false ast)
-                            Some(Expr.Quote(ast, ref data, isFromQueryExpression, m, ty))
-                        with QuotationTranslator.InvalidQuotedTerm _ ->
-                            None
+                        let data =
+                            try
+                                Some(ConvQuotation cenv true ast, ConvQuotation cenv false ast)
+                            with QuotationTranslator.InvalidQuotedTerm _ ->
+                                None
+
+                        data
+                        |> Option.map (fun data -> rewrite (Expr.Quote(ast, ref (Some data), isFromQueryExpression, m, ty)))
                     | _ -> None)
             PostTransform = fun _ -> None
             PreInterceptBinding = None

@@ -289,10 +289,14 @@ printfn "r=%d" (f &arr.[0])
         |> withStdOutContains "r=37"
         |> ignore
 
-    [<Theory; InlineData(false); InlineData(true)>]
-    let ``Issue_21081_ImportedInlineObjectExprQuotesMutable`` (optimize: bool) =
+    [<Theory>]
+    [<InlineData(false, "(n <- 7; n), <@ n @>", "r=(707, 7)")>]
+    [<InlineData(true, "(n <- 7; n), <@ n @>", "r=(707, 7)")>]
+    [<InlineData(false, "(r <- 7; 0), <@ %(id <@ n @>) @>", "r=(700, 7)")>]
+    [<InlineData(true, "(r <- 7; 0), <@ %(id <@ n @>) @>", "r=(700, 7)")>]
+    let ``Issue_21081_ImportedInlineObjectExprQuotesMutable`` (optimize: bool) (args: string) (expected: string) =
         let fsLib =
-            FSharp """
+            FSharp $"""
 module Lib
 type KeepQ(n: int, q: FSharp.Quotations.Expr<int>) =
     member _.V =
@@ -302,7 +306,8 @@ type KeepQ(n: int, q: FSharp.Quotations.Expr<int>) =
         | _ -> -1
 let inline f () =
     let mutable n = 3
-    let v = ({ new KeepQ((n <- 7; n), <@ n @>) with member _.ToString() = "" }).V
+    let r = &n
+    let v = ({{ new KeepQ({args}) with member _.ToString() = "" }}).V
     v, n
 """
             |> withName "FsLib"
@@ -316,7 +321,7 @@ printfn "r=%A" (g ())
         |> withOptimization optimize
         |> compileExeAndRun
         |> shouldSucceed
-        |> withStdOutContains "r=(707, 7)"
+        |> withStdOutContains expected
         |> ignore
 
     [<Fact>]
