@@ -533,6 +533,7 @@ let createProjectOptionsFromNamedSources (namedSources: (string * string) list) 
         (fun tempDir ->
             [| for fileName, fileSource in namedSources do
                    let filePath = System.IO.Path.Combine(tempDir.FullName, fileName)
+                   System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName filePath) |> ignore
                    FileSystem.OpenFileForWriteShim(filePath).Write(fileSource)
                    filePath |])
         extraArgs

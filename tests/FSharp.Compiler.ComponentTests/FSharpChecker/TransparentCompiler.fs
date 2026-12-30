@@ -522,11 +522,11 @@ let ``Checking only the dependencies gives the same dependency files as a full c
         Assert.Equal<string array>([| "FileFirst.fsi"; fileName "Fourth"; fileName "Last"; "FileLast.fsi"; fileName "Second"; "FileThird.fsi" |], sourceFiles)
         Assert.Equal<string list>(expectedEntities, entities)
 
-    let expectFull results = expectFilesAndEntities ["ModuleFourth"; "ModuleLast"; "ModuleSecond"] results
+    let expectFull results = expectFilesAndEntities ["ModuleFirst"; "ModuleFourth"; "ModuleLast"; "ModuleSecond"; "ModuleThird"] results
 
     ProjectWorkflowBuilder(project, useTransparentCompiler = true) {
         clearCache
-        checkFileDependenciesOnly "Last" (expectFilesAndEntities ["ModuleFourth"; "ModuleLast"])
+        checkFileDependenciesOnly "Last" (expectFilesAndEntities ["ModuleFirst"; "ModuleFourth"; "ModuleLast"])
         checkFile "Last" expectFull
         clearCache
         checkFile "Last" expectFull
