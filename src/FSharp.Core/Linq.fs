@@ -176,6 +176,15 @@ module LeafExpressionConverter =
         | TypeCode.Byte -> true
         | _ -> false
 
+    /// The F# operator to pass as the user-defined method, or null where LINQ Expressions have the operator built in
+    let operatorMethod isBuiltIn fallback (typeArgs: Type array) : MethodInfo =
+        if isBuiltIn then null
+        else (MethodInfo.GetMethodFromHandle fallback :?> MethodInfo).MakeGenericMethod typeArgs
+
+    /// LINQ Expressions' built-in operators reject enums, so, like C#, apply the operator to the underlying type and convert the result back.
+    let onUnderlyingType (enumType: Type) operator =
+        Expression.Convert(operator (Enum.GetUnderlyingType enumType), enumType) |> asExpr
+
     // https://github.com/dotnet/runtime/blob/7bd472498e690e9421df86d5a9d728faa939742c/src/libraries/System.Linq.Expressions/src/System/Dynamic/Utils/TypeUtils.cs#L47
     /// Can LINQ Expressions' BinaryExpression's comparison operations construct a (SimpleBinaryExpression/LogicalBinaryExpression) from the type in question? Otherwise, use the F# operator as the user-defined method.
     let isLinqExpressionsNumeric typ =
@@ -1259,11 +1268,11 @@ module LeafExpressionConverter =
     and transUnaryOp linqExpressionsCondition inp env x (exprErasedConstructor: _ * _ -> _) fallback =
         let e = ConvExprToLinqInContext env x
         if linqExpressionsCondition e.Type then
-            exprErasedConstructor(e, null)
+            exprErasedConstructor(e, null) |> asExpr
+        elif e.Type.IsEnum then
+            onUnderlyingType e.Type (fun typ -> exprErasedConstructor(Expression.Convert(e, typ), operatorMethod (linqExpressionsCondition typ) fallback [| typ; typ |]) |> asExpr)
         else
-            let method = MethodInfo.GetMethodFromHandle fallback :?> MethodInfo
-            exprErasedConstructor(e, method.MakeGenericMethod [| getNonNullableType x.Type; getNonNullableType inp.Type |])
-        |> asExpr
+            exprErasedConstructor(e, operatorMethod false fallback [| getNonNullableType x.Type; getNonNullableType inp.Type |]) |> asExpr
 
     /// Translate a shift operator
     and transShiftOp inp env addConvertLeft x1 x2 addConvertRight (exprErasedConstructor: _ * _ * _ -> _) fallback =
@@ -1271,12 +1280,13 @@ module LeafExpressionConverter =
         let e2 = ConvExprToLinqInContext env x2
         let e1 = if addConvertLeft  then Expression.Convert(e1, typedefof<Nullable<int>>.MakeGenericType [| e1.Type |]) |> asExpr else e1
         let e2 = if addConvertRight then Expression.Convert(e2, typedefof<Nullable<int>>.MakeGenericType [| e2.Type |]) |> asExpr else e2
-        if e1.Type = e2.Type && isLinqExpressionsSimpleShift e1.Type e2.Type then
-            exprErasedConstructor(e1, e2, null)
+        let isBuiltIn typ = typ = e2.Type && isLinqExpressionsSimpleShift typ e2.Type
+        if isBuiltIn e1.Type then
+            exprErasedConstructor(e1, e2, null) |> asExpr
+        elif e1.Type.IsEnum then
+            onUnderlyingType e1.Type (fun typ -> exprErasedConstructor(Expression.Convert(e1, typ), e2, operatorMethod (isBuiltIn typ) fallback [| typ; e2.Type; typ |]) |> asExpr)
         else
-            let method = MethodInfo.GetMethodFromHandle fallback :?> MethodInfo
-            exprErasedConstructor(e1, e2, method.MakeGenericMethod [| getNonNullableType x1.Type; getNonNullableType x2.Type; getNonNullableType inp.Type |])
-        |> asExpr
+            exprErasedConstructor(e1, e2, operatorMethod false fallback [| getNonNullableType x1.Type; getNonNullableType x2.Type; getNonNullableType inp.Type |]) |> asExpr
 
     /// Translate a non-shift binary operator that does not return a boolean
     and transBinOp linqExpressionsCondition inp env addConvertLeft x1 x2 addConvertRight (exprErasedConstructor: _ * _ * _ -> _) fallback =
@@ -1285,11 +1295,11 @@ module LeafExpressionConverter =
         let e1 = if addConvertLeft  then Expression.Convert(e1, typedefof<Nullable<int>>.MakeGenericType [| e1.Type |]) |> asExpr else e1
         let e2 = if addConvertRight then Expression.Convert(e2, typedefof<Nullable<int>>.MakeGenericType [| e2.Type |]) |> asExpr else e2
         if e1.Type = e2.Type && linqExpressionsCondition e1.Type then
-            exprErasedConstructor(e1, e2, null)
+            exprErasedConstructor(e1, e2, null) |> asExpr
+        elif e1.Type = e2.Type && e1.Type.IsEnum then
+            onUnderlyingType e1.Type (fun typ -> exprErasedConstructor(Expression.Convert(e1, typ), Expression.Convert(e2, typ), operatorMethod (linqExpressionsCondition typ) fallback [| typ; typ; typ |]) |> asExpr)
         else
-            let method = MethodInfo.GetMethodFromHandle fallback :?> MethodInfo
-            exprErasedConstructor(e1, e2, method.MakeGenericMethod [| getNonNullableType x1.Type; getNonNullableType x2.Type; getNonNullableType inp.Type |])
-        |> asExpr
+            exprErasedConstructor(e1, e2, operatorMethod false fallback [| getNonNullableType x1.Type; getNonNullableType x2.Type; getNonNullableType inp.Type |]) |> asExpr
 
     // The F# boolean structural equality / comparison operators do not take witnesses and the referenced methods are callable directly
     /// Translate a non-shift binary operator without witnesses that does not return a boolean

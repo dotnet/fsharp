@@ -52,6 +52,20 @@ a.Equals(b)  // Was: false, Now: true
 // New: if (node.NodeType == ExpressionType.ArrayIndex)
 ```
 
+### Bitwise, shift and arithmetic operators on enums use the underlying type
+
+```fsharp
+<@ access &&& Access.Write @>
+// Was: And(access, Access.Write), with the method BitwiseAndDynamic
+// Now: Convert(And(Convert(access, Int32), Convert(Access.Write, Int32)), Access)
+```
+
+**Migration:**
+```csharp
+// Old: if (node is BinaryExpression { Method.Name: "BitwiseAndDynamic" })
+// New: if (node is UnaryExpression { NodeType: ExpressionType.Convert, Operand: BinaryExpression { NodeType: ExpressionType.And } })
+```
+
 ### Nullary union cases use their static property
 
 ```fsharp

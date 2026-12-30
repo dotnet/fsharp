@@ -570,3 +570,55 @@ module NullaryUnionCaseTests =
         twice <@@ None: int option @@> (assertGetterCall "get_None")
         twice <@@ NNone @@> (assertGetterCall "get_NNone")
         twice <@@ NHHandle @@> (assertGetterCall "get_NHHandle")
+
+module EnumOperatorTests =
+    open System.Linq
+    open System.Linq.Expressions
+
+    [<Flags>]
+    type Access = Read = 1 | Write = 2 | Admin = 4
+
+    [<Flags>]
+    type ByteAccess = Read = 1uy | Write = 2uy
+
+    let private checkEval (expected: 'T) (q: Expr<'T>) =
+        Assert.Equal<'T>(expected, LeafExpressionConverter.EvaluateQuotation q |> unbox<'T>)
+
+    [<Fact>]
+    let ``Bitwise operators on enums evaluate`` () =
+        checkEval Access.Write <@ (Access.Read ||| Access.Write) &&& Access.Write @>
+        checkEval (enum 7) <@ Access.Read ||| Access.Write ||| Access.Admin @>
+        checkEval Access.Read <@ enum<Access> 3 ^^^ Access.Write @>
+        checkEval (enum -2) <@ ~~~Access.Read @>
+        checkEval ByteAccess.Write <@ (ByteAccess.Read ||| ByteAccess.Write) &&& ~~~ByteAccess.Read @>
+
+    [<Fact>]
+    let ``Shift and arithmetic operators on enums evaluate`` () =
+        checkEval Access.Admin <@ Access.Read <<< 2 @>
+        checkEval Access.Read <@ Access.Admin >>> 2 @>
+        checkEval ByteAccess.Write <@ ByteAccess.Read <<< 1 @>
+        checkEval ByteAccess.Read <@ ByteAccess.Read <<< 8 @>
+        checkEval Access.Admin <@ Access.Read + Access.Write + Access.Read @>
+        checkEval ByteAccess.Read <@ Checked.(-) ByteAccess.Write ByteAccess.Read @>
+
+    [<Fact>]
+    let ``Bitwise operator on enums converts to the underlying type and back`` () =
+        let lambda = LeafExpressionConverter.QuotationToLambdaExpression <@ Func<Access, Access>(fun a -> a &&& Access.Write) @>
+        let result = Assert.IsType<UnaryExpression>(lambda.Body, exactMatch = false)
+        let operation = Assert.IsType<BinaryExpression>(result.Operand, exactMatch = false)
+        Assert.Equal((ExpressionType.Convert, typeof<Access>), (result.NodeType, result.Type))
+        Assert.Equal((ExpressionType.And, typeof<int>), (operation.NodeType, operation.Type))
+        Assert.Null operation.Method
+
+    [<Fact>]
+    let ``Query over IQueryable filters on an enum flag`` () =
+        let users = [ "Ann", (Access.Read ||| Access.Write); "Bob", Access.Read ].AsQueryable()
+
+        let writers =
+            query {
+                for (name, access) in users do
+                    where (access &&& Access.Write = Access.Write)
+                    select name
+            }
+
+        Assert.Equal<string list>([ "Ann" ], Seq.toList writers)
