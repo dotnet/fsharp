@@ -75,7 +75,7 @@ module InterpolatedStringsTests =
             |> asLibrary
             |> withLangVersionPreview
         FsFromPath(System.IO.Path.Combine(fixture, "Formatting.fs"))
-        |> withAdditionalSourceFiles [SourceFromPath(System.IO.Path.Combine(fixture, "Program.fs"))]
+        |> withAdditionalSourceFiles [ for file in ["Exceptions.fs"; "Program.fs"] -> SourceFromPath(System.IO.Path.Combine(fixture, file)) ]
         |> withReferences [library]
         |> withLangVersionPreview
         |> compileExeAndRun
