@@ -699,7 +699,7 @@ if not failures.IsEmpty then
         |> compileExeAndRun
         |> shouldSucceed
 
-    let private compileWithSpanInScope optimize body =
+    let private compileWithSpanInScopeAndLibrary library optimize body =
         FSharp $"""
 module RuntimeAsyncQuotationSpanConsumer
 
@@ -718,8 +718,11 @@ let run (array: int[]) (t: Task<Expr<int>>) (e: Expr<int>) =
         |> withLangVersionPreview
         |> withFSharpCoreShippedNet
         |> withOptimization optimize
-        |> withReferences [ quotationLibrary optimize ]
+        |> withReferences [ library ]
         |> compile
+
+    let private compileWithSpanInScope optimize body =
+        compileWithSpanInScopeAndLibrary (quotationLibrary optimize) optimize body
 
     [<InlineData(false, "struct (spliced t, span.Length)")>]
     [<InlineData(true, "struct (spliced t, span.Length)")>]
@@ -747,6 +750,49 @@ let run (array: int[]) (t: Task<Expr<int>>) (e: Expr<int>) =
     let ``runtime async allows a span that is not used after a suspension in a quotation splice`` (optimize: bool, body: string) =
         compileWithSpanInScope optimize body
         |> shouldSucceed
+
+    let private libraryWithInlineQuotation optimize quotation =
+        FSharp $"""
+module RuntimeAsyncQuotationLibrary
+
+open System
+open System.Runtime.CompilerServices
+open System.Threading.Tasks
+open Microsoft.FSharp.Quotations
+
+let literal (value: int) : Expr<int> = Expr.Cast(Expr.Value value)
+let inline imported (t: Task<Expr<int>>) (span: ReadOnlySpan<int>) = {quotation}
+"""
+        |> asLibrary
+        |> withName "RuntimeAsyncQuotationLibrary"
+        |> withLangVersionPreview
+        |> withFSharpCoreShippedNet
+        |> withOptimization optimize
+
+    // The splices of a branch run in the reverse of the source order, and those of a 'let rec' body run before its bindings.
+    [<InlineData("if true then %(AsyncHelpers.Await t) else %(literal span.Length)", true)>]
+    [<InlineData("if true then %(literal span.Length) else %(AsyncHelpers.Await t)", false)>]
+    [<InlineData("if %(AsyncHelpers.Await t) = 0 then 1 else %(literal span.Length)", true)>]
+    [<InlineData("if %(literal span.Length) = 0 then 1 else %(AsyncHelpers.Await t)", false)>]
+    [<InlineData("if %(literal span.Length) = 0 then %(AsyncHelpers.Await t) else 1", true)>]
+    [<InlineData("if %(AsyncHelpers.Await t) = 0 then %(literal span.Length) else 1", false)>]
+    [<InlineData("match 0 with 0 -> %(AsyncHelpers.Await t) | 1 -> %(literal span.Length) | _ -> 1", true)>]
+    [<InlineData("match 0 with 0 -> %(literal span.Length) | 1 -> %(AsyncHelpers.Await t) | _ -> 1", false)>]
+    [<InlineData("let rec f (x: int) : int = %(AsyncHelpers.Await t) in f %(literal span.Length)", true)>]
+    [<Theory>]
+    let ``runtime async checks quotation splices in the order they run`` (quoted: string, spanIsReadFirst: bool) =
+        let quotation = $"<@ {quoted} @>"
+
+        for optimize in [ false; true ] do
+            let library = libraryWithInlineQuotation optimize quotation
+
+            for body in [ quotation; "imported t span" ] do
+                let result = compileWithSpanInScopeAndLibrary library optimize body
+
+                if spanIsReadFirst then
+                    result |> shouldSucceed |> ignore
+                else
+                    result |> shouldFail |> withErrorCode 3919 |> ignore
 
     [<Fact>]
     let ``runtime async suspension outside runtime async is rejected`` () =
