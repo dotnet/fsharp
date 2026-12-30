@@ -84,6 +84,9 @@ val ProcessMetaCommandsFromInput:
 /// Process all the #r, #I etc. in an input.
 val ApplyMetaCommandsFromInputToTcConfig: TcConfig * ParsedInput * string * DependencyProvider -> TcConfig
 
+/// Report the errors and warnings for the #r, #I etc. in an input.
+val CheckMetaCommandsFromInput: TcConfig * ParsedInput * string * DependencyProvider -> unit
+
 /// Parse one input stream
 val ParseOneInputStream:
     tcConfig: TcConfig *
