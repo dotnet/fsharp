@@ -129,6 +129,31 @@ let private testCancellation () =
         use cancelledEnumerator = lazySource.GetAsyncEnumerator(cancelledSource.Token)
         let rejected = rejectsWith<OperationCanceledException> (cancelledEnumerator.MoveNextAsync())
         assertTrue "cancelled enumeration does not start" (rejected && not started)
+
+        use handledSource = new CancellationTokenSource()
+        let mutable handled = false
+        let mutable cleaned = false
+
+        let handledSequence =
+            asyncSeq2 {
+                try
+                    try
+                        yield 1
+                        yield 2
+                    with _ ->
+                        handled <- true
+                        yield -1
+                finally
+                    cleaned <- true
+            }
+
+        let handledEnumerator = handledSequence.GetAsyncEnumerator(handledSource.Token)
+        let! moved = handledEnumerator.MoveNextAsync()
+        handledSource.Cancel()
+        let rejected = rejectsWith<OperationCanceledException> (handledEnumerator.MoveNextAsync())
+        assertTrue "a handler does not catch enumeration cancellation" (moved && rejected && not handled)
+        do! handledEnumerator.DisposeAsync()
+        assertTrue "disposal cleans up a cancelled enumeration" (cleaned && not handled)
     }
 
 let private testUnmatchedException () =

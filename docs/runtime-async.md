@@ -398,7 +398,7 @@ let values (work: Task<int>) =
     })
 ```
 
-`__runtimeAsyncSequenceCancellationToken()` returns the token passed to `GetAsyncEnumerator`. Each resume checks this token before running recipe code; awaiting a non-cancellable operation does not make it cancellable.
+`__runtimeAsyncSequenceCancellationToken()` returns the token passed to `GetAsyncEnumerator`. The compiler does not check this token. A builder that wants automatic cancellation checks it, as the sample `asyncSeq2` does before each step.
 
 Generated types derive from `GeneratedRuntimeAsyncSequenceBase<'T>`, which implements the enumerator interfaces:
 
