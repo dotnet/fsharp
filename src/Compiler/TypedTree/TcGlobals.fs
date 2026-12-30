@@ -1338,6 +1338,10 @@ type TcGlobals(
     if tref.Scope = ILScopeRef.Local && not(embeddedILTypeDefs.ContainsKey(tref.Name)) then
         embeddedILTypeDefs.TryAdd(tref.Name, mkEmbeddableType()) |> ignore
 
+  member _.EmbedOrUpdateILType(tref: ILTypeRef, mkEmbeddableType: ILTypeDef voption -> ILTypeDef) =
+    if tref.Scope = ILScopeRef.Local then
+        embeddedILTypeDefs.AddOrUpdate(tref.Name, (fun _ -> mkEmbeddableType ValueNone), (fun _ existing -> mkEmbeddableType (ValueSome existing))) |> ignore
+
   member g.mk_GeneratedSequenceBase_ty seqElemTy = TType_app(g.seq_base_tcr,[seqElemTy], v_knownWithoutNull)
   member g.mk_GeneratedRuntimeAsyncSequenceBase_ty seqElemTy = TType_app(g.runtime_async_seq_base_tcr, [seqElemTy], v_knownWithoutNull)
   member _.mk_IAsyncEnumerable_ty seqElemTy = TType_app(v_IAsyncEnumerable_tcr, [seqElemTy], v_knownWithoutNull)

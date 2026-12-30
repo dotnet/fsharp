@@ -19,6 +19,11 @@ val mkLdfldMethodDef:
 
 /// Empty under --reflectionfree.
 val GetDynamicDependencyAttributes: g: TcGlobals -> memberTypes: int32 -> ilType: ILType -> ILAttribute list
+
+/// One DynamicDependency(memberSignature, type) per member. Empty under --reflectionfree.
+val GetDynamicDependencyOnMemberAttributes:
+    g: TcGlobals -> memberNames: string list -> ilType: ILType -> ILAttribute list
+
 val GenReadOnlyModReqIfNecessary: g: TcGlobals -> ty: TypedTree.TType -> ilTy: ILType -> ILType
 val GenAdditionalAttributesForTy: g: TcGlobals -> ty: TypedTree.TType -> ILAttribute list
 val GetReadOnlyAttribute: g: TcGlobals -> ILAttribute
