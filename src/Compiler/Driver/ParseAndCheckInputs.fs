@@ -956,8 +956,7 @@ let ProcessMetaCommandsFromInput
         let state = List.fold ProcessMetaCommandsFromModuleImpl state implFile.Contents
         state
 
-let ApplyMetaCommandsFromInputToTcConfig (tcConfig: TcConfig, inp: ParsedInput, pathOfMetaCommandSource, dependencyProvider) =
-    // Clone
+let private applyMetaCommandsToBuilderClone (tcConfig: TcConfig, inp: ParsedInput, pathOfMetaCommandSource, dependencyProvider) =
     let tcConfigB = tcConfig.CloneToBuilder()
 
     let addReferenceDirective =
@@ -967,7 +966,17 @@ let ApplyMetaCommandsFromInputToTcConfig (tcConfig: TcConfig, inp: ParsedInput, 
         fun () (m, s) -> tcConfigB.AddLoadedSource(m, s, pathOfMetaCommandSource)
 
     ProcessMetaCommandsFromInput (addReferenceDirective, addLoadedSource) (tcConfigB, inp, pathOfMetaCommandSource, ())
+    tcConfigB
+
+let ApplyMetaCommandsFromInputToTcConfig (tcConfig, inp, pathOfMetaCommandSource, dependencyProvider) =
+    let tcConfigB =
+        applyMetaCommandsToBuilderClone (tcConfig, inp, pathOfMetaCommandSource, dependencyProvider)
+
     TcConfig.Create(tcConfigB, validate = false)
+
+let CheckMetaCommandsFromInput (tcConfig, inp, pathOfMetaCommandSource, dependencyProvider) =
+    applyMetaCommandsToBuilderClone (tcConfig, inp, pathOfMetaCommandSource, dependencyProvider)
+    |> ignore
 
 /// Build the initial type checking environment
 let GetInitialTcEnv (assemblyName: string, initm: range, tcConfig: TcConfig, tcImports: TcImports, tcGlobals) =

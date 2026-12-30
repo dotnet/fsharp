@@ -51,6 +51,7 @@
     <Compile Include="ConditionalAutoOpenTests.fs" />
     <Compile Include="IncrementalBuilderRaceTests.fs" />
     <Compile Include="ReferenceStampProviderTests.fs" />
+    <Compile Include="FrameworkVersionLookupTests.fs" />
     <Compile Include="PerfTests.fs" />
     <Compile Include="InteractiveCheckerTests.fs" />
     <Compile Include="ExprTests.fs" />
