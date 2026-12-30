@@ -7372,7 +7372,12 @@ and GenSequenceExpr
             let methodEnv =
                 eenvinner |> AddStorageForLocalVals g [ (cancellationTokenArg, Arg 1) ]
 
-            let body = mkValSet m cancellationTokenValRef cancellationTokenArgExpr
+            // The class has a field for the token only if the recipe uses the token.
+            let body =
+                if cloFreeVars |> List.exists (valEq cancellationTokenValRef.Deref) then
+                    mkValSet m cancellationTokenValRef cancellationTokenArgExpr
+                else
+                    mkUnit g m
 
             let ilCode =
                 CodeGenMethodForExpr cenv cgbuf.mgbuf false ([], "SetCancellationToken", methodEnv, 2, None, body, discardAndReturnVoid)
@@ -9913,8 +9918,9 @@ and GenBindingAfterDebugPoint cenv cgbuf eenv bind isStateVar startMarkOpt =
         let storage = StorageForVal m vspec eenv
 
         match storage, rhsExpr with
-        // locals are zero-init, no need to initialize them, except if you are in a loop and the local is mutable.
-        | Local(_, realloc, _), Expr.Const(Const.Zero, _, _) when not realloc && not (eenv.isInLoop && vspec.IsMutable) ->
+        // locals are zero-init, no need to initialize them, except if SkipLocalsInit is active,
+        // or if you are in a loop and the local is mutable.
+        | Local(_, realloc, _), Expr.Const(Const.Zero, _, _) when eenv.initLocals && not realloc && not (eenv.isInLoop && vspec.IsMutable) ->
             CommitStartScope cgbuf startMarkOpt
         | _ ->
             GetStoreValCtxt cgbuf eenv vspec
