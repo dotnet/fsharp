@@ -693,9 +693,15 @@ let isWrittenNegativeNumber synExpr =
 /// Explains a syntactic shape behind applying 'synArg' to a non-function.
 /// 'argDomainTy' is the parameter type that received the last argument of 'synLeftExpr', if known.
 let NotAFunctionHintOfSyntax g (env: TcEnv) argDomainTy synLeftExprOpt synArg =
+    let acceptsFunction domainTy =
+        isFunTy g domainTy
+        || isTyparTy g domainTy
+        || isDelegateTy g domainTy
+        || isLinqExpressionTy g domainTy && isDelegateTy g (destLinqExpressionTy g domainTy)
+
     let isFunctionPassedAsNonFunctionArg (id: Ident) =
         match argDomainTy, env.NameEnv.eUnqualifiedItems |> Map.tryFind id.idText with
-        | ValueSome domainTy, Some(Item.Value vref) -> isForallFunctionTy g vref.Type && not (isFunTy g domainTy || isTyparTy g domainTy)
+        | ValueSome domainTy, Some(Item.Value vref) -> isForallFunctionTy g vref.Type && not (acceptsFunction domainTy)
         | _ -> false
 
     match synLeftExprOpt, synArg with
