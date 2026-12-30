@@ -1,4 +1,4 @@
-﻿// Copyright (c) Microsoft Corporation.  All Rights Reserved.  See License.txt in the project root for license information.
+// Copyright (c) Microsoft Corporation.  All Rights Reserved.  See License.txt in the project root for license information.
 
 namespace Microsoft.VisualStudio.FSharp.Editor
 
@@ -108,11 +108,14 @@ type internal ProjectSymbolsCache
             }
             |> ignore
 
-    let haveReferencesChanged (args: WorkspaceChangeEventArgs) =
+    /// A project's name and its references are what the root rows show.
+    let haveRootRowsChanged (args: WorkspaceChangeEventArgs) =
         match args.OldSolution.GetProject args.ProjectId, args.NewSolution.GetProject args.ProjectId with
         | null, _
         | _, null -> true
-        | oldProject, newProject -> ObjectBrowserItems.haveReferencesChanged oldProject newProject
+        | oldProject, newProject ->
+            not (String.Equals(oldProject.Name, newProject.Name, StringComparison.Ordinal))
+            || ObjectBrowserItems.haveReferencesChanged oldProject newProject
 
     /// ValueNone until the first check of the project is done; the content counter moves when it is.
     member _.TryGet projectId =
@@ -172,7 +175,7 @@ type internal ProjectSymbolsCache
             | WorkspaceChangeKind.ProjectChanged, projectId ->
                 drop projectId
 
-                if haveReferencesChanged args then
+                if haveRootRowsChanged args then
                     bumpEverything ()
                 else
                     bumpContent ()

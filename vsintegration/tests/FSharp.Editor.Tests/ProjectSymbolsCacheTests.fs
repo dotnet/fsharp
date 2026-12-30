@@ -1,4 +1,4 @@
-﻿// Copyright (c) Microsoft Corporation.  All Rights Reserved.  See License.txt in the project root for license information.
+// Copyright (c) Microsoft Corporation.  All Rights Reserved.  See License.txt in the project root for license information.
 
 namespace FSharp.Editor.Tests
 
@@ -104,21 +104,30 @@ module ProjectSymbolsCacheTests =
     let private addReference (solution: Solution) =
         solution.AddMetadataReference(projectId, MetadataReference.CreateFromFile typeof<obj>.Assembly.Location)
 
-    let private rename (solution: Solution) =
+    let private renameAssembly (solution: Solution) =
         solution.WithProjectAssemblyName(projectId, "Renamed")
 
-    [<Theory>]
-    [<InlineData(true)>]
-    [<InlineData(false)>]
-    let ``A replaced project loses its symbols, and the root rows are read again when its references changed`` (changesReferences: bool) =
+    let private renameProject (solution: Solution) =
+        solution.WithProjectName(projectId, "Renamed")
+
+    let private replaceProject changesRootRows edit =
         let scenario = Scenario()
         scenario.Check() |> ignore
 
         let package, content = scenario.Counters
-        scenario.Change(WorkspaceChangeKind.ProjectChanged, (if changesReferences then addReference else rename))
+        scenario.Change(WorkspaceChangeKind.ProjectChanged, edit)
 
         Assert.False(scenario.Cache.Contains projectId)
-        Assert.Equal(((if changesReferences then package + 1u else package), content + 1u), scenario.Counters)
+        Assert.Equal(((if changesRootRows then package + 1u else package), content + 1u), scenario.Counters)
+
+    [<Fact>]
+    let ``A replaced project loses its symbols, but the root rows are not read again`` () = replaceProject false renameAssembly
+
+    [<Fact>]
+    let ``The root rows are read again when the references of a project change`` () = replaceProject true addReference
+
+    [<Fact>]
+    let ``The root rows are read again when a project is renamed`` () = replaceProject true renameProject
 
     [<Theory>]
     [<InlineData(WorkspaceChangeKind.ProjectChanged)>]
@@ -128,7 +137,7 @@ module ProjectSymbolsCacheTests =
         Assert.True((scenario.Cache.TryGet projectId).IsNone)
 
         let first = scenario.NextCheck()
-        scenario.Change(kind, rename)
+        scenario.Change(kind, renameAssembly)
         first.End(newSymbols ())
 
         let second = scenario.NextCheck()
@@ -148,7 +157,7 @@ module ProjectSymbolsCacheTests =
         scenario.Change(WorkspaceChangeKind.SolutionChanged, _.AddProject("Other", "Other", LanguageNames.CSharp).Solution)
         assertHolds symbols scenario.Cache
 
-        scenario.Change(WorkspaceChangeKind.SolutionChanged, rename)
+        scenario.Change(WorkspaceChangeKind.SolutionChanged, renameAssembly)
         Assert.False(scenario.Cache.Contains projectId)
 
     [<Fact>]

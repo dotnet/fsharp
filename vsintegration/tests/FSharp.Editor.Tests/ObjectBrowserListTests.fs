@@ -1,4 +1,4 @@
-﻿// Copyright (c) Microsoft Corporation.  All Rights Reserved.  See License.txt in the project root for license information.
+// Copyright (c) Microsoft Corporation.  All Rights Reserved.  See License.txt in the project root for license information.
 
 namespace FSharp.Editor.Tests
 
@@ -31,6 +31,7 @@ module ObjectBrowserListTests =
         member val PackageCounter = 0u with get, set
         member val ContentCounter = 0u with get, set
         member val Symbols = symbols with get, set
+        member val ProjectName = "TestProject" with get, set
 
         interface IObjectBrowserHost with
             member _.NavInfoFactory = FSharpNavInfoFactory(Guid.NewGuid())
@@ -42,7 +43,7 @@ module ObjectBrowserListTests =
                 | ObjectListKind.References -> this.PackageCounter
                 | _ -> this.ContentCounter
 
-            member _.ProjectName _ = "TestProject"
+            member this.ProjectName _ = this.ProjectName
             member _.TryGetProjectIcon _ = ValueNone
             member _.TryGetBrowseContainer _ = ValueNone
             member _.ReferenceItems _ = Array.empty
@@ -943,6 +944,24 @@ type Pair<'Left, 'Right> = { Left: 'Left; Right: 'Right }
             |],
             navPathOf members 0u
         )
+
+    [<Fact>]
+    let ``Paths in Class View follow the project row that is shown while a rename is on its way`` () =
+        let host = ScriptedHost(ValueSome shapes.Value)
+        let projects = projectsList host classViewFlags
+        host.ProjectName <- "Renamed"
+
+        let _, namespaces =
+            childList projects 0u (uint32 _LIB_LISTTYPE.LLT_NAMESPACES) classViewFlags
+
+        let ns = textOf namespaces 0u
+
+        let _, types =
+            childList namespaces 0u (uint32 _LIB_LISTTYPE.LLT_CLASSES) classViewFlags
+
+        Assert.Equal<string[]>([| "TestProject" |], navPathOf projects 0u)
+        Assert.Equal<string[]>([| "TestProject"; ns |], navPathOf namespaces 0u)
+        Assert.Equal<string[]>([| "TestProject"; ns; textOf types 0u |], navPathOf types 0u)
 
     [<Fact>]
     let ``What a type gets from another assembly is found in that assembly`` () =

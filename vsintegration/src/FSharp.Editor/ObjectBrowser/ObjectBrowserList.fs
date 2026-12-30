@@ -1,4 +1,4 @@
-﻿// Copyright (c) Microsoft Corporation.  All Rights Reserved.  See License.txt in the project root for license information.
+// Copyright (c) Microsoft Corporation.  All Rights Reserved.  See License.txt in the project root for license information.
 
 namespace Microsoft.VisualStudio.FSharp.Editor
 
@@ -216,6 +216,16 @@ type internal FSharpObjectList
         else
             ValueNone
 
+    /// The project's name as the row at the top of the tree has it. After a rename `host` knows the new name
+    /// before the shell reads that row again.
+    let shownProjectOf (item: ObjectListItem) =
+        match parentList, parentItem with
+        | ValueSome list, ValueSome parent -> list.ShownProjectOf parent
+        | _ ->
+            match item.NavPath with
+            | ValueSome path when not item.Data.IsReference -> path.Library
+            | _ -> host.ProjectName item.ProjectId
+
     let navInfoOf (item: ObjectListItem) =
         match item.NavPath with
         | ValueNone -> ValueNone
@@ -223,7 +233,7 @@ type internal FSharpObjectList
             // Class View puts an assembly, with everything in it, under the project that references it;
             // Object Browser does not.
             let referenceOwner =
-                let project = host.ProjectName item.ProjectId
+                let project = shownProjectOf item
 
                 if
                     LibraryList.isClassView flags
@@ -297,6 +307,8 @@ type internal FSharpObjectList
         | _ -> Array.empty
 
     member _.Kind = kind
+
+    member _.ShownProjectOf(item: ObjectListItem) : string = shownProjectOf item
 
     interface IVsCoTaskMemFreeMyStrings
 

@@ -53,6 +53,7 @@ Instead:
   them together, so only the namespaces list carries the placeholder.
 - When the check lands, the update counters move; the shell re-reads the list and the placeholder is
   replaced by real content. `FSharpObjectList` rebuilds its items exactly when its counter moves.
+  A renamed project moves the package counter too, because its name is a root row.
   Lists sourced from a reference node ride the package counter instead, once they have contents — an
   assembly's contents never change with edits, so they are not re-walked per keystroke.
 - At most one check per project is in flight, and a re-check after an edit is delayed to coalesce typing
