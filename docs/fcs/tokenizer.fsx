@@ -94,7 +94,7 @@ sample input as a collection of `string` values:
 let lines = """
   // Hello world
   let hello() =
-     printfn "Hello world!" """.Split('\r','\n')
+     printn "Hello world!" """.Split('\r','\n')
 (**
 To tokenize multi-line input, we again need a recursive function that keeps the current
 state. The following function takes the lines as a list of strings (together with line number

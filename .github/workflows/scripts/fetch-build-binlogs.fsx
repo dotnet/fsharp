@@ -385,7 +385,7 @@ let collect directory =
                 extracted <- extracted + written
                 staged.Add job |> ignore
 
-                printfn $"Extracted {count} binlogs ({written} bytes) from {sanitize name} for {sanitize jobs[job]}"
+                printn $"Extracted {count} binlogs ({written} bytes) from {sanitize name} for {sanitize jobs[job]}"
             with error ->
                 printfn "::warning::%s: %s" (sanitize name) (error.Message.ReplaceLineEndings(" "))
     finally

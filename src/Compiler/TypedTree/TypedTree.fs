@@ -2415,7 +2415,7 @@ type TyparOptionalData =
     [<DebuggerBrowsable(DebuggerBrowsableState.Never)>]
     member x.DebugText = x.ToString()
 
-    override _.ToString() = sprintf "TyparOptionalData(...)"
+    override _.ToString() = "TyparOptionalData(...)"
 
 type TyparData = Typar
 
@@ -5032,7 +5032,7 @@ type DecisionTreeCase =
     [<DebuggerBrowsable(DebuggerBrowsableState.Never)>]
     member x.DebugText = x.ToString()
 
-    override x.ToString() = sprintf "DecisionTreeCase(...)"
+    override x.ToString() = "DecisionTreeCase(...)"
 
 [<Struct; NoComparison; NoEquality; RequireQualifiedAccess>]
 type ActivePatternReturnKind =
@@ -5108,7 +5108,7 @@ type DecisionTreeTarget =
 
     member x.TargetExpression = (let (TTarget(_, expr, _)) = x in expr)
 
-    override x.ToString() = sprintf "DecisionTreeTarget(...)"
+    override x.ToString() = "DecisionTreeTarget(...)"
 
 /// A collection of simultaneous bindings
 type Bindings = Binding list

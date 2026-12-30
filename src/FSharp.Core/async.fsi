@@ -246,7 +246,7 @@ namespace Microsoft.FSharp.Control
         ///
         /// Thread.Sleep(6000)
         /// Async.CancelDefaultToken()
-        /// printfn "Tasks Finished"
+        /// printn "Tasks Finished"
         /// </code>
         /// This will print "2" 2 seconds from start, "3" 3 seconds from start, "5" 5 seconds from start, cease computation
         /// and then print "Computation Cancelled: 7", "Computation Cancelled: 11" and "Tasks Finished" in any order.
@@ -284,7 +284,7 @@ namespace Microsoft.FSharp.Control
         ///
         /// Thread.Sleep(6000)
         /// Async.CancelDefaultToken()
-        /// printfn "Tasks Finished"
+        /// printn "Tasks Finished"
         /// </code>
         /// This will print "2" 2 seconds from start, "3" 3 seconds from start, "5" 5 seconds from start, cease computation
         /// and then print "Computation Cancelled: 7", "Computation Cancelled: 11" and "Tasks Finished" in any order.
@@ -347,7 +347,7 @@ namespace Microsoft.FSharp.Control
         ///
         /// <example id="default-cancellation-token-1">
         /// <code lang="fsharp">
-        /// Async.DefaultCancellationToken.Register(fun () -> printfn "Computation Cancelled") |> ignore
+        /// Async.DefaultCancellationToken.Register(fun () -> printn "Computation Cancelled") |> ignore
         /// let primes = [ 2; 3; 5; 7; 11 ]
         ///
         /// for i in primes do
@@ -359,7 +359,7 @@ namespace Microsoft.FSharp.Control
         ///
         /// Thread.Sleep(6000)
         /// Async.CancelDefaultToken()
-        /// printfn "Tasks Finished"
+        /// printn "Tasks Finished"
         /// </code>
         /// This will print "2" 2 seconds from start, "3" 3 seconds from start, "5" 5 seconds from start, cease computation and then
         /// print "Computation Cancelled", followed by "Tasks Finished".
@@ -582,7 +582,7 @@ namespace Microsoft.FSharp.Control
         ///
         /// <example id="choice-example-1">
         /// <code lang="fsharp">
-        /// printfn "Starting"
+        /// printn "Starting"
         /// let primes = [ 2; 3; 5; 7 ]
         /// let computations =
         ///     [ for i in primes do
@@ -802,7 +802,7 @@ namespace Microsoft.FSharp.Control
         ///         ()
         ///     with
         ///     | :? System.InvalidOperationException ->
-        ///         printfn "unreachable" // will not match: exception is wrapped in AggregateException
+        ///         printn "unreachable" // will not match: exception is wrapped in AggregateException
         ///     | :? System.AggregateException as e ->
         ///         printn $"Caught: {e.InnerException.Message}"
         /// } |> Async.RunSynchronously
@@ -835,7 +835,7 @@ namespace Microsoft.FSharp.Control
         ///         do! Async.AwaitTask t
         ///     with
         ///     | :? System.InvalidOperationException ->
-        ///         printfn "unreachable" // will not match: exception is wrapped in AggregateException
+        ///         printn "unreachable" // will not match: exception is wrapped in AggregateException
         ///     | :? System.AggregateException as e ->
         ///         printn $"Caught: {e.InnerException.Message}"
         /// } |> Async.RunSynchronously
@@ -880,7 +880,7 @@ namespace Microsoft.FSharp.Control
         ///     | :? System.InvalidOperationException as e ->
         ///         printn $"Caught: {e.Message}"
         ///     | :? System.AggregateException ->
-        ///         printfn "unreachable" // will not match: single exception is unwrapped
+        ///         printn "unreachable" // will not match: single exception is unwrapped
         /// } |> Async.RunSynchronously
         /// </code>
         /// Prints <c>Caught: test</c>. The <c>AggregateException</c> branch is not reached because a
@@ -917,7 +917,7 @@ namespace Microsoft.FSharp.Control
         ///     | :? System.InvalidOperationException as e ->
         ///         printn $"Caught: {e.Message}"
         ///     | :? System.AggregateException ->
-        ///         printfn "unreachable" // will not match: single exception is unwrapped
+        ///         printn "unreachable" // will not match: single exception is unwrapped
         /// } |> Async.RunSynchronously
         /// </code>
         /// Prints <c>Caught: test</c>. The <c>AggregateException</c> branch is not reached because a
@@ -957,7 +957,7 @@ namespace Microsoft.FSharp.Control
         ///     | :? System.InvalidOperationException as e ->
         ///         printn $"Caught: {e.Message}"
         ///     | :? System.AggregateException ->
-        ///         printfn "unreachable" // will not match: single exception is unwrapped
+        ///         printn "unreachable" // will not match: single exception is unwrapped
         /// } |> Async.RunSynchronously
         /// </code>
         /// Prints <c>Caught: test</c>.
@@ -993,7 +993,7 @@ namespace Microsoft.FSharp.Control
         ///     | :? System.InvalidOperationException as e ->
         ///         printn $"Caught: {e.Message}"
         ///     | :? System.AggregateException ->
-        ///         printfn "unreachable" // will not match: single exception is unwrapped
+        ///         printn "unreachable" // will not match: single exception is unwrapped
         /// } |> Async.RunSynchronously
         /// </code>
         /// Prints <c>Caught: test</c>.

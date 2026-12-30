@@ -219,10 +219,10 @@ let MainMain argv =
 #if USE_WINFORMS_EVENT_LOOP
             try fsi.EventLoop <-  WinFormsEventLoop(fsiSession.LCID)
             with e ->
-                printfn "Your system doesn't seem to support WinForms correctly. You will"
-                printfn "need to set fsi.EventLoop use GUI windows from F# Interactive."
-                printfn "You can set different event loops for MonoMac, Gtk#, WinForms and other"
-                printfn "UI toolkits. Drop the --gui argument if no event loop is required."
+                printn "Your system doesn't seem to support WinForms correctly. You will"
+                printn "need to set fsi.EventLoop use GUI windows from F# Interactive."
+                printn "You can set different event loops for MonoMac, Gtk#, WinForms and other"
+                printn "UI toolkits. Drop the --gui argument if no event loop is required."
 #endif
 
 

@@ -76,11 +76,11 @@ module internal Graph =
         |> addIfMissing originalGraph.Keys
 
     let printCustom (graph: Graph<'Node>) (nodePrinter: 'Node -> string) : unit =
-        printfn "Graph:"
+        printn "Graph:"
         let join (xs: string[]) = System.String.Join(", ", xs)
 
         graph
-        |> Seq.iter (fun (KeyValue(file, deps)) -> printfn $"{file} -> {deps |> Array.map nodePrinter |> join}")
+        |> Seq.iter (fun (KeyValue(file, deps)) -> printn $"{file} -> {deps |> Array.map nodePrinter |> join}")
 
     let print (graph: Graph<'Node> when 'Node: not null) : unit =
         printCustom graph (fun node -> node.ToString() |> string)

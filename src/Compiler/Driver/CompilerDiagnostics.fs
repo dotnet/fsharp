@@ -1408,17 +1408,17 @@ type Exception with
 
 #if DEBUG
             if showParserStackOnParseError then
-                printfn "parser stack:"
+                printn "parser stack:"
 
                 let rps =
                     ctxt.ReducibleProductions
                     |> List.map (fun rps -> rps |> List.map (fun rp -> rp, Parser.prodIdxToNonTerminal rp))
 
                 for rps in rps do
-                    printfn "   ----"
+                    printn "   ----"
                     //printfn "   state %d" state
                     for rp, nonTerminalId in rps do
-                        printfn $"       non-terminal %+A{nonTerminalId} (idx {rp}): ... "
+                        printn $"       non-terminal %+A{nonTerminalId} (idx {rp}): ... "
 #endif
 
             match ctxt.CurrentToken with

@@ -500,7 +500,7 @@ module internal Implementation =
                          // and an EOF token.
                          if inEofCountDown && eofCountDown < 10 then
                              if Flags.debug then
-                                 printfn "popping stack, looking to shift both 'error' and that token, during end-of-file error recovery"
+                                 printn "popping stack, looking to shift both 'error' and that token, during end-of-file error recovery"
 
                              popStackUntilErrorShifted (if haveLookahead then Some(lookaheadToken) else None)
 

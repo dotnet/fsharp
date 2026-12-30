@@ -88,7 +88,7 @@ let (|SeqElemTy|_|) g amap m ty =
         // printfn "FAILED - yield! did not yield a sequence! %s" (stringOfRange m)
         ValueNone
     | Some seqTy ->
-        // printfn "found yield!"
+        // printn "found yield!"
         let inpElemTy = List.head (argsOfAppTy g seqTy)
         ValueSome inpElemTy
 
@@ -152,7 +152,7 @@ let ConvertSequenceExprToObject g amap (runtimeAsync: RuntimeAsyncUnwind option)
 
     let RepresentBindingsAsLifted mkBinds resBody =
         if verbose then
-            printfn "found top level let  "
+            printn "found top level let  "
 
         { resBody with
             phase2 = (fun ctxt ->
@@ -171,7 +171,7 @@ let ConvertSequenceExprToObject g amap (runtimeAsync: RuntimeAsyncUnwind option)
 
         match expr with
         | SeqYield g (e, m) ->
-            // printfn "found Seq.singleton"
+            // printn "found Seq.singleton"
                  //this.pc <- NEXT
                  //curr <- e
                  //return true
@@ -201,12 +201,12 @@ let ConvertSequenceExprToObject g amap (runtimeAsync: RuntimeAsyncUnwind option)
                   }
 
         | SeqDelay g (delayedExpr, _elemTy) ->
-            // printfn "found Seq.delay"
+            // printn "found Seq.delay"
             // note, using 'isWholeExpr' here prevents 'seq { yield! e }' and 'seq { 0 .. 1000 }' from being compiled
             ConvertSeqExprCode isWholeExpr isTailCall noDisposeContinuationLabel currentDisposeContinuationLabel delayedExpr
 
         | SeqAppend g (e1, e2, m) ->
-            // printfn "found Seq.append"
+            // printn "found Seq.append"
             let res1 = ConvertSeqExprCode false false noDisposeContinuationLabel currentDisposeContinuationLabel e1
             let res2 = ConvertSeqExprCode false isTailCall noDisposeContinuationLabel currentDisposeContinuationLabel e2
             match res1, res2 with
@@ -267,7 +267,7 @@ let ConvertSequenceExprToObject g amap (runtimeAsync: RuntimeAsyncUnwind option)
             ConvertSeqExprCode false isTailCall noDisposeContinuationLabel currentDisposeContinuationLabel reduction
 
         | SeqForEach g (inp, v, body, genElemTy, mFor, mIn, spIn) ->
-            // printfn "found Seq.for"
+            // printn "found Seq.for"
             let inpElemTy = v.Type
             let inpEnumTy = mkIEnumeratorTy g inpElemTy
             let enumv, enume = mkCompGenLocal mFor "enum" inpEnumTy
@@ -464,7 +464,7 @@ let ConvertSequenceExprToObject g amap (runtimeAsync: RuntimeAsyncUnwind option)
             | _ -> None
 
         | SeqEmpty g m ->
-            // printfn "found Seq.empty"
+            // printn "found Seq.empty"
             Some { phase2 = (fun _ ->
                             let generate = mkUnit g  m
                             let dispose = Expr.Op (TOp.Goto currentDisposeContinuationLabel, [], [], m)
@@ -478,7 +478,7 @@ let ConvertSequenceExprToObject g amap (runtimeAsync: RuntimeAsyncUnwind option)
         | Expr.Sequential (expr1, expr2, NormalSeq, m) ->
             match ConvertSeqExprCode false isTailCall noDisposeContinuationLabel currentDisposeContinuationLabel expr2 with
             | Some res2->
-                // printfn "found sequential execution"
+                // printn "found sequential execution"
                 Some { res2 with
                         phase2 = (fun ctxt ->
                             let generate2, dispose2, checkDispose2 = res2.phase2 ctxt
@@ -619,7 +619,7 @@ let ConvertSequenceExprToObject g amap (runtimeAsync: RuntimeAsyncUnwind option)
             else
                 match tyOfExpr g arbitrarySeqExpr with
                 | SeqElemTy g amap m inpElemTy ->
-                    // printfn "found yield!"
+                    // printn "found yield!"
                     if isTailCall then
                              //this.pc <- NEXT
                              //nextEnumerator <- e

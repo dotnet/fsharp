@@ -31,7 +31,7 @@ let rec visitModulesAndNamespaces modulesOrNss =
 /// let <pat> = <expr> or in the 'match' expression
 and visitPattern = function
   | SynPat.Wild(_) ->
-      printfn "  .. underscore pattern"
+      printn "  .. underscore pattern"
   | SynPat.Named(pat, name, _, _, _) ->
       visitPattern pat
       printfn "  .. named as '%s'" name.idText
@@ -42,17 +42,17 @@ and visitPattern = function
 /// Walk over an expression - the most interesting part :-)
 and visitExpression = function
   | SynExpr.IfThenElse(cond, trueBranch, falseBranchOpt, _, _, _, _) ->
-      printfn "Conditional:"
+      printn "Conditional:"
       visitExpression cond
       visitExpression trueBranch
       falseBranchOpt |> Option.iter visitExpression
 
   | SynExpr.LetOrUse(_, _, bindings, body, _) ->
-      printfn "LetOrUse with the following bindings:"
+      printn "LetOrUse with the following bindings:"
       for binding in bindings do
         let (Binding(access, kind, inlin, mutabl, attrs, xmlDoc, data, pat, retInfo, body, m, sp)) = binding
         visitPattern pat
-      printfn "And the following body:"
+      printn "And the following body:"
       visitExpression body
   | expr -> printfn " - not supported expression: %A" expr
 

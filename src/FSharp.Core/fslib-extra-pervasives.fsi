@@ -147,9 +147,9 @@ module ExtraTopLevelOperators =
     /// <code lang="fsharp">
     /// let sleepExample() =
     ///     async {
-    ///         printfn "sleeping"
+    ///         printn "sleeping"
     ///         do! Async.Sleep 10
-    ///         printfn "waking up"
+    ///         printn "waking up"
     ///         return 6
     ///      }
     ///

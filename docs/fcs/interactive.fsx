@@ -85,7 +85,7 @@ the returned value (as `obj`) and the statically inferred type of the value:
 let evalExpression text =
     match fsiSession.EvalExpression(text) with
     | Some value -> printfn "%A" value.ReflectionValue
-    | None -> printfn "Got no result!"
+    | None -> printn "Got no result!"
 
 (**
 This takes a string as an argument and evaluates (i.e. executes) it as F# code.
@@ -146,7 +146,7 @@ let result, warnings =
 
 // show the result
 match result with
-| Choice1Of2 () -> printfn "checked and executed ok"
+| Choice1Of2 () -> printn "checked and executed ok"
 | Choice2Of2 exn -> printfn "execution exception: %s" exn.Message
 
 

@@ -2573,7 +2573,7 @@ let TryDetectQueryQuoteAndRun cenv (expr: Expr) =
     let g = cenv.g
     match expr with
     | QueryRun g (bodyOfRun, reqdResultInfo) ->
-        //printfn "found Query.Run"
+        //printn "found Query.Run"
         match stripDebugPoints bodyOfRun with
         | Expr.Quote (quotedExpr, _, true, _, _) ->  // true = isFromQueryExpression
 
@@ -2595,11 +2595,11 @@ let TryDetectQueryQuoteAndRun cenv (expr: Expr) =
 
                     match tryRewriteToSeqCombinators g e with
                     | Some newSource ->
-                        //printfn "Eliminating because source is not IQueryable"
+                        //printn "Eliminating because source is not IQueryable"
                         Some (mkCallSeq g newSource.Range resultElemTy (mkCallSeqDelay g newSource.Range resultElemTy (mkUnitDelayLambda g newSource.Range newSource) ),
                               Some(resultElemTy, qTy) )
                     | None ->
-                        //printfn "Not compiling to state machines, but still optimizing the use of quotations away"
+                        //printn "Not compiling to state machines, but still optimizing the use of quotations away"
                         Some (e, None)
 
                 | AnyQueryBuilderOpTrans g (seqSource, replace) ->
@@ -2633,10 +2633,10 @@ let TryDetectQueryQuoteAndRun cenv (expr: Expr) =
 
 
         | _ ->
-            //printfn "Not eliminating because no Quote found"
+            //printn "Not eliminating because no Quote found"
             None
     | _ ->
-        //printfn "Not eliminating because no Run found"
+        //printn "Not eliminating because no Run found"
         None
 
 let inline (|StringTy|_|) (ilTy: ILType) : bool =

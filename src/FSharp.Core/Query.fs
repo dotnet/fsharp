@@ -765,7 +765,7 @@ module Query =
                 let selector = MakeImplicitExpressionConversion selector
                 FQ ([srcItemTy; targetTy], [src; selector])
             else
-                //printfn "found FE"
+                //printn "found FE"
                 FE ([srcItemTy; targetTy], [src; selector])
 
     let MakeAppend =
