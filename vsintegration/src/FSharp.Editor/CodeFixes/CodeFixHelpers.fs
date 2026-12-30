@@ -169,19 +169,14 @@ module IFSharpCodeFixProviderExtensions =
 
                 let codeFixes = codeFixOpts |> Seq.map ValueOption.toOption |> Seq.choose id
                 let changes =
-                    codeFixes
-                    |> Seq.collect (fun codeFix -> codeFix.Changes)
-                    |> Seq.sortBy (fun c -> c.Span.Start, -c.Span.Length)
-                    |> Seq.fold
-                        (fun (acc, lastEnd) change ->
-                            if change.Span.Start >= lastEnd then
-                                change :: acc, max lastEnd change.Span.End
-                            else
-                                acc, lastEnd
-                        )
-                        ([], -1)
-                    |> fst
-                    |> List.rev
+                    let mutable lastEnd = -1
+
+                    [
+                        for c in codeFixes |> Seq.collect (fun fix -> fix.Changes) |> Seq.sortBy (fun c -> c.Span.Start, -c.Span.Length) do
+                            if c.Span.Start >= lastEnd then
+                                lastEnd <- max lastEnd c.Span.End
+                                yield c
+                    ]
                 let updatedDoc = doc.WithText(sourceText.WithChanges changes)
 
                 let name =
