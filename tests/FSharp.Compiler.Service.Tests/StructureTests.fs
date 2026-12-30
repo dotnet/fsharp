@@ -784,13 +784,13 @@ let private assertOutlinedLines (source: string) (expected: (Scope * Line * Line
 [<InlineData("match x with")>]
 [<InlineData("[1] |>")>]
 let ``Declarations after an unfinished top-level expression keep their ranges`` (unfinished: string) =
-    assertOutlinedLines $"module M\n\n{unfinished}\n\nmodule After =\n    let foo = 1\n\ntype T = | A\n"     [ Scope.Module, 5, 6 ]
+    assertOutlinedLines $"module M\n\n{unfinished}\n\nmodule After =\n    let foo = 1\n\ntype T = | A\n" [ Scope.Module, 5, 6 ]
 
 [<Fact>]
 let ``Binding with an unfinished match keeps its ranges``() =
     assertOutlinedLines
         "module M\nlet main argv =\n    match 1 with\n    | 1 -> ()\n    | 2 -> ()\n    | 3 -> ()\n\n    match\n    0\n\nmodule After =\n    let foo = 1\n"
-        [ Scope.LetOrUse, 2, 9; Scope.Match, 3, 6;         Scope.Module, 11, 12 ]
+        [ Scope.LetOrUse, 2, 9; Scope.Match, 3, 6; Scope.Module, 11, 12 ]
 
 [<Theory>]
 [<InlineData("    [1;2;3] |>")>]
