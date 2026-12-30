@@ -51,6 +51,27 @@ type Name = Name of string
 
     Assert.Equal(expected, actual)
 
+[<Fact>]
+let ``Fixes FS3927 for missing equals in type def - unions`` () =
+    let code =
+        """
+type U | A | B
+"""
+
+    let expected =
+        Some
+            {
+                Message = "Add missing '=' to type definition"
+                FixedCode =
+                    """
+type U = | A | B
+"""
+            }
+
+    let actual = codeFix |> tryFix code Auto
+
+    Assert.Equal(expected, actual)
+
 [<Theory>]
 [<InlineData "type X = open">]
 [<InlineData "=">]
