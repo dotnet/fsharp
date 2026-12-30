@@ -4,6 +4,7 @@ module FSharp.Build.UnitTests.FscEnvironmentTests
 
 open System
 open System.IO
+open System.Runtime.InteropServices
 open System.Text.RegularExpressions
 
 open FSharp.Build.UnitTests.BuildTaskTestHelpers
@@ -76,7 +77,7 @@ let ``Runtime tuning variable names match with the platform's case sensitivity``
     let environment = if userVariable = "" then [] else [ userVariable, "1" ]
     let extraProperties = if fscEnvironmentVariables = "" then "" else $"<FscEnvironmentVariables>{fscEnvironmentVariables}</FscEnvironmentVariables>"
     let log = createLibrary extraProperties |> build environment ""
-    let expected = if OperatingSystem.IsWindows() then windowsExpected else unixExpected
+    let expected = if RuntimeInformation.IsOSPlatform(OSPlatform.Windows) then windowsExpected else unixExpected
     Assert.Equal<string list>(expected.Split([| ';' |], StringSplitOptions.RemoveEmptyEntries) |> Array.toList, fscToolEnvironment log)
 
 [<Fact>]
