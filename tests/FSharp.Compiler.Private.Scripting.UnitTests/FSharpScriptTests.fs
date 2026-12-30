@@ -551,13 +551,22 @@ let add (col:IServiceCollection) =
         let _value,diag = script.Eval(code)
         Assert.Empty(diag)
 
-    [<FSharp.Test.FactSkipOnSignedBuild>]
-    member _.``TaskSeq for loop with tuple union case in task is statically compiled``() =
+#if NETCOREAPP
+    [<Fact>]
+    member _.``IAsyncEnumerable for loop with tuple union case in task is statically compiled``() =
         // regression test for: https://github.com/dotnet/fsharp/issues/18853
         let code = """
-#r "nuget: FSharp.Control.TaskSeq, 1.1.1"
+open System.Collections.Generic
+open System.Threading
 open System.Threading.Channels
-open FSharp.Control
+
+// The task 'for' over IAsyncEnumerable that FSharp.Control.TaskSeq provides
+type TaskBuilder with
+    member inline this.For(source: IAsyncEnumerable<'T>, body) =
+        this.Using(source.GetAsyncEnumerator CancellationToken.None, fun e ->
+            let mutable go = true
+            this.While((fun () -> go), this.Bind(e.MoveNextAsync().AsTask(), fun more ->
+                if more then body e.Current else (go <- false; this.Zero()))))
 
 type Choices =
     | C_Internal_Reply of string
@@ -582,10 +591,10 @@ let service () = task {
     do! merged
 }
 """
-        use script = new FSharpScript(additionalArgs = [| "--optimize+" |])
+        use script = new FSharpScript(additionalArgs = [| "--optimize+"; "--warnon:3511" |])
         let _, diag = script.Eval(code)
         Assert.Empty(diag)
-
+        #endif
     [<FSharp.Test.TheorySkipOnSignedBuild>]
     [<InlineData("""#r "nuget:envdte,usepackagetargets=true" """, true, "")>]
     [<InlineData("""#r "nuget:envdte,usepackagetargets=false" """, true, "")>]
