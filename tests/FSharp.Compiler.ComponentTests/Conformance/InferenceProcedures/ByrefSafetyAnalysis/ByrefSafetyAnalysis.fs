@@ -1021,7 +1021,12 @@ let viaCall () : Span<int> =
     let mutable x = 1
     view &x
 let viaParam (r: byref<int>) : Span<int> = view &r
-"""             [ 7, 5, 7, 12 ]
+type T =
+    static member View(r: byref<int>, n: int) : Span<int> = Span<int>(&r).Slice(0, n)
+let viaTupled () : Span<int> =
+    let mutable x = 1
+    T.View(&x, 1)
+"""             [ 7, 5, 7, 12; 13, 5, 13, 18 ]
             case "preview" """
 module M
 open System
@@ -1090,6 +1095,13 @@ let scopedArg (arr: int[]) : Span<int> =
 let created () : Span<int> =
     let mutable x = 1
     MemoryMarshal.CreateSpan(&x, 1)
+[<Struct>]
+type Range = { Start: int; Length: int }
+let ofField (arr: int[]) (r: Range) : Span<int> = Span<int>(arr, r.Start, r.Length)
+let ofLocalField (arr: int[]) =
+    let r = { Start = 0; Length = 1 }
+    let s = Span<int>(arr, r.Start, r.Length)
+    s
 """             []
             case "preview" """
 module M
