@@ -8,12 +8,12 @@ This file should be imported by eng/Versions.props
     <!-- dotnet-arcade dependencies -->
     <MicrosoftDotNetArcadeSdkPackageVersion>11.0.0-beta.26369.1</MicrosoftDotNetArcadeSdkPackageVersion>
     <!-- dotnet-dotnet dependencies -->
-    <SystemCollectionsImmutablePackageVersion>10.0.17</SystemCollectionsImmutablePackageVersion>
-    <SystemCompositionPackageVersion>10.0.17</SystemCompositionPackageVersion>
-    <SystemDiagnosticsDiagnosticSourcePackageVersion>10.0.17</SystemDiagnosticsDiagnosticSourcePackageVersion>
-    <SystemReflectionMetadataPackageVersion>10.0.17</SystemReflectionMetadataPackageVersion>
-    <SystemSecurityCryptographyXmlPackageVersion>10.0.17</SystemSecurityCryptographyXmlPackageVersion>
-    <SystemTextJsonPackageVersion>10.0.17</SystemTextJsonPackageVersion>
+    <SystemCollectionsImmutablePackageVersion>10.0.18</SystemCollectionsImmutablePackageVersion>
+    <SystemCompositionPackageVersion>10.0.18</SystemCompositionPackageVersion>
+    <SystemDiagnosticsDiagnosticSourcePackageVersion>10.0.18</SystemDiagnosticsDiagnosticSourcePackageVersion>
+    <SystemReflectionMetadataPackageVersion>10.0.18</SystemReflectionMetadataPackageVersion>
+    <SystemSecurityCryptographyXmlPackageVersion>10.0.18</SystemSecurityCryptographyXmlPackageVersion>
+    <SystemTextJsonPackageVersion>10.0.18</SystemTextJsonPackageVersion>
     <!-- dotnet-msbuild dependencies -->
     <MicrosoftBuildPackageVersion>18.9.27</MicrosoftBuildPackageVersion>
     <MicrosoftBuildFrameworkPackageVersion>18.9.27</MicrosoftBuildFrameworkPackageVersion>
