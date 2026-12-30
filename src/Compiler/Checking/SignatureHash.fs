@@ -35,7 +35,9 @@ module TyconDefinitionHash =
                 @@ (int64 (hash fld.IsVolatile))
                 @@ (int64 (hash fld.IsMutable))
 
-            combined
+            match fld.LiteralValue with
+            | Some value -> combined @@ hashConst value
+            | None -> combined
 
     let private hashUnionCase (g: TcGlobals, observer) (ucase: UnionCase) =
         if HashAccessibility.isHiddenToObserver ucase.Accessibility observer then
@@ -59,13 +61,14 @@ module TyconDefinitionHash =
     let private hashFsharpDelegate g slotSig =
         let (TSlotSig(_, _, _, _, paraml, retTy)) = slotSig
 
-        (paraml
-         |> hashListOrderMatters (fun pl -> pl |> hashListOrderMatters (fun sp -> hashTType g sp.Type)))
+        let hashSlotParam (TSlotParam(paramName = name; paramType = ty)) =
+            hashTType g ty @@ (name |> Option.map hashText |> Option.defaultValue 0L)
+
+        (paraml |> hashListOrderMatters (hashListOrderMatters hashSlotParam))
         |> pipeToHash (hashTType g (GetFSharpViewOfReturnType g retTy))
 
-    let private hashFsharpEnum (tycon: Tycon) =
-        tycon.AllFieldsArray
-        |> hashListOrderIndependent (fun f -> hashText f.DisplayNameCore)
+    let private hashFsharpEnum (g, observer) (tycon: Tycon) =
+        tycon.AllFieldsArray |> hashListOrderIndependent (hashRecdField (g, observer))
 
     let private hashTyconDefn (g, observer) (tcref: TyconRef) =
         let tycon = tcref.Deref
@@ -90,6 +93,10 @@ module TyconDefinitionHash =
             let fieldsHash () =
                 tycon.AllFieldsArray |> hashListOrderIndependent (hashRecdField (g, observer))
 
+            // Record and exception fields become constructor parameters, so their order is public
+            let orderedFieldsHash () =
+                tycon.AllFieldsArray |> hashListOrderMatters (hashRecdField (g, observer))
+
             /// Properties, methods, constructors
             let membersHash () =
                 tycon.MembersOfFSharpTyconByName
@@ -102,12 +109,12 @@ module TyconDefinitionHash =
 
             let specializedHash =
                 match repr with
-                | TFSharpTyconRepr { fsobjmodel_kind = TFSharpRecord } -> fieldsHash ()
-                | TFSharpTyconRepr { fsobjmodel_kind = TFSharpUnion } -> hashUnionCases (g, observer) tycon.UnionCasesArray
+                | TFSharpTyconRepr { fsobjmodel_kind = TFSharpRecord } -> iimplsHash () @@ orderedFieldsHash ()
+                | TFSharpTyconRepr { fsobjmodel_kind = TFSharpUnion } -> iimplsHash () @@ hashUnionCases (g, observer) tycon.UnionCasesArray
                 | TFSharpTyconRepr {
                                        fsobjmodel_kind = TFSharpDelegate slotSig
                                    } -> hashFsharpDelegate g slotSig
-                | TFSharpTyconRepr { fsobjmodel_kind = TFSharpEnum } -> hashFsharpEnum tycon
+                | TFSharpTyconRepr { fsobjmodel_kind = TFSharpEnum } -> hashFsharpEnum (g, observer) tycon
                 | TFSharpTyconRepr {
                                        fsobjmodel_kind = TFSharpClass | TFSharpInterface | TFSharpStruct as tfor
                                    } ->
@@ -130,7 +137,7 @@ module TyconDefinitionHash =
                     | TExnAbbrevRepr exnTcRef -> hashTyconRef exnTcRef
                     | TExnAsmRepr iLTypeRef -> HashIL.hashILTypeRef iLTypeRef
                     | TExnNone -> 0L
-                    | TExnFresh _ -> fieldsHash ()
+                    | TExnFresh _ -> orderedFieldsHash ()
 
 #if !NO_TYPEPROVIDERS
                 | TProvidedNamespaceRepr _
@@ -188,7 +195,12 @@ let calculateHashOfImpliedSignature g observer (expr: ModuleOrNamespaceContents)
 
             let thisNameHash = hashText mspec.entity_logical_name
 
-            let fullNameHash = outerPathHash @@ thisNameHash @@ (int64 (hash mspec.IsModule))
+            let fullNameHash =
+                outerPathHash
+                @@ thisNameHash
+                @@ (int64 (hash mspec.IsModule))
+                @@ hashAttributeList mspec.Attribs
+
             let contentHash = hashSingleModuleOrNamespaceContents def
 
             if contentHash = 0L then 0L else fullNameHash @@ contentHash
@@ -212,7 +224,14 @@ let calculateHashOfAssemblyTopAttributes (attrs: TopAttribs) (platform: ILPlatfo
         | Some ARM64 -> 4L
         | Some X86 -> 5L
 
-    hashAttributeList attrs.assemblyAttrs
+    // The SDK writes the commit id into AssemblyInformationalVersion; hashing it would rebuild all dependents on every commit.
+    let hashAssemblyAttrib (Attrib(tyconRef = tcref) as attrib) =
+        match tcref.CompiledRepresentationForNamedType.FullName with
+        | "System.Reflection.AssemblyInformationalVersionAttribute"
+        | "System.Reflection.AssemblyFileVersionAttribute" -> hashTyconRef tcref
+        | _ -> hashAttrib attrib
+
+    (attrs.assemblyAttrs |> hashListOrderIndependent hashAssemblyAttrib)
     @@ hashAttributeList attrs.mainMethodAttrs
     @@ hashAttributeList attrs.netModuleAttrs
     @@ platformHash

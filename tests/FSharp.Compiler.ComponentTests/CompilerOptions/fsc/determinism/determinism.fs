@@ -144,7 +144,7 @@ module Determinism
 
     /// Compile to ref assembly out-of-process via runFscProcess.
     /// Separate processes needed because String.GetHashCode is seeded once per process.
-    let private compileRefAssembly (workDir: string) (sourceFile: string) : string * string =
+    let private compileRefAssemblyWith (options: string list) (workDir: string) (sourceFile: string) : string * string =
         Directory.CreateDirectory workDir |> ignore
         let outDll = Path.Combine(workDir, "Out.dll")
         let outRef = Path.Combine(workDir, "Out.ref.dll")
@@ -152,6 +152,7 @@ module Determinism
         let result = runFscProcess [
             yield "--target:library"
             yield "--deterministic+"
+            yield! options
             yield! (defaultOpts |> Array.toList)
             yield $"--refout:{outRef}"
             yield $"-o:{outDll}"
@@ -166,7 +167,7 @@ module Determinism
         let reader = peReader.GetMetadataReader()
         reader.GetGuid(reader.GetModuleDefinition().Mvid)
 
-    /// As compileRefAssembly, but for a multi-file compilation.
+    /// As compileRefAssemblyWith, but for a multi-file compilation.
     let private compileRefAssemblyOfFiles (workDir: string) (sourceFiles: string list) : string =
         Directory.CreateDirectory workDir |> ignore
         let outDll = Path.Combine(workDir, "Out.dll")
@@ -313,11 +314,37 @@ module Determinism
             let src = Path.Combine(tempRoot, "Foo.fs")
             File.WriteAllText(src, "module Foo.Core\n\nlet foo (x: int) : int = x + 1\n")
 
-            let dll1, ref1 = compileRefAssembly (Path.Combine(tempRoot, "out1")) src
-            let dll2, ref2 = compileRefAssembly (Path.Combine(tempRoot, "out2")) src
+            let dll1, ref1 = compileRefAssemblyWith [] (Path.Combine(tempRoot, "out1")) src
+            let dll2, ref2 = compileRefAssemblyWith [] (Path.Combine(tempRoot, "out2")) src
 
             Assert.Equal(readMvid ref1, readMvid ref2)
             Assert.Equal(readMvid dll1, readMvid dll2)
+        finally
+            try Directory.Delete(tempRoot, true) with _ -> ()
+
+    [<InlineData("""[<assembly: System.Runtime.CompilerServices.InternalsVisibleTo("A")>] do ()""",
+                 """[<assembly: System.Runtime.CompilerServices.InternalsVisibleTo("B")>] do ()""", "", true)>]
+    [<InlineData("""[<assembly: System.Reflection.AssemblyVersion("1.0.0.0")>] do ()""",
+                 """[<assembly: System.Reflection.AssemblyVersion("2.0.0.0")>] do ()""", "", true)>]
+    [<InlineData("""[<assembly: System.Reflection.AssemblyInformationalVersion("1.0.0+aaaa")>] do ()""",
+                 """[<assembly: System.Reflection.AssemblyInformationalVersion("1.0.0+bbbb")>] do ()""", "", false)>]
+    [<InlineData("type R = { X: string }", "type R = { X: string | null }", "--checknulls+", true)>]
+    [<TheoryForNETCOREAPP>]
+    let ``Reference assembly MVID follows public metadata changes`` (before: string, after: string, option: string, shouldChange: bool) =
+        let tempRoot =
+            Path.Combine(Path.GetTempPath(), "fsharp-ref-mvid-change-" + Guid.NewGuid().ToString("N"))
+        try
+            Directory.CreateDirectory tempRoot |> ignore
+            let src = Path.Combine(tempRoot, "Lib.fs")
+            let options = if option = "" then [] else [ option ]
+
+            let refMvidOf (code: string) =
+                File.WriteAllText(src, $"module Lib\n{code}\nlet f (x: int) = x\n")
+                compileRefAssemblyWith options (Path.Combine(tempRoot, "out")) src |> snd |> readMvid
+
+            let mvidBefore = refMvidOf before
+            let mvidAfter = refMvidOf after
+            Assert.Equal(shouldChange, mvidBefore <> mvidAfter)
         finally
             try Directory.Delete(tempRoot, true) with _ -> ()
 
