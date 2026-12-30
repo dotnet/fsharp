@@ -1811,35 +1811,55 @@ let ``Same file name in different folders gets a numbered module name`` (row: in
             Assert.Empty(projectResults.Diagnostics |> messages)
     }
 
+/// Per row: the file whose module name is checked and the files in compile order after each edit.
+let private renumberingRows: Map<int, string * (string * string) list list> =
+    Map [
+        1, ("B/Foo.fs",
+            [ for implFoo in [ "module A.Foo\nlet a = 1"; "namespace A\ntype TA = int" ] ->
+                [ "A/Foo.fsi", "module A.Foo\nval a: int"; "A/Foo.fs", implFoo; "B/Foo.fs", "namespace B\ntype TB = int"; "C.fs", "module C\nlet c = 1" ] ])
+        // Joined with commas, the names of both steps would read Foo,Bar,Baz.
+        2, ("C/Foo.fs",
+            [ for implA, implB in [ "``Foo,Bar``", "Baz"; "Foo", "``Bar,Baz``" ] ->
+                [ "A/SigA.fsi", "namespace A\ntype TA = int"
+                  "A/SigA.fs", $"module %s{implA}\nlet a = 1"
+                  "A/SigB.fsi", "namespace A\ntype TB = int"
+                  "A/SigB.fs", $"module %s{implB}\nlet b = 1"
+                  "C/Foo.fs", "namespace C\ntype TC = int" ] ])
+    ]
+
+let renumberingCases: obj[] seq =
+    seq {
+        for row in renumberingRows.Keys do
+            for useTransparentCompiler in [ false; true ] -> [| box row; box useTransparentCompiler |]
+    }
+
 [<Theory>]
-[<InlineData false>]
-[<InlineData true>]
-let ``After an edit of an implementation file that has a signature, same-named files are numbered as by a fresh checker`` (useTransparentCompiler: bool) =
+[<MemberData(nameof renumberingCases)>]
+let ``After an edit of an implementation file that has a signature, same-named files are numbered as by a fresh checker`` (row: int) (useTransparentCompiler: bool) =
     task {
         let createChecker () = FSharpChecker.Create(keepAssemblyContents = true, useTransparentCompiler = useTransparentCompiler)
         let warmChecker = createChecker ()
         let dir = TestFramework.createTemporaryDirectory().FullName
+        let checkedFile, steps = renumberingRows[row]
+        let checkedPath = Path.Combine(Array.append [| dir |] (checkedFile.Split '/'))
 
-        let nameOfFileB (checker: FSharpChecker) (options: FSharpProjectOptions) =
+        let nameOfCheckedFile (checker: FSharpChecker) (options: FSharpProjectOptions) =
             task {
-                let fileB = options.SourceFiles[2]
                 let! projectResults = checker.ParseAndCheckProject(options)
-                let implB = projectResults.AssemblyContents.ImplementationFiles |> List.find (fun f -> f.FileName = fileB)
-                let! _, answer = checker.ParseAndCheckFileInProject(fileB, 0, SourceText.ofString (File.ReadAllText fileB), options)
+                let impl = projectResults.AssemblyContents.ImplementationFiles |> List.find (fun f -> f.FileName = checkedPath)
+                let! _, answer = checker.ParseAndCheckFileInProject(checkedPath, 0, SourceText.ofString (File.ReadAllText checkedPath), options)
                 match answer with
-                | FSharpCheckFileAnswer.Succeeded results -> return implB.QualifiedName, results.ImplementationFile.Value.QualifiedName
+                | FSharpCheckFileAnswer.Succeeded results -> return impl.QualifiedName, results.ImplementationFile.Value.QualifiedName
                 | FSharpCheckFileAnswer.Aborted -> return failwith "the check was aborted"
             }
 
         // The background compiler leaves the implementation files that have a signature out of the numbering.
         let renumberedName = if useTransparentCompiler then "Foo___2" else "Foo"
 
-        for implFoo, expectedName in [ "module A.Foo\nlet a = 1", "Foo"; "namespace A\ntype TA = int", renumberedName ] do
-            let options =
-                writeProject warmChecker dir [ "A/Foo.fsi", "module A.Foo\nval a: int"; "A/Foo.fs", implFoo; "B/Foo.fs", "namespace B\ntype TB = int"; "C.fs", "module C\nlet c = 1" ] []
-
-            let! warmName = nameOfFileB warmChecker options
-            let! freshName = nameOfFileB (createChecker ()) options
+        for files, expectedName in List.zip steps [ "Foo"; renumberedName ] do
+            let options = writeProject warmChecker dir files []
+            let! warmName = nameOfCheckedFile warmChecker options
+            let! freshName = nameOfCheckedFile (createChecker ()) options
             Assert.Equal(expectedName, fst freshName)
             Assert.Equal(freshName, warmName)
     }

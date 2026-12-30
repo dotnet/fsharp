@@ -2019,10 +2019,13 @@ type internal TransparentCompiler
                 let fileIndex = projectSnapshot.IndexOf fileName
 
                 let moduleNamesVersion =
-                    implFileWithSignatureNames
-                    |> Seq.takeWhile (fun (idx, _) -> idx < fileIndex)
-                    |> Seq.map snd
-                    |> String.concat ","
+                    Md5Hasher.empty
+                    |> Md5Hasher.addStrings (
+                        implFileWithSignatureNames
+                        |> Seq.takeWhile (fun (idx, _) -> idx < fileIndex)
+                        |> Seq.map snd
+                    )
+                    |> Md5Hasher.toString
 
                 let fileKey = projectSnapshot.FileKeyWithExtraFileSnapshotVersion fileName
 
