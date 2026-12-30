@@ -39,6 +39,8 @@ type internal InteractiveHistory =
         Source: string
         /// In the order they take effect. A repeated one counts again, because it changes what shadows what.
         Opens: ImmutableArray<string>
+        /// Where relative paths in directives start: the working directory of the session, until a #cd.
+        Directory: string
         /// The #I and #i directives, which say where later directives search. A relative #I is resolved already.
         SearchPaths: ImmutableArray<string>
         References: ImmutableArray<string>
@@ -46,19 +48,18 @@ type internal InteractiveHistory =
         SourceFiles: ImmutableArray<string>
     }
 
-    static let empty =
+module internal InteractiveHistory =
+
+    let empty workingDirectory =
         {
             Count = 0
             Source = "namespace global\n"
             Opens = ImmutableArray.Empty
+            Directory = workingDirectory
             SearchPaths = ImmutableArray.Empty
             References = ImmutableArray.Empty
             SourceFiles = ImmutableArray.Empty
         }
-
-    static member Empty = empty
-
-module internal InteractiveHistory =
 
     let private moduleName number = $"FSI_%04d{number}"
 
@@ -164,14 +165,11 @@ module internal InteractiveHistory =
             line <- line + 1
             start <- start + length + 1
 
-    let private addInteraction
-        (checker: FSharpChecker)
-        (options: FSharpParsingOptions)
-        workingDirectory
-        (source: StringBuilder)
-        history
-        (code: string)
-        =
+    let private searchIn (path: string) =
+        let path = path.Replace("\"", "\"\"")
+        $"#I @\"{path}\""
+
+    let private addInteraction (checker: FSharpChecker) (options: FSharpParsingOptions) (source: StringBuilder) history (code: string) =
         async {
             let text = SourceText.ofString code
             let! parsed = checker.ParseFile(options.SourceFiles[0], text, options, cache = false)
@@ -186,6 +184,7 @@ module internal InteractiveHistory =
             let name = moduleName (history.Count + 1)
             let opens = ResizeArray [ $"open {name}" ]
             let searchPaths = ResizeArray<string>()
+            let mutable directory = history.Directory
             let directiveLines = HashSet<int>()
             // Where the declarations start.
             let mutable column = ValueNone
@@ -197,8 +196,11 @@ module internal InteractiveHistory =
                     match name, arguments with
                     // Relative to the session, while the directives of an input are relative to its own directory.
                     | "I", [ ParsedHashDirectiveArgument.String(value = path) ] ->
-                        let path = Path.Combine(workingDirectory, path.Trim()).Replace("\"", "\"\"")
-                        searchPaths.Add $"#I @\"{path}\""
+                        searchPaths.Add(searchIn (Path.Combine(directory, path.Trim())))
+                    | ("cd" | "silentCd"), [ ParsedHashDirectiveArgument.String(value = path) ] ->
+                        directory <- Path.Combine(directory, path.Trim())
+                        // The directives of the next input start there too.
+                        searchPaths.Add(searchIn directory)
                     | ("I" | "i"), _ -> searchPaths.Add(text.GetSubTextFromRange range)
                     | _ -> ()
 
@@ -212,6 +214,7 @@ module internal InteractiveHistory =
 
             let history =
                 { history with
+                    Directory = directory
                     SearchPaths = history.SearchPaths.AddRange searchPaths
                 }
 
@@ -231,14 +234,14 @@ module internal InteractiveHistory =
         }
 
     /// Adds an input that ran to completion.
-    let add checker options workingDirectory code (references: ImmutableArray<string>) (sourceFiles: ImmutableArray<string>) history =
+    let add checker options code (references: ImmutableArray<string>) (sourceFiles: ImmutableArray<string>) history =
         async {
             // Only what is new: the source so far is long, and a builder would copy it twice.
             let source = StringBuilder()
             let mutable history = history
 
             for interaction in interactions options code do
-                let! next = addInteraction checker options workingDirectory source history interaction
+                let! next = addInteraction checker options source history interaction
                 history <- next
 
             return
@@ -275,7 +278,6 @@ type private InteractiveSession =
     {
         /// The history has no file on disk: its content only lives in the workspace.
         HistoryPath: string
-        WorkingDirectory: string
         ParsingOptions: FSharpParsingOptions
         Options: string[]
         /// The references and options of an empty script, once they are known.
@@ -525,11 +527,10 @@ type InteractiveSessions
         let session =
             {
                 HistoryPath = historyPath
-                WorkingDirectory = workingDirectory
                 ParsingOptions = parsingOptions
                 Options = Seq.toArray options
                 EmptyScript = ValueNone
-                History = InteractiveHistory.Empty
+                History = InteractiveHistory.empty workingDirectory
                 Inputs = ImmutableDictionary.Create pathComparer
             }
 
@@ -576,13 +577,7 @@ type InteractiveSessions
             | true, session ->
                 let! history =
                     session.History
-                    |> InteractiveHistory.add
-                        workspace.Checker
-                        session.ParsingOptions
-                        session.WorkingDirectory
-                        (code.Replace("\r\n", "\n"))
-                        references
-                        sourceFiles
+                    |> InteractiveHistory.add workspace.Checker session.ParsingOptions (code.Replace("\r\n", "\n")) references sourceFiles
 
                 update id (fun session ->
                     // The search paths may be new.

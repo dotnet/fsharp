@@ -292,16 +292,20 @@ let ``The directives of an input search where an earlier interaction said`` () =
         do! waitForErrors client uri [||]
     }
 
-[<Fact>]
-let ``A search path of an earlier interaction starts in the directory of the session`` () =
+[<Theory>]
+[<InlineData("#I \"libs\"", "libs")>]
+[<InlineData("#cd \"sub\"", "sub")>]
+[<InlineData("#cd \"sub\"\n#I \"libs\"", "sub/libs")>]
+[<InlineData("#silentCd \"sub\";;\n#cd \"libs\"", "sub/libs")>]
+let ``The directives of an input search in the directory of the session`` (executed: string) (folder: string) =
     task {
         let! client = initializeLanguageServer None
-        let workingDirectory = Directory.CreateDirectory(Path.Combine(directory.Value, "the session's")).FullName
-        let folder = Directory.CreateDirectory(Path.Combine(workingDirectory, "libs"))
+        let workingDirectory = Path.Combine(directory.Value, $"the session's {Guid.NewGuid():N}")
+        let folder = Directory.CreateDirectory(Path.Combine(workingDirectory, folder))
         File.WriteAllText(Path.Combine(folder.FullName, "InSession.fsx"), "let found = 1")
 
         do! notify client InteractiveMethods.StartSession { sessionId = session; workingDirectory = workingDirectory; options = ValueNone }
-        do! submit client "#I \"libs\"" ValueNone ValueNone
+        do! submit client executed ValueNone ValueNone
         let uri = inputUri ()
         do! addInput client uri
         do! openDocument client uri "#load \"InSession.fsx\"\nlet r: string = InSession.found" 1
@@ -358,7 +362,12 @@ let ``Adding an open input again keeps its text`` () =
 [<InlineData(InteractiveMethods.AddInput, """{ "sessionId": "session" }""")>]
 [<InlineData(InteractiveMethods.AddSubmission, "{}")>]
 [<InlineData(InteractiveMethods.AddSubmission, """{ "sessionId": "session" }""")>]
-let ``A notification without a field that it needs is ignored`` (rpcMethod: string) (parameters: string) =
+[<InlineData(InteractiveMethods.StartSession, """{ "sessionId": "session", "workingDirectory": ".", "options": [null] }""")>]
+[<InlineData(InteractiveMethods.AddSubmission, """{ "sessionId": "session", "code": "let x = \"\"", "references": [null] }""")>]
+[<InlineData(InteractiveMethods.AddSubmission, """{ "sessionId": "session", "code": "let x = \"\"", "references": [""] }""")>]
+[<InlineData(InteractiveMethods.AddSubmission, """{ "sessionId": "session", "code": "let x = \"\"", "sourceFiles": [null] }""")>]
+[<InlineData(InteractiveMethods.AddSubmission, """{ "sessionId": "session", "code": "let x = \"\"", "sourceFiles": [""] }""")>]
+let ``A notification that is not valid is ignored`` (rpcMethod: string) (parameters: string) =
     task {
         let! client, uri = sessionWith [ "let x = 1" ]
         do! notify client rpcMethod (JsonDocument.Parse(parameters).RootElement)

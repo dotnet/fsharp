@@ -2,6 +2,7 @@ namespace FSharp.Compiler.LanguageServer.Handlers
 
 open System
 open System.Collections.Immutable
+open System.IO
 open System.Text.Json.Serialization
 open System.Threading
 open System.Threading.Tasks
@@ -66,8 +67,17 @@ type InteractiveSessionHandler(sessions: InteractiveSessions, syntheticProjects:
     let orEmpty items =
         items |> ValueOption.defaultValue ImmutableArray<string>.Empty
 
+    /// Fails for a null or an empty path. Once in the session, it would stop the server when a document is opened.
+    let validPaths items =
+        let paths = orEmpty items
+
+        for path in paths do
+            Path.GetFullPath path |> ignore
+
+        paths
+
     /// A notification cannot return an error, and an exception from one that changes state stops the server. So one
-    /// without a field that it needs is only logged.
+    /// that is not valid is only logged.
     let handle (change: unit -> Task) : Task =
         task {
             try
@@ -107,4 +117,4 @@ type InteractiveSessionHandler(sessions: InteractiveSessions, syntheticProjects:
         [<LanguageServerEndpoint(InteractiveMethods.AddSubmission, LanguageServerConstants.DefaultLanguageName)>]
         member _.HandleNotificationAsync(request: AddInteractiveSubmissionParams, _context, _cancellationToken: CancellationToken) =
             handle (fun () ->
-                sessions.AddSubmission(request.sessionId, request.code, orEmpty request.references, orEmpty request.sourceFiles))
+                sessions.AddSubmission(request.sessionId, request.code, validPaths request.references, validPaths request.sourceFiles))
