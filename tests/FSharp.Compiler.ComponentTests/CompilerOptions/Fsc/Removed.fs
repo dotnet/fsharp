@@ -96,7 +96,7 @@ module Removed =
 
     [<Fact>]
     let ``removed -Ooff produces error`` () =
-        Fs """printfn "test" """
+        Fs """printn "test" """
         |> asExe
         |> withOptions ["-Ooff"]
         |> compile
@@ -107,7 +107,7 @@ module Removed =
 
     [<Fact>]
     let ``removed --namespace produces error`` () =
-        Fs """printfn "test" """
+        Fs """printn "test" """
         |> asExe
         |> withOptions ["--namespace"]
         |> compile
@@ -118,7 +118,7 @@ module Removed =
 
     [<Fact>]
     let ``removed --namespace Foo produces error`` () =
-        Fs """printfn "test" """
+        Fs """printn "test" """
         |> asExe
         |> withOptions ["--namespace"; "Foo"]
         |> compile
@@ -129,7 +129,7 @@ module Removed =
 
     [<Fact>]
     let ``removed --nopowerpack produces error`` () =
-        Fs """printfn "test" """
+        Fs """printn "test" """
         |> asExe
         |> withOptions ["--nopowerpack"]
         |> compile
@@ -140,7 +140,7 @@ module Removed =
 
     [<Fact>]
     let ``removed --no-power-pack produces error`` () =
-        Fs """printfn "test" """
+        Fs """printn "test" """
         |> asExe
         |> withOptions ["--no-power-pack"]
         |> compile
@@ -171,7 +171,7 @@ module Removed =
     [<InlineData("--no-indentation-syntax")>]
     [<InlineData("--sscli")>]
     let ``fsc - removed option produces error`` (option: string) =
-        Fs """printfn "test" """
+        Fs """printn "test" """
         |> asExe
         |> withOptions [option]
         |> compile
@@ -207,7 +207,7 @@ module Removed =
     [<InlineData("--fast-sublanguage-only")>]
     [<InlineData("--sscli")>]
     let ``fsi - removed option produces error`` (option: string) =
-        Fsx """printfn "test" """
+        Fsx """printn "test" """
         |> withOptions [option]
         |> compile
         |> shouldFail
@@ -217,7 +217,7 @@ module Removed =
 
     [<Fact>]
     let ``fsi - deprecated --max-errors produces warning and error`` () =
-        Fsx """printfn "test" """
+        Fsx """printn "test" """
         |> withOptions ["--max-errors"]
         |> compile
         |> shouldFail
@@ -229,7 +229,7 @@ module Removed =
 
     [<Fact>]
     let ``fsi - removed --nopowerpack produces error`` () =
-        Fsx """printfn "test" """
+        Fsx """printn "test" """
         |> withOptions ["--nopowerpack"]
         |> compile
         |> shouldFail
@@ -239,7 +239,7 @@ module Removed =
 
     [<Fact>]
     let ``fsi - removed --no-power-pack produces error`` () =
-        Fsx """printfn "test" """
+        Fsx """printn "test" """
         |> withOptions ["--no-power-pack"]
         |> compile
         |> shouldFail
@@ -249,7 +249,7 @@ module Removed =
 
     [<Fact>]
     let ``fsi - removed --namespace produces error`` () =
-        Fsx """printfn "test" """
+        Fsx """printn "test" """
         |> withOptions ["--namespace"]
         |> compile
         |> shouldFail
@@ -259,7 +259,7 @@ module Removed =
 
     [<Fact>]
     let ``fsi - removed --namespace Foo produces error`` () =
-        Fsx """printfn "test" """
+        Fsx """printn "test" """
         |> withOptions ["--namespace"; "Foo"]
         |> compile
         |> shouldFail

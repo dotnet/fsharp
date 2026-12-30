@@ -41,9 +41,9 @@ let ListExpressionSteppingTest1 () = [ yield 1 ]
             """
 module ComputedListExpression02
 let ListExpressionSteppingTest2 () = 
-    [ printfn "hello"
+    [ printn "hello"
       yield 1
-      printfn "goodbye"
+      printn "goodbye"
       yield 2]
         """,
             (fun verifier -> verifier.VerifyIL [
@@ -88,7 +88,7 @@ let ListExpressionSteppingTest3 () =
     let x = ref 0 
     [ while !x < 4 do 
             incr x
-            printfn "hello"
+            printn "hello"
             yield x ]
         """,
             (fun verifier -> verifier.VerifyIL [
@@ -143,7 +143,7 @@ let ListExpressionSteppingTest4 () =
             yield z 
       finally 
             incr x
-            printfn "done" ]
+            printn "done" ]
         """,
             (fun verifier -> verifier.VerifyIL [
         """
@@ -214,7 +214,7 @@ let ListExpressionSteppingTest4 () =
 module ComputedListExpression05
 let ListExpressionSteppingTest5 () = 
     [ for x in 1..4 do
-            printfn "hello"
+            printn "hello"
             yield x ]
         """,
             (fun verifier -> verifier.VerifyIL [
@@ -285,10 +285,10 @@ let ListExpressionSteppingTest6 () =
     [ for x in 1..4 do
         match x with 
         | 1 -> 
-            printfn "hello"
+            printn "hello"
             yield x 
         | 2 -> 
-            printfn "hello"
+            printn "hello"
             yield x 
         | _ -> 
             yield x 

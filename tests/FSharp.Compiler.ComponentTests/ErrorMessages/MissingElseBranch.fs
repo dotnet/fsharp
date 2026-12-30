@@ -25,7 +25,7 @@ let y =
 let x = 10
 let y =
    if x > 10 then
-     if x <> "test" then printfn "test"
+     if x <> "test" then printn "test"
      ()
         """
         |> typecheck
@@ -88,8 +88,8 @@ let y =
     let ``Unit-returning elif chain without else compiles cleanly``() =
         FSharp """
 let x = 10
-if x > 10 then printfn "a"
-elif x > 5 then printfn "b"
+if x > 10 then printn "a"
+elif x > 5 then printn "b"
         """
         |> typecheck
         |> shouldSucceed

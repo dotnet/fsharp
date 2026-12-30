@@ -124,7 +124,7 @@ module Module1 =
         static member Create(value: int) = { value = uint value }
 
     Value.Zero = Value.Create 0 |> ignore
-    printfn "Hello, World" """
+    printn "Hello, World" """
 
         mainModule
         |> withRealInternalSignature realsig

@@ -216,7 +216,7 @@ begin match 1 with
 | 1 -> ()
 | 2 ->
   f()
-| _ -> printfn ":)"
+| _ -> printn ":)"
 end
         """
         |> typecheck

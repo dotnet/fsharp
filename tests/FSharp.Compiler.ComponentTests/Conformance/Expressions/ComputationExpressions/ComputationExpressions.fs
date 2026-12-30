@@ -25,8 +25,8 @@ let ``[<CustomOperation>] without explicit name is allowed, uses method name as 
             let x = cb { Foo }
             let y = cb { foo }
             let z = cb { bar }
-            printfn $"{x}"
-            printfn $"{y}"
+            printn $"{x}"
+            printn $"{y}"
 
             if x <> "Foo" then
                 failwith "not Foo"

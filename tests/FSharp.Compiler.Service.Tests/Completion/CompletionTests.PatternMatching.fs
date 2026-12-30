@@ -7,7 +7,7 @@ open Xunit
 [<Fact>]
 let ``TupledArgsInLambda.Completion.Bug312557_2`` () =
     """(1,2) |> (fun (aaa,bbb) ->
-    printfn "hi"
+    printn "hi"
     printfn "%d%d" b{caret1} a{caret3}
     printfn "%d%d" a{caret2} b{caret4}   ) """
     |> SourceContext.extractOrderedMarkedSources
@@ -239,8 +239,8 @@ let ``Identifier.InFunctionMatch`` () =
         Checker.getCompletionInfo
             """
                 let f5 = function
-                    | 1.{caret} -> printfn "1"
-                    | 2 -> printfn "2" """
+                    | 1.{caret} -> printn "1"
+                    | 2 -> printn "2" """
 
     Assert.Equal(0, info.Items.Length)
 

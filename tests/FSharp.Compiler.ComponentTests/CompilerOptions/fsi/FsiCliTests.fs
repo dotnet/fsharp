@@ -323,7 +323,7 @@ module FsiCliTests =
     let ``FSI quiet mode suppresses NuGet restore output from stdout`` () =
         let script = $"""
 #r "nuget: {restoreTestPackageId}, {restoreTestPackageVersion}"
-printfn "RESULT_MARKER_18086"
+printn "RESULT_MARKER_18086"
 """
         let result = runFsiScript ["--quiet"] script
         assertFsiExitCode 0 result
@@ -336,7 +336,7 @@ printfn "RESULT_MARKER_18086"
     let ``FSI default (non-quiet) mode still evaluates script and prints user output`` () =
         let script = $"""
 #r "nuget: {restoreTestPackageId}, {restoreTestPackageVersion}"
-printfn "RESULT_MARKER_18086_DEFAULT"
+printn "RESULT_MARKER_18086_DEFAULT"
 """
         let result = runFsiScript [] script
         assertFsiExitCode 0 result
@@ -344,7 +344,7 @@ printfn "RESULT_MARKER_18086_DEFAULT"
 
     [<Fact>]
     let ``FSI quiet mode still prints user printfn output to stdout`` () =
-        let script = """printfn "hello from quiet script" """
+        let script = """printn "hello from quiet script" """
         let result = runFsiScript ["--quiet"] script
         assertFsiExitCode 0 result
         assertStdOutContains "hello from quiet script" result

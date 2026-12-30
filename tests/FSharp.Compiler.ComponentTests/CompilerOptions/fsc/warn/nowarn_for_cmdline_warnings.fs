@@ -41,7 +41,7 @@ module ``Nowarn for command-line option warnings`` =
         let file =
             SourceCodeFileKind.Fs(
                 { FileName = "test.fs"
-                  SourceText = Some """printfn "Hello" """ }
+                  SourceText = Some """printn "Hello" """ }
             )
 
         fsFromString file

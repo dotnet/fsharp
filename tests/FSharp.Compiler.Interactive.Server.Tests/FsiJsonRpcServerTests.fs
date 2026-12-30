@@ -595,7 +595,7 @@ let ``interrupts a running interaction`` () =
                 Methods.Execute,
                 FsiServerHarness.ExecuteParams
                     """
-printfn "interrupt target started"
+printn "interrupt target started"
 while true do System.Threading.Thread.Sleep 10
 """
             )

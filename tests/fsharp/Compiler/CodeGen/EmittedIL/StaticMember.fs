@@ -486,7 +486,7 @@ let _ =
   if !failures then (System.Console.Out.WriteLine "Test Failed"; exit 1) 
 
 do (System.Console.Out.WriteLine "Test Passed"; 
-    printf "TEST PASSED OK" ; 
+    print "TEST PASSED OK" ; 
     exit 0)
             """,
             (fun verifier -> verifier.VerifyIL [

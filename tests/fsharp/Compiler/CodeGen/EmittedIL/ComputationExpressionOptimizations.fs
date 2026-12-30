@@ -102,24 +102,24 @@ module Examples =
 
      let testFunctionWithBind y = 
          sync {
-            printfn "step"
+            printn "step"
             let! x = t1 y
             return x + y
          }
 
      let testFunctionWithWhile y = 
          sync {
-            printfn "step"
+            printn "step"
             while y < 0 do
                 let! x = t1 y
-                printfn $"step {x}"
+                printn $"step {x}"
 
             return y + y
          }
      let testFunctionWithTryCatch y = 
          sync {
             try 
-               printfn "step"
+               printn "step"
                let! x = t1 y
                return x + y
             with _ -> 
@@ -128,11 +128,11 @@ module Examples =
      let testFunctionWithFinally y = 
          sync {
             try 
-               printfn "step"
+               printn "step"
                let! x = t1 y
                return x + y
             finally
-               printfn "step"
+               printn "step"
          }
             """,
             (fun verifier -> verifier.VerifyIL [

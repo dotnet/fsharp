@@ -200,7 +200,7 @@ let rec f () = Foo() { yield f ()}
         FSharp """
 let x = true
 if !x then
-    printfn "hello"
+    printn "hello"
         """
         |> typecheck
         |> shouldFail

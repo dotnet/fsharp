@@ -134,7 +134,7 @@ type Working<'T when 'T : unmanaged>() =
     interface IFoo<'T> with
         member x.Pointer = x.Pointer
 
-printfn "Working type loaded successfully"
+printn "Working type loaded successfully"
 """
         FSharp source
         |> asExe
@@ -185,7 +185,7 @@ type BarImpl() =
 
 let b = BarImpl()
 (b :> IBar<int>).DoSomething(Unchecked.defaultof<_>)
-printfn "BarImpl loaded and DoSomething called"
+printn "BarImpl loaded and DoSomething called"
 """
         FSharp source
         |> asExe
@@ -235,7 +235,7 @@ type ProcessImpl() =
 
 let p = ProcessImpl()
 (p :> IProcess<int>).Process(Unchecked.defaultof<_>, 42)
-printfn "ProcessImpl loaded and Process called"
+printn "ProcessImpl loaded and Process called"
 """
         FSharp source
         |> asExe
@@ -260,7 +260,7 @@ type CopyImpl() =
 
 let c = CopyImpl()
 (c :> ICopy<int>).Copy(Unchecked.defaultof<_>, Unchecked.defaultof<_>, 10)
-printfn "CopyImpl loaded and Copy called"
+printn "CopyImpl loaded and Copy called"
 """
         FSharp source
         |> asExe

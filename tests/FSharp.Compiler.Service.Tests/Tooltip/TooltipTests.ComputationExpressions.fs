@@ -130,8 +130,8 @@ let private xDelegateSource = """module Test
                             let IsInstanceMethod (controlEventHandler:ControlEventHandler) =
                                 // TC 32	Identifier	Delegate	Own Code	Pattern Match
                                 match controlEventHandler(*Marker1*).Method.IsStatic  with 
-                                | true -> printf "It's not a instance method. "
-                                | false -> printf " It's a instance method. " 
+                                | true -> print "It's not a instance method. "
+                                | false -> print " It's a instance method. " 
     
                             // TC 33	Event	DiscUnion	Own Code	Quotation
                             let a = <@ MyDistance.Event(*Marker2*) @>

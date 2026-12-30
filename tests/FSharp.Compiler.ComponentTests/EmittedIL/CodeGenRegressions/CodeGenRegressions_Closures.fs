@@ -37,7 +37,7 @@ type Struct(test : obj) =
 let run() =
     let s = Struct("hello")
     s.Test() |> ignore
-    printfn "Success"
+    printn "Success"
 
 run()
 """
@@ -70,7 +70,7 @@ let result = s.GetItems() |> Seq.toArray
 if result.Length <> 3 then failwithf "Expected 3 items, got %d" result.Length
 if result.[0] :?> int <> 1 then failwith "First item wrong"
 if result.[1] :?> string <> "hello" then failwith "Second item wrong"
-printfn "Sequence expression test passed"
+printn "Sequence expression test passed"
 """
         FSharp source
         |> asExe
@@ -96,7 +96,7 @@ type StructDelegate(value: obj) =
 let s = StructDelegate(box 42)
 let action = s.CreateAction()
 action.Invoke()
-printfn "Delegate expression test passed"
+printn "Delegate expression test passed"
 """
         FSharp source
         |> asExe
@@ -123,7 +123,7 @@ type StructClosure(value: obj) =
 let s = StructClosure(box "test")
 let result = s.GetValue()
 if result :?> string <> "test" then failwithf "Expected 'test', got '%A'" result
-printfn "Closure capture test passed"
+printn "Closure capture test passed"
 """
         FSharp source
         |> asExe
@@ -251,7 +251,7 @@ let test () =
         failwithf "Expected non-lambda order [a; b], got %A" reversedLog
     if a.GetLabel() <> "A(1)" then failwithf "a.GetLabel() = %s" (a.GetLabel())
     if b.GetLabel() <> "B(2)" then failwithf "b.GetLabel() = %s" (b.GetLabel())
-    printfn "Order preserved correctly"
+    printn "Order preserved correctly"
 
 [<EntryPoint>]
 let main _ = test(); 0
@@ -318,7 +318,7 @@ let test () =
     let backRef = kids.[1].Children()
     if not (obj.ReferenceEquals(backRef.[0], root)) then failwith "back reference to root"
     
-    printfn "Deep mixed mutual recursion passed"
+    printn "Deep mixed mutual recursion passed"
 
 [<EntryPoint>]
 let main _ = test(); 0
@@ -350,7 +350,7 @@ let test () =
     
     if a.GetLabel() <> "A(1)->B(2)" then failwithf "Expected A(1)->B(2), got %s" (a.GetLabel())
     if b.GetLabel() <> "B(2)->A(1)" then failwithf "Expected B(2)->A(1), got %s" (b.GetLabel())
-    printfn "SUCCESS"
+    printn "SUCCESS"
 
 [<EntryPoint>]
 let main _ =
@@ -385,7 +385,7 @@ let main _ =
     let fns = [| (fun x -> x + 1); (fun x -> x * 2); (fun x -> x - 3) |]
     let result = runAll fns 10
     if result <> (11 + 20 + 7) then failwithf "Expected 38, got %d" result
-    printfn "SUCCESS"
+    printn "SUCCESS"
     0
 """
 

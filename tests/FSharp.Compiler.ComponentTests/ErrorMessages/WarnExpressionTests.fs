@@ -167,7 +167,7 @@ let view model dispatch =
         FSharp """
 let mutable x = 0
 while x < 1 do
-    printfn "unneeded"
+    printn "unneeded"
     x <- x + 1
     true
         """
@@ -220,7 +220,7 @@ for i = 1 to 10 do
         FSharp """
 let mutable x = 0
 while x < 1 do
-    printfn "unneeded"
+    printn "unneeded"
     x <- x + 1
     123
         """

@@ -138,7 +138,7 @@ type ISecond =
 [<AbstractClass>]
 type MyClass() =
     interface ISecond with
-        member this.M() = printfn "It works"
+        member this.M() = printn "It works"
 
 let expr = { new MyClass() interface IFirst }
 (expr:> ISecond).M()
@@ -199,7 +199,7 @@ let foo2 = { new Foo() with member __.ToString() = base.ToString() }
         Fsx """
 [<AbstractClass>]
 type AbstractClass() =
-    do printfn "AbstractClass constructor"
+    do printn "AbstractClass constructor"
     
 let res = { new AbstractClass() }
         """
@@ -216,7 +216,7 @@ let res = { new AbstractClass() }
 [<AbstractClass>]
 type AbstractClass() =
     abstract member M : unit -> unit
-    default this.M() = printfn "Im a default implementation"
+    default this.M() = printn "Im a default implementation"
     
 let res = { new AbstractClass() }
         """
@@ -233,7 +233,7 @@ let res = { new AbstractClass() }
 [<AbstractClass>]
 type AbstractClass() =
     abstract member M : unit -> unit
-    default this.M() = printfn "Im a default implementation"
+    default this.M() = printn "Im a default implementation"
     
 let res = { new AbstractClass() with
                 override this.ToString() = "ConcreteMethod" }
@@ -247,7 +247,7 @@ let res = { new AbstractClass() with
         Fsx """
 [<AbstractClass>]
 type AbstractClass() =
-    do printfn "AbstractClass constructor"
+    do printn "AbstractClass constructor"
     abstract member M : unit -> unit
     
 let res = { new AbstractClass() }
@@ -287,7 +287,7 @@ type ISecond =
 type MyClass() =
     abstract member M : unit -> unit
     interface ISecond with
-        member this.M() = printfn "It works"
+        member this.M() = printn "It works"
 
 let res = { new MyClass() }
         """
@@ -798,7 +798,7 @@ type ISecond =
 [<AbstractClass>]
 type MyClass() =
     interface ISecond with
-        member this.M() = printfn "It works"
+        member this.M() = printn "It works"
 
 let expr = { new MyClass() }
 (expr:> ISecond).M()
@@ -825,7 +825,7 @@ let implementer() ={ new IFirst  }
 [<AbstractClass>]
 type AbstractClass() =
     abstract member M : unit -> unit
-    default this.M() = printfn "Im a default implementation"
+    default this.M() = printn "Im a default implementation"
     
 let res = { new AbstractClass() }
         """
@@ -838,7 +838,7 @@ let res = { new AbstractClass() }
 [<AbstractClass>]
 type AbstractClass() =
     abstract member M : unit -> unit
-    default this.M() = printfn "Im a default implementation"
+    default this.M() = printn "Im a default implementation"
     
 let res = { new AbstractClass() with
                 override this.ToString() = "ConcreteMethod" }
@@ -851,7 +851,7 @@ let res = { new AbstractClass() with
         Fsx """
 [<AbstractClass>]
 type AbstractClass() =
-    do printfn "AbstractClass constructor"
+    do printn "AbstractClass constructor"
     
 let res = { new AbstractClass() }
         """
@@ -865,7 +865,7 @@ let res = { new AbstractClass() }
         Fsx """
 [<AbstractClass>]
 type AbstractClass() =
-    do printfn "AbstractClass constructor"
+    do printn "AbstractClass constructor"
     abstract member M : unit -> unit
     
 let res = { new AbstractClass() }
@@ -931,7 +931,7 @@ type ISecond =
 type MyClass() =
     abstract member M : unit -> unit
     interface ISecond with
-        member this.M() = printfn "It works"
+        member this.M() = printn "It works"
 
 let res = { new MyClass() }
         """

@@ -99,7 +99,7 @@ let main _ =
     multiInstructionInlineIL ()
     spilledValuesSurviveTheSizeExpression 5 3
     evaluationOrder ()
-    printfn "ok"
+    printn "ok"
     0
         """
         |> FSharp
@@ -304,7 +304,7 @@ open Microsoft.FSharp.NativeInterop
 let allocate () =
     <@ %(let p = NativePtr.stackalloc<int> 1
          NativePtr.set p 0 42
-         printfn "allocated"
+         printn "allocated"
          <@ 42 @>) @>
 let quoteOnly () = <@ 17 @>
 """
@@ -485,7 +485,7 @@ let f () =
 [<EntryPoint>]
 let main _ =
     f ()
-    printfn "ran-closure"
+    printn "ran-closure"
     0
 """
         |> withNoWarn 9
@@ -519,7 +519,7 @@ let f () =
 [<EntryPoint>]
 let main _ =
     f ()
-    printfn "ok"
+    printn "ok"
     0
 """
         |> withNoWarn 9
@@ -535,7 +535,7 @@ open Microsoft.FSharp.NativeInterop
 [<EntryPoint>]
 let main _ =
     NativePtr.stackalloc<int> 1 |> ignore
-    printfn "ok"
+    printn "ok"
     0
 """
         |> withNoWarn 9
@@ -546,7 +546,7 @@ let main _ =
     let ``handler without stackalloc is unaffected`` () =
         FSharp """
 module Test
-let f () = try () with _ -> printfn "handled"
+let f () = try () with _ -> printn "handled"
 """
         |> compile
         |> shouldSucceed
@@ -574,7 +574,7 @@ open Microsoft.FSharp.NativeInterop
 [<EntryPoint>]
 let main _ =
     B() |> ignore
-    printfn "ok"
+    printn "ok"
     0
 """
         |> FSharp
@@ -598,7 +598,7 @@ type B() = inherit A(step "a" 1, step "b" (NativePtr.stackalloc<int> 1))
 let main _ =
     B() |> ignore
     if string trace <> "ab" then failwithf "wrong order: %O" trace
-    printfn "ok"
+    printn "ok"
     0
 """
         |> withNoWarn 9

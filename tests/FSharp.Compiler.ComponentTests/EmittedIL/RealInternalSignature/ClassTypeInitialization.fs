@@ -22,16 +22,16 @@ module ClassTypeInitialization =
 namespace MyLibrary
 type MyFirstType =
     static let x1 = 1100 + System.Random().Next(0)
-    static let _ = printfn "Hello, World from MyLibrary.MyFirstType"
+    static let _ = printn "Hello, World from MyLibrary.MyFirstType"
 
 type MySecondType =
     static let x2 = 2100 + System.Random().Next(0)
-    static let _ = printfn "Hello, World from MyLibrary.MySecondType"
+    static let _ = printn "Hello, World from MyLibrary.MySecondType"
 
 module MyModule =
     [<EntryPoint>]
     let main args =
-        printfn "Hello from main method"
+        printn "Hello from main method"
         0
         """
         |> withName "SimpleTypesInNamespace"
@@ -58,13 +58,13 @@ module MyModule =
         FSharp """
 type MyFirstType =
     static let x1 = 1100 + System.Random().Next(0)
-    static let _ = printfn "Hello, World from MyProgram.MyFirstType"
+    static let _ = printn "Hello, World from MyProgram.MyFirstType"
 
 type MySecondType =
     static let x2 = 2100 + System.Random().Next(0)
-    static let _ = printfn "Hello, World from MyProgram.MySecondType"
+    static let _ = printn "Hello, World from MyProgram.MySecondType"
 
-printfn "Hello from implicit main method"
+printn "Hello from implicit main method"
         """
         |> withName "SimpleTypesInImplicitMain"
         |> withRealInternalSignature realSig
@@ -90,16 +90,16 @@ printfn "Hello from implicit main method"
 namespace MyLibrary
 type MyFirstType =
     static let x1 = 1100 + System.Random().Next(0)
-    static let _ = printfn "Hello, World from MyLibrary.MyFirstType"
+    static let _ = printn "Hello, World from MyLibrary.MyFirstType"
 
 and MySecondType =
     static let x2 = 2100 + System.Random().Next(0)
-    static let _ = printfn "Hello, World from MyLibrary.MySecondType"
+    static let _ = printn "Hello, World from MyLibrary.MySecondType"
 
 module MyModule =
     [<EntryPoint>]
     let main args =
-        printfn "Hello from main method"
+        printn "Hello from main method"
         0
         """
         |> withName "SimpleTypeOneAndTypeTwoInNamespace"
@@ -144,7 +144,7 @@ type FSharpSource with
 
 module doit =
     FSharpSource.CreateFromFile("Hello") |> ignore
-    printfn "Main program"
+    printn "Main program"
         """
         |> withName "PublicTypePublicCtor"
         |> withRealInternalSignature realSig
@@ -187,7 +187,7 @@ type FSharpSource with
 
 module doit =
     FSharpSource.CreateFromFile("Hello") |> ignore
-    printfn "Main program"
+    printn "Main program"
         """
         |> withName "PublicTypeInternalCtor"
         |> withRealInternalSignature realSig
@@ -230,7 +230,7 @@ type FSharpSource with
 
 module doit =
     FSharpSource.CreateFromFile("Hello") |> ignore
-    printfn "Main program"
+    printn "Main program"
         """
         |> withName "PublicTypePrivateCtor"
         |> withRealInternalSignature realSig
@@ -272,7 +272,7 @@ type FSharpSource with
 
 module doit =
     FSharpSource.CreateFromFile("Hello") |> ignore
-    printfn "Main program"
+    printn "Main program"
         """
         |> withName "PublicTypeUnspecifiedCtor"
         |> withRealInternalSignature realSig
@@ -314,7 +314,7 @@ type FSharpSource with
 
 module doit =
     FSharpSource.CreateFromFile("Hello") |> ignore
-    printfn "Main program"
+    printn "Main program"
         """
         |> withName "PrivateTypePublicCtor"
         |> withRealInternalSignature realSig
@@ -356,7 +356,7 @@ type FSharpSource with
 
 module doit =
     FSharpSource.CreateFromFile("Hello") |> ignore
-    printfn "Main program"
+    printn "Main program"
         """
         |> withName "PrivateTypeInternalCtor"
         |> withRealInternalSignature realSig
@@ -405,7 +405,7 @@ type FSharpSource with
     static member private PrivateCreateFromFile (filePath: string) = ()
 
 module doit =
-    printfn "Main program"
+    printn "Main program"
         """
         |> withName "PrivateTypePrivateCtor"
         |> withRealInternalSignature realSig
@@ -447,7 +447,7 @@ type FSharpSource with
 
 module doit =
     FSharpSource.CreateFromFile("Hello") |> ignore
-    printfn "Main program"
+    printn "Main program"
         """
         |> withName "PrivateTypeUnspecifiedCtor"
         |> withRealInternalSignature realSig
@@ -492,7 +492,7 @@ type public FSharpSourceFromFile private (filePath: string) =
 
 let message = FSharpSourceFromFile.SetIt ("Here is something")
 
-printfn $"{message}"
+printn $"{message}"
         """
         |> withName "StaticInitializationNoInlinePrivateField"
         |> withRealInternalSignature realSig

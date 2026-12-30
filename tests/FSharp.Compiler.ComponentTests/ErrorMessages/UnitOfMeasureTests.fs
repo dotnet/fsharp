@@ -125,7 +125,7 @@ let ``Instance let bindings`` () =
 [<Measure>] 
 type Celsius =
     let instanceValue = 10
-    do printfn "init"
+    do printn "init"
         """
         |> typecheck
         |> shouldFail
@@ -231,7 +231,7 @@ type volt =
     let z = 3
     member this.Voltage = 0.0 
     static member Current = 1.0  // OK
-    do printfn "hello"
+    do printn "hello"
         """
         |> typecheck
         |> shouldFail

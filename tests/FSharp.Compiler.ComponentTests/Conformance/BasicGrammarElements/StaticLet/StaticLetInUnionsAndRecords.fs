@@ -314,13 +314,13 @@ let ``Static let in DU in penultimate file`` () =
     let firstFile = """
 module TypesWhichAreNotAccessed
 
-do printfn "TypesWhichAreNotAccessed module 'do'"
+do printn "TypesWhichAreNotAccessed module 'do'"
 
 type NotAccessedType =
     | Case19
     | Case40 of int
 
-    static do printfn "NotAccessedType 'do'"
+    static do printn "NotAccessedType 'do'"
 
 
 """
@@ -329,23 +329,23 @@ type NotAccessedType =
         """
 module MyTypes
 
-do printfn "MyTypes module 'do'"
+do printn "MyTypes module 'do'"
 
 type U =
     | Case1
     | Case2 of int
 
-    static do printfn "MyTypes.U 'do'"
+    static do printn "MyTypes.U 'do'"
     static let u1 = 
-        do printfn "creating MyTypes.U.u1 now"
+        do printn "creating MyTypes.U.u1 now"
         Case2 1
     static member U1 = u1
 
 
-do printfn "MyTypes module 'do' no. 2"
+do printn "MyTypes module 'do' no. 2"
 
 module InnerModuleNotAccess = 
-    do printfn "InnerModuleNotAccess 'do'"
+    do printn "InnerModuleNotAccess 'do'"
     let someVal = ""
         """
 
@@ -355,7 +355,7 @@ module Test
 
 [<EntryPoint>]
 let main _ = 
-    do printfn "Before static access"
+    do printn "Before static access"
     let u1 = MyTypes.U.U1
     printfn "%A" u1
     0

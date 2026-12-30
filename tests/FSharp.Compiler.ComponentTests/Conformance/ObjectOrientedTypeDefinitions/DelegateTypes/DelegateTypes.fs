@@ -107,7 +107,7 @@ let DelegateBindingInvoke =
         let t2 = h.Condition.Invoke(new Request())
         if t1 = false && t2 = true then 0 else 1
     with
-        | :? System.InvalidCastException as e -> printfn "InvalidCastException caught!" 
+        | :? System.InvalidCastException as e -> printn "InvalidCastException caught!" 
                                                  1
 """
         |> asExe

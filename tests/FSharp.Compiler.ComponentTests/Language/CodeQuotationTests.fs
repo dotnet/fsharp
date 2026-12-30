@@ -124,7 +124,7 @@ check "instanceNonEta" "AddC" <@ Action<int, int>(o.AddC) @>
 // eta-expanded instance method
 check "instanceEta" "AddC" <@ Action<int, int>(fun a b -> o.AddC a b) @>
 
-printfn "ok"
+printn "ok"
         """
         |> asExe
         |> withLangVersionPreview
@@ -218,7 +218,7 @@ if queryNested.[0].Other.Name <> "One" then
 if queryNested.[0].Other.Id <> 1 then
     failwithf "Expected Id=1, got %d" queryNested.[0].Other.Id
     
-printfn "Nested anonymous record works correctly"
+printn "Nested anonymous record works correctly"
         """
         |> asExe
         |> withLangVersionPreview
@@ -250,7 +250,7 @@ for i in 0 .. query1.Count - 1 do
     if query1.[i].ID <> query2.[i].ID then
         failwithf "ID values don't match at index %d" i
     
-printfn "Both F# record field orderings produce equivalent results"
+printn "Both F# record field orderings produce equivalent results"
         """
         |> asExe
         |> withLangVersionPreview

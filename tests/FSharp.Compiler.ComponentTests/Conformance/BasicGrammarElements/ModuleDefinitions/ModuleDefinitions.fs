@@ -310,7 +310,7 @@ module ModuleDefinitions =
 
             let dummy (blahNum: int) =
                 let blah : Blah = { Number = blahNum }
-                printf $"%i{blah.Number}"
+                print $"%i{blah.Number}"
             """
         let program =
             """

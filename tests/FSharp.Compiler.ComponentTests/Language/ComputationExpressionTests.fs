@@ -2023,7 +2023,7 @@ let test() =
     }
 
 match test() with
-| Ok (42, "success") -> printfn "Test passed"
+| Ok (42, "success") -> printn "Test passed"
 | _ -> failwith "Test failed"
             """
         |> withLangVersionPreview

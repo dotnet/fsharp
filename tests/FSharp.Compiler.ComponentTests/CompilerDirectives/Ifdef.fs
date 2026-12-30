@@ -28,7 +28,7 @@ let main _ =
 
     let sourceExtraEndif = """
 #if MYDEFINE1
-printf "1"
+print "1"
 #endif
 (**)#endif(**)
 0

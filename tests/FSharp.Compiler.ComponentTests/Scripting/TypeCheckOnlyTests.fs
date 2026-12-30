@@ -27,7 +27,7 @@ let private writeScript (dir: string) (filename: string) (content: string) =
 let ``typecheck-only flag works for valid script``() =
     Fsx """
 let x = 42
-printfn "This should not execute"
+printn "This should not execute"
 exit 999 // this would have crashed if really running
 """
     |> withOptions ["--typecheck-only"]
@@ -47,7 +47,7 @@ let x: int = "string"  // Type error
 [<Fact>]
 let ``typecheck-only flag prevents execution side effects``() =
     Fsx """
-printfn "MyCrazyString"
+printn "MyCrazyString"
 let x = 42
 """
     |> withOptions ["--typecheck-only"]

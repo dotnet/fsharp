@@ -74,7 +74,7 @@ let ``Do expressions`` () =
     Fsx """
 namespace TestNamespace
 
-do printfn "test"
+do printn "test"
         """
         |> typecheck
         |> shouldFail

@@ -37,9 +37,9 @@ module VeryLargeClasses =
 module MyMain
 open System
 open System.Reflection
-do printfn $"location: {typeof<VeryLargeClassesTestcases.Type1>.Assembly.Location}"
+do printn $"location: {typeof<VeryLargeClassesTestcases.Type1>.Assembly.Location}"
 let asm = Assembly.LoadFrom(typeof<VeryLargeClassesTestcases.Type1>.Assembly.Location)
-printfn $"asm: {asm}"
+printn $"asm: {asm}"
 let types = asm.GetTypes()
 printfn "length: {types.Length}"
 """

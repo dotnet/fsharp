@@ -1286,7 +1286,7 @@ type SomeClass1(x: int, y: float) =
     member this.GetPrint() = (this :> IPrintable).Print()
     
     interface IPrintable with
-        member this.Print() = printfn $"%d{x} %f{y}"
+        member this.Print() = printn $"%d{x} %f{y}"
         static member Log(s: string) = s
         
 let someClass = SomeClass1(1, 2.0) :> IPrintable

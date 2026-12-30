@@ -135,7 +135,7 @@ let main _ =
     if resultFloat <> 0.0 then failwithf "Expected 0.0 but got %A" resultFloat
     if resultDecimal <> 0M then failwithf "Expected 0M but got %A" resultDecimal
     if resultInt <> 0 then failwithf "Expected 0 but got %A" resultInt
-    printfn "All SRTP overload resolutions correct"
+    printn "All SRTP overload resolutions correct"
     0
             """
         |> asExe

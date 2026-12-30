@@ -12,7 +12,7 @@ module FscOptionTests =
 
     [<Fact>]
     let ``fsc --parseonly succeeds on valid source`` () =
-        Fs """printfn "Hello, World" """
+        Fs """printn "Hello, World" """
         |> asExe
         |> ignoreWarnings
         |> withOptions ["--parseonly"]
@@ -34,7 +34,7 @@ module FscOptionTests =
 
     [<Fact>]
     let ``fsc --typecheckonly succeeds on valid source`` () =
-        Fs """printfn "Hello, World" """
+        Fs """printn "Hello, World" """
         |> asExe
         |> ignoreWarnings
         |> withOptions ["--typecheckonly"]
@@ -63,7 +63,7 @@ module FscOptionTests =
         let saved = enableConsoleColoring
 
         try
-            Fs """printfn "Hello, World" """
+            Fs """printn "Hello, World" """
             |> asExe
             |> withOptions [option]
             |> compile
@@ -76,7 +76,7 @@ module FscOptionTests =
 
     [<Fact>]
     let ``fsc --preferreduilang en is accepted`` () =
-        Fs """printfn "Hello, World" """
+        Fs """printn "Hello, World" """
         |> asExe
         |> withOptions ["--preferreduilang:en"]
         |> compile
@@ -85,7 +85,7 @@ module FscOptionTests =
 
     [<Fact>]
     let ``fsc --preferreduilang ja is accepted`` () =
-        Fs """printfn "Hello, World" """
+        Fs """printn "Hello, World" """
         |> asExe
         |> withOptions ["--preferreduilang:ja"]
         |> compile
@@ -112,7 +112,7 @@ let y: string = 42
     [<InlineData("--jit-")>]
     [<Theory>]
     let ``fsc --jit optimization switch`` option =
-        Fs """printfn "Hello, World" """
+        Fs """printn "Hello, World" """
         |> asExe
         |> ignoreWarnings
         |> withOptions [option]
@@ -126,7 +126,7 @@ let y: string = 42
     [<InlineData("--localoptimize-")>]
     [<Theory>]
     let ``fsc --localoptimize optimization switch`` option =
-        Fs """printfn "Hello, World" """
+        Fs """printn "Hello, World" """
         |> asExe
         |> ignoreWarnings
         |> withOptions [option]
@@ -140,7 +140,7 @@ let y: string = 42
     [<InlineData("--splitting-")>]
     [<Theory>]
     let ``fsc --splitting optimization switch`` option =
-        Fs """printfn "Hello, World" """
+        Fs """printn "Hello, World" """
         |> asExe
         |> ignoreWarnings
         |> withOptions [option]
@@ -152,7 +152,7 @@ let y: string = 42
 
     [<Fact>]
     let ``fsc --warn with invalid value produces error`` () =
-        Fs """printfn "Hello, World" """
+        Fs """printn "Hello, World" """
         |> asExe
         |> withOptions ["--warn:invalid"]
         |> compile
@@ -162,7 +162,7 @@ let y: string = 42
 
     [<Fact>]
     let ``fsc --target with invalid value produces error`` () =
-        Fs """printfn "Hello, World" """
+        Fs """printn "Hello, World" """
         |> asExe
         |> withOptions ["--target:invalid"]
         |> compile

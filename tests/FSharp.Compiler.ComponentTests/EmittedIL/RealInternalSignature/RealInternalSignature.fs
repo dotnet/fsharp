@@ -19,7 +19,7 @@ module FirstModule =
     let public   x1 = 1100 + System.Random().Next(0)
     let internal y1 = 1200 + System.Random().Next(0)
     let private  z1 = 1300 + System.Random().Next(0)
-    printfn "Hello, World from FirstModule"
+    printn "Hello, World from FirstModule"
         """
 
     [<InlineData(true)>]        // RealSig
@@ -34,7 +34,7 @@ module FirstModule =
 
         FSharp """
 open MyLibraryNamespace
-printfn $"Hello, World!!!! {FirstModule.x1}"
+printn $"Hello, World!!!! {FirstModule.x1}"
         """
         |> withReferences [ SimplePublicModule ]
         |> withRealInternalSignature realSig
@@ -49,13 +49,13 @@ module FirstModule =
     let public   x1 = 1100 + System.Random().Next(0)
     let internal y1 = 1200 + System.Random().Next(0)
     let private  z1 = 1300 + System.Random().Next(0)
-    printfn "Hello, World from FirstModule"
+    printn "Hello, World from FirstModule"
 
     module FirstNestedModule =
         let public   x11 = 11100 + System.Random().Next(0)
         let internal y12 = 11200 + System.Random().Next(0)
         let private  z13 = 11300 + System.Random().Next(0)
-        printfn "Hello, World from FirstModule:FirstNestedModule"
+        printn "Hello, World from FirstModule:FirstNestedModule"
         """
 
     let wideNestedPublicModule =
@@ -64,56 +64,56 @@ namespace MyLibraryNamespace
 
     module FirstModule =
         let x1 = 1101 + System.Random().Next(0)
-        printfn "Hello, World from FirstModule"
+        printn "Hello, World from FirstModule"
 
         module public FirstNestedModule =
             let x11 = 1104 + System.Random().Next(0)
-            printfn "Hello, World from FirstModule:FirstNestedModule"
+            printn "Hello, World from FirstModule:FirstNestedModule"
 
             module private FirstDeepNestedModule =
                 let x111 = 1107 + System.Random().Next(0)
-                printfn "Hello, World from FirstModule:FirstNestedModule:FirstDeepNestedModule"
+                printn "Hello, World from FirstModule:FirstNestedModule:FirstDeepNestedModule"
 
         module internal SecondNestedModule =
             let secondNestedDoIt() = ()
             module private SecondDeepNestedModule =
                 let secondNestedDoIt() = ()
 
-        printfn "Hello, World from between FirstModule:SecondNested and FirstModule:ThirdNestedModule"
+        printn "Hello, World from between FirstModule:SecondNested and FirstModule:ThirdNestedModule"
 
         module private ThirdNestedModule =
             let x13 = 1113 + System.Random().Next(0)
-            printfn "Hello, World from FirstModule:ThirdNestedModule"
+            printn "Hello, World from FirstModule:ThirdNestedModule"
 
             module public ThirdDeepNestedModule =
                 let x132 = 1116 + System.Random().Next(0)
-                printfn "Hello, World from FirstModule:ThirdNestedModule:ThirdDeepNestedModule"
+                printn "Hello, World from FirstModule:ThirdNestedModule:ThirdDeepNestedModule"
 
     module SecondModule =
         let x2 = 2101 + System.Random().Next(0)
-        printfn "Hello, World from SecondModule"
+        printn "Hello, World from SecondModule"
 
         module public FirstNestedModule =
             let x21 = 2104 + System.Random().Next(0)
-            printfn "Hello, World from SecondModule:FirstNestedModule"
+            printn "Hello, World from SecondModule:FirstNestedModule"
 
             module private FirstDeepNestedModule =
                 let x211 = 2107 + System.Random().Next(0)
-                printfn "Hello, World from SecondModule:FirstNestedModule:FirstDeepNestedModule"
+                printn "Hello, World from SecondModule:FirstNestedModule:FirstDeepNestedModule"
 
         module internal SecondNestedModule =
             let secondNestedDoIt() = ()
             module private SecondDeepNestedModule =
                 let secondNestedDoIt() = ()
 
-        printfn "Hello, World from between SecondModule:SecondNested and FirstModule:ThirdNestedModule"
+        printn "Hello, World from between SecondModule:SecondNested and FirstModule:ThirdNestedModule"
 
         module private ThirdNestedModule =
             let x23 = 2113 + System.Random().Next(0)
 
             module private ThirdDeepNestedModule =
                 let x233 = 2116 + System.Random().Next(0)
-                printfn "Hello, World from SecondModule:ThirdNestedModule:ThirdDeepNestedModule"
+                printn "Hello, World from SecondModule:ThirdNestedModule:ThirdDeepNestedModule"
         """
 
     [<InlineData(true)>]        // RealSig
@@ -128,7 +128,7 @@ namespace MyLibraryNamespace
 
         FSharp """
 open MyLibraryNamespace
-printfn $"Hello, World!!!! {FirstModule.x1}"
+printn $"Hello, World!!!! {FirstModule.x1}"
         """
         |> withReferences [ WideNestedPublicModule ]
         |> withRealInternalSignature realSig
@@ -160,7 +160,7 @@ printfn $"Hello, World!!!! {FirstModule.x1}"
 
         FSharp """
 open MyLibraryNamespace
-printfn $"Hello, World!!!! {FirstModule.FirstNestedModule.x11}"
+printn $"Hello, World!!!! {FirstModule.FirstNestedModule.x11}"
         """
         |> withReferences [ NestedPublicModule ]
         |> withRealInternalSignature realSig
@@ -179,40 +179,40 @@ namespace MyLibraryNamespace
         let public   x1 = 1101 + System.Random().Next(0)
         let internal y1 = 1102 + System.Random().Next(0)
         let private  z1 = 1103 + System.Random().Next(0)
-        printfn "Hello, World from FirstModule"
+        printn "Hello, World from FirstModule"
 
         module FirstNestedModule =
             let x11 = 1104 + System.Random().Next(0)
             let y11 = 1105 + System.Random().Next(0)
             let z11 = 1106 + System.Random().Next(0)
-            printfn "Hello, World from FirstModule:FirstNestedModule"
+            printn "Hello, World from FirstModule:FirstNestedModule"
 
             module FirstDeepNestedModule =
                 let x111 = 1107 + System.Random().Next(0)
                 let y111 = 1108+ System.Random().Next(0)
                 let z111 = 1109 + System.Random().Next(0)
-                printfn "Hello, World from FirstModule:FirstNestedModule:FirstDeepNestedModule"
+                printn "Hello, World from FirstModule:FirstNestedModule:FirstDeepNestedModule"
 
         module internal SecondNestedModule =
             module private SecondDeepNestedModule =
                 let x121 = 1110 + System.Random().Next(0)
                 let y121 = 1111 + System.Random().Next(0)
                 let z121 = 1112 + System.Random().Next(0)
-                printfn "Hello, World from FirstModule:SecondNestedModule:SecondDeepNestedModule"
+                printn "Hello, World from FirstModule:SecondNestedModule:SecondDeepNestedModule"
 
-        printfn "Hello, World from between FirstModule:SecondNested and FirstModule:ThirdNestedModule"
+        printn "Hello, World from between FirstModule:SecondNested and FirstModule:ThirdNestedModule"
 
         module private ThirdNestedModule =
             let x13 = 1113 + System.Random().Next(0)
             let y13 = 1114 + System.Random().Next(0)
             let z13 = 1115 + System.Random().Next(0)
-            printfn "Hello, World from FirstModule:ThirdNestedModule"
+            printn "Hello, World from FirstModule:ThirdNestedModule"
 
             module private ThirdDeepNestedModule =
                 let x132 = 1116 + System.Random().Next(0)
                 let y132 = 1117 + System.Random().Next(0)
                 let z132 = 1118 + System.Random().Next(0)
-                printfn "Hello, World from FirstModule:ThirdNestedModule:ThirdDeepNestedModule"
+                printn "Hello, World from FirstModule:ThirdNestedModule:ThirdDeepNestedModule"
             """
 
     [<InlineData(true)>]        // RealSig
@@ -227,7 +227,7 @@ namespace MyLibraryNamespace
 
         FSharp """
 open MyLibraryNamespace
-printfn $"Hello, World!!!! {FirstModule.FirstNestedModule.FirstDeepNestedModule.x111}"
+printn $"Hello, World!!!! {FirstModule.FirstNestedModule.FirstDeepNestedModule.x111}"
         """
         |> withReferences [ DeeplyNestedPublicModule ]
         |> withRealInternalSignature realSig
@@ -256,7 +256,7 @@ printfn $"Hello, World!!!! {FirstModule.FirstNestedModule.FirstDeepNestedModule.
 
         FSharp """
 open MyLibraryNamespace
-printfn $"Hello, World!!!! {FirstModule.FirstNestedModule.x11}"
+printn $"Hello, World!!!! {FirstModule.FirstNestedModule.x11}"
         """
         |> withReferences [ DeeplyNestedPublicModule ]
         |> withRealInternalSignature realSig
@@ -285,7 +285,7 @@ printfn $"Hello, World!!!! {FirstModule.FirstNestedModule.x11}"
 
         FSharp """
 open MyLibraryNamespace
-printfn $"Hello, World!!!! {FirstModule.x1}"
+printn $"Hello, World!!!! {FirstModule.x1}"
         """
         |> withReferences [ DeeplyNestedPublicModule ]
         |> withRealInternalSignature realSig
@@ -311,7 +311,7 @@ module MyLibrary
 let x1 = 1100 + System.Random().Next(0)
 let y1 = 1200 + System.Random().Next(0)
 let z1 = 1300 + System.Random().Next(0)
-printfn "Hello, World from MyLibrary"
+printn "Hello, World from MyLibrary"
         """
         |> withRealInternalSignature realSig
         |> compileExeAndRun
@@ -328,11 +328,11 @@ module MyLibrary
 let x1 = 1100 + System.Random().Next(0)
 let y1 = 1200 + System.Random().Next(0)
 let z1 = 1300 + System.Random().Next(0)
-printfn "Hello, World from MyLibrary"
+printn "Hello, World from MyLibrary"
 
 type MyType =
     static let x1 = 1100 + System.Random().Next(0)
-    static let _ = printfn "Hello, World from MyLibrary.MyType"
+    static let _ = printn "Hello, World from MyLibrary.MyType"
         """
         |> withRealInternalSignature realSig
         |> compileExeAndRun
@@ -352,16 +352,16 @@ type MyType =
 namespace MyLibrary
 type MyFirstType =
     static let x1 = 1100 + System.Random().Next(0)
-    static let _ = printfn "Hello, World from MyLibrary.MyFirstType"
+    static let _ = printn "Hello, World from MyLibrary.MyFirstType"
 
 type MySecondType =
     static let x2 = 2100 + System.Random().Next(0)
-    static let _ = printfn "Hello, World from MyLibrary.MySecondType"
+    static let _ = printn "Hello, World from MyLibrary.MySecondType"
 
 module MyModule =
     [<EntryPoint>]
     let main args =
-        printfn "Hello from main method"
+        printn "Hello from main method"
         0
         """
         |> withRealInternalSignature realSig
@@ -382,16 +382,16 @@ module MyModule =
 namespace MyLibrary
 type MyFirstType =
     static let x1 = 1100 + System.Random().Next(0)
-    static let _ = printfn "Hello, World from MyLibrary.MyFirstType"
+    static let _ = printn "Hello, World from MyLibrary.MyFirstType"
 
 and MySecondType =
     static let x2 = 2100 + System.Random().Next(0)
-    static let _ = printfn "Hello, World from MyLibrary.MySecondType"
+    static let _ = printn "Hello, World from MyLibrary.MySecondType"
 
 module MyModule =
     [<EntryPoint>]
     let main args =
-        printfn "Hello from main method"
+        printn "Hello from main method"
         0
         """
         |> withRealInternalSignature realSig
@@ -413,17 +413,17 @@ module MyModule =
 
     type public MyFirstType =
         static let x1 = 1100 + System.Random().Next(0)
-        static let _ = printfn "Hello, World from MyModule.MyFirstType"
+        static let _ = printn "Hello, World from MyModule.MyFirstType"
 
     and internal MySecondType =
         static let x2 = 2100 + System.Random().Next(0)
-        static let _ = printfn "Hello, World from MyModule.MySecondType"
+        static let _ = printn "Hello, World from MyModule.MySecondType"
 
     and private MyThirdType =
         static let x3 = 3100 + System.Random().Next(0)
-        static let _ = printfn "Hello, World from MyModule.MyThirdType"
+        static let _ = printn "Hello, World from MyModule.MyThirdType"
 
-    printfn "Hello from main method"
+    printn "Hello from main method"
         """
         |> withRealInternalSignature realSig
         |> compileExeAndRun
@@ -446,17 +446,17 @@ module MyModule =
     module private MyNestedModule =
         type internal MyFirstType =
             static let x1 = 1100 + System.Random().Next(0)
-            static let _ =  printfn "Hello, World from MyModule.MyNestedModule.MyFirstType"
-            static let _ =  printfn $"{MyFirstType.DoSomething}"
+            static let _ =  printn "Hello, World from MyModule.MyNestedModule.MyFirstType"
+            static let _ =  printn $"{MyFirstType.DoSomething}"
             static member DoSomething = "My goodness"
 
         and private MySecondType =
             static let x11 = 1100 + System.Random().Next(0)
-            static let _ =  printfn "Hello, World from MyModule.MyNestedModule.MySecondType"
+            static let _ =  printn "Hello, World from MyModule.MyNestedModule.MySecondType"
 
     [<EntryPoint>]
     let main args =
-        printfn "Hello from main method"
+        printn "Hello from main method"
         0
         """
         |> withRealInternalSignature realSig
@@ -487,8 +487,8 @@ module internal PrintfImpl
         member _.GetStepsForCapturedFormat() =
             parseAndCreateStepsForCapturedFormat ()
 
-    printfn $"FormatParser.prefix: {FormatParser().GetStepsForCapturedFormat()}"
-    printfn "Main program"
+    printn $"FormatParser.prefix: {FormatParser().GetStepsForCapturedFormat()}"
+    printn "Main program"
         """
         |> withRealInternalSignature realSig
         |> compileExeAndRun
@@ -527,7 +527,7 @@ type FSharpSource with
 
 module doit =
     FSharpSource.CreateFromFile("Hello") |> ignore
-    printfn "Main program"
+    printn "Main program"
         """
         |> withRealInternalSignature realSig
         |> compileExeAndRun
@@ -565,7 +565,7 @@ type FSharpSource with
 
 module doit =
     FSharpSource.CreateFromFile("Hello") |> ignore
-    printfn "Main program"
+    printn "Main program"
         """
         |> withRealInternalSignature realSig
         |> compileExeAndRun
@@ -603,7 +603,7 @@ type FSharpSource with
 
 module doit =
     FSharpSource.CreateFromFile("Hello") |> ignore
-    printfn "Main program"
+    printn "Main program"
         """
         |> withRealInternalSignature realSig
         |> compileExeAndRun
@@ -640,7 +640,7 @@ type FSharpSource with
 
 module doit =
     FSharpSource.CreateFromFile("Hello") |> ignore
-    printfn "Main program"
+    printn "Main program"
         """
         |> withRealInternalSignature realSig
         |> compileExeAndRun
@@ -677,7 +677,7 @@ type FSharpSource with
 
 module doit =
     FSharpSource.CreateFromFile("Hello") |> ignore
-    printfn "Main program"
+    printn "Main program"
         """
         |> withRealInternalSignature realSig
         |> compileExeAndRun
@@ -715,7 +715,7 @@ type FSharpSource with
 
 module doit =
     FSharpSource.CreateFromFile("Hello") |> ignore
-    printfn "Main program"
+    printn "Main program"
         """
         |> withRealInternalSignature realSig
         |> compileExeAndRun
@@ -757,7 +757,7 @@ type FSharpSource with
     static member private PrivateCreateFromFile (filePath: string) = ()
 
 module doit =
-    printfn "Main program"
+    printn "Main program"
         """
         |> withRealInternalSignature realSig
         |> compileExeAndRun
@@ -794,7 +794,7 @@ type FSharpSource with
 
 module doit =
     FSharpSource.CreateFromFile("Hello") |> ignore
-    printfn "Main program"
+    printn "Main program"
         """
         |> withRealInternalSignature realSig
         |> compileExeAndRun
@@ -828,7 +828,7 @@ let createFromFile filePath = FSharpSourceFromFile (filePath) :> FSharpSource
 
 module doit =
     createFromFile("Hello") |> ignore
-    printfn "Main program"
+    printn "Main program"
         """
         |> withRealInternalSignature realSig
         |> compileExeAndRun
@@ -871,7 +871,7 @@ type public FSharpSourceFromFile private (filePath: string) =
 
 let makeOne() = FSharpSourceFromFile.MakeOne()
 
-printfn $"{makeOne().FilePath}"
+printn $"{makeOne().FilePath}"
         """
         |> withRealInternalSignature realSig
         |> compileExeAndRun
@@ -894,7 +894,7 @@ module private TestReferences =
             let netStandard = lazy "Hello, World!!!"
 
 module doSomething =
-    printfn $"{TestReferences.NetStandard20.Files.netStandard.Value}"
+    printn $"{TestReferences.NetStandard20.Files.netStandard.Value}"
         """
         |> withRealInternalSignature realSig
         |> compileExeAndRun
@@ -910,19 +910,19 @@ module doSomething =
 
         FSharp """
 module outer_default =
-    printfn $"outer_outer_default"
+    printn $"outer_outer_default"
 
 module public outer_public =
-    printfn $"outer_public"
+    printn $"outer_public"
 
 module internal outer_internal =
-    printfn $"outer_internal"
+    printn $"outer_internal"
 
 module private outer_private =
-    printfn $"outer_private"
+    printn $"outer_private"
 
 module doSomething =
-    printfn "Hello, World!"
+    printn "Hello, World!"
         """
         |> withRealInternalSignature realSig
         |> compileExeAndRun
@@ -974,7 +974,7 @@ type C(str : string) =
     
     static do 
         System.Uri.EscapeString("http://www.myserver.com") |> ignore
-        printfn "Hello, World"
+        printn "Hello, World"
 
 module M =
     [<EntryPoint>]
@@ -999,7 +999,7 @@ type C(str : string) =
     
     static do 
         System.Uri.EscapeString("http://www.myserver.com") |> ignore
-        printfn "Hello, World"
+        printn "Hello, World"
 
 module M =
     [<EntryPoint>]

@@ -17,7 +17,7 @@ type MyCustomType<'T> =
 
 type MyCustomType<'T> with
     interface System.IDisposable with
-                member x.Dispose() = printfn "Finish"   """
+                member x.Dispose() = printn "Finish"   """
         |> typecheck
         |> shouldFail
         |> withSingleDiagnostic (Warning 69, Line 8, Col 15, Line 8, Col 33,
@@ -33,7 +33,7 @@ type MyCustomExcType<'T>() =
 
 type MyCustomExcType<'T> with
     interface System.IDisposable with
-                member x.Dispose() = printfn "Finish"   """
+                member x.Dispose() = printn "Finish"   """
         |> typecheck
         |> shouldFail
         |> withSingleDiagnostic (Warning 69, Line 8, Col 15, Line 8, Col 33,
@@ -50,7 +50,7 @@ type MyCustomType<'T> =
 
 type MyCustomType<'T> with
     interface System.IDisposable with
-                member x.Dispose() = printfn "Finish"   """
+                member x.Dispose() = printn "Finish"   """
         |> typecheck
         |> shouldSucceed
         |> withWarnings []
@@ -65,7 +65,7 @@ type MyCustomExcType<'T>() =
 
 type MyCustomExcType<'T> with
     interface System.IDisposable with
-                member x.Dispose() = printfn "Finish"    """
+                member x.Dispose() = printn "Finish"    """
         |> typecheck
         |> shouldSucceed
         |> withWarnings []
@@ -81,7 +81,7 @@ module rec RecursiveModule =
 
     type MyCustomType<'T> with
         interface System.IDisposable with
-                    member x.Dispose() = printfn "Finish"   """
+                    member x.Dispose() = printn "Finish"   """
         |> typecheck
         |> shouldSucceed
         |> withWarnings []
@@ -97,7 +97,7 @@ module InnerNonRecursiveModule =
 
     type MyCustomType<'T> with
         interface System.IDisposable with
-                    member x.Dispose() = printfn "Finish"   """
+                    member x.Dispose() = printn "Finish"   """
         |> typecheck
         |> shouldSucceed
         |> withWarnings []
@@ -113,7 +113,7 @@ namespace OuterRec.InnerNonRec
 
     type MyCustomType<'T> with
         interface System.IDisposable with
-                    member x.Dispose() = printfn "Finish"     """
+                    member x.Dispose() = printn "Finish"     """
         |> typecheck
         |> shouldFail
         |> withSingleDiagnostic (Warning 69, Line 9, Col 19, Line 9, Col 37,
@@ -134,7 +134,7 @@ namespace TotallyDifferentNs.InnerNonRec
 
     type MyCustomType<'T> with
         interface System.IDisposable with
-                    member x.Dispose() = printfn "Finish"    """
+                    member x.Dispose() = printn "Finish"    """
         |> typecheck
         |> shouldFail
         |> withSingleDiagnostic (Warning 69, Line 11, Col 19, Line 11, Col 37,

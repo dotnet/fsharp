@@ -69,7 +69,7 @@ do () """)>]
 type MyRecord = {X:string}"""
 (*AFTER*),"""module MyTest
 type MyRecord = {X:string}
-do printfn "Hello" """)>]
+do printn "Hello" """)>]
 
 [<InlineDataAttribute("NothingChanged",
 (*BEFORE*)"""module MyTest

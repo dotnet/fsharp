@@ -494,7 +494,7 @@ module Main
 let main _ =
     let (a, b) = Lib.twoArrays ()
     if a.[0] = 10uy && b.[0] = 99uy then
-        printfn "OK"
+        printn "OK"
         0
     else
         printfn "FAIL: %d %d" a.[0] b.[0]
@@ -525,7 +525,7 @@ let main _ =
     let r1 = ModuleA.valueA
     let r2 = ModuleB.valueB
     if r1 = 42 && r2 = 99 then
-        printfn "OK"
+        printn "OK"
         0
     else
         printfn "FAIL: %d %d" r1 r2

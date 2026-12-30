@@ -1534,7 +1534,7 @@ for paramInfo in paramInfos do
     let nrtInfo = nrtContext.Create(paramInfo)
     let readState = nrtInfo.ReadState
     let writeState = nrtInfo.WriteState
-    printfn $"{paramInfo.Name} => {readState} / {writeState}" """
+    printn $"{paramInfo.Name} => {readState} / {writeState}" """
     |> withNullnessOptions
     |> compile
     |> run
