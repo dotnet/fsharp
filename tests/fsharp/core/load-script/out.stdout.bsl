@@ -1,11 +1,11 @@
 // #Conformance #FSI 
-printfn "Hello"
+printn "Hello"
 // #Conformance #FSI 
 #load "1.fsx"
-printfn "World"
+printn "World"
 // #Conformance #FSI 
 #load "2.fsx"
-printfn "-the end"
+printn "-the end"
 Test 1=================================================
 Hello
 World

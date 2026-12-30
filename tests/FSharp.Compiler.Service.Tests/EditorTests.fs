@@ -711,7 +711,7 @@ let ``should not report format specifiers for illformed format strings`` () =
     let input =
       """
 let _ = sprintf "%.7f %7.1A %7.f %--8.1f"
-let _ = "ABCDE"
+let _ = sprintf "ABCDE"
 """
 
     let file = "/home/user/Test.fsx"
