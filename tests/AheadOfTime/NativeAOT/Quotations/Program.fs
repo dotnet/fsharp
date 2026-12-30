@@ -5,7 +5,7 @@ module Program
 let unionFieldReads = [ "single-case union field"; "union match"; "union match without helpers" ]
 
 // Expr.TryGetReflectedDefinition looks definitions up by metadata token, which NativeAOT does not provide.
-let reflectedDefinitions = [ "reflected definition" ]
+let reflectedDefinitions = [ "reflected definition"; "reflected static constructor" ]
 
 [<EntryPoint>]
 let main _ =

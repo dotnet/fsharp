@@ -2,7 +2,10 @@
 
 namespace Language
 
+open System.Text.RegularExpressions
+
 open Xunit
+open FSharp.Test
 open FSharp.Test.Compiler
 open FSharp.Quotations.Patterns
 
@@ -646,6 +649,7 @@ let viaInline () = inlined "s"
     [<InlineData("let rf (r: GenR<'T>) = r.Item", "method instance !0 class Test/Functions/GenR`1<!!T>::get_Item()")>]
     [<InlineData("let rv = { SX = 1 }.SX", "method instance void Test/Functions/SR::.ctor(int32)")>]
     [<InlineData("type RC() =\n    member _.M u = match u with Case2(s, _) -> s | _ -> \"\"", "method instance string Test/Functions/U/Case2::get_Item1()")>]
+    [<InlineData("type SC() =\n    static do (fun u -> match u with Case2(s, _) -> s | _ -> \"\") Case3 |> ignore", "method instance string Test/Functions/U/Case2::get_Item1()")>]
     let ``QuotationTrimRoots - members of reflected definitions are rooted`` (definition: string, expectedToken: string) =
         FSharp $"{quotationTrimRootsSource}\n[<ReflectedDefinition>]\n{definition}"
         |> asLibrary
@@ -655,15 +659,32 @@ let viaInline () = inlined "s"
 
     [<Fact>]
     let ``QuotationTrimRoots - self tail calls of reflected definitions skip the roots`` () =
-        let result =
-            FSharp $"{quotationTrimRootsSource}\n[<ReflectedDefinition>]\nlet rec loop n u = if n = 0 then (match u with Case1 x -> x | _ -> 0) else loop (n - 1) u"
-            |> asLibrary
-            |> withOptimize
-            |> compile
-            |> shouldSucceed
+        let il =
+            match
+                FSharp $"{quotationTrimRootsSource}\n[<ReflectedDefinition>]\nlet rec loop n u = if n = 0 then (match u with Case1 x -> x | _ -> 0) else loop (n - 1) u"
+                |> asLibrary
+                |> withOptimize
+                |> compile
+                |> shouldSucceed
+            with
+            | CompilationResult.Success { OutputPath = Some path } ->
+                let _, _, il = ILChecker.verifyILAndReturnActual [] path []
+                il
+            | result -> failwith $"%A{result}"
 
-        result |> verifyILPresent [ "IL_0000:  ldtoken" ]
-        result |> verifyILNotPresent [ "br.s       IL_0000"; "br         IL_0000" ]
+        let loopIL =
+            Regex.Match(il, @"\.method public static int32\s+loop\(.*?\n  \}", RegexOptions.Singleline).Value
+
+        Assert.StartsWith(".method", loopIL)
+        Assert.Contains("IL_0000:  ldtoken", loopIL)
+        Assert.Contains("ldtoken    method instance int32 Test/Functions/U/Case1::get_Item()", loopIL)
+
+        let lastRoot =
+            Regex.Matches(loopIL, @"ldtoken .*?\s+IL_[0-9a-f]{4}:\s+pop\s+(IL_[0-9a-f]{4}):", RegexOptions.Singleline)
+            |> Seq.cast<Match>
+            |> Seq.last
+
+        Assert.Matches($@"\sbr(\.s)?\s+{lastRoot.Groups[1].Value}\s", loopIL)
 
     [<Theory>]
     [<InlineData("NB", "Test/Functions/NU")>]

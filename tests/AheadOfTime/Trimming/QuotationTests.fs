@@ -84,6 +84,14 @@ module Targets =
     [<ReflectedDefinition>]
     let reflectedMatch u r = (match u with ReflectedCase1 x -> x | ReflectedCase2 -> 0) + r.RA
 
+    type ReflectedStaticUnion =
+        | ReflectedStaticCase1 of int
+        | ReflectedStaticCase2
+
+    [<ReflectedDefinition>]
+    type ReflectedStatic() =
+        static do (fun u -> match u with ReflectedStaticCase1 x -> x | ReflectedStaticCase2 -> 0) ReflectedStaticCase2 |> ignore
+
 open Targets
 
 let spliced<'T> (x: 'T) = <@@ Target.H x @@>
@@ -134,6 +142,9 @@ let private quotations : (string * (unit -> Expr)) list =
         match <@@ reflectedMatch @@> with
         | Lambda(_, Lambda(_, Call(_, mi, _))) -> (Expr.TryGetReflectedDefinition mi).Value
         | e -> failwith $"unexpected quotation: %A{e}")
+      "reflected static constructor", (fun () ->
+        ReflectedStatic() |> ignore
+        (Expr.TryGetReflectedDefinition typeof<ReflectedStatic>.TypeInitializer).Value)
       "exception constructor", (fun () -> <@@ MyException "x" @@>)
       "exception alias", (fun () -> <@@ AliasException @@>)
       "exception field", (fun () -> <@@ fun (e: exn) -> match e with E x -> x | _ -> 0 @@>)

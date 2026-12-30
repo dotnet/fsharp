@@ -9878,6 +9878,8 @@ and GenBindingAfterDebugPoint cenv cgbuf eenv bind isStateVar startMarkOpt =
 
         let eenv = EnvForTypars tps eenv
         CommitStartScope cgbuf startMarkOpt
+        let _, quotedMembers = ReflectedDefinitionQuotedMembers cenv vspec
+        GenQuotedMemberRoots cenv cgbuf eenv m quotedMembers
         GenExpr cenv cgbuf eenv cctorBody discard
 
     | Method(valReprInfo, _, mspec, mspecW, _, ctps, mtps, curriedArgInfos, paramInfos, witnessInfos, argTys, retInfo) when not isStateVar ->

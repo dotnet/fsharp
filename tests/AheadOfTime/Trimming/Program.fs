@@ -9403,7 +9403,7 @@ let main _ =
     testSeqWithTryFinally ()
 #if STANDALONE
     // The reflected definitions resource names FSharp.Core, which --standalone merges away
-    let excludedQuotations = [ "reflected definition" ]
+    let excludedQuotations = [ "reflected definition"; "reflected static constructor" ]
 #else
     let excludedQuotations = []
 #endif
