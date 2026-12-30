@@ -113,7 +113,11 @@ type TaskSeqBuilder() =
 
     [<NoDynamicInvocation>]
     member inline _.Run([<InlineIfLambda>] recipe: unit -> seq<'T>) =
-        __runtimeAsyncSequence recipe
+        // Checks the token before the recipe starts, so that its handlers cannot catch the cancellation.
+        __runtimeAsyncSequence (fun () ->
+            Seq.delay (fun () ->
+                __runtimeAsyncSequenceCancellationToken().ThrowIfCancellationRequested()
+                recipe ()))
 
     member inline _.Combine(first: seq<'T>, [<InlineIfLambda>] rest: unit -> seq<'T>) =
         Seq.append first (Seq.delay rest)

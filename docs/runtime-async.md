@@ -398,7 +398,7 @@ let values (work: Task<int>) =
     })
 ```
 
-`__runtimeAsyncSequenceCancellationToken()` returns the token passed to `GetAsyncEnumerator`. The compiler does not check this token. A builder that wants automatic cancellation checks it, as the sample `asyncSeq2` does before each step.
+`__runtimeAsyncSequenceCancellationToken()` returns the token passed to `GetAsyncEnumerator`. The compiler does not check this token. A builder that wants automatic cancellation checks it. FSharp.Core's `taskSeq` checks it once, before the recipe starts, so that a cancelled enumeration does not run the body. After that, `for` passes the token to an inner sequence, and `let!` passes it to `Async` computations and `CancellationToken -> Task` factories.
 
 Generated types derive from `GeneratedRuntimeAsyncSequenceBase<'T>`, which implements the enumerator interfaces:
 
