@@ -12,11 +12,9 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using FSharp.Compiler.CodeAnalysis.Workspace;
-using FSharp.Compiler.Diagnostics;
 using FSharp.Compiler.LanguageServer;
 using FSharp.Compiler.LanguageServer.Common;
 
-using Microsoft.CommonLanguageServerProtocol.Framework;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.FSharp.Core;
 using Microsoft.VisualStudio.Extensibility;
@@ -46,39 +44,13 @@ internal class VsServerCapabilitiesOverride : IServerCapabilitiesOverride
         var capabilities = new VSInternalServerCapabilities
         {
             TextDocumentSync = value.TextDocumentSync,
-            SupportsDiagnosticRequests = false,
             ProjectContextProvider = true,
             SemanticTokensOptions = value.SemanticTokensOptions,
             CodeActionProvider = null,
-            DiagnosticProvider = null,
+            DiagnosticOptions = null,
         };
         return capabilities;
     }
-}
-
-internal class VsDiagnosticsHandler
-    : IRequestHandler<VSInternalDiagnosticParams, VSInternalDiagnosticReport[], FSharpRequestContext>
-{
-    public bool MutatesSolutionState => false;
-
-    [LanguageServerEndpoint(VSInternalMethods.DocumentPullDiagnosticName, LanguageServerConstants.DefaultLanguageName)]
-    public async Task<VSInternalDiagnosticReport[]> HandleRequestAsync(VSInternalDiagnosticParams request, FSharpRequestContext context, CancellationToken cancellationToken)
-    {
-        var projectContext = Utils.tryGetProjectContext(request!.TextDocument!);
-        var report = await context.Workspace.Query.GetDiagnosticsForFile(request.TextDocument!.Uri, projectContext).Please(cancellationToken);
-
-        var snapshots = context.Workspace.Query.GetProjectSnapshotsForFile(request.TextDocument.Uri);
-        var projects = Utils.snapshotsToProjectInfos(snapshots);
-
-        var vsReport = new VSInternalDiagnosticReport
-        {
-            ResultId = report.ResultId,
-            Diagnostics = [.. report.Diagnostics.Select(d => d.ToVsDiagnostic(projects))]
-        };
-
-        return [vsReport];
-    }
-
 }
 
 
@@ -377,7 +349,6 @@ internal class FSharpLanguageServerProvider : LanguageServerProvider
         var ((inputStream, outputStream), _server) = FSharpLanguageServer.Create(workspace, serverConfig, (serviceCollection) =>
         {
             serviceCollection.AddSingleton<IServerCapabilitiesOverride, VsServerCapabilitiesOverride>();
-            serviceCollection.AddSingleton<IMethodHandler, VsDiagnosticsHandler>();
             serviceCollection.AddSingleton(scriptSettings);
             _telemetryReporter.Register(serviceCollection);
         });

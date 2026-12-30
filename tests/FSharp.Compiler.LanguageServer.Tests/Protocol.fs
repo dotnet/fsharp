@@ -109,8 +109,9 @@ let ``Server capabilities include diagnostics support`` () =
     task {
         let! client = initializeLanguageServer None
         Assert.NotNull(client.Capabilities.DiagnosticOptions)
+        Assert.Equal("syntax", client.Capabilities.DiagnosticOptions.Identifier)
         Assert.True(client.Capabilities.DiagnosticOptions.InterFileDependencies, "DiagnosticOptions should advertise InterFileDependencies")
-        Assert.True(client.Capabilities.DiagnosticOptions.WorkspaceDiagnostics, "DiagnosticOptions should advertise WorkspaceDiagnostics")
+        Assert.False(client.Capabilities.DiagnosticOptions.WorkspaceDiagnostics, "DiagnosticOptions should not advertise WorkspaceDiagnostics")
     }
 
 [<Fact>]

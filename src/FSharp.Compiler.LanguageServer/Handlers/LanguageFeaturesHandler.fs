@@ -5,6 +5,7 @@ open Microsoft.VisualStudio.LanguageServer.Protocol
 open Microsoft.VisualStudio.FSharp.Editor.CancellableTasks
 open FSharp.Compiler.LanguageServer.Common
 open FSharp.Compiler.LanguageServer
+open System
 open System.Threading.Tasks
 open System.Threading
 
@@ -16,7 +17,7 @@ type LanguageFeaturesHandler() =
 
     interface IRequestHandler<
         DocumentDiagnosticParams,
-        SumType<RelatedFullDocumentDiagnosticReport, RelatedUnchangedDocumentDiagnosticReport>,
+        SumType<FullDocumentDiagnosticReport, UnchangedDocumentDiagnosticReport>,
         FSharpRequestContext
      > with
         [<LanguageServerEndpoint(Methods.TextDocumentDiagnosticName, LanguageServerConstants.DefaultLanguageName)>]
@@ -33,15 +34,21 @@ type LanguageFeaturesHandler() =
 
                 let! fsharpDiagnosticReport = context.Workspace.Query.GetDiagnosticsForFile(uri, ?context = projectContext)
 
-                let snapshots = context.Workspace.Query.GetProjectSnapshotsForFile(uri)
-                let projects = snapshotsToProjectInfos snapshots
-
-                return
-                    SumType<RelatedFullDocumentDiagnosticReport, RelatedUnchangedDocumentDiagnosticReport>(
-                        RelatedFullDocumentDiagnosticReport(
-                            Items = (fsharpDiagnosticReport.Diagnostics |> Array.map (_.ToVsDiagnostic(projects))),
-                            ResultId = fsharpDiagnosticReport.ResultId
+                if String.Equals(request.PreviousResultId, fsharpDiagnosticReport.ResultId, StringComparison.Ordinal) then
+                    return
+                        SumType<FullDocumentDiagnosticReport, UnchangedDocumentDiagnosticReport>(
+                            UnchangedDocumentDiagnosticReport(ResultId = fsharpDiagnosticReport.ResultId)
                         )
-                    )
+                else
+                    let snapshots = context.Workspace.Query.GetProjectSnapshotsForFile(uri)
+                    let projects = snapshotsToProjectInfos snapshots
+
+                    return
+                        SumType<FullDocumentDiagnosticReport, UnchangedDocumentDiagnosticReport>(
+                            FullDocumentDiagnosticReport(
+                                Items = (fsharpDiagnosticReport.Diagnostics |> Array.map (_.ToVsDiagnostic(projects))),
+                                ResultId = fsharpDiagnosticReport.ResultId
+                            )
+                        )
             }
             |> CancellableTask.start cancellationToken
