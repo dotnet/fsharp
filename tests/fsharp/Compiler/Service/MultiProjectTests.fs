@@ -248,7 +248,7 @@ namespace CSharpTest
             OtherOptions = Array.append fsOptions.OtherOptions [|"""-r:Z:\csharp_test.dll"""|]
             ReferencedProjects = [|csRefProj|] }
 
-    let private checkUsesCSharpClass (options: FSharpProjectOptions) =
+    let private checkUsesCSharpClass (checker: FSharpChecker) (options: FSharpProjectOptions) =
         let fsText =
             """
 module FSharpTest
@@ -261,7 +261,7 @@ let test() =
             |> SourceText.ofString
 
         match
-            CompilerAssert.Checker.ParseAndCheckFileInProject("test.fs", 0, fsText, options)
+            checker.ParseAndCheckFileInProject("test.fs", 0, fsText, options)
             |> Async.RunSynchronouslyImmediate
             |> snd
         with
@@ -274,11 +274,13 @@ let test() =
         let csRefProj, emitCount = mkCountedCSharpPEReference stamp
         let recreatedRefProj, recreatedEmitCount = mkCountedCSharpPEReference stamp
 
+        // A private checker, so that tests sharing CompilerAssert.Checker cannot evict the cached build in between.
+        let checker = FSharpChecker.Create(useTransparentCompiler = CompilerAssertHelpers.UseTransparentCompiler)
         let fsOptions = projectReferencing csRefProj
-        checkUsesCSharpClass fsOptions
+        checkUsesCSharpClass checker fsOptions
         Assert.Equal(1, emitCount())
 
-        checkUsesCSharpClass { fsOptions with ReferencedProjects = [|recreatedRefProj|] }
+        checkUsesCSharpClass checker { fsOptions with ReferencedProjects = [|recreatedRefProj|] }
         Assert.Equal(0, recreatedEmitCount())
 
     [<Fact>]
@@ -287,7 +289,7 @@ let test() =
         let changedRefProj, changedEmitCount = mkCountedCSharpPEReference (DateTime(2024, 1, 2))
 
         let fsOptions = projectReferencing csRefProj
-        checkUsesCSharpClass fsOptions
+        checkUsesCSharpClass CompilerAssert.Checker fsOptions
 
-        checkUsesCSharpClass { fsOptions with ReferencedProjects = [|changedRefProj|] }
+        checkUsesCSharpClass CompilerAssert.Checker { fsOptions with ReferencedProjects = [|changedRefProj|] }
         Assert.True(changedEmitCount() >= 1)
