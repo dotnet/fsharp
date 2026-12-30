@@ -159,6 +159,18 @@ type RawFSharpAssemblyData =
 /// been built for another project.
 val TcGlobalsForTcConfig: tcConfig: TcConfig -> g: TcGlobals -> TcGlobals
 
+/// Runs one implicit load of an assembly name at a time across flows.
+[<Sealed>]
+type ImplicitLoads =
+    new: unit -> ImplicitLoads
+
+    /// Whether `name` reaches `target` through the edges from each in-flight load to the loads it cannot finish before.
+    static member DependsOn: dependencies: ResizeArray<struct (string * string)> * target: string * name: string -> bool
+
+    /// Runs `load`, unless the name is in flight: then it waits for that load, or returns at once when the load is
+    /// nested in this flow or waiting for it would close a cycle of loads.
+    member LoadOnce: assemblyName: string * load: (unit -> unit) -> unit
+
 /// Represents a table of imported assemblies with their resolutions.
 /// Is a disposable object, but it is recommended not to explicitly call Dispose unless you absolutely know nothing will be using its contents after the disposal.
 /// Otherwise, simply allow the GC to collect this and it will properly call Dispose from the finalizer.
