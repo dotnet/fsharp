@@ -797,25 +797,7 @@ module internal Impl =
 
     let getTupleConstructorMethod (typ: Type) =
         let ctor =
-            if typ.IsValueType then
-                let fields =
-                    typ.GetFields(instanceFieldFlags ||| BindingFlags.Public) |> orderTupleFields
-
-                typ.GetConstructor(
-                    BindingFlags.Public ||| BindingFlags.Instance,
-                    null,
-                    fields |> Array.map (fun fi -> fi.FieldType),
-                    null
-                )
-            else
-                let props = typ.GetProperties() |> orderTupleProperties
-
-                typ.GetConstructor(
-                    BindingFlags.Public ||| BindingFlags.Instance,
-                    null,
-                    props |> Array.map (fun p -> p.PropertyType),
-                    null
-                )
+            typ.GetConstructor(BindingFlags.Public ||| BindingFlags.Instance, null, typ.GetGenericArguments(), null)
 
         match ctor with
         | null ->
@@ -840,6 +822,7 @@ module internal Impl =
                 |> orderTupleProperties
             )
 
+#if NETSTANDARD2_0
     let rec getTupleReader (typ: Type) =
         let etys = typ.GetGenericArguments()
         // Get the reader for the outer tuple record
@@ -858,6 +841,12 @@ module internal Impl =
                 let directVals = reader obj
                 let encVals = reader2 directVals.[tupleEncField]
                 Array.append directVals.[0 .. tupleEncField - 1] encVals)
+#else
+    // ITuple flattens nested tuples and needs no member metadata, which trimming and Native AOT remove.
+    let getTupleReader (_: Type) (obj: obj) =
+        let tuple = obj :?> System.Runtime.CompilerServices.ITuple
+        Array.init tuple.Length (fun i -> tuple.[i])
+#endif
 
     let rec getTupleConstructor (typ: Type) =
         let etys = typ.GetGenericArguments()
@@ -1316,7 +1305,14 @@ type FSharpValue =
 
     static member PreComputeTupleReader(tupleType: Type) : obj -> objnull array =
         checkTupleType ("tupleType", tupleType)
+#if NETSTANDARD2_0
         (compileTupleReader tupleEncField getTupleElementAccessors tupleType).Invoke
+#else
+        if System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported then
+            (compileTupleReader tupleEncField getTupleElementAccessors tupleType).Invoke
+        else
+            getTupleReader tupleType
+#endif
 
     static member PreComputeTuplePropertyInfo(tupleType: Type, index: int) =
         checkTupleType ("tupleType", tupleType)

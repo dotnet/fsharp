@@ -785,6 +785,39 @@ type FSharpValueTests() =
         // invalid value
         CheckThrowsArgumentException(fun () -> FSharpValue.PreComputeTupleReader(typeof<StructRecordType>) |> ignore)
 
+    [<Theory>]
+    [<InlineData(1, false)>]
+    [<InlineData(7, false)>]
+    [<InlineData(8, false)>]
+    [<InlineData(15, false)>]
+    [<InlineData(1, true)>]
+    [<InlineData(7, true)>]
+    [<InlineData(8, true)>]
+    [<InlineData(15, true)>]
+    member _.``Issue 21309 - tuple readers and constructors round trip``(length: int, isStruct: bool) =
+        let elements = Array.init length (fun i -> if i = length - 1 then null else box (i + 1))
+        let elementTypes = Array.init length (fun i -> if i = length - 1 then typeof<string> else typeof<int>)
+        let tupleType =
+            if isStruct then FSharpType.MakeStructTupleType elementTypes else FSharpType.MakeTupleType elementTypes
+
+        for tuple in [ FSharpValue.MakeTuple(elements, tupleType); FSharpValue.PreComputeTupleConstructor tupleType elements ] do
+            Assert.Equal(tupleType, tuple.GetType())
+            Assert.Equal<obj array>(elements, FSharpValue.GetTupleFields tuple)
+            Assert.Equal<obj array>(elements, FSharpValue.PreComputeTupleReader tupleType tuple)
+            elements |> Array.iteri (fun i e -> Assert.Equal(e, FSharpValue.GetTupleField(tuple, i)))
+            Assert.Throws<ArgumentException>(fun () -> FSharpValue.GetTupleField(tuple, length) |> ignore) |> ignore
+
+    [<Fact>]
+    member _.``Issue 21309 - tuple readers keep float bits and check the tuple type``() =
+        let tuple = box (nan, -0.0, Single.NaN, infinity)
+        let bits (values: obj array) =
+            values |> Array.collect (function :? float32 as f -> BitConverter.GetBytes f | v -> BitConverter.GetBytes(unbox<float> v))
+        let expected = bits [| box nan; box -0.0; box Single.NaN; box infinity |]
+        Assert.Equal<byte array>(expected, bits (FSharpValue.GetTupleFields tuple))
+        Assert.Equal<byte array>(expected, bits (FSharpValue.PreComputeTupleReader (tuple.GetType()) tuple))
+        Assert.Equal("(1, 2.0)", sprintf "%A" (1, 2.0))
+        Assert.Throws<InvalidCastException>(fun () -> FSharpValue.PreComputeTupleReader typeof<int * int> (box (1, "a")) |> ignore) |> ignore
+
     [<Fact>]
     member _.PreComputeUnionConstructor() =
 
