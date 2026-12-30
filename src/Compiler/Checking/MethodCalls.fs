@@ -1111,6 +1111,8 @@ let BuildFSharpMethodCall g amap m (ty, vref: ValRef) valUseFlags minst args =
             // so keep what trait solving chose, except for typars absent from the member's signature,
             // which trait solving cannot determine. If mixing the two breaks a constraint between the
             // enclosing typars (e.g. 'P :> I<'T>), use the support type's arguments for all of them.
+            // Trait solving does not check those constraints, so that fallback is only sound when the
+            // trait's argument types also fit the support type's instantiation.
             let parentTyArgs = argsOfAppTy g ty
             let supportInst () = parentTyArgs @ List.skip parentTyArgs.Length minst
             if List.length minst < parentTyArgs.Length then
