@@ -1486,6 +1486,10 @@ module RegressionTests =
     [<FSharp.Test.FactSkipOnSignedBuild>]
     let ``multi-package-type-provider-test-FSI`` () = singleTestBuildAndRun "regression/13710" FSI
 
+    // https://github.com/dotnet/fsharp/issues/10865
+    [<FSharp.Test.FactSkipOnSignedBuild>]
+    let ``10865-nuget-type-provider-resolution-folder-FSI`` () = singleTestBuildAndRun "regression/10865" FSI
+
 #if NETCOREAPP
     [<FSharp.Test.FactSkipOnSignedBuild>]
     let ``Large inputs 12322 fsc.dll 64-bit fsc.dll .NET SDK generating optimized code`` () =

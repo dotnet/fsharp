@@ -5091,3 +5091,49 @@ mlookup 1 2 "abc" |> ignore
         |> withDiagnostics [
             Warning 3261, Line 23, Col 60, Line 23, Col 61, "Nullness warning: Possible dereference of a null value when accessing member 'Length' on the nullable value 's' of type 'string | null'."
         ]
+
+    // https://github.com/dotnet/fsharp/issues/9415
+    [<Theory>]
+    [<InlineData(true)>]
+    [<InlineData(false)>]
+    let ``Issue 9415 - failed SRTP probe in inline overload body does not leak into codegen`` (optimize: bool) =
+        FSharp """
+module Test
+let mutable log: string list = []
+type U = U with
+    static member inline ($) (U, (_, _, rest)) = log <- "tuple3" :: log; rest
+    static member inline ($) (U, x: 'T when 'T : null) = log <- "null" :: log; x
+    static member inline ($) (_: obj, t) = log <- "end" :: log; t
+    static member inline ($) (U, (_, rest)) = log <- "tuple2" :: log; U $ rest
+let r: int = U $ (1, (2, 3))
+if r <> 3 || List.rev log <> ["tuple2"; "tuple2"; "end"] then failwithf "unexpected %d %A" r (List.rev log)
+"""
+        |> asExe
+        |> withOptimization optimize
+        |> compileAndRun
+        |> shouldSucceed
+        |> ignore
+
+    // https://github.com/dotnet/fsharp/issues/10519
+    [<Theory>]
+    [<InlineData(true)>]
+    [<InlineData(false)>]
+    let ``Issue 10519 - SRTP call with generic fallback overload does not return a reinterpreted reference`` (optimize: bool) =
+        FSharp """
+module Test
+type TestPlus =
+    static member plus(a: int, b: int) = a + b
+    static member plus(a: string, b: string) = a + b
+    static member plus(a: 'T, b: 'T) = "TestPlus"
+let inline plus'< ^t, ^x, ^r when (^t or ^x or ^r): (static member plus: ^x * ^x -> ^r)> a b =
+    ((^t or ^x or ^r): (static member plus: ^x * ^x -> ^r) (a, b))
+let inline plus a b = plus'<TestPlus, _, _> a b
+let foo2 (a: int) (b: int) = plus a b
+let r = foo2 1 2
+if r <> 3 then failwithf "unexpected %d" r
+"""
+        |> asExe
+        |> withOptimization optimize
+        |> compileAndRun
+        |> shouldSucceed
+        |> ignore

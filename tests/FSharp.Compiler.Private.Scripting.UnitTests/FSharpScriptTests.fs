@@ -551,6 +551,41 @@ let add (col:IServiceCollection) =
         let _value,diag = script.Eval(code)
         Assert.Empty(diag)
 
+    [<FSharp.Test.FactSkipOnSignedBuild>]
+    member _.``TaskSeq for loop with tuple union case in task is statically compiled``() =
+        // regression test for: https://github.com/dotnet/fsharp/issues/18853
+        let code = """
+#r "nuget: FSharp.Control.TaskSeq, 1.1.1"
+open System.Threading.Channels
+open FSharp.Control
+
+type Choices =
+    | C_Internal_Reply of string
+    | C_Demand_Source_Request of int * string
+
+let service () = task {
+    let ch_internal_rep = Channel.CreateUnbounded(UnboundedChannelOptions())
+    let ch_demand_source = Channel.CreateUnbounded(UnboundedChannelOptions())
+    let ch_merged = Channel.CreateUnbounded(UnboundedChannelOptions())
+    let _l1 = task {
+        for x in ch_internal_rep.Reader.ReadAllAsync() do
+            do! ch_merged.Writer.WriteAsync(C_Internal_Reply x)
+    }
+    let _l2 = task {
+        for x in ch_demand_source.Reader.ReadAllAsync() do
+            do! ch_merged.Writer.WriteAsync(C_Demand_Source_Request x)
+    }
+    let merged = task {
+        for _ in ch_merged.Reader.ReadAllAsync() do
+            ()
+    }
+    do! merged
+}
+"""
+        use script = new FSharpScript(additionalArgs = [| "--optimize+" |])
+        let _, diag = script.Eval(code)
+        Assert.Empty(diag)
+
     [<FSharp.Test.TheorySkipOnSignedBuild>]
     [<InlineData("""#r "nuget:envdte,usepackagetargets=true" """, true, "")>]
     [<InlineData("""#r "nuget:envdte,usepackagetargets=false" """, true, "")>]
