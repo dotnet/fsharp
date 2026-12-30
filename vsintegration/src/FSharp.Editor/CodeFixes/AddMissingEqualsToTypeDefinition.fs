@@ -17,7 +17,7 @@ type internal AddMissingEqualsToTypeDefinitionCodeFixProvider() =
 
     static let title = SR.AddMissingEqualsToTypeDefinition()
 
-    override _.FixableDiagnosticIds = ImmutableArray.Create("FS0010", "FS3927")
+    override _.FixableDiagnosticIds = ImmutableArray.Create "FS0010"
 
     override this.RegisterCodeFixesAsync context =
         // This is a performance shortcut.
