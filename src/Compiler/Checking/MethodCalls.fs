@@ -1127,7 +1127,9 @@ let BuildFSharpMethodCall g amap m (ty, vref: ValRef) valUseFlags minst args =
                     |> List.take parentTyArgs.Length
                     |> List.forall (fun (tp, ty) ->
                         tp.Constraints |> List.forall (function
-                            | TyparConstraint.CoercesTo(reqTy, _) -> TypeDefinitelySubsumesTypeNoCoercion 0 g amap m (instType tpinst reqTy) ty
+                            | TyparConstraint.CoercesTo(reqTy, _) ->
+                                let reqTy = instType tpinst reqTy
+                                ExistsInEntireHierarchyOfType (typeEquiv g reqTy) g amap m AllowMultiIntfInstantiations.Yes ty
                             | _ -> true))
                 if not (List.contains true undetermined) || satisfiesParentConstraints mixedInst then mixedInst
                 else supportInst ()

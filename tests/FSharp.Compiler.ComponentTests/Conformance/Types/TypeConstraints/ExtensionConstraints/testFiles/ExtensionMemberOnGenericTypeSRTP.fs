@@ -16,6 +16,7 @@ module Types =
     type I<'T> = interface end
     type PObj() = interface I<obj>
     type C<'P, 'T when 'P :> I<'T>> = class end
+    type D<'P, 'T when 'P :> IComparable> = class end
 
 module Extensions =
     open Types
@@ -35,6 +36,9 @@ module Extensions =
     type C<'P, 'T when 'P :> I<'T>> with
         static member M(x: 'T) : Type * obj = typeof<'P>, box x
 
+    type D<'P, 'T when 'P :> IComparable> with
+        static member M(x: 'T) : string = typeof<'P>.Name + "/" + typeof<'T>.Name + "/" + (box x).GetType().Name
+
 open Types
 open Extensions
 
@@ -51,6 +55,8 @@ let inline name< ^B when ^B: (static member Name: unit -> string)> () =
 let inline value (b: ^B) = (^B: (member Value: _) b)
 let inline callM< ^S when ^S: (static member M: string -> Type * obj)> (x: string) =
     (^S: (static member M: string -> Type * obj) x)
+let inline callStructM< ^S when ^S: (static member M: int -> string)> (x: int) =
+    (^S: (static member M: int -> string) x)
 
 let objFunc = Helper.toInvocable (fun (args: obj[]) -> box args.Length)
 check "obj[] -> obj" objFunc
@@ -72,5 +78,6 @@ if name<Box<int>> () <> "Int32" then failwith "Box<int>.Name: wrong result"
 if value (Box 42) <> 42 then failwith "Box<int>.Value: wrong result"
 if value (Box "s") <> "s" then failwith "Box<string>.Value: wrong result"
 if callM<C<PObj, obj>> "s" <> (typeof<PObj>, box "s") then failwith "C<PObj, obj>.M: wrong result"
+if callStructM<D<int, obj>> 42 <> "Int32/Int32/Int32" then failwith "D<int, obj>.M: wrong result"
 
 printfn "ok"
