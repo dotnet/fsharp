@@ -38,6 +38,9 @@ safe-outputs:
   report-failure-as-issue: false
   noop:
     report-as-issue: false
+  # Strict mode fails detection on a threat verdict, so push_repo_memory does not persist the notes.
+  threat-detection:
+    continue-on-error: false
   create-pull-request:
     draft: true
     title-prefix: "[compiler-self-profile] "
@@ -48,6 +51,7 @@ safe-outputs:
 steps:
   - name: Build the Release compiler and keep a baseline copy
     run: |
+      export DOTNET_INSTALL_DIR="$PWD/.dotnet"
       ./build.sh -c Release
       ./.dotnet/dotnet tool restore
       cp -r artifacts/bin/fsc/Release/net*.0 artifacts/fsc-baseline
