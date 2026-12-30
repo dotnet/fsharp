@@ -103,7 +103,7 @@ let ``Verify no completion after module definition`` () =
     Assert.Equal(0, info.Items.Length)
 
 let private questionsFile ns =
-    $"namespace {ns}\n\nmodule Questions =\n    let singleton = 1\n    let count = 2\n"
+    $"namespace {ns}\n\nmodule Questions =\n    let singleton = 1\n    let count = 2\n    type Answer = Yes | No\n"
 
 let danglingDotCases: obj array seq =
     seq {
@@ -112,7 +112,9 @@ let danglingDotCases: obj array seq =
                 [ "Demo", "namespace Demo", "Questions.", "singleton;count"
                   "Demo", "namespace Demo", "Demo.Questions.", "singleton;count"
                   "Lib", "namespace App\n\nopen Lib", "Questions.", "singleton;count"
-                  "Demo", "namespace Demo", "String.", "length;concat" ] do
+                  "Demo", "namespace Demo", "String.", "length;concat"
+                  "Demo", "namespace Demo", "match 1 with | Questions.", "Yes;No"
+                  "Demo", "namespace Demo", "let g (x: Questions.", "Answer" ] do
                 [| box useTransparentCompiler; libNamespace; useHeader; qualifier; expected |]
     }
 

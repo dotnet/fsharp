@@ -30,7 +30,10 @@ let synLongIdentToPath (skipLast: bool) (synLongIdent: SynLongIdent) =
 let visitIdentAsPotentialModuleName (moduleNameIdent: Ident) =
     FileContentEntry.ModuleName moduleNameIdent.idText
 
-let visitSynLongIdent (lid: SynLongIdent) : FileContentEntry list = visitLongIdent lid.LongIdent
+let visitSynLongIdent (lid: SynLongIdent) : FileContentEntry list =
+    match lid.LongIdent with
+    | _ :: _ as longId when lid.ThereIsAnExtraDotAtTheEnd -> [ FileContentEntry.PrefixedIdentifier(longIdentToPath false longId) ]
+    | longId -> visitLongIdent longId
 
 let visitLongIdent (lid: LongIdent) = prependLongIdent lid []
 

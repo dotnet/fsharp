@@ -98,6 +98,10 @@ let fn (a: A.B.CType) = ()
 [<InlineData("(Questions.", "Questions")>]
 [<InlineData("(A.foo ()).", "A")>]
 [<InlineData("Questions.singleton |> ignore", "Questions")>]
+[<InlineData("let g (x: Questions.) = ()", "Questions")>]
+[<InlineData("let g (x: Demo.Questions.) = ()", "Demo.Questions")>]
+[<InlineData("match 1 with | Questions.", "Questions")>]
+[<InlineData("new Questions.", "Questions")>]
 let ``Issue 20660 - Dangling dot keeps PrefixedIdentifier of qualifier`` (line: string, expected: string) =
     let content = getContent false $"module X.Y\n\nlet f () =\n    {line}\n"
 
