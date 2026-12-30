@@ -46,13 +46,18 @@ type internal RemoveSuperfluousCaptureForUnionCaseWithNoDataCodeFixProvider [<Im
                     let span = RoslynHelpers.FSharpRangeToTextSpan(sourceText, c.Range)
                     span.End < sourceText.Length && sourceText.[span.End] = '.'
 
+                let isCaseLike (c: SemanticClassificationItem) =
+                    c.Type = SemanticClassificationType.UnionCase
+                    || c.Type = SemanticClassificationType.Literal
+                    || c.Type = SemanticClassificationType.Enumeration
+                    || c.Type = SemanticClassificationType.Field
+
                 return
                     classifications
-                    |> Array.tryFindV (fun c ->
-                        (c.Type = SemanticClassificationType.UnionCase
-                         || c.Type = SemanticClassificationType.Literal
-                         || c.Type = SemanticClassificationType.Enumeration)
-                        && not (isQualifiedPrefix c))
+                    |> Array.filter (fun c -> isCaseLike c && not (isQualifiedPrefix c))
+                    |> Array.sortBy (fun c -> c.Range.StartLine, c.Range.StartColumn)
+                    |> Array.tryHead
+                    |> ValueOption.ofOption
                     |> ValueOption.map (fun unionCaseItem ->
                         // The error/warning captures entire pattern match, like "Ns.Type.DuName bindingName". We want to keep type info when suggesting a replacement, and only remove "bindingName".
                         let typeInfoLength = unionCaseItem.Range.EndColumn - m.StartColumn
