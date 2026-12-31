@@ -9073,7 +9073,15 @@ module PresenceOfReflectionApi =
     let testPresenceOfReflectionApi () =
         test "test8800" (lazy(Microsoft.FSharp.Reflection.FSharpValue.PreComputeRecordConstructorInfo typeof<MyRecord> |> ignore; "Done")) "Done"
 
+    // The tuple type is only known at runtime, so trimming keeps none of its accessors.
+    let readTupleOfUnknownType (tuple: obj) =
+        FSharpValue.PreComputeTupleReader (tuple.GetType()) tuple |> Array.map string |> String.concat ","
+
+    let testTupleReaderOfRuntimeType () =
+        test "test8801" (lazy(readTupleOfUnknownType (box (1s, 2s, 3s, 4s, 5s)))) "1,2,3,4,5"
+
     let tests () =
+        testTupleReaderOfRuntimeType ()
         testPresenceOfReflectionApi ()
 
 module PercentAPublicTests =
