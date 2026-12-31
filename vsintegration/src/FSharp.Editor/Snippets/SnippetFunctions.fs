@@ -14,6 +14,7 @@ open Microsoft.VisualStudio.Text
 open Microsoft.VisualStudio.TextManager.Interop
 
 open FSharp.Compiler.CodeAnalysis
+open FSharp.Compiler.Features
 open FSharp.Compiler.Symbols
 open FSharp.Compiler.Syntax
 open FSharp.Compiler.Text
@@ -180,6 +181,25 @@ module internal SnippetFunctionHelpers =
         Range.mkRange document.FilePath (Position.fromZ span.iStartLine span.iStartIndex) (Position.fromZ span.iEndLine span.iEndIndex)
         |> tryGetMatchRulesAt document
 
+    let private textByFeature feature whenSupported otherwise (document: Document) =
+        cancellableTask {
+            let! _, langVersion = document.GetFsharpParsingOptionsAsync userOpName
+
+            return
+                if LanguageVersion(langVersion).SupportsFeature feature then
+                    ValueSome whenSupported
+                else
+                    ValueSome otherwise
+        }
+
+    let tryGetWarningNumberQuote document =
+        document
+        |> textByFeature LanguageFeature.ParsedHashDirectiveArgumentNonQuotes "" "\""
+
+    /// Before scoped directives `#nowarn` holds to the end of the file, and nothing can close it.
+    let tryGetWarnonDirective document =
+        document |> textByFeature LanguageFeature.ScopedNowarn "#warnon" "// #warnon"
+
 [<AbstractClass>]
 type internal FSharpSnippetFunction(getSession: unit -> IVsExpansionSession, arguments: string[]) =
 
@@ -235,6 +255,14 @@ type internal SnippetFunctionClassName(getSession, subjectBuffer: ITextBuffer, a
         | ValueSome document, ValueSome span ->
             runSynchronously parseTimeout (tryGetContainingTypeName document (Position.fromZ span.iStartLine span.iStartIndex))
         | _ -> ValueNone
+
+type internal SnippetFunctionOfDocument
+    (getSession, subjectBuffer: ITextBuffer, arguments, tryGetText: Document -> CancellableTask<string voption>) =
+    inherit FSharpSnippetFunction(getSession, arguments)
+
+    override _.TryGetValue() =
+        tryGetDocument subjectBuffer
+        |> ValueOption.bind (tryGetText >> runSynchronously parseTimeout)
 
 type internal SnippetFunctionGenerateMatchCases(getSession, subjectBuffer: ITextBuffer, arguments: string[]) =
     inherit FSharpSnippetFunction(getSession, arguments)

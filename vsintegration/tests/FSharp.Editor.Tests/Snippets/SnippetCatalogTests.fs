@@ -10,8 +10,10 @@ open System.Xml.Linq
 open Xunit
 
 open Microsoft.VisualStudio.FSharp.Editor
+open Microsoft.VisualStudio.FSharp.Editor.CancellableTasks
 
 open FSharp.Compiler.Diagnostics
+open FSharp.Editor.Tests.Helpers
 open FSharp.Test
 
 type private Snippet =
@@ -68,6 +70,13 @@ let private expand snippet =
     |> _.Replace("$selected$", "").Replace("$end$", "do ()").Replace("$$", "$")
 
 let private indented (code: string) = "    " + code.Replace("\n", "\n    ")
+
+let private withLiteral id value snippet =
+    { snippet with
+        Literals =
+            snippet.Literals
+            |> List.map (fun literal -> if fst literal = id then id, value else literal)
+    }
 
 /// A body is a fragment, so it only parses inside the right kind of host.
 let private hosts =
@@ -155,3 +164,27 @@ let ``Snippet expands to F# that parses`` (name: string) =
             |> String.concat "; "
 
         Assert.Fail($"%s{name} does not parse in any host: %s{firstErrors}\n---\n%s{code}")
+
+[<Theory>]
+[<InlineData("8.0", "#nowarn \"0040\"\ndo ()\n// #warnon \"0040\"")>]
+[<InlineData("9.0", "#nowarn 0040\ndo ()\n// #warnon 0040")>]
+[<InlineData("10.0", "#nowarn 0040\ndo ()\n#warnon 0040")>]
+[<InlineData("preview", "#nowarn 0040\ndo ()\n#warnon 0040")>]
+let ``nowarn uses only the directives and the quoting the language version accepts`` (langVersion: string, expected: string) =
+    let document =
+        RoslynTestHelpers.GetFsDocument("()", $"--langversion:%s{langVersion}")
+
+    let valueOf tryGetText =
+        tryGetText document
+        |> CancellableTask.runSynchronouslyWithoutCancellation
+        |> ValueOption.get
+
+    let code =
+        load "nowarn"
+        |> withLiteral "quote" (valueOf tryGetWarningNumberQuote)
+        |> withLiteral "warnon" (valueOf tryGetWarnonDirective)
+        |> expand
+        |> _.Replace("\r\n", "\n")
+
+    Assert.Equal(expected, code)
+    Assert.Empty(CompilerAssert.Parse($"module Test\n%s{code}", langVersion, "Test.fs").Diagnostics)

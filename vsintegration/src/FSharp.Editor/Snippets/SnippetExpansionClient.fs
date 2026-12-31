@@ -300,6 +300,12 @@ type internal FSharpSnippetExpansionClient
             | ValueSome("GenerateMatchCases", arguments) ->
                 pFunc <- SnippetFunctionGenerateMatchCases(getSession, subjectBuffer, arguments)
                 VSConstants.S_OK
+            | ValueSome("WarningNumberQuote", arguments) ->
+                pFunc <- SnippetFunctionOfDocument(getSession, subjectBuffer, arguments, tryGetWarningNumberQuote)
+                VSConstants.S_OK
+            | ValueSome("WarnonDirective", arguments) ->
+                pFunc <- SnippetFunctionOfDocument(getSession, subjectBuffer, arguments, tryGetWarnonDirective)
+                VSConstants.S_OK
             | _ ->
                 pFunc <- null
                 VSConstants.E_INVALIDARG

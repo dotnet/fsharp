@@ -4,7 +4,7 @@
     <Header>
       <Title>nowarn</Title>
       <Shortcut>nowarn</Shortcut>
-      <Description>Code snippet for a scoped #nowarn (F# 10 or later)</Description>
+      <Description>Code snippet for #nowarn, closed by #warnon in F# 10 or later</Description>
       <Author>Microsoft Corporation</Author>
       <SnippetTypes>
         <SnippetType>Expansion</SnippetType>
@@ -18,10 +18,22 @@
           <ToolTip>Warning number to suppress</ToolTip>
           <Default>0040</Default>
         </Literal>
+        <Literal Editable="false">
+          <ID>quote</ID>
+          <ToolTip>Quotes the number before F# 9</ToolTip>
+          <Function>WarningNumberQuote()</Function>
+          <Default>"</Default>
+        </Literal>
+        <Literal Editable="false">
+          <ID>warnon</ID>
+          <ToolTip>A comment before F# 10, where #nowarn holds to the end of the file</ToolTip>
+          <Function>WarnonDirective()</Function>
+          <Default>// #warnon</Default>
+        </Literal>
       </Declarations>
-      <Code Language="FSharp"><![CDATA[#nowarn $code$
+      <Code Language="FSharp"><![CDATA[#nowarn $quote$$code$$quote$
 $selected$$end$
-#warnon $code$]]></Code>
+$warnon$ $quote$$code$$quote$]]></Code>
     </Snippet>
   </CodeSnippet>
 </CodeSnippets>
