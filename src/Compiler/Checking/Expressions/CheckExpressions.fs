@@ -4037,6 +4037,18 @@ module DelayedItem =
         | DelayedItem.DelayedApp(argExpr=argExpr) :: _ -> Some argExpr
         | _ -> None
 
+    /// Immediate application to arguments whose evaluation cannot reassign a mutable receiver
+    let isAppliedToSideEffectFreeArgs delayed =
+        let rec isSideEffectFree synArg =
+            match synArg with
+            | SynExpr.Const _
+            | SynExpr.Ident _ -> true
+            | SynExpr.Paren (e, _, _, _) -> isSideEffectFree e
+            | SynExpr.Tuple (false, es, _, _) -> List.forall isSideEffectFree es
+            | _ -> false
+
+        maybeAppliedArgForPreferExtensionOverProperty delayed |> Option.exists isSideEffectFree
+
 let MakeDelayedSet(e: SynExpr, m) =
     // We have longId <- e. Wrap 'e' in another pair of parentheses to ensure it's never interpreted as
     // a named argument, e.g. for "el.Checked <- (el = el2)"
@@ -9725,6 +9737,9 @@ and TcTraitItemThen (cenv: cenv) overallTy env objOpt traitInfo tpenv mItem dela
             match objOpt with
             | None ->
                 id, []
+            // A mutable receiver applied immediately must not be copied, so that struct mutations are kept
+            | Some(Expr.Val(vref, _, _) as objExpr) when vref.IsMutable && DelayedItem.isAppliedToSideEffectFreeArgs delayed ->
+                id, [objExpr]
             | Some objExpr ->
                 // Evaluate the object first
                 let objVal, objValExpr = mkCompGenLocal mItem "obj" (tyOfExpr g objExpr)
