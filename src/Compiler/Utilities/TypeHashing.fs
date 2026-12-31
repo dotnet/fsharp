@@ -281,11 +281,15 @@ module rec HashTypes =
 
         varHash @@ conHash
 
-    let private hashNullness (nullness: Nullness) =
-        match nullness.Evaluate() with
-        | NullnessInfo.WithNull -> 1L
-        | NullnessInfo.WithoutNull -> 2L
-        | NullnessInfo.AmbivalentToNull -> 3L
+    // Nullable metadata is only emitted with --checknulls+; otherwise inferred nullness depends on method bodies
+    let private hashNullness (g: TcGlobals) (nullness: Nullness) =
+        if not (g.langFeatureNullness && g.checkNullness) then
+            0L
+        else
+            match nullness.Evaluate() with
+            | NullnessInfo.WithNull -> 1L
+            | NullnessInfo.WithoutNull -> 2L
+            | NullnessInfo.AmbivalentToNull -> 3L
 
     /// Hash a type, taking precedence into account to insert brackets where needed
     let hashTType (g: TcGlobals) ty =
@@ -296,7 +300,7 @@ module rec HashTypes =
             args
             |> hashListOrderMatters (hashTType g)
             |> pipeToHash (hashTyconRef tc)
-            |> pipeToHash (hashNullness nullness)
+            |> pipeToHash (hashNullness g nullness)
         | TType_anon(anonInfo, tys) ->
             tys
             |> hashListOrderMatters (hashTType g)
@@ -314,8 +318,8 @@ module rec HashTypes =
             argTys
             |> hashListOrderMatters (hashTType g)
             |> pipeToHash (hashTType g retTy)
-            |> pipeToHash (hashNullness nullness)
-        | TType_var(r, nullness) -> hashTyparRefWithInfo r |> pipeToHash (hashNullness nullness)
+            |> pipeToHash (hashNullness g nullness)
+        | TType_var(r, nullness) -> hashTyparRefWithInfo r |> pipeToHash (hashNullness g nullness)
         | TType_measure unt -> hashMeasure g unt
 
     // Hash a single argument, including its name and type
@@ -377,6 +381,10 @@ module rec HashTypes =
 module HashTastMemberOrVals =
     open HashTypes
 
+    // Seeding the value slot keeps an attribute moved to the return value from hashing the same
+    let private hashValAndReturnAttribs attribs retAttribs =
+        (hashAttributeList attribs @@ 1L) @@ hashAttributeList retAttribs
+
     let private hashMember (g: TcGlobals, observer) typarInst (v: Val) =
         let vref = mkLocalValRef v
 
@@ -392,8 +400,7 @@ module HashTastMemberOrVals =
             let flagsHash = int64 (hash v.val_flags.PickledBits)
             let nameHash = hashText v.DisplayNameCoreMangled
 
-            let attribsHash =
-                hashAttributeList v.Attribs @@ hashAttributeList (retInfo.Attribs.AsList())
+            let attribsHash = hashValAndReturnAttribs v.Attribs (retInfo.Attribs.AsList())
 
             let combinedHash =
                 memberFlagsHash
@@ -416,8 +423,7 @@ module HashTastMemberOrVals =
             let typeHash = hashTopType g argInfos retTy cxs
             let flagsHash = int64 (hash v.val_flags.PickledBits)
 
-            let attribsHash =
-                hashAttributeList v.Attribs @@ hashAttributeList (retInfo.Attribs.AsList())
+            let attribsHash = hashValAndReturnAttribs v.Attribs (retInfo.Attribs.AsList())
 
             let combinedHash = nameHash @@ typarHash @@ typeHash @@ flagsHash @@ attribsHash
 

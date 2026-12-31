@@ -328,7 +328,15 @@ module Determinism
                  """[<assembly: System.Reflection.AssemblyVersion("2.0.0.0")>] do ()""", "", true)>]
     [<InlineData("""[<assembly: System.Reflection.AssemblyInformationalVersion("1.0.0+aaaa")>] do ()""",
                  """[<assembly: System.Reflection.AssemblyInformationalVersion("1.0.0+bbbb")>] do ()""", "", false)>]
+    [<InlineData("""[<assembly: System.Reflection.AssemblyFileVersion("1.0.0.0")>] do ()""",
+                 """[<assembly: System.Reflection.AssemblyFileVersion("2.0.0.0")>] do ()""", "", false)>]
     [<InlineData("type R = { X: string }", "type R = { X: string | null }", "--checknulls+", true)>]
+    [<InlineData("let g (s: string) = 0", "let g (s: string) = s.Length", "", false)>]
+    [<InlineData("let g (s: string) = s", "let g (s: string) = s.Trim()", "", false)>]
+    [<InlineData("type P = { A: int; B: int }", "type P = { B: int; A: int }", "", true)>]
+    [<InlineData("type E =\n    | A = 1\n    | B = 2", "type E =\n    | A = 2\n    | B = 1", "", true)>]
+    [<InlineData("[<System.Obsolete(\"m\", false)>]\nlet g () = 1", "[<System.Obsolete(\"m\", true)>]\nlet g () = 1", "", true)>]
+    [<InlineData("[<Literal>]\nlet L = 0L", "[<Literal>]\nlet L = -1L", "", true)>]
     [<TheoryForNETCOREAPP>]
     let ``Reference assembly MVID follows public metadata changes`` (before: string, after: string, option: string, shouldChange: bool) =
         let tempRoot =
@@ -336,7 +344,8 @@ module Determinism
         try
             Directory.CreateDirectory tempRoot |> ignore
             let src = Path.Combine(tempRoot, "Lib.fs")
-            let options = if option = "" then [] else [ option ]
+            // Optimization data also feeds the MVID; turn it off so only the signature and attribute hashes count
+            let options = "--optimize-" :: (if option = "" then [] else [ option ])
 
             let refMvidOf (code: string) =
                 File.WriteAllText(src, $"module Lib\n{code}\nlet f (x: int) = x\n")

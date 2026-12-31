@@ -435,6 +435,36 @@ let f () : int = 1"""
 type AAttribute() = inherit System.Attribute()
 let f () : [<return: A>] int = 1""")>]
 
+[<InlineDataAttribute("MemberReturnAttributeAdded",
+(*BEFORE*)"""module MyTest
+type AAttribute() = inherit System.Attribute()
+type T() =
+    member _.M() : int = 1"""
+(*AFTER*),"""module MyTest
+type AAttribute() = inherit System.Attribute()
+type T() =
+    member _.M() : [<return: A>] int = 1""")>]
+
+[<InlineDataAttribute("AttributeMovedFromFunctionToReturn",
+(*BEFORE*)"""module MyTest
+type AAttribute() = inherit System.Attribute()
+[<A>]
+let f () : int = 1"""
+(*AFTER*),"""module MyTest
+type AAttribute() = inherit System.Attribute()
+let f () : [<return: A>] int = 1""")>]
+
+[<InlineDataAttribute("AttributeMovedFromMemberToReturn",
+(*BEFORE*)"""module MyTest
+type AAttribute() = inherit System.Attribute()
+type T() =
+    [<A>]
+    member _.M() : int = 1"""
+(*AFTER*),"""module MyTest
+type AAttribute() = inherit System.Attribute()
+type T() =
+    member _.M() : [<return: A>] int = 1""")>]
+
 [<InlineDataAttribute("RecordFieldAttributeArgChanged",
 (*BEFORE*)"""module MyTest
 type AAttribute(s: string) = inherit System.Attribute()
