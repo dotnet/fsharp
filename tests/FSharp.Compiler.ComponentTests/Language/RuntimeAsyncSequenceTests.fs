@@ -75,6 +75,39 @@ let main _ =
 [<Theory>]
 [<InlineData(false)>]
 [<InlineData(true)>]
+let ``runtime async sequence observes cancellation only where the recipe does`` optimized =
+    let program = header + """
+open System
+
+let check message condition = if not condition then failwith message
+
+[<EntryPoint>]
+let main _ =
+    let source =
+        __runtimeAsyncSequence(fun () -> seq {
+            yield 1
+            yield 2
+            __runtimeAsyncSequenceCancellationToken().ThrowIfCancellationRequested()
+            yield 3 })
+    use cancellation = new CancellationTokenSource()
+    cancellation.Cancel()
+    let iterator = source.GetAsyncEnumerator(cancellation.Token)
+    let move () = iterator.MoveNextAsync().AsTask().GetAwaiter().GetResult()
+    check "starts" (move () && iterator.Current = 1)
+    check "continues" (move () && iterator.Current = 2)
+    let error = try move () |> ignore; null with :? OperationCanceledException as error -> error
+    check "observes the token" (not (isNull error) && error.CancellationToken = cancellation.Token)
+    0
+"""
+    FSharp program
+    |> preview
+    |> optimize optimized
+    |> compileExeAndRun
+    |> shouldSucceed
+
+[<Theory>]
+[<InlineData(false)>]
+[<InlineData(true)>]
 let ``runtime async input evaluation precedes throwing projections`` optimized =
     FSharp """
 module PrefixOrder
