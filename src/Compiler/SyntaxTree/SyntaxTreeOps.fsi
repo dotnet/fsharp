@@ -65,9 +65,9 @@ val IsControlFlowExpression: e: SynExpr -> bool
 // expression. Otherwise, there is no debug point at the binding.
 val IsDebugPointBinding: synPat: SynPat -> synExpr: SynExpr -> bool
 
-val mkSynAnonField: ty: SynType * xmlDoc: PreXmlDoc -> SynField
+val mkSynAnonField: attributes: SynAttributes * ty: SynType * xmlDoc: PreXmlDoc -> SynField
 
-val mkSynNamedField: ident: Ident * ty: SynType * xmlDoc: PreXmlDoc * m: range -> SynField
+val mkSynNamedField: attributes: SynAttributes * ident: Ident * ty: SynType * xmlDoc: PreXmlDoc * m: range -> SynField
 
 val mkSynPatVar: vis: SynAccess option -> id: Ident -> SynPat
 

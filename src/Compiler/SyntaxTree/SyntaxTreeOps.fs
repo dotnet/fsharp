@@ -259,11 +259,19 @@ let inline unionRangeWithXmlDoc (xmlDoc: PreXmlDoc) range =
     else
         unionRanges xmlDoc.Range range
 
-let mkSynAnonField (ty: SynType, xmlDoc) =
-    SynField([], false, None, ty, false, xmlDoc, None, unionRangeWithXmlDoc xmlDoc ty.Range, SynFieldTrivia.Zero)
+let private mkSynCaseField (attributes: SynAttributes) idOpt ty xmlDoc m =
+    let mWithAttributes =
+        match attributes with
+        | [] -> m
+        | firstList :: _ -> unionRanges firstList.Range m
 
-let mkSynNamedField (ident, ty: SynType, xmlDoc, m) =
-    SynField([], false, Some ident, ty, false, xmlDoc, None, m, SynFieldTrivia.Zero)
+    SynField(attributes, false, idOpt, ty, false, xmlDoc, None, unionRangeWithXmlDoc xmlDoc mWithAttributes, SynFieldTrivia.Zero)
+
+let mkSynAnonField (attributes, ty: SynType, xmlDoc) =
+    mkSynCaseField attributes None ty xmlDoc ty.Range
+
+let mkSynNamedField (attributes, ident, ty: SynType, xmlDoc, m) =
+    mkSynCaseField attributes (Some ident) ty xmlDoc m
 
 let mkSynPatVar vis (id: Ident) =
     SynPat.Named(SynIdent(id, None), false, vis, id.idRange)

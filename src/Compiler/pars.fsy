@@ -2802,7 +2802,7 @@ attrUnionCaseDecl:
         let mWhole = unionRanges mId mFields
         mkSynUnionCase $1 $2 $3 (SynUnionCaseKind.Fields fields) (Some mOf) mWhole >> Choice2Of2 }
 
-  | opt_attributes opt_access unionCaseName unionCaseRepr
+  | opt_attributes opt_access unionCaseName unionCaseReprAfterMissingOf
       { errorR (Error(FSComp.SR.parsMissingKeyword("of"), rhs2 parseState 3 4))
         let mAttributes = rhs parseState 1
         let fields, mFields = $4
@@ -2958,7 +2958,7 @@ unionCaseReprElements:
   | unionCaseReprElement STAR recover
      { let mStar = rhs parseState 2
        let ty = SynType.FromParseError mStar.EndRange
-       let field = mkSynAnonField (ty, PreXmlDoc.Empty)
+       let field = mkSynAnonField ([], ty, PreXmlDoc.Empty)
        [$1; field], rhs2 parseState 1 2 }
 
   | STAR unionCaseReprElements
@@ -2966,49 +2966,106 @@ unionCaseReprElements:
        errorR (Error(FSComp.SR.parsExpectingUnionCaseField (), rhs parseState 1))
        let fields, mFields = $2
        let ty = SynType.FromParseError mStar.StartRange
-       let field = mkSynAnonField (ty, PreXmlDoc.Empty)
+       let field = mkSynAnonField ([], ty, PreXmlDoc.Empty)
        field :: fields, unionRanges mStar mFields }
 
   | unionCaseReprElement %prec prec_toptuptyptail_prefix
      { [$1], $1.Range }
 
 unionCaseReprElement:
+  | attributes unionCaseReprElementCore
+     { let mAttributes = unionRanges (List.head $1).Range (List.last $1).Range
+       parseState.LexBuffer.CheckLanguageFeatureAndRecover LanguageFeature.AttributesOnUnionCaseFields mAttributes
+       $2 $1 }
+
+  | attributes recover
+     { let mAttributes = unionRanges (List.head $1).Range (List.last $1).Range
+       parseState.LexBuffer.CheckLanguageFeatureAndRecover LanguageFeature.AttributesOnUnionCaseFields mAttributes
+       let xmlDoc = grabXmlDocAtRangeStart (parseState, $1, mAttributes)
+       mkSynAnonField ($1, SynType.FromParseError mAttributes.EndRange, xmlDoc) }
+
+  | unionCaseReprElementCore
+     { $1 [] }
+
+/* A union case field after its attributes */
+unionCaseReprElementCore:
   | ident COLON appTypeNullableInParens
-     { let xmlDoc = grabXmlDoc (parseState, [], 1)
-       let mId = rhs parseState 1
-       let mWhole = unionRanges mId $3.Range |> unionRangeWithXmlDoc xmlDoc
-       mkSynNamedField ($1, $3, xmlDoc, mWhole) }
+     { let mId = rhs parseState 1
+       let mWhole = unionRanges mId $3.Range
+       fun attributes ->
+           let xmlDoc = grabXmlDocAtRangeStart (parseState, attributes, mId)
+           mkSynNamedField (attributes, $1, $3, xmlDoc, mWhole) }
 
   | ident COLON recover
-     { let xmlDoc = grabXmlDoc (parseState, [], 1)
+     { let mId = rhs parseState 1
        let mColon = rhs parseState 2
        let ty = SynType.FromParseError mColon.EndRange
-       let mWhole = rhs2 parseState 1 2 |> unionRangeWithXmlDoc xmlDoc
-       mkSynNamedField ($1, ty, xmlDoc, mWhole) }
+       let mWhole = rhs2 parseState 1 2
+       fun attributes ->
+           let xmlDoc = grabXmlDocAtRangeStart (parseState, attributes, mId)
+           mkSynNamedField (attributes, $1, ty, xmlDoc, mWhole) }
 
   | appTypeNullableInParens
-     { let xmlDoc = grabXmlDoc (parseState, [], 1)
-       mkSynAnonField ($1, xmlDoc) }
+     { let mType = rhs parseState 1
+       fun attributes ->
+           let xmlDoc = grabXmlDocAtRangeStart (parseState, attributes, mType)
+           mkSynAnonField (attributes, $1, xmlDoc) }
 
   | ident COLON invalidUseOfAppTypeFunction
-     { let xmlDoc = grabXmlDoc (parseState, [], 1)
-       let mWhole = rhs2 parseState 1 3 |> unionRangeWithXmlDoc xmlDoc
+     { let mId = rhs parseState 1
+       let mWhole = rhs2 parseState 1 3
        reportParseErrorAt ($3: SynType).Range (FSComp.SR.tcUnexpectedFunTypeInUnionCaseField ())
-       mkSynNamedField ($1, $3, xmlDoc, mWhole) }
+       fun attributes ->
+           let xmlDoc = grabXmlDocAtRangeStart (parseState, attributes, mId)
+           mkSynNamedField (attributes, $1, $3, xmlDoc, mWhole) }
 
   | invalidUseOfAppTypeFunction
-     { let xmlDoc = grabXmlDoc (parseState, [], 1)
+     { let mType = rhs parseState 1
        reportParseErrorAt ($1: SynType).Range (FSComp.SR.tcUnexpectedFunTypeInUnionCaseField ())
-       mkSynAnonField ($1, xmlDoc) }
+       fun attributes ->
+           let xmlDoc = grabXmlDocAtRangeStart (parseState, attributes, mType)
+           mkSynAnonField (attributes, $1, xmlDoc) }
 
 unionCaseRepr:
+  | unionCaseBraceRepr
+     { $1 }
+
+  | unionCaseReprElements
+     { $1 }
+
+/* The first field has no attributes, because '[<' after a union case name can start the next declaration */
+unionCaseReprAfterMissingOf:
+  | unionCaseBraceRepr
+     { $1 }
+
+  | unionCaseReprElementCore STAR unionCaseReprElements
+     { let mField = rhs parseState 1
+       let fields, mFields = $3
+       $1 [] :: fields, unionRanges mField mFields }
+
+  | unionCaseReprElementCore STAR recover
+     { let mStar = rhs parseState 2
+       let ty = SynType.FromParseError mStar.EndRange
+       let field = mkSynAnonField ([], ty, PreXmlDoc.Empty)
+       [$1 []; field], rhs2 parseState 1 2 }
+
+  | STAR unionCaseReprElements
+     { let mStar = rhs parseState 1
+       errorR (Error(FSComp.SR.parsExpectingUnionCaseField (), mStar))
+       let fields, mFields = $2
+       let ty = SynType.FromParseError mStar.StartRange
+       let field = mkSynAnonField ([], ty, PreXmlDoc.Empty)
+       field :: fields, unionRanges mStar mFields }
+
+  | unionCaseReprElementCore %prec prec_toptuptyptail_prefix
+     { let field: SynField = $1 []
+       [field], field.Range }
+
+unionCaseBraceRepr:
   | braceFieldDeclList
      { errorR(Deprecated(RichText.mkText (FSComp.SR.parsConsiderUsingSeparateRecordType()), lhs parseState))
        let fields = $1 |> List.choose (function SynFieldOrSpread.Field field -> Some field | _ -> None)
        fields, rhs parseState 1 }
-
-  | unionCaseReprElements
-     { $1 }
 
 /* A list of field declarations in a record type */
 recdFieldDeclList:
