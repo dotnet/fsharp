@@ -84,9 +84,12 @@ module Targets =
     [<ReflectedDefinition>]
     let reflectedMatch u r = (match u with ReflectedCase1 x -> x | ReflectedCase2 -> 0) + r.RA
 
-    // Nothing references this, but its entry shares the resource with reflectedMatch
+    // Nothing references these, but their entries share the resource with reflectedMatch
+    [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
+    let unusedHelper (x: int) = x * 2
+
     [<ReflectedDefinition>]
-    let reflectedUnused (x: int) = x + 1
+    let reflectedUnused (x: int) = unusedHelper x + 1
 
     type ReflectedStaticUnion =
         | ReflectedStaticCase1 of int

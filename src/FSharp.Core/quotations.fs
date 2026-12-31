@@ -1976,7 +1976,7 @@ module Patterns =
                 let args = List.map (fun e -> e env) args
 
                 let a =
-                    match a with
+                    match a () with
                     | Unique v -> v
                     | Ambiguous f ->
                         let argTys = List.map typeOf args
@@ -2029,9 +2029,6 @@ module Patterns =
     and u_UnionCaseField st =
         let case, i = u_tup2 u_UnionCaseInfo u_int st
         (fun tyargs -> getUnionCaseInfoField (case tyargs, i))
-
-    and u_ModuleDefn witnessInfo st =
-        bindModuleDefn witnessInfo (u_tup3 u_NamedType u_string u_bool st)
 
     and bindModuleDefn witnessInfo (ty, nm, isProp) =
         if isProp then
@@ -2127,20 +2124,29 @@ module Patterns =
         // OK to throw away the tyargs here since this only non-generic values in modules get represented by static properties
         | x -> x
 
+    /// Reads an operator and returns a function that binds it. Module functions bind when the expression is built,
+    /// so the unused reflected definitions in a resource need not bind.
     and u_constSpec st =
         let tag = u_byte_as_int st
 
-        if tag = 1 then
-            match u_ModuleDefn None st with
-            | Unique r -> Unique(instModuleDefnOp r)
-            | Ambiguous f -> Ambiguous(fun argTypes tyargs -> instModuleDefnOp (f argTypes tyargs) tyargs)
-        elif tag = 51 then
-            let nmW = u_string st
-            let nWitnesses = u_int st
+        if tag = 1 || tag = 51 then
+            let witnessInfo =
+                if tag = 51 then
+                    let nmW = u_string st
+                    let nWitnesses = u_int st
+                    Some(nmW, nWitnesses)
+                else
+                    None
 
-            match u_ModuleDefn (Some(nmW, nWitnesses)) st with
-            | Unique r -> Unique(instModuleDefnOp r)
-            | Ambiguous f -> Ambiguous(fun argTypes tyargs -> instModuleDefnOp (f argTypes tyargs) tyargs)
+            let data = u_tup3 u_NamedType u_string u_bool st
+
+            let result =
+                lazy
+                    (match bindModuleDefn witnessInfo data with
+                     | Unique r -> Unique(instModuleDefnOp r)
+                     | Ambiguous f -> Ambiguous(fun argTypes tyargs -> instModuleDefnOp (f argTypes tyargs) tyargs))
+
+            fun () -> result.Value
         else
             let constSpec =
                 match tag with
@@ -2255,7 +2261,8 @@ module Patterns =
                 // 51 taken above
                 | _ -> failwith ("u_constSpec, unrecognized tag " + string tag)
 
-            Unique constSpec
+            let result = Unique constSpec
+            fun () -> result
 
     let u_ReflectedDefinitions st =
         u_list (u_tup2 u_MethodBase u_Expr) st
@@ -2265,7 +2272,7 @@ module Patterns =
                 Some(bindMethodBase (), expr)
             with
             | :? InvalidOperationException
-            | :? ArgumentException -> None)
+            | :? ArgumentNullException -> None)
 
     let unpickleExpr (localType: Type) referencedTypes bytes =
         unpickleObj localType.Assembly referencedTypes u_Expr bytes
