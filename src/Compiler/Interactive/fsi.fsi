@@ -167,7 +167,7 @@ type FsiEvaluationSession =
     member internal CtrlCPressedAtPrompt: bool
 
     /// Ctrl+C at the prompt abandons the unfinished entry; set by fsi's own key-reading console.
-    member internal CancelEntryOnCtrlC: bool with set
+    member internal CancelEntryOnCtrlC: bool with get, set
 
     /// A host calls this to get the completions for a long identifier, e.g. in the console
     ///

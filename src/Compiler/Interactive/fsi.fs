@@ -5019,7 +5019,8 @@ type FsiEvaluationSession
     member internal _.CtrlCPressedAtPrompt = fsiInterruptController.CtrlCPressedAtPrompt
 
     member internal _.CancelEntryOnCtrlC
-        with set v = fsiStdinLexerProvider.CancelEntryOnCtrlC <- v
+        with get () = fsiStdinLexerProvider.CancelEntryOnCtrlC
+        and set v = fsiStdinLexerProvider.CancelEntryOnCtrlC <- v
 
     /// A host calls this to get the completions for a long identifier, e.g. in the console
     member _.GetCompletions(longIdent) =
