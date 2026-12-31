@@ -846,7 +846,7 @@ module PrintTypes =
             [layoutTyparRefWithInfo denv env tp ^^ wordL (tagOperator ":>") --- layoutTypeWithInfo denv env tgtTy]
 
         | TyparConstraint.MayResolveMember(traitInfo, _) ->
-            [layoutTraitWithInfo denv env traitInfo]
+            [layoutTraitWithInfo denv env shortForm traitInfo]
 
         | TyparConstraint.DefaultsTo(_, ty, _) ->
               if denv.showTyparDefaultConstraints then
@@ -920,12 +920,12 @@ module PrintTypes =
                     WordL.arrow ^^
                     (layoutTyparRefWithInfo denv env tp)) |> longConstraintPrefix]
 
-    and layoutTraitWithInfo denv env traitInfo =
+    and layoutTraitWithInfo denv env shortForm traitInfo =
         let g = denv.g
         let (TTrait(tys=tys;memberFlags=memFlags)) = traitInfo
         let nm = traitInfo.MemberDisplayNameCore
         let nameL = ConvertValLogicalNameToDisplayLayout false (tagMember >> wordL) nm
-        if denv.shortConstraints then
+        if shortForm then
             WordL.keywordMember ^^ nameL
         else
             let retTy = traitInfo.GetReturnType(g)
@@ -1246,7 +1246,7 @@ module PrintTypes =
                 bracketL coreL --- nmL
 
     let layoutTrait denv traitInfo =
-        layoutTraitWithInfo denv SimplifyTypes.typeSimplificationInfo0 traitInfo
+        layoutTraitWithInfo denv SimplifyTypes.typeSimplificationInfo0 denv.shortConstraints traitInfo
 
     let layoutTyparConstraint denv (tp, tpc) =
         match layoutConstraintWithInfo denv SimplifyTypes.typeSimplificationInfo0 denv.shortConstraints (tp, tpc) with

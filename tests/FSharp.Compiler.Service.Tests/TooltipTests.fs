@@ -433,6 +433,11 @@ exception E of x: (int * int) * y: int
              "val u<'a,'b (requires 'a: equality and 'b: comparison)> : x: 'a -> unit (requires 'a: equality and 'b: comparison)")>]
 [<InlineData("type T2{caret}<'a, 'b when 'a : equality>() = class end", "type T2<'a,'b (requires 'a: equality)> =\n  new: unit -> T2<'a,'b>")>]
 [<InlineData("let s{caret} (x: 'a) = (x = x)", "val s: x: 'a -> bool (requires equality)")>]
+[<InlineData("let inline m{caret} (x: ^a) (y: ^b) = (^a: (member Foo: int) x) + (^b: (member Bar: int) y)",
+             "val m: x: 'a -> y: 'b -> int (requires 'a: (member Foo: int) and 'b: (member Bar: int))")>]
+[<InlineData("let inline add{caret} (x: ^T1) (y: ^T2) : ^T3 = ((^T1 or ^T2): (static member (+): ^T1 * ^T2 -> ^T3) (x, y))",
+             "val add: x: 'T1 -> y: 'T2 -> 'T3 (requires ('T1 or 'T2) : (static member (+) : 'T1 * 'T2 -> 'T3))")>]
+[<InlineData("let inline n{caret} (x: ^a) = (^a: (member Foo: int) x)", "val n: x: 'a -> int (requires member Foo)")>]
 #if NETCOREAPP
 [<InlineData("open System.Collections.Immutable\nlet builder{caret} = ImmutableArray.CreateBuilder<int>()", "val builder: ImmutableArray<int>.Builder")>]
 #endif
