@@ -71,14 +71,14 @@ type DelayedILModuleReader =
     val private name: string
     val private gate: obj
     val mutable private getStream: (CancellationToken -> Stream option)
-    val mutable private result: ILModuleReader | null
+    val mutable private result: ILModuleReader option
 
     new(name, getStream) =
         {
             name = name
             gate = obj ()
             getStream = getStream
-            result = null
+            result = None
         }
 
     member this.OutputFile = this.name
@@ -86,7 +86,7 @@ type DelayedILModuleReader =
     member this.TryGetILModuleReader() =
         // fast path
         match this.result with
-        | null ->
+        | None ->
             cancellable {
                 let! ct = Cancellable.token ()
 
@@ -94,7 +94,7 @@ type DelayedILModuleReader =
                     lock this.gate (fun () ->
                         // see if we have a result or not after the lock so we do not evaluate the stream more than once
                         match this.result with
-                        | null ->
+                        | None ->
                             try
                                 let streamOpt = this.getStream ct
 
@@ -109,16 +109,16 @@ type DelayedILModuleReader =
                                         }
 
                                     let ilReader = OpenILModuleReaderFromStream this.name stream ilReaderOptions
-                                    this.result <- ilReader
+                                    this.result <- Some ilReader // reused by every later read
                                     this.getStream <- Unchecked.defaultof<_> // clear out the function so we do not hold onto anything
-                                    Some ilReader
+                                    this.result
                                 | _ -> None
                             with ex ->
                                 Trace.TraceInformation("FCS: Unable to get an ILModuleReader: {0}", ex)
                                 None
-                        | result -> Some result)
+                        | result -> result)
             }
-        | result -> cancellable.Return(Some result)
+        | result -> cancellable.Return result
 
 [<RequireQualifiedAccess; NoComparison; CustomEquality>]
 type FSharpReferencedProject =
