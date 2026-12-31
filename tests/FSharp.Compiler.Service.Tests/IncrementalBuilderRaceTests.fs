@@ -73,6 +73,9 @@ let ``Parse results the caller retains are served from the cache after a collect
 
     Object.ReferenceEquals(retained[0], parse fileNames[0]) |> shouldBeTrue
     GC.KeepAlive retained
+
+#nowarn "57" // NotifyFileChanged is experimental
+
 [<Fact>]
 let ``Background check results pair the parse tree and the check of the same file version`` () =
     let checker = FSharpChecker.Create(useTransparentCompiler = false)
@@ -91,9 +94,21 @@ let ``Background check results pair the parse tree and the check of the same fil
 
         parsed, checkResults.PartialAssemblySignature.Entities[0].MembersFunctionsAndValues[0].DisplayName
 
+    // The file changes while the request is checking it; the request must not pair the new parse tree with the old check.
+    let mutable edited = false
+
+    checker.FileChecked.Add(fun _ ->
+        if not edited then
+            edited <- true
+            File.WriteAllText(file, "module M\nlet b = 1")
+            File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddSeconds 2.0)
+            checker.NotifyFileChanged(file, options) |> Async.RunSynchronouslyImmediate)
+
     names () |> shouldEqual ("a", "a")
+    edited |> shouldBeTrue
+    names () |> shouldEqual ("b", "b")
 
     // The file changes on disk without a notification; the next request must not pair the old parse tree with the new check.
-    File.WriteAllText(file, "module M\nlet b = 1")
-    File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddSeconds 2.0)
-    names () |> shouldEqual ("b", "b")
+    File.WriteAllText(file, "module M\nlet c = 1")
+    File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddSeconds 4.0)
+    names () |> shouldEqual ("c", "c")
