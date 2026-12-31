@@ -5,7 +5,9 @@
 
 module FSharp.Core.UnitTests.Linq.QueryStructureScenarios
 
+open System
 open System.Linq
+open System.Linq.Expressions
 
 /// A record whose member gives the record itself
 type SelfRecord =
@@ -35,6 +37,9 @@ let private quotedLambda =
     [| Violation.RuntimeHelperCall "LeafExpressionConverter.QuotationToLambdaExpression"
        Violation.RuntimeHelperCall "LeafExpressionConverter.SubstHelper" |]
 
+type Compiled =
+    static member Run(lambda: Expression<Func<int, int>>, argument: int) = lambda.Compile().Invoke argument
+
 let private nested operators =
     operators |> Array.map Violation.NestedInCollectionSelector
 
@@ -57,6 +62,11 @@ let private ordersWithLines (data: Data) =
 let private customersWithOrders (data: Data) =
     seq { for c in data.Customers do for o in c.Orders -> c.Name, o.Id }
 
+let private absWithItsWitness =
+    [| Violation.RuntimeHelperCall "Operators.Abs$W"
+       Violation.RuntimeHelperCall "FuncConvert.ToFSharpFunc"
+       Violation.RuntimeHelperCall "Operators.Abs" |]
+
 let private leftJoinedOrders (data: Data) =
     seq { for c in data.Customers do for o in orDefault c.Orders -> c.Name, idOrNone o }
 
@@ -73,13 +83,13 @@ let private loops () =
           "two for"
           (fun db -> query { for c in db.Customers do for p in db.Products do select (c.Name, p.Name) })
           (fun data -> seq { for c in data.Customers do for p in data.Products -> c.Name, p.Name })
-      |> Scenario.flat [| "SelectMany"; "Select"; "Select" |]
+      |> Scenario.flat [| "SelectMany"; "Select" |]
 
       Scenario.rows
           "two for, where over both"
           (fun db -> query { for c in db.Customers do for o in db.Orders do where (o.CustomerId = c.Id); select (c.Name, o.Id) })
           customersWithOrders
-      |> Scenario.flat [| "SelectMany"; "Where"; "Select"; "Select" |]
+      |> Scenario.flat [| "SelectMany"; "Where"; "Select" |]
 
       Scenario.rows
           "for, where, for, where"
@@ -92,13 +102,13 @@ let private loops () =
                   select (c.Name, o.Id)
               })
           (fun data -> seq { for c in data.Customers do if c.Age > 26 then for o in c.Orders -> c.Name, o.Id })
-      |> Scenario.flat [| "Where"; "SelectMany"; "Where"; "Select"; "Select" |]
+      |> Scenario.flat [| "Where"; "SelectMany"; "Where"; "Select" |]
 
       Scenario.rows
           "for over a navigation collection"
           (fun db -> query { for c in db.Customers do for o in c.Orders do select (c.Name, o.Id) })
           customersWithOrders
-      |> Scenario.flat [| "SelectMany"; "Select"; "Select" |]
+      |> Scenario.flat [| "SelectMany"; "Select" |]
 
       Scenario.rows
           "for over two levels of navigation collections"
@@ -124,7 +134,7 @@ let private loops () =
           (fun db -> query { for c in db.Customers do sortBy c.Age; for p in db.Products do select (c.Name, p.Name) })
           (fun data -> seq { for c in data.Customers |> Seq.sortBy _.Age do for p in data.Products -> c.Name, p.Name })
       |> Scenario.ordered
-      |> Scenario.flat [| "OrderBy"; "SelectMany"; "Select"; "Select" |]
+      |> Scenario.flat [| "OrderBy"; "SelectMany"; "Select" |]
 
       Scenario.rows
           "for after join"
@@ -137,14 +147,14 @@ let private loops () =
                   select (c.Name, o.Id, l.Id)
               })
           ordersWithLines
-      |> Scenario.flat [| "Join"; "SelectMany"; "Where"; "Select"; "Select" |]
+      |> Scenario.flat [| "Join"; "SelectMany"; "Where"; "Select" |]
 
       Scenario.rows
           "let between for"
           (fun db ->
               query { for c in db.Customers do let next = c.Id + 9 in for o in db.Orders do where (o.Id = next); select (c.Name, o.Id) })
           (fun data -> seq { for c in data.Customers do for o in data.Orders do if o.Id = c.Id + 9 then yield c.Name, o.Id })
-      |> Scenario.flat [| "SelectMany"; "Where"; "Select"; "Select" |]
+      |> Scenario.flat [| "SelectMany"; "Where"; "Select" |]
 
       Scenario.rows
           "if then around for"
@@ -201,7 +211,7 @@ let private subqueries () =
                   select (c.Name, o.Id)
               })
           customersWithOrders
-      |> Scenario.flat [| "SelectMany"; "Select"; "Select" |]
+      |> Scenario.flat [| "SelectMany"; "Select" |]
 
       Scenario.rows
           "nested query in select"
@@ -213,13 +223,61 @@ let private subqueries () =
           "second for over a source filtered by a lambda"
           (fun db -> query { for c in db.Customers do for o in db.Orders.Where(fun o -> o.CustomerId = c.Id) do select (c.Name, o.Id) })
           customersWithOrders
-      |> Scenario.violating quotedLambda
 
       Scenario.rows
           "where with a lambda over another source"
           (fun db -> query { for c in db.Customers do where (db.Orders.Any(fun o -> o.CustomerId = c.Id)); select c.Name })
           (fun data -> seq { for c in data.Customers do if c.Orders.Count > 0 then yield c.Name })
-      |> Scenario.violating quotedLambda |]
+
+      Scenario.rows
+          "where with All over another source"
+          (fun db -> query { for c in db.Customers do where (db.Orders.Where(fun o -> o.CustomerId = c.Id).All(fun o -> o.Total > 1.0)); select c.Name })
+          (fun data -> seq { for c in data.Customers do if c.Orders |> Seq.forall (fun o -> o.Total > 1.0) then yield c.Name })
+
+      Scenario.rows
+          "select with Count over another source"
+          (fun db -> query { for c in db.Customers do select (c.Name, db.Orders.Count(fun o -> o.CustomerId = c.Id)) })
+          (fun data -> seq { for c in data.Customers -> c.Name, c.Orders.Count })
+
+      // The selector of the inner query reads nothing of the element, so it stays a call that the provider computes
+      Scenario.rows
+          "select of another source projected without reading the element"
+          (fun db -> query { for c in db.Customers do select (db.Orders.Select(fun o -> o.Id)) })
+          (fun data -> seq { for _ in data.Customers -> (seq { for o in data.Orders -> o.Id }).AsQueryable() })
+
+      Scenario.rows
+          "lambda over another source capturing a let"
+          (fun db -> query { for c in db.Customers do where (let id = c.Id in db.Orders.Any(fun o -> o.CustomerId = id)); select c.Name })
+          (fun data -> seq { for c in data.Customers do if c.Orders.Count > 0 then yield c.Name })
+
+      Scenario.rows
+          "lambda nested two levels deep"
+          (fun db ->
+              query {
+                  for c in db.Customers do
+                  where (db.Orders.Any(fun o -> o.CustomerId = c.Id && db.Lines.Any(fun l -> l.OrderId = o.Id && l.Quantity > 1)))
+                  select c.Name
+              })
+          (fun data -> seq { for c in data.Customers do if c.Orders |> Seq.exists (fun o -> o.Lines |> Seq.exists (fun l -> l.Quantity > 1)) then yield c.Name })
+
+      Scenario.rows
+          "where with a method whose lambda reads nothing of the query"
+          (fun db -> query { for c in db.Customers do where (c.Age > Compiled.Run((fun x -> x + 1), 26)); select c.Name })
+          (fun data -> seq { for c in data.Customers do if c.Age > 27 then yield c.Name })
+
+      // What a provider computes before it translates is checked too: it holds a lambda the provider cannot
+      // run, or gives one whose body the provider then has to translate.
+      Scenario.rows
+          "where with abs of a constant"
+          (fun db -> query { for c in db.Customers do where (c.Age > abs (-27)); select c.Name })
+          (fun data -> seq { for c in data.Customers do if c.Age > 27 then yield c.Name })
+      |> Scenario.violating absWithItsWitness
+
+      Scenario.rows
+          "where with a lambda that reads nothing of the query and calls abs"
+          (fun db -> query { for c in db.Customers do where (c.Age > 26 && db.Orders.Any(fun o -> abs (o.Total - 10.0) < 6.0)); select c.Name })
+          (fun data -> seq { for c in data.Customers do if c.Age > 26 && data.Orders |> Seq.exists (fun o -> abs (o.Total - 10.0) < 6.0) then yield c.Name })
+      |> Scenario.violating absWithItsWitness |]
 
 let private leftJoins () =
     [|
@@ -233,7 +291,7 @@ let private leftJoins () =
                   select (c.Name, (if obj.ReferenceEquals(o, null) then -1 else o.Id))
               })
           leftJoinedOrders
-      |> Scenario.flat [| "GroupJoin"; "SelectMany"; "Select"; "Select" |]
+      |> Scenario.flat [| "GroupJoin"; "SelectMany"; "Select" |]
 
       Scenario.rows
           "left join spelled groupJoin and DefaultIfEmpty"
@@ -245,7 +303,7 @@ let private leftJoins () =
                   select (c.Name, (if obj.ReferenceEquals(o, null) then -1 else o.Id))
               })
           leftJoinedOrders
-      |> Scenario.flat [| "GroupJoin"; "SelectMany"; "Select"; "Select" |]
+      |> Scenario.flat [| "GroupJoin"; "SelectMany"; "Select" |]
 
       Scenario.rows
           "two left joins spelled leftOuterJoin"
@@ -428,4 +486,78 @@ let private consumers () =
           (fun data -> data.Customers.Length)
       |> Scenario.flat [| "Select"; "Select"; "Count" |] |]
 
-let cases () = [| yield! loops (); yield! subqueries (); yield! leftJoins (); yield! consumers () |]
+let private finalProjections () =
+    let customers (data: Data) = Seq.ofArray data.Customers
+
+    [|
+      Scenario.rows
+          "tuple selected after where"
+          (fun db -> query { for c in db.Customers do where (c.Age > 26); select (c.Id, c.Name) })
+          (customers >> Seq.filter (fun c -> c.Age > 26) >> Seq.map (fun c -> c.Id, c.Name))
+      |> Scenario.flat [| "Where"; "Select" |]
+
+      Scenario.rows
+          "struct tuple selected after where"
+          (fun db -> query { for c in db.Customers do where (c.Age > 26); select (struct (c.Id, c.Name)) })
+          (customers >> Seq.filter (fun c -> c.Age > 26) >> Seq.map (fun c -> struct (c.Id, c.Name)))
+      |> Scenario.flat [| "Where"; "Select" |]
+
+      Scenario.rows
+          "record selected after sortBy"
+          (fun db -> query { for c in db.Customers do sortBy c.Age; select { PersonName = c.Name; PersonAge = c.Age } })
+          (customers >> Seq.sortBy _.Age >> Seq.map (fun c -> { PersonName = c.Name; PersonAge = c.Age }))
+      |> Scenario.ordered
+      |> Scenario.flat [| "OrderBy"; "Select" |]
+
+      Scenario.rows
+          "anonymous record selected after join"
+          (fun db -> query { for c in db.Customers do join o in db.Orders on (c.Id = o.CustomerId); select {| Name = c.Name; Total = o.Total |} })
+          (fun data -> seq { for c in data.Customers do for o in c.Orders -> {| Name = c.Name; Total = o.Total |} })
+      |> Scenario.flat [| "Join"; "Select"; "Select" |]
+
+      Scenario.rows
+          "nested tuple selected"
+          (fun db -> query { for c in db.Customers do select ((c.Id, c.Name), c.Age) })
+          (customers >> Seq.map (fun c -> (c.Id, c.Name), c.Age))
+      |> Scenario.flat [| "Select" |]
+
+      Scenario.rows
+          "tuple of nine selected"
+          (fun db -> query { for c in db.Customers do select (c.Id, c.Name, c.City, c.Age, c.Id + 100, c.Name.Length, c.Age * 2, c.Id * 7, c.Age - c.Id) })
+          (customers >> Seq.map (fun c -> c.Id, c.Name, c.City, c.Age, c.Id + 100, c.Name.Length, c.Age * 2, c.Id * 7, c.Age - c.Id))
+      |> Scenario.flat [| "Select" |]
+
+      Scenario.rows
+          "tuple selected after groupBy"
+          (fun db -> query { for c in db.Customers do groupBy c.City into g; select (g.Key, g.Count()) })
+          (customers >> Seq.countBy _.City)
+      |> Scenario.flat [| "GroupBy"; "Select" |]
+
+      Scenario.rows
+          "tuple selected before distinct"
+          (fun db -> query { for c in db.Customers do select (c.City, c.Age > 26); distinct })
+          (customers >> Seq.map (fun c -> c.City, c.Age > 26) >> Seq.distinct)
+      |> Scenario.flat [| "Select"; "Distinct"; "Select" |]
+
+      Scenario.rows
+          "sorted nested query of records selected in a tuple"
+          (fun db ->
+              query {
+                  for c in db.Customers do
+                  select (c.Name, query { for o in c.Orders do select {| Id = o.Id; Total = o.Total |} into p; sortByDescending p.Total })
+              })
+          (customers
+           >> Seq.map (fun c -> c.Name, c.Orders |> Seq.sortByDescending _.Total |> Seq.map (fun o -> {| Id = o.Id; Total = o.Total |})))
+
+      // The nested query ends in a sort, so it is an ordered sequence where the tuple wants a sequence
+      Scenario.rows
+          "sorted nested query over a sequence selected in a tuple"
+          (fun db -> query { for c in db.Customers do select (c.Id, query { for y in [| 20; 10 |] do sortBy y }) })
+          (customers >> Seq.map (fun c -> c.Id, [| 10; 20 |] :> seq<int>))
+
+      Scenario.rows
+          "sorted nested query over a sequence selected in a tuple, then take"
+          (fun db -> query { for c in db.Customers do select (c.Id, query { for y in [| 20; 10 |] do sortBy y }); take 2 })
+          (customers >> Seq.map (fun c -> c.Id, [| 10; 20 |] :> seq<int>) >> Seq.truncate 2) |]
+
+let cases () = [| yield! loops (); yield! subqueries (); yield! leftJoins (); yield! consumers (); yield! finalProjections () |]

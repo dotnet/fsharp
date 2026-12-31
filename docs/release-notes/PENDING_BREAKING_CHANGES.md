@@ -38,6 +38,18 @@ a.Equals(b)  // Was: false, Now: true
 // New: if (node.NodeType == ExpressionType.Block)
 ```
 
+### Nested lambdas that read a parameter of the outer lambda are quoted
+
+Inside a lambda handed to a LINQ provider, a lambda passed as `Expression<Func<..>>` that reads a parameter of the outer lambda is now a `Quote` of the converted lambda, as in C#, instead of a call that converts its quotation when the outer tree runs.
+
+```fsharp
+db.Customers.Where(fun c -> db.Orders.Any(fun o -> o.CustomerId = c.Id))
+// Was: c => Orders.Any(QuotationToLambdaExpression(SubstHelper(<quotation>, [c], [c])))
+// Now: c => Orders.Any(o => o.CustomerId == c.Id)
+```
+
+**Impact:** When such a tree is compiled and run, the nested lambda reads the outer parameter through a closure where it used to get its value as a constant. With the switch `Switch.Microsoft.FSharp.Linq.ReplaceLetsInExpressionLambdas` on, a let of the outer lambda that names a member of its parameter, or arithmetic on such members, is read by the nested lambda when that lambda runs. A nested lambda that reads no parameter of the outer lambda is converted as before, and so is one that cannot be converted.
+
 ### Array access uses ArrayIndex
 
 ```fsharp
@@ -81,6 +93,14 @@ query { for p in db.Products do select (p.Id, p.Name) }
 ```
 
 **Impact:** Code checking `is EnumerableQuery<_>` may need adjustment.
+
+When the last operator of a query selects a tuple or record, the provider now gets one `Select` that builds it directly:
+
+```fsharp
+query { for p in db.Products do select (p.Id, p.Name) }
+// Was: Products.Select(p => new AnonymousObject`2(Item1 = p.Id, Item2 = p.Name)).Select(after => new Tuple`2(after.Item1, after.Item2))
+// Now: Products.Select(p => new Tuple`2(p.Id, p.Name))
+```
 
 ---
 
