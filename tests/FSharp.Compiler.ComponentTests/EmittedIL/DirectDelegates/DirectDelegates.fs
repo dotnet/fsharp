@@ -707,6 +707,36 @@ let main _ =
     |> compileExeAndRun
     |> shouldSucceed
 
+[<Fact>]
+let ``Issue 21031 - delegate over a debug inline specialization compiles and runs (preview)`` () =
+    FSharp """
+module DebugInlineSrtpTarget
+
+open System
+open System.Linq
+
+let inline contains<'a, 'b when 'b: (member Contains: 'a -> bool)> (item: 'a) (coll: 'b) : bool = coll.Contains(item)
+
+let inline containedIn coll item = contains item coll
+
+let filterFoo (words: seq<string>) =
+    let foobarbaz = Set.ofList [ "foo"; "bar"; "baz" ]
+    words.Where(containedIn foobarbaz)
+
+if List.ofSeq (filterFoo [ "foo"; "qux"; "baz" ]) <> [ "foo"; "baz" ] then failwith "wrong result"
+
+let inline add (x: ^T) (y: ^T) : ^T = x + y
+
+let d = Func<int, int, int>(add)
+if d.Invoke(1, 2) <> 3 then failwithf "expected 3 but got %d" (d.Invoke(1, 2))
+if d.Method.Name <> "Invoke" then failwithf "expected closure 'Invoke' but got '%s'" d.Method.Name
+        """
+    |> asExe
+    |> withLangVersionPreview
+    |> withOptions [ "--optimize-"; "--debug+" ]
+    |> compileAndRun
+    |> shouldSucceed
+
 let private crossAssemblyLibrary =
     FSharp """
 module DelegateLib
