@@ -15,6 +15,7 @@ open FSharp.Compiler.Features
 open FSharp.Compiler.RuntimeAsync
 open FSharp.Compiler.RuntimeAsyncAnalysis
 open FSharp.Compiler.RuntimeAsyncExceptionRewrite
+open FSharp.Compiler.RuntimeAsyncOperandRewrite
 open FSharp.Compiler.Syntax
 open FSharp.Compiler.TcGlobals
 open FSharp.Compiler.Text
@@ -512,9 +513,11 @@ let private inlineCallbacks g implFile =
 /// Prepares each runtime-async body once its final shape is known, innermost first.
 let private prepareBodies g amap (reportedRanges: ConcurrentDictionary<range, unit>) implFile =
     let prepare body =
+        let body = RewriteRuntimeAsyncByrefOperands g body
+
         for v in GetRuntimeAsyncNonPreservableUses g body do
             if reportedRanges.TryAdd(v.Range, ()) then
-                errorR (Error(FSComp.SR.ilRuntimeAsyncLocalUsedAfterSuspension (RichText.mkText v.DisplayName), v.Range))
+                errorR (RuntimeAsyncNonPreservableUseError v)
 
         RewriteRuntimeAsyncExceptionHandlers g amap body
 

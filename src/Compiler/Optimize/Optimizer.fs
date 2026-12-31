@@ -1933,7 +1933,17 @@ let TryEliminateBinding cenv env bind e2 _m =
          vspec1.LogicalName.Contains suffixForVariablesThatMayNotBeEliminated then None
     elif env.withinExnHandler &&
          CallableExprMayHaveFrameLocalAllocation g e1 vspec1.Type then None
+    // Optimization must not decide whether a named byref is used after a suspension.
+    elif env.runtimeAsyncContext &&
+         not vspec1.IsCompilerGenerated &&
+         IsRuntimeAsyncNonPreservableVal g vspec1 &&
+         ContainsSuspensionOutsideMarkers g e2 then None
     else
+
+        let movesSuspensionPastByref operand =
+            env.runtimeAsyncContext &&
+            IsRuntimeAsyncNonPreservableExpr g operand &&
+            ContainsSuspensionOutsideMarkers g e1
 
         // Peephole on immediate consumption of single bindings, e.g. "let x = e in x" --> "e"
         // REVIEW: enhance this by general elimination of bindings to
@@ -1950,7 +1960,8 @@ let TryEliminateBinding cenv env bind e2 _m =
               match argsr with
               | Expr.Val (VRefLocal vspec2, _, _) :: argsr2
                  when valEq vspec1 vspec2 && IsUniqueUse vspec2 (List.rev rargsl@argsr2) -> Some(List.rev rargsl, argsr2)
-              | argsrh :: argsrt when not (ExprHasEffect (effectContextOf cenv) g argsrh) -> GetImmediateUseContext (argsrh :: rargsl) argsrt
+              | argsrh :: argsrt when not (ExprHasEffect (effectContextOf cenv) g argsrh) && not (movesSuspensionPastByref argsrh) ->
+                 GetImmediateUseContext (argsrh :: rargsl) argsrt
               | _ -> None
 
         let (DebugPoints(e2, recreate0)) = e2
@@ -2043,7 +2054,8 @@ let TryEliminateBinding cenv env bind e2 _m =
          // 'let x = e in op[op[x;arg2];arg3]' --> op[op[e;arg2];arg3]
          // 'let x = e in op[op[arg1;x];arg3]' --> op[op[arg1;e];arg3] when arg1 has no side effects etc.
          // 'let x = e in op[op[arg1;arg2];x]' --> op[op[arg1;arg2];e] when arg1, arg2 have no side effects etc.
-         | Expr.Op (c1, tyargs1, [DebugPoints(Expr.Op (c2, tyargs2, [arg1;arg2], m2), recreate1);arg3], m1) ->
+         | Expr.Op (c1, tyargs1, [DebugPoints(Expr.Op (c2, tyargs2, [arg1;arg2], m2) as innerOp, recreate1);arg3], m1)
+             when not (movesSuspensionPastByref innerOp) ->
              match GetImmediateUseContext [] [arg1;arg2;arg3] with
              | Some([], [arg2;arg3]) -> Some (Expr.Op (c1, tyargs1, [Expr.Op (c2, tyargs2, [e1;arg2], m2) |> recreate1; arg3], m1) |> recreate0)
              | Some([arg1], [arg3]) -> Some (Expr.Op (c1, tyargs1, [Expr.Op (c2, tyargs2, [arg1;e1], m2) |> recreate1; arg3], m1) |> recreate0)
@@ -4248,7 +4260,9 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
             ) &&
         // Inlining by size must not decide whether a suspension is legal. Last, because it searches the expressions.
         not (containsRuntimeAsyncCode f2) &&
-        (env.noRuntimeAsyncCode || not (List.exists containsRuntimeAsyncCode args))) ->
+        (env.noRuntimeAsyncCode || not (List.exists containsRuntimeAsyncCode args)) &&
+        // A returned byref cannot be used after a suspension, but the address in the body of the function can be taken again.
+        not (env.runtimeAsyncContext && isByrefTy g (applyTys g f2ty (tyargs, args)))) ->
 
         let env = { env with noRuntimeAsyncCode = true }
 
@@ -5047,6 +5061,8 @@ and OptimizeBinding cenv isRec env (TBind(vref, expr, spBind)) =
                IsCompiledAsStaticPropertyWithField g vref ||
 
                (vref.InlineInfo = ValInline.Never) ||
+               // The address in 'let r = &x' must not replace a use of 'r' after a suspension
+               (env.runtimeAsyncContext && IsRuntimeAsyncNonPreservableVal g vref) ||
                // MarshalByRef methods may not be inlined
                (match vref.TryDeclaringEntity with
                 | Parent tcref ->

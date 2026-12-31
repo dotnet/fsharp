@@ -78,6 +78,29 @@ rejected with diagnostic FS3919 when their non-preservable provenance is
 tracked. Pinned provenance is not currently propagated through ref cells or
 captured delegates, so those uses are not reliably diagnosed.
 
+The same rule applies to a byref or byref-like operand that is evaluated before
+a suspension in a later operand of the same call or assignment:
+
+```fsharp
+Interlocked.Add(&counts.[i], AsyncHelpers.Await work)       // accepted
+total (ReadOnlySpan<int>(counts)) (AsyncHelpers.Await work) // FS3919
+```
+
+The first call is accepted because the compiler can take the address again.
+It takes the address of a local, an instance or static field, or an array
+element after the suspension. The array, the index, and the object that contains
+the field are evaluated before the suspension, and only once. The null check and
+the bounds check also occur before the suspension.
+
+All other byref and byref-like operands are rejected with FS3919. Examples are a
+span, a call that returns a byref, and a local such as `let r = &x`. To correct
+the error, bind the awaited result first, and then compute the byref or span:
+
+```fsharp
+let n = AsyncHelpers.Await work
+total (ReadOnlySpan<int>(counts)) n
+```
+
 Calls to `AsyncHelpers` suspension methods emitted outside a runtime-async
 method are rejected during code generation. Explicitly `inline` method bodies
 are treated as templates and checked at their eventual use site.
@@ -232,10 +255,12 @@ unmarked closure or delegate `Invoke` with FS3918, even when its enclosing
 method is runtime-async.
 
 Second, every return-marker body is prepared once after callbacks are inlined,
-innermost first: locals that cannot be preserved across a suspension are
-reported (once per range across the compilation), and suspending exception
-handlers are rewritten. Preparing afterwards means an `Await` that callback
-or delegate inlining moves into a handler is still rewritten.
+innermost first: suspending operands that follow a byref operand are moved in
+front of the operation (`RuntimeAsyncOperandRewrite.fs`), locals that cannot be
+preserved across a suspension are reported (once per range across the
+compilation), and suspending exception handlers are rewritten. Preparing
+afterwards means an `Await` that callback or delegate inlining moves into a
+handler is still rewritten.
 `__runtimeAsyncSequence` recipes are not prepared here; `LowerAsyncSeq`
 prepares their `MoveNextAsync` body after state-machine conversion, which is
 where sequence `try`/`with` is lowered.
@@ -243,6 +268,8 @@ where sequence `try`/`with` is lowered.
 The later optimization loops (`ExtraLoop`, `FinalSimplify`) do not repeat the
 preparation. They rely on every suspending body having been inlined by the
 first loop, so they cannot move a suspension into a handler or a closure.
+`TryEliminateBinding` in `Optimizer.fs` does not move a suspension back past a
+byref operand.
 
 Hoisted mutable captures keep their source name through `TOp.DebugLocalScope`.
 IlxGen relies on `LowerLocalMutables` having boxed every such capture that a

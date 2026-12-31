@@ -12,6 +12,7 @@ open FSharp.Compiler
 open FSharp.Compiler.DiagnosticsLogger
 open FSharp.Compiler.RuntimeAsync
 open FSharp.Compiler.TcGlobals
+open FSharp.Compiler.Text
 open FSharp.Compiler.TypedTree
 open FSharp.Compiler.TypedTreeBasics
 open FSharp.Compiler.TypedTreeOps
@@ -248,8 +249,15 @@ let private removeRuntimeAsyncBoundVals vals (summary: RuntimeAsyncFlowSummary) 
 
 let private addRuntimeAsyncSuspension summary = { summary with MaySuspend = true }
 
-let private IsRuntimeAsyncNonPreservableVal (g: TcGlobals) (v: Val) =
+let IsRuntimeAsyncNonPreservableVal (g: TcGlobals) (v: Val) =
     v.IsPinning || v.IsFixed || isByrefTy g v.Type || isByrefLikeTy g v.Range v.Type
+
+let IsRuntimeAsyncNonPreservableExpr (g: TcGlobals) expr =
+    match stripDebugPoints expr with
+    | Expr.Val(vref, _, _) -> IsRuntimeAsyncNonPreservableVal g vref.Deref
+    | expr ->
+        let ty = tyOfExpr g expr
+        isByrefTy g ty || isByrefLikeTy g expr.Range ty
 
 let private TryGetRuntimeAsyncNonPreservableAlias (g: TcGlobals) expr =
     match stripExpr expr with
@@ -481,6 +489,12 @@ let GetRuntimeAsyncNonPreservableUses (g: TcGlobals) expr =
     summary.UsedAfterSuspend
     |> Zset.elements
     |> List.filter (IsRuntimeAsyncNonPreservableVal g)
+
+let RuntimeAsyncNonPreservableUseError (v: Val) =
+    if v.IsCompilerGenerated then
+        Error(FSComp.SR.ilRuntimeAsyncValueUsedAfterSuspension (), v.Range)
+    else
+        Error(FSComp.SR.ilRuntimeAsyncLocalUsedAfterSuspension (RichText.mkText v.DisplayName), v.Range)
 
 let RestoreRuntimeAsyncPinning expr =
     let containsFixedBinding (expr: Expr) =

@@ -787,6 +787,60 @@ let main _ =
 """
     FSharp(header + body) |> preview |> optimize optimized |> compileExeAndRun |> shouldSucceed
 
+let private byrefOperandsHeader =
+    header + """
+open System
+
+[<Struct>]
+type S =
+    val mutable F: int
+    val mutable G: int
+    member s.AddToG n = s.G <- s.G + n
+
+let length (x: ReadOnlySpan<int>) (n: int) = x.Length + n
+"""
+
+[<Theory>]
+[<InlineData(false)>]
+[<InlineData(true)>]
+let ``runtime async sequence takes the address of an operand after the suspension`` optimized =
+    let body = """
+let later (n: int) : Task<int> = task {
+    do! Task.Delay 10
+    return n }
+
+let sequence () = __runtimeAsyncSequence(fun _ -> seq {
+    let mutable s = S()
+    let a = Array.zeroCreate<S> 1
+    yield 1
+    s.G <- AsyncHelpers.Await(later 7)
+    yield s.G
+    s.AddToG(AsyncHelpers.Await(later 2))
+    a.[0].G <- AsyncHelpers.Await(later 5)
+    yield s.G
+    yield a.[0].G
+})
+
+[<EntryPoint>]
+let main _ =
+    let iterator = sequence().GetAsyncEnumerator()
+    let values = [ while iterator.MoveNextAsync().AsTask().Result do iterator.Current ]
+    if values <> [ 1; 7; 9; 5 ] then failwith $"%A{values}"
+    0
+"""
+    FSharp(byrefOperandsHeader + body) |> preview |> optimize optimized |> compileExeAndRun |> shouldSucceed
+
+[<Theory>]
+[<InlineData(false)>]
+[<InlineData(true)>]
+let ``runtime async sequence rejects a byref operand from before the suspension`` optimized =
+    FSharp(byrefOperandsHeader + "let sequence (t: Task<int>) = __runtimeAsyncSequence(fun _ -> seq { yield length (ReadOnlySpan<int>([| 1 |])) (AsyncHelpers.Await t) })")
+    |> preview
+    |> optimize optimized
+    |> compile
+    |> shouldFail
+    |> withErrorCode 3919
+
 [<Theory>]
 [<InlineData("preview", 3922, "let opaque (recipe: unit -> seq<int>) = __runtimeAsyncSequence recipe")>]
 [<InlineData("preview", 3922, "let tail (input: seq<int>) = __runtimeAsyncSequence(fun _ -> seq { yield 1; yield! input })")>]

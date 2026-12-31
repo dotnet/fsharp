@@ -130,7 +130,7 @@ Sequence expressions, resumable state machines, list and array comprehensions, a
 * **Runtime-async context**: code that ends up in a body or recipe, including code inlined there; object-expression methods inside it are excluded. It is `runtimeAsyncContext` in `Optimizer.fs` and `inContext` in `LowerRuntimeAsync.fs`.
 * **Callback**: a compiler-owned, single-argument `InlineIfLambda` function or delegate, typically a builder continuation. A suspending callback contains a suspension.
 * **Construction**: the expression bound to a callback. Its **construction prefix** is the bindings, effects, and debug wrappers in front of the lambda (`RuntimeAsyncConstructionPrefix`).
-* **Body preparation**: the last step of `lowerRuntimeAsync` for each body. It reports byref, byref-like, and pinned locals used after a suspension (FS3919) and rewrites exception handlers that contain suspensions.
+* **Body preparation**: the last step of `lowerRuntimeAsync` for each body. It applies the byref-operand rewrite, reports byref, byref-like, and pinned locals used after a suspension (FS3919), and rewrites exception handlers that contain suspensions.
 * **`TOp.DebugLocalScope`**: a backend-only node that shows existing storage under a source name for a lexical scope. It keeps the names of captures hoisted out of callbacks visible in the debugger.
 
 ### Rewrites
@@ -140,6 +140,7 @@ Sequence expressions, resumable state machines, list and array comprehensions, a
 * **Returned-closure reduction** (`RuntimeAsyncAnalysis.fs`): after a forced inlining, pushes an application through bindings (recursive ones included), sequencing, and branches to beta-reduce a closure returned by a builder combinator.
 * **Single-use delegate inlining** (`LowerRuntimeAsync.fs`): substitutes a suspending delegate's body at its only invocation.
 * **Callback defunctionalization** (`LowerRuntimeAsync.fs`): replaces a suspending callback, typically one chosen by a branch, with a branch tag and hoisted captures; each invocation dispatches to a copy of the chosen body. Copies are limited to 2000 expression nodes per callback across all invocations.
+* **Byref-operand rewrite** (`RuntimeAsyncOperandRewrite.fs`): evaluates a suspending operand before the operation that also takes an earlier byref, byref-like, or pinned operand. It takes the address of a local, field, or array element again after the suspension. Any other such operand becomes a local used after a suspension, which is reported as FS3919. This rewrite is necessary for correct code, not an optimization.
 
 The optimizer also changes some ordinary behavior for runtime-async code:
 
@@ -147,6 +148,8 @@ The optimizer also changes some ordinary behavior for runtime-async code:
 * A call to a function that is not marked `inline` is never inlined if the function or an argument contains runtime-async code. Inlining by size would otherwise decide whether a suspension is legal.
 * A large expression that contains a suspension is never split into a separate method, because that method would not be runtime-async.
 * A debug pipe chain in a runtime-async context is reoptimized once its synthetic input bindings are in scope.
+* A suspension is never moved past a byref or byref-like operand.
+* A named byref, byref-like, or pinned local is not eliminated if its scope contains a suspension, and its value is not propagated to its uses. A call that returns a byref is not inlined by size. Optimization would otherwise decide whether FS3919 is reported.
 
 A suspension that none of these can move into a runtime-async method is reported as FS3918.
 
