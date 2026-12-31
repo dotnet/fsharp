@@ -87,6 +87,14 @@ type T =
 """
         code |> assertCompletionContext (fun x -> x = (if expectAttributeApplicationContext then Some CompletionContext.AttributeApplication else None))
 
+    [<Theory>]
+    [<InlineData "type U = A of [<X; Y(* marker *)>] a: int">]
+    [<InlineData "type U = A of [<Y(* marker *)>] int">]
+    [<InlineData "exception E of [<Y(* marker *)>] a: int">]
+    [<InlineData "[<Y(* marker *)>] exception E of a: int">]
+    let ``on a union case or exception field`` (code: string) =
+        code |> assertCompletionContext (fun x -> x = Some CompletionContext.AttributeApplication)
+
 module AttributeConstructorCompletion =
     [<Theory>]
     [<InlineData "[<AnAttribute((* marker *)">]
