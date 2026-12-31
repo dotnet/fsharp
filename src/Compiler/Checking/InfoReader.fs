@@ -227,7 +227,15 @@ let rec GetImmediateIntrinsicPropInfosOfTypeAux (optFilter, ad) g amap m withExp
                 | ValueNone -> []
                 | ValueSome tcref ->
                     let propCollector = PropertyCollector(g, amap, m, origTy, optFilter, ad)
-                    SelectImmediateMemberVals g None (fun membInfo vref -> propCollector.Collect(membInfo, vref); None) withExplicitImpl tcref |> ignore
+                    let collect (accessorName: string option) =
+                        SelectImmediateMemberVals g accessorName (fun membInfo vref -> propCollector.Collect(membInfo, vref); None) withExplicitImpl tcref |> ignore
+
+                    match optFilter with
+                    | Some name ->
+                        collect (Some("set_" + name))
+                        collect (Some("get_" + name))
+                    | None -> collect None
+
                     propCollector.Close()
 
     let pinfos = pinfos |> List.filter (IsPropInfoAccessible g amap m ad)
@@ -1278,23 +1286,7 @@ let rec GetXmlDocSigOfMethInfo (infoReader: InfoReader)  m (minfo: MethInfo) =
             // qualified name of the String constructor would be "System.String.#ctor".
             let normalizedName = ilminfo.ILName.Replace(".", "#")
 
-            // Must agree with XmlDocSigOfVal for F# assemblies compiled with --nointerfacedata.
-            let mdef = ilminfo.RawMetadata
-            let isConversionOp = IsConversionOpName mdef.Name && mdef.IsStatic && mdef.Parameters.Length = 1 && fmtps.IsEmpty
-            let isReturnTypeOverload () =
-                formalTypeInfo.RawMetadata.Methods.FindByName mdef.Name
-                |> List.exists (fun other ->
-                    other.ParameterTypes = mdef.ParameterTypes
-                    && other.GenericParams.Length = mdef.GenericParams.Length
-                    && other.Return.Type <> mdef.Return.Type)
-
-            let retTyEnc =
-                if isConversionOp || isReturnTypeOverload () then
-                    XmlDocRetTyEnc g (formalTypars, fmtps) (filminfo.GetCompiledReturnType(amap, m, minfo.FormalMethodInst))
-                else
-                    ""
-
-            Some (ccuFileName, "M:"+actualTypeName+"."+normalizedName+genericArity+XmlDocArgsEnc g (formalTypars, fmtps) args+retTyEnc)
+            Some (ccuFileName, "M:"+actualTypeName+"."+normalizedName+genericArity+XmlDocArgsEnc g (formalTypars, fmtps) args)
 
     | MethInfoWithModifiedReturnType(mi,_) -> GetXmlDocSigOfMethInfo infoReader m mi
     | DefaultStructCtor(g, ty) ->

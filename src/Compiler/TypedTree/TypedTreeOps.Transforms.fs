@@ -140,15 +140,7 @@ module internal XmlDocSignatures =
         else
             !!path + "." + name
 
-    let IsConversionOpName name =
-        name = "op_Explicit" || name = "op_Implicit" || name = "op_CheckedExplicit"
-
-    let XmlDocRetTyEnc g (gtpsType, gtpsMethod) retTy =
-        match retTy with
-        | Some ty -> "~" + typeEnc g (gtpsType, gtpsMethod) ty
-        | None -> ""
-
-    let private xmlDocSigParts g full path (v: Val) =
+    let XmlDocSigOfVal g full path (v: Val) =
         let parentTypars, methTypars, cxs, argInfos, retTy, prefix, path, name =
 
             // CLEANUP: this is one of several code paths that treat module values and members
@@ -206,11 +198,11 @@ module internal XmlDocSignatures =
                 [], tps, witnessInfos, argInfos, retTy, prefix, path, name
 
         let witnessArgTys = GenWitnessTys g cxs
-        let paramTys = argInfos |> List.concat |> List.map fst
+        let argTys = argInfos |> List.concat |> List.map fst
 
         let argTys =
             witnessArgTys
-            @ paramTys
+            @ argTys
             @ (match retTy with
                | Some t when full -> [ t ]
                | _ -> [])
@@ -218,58 +210,7 @@ module internal XmlDocSignatures =
         let args = XmlDocArgsEnc g (parentTypars, methTypars) argTys
         let arity = List.length methTypars
         let genArity = if arity = 0 then "" else sprintf "``%d" arity
-
-        struct {|
-            BaseSig = prefix + prependPath path name + genArity + args
-            Prefix = prefix
-            Name = name
-            Typars = (parentTypars, methTypars)
-            ParamCount = paramTys.Length
-            RetTy = retTy
-        |}
-
-    let private returnTypeOverloads =
-        System.Runtime.CompilerServices.ConditionalWeakTable<Entity, HashSet<Val>>()
-
-    // Computed once per type: pairwise checks are quadratic, and types can have thousands of same-name overloads.
-    let private isReturnTypeOverload g (v: Val) =
-        let overloadsOf (tycon: Entity) =
-            let overloads = HashSet<Val>(HashIdentity.Reference)
-
-            for KeyValue(_, vrefs) in tycon.MembersOfFSharpTyconByName do
-                if vrefs.Length > 1 then
-                    for _, sameSig in
-                        vrefs
-                        |> List.map (fun vref -> vref.Deref, xmlDocSigParts g false "" vref.Deref)
-                        |> List.groupBy (fun (_, p) -> p.BaseSig) do
-                        if
-                            sameSig
-                            |> List.distinctBy (fun (_, p) -> XmlDocRetTyEnc g p.Typars p.RetTy)
-                            |> List.length > 1
-                        then
-                            for v, _ in sameSig do
-                                overloads.Add v |> ignore
-
-            overloads
-
-        v.IsMember
-        && not v.IsExtensionMember
-        && returnTypeOverloads.GetValue(v.MemberApparentEntity.Deref, overloadsOf).Contains v
-
-    let XmlDocSigOfVal g full path (v: Val) =
-        let p = xmlDocSigParts g full path v
-
-        // Must agree with GetXmlDocSigOfMethInfo for F# assemblies compiled with --nointerfacedata.
-        let isConversionOp =
-            IsConversionOpName p.Name
-            && not v.IsInstanceMember
-            && (snd p.Typars).IsEmpty
-            && p.ParamCount = 1
-
-        if not full && p.Prefix = "M:" && (isConversionOp || isReturnTypeOverload g v) then
-            p.BaseSig + XmlDocRetTyEnc g p.Typars p.RetTy
-        else
-            p.BaseSig
+        prefix + prependPath path name + genArity + args
 
     let BuildXmlDocSig prefix path = prefix + List.fold prependPath "" path
 
