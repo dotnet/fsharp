@@ -160,3 +160,17 @@ let ``GraphBuilder with chained AddDependentNode calls`` () =
     // Check new values
     Assert.Equal(CaseB "2", graph.GetValue(2))
     Assert.Equal(CaseA 4, graph.GetValue(3))
+
+[<Fact>]
+let ``Thread-safe graph returns edges that later changes do not affect`` () =
+    let graph = LockOperatedDependencyGraph<int, int>() :> IThreadSafeDependencyGraph<_, _>
+    graph.AddOrUpdateNode(1, 1)
+    graph.AddOrUpdateNode(2, [ 1 ], Seq.sum)
+    let dependents = graph.GetDependentsOf 1
+    let dependencies = graph.GetDependenciesOf 2
+
+    graph.AddOrUpdateNode(3, [ 1 ], Seq.sum)
+    graph.AddDependency(2, 3)
+
+    Assert.Equal<int>([ 2 ], dependents)
+    Assert.Equal<int>([ 1 ], dependencies)

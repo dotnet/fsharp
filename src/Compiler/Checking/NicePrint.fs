@@ -2563,6 +2563,9 @@ module TastDefinitionPrinting =
             let xs = List.map (mkLocalEntityRef >> layoutTyconDefn denv infoReader ad m false false) t
             aboveListL (x :: xs)
 
+    /// The members of a type are printed with the type, though the module holds them too.
+    let isModuleVal (v: Val) = not v.IsCompilerGenerated && Option.isNone v.MemberInfo && not (v.LogicalName.StartsWithOrdinal("doval@"))
+
     let rec fullPath (mspec: ModuleOrNamespace) acc =
         if mspec.IsNamespace then
             match mspec.ModuleOrNamespaceType.ModuleAndNamespaceDefinitions |> List.tryHead with
@@ -2635,14 +2638,24 @@ module TastDefinitionPrinting =
                 |> QueueList.toList
                 |> List.map (fun entity -> layoutEntityDefn denv infoReader ad m (mkLocalEntityRef entity))
 
-        let valLs =
-            if mspec.IsNamespace then []
+        let valsAndMembers =
+            if mspec.IsNamespace then [||]
             else
                 mspec.ModuleOrNamespaceType.AllValsAndMembers
-                |> QueueList.toList
-                |> List.filter shouldShow
-                |> List.sortBy (fun v -> v.DisplayNameCore)
-                |> List.map (mkLocalValRef >> PrintTastMemberOrVals.prettyLayoutOfValOrMemberNoInst denv infoReader)
+                |> Seq.filter shouldShow
+                |> Seq.sortBy _.DisplayNameCore
+                |> Seq.toArray
+
+        let valLs =
+            [
+                for v in valsAndMembers do
+                    if v.IsExtensionMember then
+                        layoutExtensionMember denv infoReader (mkLocalValRef v)
+
+                for v in valsAndMembers do
+                    if isModuleVal v then
+                        PrintTastMemberOrVals.prettyLayoutOfValOrMemberNoInst denv infoReader (mkLocalValRef v)
+            ]
 
         if List.isEmpty entityLs && List.isEmpty valLs then
             headerL
@@ -2706,7 +2719,7 @@ module InferredSigPrinting =
         let rec imdefsL denv x = aboveListL (x |> List.map (imdefL denv))
 
         and imdefL denv x =
-            let filterVal (v: Val) = not v.IsCompilerGenerated && Option.isNone v.MemberInfo && not (v.LogicalName.StartsWithOrdinal("doval@"))
+            let filterVal = TastDefinitionPrinting.isModuleVal
             let filterExtMem (v: Val) = v.IsExtensionMember
 
             match x with
