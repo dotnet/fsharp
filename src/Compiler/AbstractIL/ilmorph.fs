@@ -173,13 +173,14 @@ let cnamedarg_ty2ty (_, fFormal as fs) ((nm, ty, isProp, elem): ILAttributeNamed
     (nm, fFormal ty, isProp, celem_ty2ty fs elem)
 
 /// Morph an attribute whose values are morphed by 'fActual' and whose signature, including the types of its
-/// enum arguments, is morphed by 'fFormal'.
-let cattr_ty2ty_formal (fActual, fFormal as fs) (c: ILAttribute) =
+/// enum arguments, is morphed by 'fFormal'. Types decoded from the attribute data are first passed to 'fData'.
+let cattr_ty2ty_formal fData (fActual, fFormal) (c: ILAttribute) =
     let meth = mspec_ty2ty (fActual, (fun _ -> fFormal)) c.Method
     // dev11 M3 defensive coding: if anything goes wrong with attribute decoding or encoding, then back out.
     if morphCustomAttributeData then
         try
             let elems, namedArgs = decodeILAttribData c
+            let fs = (fData >> fActual, fData >> fFormal)
             let elems = elems |> List.map (celem_ty2ty fs)
             let namedArgs = namedArgs |> List.map (cnamedarg_ty2ty fs)
             mkILCustomAttribMethRef (meth, elems, namedArgs)
@@ -188,7 +189,7 @@ let cattr_ty2ty_formal (fActual, fFormal as fs) (c: ILAttribute) =
     else
         c.WithMethod(meth)
 
-let cattr_ty2ty f c = cattr_ty2ty_formal (f, f) c
+let cattr_ty2ty f c = cattr_ty2ty_formal id (f, f) c
 
 let cattrs_ty2ty fAttr (cs: ILAttributes) =
     mkILCustomAttrs (List.map fAttr (cs.AsList()))
@@ -447,11 +448,17 @@ let morphILTypeRefsInILModuleMemoized isInKnownSet f modul =
     let fTy = Tables.memoize (morphILTypeRefsInILType f)
     morphILTypeInILModule isInKnownSet (fun _ _ _ ty -> fTy ty) modul
 
-/// Attribute data names a nested type 'A+B' without enclosing types, unlike a type reference to it.
-let nestedILTypeRefOfAttribData (tref: ILTypeRef) =
+/// Attribute data names a nested type 'A+B' without enclosing types, and an enum type without an assembly name in
+/// the primary assembly, unlike a type reference to the same type in this module.
+let localILTypeRefOfAttribData (tref: ILTypeRef) =
+    let scope =
+        match tref.Scope with
+        | ILScopeRef.PrimaryAssembly -> ILScopeRef.Local
+        | scope -> scope
+
     match tref.Enclosing, tref.Name.Split '+' with
-    | [], names when names.Length > 1 -> ILTypeRef.Create(tref.Scope, List.ofArray names[.. names.Length - 2], Array.last names)
-    | _ -> tref
+    | [], names when names.Length > 1 -> ILTypeRef.Create(scope, List.ofArray names[.. names.Length - 2], Array.last names)
+    | enclosing, _ -> ILTypeRef.Create(scope, enclosing, tref.Name)
 
 let morphILTypesInILTypeDef isInKnownSet (fActual: ILType -> ILType) (fFormalOfMemberOwner: ILTypeRef -> ILType -> ILType) tdef =
     let fFormal _instr (memberRef: formal_scopeCtxt) =
@@ -461,11 +468,10 @@ let morphILTypesInILTypeDef isInKnownSet (fActual: ILType -> ILType) (fFormalOfM
 
     let fInstr = morphILTypesInILInstr ((fun _ -> fActual), fFormal)
 
-    let nested = morphILTypeRefsInILType nestedILTypeRefOfAttribData
+    let fData = morphILTypeRefsInILType localILTypeRefOfAttribData
 
     let mkAttr _ (attr: ILAttribute) =
-        let fFormal = fFormalOfMemberOwner attr.Method.MethodRef.DeclaringTypeRef
-        cattr_ty2ty_formal (nested >> fActual, nested >> fFormal) attr
+        cattr_ty2ty_formal fData (fActual, fFormalOfMemberOwner attr.Method.MethodRef.DeclaringTypeRef) attr
 
     let fMethodDefs _ =
         mdefs_ty2ty_ilmbody2ilmbody mkAttr ((fun _ -> fActual), (fun _ -> ilmbody_instr2instr_ty2ty (fInstr, fActual)))

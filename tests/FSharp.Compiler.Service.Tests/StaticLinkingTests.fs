@@ -18,7 +18,7 @@ let enumOf copy = mkILNonGenericValueTy (mkILTyRefInTyRef (copy, "E"))
 let retargetToOwnCopy =
     Morphs.morphILTypeRefsInILType (fun tref ->
         if tref = lastCopy then ownCopy
-        elif tref.Enclosing = [ lastCopy.Name ] then mkILTyRefInTyRef (ownCopy, tref.Name)
+        elif tref.Scope = ILScopeRef.Local && tref.Enclosing = [ lastCopy.Name ] then mkILTyRefInTyRef (ownCopy, tref.Name)
         else tref)
 
 let retargetOfOwner (owner: ILTypeRef) =
