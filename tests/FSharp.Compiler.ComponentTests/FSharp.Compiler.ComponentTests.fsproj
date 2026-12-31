@@ -300,6 +300,7 @@
     <Compile Include="Misc.fs" />
     <Compile Include="Optimizations\TaskCEUnitPropertyAccess.fs" />
     <Compile Include="Optimizations\InlineIfLambdaEtaFloat.fs" />
+    <Compile Include="Optimizations\EvaluationOrder.fs" />
     <Compile Include="EmittedIL\operators\Operators.fs" />
     <Compile Include="EmittedIL\Platform\Platform.fs" />
     <Compile Include="EmittedIL\QueryExpressionStepping\QueryExpressionStepping.fs" />

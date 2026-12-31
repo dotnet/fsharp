@@ -1805,10 +1805,10 @@ and OpHasEffect context g m op tyargs =
     | TOp.ExnFieldGet (ecref, n) -> isExnFieldMutable ecref n
     | TOp.RefAddrGet _ -> false
     | TOp.AnonRecdGet _ -> true // conservative
-    | TOp.ValFieldGet rfref ->
+    | TOp.ValFieldGet rfref
+    | TOp.ValFieldGetAddr (rfref, _) ->
         rfref.RecdField.IsMutable
         || (TyconRefAllowsNull g rfref.TyconRef = Some true)
-    | TOp.ValFieldGetAddr (rfref, _readonly) -> rfref.RecdField.IsMutable
     | TOp.UnionCaseFieldGetAddr _ -> false // union case fields are immutable
     | TOp.LValueOp (LAddrOf _, _) -> false // addresses of values are always constants
     | TOp.UnionCaseFieldSet _
@@ -2042,11 +2042,12 @@ let TryEliminateBinding cenv env bind e2 _m =
          // Bug 6311: a special case of nested elimination of locals (which really should be handled more generally)
          // 'let x = e in op[op[x;arg2];arg3]' --> op[op[e;arg2];arg3]
          // 'let x = e in op[op[arg1;x];arg3]' --> op[op[arg1;e];arg3] when arg1 has no side effects etc.
-         // 'let x = e in op[op[arg1;arg2];x]' --> op[op[arg1;arg2];e] when arg1, arg2 have no side effects etc.
+         // 'let x = e in op[op[arg1;arg2];x]' --> op[op[arg1;arg2];e] when arg1, arg2 have no side effects etc. and the inner op or e has none
          | Expr.Op (c1, tyargs1, [DebugPoints(Expr.Op (c2, tyargs2, [arg1;arg2], m2), recreate1);arg3], m1) ->
              match GetImmediateUseContext [] [arg1;arg2;arg3] with
              | Some([], [arg2;arg3]) -> Some (Expr.Op (c1, tyargs1, [Expr.Op (c2, tyargs2, [e1;arg2], m2) |> recreate1; arg3], m1) |> recreate0)
              | Some([arg1], [arg3]) -> Some (Expr.Op (c1, tyargs1, [Expr.Op (c2, tyargs2, [arg1;e1], m2) |> recreate1; arg3], m1) |> recreate0)
+             | Some([_;_], []) when OpHasEffect (effectContextOf cenv) g m2 c2 tyargs2 && ExprHasEffect (effectContextOf cenv) g e1 -> None
              | Some([arg1;arg2], []) -> Some (Expr.Op (c1, tyargs1, [Expr.Op (c2, tyargs2, [arg1;arg2], m2) |> recreate1; e1], m1) |> recreate0)
              | Some _ -> error(InternalError("unexpected return pattern from GetImmediateUseContext", m1))
              | None -> None
