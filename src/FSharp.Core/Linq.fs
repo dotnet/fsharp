@@ -39,7 +39,10 @@ module LeafExpressionConverter =
             /// value: nothing is written between the place of the 'let' and the place of a read.
             substituteLets : bool
             /// The variables of the lets around, as opposed to the parameters of the lambdas around
-            letVariables : ParameterExpression list }
+            letVariables : ParameterExpression list
+            /// Operators on enums stay nodes on the enum type that name the F# operator. LINQ providers read
+            /// this shape in the trees of 'query'.
+            keepEnumOperators : bool }
     let asExpr x = (x :> Expression)
 
     let isNamedType(typ:Type) = not (typ.IsArray || typ.IsByRef || typ.IsPointer)
@@ -1269,7 +1272,7 @@ module LeafExpressionConverter =
         let e = ConvExprToLinqInContext env x
         if linqExpressionsCondition e.Type then
             exprErasedConstructor(e, null) |> asExpr
-        elif e.Type.IsEnum then
+        elif e.Type.IsEnum && not env.keepEnumOperators then
             onUnderlyingType e.Type (fun typ -> exprErasedConstructor(Expression.Convert(e, typ), operatorMethod (linqExpressionsCondition typ) fallback [| typ; typ |]) |> asExpr)
         else
             exprErasedConstructor(e, operatorMethod false fallback [| getNonNullableType x.Type; getNonNullableType inp.Type |]) |> asExpr
@@ -1283,7 +1286,7 @@ module LeafExpressionConverter =
         let isBuiltIn typ = typ = e2.Type && isLinqExpressionsSimpleShift typ e2.Type
         if isBuiltIn e1.Type then
             exprErasedConstructor(e1, e2, null) |> asExpr
-        elif e1.Type.IsEnum then
+        elif e1.Type.IsEnum && not env.keepEnumOperators then
             onUnderlyingType e1.Type (fun typ -> exprErasedConstructor(Expression.Convert(e1, typ), e2, operatorMethod (isBuiltIn typ) fallback [| typ; e2.Type; typ |]) |> asExpr)
         else
             exprErasedConstructor(e1, e2, operatorMethod false fallback [| getNonNullableType x1.Type; getNonNullableType x2.Type; getNonNullableType inp.Type |]) |> asExpr
@@ -1296,7 +1299,7 @@ module LeafExpressionConverter =
         let e2 = if addConvertRight then Expression.Convert(e2, typedefof<Nullable<int>>.MakeGenericType [| e2.Type |]) |> asExpr else e2
         if e1.Type = e2.Type && linqExpressionsCondition e1.Type then
             exprErasedConstructor(e1, e2, null) |> asExpr
-        elif e1.Type = e2.Type && e1.Type.IsEnum then
+        elif e1.Type = e2.Type && e1.Type.IsEnum && not env.keepEnumOperators then
             onUnderlyingType e1.Type (fun typ -> exprErasedConstructor(Expression.Convert(e1, typ), Expression.Convert(e2, typ), operatorMethod (linqExpressionsCondition typ) fallback [| typ; typ; typ |]) |> asExpr)
         else
             exprErasedConstructor(e1, e2, operatorMethod false fallback [| getNonNullableType x1.Type; getNonNullableType x2.Type; getNonNullableType inp.Type |]) |> asExpr
@@ -1358,19 +1361,20 @@ module LeafExpressionConverter =
         //printf "** Expression .Parameter(%a, %a)\n" output_any ty output_any nm
         Expression.Parameter(v.Type, v.Name)
 
-    let ConvExprToLinq (e: Expr) =
-        ConvExprToLinqInContext { varEnv = Map.empty; inExpressionLambda = false; substituteLets = false; letVariables = [] } e
+    let ConvExprToLinq keepEnumOperators (e: Expr) =
+        ConvExprToLinqInContext { varEnv = Map.empty; inExpressionLambda = false; substituteLets = false; letVariables = []; keepEnumOperators = keepEnumOperators } e
 
-    let QuotationToExpression (e: Expr) = ConvExprToLinq e
+    let QuotationToExpression (e: Expr) = ConvExprToLinq false e
+    let QueryQuotationToExpression (e: Expr) = ConvExprToLinq true e
     let QuotationToLambdaExpression (e: Microsoft.FSharp.Quotations.Expr<'T>) =
         let substituteLets = replacesLets () && not (hasStatements e)
-        ConvExprToLinqInContext { varEnv = Map.empty; inExpressionLambda = true; substituteLets = substituteLets; letVariables = [] } e :?> Expression<'T>
+        ConvExprToLinqInContext { varEnv = Map.empty; inExpressionLambda = true; substituteLets = substituteLets; letVariables = []; keepEnumOperators = false } e :?> Expression<'T>
 
     // This contorted compilation is used because LINQ's "Compile" is only allowed on lambda expressions, and LINQ
     // provides no other way to evaluate the expression.
     //
     // REVIEW: It is possible it is just better to interpret the expression in many common cases, e.g. property-gets, values etc.
-    let EvaluateQuotation (e: Expr) : objnull =
+    let EvaluateWith (convert: Expr -> Expression) (e: Expr) : objnull =
 #if FX_NO_QUOTATIONS_COMPILE
        raise (new NotSupportedException())
 #else
@@ -1380,7 +1384,7 @@ module LeafExpressionConverter =
        let ty = e.Type
        // Helper to compile and invoke a delegate, re-raising inner exceptions
        let compileAndInvoke (delegateExpr: Expr) =
-           let linqExpr = ConvExprToLinq delegateExpr :?> LambdaExpression
+           let linqExpr = convert delegateExpr :?> LambdaExpression
            let d = linqExpr.Compile()
            try
                d.DynamicInvoke [| box () |]
@@ -1398,3 +1402,6 @@ module LeafExpressionConverter =
            let unitVar = new Var("unit", typeof<unit>)
            compileAndInvoke (Expr.NewDelegate(Expression.GetFuncType([|typeof<unit>; ty|]), [unitVar], e))
 #endif
+
+    let EvaluateQuotation (e: Expr) = EvaluateWith QuotationToExpression e
+    let EvaluateQueryQuotation (e: Expr) = EvaluateWith QueryQuotationToExpression e

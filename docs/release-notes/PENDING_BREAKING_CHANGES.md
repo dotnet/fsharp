@@ -55,15 +55,19 @@ a.Equals(b)  // Was: false, Now: true
 ### Bitwise, shift and arithmetic operators on enums use the underlying type
 
 ```fsharp
-<@ access &&& Access.Write @>
-// Was: And(access, Access.Write), with the method BitwiseAndDynamic
-// Now: Convert(And(Convert(access, Int32), Convert(Access.Write, Int32)), Access)
+db.Users.Where(fun u -> u.Access &&& Access.Write = Access.Write)
+// Was: And(u.Access, Access.Write), with the method BitwiseAndDynamic
+// Now: Convert(And(Convert(u.Access, Int32), Convert(Access.Write, Int32)), Access)
 ```
+
+Quotations converted with `LeafExpressionConverter` change in the same way. `query { }` keeps the old node.
 
 **Migration:**
 ```csharp
 // Old: if (node is BinaryExpression { Method.Name: "BitwiseAndDynamic" })
-// New: if (node is UnaryExpression { NodeType: ExpressionType.Convert, Operand: BinaryExpression { NodeType: ExpressionType.And } })
+// New: if (node is BinaryExpression { Method.Name: "BitwiseAndDynamic" } // query { }
+//          || (node is UnaryExpression { NodeType: ExpressionType.Convert, Type.IsEnum: true, Operand: BinaryExpression { NodeType: ExpressionType.And } op } convert
+//              && op.Type == Enum.GetUnderlyingType(convert.Type)))
 ```
 
 ### Nullary union cases use their static property

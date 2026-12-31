@@ -90,4 +90,9 @@ module LeafExpressionConverter =
     val internal (|SpecificCallToMethod|_|):
         RuntimeMethodHandle -> (Expr -> (Expr option * Reflection.MethodInfo * Expr list) option)
 
+    /// The conversion of the quotations of 'query'
+    val internal QueryQuotationToExpression: Expr -> Expression
+
+    val internal EvaluateQueryQuotation: Expr -> objnull
+
     val internal replacesLets: unit -> bool

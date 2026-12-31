@@ -581,8 +581,19 @@ module EnumOperatorTests =
     [<Flags>]
     type ByteAccess = Read = 1uy | Write = 2uy
 
+    type IntLevel = Zero = 0 | Two = 2 | Max = 0x7fffffff
+    type ByteLevel = Zero = 0uy | Two = 2uy | Max = 255uy
+    type SByteLevel = Zero = 0y | Two = 2y | Max = 127y
+
     let private checkEval (expected: 'T) (q: Expr<'T>) =
         Assert.Equal<'T>(expected, LeafExpressionConverter.EvaluateQuotation q |> unbox<'T>)
+
+    let private checkEvalLevel (expected: 'U) (q: Expr<'T>) =
+        checkEval (LanguagePrimitives.EnumOfValue<'U, 'T> expected) q
+
+    let private checkEvalThrows<'Exn when 'Exn :> exn> (qs: Expr list) =
+        for q in qs do
+            Assert.Throws<'Exn>(fun () -> LeafExpressionConverter.EvaluateQuotation q |> ignore) |> ignore
 
     [<Fact>]
     let ``Bitwise operators on enums evaluate`` () =
@@ -602,6 +613,44 @@ module EnumOperatorTests =
         checkEval ByteAccess.Read <@ Checked.(-) ByteAccess.Write ByteAccess.Read @>
 
     [<Fact>]
+    let ``Multiplication, division, remainder and checked operators on enums evaluate`` () =
+        checkEvalLevel -2 <@ IntLevel.Max * IntLevel.Two @>
+        checkEvalLevel 0x3fffffff <@ IntLevel.Max / IntLevel.Two @>
+        checkEvalLevel 1 <@ IntLevel.Max % IntLevel.Two @>
+        checkEvalLevel 4 <@ Checked.(+) IntLevel.Two IntLevel.Two @>
+        checkEvalLevel 4 <@ Checked.(*) IntLevel.Two IntLevel.Two @>
+        checkEvalLevel 254uy <@ ByteLevel.Max * ByteLevel.Two @>
+        checkEvalLevel 127uy <@ ByteLevel.Max / ByteLevel.Two @>
+        checkEvalLevel 1uy <@ ByteLevel.Max % ByteLevel.Two @>
+        checkEvalLevel 4uy <@ Checked.(+) ByteLevel.Two ByteLevel.Two @>
+        checkEvalLevel 4uy <@ Checked.(*) ByteLevel.Two ByteLevel.Two @>
+        checkEvalLevel -2y <@ SByteLevel.Max * SByteLevel.Two @>
+        checkEvalLevel 63y <@ SByteLevel.Max / SByteLevel.Two @>
+        checkEvalLevel 1y <@ SByteLevel.Max % SByteLevel.Two @>
+        checkEvalLevel 4y <@ Checked.(+) SByteLevel.Two SByteLevel.Two @>
+        checkEvalLevel 4y <@ Checked.(*) SByteLevel.Two SByteLevel.Two @>
+
+    [<Fact>]
+    let ``Division and remainder by zero on enums throw`` () =
+        checkEvalThrows<DivideByZeroException>
+            [ <@@ IntLevel.Two / IntLevel.Zero @@>
+              <@@ IntLevel.Two % IntLevel.Zero @@>
+              <@@ ByteLevel.Two / ByteLevel.Zero @@>
+              <@@ ByteLevel.Two % ByteLevel.Zero @@>
+              <@@ SByteLevel.Two / SByteLevel.Zero @@>
+              <@@ SByteLevel.Two % SByteLevel.Zero @@> ]
+
+    [<Fact>]
+    let ``Checked operators on enums throw on overflow`` () =
+        checkEvalThrows<OverflowException>
+            [ <@@ Checked.(+) IntLevel.Max IntLevel.Two @@>
+              <@@ Checked.(*) IntLevel.Max IntLevel.Two @@>
+              <@@ Checked.(+) ByteLevel.Max ByteLevel.Two @@>
+              <@@ Checked.(*) ByteLevel.Max ByteLevel.Two @@>
+              <@@ Checked.(+) SByteLevel.Max SByteLevel.Two @@>
+              <@@ Checked.(*) SByteLevel.Max SByteLevel.Two @@> ]
+
+    [<Fact>]
     let ``Bitwise operator on enums converts to the underlying type and back`` () =
         let lambda = LeafExpressionConverter.QuotationToLambdaExpression <@ Func<Access, Access>(fun a -> a &&& Access.Write) @>
         let result = Assert.IsType<UnaryExpression>(lambda.Body, exactMatch = false)
@@ -610,15 +659,34 @@ module EnumOperatorTests =
         Assert.Equal((ExpressionType.And, typeof<int>), (operation.NodeType, operation.Type))
         Assert.Null operation.Method
 
+    let private accesses = [ Access.Read ||| Access.Write; Access.Read ].AsQueryable()
+
+    /// The body of the lambda that the last call of the query passes to the provider
+    let private lastLambdaBody (queryable: IQueryable<Access>) =
+        let call = queryable.Expression :?> MethodCallExpression
+        ((call.Arguments.[1] :?> UnaryExpression).Operand :?> LambdaExpression).Body
+
     [<Fact>]
-    let ``Query over IQueryable filters on an enum flag`` () =
-        let users = [ "Ann", (Access.Read ||| Access.Write); "Bob", Access.Read ].AsQueryable()
+    let ``Method syntax filters on an enum flag and uses the underlying type`` () =
+        let writers = accesses.Where(fun access -> access &&& Access.Write = Access.Write)
+        Assert.Equal<Access list>([ Access.Read ||| Access.Write ], Seq.toList writers)
 
-        let writers =
-            query {
-                for (name, access) in users do
-                    where (access &&& Access.Write = Access.Write)
-                    select name
-            }
+        let comparison = Assert.IsType<BinaryExpression>(lastLambdaBody writers, exactMatch = false)
+        Assert.Equal((ExpressionType.Convert, typeof<Access>), (comparison.Left.NodeType, comparison.Left.Type))
 
-        Assert.Equal<string list>([ "Ann" ], Seq.toList writers)
+    [<Fact>]
+    let ``Query keeps operators on the enum type`` () =
+        let check nodeType methodName queryable =
+            let body = lastLambdaBody queryable
+
+            let operator =
+                match body with
+                | :? BinaryExpression as binary -> binary.Method
+                | body -> (body :?> UnaryExpression).Method
+
+            Assert.Equal((nodeType, typeof<Access>), (body.NodeType, body.Type))
+            Assert.Equal(methodName, operator.Name)
+
+        check ExpressionType.And "BitwiseAndDynamic" (query { for access in accesses do select (access &&& Access.Write) })
+        check ExpressionType.Not "LogicalNotDynamic" (query { for access in accesses do select ~~~access })
+        check ExpressionType.LeftShift "LeftShiftDynamic" (query { for access in accesses do select (access <<< 1) })
