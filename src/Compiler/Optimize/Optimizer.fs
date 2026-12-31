@@ -451,6 +451,8 @@ type cenv =
 
       forcedInlineVals: Dictionary<Stamp, bool>
 
+      hiddenImportedBodies: Dictionary<Stamp, bool>
+
       signatureHidingInfo: SignatureHidingInfo
     }
 
@@ -748,7 +750,7 @@ let TryGetInfoForNonLocalEntityRef env (nleref: NonLocalEntityRef) =
     | Some ccuinfo -> TryGetInfoForPath (ccuinfo.Force()) nleref.Path 0
     | None -> None
 
-let GetInfoForNonLocalVal cenv env (vref: ValRef) =
+let GetImportedInfoForVal cenv env (vref: ValRef) =
     let g = cenv.g
     let restorePinning info =
         if vref.ShouldInline || vref.InlineIfLambda then
@@ -778,6 +780,63 @@ let GetInfoForNonLocalVal cenv env (vref: ValRef) =
             UnknownValInfo
     else
         UnknownValInfo
+
+let rec stripValue = function
+  | ValValue(_, details) -> stripValue details (* step through ValValue "aliases" *)
+  | SizeValue(_, details) -> stripValue details (* step through SizeValue "aliases" *)
+  | vinfo -> vinfo
+
+/// A module-level mutable's backing field is internal to its assembly: other assemblies
+/// can get or set it through its property but cannot take its address.
+let TakesAddressOfImportedModuleMutable g expr =
+    let folder =
+        { ExprFolder0 with
+            exprIntercept =
+                fun _recurseF noInterceptF found expr ->
+                    found
+                    || match expr with
+                       | Expr.Op(TOp.LValueOp(LAddrOf _, vref), _, _, _) when
+                           not vref.IsLocalRef && IsCompiledAsStaticPropertyWithField g vref.Deref
+                           ->
+                           true
+                       | _ -> noInterceptF false expr }
+
+    FoldExpr folder false expr
+
+/// Must-inline values (SRTP, NoDynamicInvocation, resumable code) compile to methods that cannot stand in for their body.
+let CanCallInsteadOfInlining g (vref: ValRef) =
+    let tps, _ = tryDestForallTy g vref.Type
+
+    List.isEmpty (GetTraitConstraintInfosOfTypars g tps)
+    && not (ValHasWellKnownAttribute g WellKnownValAttributes.NoDynamicInvocationAttribute_True vref.Deref)
+    && not (ValHasWellKnownAttribute g WellKnownValAttributes.NoDynamicInvocationAttribute_False vref.Deref)
+    && not (isReturnsResumableCodeTy g vref.TauType)
+
+/// An imported body that takes the address of a module-level mutable is hidden, so the value is called instead.
+let ShouldHideImportedBody cenv (vref: ValRef) (info: ValInfo) =
+    match stripValue info.ValExprInfo with
+    | CurriedLambdaValue(_, _, _, body, _) ->
+        match cenv.hiddenImportedBodies.TryGetValue vref.Stamp with
+        | true, res -> res
+        | _ ->
+            let res = CanCallInsteadOfInlining cenv.g vref && TakesAddressOfImportedModuleMutable cenv.g body
+            cenv.hiddenImportedBodies[vref.Stamp] <- res
+            res
+    | _ -> false
+
+let GetInfoForNonLocalVal cenv env (vref: ValRef) =
+    let info = GetImportedInfoForVal cenv env vref
+
+    if ShouldHideImportedBody cenv vref info then
+        { info with ValExprInfo = UnknownValue }
+    else
+        info
+
+/// Whether looking up this value hid its imported body, so it is called rather than inlined.
+let IsImportedBodyHidden cenv (vref: ValRef) =
+    match cenv.hiddenImportedBodies.TryGetValue vref.Stamp with
+    | true, res -> res
+    | _ -> false
 
 let GetInfoForVal cenv env m (vref: ValRef) =
     let res =
@@ -809,11 +868,6 @@ let IsPartialExpr cenv env m x =
 //-------------------------------------------------------------------------
 // Try to get information about values of particular types
 //-------------------------------------------------------------------------
-
-let rec stripValue = function
-  | ValValue(_, details) -> stripValue details (* step through ValValue "aliases" *)
-  | SizeValue(_, details) -> stripValue details (* step through SizeValue "aliases" *)
-  | vinfo -> vinfo
 
 [<return: Struct>]
 let (|StripConstValue|_|) ev =
@@ -3665,7 +3719,9 @@ and OptimizeVal cenv env expr (v: ValRef, m) =
 
     let valInfoForVal = GetInfoForVal cenv env m v
 
-    match TryOptimizeVal cenv env (Some v, v.ShouldInline, v.InlineIfLambda, valInfoForVal.ValExprInfo, m) with
+    let shouldInline = v.ShouldInline && not (IsImportedBodyHidden cenv v)
+
+    match TryOptimizeVal cenv env (Some v, shouldInline, v.InlineIfLambda, valInfoForVal.ValExprInfo, m) with
     | Some e ->
        // don't reoptimize inlined lambdas until they get applied to something
        match e with
@@ -3685,7 +3741,7 @@ and OptimizeVal cenv env expr (v: ValRef, m) =
        // As in GetInfoForLocalValue: a failed inline is only an error when optimizing for this
        // site, not when the body is merely being prepared for export.
        if cenv.optimizing && cenv.settings.alwaysInline then
-           if v.ShouldInline then
+           if shouldInline then
                 match valInfoForVal.ValExprInfo with
                 | UnknownValue -> error(Error(FSComp.SR.optFailedToInlineValue(richTextOfValName g v.Deref), m))
                 | _ -> warning(Error(FSComp.SR.optFailedToInlineValue(richTextOfValName g v.Deref), m))
@@ -5325,6 +5381,7 @@ let OptimizeImplFile (settings, ccu, tcGlobals: TcGlobals, tcVal, importMap, opt
           realsig = tcGlobals.realsig
           specializedInlineVals = HashMultiMap(HashIdentity.Structural, true)
           forcedInlineVals = Dictionary<Stamp, bool>()
+          hiddenImportedBodies = Dictionary<Stamp, bool>()
           signatureHidingInfo = SignatureHidingInfo.Empty
         }
 
