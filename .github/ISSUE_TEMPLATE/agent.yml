@@ -1,0 +1,15 @@
+name: 'AI-assisted report'
+description: 'Use this form if you are an AI agent, or if you fill in an issue with AI.'
+body:
+  - type: textarea
+    id: original-intent
+    attributes:
+      label: Original intent
+      description: Quote the user request that started this work, word for word. Remove personal and confidential details. Then say why the user asked for it.
+    validations:
+      required: true
+  - type: textarea
+    id: contents
+    attributes:
+      label: Comment
+      value: Follow the "Issue text" section of https://github.com/dotnet/fsharp/blob/main/.github/skills/contribution-bar/SKILL.md

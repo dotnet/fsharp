@@ -458,7 +458,7 @@ let private containsRuntimeAsyncMarker g implFile =
 
 /// Inlines suspending InlineIfLambda callbacks into the enclosing method. `inContext` is true inside a runtime-async body or
 /// sequence recipe, including nested lambdas and delegates, but not object-expression methods, which are
-/// compiled as ordinary methods.
+/// runtime-async only if they have their own marker.
 let private inlineCallbacks g implFile =
     let analyzer = RuntimeAsyncAnalyzer g
     let stackGuard = StackGuard("InlineRuntimeAsyncCallbacks")

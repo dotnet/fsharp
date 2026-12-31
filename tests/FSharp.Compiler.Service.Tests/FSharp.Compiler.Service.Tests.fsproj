@@ -50,6 +50,7 @@
     <Compile Include="MultiProjectAnalysisTests.fs" />
     <Compile Include="IncrementalBuilderRaceTests.fs" />
     <Compile Include="ReferenceStampProviderTests.fs" />
+    <Compile Include="FrameworkVersionLookupTests.fs" />
     <Compile Include="PerfTests.fs" />
     <Compile Include="InteractiveCheckerTests.fs" />
     <Compile Include="ExprTests.fs" />
@@ -63,6 +64,7 @@
     <Compile Include="XmlDocTests - Units of Measure.fs" />
     <Compile Include="RangeTests.fs" />
     <Compile Include="CompilerGlobalStateTests.fs" />
+    <Compile Include="StackGuardTests.fs" />
     <Compile Include="ConstraintSolverTests.fs" />
     <Compile Include="TooltipTests.fs" />
     <Compile Include="XmlDocInheritanceTests.fs" />
@@ -197,6 +199,7 @@
     <Compile Include="Tooltip\TooltipTests.Generics.fs" />
     <Compile Include="Tooltip\TooltipTests.Members.fs" />
     <Compile Include="Tooltip\TooltipTests.Modules.fs" />
+    <Compile Include="Tooltip\TooltipTests.Options.fs" />
     <Compile Include="Tooltip\TooltipTests.Properties.fs" />
     <Compile Include="Tooltip\TooltipTests.Queries.fs" />
     <Compile Include="Tooltip\TooltipTests.Records.fs" />
