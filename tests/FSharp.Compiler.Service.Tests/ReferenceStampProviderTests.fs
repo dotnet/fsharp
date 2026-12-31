@@ -183,24 +183,3 @@ let ``A project reference keeps its logical stamp whatever the provider answers`
 
             Assert.Equal(mainChecksBeforeLibChange + 1, mainChecks.Value)
         })
-
-#nowarn "57"
-
-[<Fact>]
-let ``The legacy builder the transparent compiler creates for NotifyFileChanged gets the provider`` () : Task =
-    let checker = FSharpChecker.Create(useTransparentCompiler = true)
-
-    withFixture checker (fun fixture ->
-        task {
-            let asked, recordAsk = recording ()
-
-            checker.SetReferenceStampProvider(fun path ->
-                recordAsk path
-                File.GetLastWriteTimeUtc path)
-
-            do! checker.NotifyFileChanged(fixture.MainFs, fixture.Options)
-
-            Assert.True(asked.ContainsKey fixture.LibDll)
-        })
-
-#warnon "57"

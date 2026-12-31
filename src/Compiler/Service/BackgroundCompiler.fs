@@ -4,6 +4,7 @@ open FSharp.Compiler.Text
 open FSharp.Compiler.BuildGraph
 
 open System
+open System.Collections.Concurrent
 open System.Diagnostics
 open System.IO
 open System.Runtime.CompilerServices
@@ -472,6 +473,10 @@ type internal BackgroundCompiler
             areSame = FSharpProjectOptions.AreSameForChecking,
             areSimilar = FSharpProjectOptions.UseSameProject
         )
+
+    /// When the host last notified of a change to each file. Referencing projects need it even if no builder took it.
+    let notifiedFileChanges =
+        ConcurrentDictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase)
 
     let tryGetBuilderNode options =
         lock gate (fun () -> incrementalBuildersCache.TryGet(AnyCallerThread, options))
@@ -971,11 +976,20 @@ type internal BackgroundCompiler
                         Activity.Tags.userOpName, userOpName
                     |]
 
-            let! builderOpt, _ = getOrCreateBuilder (options, userOpName)
+            let changeTime = DateTime.UtcNow
 
-            match builderOpt with
-            | None -> return ()
-            | Some builder -> do! builder.NotifyFileChanged(fileName, DateTime.UtcNow)
+            if useChangeNotifications then
+                notifiedFileChanges[fileName] <- changeTime
+
+            // Never create a builder here: hosts notify of every change of every file, and creating a builder checks all the
+            // projects the project references. A builder still being created reads the sources later. The one found may be
+            // of another version of the options, which getSimilarOrCreateBuilder can serve, and which may not have the file.
+            match lock gate (fun () -> incrementalBuildersCache.TryGetSimilar(AnyCallerThread, options)) with
+            | Some node ->
+                match node.TryPeekValue() with
+                | ValueSome(Some builder, _) when builder.ContainsFile fileName -> do! builder.NotifyFileChanged(fileName, changeTime)
+                | _ -> ()
+            | None -> ()
         }
 
     /// Fetch the check information from the background compiler (which checks w.r.t. the FileSystem API)
@@ -1276,7 +1290,16 @@ type internal BackgroundCompiler
         match tryGetBuilderNode options with
         | Some lazyWork ->
             match lazyWork.TryPeekValue() with
-            | ValueSome(Some builder, _) -> Some(builder.GetLogicalTimeStampForProject(cache))
+            | ValueSome(Some builder, _) ->
+                let mutable stamp = builder.GetLogicalTimeStampForProject(cache)
+
+                // A builder created after a notification does not have that change in its stamp
+                for sourceFile in options.SourceFiles do
+                    match notifiedFileChanges.TryGetValue sourceFile with
+                    | true, changeTime -> stamp <- max stamp changeTime
+                    | _ -> ()
+
+                Some stamp
             | _ -> None
         | _ -> None
 
@@ -1468,6 +1491,7 @@ type internal BackgroundCompiler
                 parseFileCache.Clear(ltok))
 
             incrementalBuildersCache.Clear(AnyCallerThread)
+            notifiedFileChanges.Clear()
             frameworkTcImportsCache.Clear())
 
     member _.DownsizeCaches() =
