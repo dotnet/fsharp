@@ -1358,14 +1358,14 @@ module internal MemberRepresentation =
     let layoutOfPath p =
         sepListL SepL.dot (List.map (tagNamespace >> wordL) p)
 
-    let displayPathSegment (s: string) =
-        if (TryDemangleGenericNameAndPos s).IsSome then
+    let displayPathSegment isModuleOrNamespace (s: string) =
+        if not isModuleOrNamespace && (TryDemangleGenericNameAndPos s).IsSome then
             s
         else
             NormalizeIdentifierBackticks s
 
-    let layoutOfDisplayPath p =
-        layoutOfPath (List.map displayPathSegment p)
+    let displayEntityPathSegment (e: EntityRef) =
+        displayPathSegment e.IsModuleOrNamespace e.DemangledModuleOrNamespaceName
 
     let fullNameOfParentOfPubPath (pp: PublicPath) =
         if pp.HasEmptyEnclosingPath then
@@ -1377,7 +1377,7 @@ module internal MemberRepresentation =
         if pp.HasEmptyEnclosingPath then
             ValueNone
         else
-            ValueSome(layoutOfDisplayPath pp.EnclosingCompilationPath.MangledPath)
+            ValueSome(layoutOfPath (List.map (displayPathSegment true) pp.EnclosingCompilationPath.MangledPath))
 
     let fullNameOfPubPath (pp: PublicPath) = textOfPath pp.FullPath
     let fullNameOfPubPathAsLayout (pp: PublicPath) = layoutOfPath (Array.toList pp.FullPath)
@@ -1392,7 +1392,19 @@ module internal MemberRepresentation =
         if nlr.Path.Length < 2 then
             ValueNone
         else
-            ValueSome(layoutOfDisplayPath (List.ofArray nlr.EnclosingMangledPath))
+            let path = nlr.EnclosingMangledPath
+
+            path
+            |> Array.mapi (fun i s ->
+                let isModuleOrNamespace =
+                    match NonLocalEntityRef(nlr.Ccu, path[..i]).TryDeref false with
+                    | ValueSome e -> e.IsModuleOrNamespace
+                    | ValueNone -> false
+
+                displayPathSegment isModuleOrNamespace s)
+            |> Array.toList
+            |> layoutOfPath
+            |> ValueSome
 
     let fullNameOfParentOfEntityRef eref =
         match eref with
@@ -1497,13 +1509,9 @@ module internal MemberRepresentation =
         | VRefLocal x ->
             match x.PublicPath, x.TryDeclaringEntity with
             | None, _ -> ValueNone
-            | Some _, Parent eref ->
-                ValueSome(fullNameOfEntityRefAsLayout (fun (e: EntityRef) -> displayPathSegment e.DemangledModuleOrNamespaceName) eref)
+            | Some _, Parent eref -> ValueSome(fullNameOfEntityRefAsLayout displayEntityPathSegment eref)
             | Some(ValPubPath(pp, _)), ParentNone -> ValueSome(fullNameOfPubPathAsLayout pp)
-        | VRefNonLocal nlr ->
-            ValueSome(
-                fullNameOfEntityRefAsLayout (fun (x: EntityRef) -> displayPathSegment x.DemangledModuleOrNamespaceName) nlr.EnclosingEntity
-            )
+        | VRefNonLocal nlr -> ValueSome(fullNameOfEntityRefAsLayout displayEntityPathSegment nlr.EnclosingEntity)
 
     let fullDisplayTextOfParentOfModRef eref = fullNameOfParentOfEntityRef eref
 

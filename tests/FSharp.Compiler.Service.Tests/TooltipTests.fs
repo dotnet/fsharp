@@ -1210,6 +1210,8 @@ module MyType =
 [<InlineData("Thing with space", "let r : R{caret} = { A = 1 }", "Full name: TestNs.``Thing with space``.R")>]
 [<InlineData("Thing` with space", "let x{caret} = 1", "Full name: TestNs.``Thing` with space``.x")>]
 [<InlineData("Thing` with space", "let r : R{caret} = { A = 1 }", "Full name: TestNs.``Thing` with space``.R")>]
+[<InlineData("Thing with space`1", "let x{caret} = 1", "Full name: TestNs.``Thing with space`1``.x")>]
+[<InlineData("Thing with space`1", "let r : R{caret} = { A = 1 }", "Full name: TestNs.``Thing with space`1``.R")>]
 [<InlineData("Thing with space", "let e : System.Collections.Generic.List<int>.Enumerator{caret} = Unchecked.defaultof<_>", "Full name: System.Collections.Generic.List`1.Enumerator<_>")>]
 let ``Tooltip full name escapes module names`` (moduleName: string, binding: string, expected: string) =
     getFullNameRemarks $"""
