@@ -447,6 +447,12 @@ let morphILTypeRefsInILModuleMemoized isInKnownSet f modul =
     let fTy = Tables.memoize (morphILTypeRefsInILType f)
     morphILTypeInILModule isInKnownSet (fun _ _ _ ty -> fTy ty) modul
 
+/// Attribute data names a nested type 'A+B' without enclosing types, unlike a type reference to it.
+let nestedILTypeRefOfAttribData (tref: ILTypeRef) =
+    match tref.Enclosing, tref.Name.Split '+' with
+    | [], names when names.Length > 1 -> ILTypeRef.Create(tref.Scope, List.ofArray names[.. names.Length - 2], Array.last names)
+    | _ -> tref
+
 let morphILTypesInILTypeDef isInKnownSet (fActual: ILType -> ILType) (fFormalOfMemberOwner: ILTypeRef -> ILType -> ILType) tdef =
     let fFormal _instr (memberRef: formal_scopeCtxt) =
         match memberRef with
@@ -455,8 +461,11 @@ let morphILTypesInILTypeDef isInKnownSet (fActual: ILType -> ILType) (fFormalOfM
 
     let fInstr = morphILTypesInILInstr ((fun _ -> fActual), fFormal)
 
+    let nested = morphILTypeRefsInILType nestedILTypeRefOfAttribData
+
     let mkAttr _ (attr: ILAttribute) =
-        cattr_ty2ty_formal (fActual, fFormalOfMemberOwner attr.Method.MethodRef.DeclaringTypeRef) attr
+        let fFormal = fFormalOfMemberOwner attr.Method.MethodRef.DeclaringTypeRef
+        cattr_ty2ty_formal (nested >> fActual, nested >> fFormal) attr
 
     let fMethodDefs _ =
         mdefs_ty2ty_ilmbody2ilmbody mkAttr ((fun _ -> fActual), (fun _ -> ilmbody_instr2instr_ty2ty (fInstr, fActual)))

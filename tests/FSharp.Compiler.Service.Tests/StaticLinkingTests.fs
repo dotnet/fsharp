@@ -1,3 +1,4 @@
+[<Xunit.Collection(nameof FSharp.Test.NotThreadSafeResourceCollection)>]
 module FSharp.Compiler.Service.Tests.StaticLinkingTests
 
 open Xunit
@@ -25,13 +26,14 @@ let retargetOfOwner (owner: ILTypeRef) =
 
 [<Fact>]
 let ``Attributes of a relocated copy keep the constructor signature of their owner`` () =
-    let sharedAttr =
+    let attrOf owner =
         mkILCustomAttribute (
-            sharedAttribute,
+            owner,
             [ enumOf lastCopy; PrimaryAssemblyILGlobals.typ_Type ],
-            [ ILAttribElem.Int32 2; ILAttribElem.Type(Some(mkILNonGenericBoxedTy lastCopy)) ],
+            [ ILAttribElem.Int32 2; ILAttribElem.Type(Some(mkILNonGenericBoxedTy (inner lastCopy))) ],
             [ ("Other", enumOf lastCopy, true, ILAttribElem.Int32 3) ]
         )
+    let sharedAttr = attrOf sharedAttribute
     let copyAttr copy = mkILTyRefInTyRef (copy, "CopyAttribute")
     let method =
         (mkILNonGenericStaticMethod ("M", ILMemberAccess.Public, [], mkILReturn ILType.Void, MethodBody.Abstract))
@@ -40,7 +42,7 @@ let ``Attributes of a relocated copy keep the constructor signature of their own
         mkILSimpleClass PrimaryAssemblyILGlobals
             (ownCopy.Name, ILTypeDefAccess.Public, mkILMethods [ method ], emptyILFields, emptyILTypeDefs,
              emptyILProperties, emptyILEvents,
-             mkILCustomAttrs [ sharedAttr; mkILCustomAttribute (copyAttr lastCopy, [ enumOf lastCopy ], [ ILAttribElem.Int32 2 ], []) ],
+             mkILCustomAttrs [ sharedAttr; attrOf (copyAttr lastCopy) ],
              ILTypeInit.BeforeField)
 
     Morphs.enableMorphCustomAttributeData ()
@@ -48,17 +50,21 @@ let ``Attributes of a relocated copy keep the constructor signature of their own
         try Morphs.morphILTypesInILTypeDef (fun _ -> false) retargetToOwnCopy retargetOfOwner tdef
         finally Morphs.disableMorphCustomAttributeData ()
 
+    let assertDecoded (attr: ILAttribute) (expectedOtherType: ILType) =
+        match decodeILAttribData attr with
+        | [ _; ILAttribElem.Type(Some typeOfValue) ], [ (_, otherType, _, _) ] ->
+            Assert.Equal((inner ownCopy).QualifiedName, typeOfValue.TypeRef.QualifiedName)
+            Assert.Equal(expectedOtherType.TypeRef.QualifiedName, otherType.TypeRef.QualifiedName)
+        | data -> failwith $"Unexpected attribute data %A{data}"
+
     let morphedCopyAttr = morphed.CustomAttrs.AsList()[1]
     Assert.Equal(copyAttr ownCopy, morphedCopyAttr.Method.MethodRef.DeclaringTypeRef)
-    Assert.Equal<ILType list>([ enumOf ownCopy ], morphedCopyAttr.Method.FormalArgTypes)
+    Assert.Equal<ILType list>([ enumOf ownCopy; PrimaryAssemblyILGlobals.typ_Type ], morphedCopyAttr.Method.FormalArgTypes)
+    assertDecoded morphedCopyAttr (enumOf ownCopy)
 
     for attr in [ morphed.CustomAttrs.AsList()[0]; (List.exactlyOne (morphed.Methods.AsList())).CustomAttrs.AsList()[0] ] do
         Assert.Equal<ILType list>([ enumOf lastCopy; PrimaryAssemblyILGlobals.typ_Type ], attr.Method.FormalArgTypes)
-        match decodeILAttribData attr with
-        | [ _; ILAttribElem.Type(Some typeOfValue) ], [ (_, otherType, _, _) ] ->
-            Assert.Equal(ownCopy.QualifiedName, typeOfValue.TypeRef.QualifiedName)
-            Assert.Equal((enumOf lastCopy).TypeRef.QualifiedName, otherType.TypeRef.QualifiedName)
-        | data -> failwith $"Unexpected attribute data %A{data}"
+        assertDecoded attr (enumOf lastCopy)
 
 [<Fact>]
 let ``A nested type is canonically relocated into the canonical relocation of its enclosing type`` () =

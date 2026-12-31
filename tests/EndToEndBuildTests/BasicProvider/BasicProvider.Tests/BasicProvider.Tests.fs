@@ -91,6 +91,7 @@ let ``Duplicated generative types keep using the types they share`` () =
         Assert.NotNull(call "MakeHelper")
 
 [<Fact>]
-let ``Nested types of duplicated generative types call members of another copy`` () =
-    Assert.NotNull(Duplicated1.Inner().MakeSibling())
-    Assert.NotNull(OtherModule.Duplicated3.Inner().MakeSibling())
+let ``Nested types of duplicated generative types construct their enclosing copy`` () =
+    Assert.IsType<Duplicated1.Inner>(Duplicated1.Inner().MakeSibling()) |> ignore
+    Assert.IsType<Duplicated2.Inner>(Duplicated2.Inner().MakeSibling()) |> ignore
+    Assert.IsType<OtherModule.Duplicated3.Inner>(OtherModule.Duplicated3.Inner().MakeSibling()) |> ignore
