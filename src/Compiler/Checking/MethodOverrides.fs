@@ -142,7 +142,7 @@ module DispatchSlotChecking =
 
     /// Get the override info for a value being used to implement a dispatch slot.
     let GetTypeMemberOverrideInfo g reqdTy (overrideBy: ValRef) =
-        let _, _, argInfos, retTy, _ = GetTypeOfMemberInMemberForm g overrideBy
+        let struct (_, _, argInfos, retTy, _) = GetTypeOfMemberInMemberForm g overrideBy
         let nm = overrideBy.LogicalName
 
         if g.checkNullness && nm = "ToString" && (argInfos |> List.sumBy _.Length) = 0 && retTy.IsSome then
@@ -188,7 +188,7 @@ module DispatchSlotChecking =
     /// Get the override information for an object expression method being used to implement dispatch slots
     let GetObjectExprOverrideInfo g amap (implTy, id: Ident, memberFlags, ty, arityInfo, bindingAttribs, rhsExpr) =
         // Dissect the type. The '0' indicates there are no enclosing generic class type parameters relevant here.
-        let tps, _, argInfos, retTy, _ = GetMemberTypeInMemberForm g memberFlags arityInfo 0 ty id.idRange
+        let struct (tps, _, argInfos, retTy, _) = GetMemberTypeInMemberForm g memberFlags arityInfo 0 ty id.idRange
         let argTys = argInfos |> List.mapSquared fst
 
         // Dissect the implementation

@@ -1780,7 +1780,7 @@ let IsFSharpValCompiledAsMethod g (v: Val) =
         not (isUnitTy g v.Type && not v.IsMemberOrModuleBinding && not v.IsMutable)
         && not v.IsCompiledAsStaticPropertyWithoutField
         && match GetValReprTypeInFSharpForm g valReprInfo v.Type v.Range with
-           | [], [], _, _ when not v.IsMember -> false
+           | struct ([], [], _, _) when not v.IsMember -> false
            | _ -> true
 
 /// Determine how a top level value is represented, when it is being represented
@@ -1829,7 +1829,7 @@ let ComputeStorageForValWithValReprInfo
             // REVIEW: This call to GetValReprTypeInFSharpForm is only needed to determine if this is a (type) function or a value
             // We should just look at the arity
             match GetValReprTypeInFSharpForm cenv.g valReprInfo vref.Type vref.Range with
-            | [], [], returnTy, _ when not vref.IsMember ->
+            | struct ([], [], returnTy, _) when not vref.IsMember ->
                 ComputeStorageForFSharpValue cenv cloc optIntraAssemblyInfo optShadowLocal isInteractive returnTy vref m
             | _ ->
                 match vref.MemberInfo with
@@ -4826,7 +4826,9 @@ and GenApp (cenv: cenv) cgbuf eenv (f, fty, tyargs, curriedArgs, m) sequel =
 
          match storage with
          | Method(valReprInfo, vref, _, _, _, _, _, _, _, _, _, _) ->
-             (let tps, argTys, _, _ = GetValReprTypeInFSharpForm g valReprInfo vref.Type m
+             (let struct (tps, argTys, _, _) =
+                 GetValReprTypeInFSharpForm g valReprInfo vref.Type m
+
               tps.Length = tyargs.Length && argTys.Length <= curriedArgs.Length)
          | _ -> false)
         ->
@@ -5269,7 +5271,7 @@ and GenIndirectCall cenv cgbuf eenv (funcTy, tyargs, curriedArgs, m) sequel =
         let formalRetTy, appBuilder =
             ((formalFuncTy, id), curriedArgs)
             ||> List.fold (fun (formalFuncTy, appBuilder) _ ->
-                let dty, rty = destFunTy cenv.g formalFuncTy
+                let struct (dty, rty) = destFunTy cenv.g formalFuncTy
                 (rty, (fun acc -> appBuilder (Apps_app(GenType cenv m feenv dty, acc)))))
 
         let ilxRetApps = Apps_done(GenType cenv m feenv formalRetTy)

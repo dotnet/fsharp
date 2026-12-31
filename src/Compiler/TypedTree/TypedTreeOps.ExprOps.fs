@@ -1951,7 +1951,9 @@ module internal ExprTransforms =
 
     let AdjustValForExpectedValReprInfo g m (vref: ValRef) flags valReprInfo =
 
-        let tps, argTysl, retTy, _ = GetValReprTypeInFSharpForm g valReprInfo vref.Type m
+        let struct (tps, argTysl, retTy, _) =
+            GetValReprTypeInFSharpForm g valReprInfo vref.Type m
+
         let tpsR = copyTypars false tps
         let tyargsR = List.map mkTyparTy tpsR
         let tpenv = bindTypars tps tyargsR emptyTyparInst
@@ -2054,7 +2056,7 @@ module internal ExprTransforms =
                     match stripExpr exprWithActualTy with
                     | ExprValWithPossibleTypeInst(vref, _, _, _) when vref.ValReprInfo.IsSome ->
 
-                        let _, argTysl, _, _ =
+                        let struct (_, argTysl, _, _) =
                             GetValReprTypeInFSharpForm g vref.ValReprInfo.Value vref.Type expr.Range
 
                         argTysl

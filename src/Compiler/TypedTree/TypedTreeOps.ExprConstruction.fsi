@@ -435,7 +435,7 @@ module internal TypeTesters =
 
     val formalApplyTys: TcGlobals -> TType -> 'a list * 'b list -> TType
 
-    val stripFunTyN: TcGlobals -> int -> TType -> TType list * TType
+    val stripFunTyN: TcGlobals -> int -> TType -> struct (TType list * TType)
 
     val tryDestAnyTupleTy: TcGlobals -> TType -> TupInfo * TType list
 
@@ -447,12 +447,13 @@ module internal TypeTesters =
 
     type TraitWitnessInfos = TraitWitnessInfo list
 
-    val GetTopTauTypeInFSharpForm: TcGlobals -> ArgReprInfo list list -> TType -> range -> CurriedArgInfos * TType
+    val GetTopTauTypeInFSharpForm:
+        TcGlobals -> ArgReprInfo list list -> TType -> range -> struct (CurriedArgInfos * TType)
 
-    val destTopForallTy: TcGlobals -> ValReprInfo -> TType -> Typars * TType
+    val destTopForallTy: TcGlobals -> ValReprInfo -> TType -> struct (Typars * TType)
 
     val GetValReprTypeInFSharpForm:
-        TcGlobals -> ValReprInfo -> TType -> range -> Typars * CurriedArgInfos * TType * ArgReprInfo
+        TcGlobals -> ValReprInfo -> TType -> range -> struct (Typars * CurriedArgInfos * TType * ArgReprInfo)
 
     val IsCompiledAsStaticProperty: TcGlobals -> Val -> bool
 

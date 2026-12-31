@@ -573,7 +573,7 @@ module TcRecdUnionAndEnumDeclarations =
 
             | SynUnionCaseKind.FullType (ty, arity) ->
                 let tyR, _ = TcTypeAndRecover cenv NoNewTypars CheckCxs ItemOccurrence.UseInType WarnOnIWSAM.Yes env tpenv ty
-                let curriedArgTys, recordTy = GetTopTauTypeInFSharpForm g (arity |> TranslateSynValInfo cenv m (TcAttributes cenv env) |> TranslatePartialValReprInfo []).ArgInfos tyR m
+                let struct (curriedArgTys, recordTy) = GetTopTauTypeInFSharpForm g (arity |> TranslateSynValInfo cenv m (TcAttributes cenv env) |> TranslatePartialValReprInfo []).ArgInfos tyR m
 
                 if curriedArgTys.Length > 1 then
                     errorR(Error(FSComp.SR.tcIllegalFormForExplicitTypeDeclaration(), m))
@@ -2676,7 +2676,7 @@ module EstablishTypeDefinitionCores =
 
                 | SynUnionCaseKind.FullType (ty, arity) ->
                     let tyR, _ = TcTypeAndRecover cenv NoNewTypars NoCheckCxs ItemOccurrence.UseInType WarnOnIWSAM.Yes env tpenv ty
-                    let curriedArgTys, _ = GetTopTauTypeInFSharpForm g (arity |> TranslateSynValInfo cenv m (TcAttributes cenv env) |> TranslatePartialValReprInfo []).ArgInfos tyR m
+                    let struct (curriedArgTys, _) = GetTopTauTypeInFSharpForm g (arity |> TranslateSynValInfo cenv m (TcAttributes cenv env) |> TranslatePartialValReprInfo []).ArgInfos tyR m
 
                     if curriedArgTys.Length > 1 then
                         errorR(Error(FSComp.SR.tcIllegalFormForExplicitTypeDeclaration(), m))
@@ -3511,7 +3511,7 @@ module EstablishTypeDefinitionCores =
               let super =
                   super |> Option.map (fun ty ->
                      if isFunTy g ty then
-                         let a,b = destFunTy g ty
+                         let struct (a,b) = destFunTy g ty
                          mkWoNullAppTy g.fastFunc_tcr [a; b]
                      else ty)
 

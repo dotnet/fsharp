@@ -4543,7 +4543,7 @@ and TcValSpec (cenv: cenv) env declKind newOk containerInfo memFlagsOpt thisTyOp
                 | SynMemberKind.PropertyGet
                 | SynMemberKind.PropertySet ->
                     let fakeArgReprInfos = [ for n in SynInfo.AritiesOfArgs valSynInfo do yield [ for _ in 1 .. n do yield ValReprInfo.unnamedTopArg1 ] ]
-                    let arginfos, returnTy = GetTopTauTypeInFSharpForm g fakeArgReprInfos declaredTy m
+                    let struct (arginfos, returnTy) = GetTopTauTypeInFSharpForm g fakeArgReprInfos declaredTy m
                     if arginfos.Length > 1 then error(Error(FSComp.SR.tcInvalidPropertyType(), m))
                     match memberFlags.MemberKind with
                     | SynMemberKind.PropertyGet ->
@@ -4581,7 +4581,7 @@ and TcValSpec (cenv: cenv) env declKind newOk containerInfo memFlagsOpt thisTyOp
                 let tyR =
 
                     if SynInfo.HasOptionalArgs valSynInfo then
-                        let curriedArgTys, returnTy = GetTopTauTypeInFSharpForm g argsData tyR m
+                        let struct (curriedArgTys, returnTy) = GetTopTauTypeInFSharpForm g argsData tyR m
                         let curriedArgTys =
                             ((List.mapSquared fst curriedArgTys), valSynInfo.CurriedArgInfos)
                             ||> List.map2 (fun argTys argInfos ->

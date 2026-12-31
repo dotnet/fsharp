@@ -1417,7 +1417,7 @@ module internal ExprRemapping =
 
         let tps, vsl, _ = stripTopLambdaNoTypes expr
         let fun_arity = vsl.Length
-        let dtys, _ = stripFunTyN g fun_arity (snd (tryDestForallTy g ty))
+        let struct (dtys, _) = stripFunTyN g fun_arity (snd (tryDestForallTy g ty))
         let partialArgAttribsL = Array.ofList partialArgAttribsL
         assert (List.length vsl = List.length dtys)
 
@@ -2260,10 +2260,10 @@ module internal ExprRemapping =
         // REVIEW: this is a bit gross. It would be nice if the slotsig was standalone
         assert (Option.isSome valReprInfo)
 
-        let tpsorig, _, _, _ =
+        let struct (tpsorig, _, _, _) =
             GetMemberTypeInFSharpForm ctxt.g x.MemberFlags (Option.get valReprInfo) ty m
 
-        let tps, _, _, _ =
+        let struct (tps, _, _, _) =
             GetMemberTypeInFSharpForm ctxt.g x.MemberFlags (Option.get valReprInfo) tyR m
 
         let renaming, _ = mkTyparToTyparRenaming tpsorig tps

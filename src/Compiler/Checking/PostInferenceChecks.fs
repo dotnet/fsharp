@@ -2221,14 +2221,15 @@ and CheckOptimizeClosureIfNotInlinedAttribute cenv (v: Val) =
     let hasOptimizeClosureIfNotInlined = ArgReprInfoHasWellKnownAttribute g WellKnownValAttributes.OptimizeClosureIfNotInlinedAttribute
     match v.ValReprInfo with
     | Some (ValReprInfo(_, argInfos, _) as valReprInfo) when List.existsSquared hasOptimizeClosureIfNotInlined argInfos ->
-        let _, curriedArgInfos, _, _ = GetValReprTypeInFSharpForm g valReprInfo v.Type v.Range
+        let struct (_, curriedArgInfos, _, _) = GetValReprTypeInFSharpForm g valReprInfo v.Type v.Range
         for argGroup in curriedArgInfos do
             for argTy, argInfo in argGroup do
                 if hasOptimizeClosureIfNotInlined argInfo then
                     let m = match argInfo.Name with Some id -> id.idRange | None -> v.Range
                     checkLanguageFeatureError g.langVersion LanguageFeature.OptimizeClosureIfNotInlined m
                     let hasInlineIfLambda = ArgReprInfoHasWellKnownAttribute g WellKnownValAttributes.InlineIfLambdaAttribute argInfo
-                    let arity = List.length (fst (stripFunTyN g 6 argTy))
+                    let struct (domainTys, _) = stripFunTyN g 6 argTy
+                    let arity = List.length domainTys
                     let valid = v.ShouldInline && hasInlineIfLambda && List.isSingleton argGroup && arity >= 2 && arity <= 5
                     if not valid then
                         errorR(Error(FSComp.SR.tcOptimizeClosureIfNotInlinedRequiresInlineIfLambdaAndMultiArg(), m))
@@ -2786,7 +2787,7 @@ let CheckEntityDefn cenv env (tycon: Entity) =
         CheckOptimizeClosureIfNotInlinedAttribute cenv vref
         match vref.ValReprInfo with
         | Some valReprInfo ->
-            let tps, argTysl, retTy, _ = GetValReprTypeInFSharpForm g valReprInfo vref.Type m
+            let struct (tps, argTysl, retTy, _) = GetValReprTypeInFSharpForm g valReprInfo vref.Type m
             let env = BindTypars g env tps
             for argTys in argTysl do
                 for argTy, _ in argTys do

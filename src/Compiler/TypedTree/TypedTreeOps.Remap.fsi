@@ -353,7 +353,7 @@ module internal TypeDecomposition =
 
     val primDestForallTy: TcGlobals -> TType -> Typars * TType
 
-    val destFunTy: TcGlobals -> TType -> TType * TType
+    val destFunTy: TcGlobals -> TType -> struct (TType * TType)
 
     val destAnyTupleTy: TcGlobals -> TType -> TupInfo * TTypes
 
