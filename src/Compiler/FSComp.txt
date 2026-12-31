@@ -1807,3 +1807,7 @@ featureTypeArgumentDependencyOrdering,"ordering explicit type arguments by their
 3931,chkByrefLikeObjectMemberNotInSignature,"No override of '%s' is declared in the signature file of the byref-like type '%s'. If the type does not override it, this call requires boxing the value and will fail at run time. If the type does override it, declare the override in the signature file."
 featureReraiseInComputationExpressions,"calls to 'reraise' in a computation expression handler"
 featureConstantInterpolatedStrings,"interpolated strings in constant expressions"
+featureAttributesOnUnionCaseFields,"attributes on fields of union cases and exceptions"
+3932,tcCaseFieldAttributeTargetMustBeProperty,"An attribute on a field of a union case or exception applies to the property of the field. The only attribute target permitted here is 'property'."
+3933,tcCaseFieldAttributeNotValidOnProperty,"The attribute '%s' cannot be used on a field of a union case or exception because it is not valid on properties."
+3934,tcStructUnionMultiCaseFieldsSameAttributes,"If a multicase union type is a struct, then all fields with the same name must have the same attributes in the same order. This rule applies also to the generated 'Item' name in case of unnamed fields."
