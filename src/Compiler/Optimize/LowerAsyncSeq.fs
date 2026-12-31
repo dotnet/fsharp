@@ -10,6 +10,7 @@ open FSharp.Compiler.LowerSequenceExpressions
 open FSharp.Compiler.RuntimeAsync
 open FSharp.Compiler.RuntimeAsyncAnalysis
 open FSharp.Compiler.RuntimeAsyncExceptionRewrite
+open FSharp.Compiler.RuntimeAsyncOperandRewrite
 open FSharp.Compiler.Syntax
 open FSharp.Compiler.TcGlobals
 open FSharp.Compiler.Text
@@ -58,7 +59,7 @@ let private rewriteCancellationToken (g: TcGlobals) tokenExpr =
 
 let private prepareMethods (g: TcGlobals) amap m (stateVars: ValRef list) generateNext (unwind: RuntimeAsyncUnwind) =
     for value in stateVars do
-        if value.Deref.IsPinning || isByrefTy g value.Type || isByrefLikeTy g m value.Type then
+        if IsRuntimeAsyncNonPreservableVal g value.Deref then
             error (Error(FSComp.SR.ilRuntimeAsyncSequenceNotStaticallyKnown (), value.Range))
 
     let resultVar, resultExpr =
@@ -128,9 +129,10 @@ let private prepareMethods (g: TcGlobals) amap m (stateVars: ValRef list) genera
         |> mkCompGenLet m unwind.Fault.Deref (mkNull m g.exn_ty)
         |> mkCompGenLet m retryVar (mkTrue g m)
         |> mkCompGenLet m resultVar (mkInt32 g m 0)
+        |> RewriteRuntimeAsyncByrefOperands g
 
     for value in GetRuntimeAsyncNonPreservableUses g body do
-        error (Error(FSComp.SR.ilRuntimeAsyncLocalUsedAfterSuspension value.DisplayName, value.Range))
+        error (RuntimeAsyncNonPreservableUseError value)
 
     let body = RewriteRuntimeAsyncExceptionHandlers g amap body
     let marker = g.cgh__runtimeAsyncReturnValueTask_vref

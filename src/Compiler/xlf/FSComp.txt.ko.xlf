@@ -627,6 +627,11 @@
         <target state="new">A runtime async method cannot use MethodImplOptions.Synchronized.</target>
         <note />
       </trans-unit>
+      <trans-unit id="ilRuntimeAsyncValueUsedAfterSuspension">
+        <source>The byref or byref-like value of this expression cannot be used after a runtime async suspension. Compute the value after the suspension, for example by binding the awaited result with 'let' first.</source>
+        <target state="new">The byref or byref-like value of this expression cannot be used after a runtime async suspension. Compute the value after the suspension, for example by binding the awaited result with 'let' first.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="ilxGenUnknownDebugPoint">
         <source>Unknown debug point '{0}'. The available debug points are '{1}'.</source>
         <target state="translated">알 수 없는 디버그 지점 '{0}'. 사용 가능한 디버그 지점은 '{1}'입니다.</target>

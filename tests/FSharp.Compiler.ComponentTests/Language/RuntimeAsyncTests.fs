@@ -303,6 +303,132 @@ let run (data: byte[]) (gate: Task<unit>) =
         |> shouldFail
         |> withErrorCode 3919
 
+    let private pinnedPointerFunctions = """
+open System.Threading.Tasks
+open System.Runtime.CompilerServices
+open Microsoft.FSharp.Core.CompilerServices
+open FSharp.NativeInterop
+
+let inline readBeforeAwait (a: int[]) (t: Task<int>) =
+    let first =
+        use p = fixed a
+        NativePtr.read p
+    AsyncHelpers.Await t + first
+
+let inline readAliasAfterAwait (a: int[]) (t: Task<int>) =
+    use p = fixed a
+    let q = p
+    let r = q
+    let n = AsyncHelpers.Await t
+    n + NativePtr.read r
+"""
+
+    let private pinnedPointerProgram imported optimize body =
+        let options cu =
+            cu
+            |> withLangVersionPreview
+            |> withFSharpCoreShippedNet
+            |> withOptimization optimize
+            |> withNoWarn 9
+
+        let program definitions =
+            FSharp $"""
+module PinnedPointerProgram
+%s{definitions}
+let f (a: int[]) (t: Task<int>) : Task<int> = StateMachineHelpers.__runtimeAsyncReturn (%s{body} a t)
+
+[<EntryPoint>]
+let main _ =
+    let work = Task.Run(fun () -> System.Threading.Thread.Sleep 5; 7)
+    if (f [| 2 |] work).Result = 9 then 0 else 1
+"""
+            |> options
+
+        if imported then
+            let library =
+                FSharp("module PinnedPointerLibrary" + pinnedPointerFunctions)
+                |> withName "PinnedPointerLibrary"
+                |> options
+
+            program "open System.Threading.Tasks\nopen Microsoft.FSharp.Core.CompilerServices\nopen PinnedPointerLibrary"
+            |> withReferences [ library ]
+        else
+            program pinnedPointerFunctions
+
+    [<Theory>]
+    [<InlineData(false, false)>]
+    [<InlineData(false, true)>]
+    [<InlineData(true, false)>]
+    [<InlineData(true, true)>]
+    let ``runtime async accepts a pinned pointer that is out of scope before the suspension`` (imported: bool, optimize: bool) =
+        pinnedPointerProgram imported optimize "readBeforeAwait"
+        |> compileExeAndRun
+        |> shouldSucceed
+
+    [<Theory>]
+    [<InlineData(false, false)>]
+    [<InlineData(false, true)>]
+    [<InlineData(true, false)>]
+    [<InlineData(true, true)>]
+    let ``runtime async rejects an alias of a pinned pointer after the suspension`` (imported: bool, optimize: bool) =
+        pinnedPointerProgram imported optimize "readAliasAfterAwait"
+        |> compile
+        |> shouldFail
+        |> withErrorCode 3919
+
+    let private branchSelectedCallback optimize captured used =
+        FSharp $"""
+module BranchSelectedCallback
+
+open System
+open System.Threading.Tasks
+open System.Runtime.CompilerServices
+open Microsoft.FSharp.Core.CompilerServices
+
+let mutable log = ""
+let trace name value = log <- log + name; value
+
+let inline call x ([<InlineIfLambda>] f: int -> int) = f (trace "argument " x)
+
+let run (first: bool) (a: int[]) (t: Task<int>) : Task<int> =
+    StateMachineHelpers.__runtimeAsyncReturn (
+        %s{captured}
+        let n =
+            call a.[0] (
+                if trace "condition " first then
+                    (fun q -> trace "first " (AsyncHelpers.Await t) + q)
+                else
+                    (fun q -> trace "second " (AsyncHelpers.Await t) - q))
+        n + %s{used})
+
+[<EntryPoint>]
+let main _ =
+    let work () = Task.Run(fun () -> System.Threading.Thread.Sleep 5; 7)
+    let results = (run true [| 2 |] (work())).Result, (run false [| 2 |] (work())).Result
+    if results = (10, 6) && log = "condition argument first condition argument second " then 0
+    else failwith $"%%A{{results}} %%s{{log}}"
+"""
+        |> withLangVersionPreview
+        |> withFSharpCoreShippedNet
+        |> withOptimization optimize
+
+    [<Theory>]
+    [<InlineData(false)>]
+    [<InlineData(true)>]
+    let ``runtime async evaluates the argument of a branch-selected callback once`` (optimize: bool) =
+        branchSelectedCallback optimize "let length = a.Length" "length"
+        |> compileExeAndRun
+        |> shouldSucceed
+
+    [<Theory>]
+    [<InlineData(false)>]
+    [<InlineData(true)>]
+    let ``runtime async rejects a span used after a branch-selected callback that suspends`` (optimize: bool) =
+        branchSelectedCallback optimize "let span = ReadOnlySpan<int>(a)" "span.Length"
+        |> compile
+        |> shouldFail
+        |> withErrorCode 3919
+
     [<InlineData(false)>]
     [<InlineData(true)>]
     [<Theory>]
@@ -1877,6 +2003,319 @@ type IInt = abstract M: int -> Task<int>
         |> compile
         |> shouldFail
         |> withErrorCode errorCode
+
+    let private byrefOperandsHeader = """
+module RuntimeAsyncByrefOperandsTest
+
+open System
+open System.Runtime.CompilerServices
+open System.Threading
+open System.Threading.Tasks
+open Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers
+open Microsoft.FSharp.NativeInterop
+
+type IAccumulator =
+    abstract Add: int -> unit
+    abstract Value: int
+
+[<Struct>]
+type S =
+    val mutable F: int
+    val mutable G: int
+    member s.AddToG n = s.G <- s.G + n
+    interface IAccumulator with
+        member s.Add n = s.G <- s.G + n
+        member s.Value = s.G
+
+[<Struct>]
+type Outer =
+    val mutable First: int
+    val mutable Inner: S
+
+[<Struct; IsReadOnly>]
+type ReadOnlyStruct(value: int) =
+    member _.Plus n = value + n
+
+[<Struct; IsByRefLike>]
+type SpanRecord = { Span: ReadOnlySpan<int>; N: int }
+
+type C() =
+    [<DefaultValue>] val mutable F: int
+    [<DefaultValue>] val mutable S: S
+    member c.Ref: byref<int> = &c.F
+
+type M =
+    static member Add(x: byref<int>, n) = x <- x + n
+    static member AddBoth(x: byref<int>, y: byref<int>, n) = x <- x + n; y <- y + n
+    static member AddReturn(x: byref<int>, n: int) = x <- x + n; n
+    static member Digits(a: int, x: byref<int>, n: int, b: int) = x <- a * 100 + n * 10 + b
+    static member Element(a: int[], i: int) : byref<int> = &a.[i]
+    static member Length(x: ReadOnlySpan<int>, n) = x.Length + n
+    static member RecordLength(x: SpanRecord) = x.Span.Length + x.N
+    static member Read(p: nativeptr<int>, n) = NativePtr.read p + n
+
+let addTo (x: byref<int>) (n: int) = x <- x + n
+"""
+
+    // The Debug mode is separate because debug JIT code keeps an address in a local.
+    let private runByrefOperands optimize debug body =
+        FSharp(byrefOperandsHeader + body)
+        |> withLangVersionPreview
+        |> withFSharpCoreShippedNet
+        |> withOptimization optimize
+        |> (if debug then withPortablePdb else id)
+        |> withNoWarn 9
+        |> compileExeAndRun
+        |> shouldSucceed
+
+    [<Theory>]
+    [<InlineData(false, false)>]
+    [<InlineData(false, true)>]
+    [<InlineData(true, false)>]
+    let ``runtime async takes the address of an operand after the suspension`` (optimize: bool, debug: bool) =
+        runByrefOperands optimize debug """
+let mutable counter = 0
+
+let later (n: int) : Task<int> = task {
+    do! Task.Delay 10
+    return n }
+
+let arrayElement () : Task<int> = __runtimeAsyncReturn (
+    let a = [| 1 |]
+    M.Add(&a.[0], AsyncHelpers.Await(later 7))
+    a.[0])
+
+let multidimensionalElement () : Task<int> = __runtimeAsyncReturn (
+    let a = Array2D.create 2 2 1
+    M.Add(&a.[1, 1], AsyncHelpers.Await(later 7))
+    a.[1, 1])
+
+let arrayElementField () : Task<int> = __runtimeAsyncReturn (
+    let a = Array.zeroCreate<S> 1
+    a.[0].G <- AsyncHelpers.Await(later 7)
+    a.[0].G + 1)
+
+let arrayElementMethod () : Task<int> = __runtimeAsyncReturn (
+    let a = Array.zeroCreate<S> 1
+    a.[0].AddToG(AsyncHelpers.Await(later 8))
+    a.[0].G)
+
+let genericElementMethod<'T when 'T :> IAccumulator> (a: 'T[]) : Task<int> = __runtimeAsyncReturn (
+    a.[0].Add(AsyncHelpers.Await(later 8))
+    a.[0].Value)
+
+let objectField () : Task<int> = __runtimeAsyncReturn (
+    let c = C()
+    Interlocked.Add(&c.F, AsyncHelpers.Await(later 8)) |> ignore
+    c.F)
+
+let nestedObjectField () : Task<int> = __runtimeAsyncReturn (
+    let c = C()
+    c.S.G <- AsyncHelpers.Await(later 8)
+    c.S.G)
+
+let staticField () : Task<int> = __runtimeAsyncReturn (
+    counter <- 1
+    M.Add(&counter, AsyncHelpers.Await(later 7))
+    counter)
+
+let local () : Task<int> = __runtimeAsyncReturn (
+    let mutable x = 1
+    M.Add(&x, AsyncHelpers.Await(later 7))
+    x)
+
+let localCurried () : Task<int> = __runtimeAsyncReturn (
+    let mutable x = 1
+    addTo &x (AsyncHelpers.Await(later 7))
+    x)
+
+let localField () : Task<int> = __runtimeAsyncReturn (
+    let mutable s = Outer()
+    s.Inner.G <- AsyncHelpers.Await(later 8)
+    s.Inner.G)
+
+let outArgument () : Task<int> = __runtimeAsyncReturn (
+    let mutable x = 0
+    if Int32.TryParse(string (AsyncHelpers.Await(later 8)), &x) then x else -1)
+
+let suspensionInTry () : Task<int> = __runtimeAsyncReturn (
+    let mutable x = 1
+    M.Add(&x, (try AsyncHelpers.Await(later 7) with _ -> 0))
+    x)
+
+let suspensionInBranch (b: bool) : Task<int> = __runtimeAsyncReturn (
+    let mutable x = 1
+    M.Add(&x,
+          (if b then
+              AsyncHelpers.Await(later 7)
+           else
+              0))
+    x)
+
+let suspensionInFinally () : Task<int> = __runtimeAsyncReturn (
+    let mutable x = 0
+    (try x <- 1 finally M.Add(&x, AsyncHelpers.Await(later 7)))
+    x)
+
+let capturedLocal () : Task<int> = __runtimeAsyncReturn (
+    let mutable x = 1
+    let read = fun () -> x
+    M.Add(&x, AsyncHelpers.Await(later 7))
+    List.map read [ () ] |> List.head)
+
+let localCapturedByNestedMethod () : Task<int> = __runtimeAsyncReturn (
+    let mutable x = 1
+    M.Add(&x, AsyncHelpers.Await(__runtimeAsyncReturn (AsyncHelpers.Await(later 5) + x)))
+    x + 1)
+
+let localOutsideMethod (b: bool) : Task<int> =
+    let mutable x = 1
+    if b then
+        __runtimeAsyncReturn (M.Add(&x, AsyncHelpers.Await(later 7)); x)
+    else
+        Task.FromResult 0
+
+let readOnlyReceiver (s: ReadOnlyStruct) : Task<int> = __runtimeAsyncReturn (s.Plus(AsyncHelpers.Await(later 7)))
+
+let capturedReceiver (s: ReadOnlyStruct) =
+    fun () -> __runtimeAsyncReturn (s.Plus(AsyncHelpers.Await(later 7))) : Task<int>
+
+let spanAfterSuspension () : Task<int> = __runtimeAsyncReturn (
+    let n = AsyncHelpers.Await(later 6)
+    M.Length(ReadOnlySpan<int>([| 1; 2 |]), n))
+
+let byrefCallAfterSuspension () : Task<int> = __runtimeAsyncReturn (
+    let a = [| 1 |]
+    let n = AsyncHelpers.Await(later 7)
+    M.Add(&M.Element(a, 0), n)
+    a.[0])
+
+[<EntryPoint>]
+let main _ =
+    let check name (work: unit -> Task<int>) =
+        let result = try string (work().Result) with e -> string e
+        if result <> "8" then failwith $"{name}: {result}"
+
+    check "arrayElement" arrayElement
+    check "multidimensionalElement" multidimensionalElement
+    check "arrayElementField" arrayElementField
+    check "arrayElementMethod" arrayElementMethod
+    check "genericElementMethod" (fun () -> genericElementMethod (Array.zeroCreate<S> 1))
+    check "objectField" objectField
+    check "nestedObjectField" nestedObjectField
+    check "staticField" staticField
+    check "local" local
+    check "localCurried" localCurried
+    check "localField" localField
+    check "outArgument" outArgument
+    check "suspensionInTry" suspensionInTry
+    check "suspensionInBranch" (fun () -> suspensionInBranch true)
+    check "suspensionInFinally" suspensionInFinally
+    check "capturedLocal" capturedLocal
+    check "localCapturedByNestedMethod" localCapturedByNestedMethod
+    check "localOutsideMethod" (fun () -> localOutsideMethod true)
+    check "readOnlyReceiver" (fun () -> readOnlyReceiver (ReadOnlyStruct 1))
+    check "capturedReceiver" (capturedReceiver (ReadOnlyStruct 1))
+    check "spanAfterSuspension" spanAfterSuspension
+    check "byrefCallAfterSuspension" byrefCallAfterSuspension
+    0
+"""
+
+    [<Theory>]
+    [<InlineData(false, false)>]
+    [<InlineData(false, true)>]
+    [<InlineData(true, false)>]
+    let ``runtime async keeps the evaluation order of byref operands`` (optimize: bool, debug: bool) =
+        runByrefOperands optimize debug """
+let later (n: int) : Task<int> = task {
+    do! Task.Delay 10
+    return n }
+
+let logged (work: (int -> unit) -> Task<unit>) =
+    let log = ResizeArray<int>()
+    (try work(log.Add).GetAwaiter().GetResult() with
+     | :? IndexOutOfRangeException -> log.Add 8
+     | :? NullReferenceException -> log.Add 9)
+    List.ofSeq log
+
+let element (index: int) add : Task<unit> = __runtimeAsyncReturn (
+    M.Add(&(add 1; [| 1; 2 |]).[add 2; index], (add 3; AsyncHelpers.Await(later 7))))
+
+let objectField (c: C) add : Task<unit> = __runtimeAsyncReturn (
+    M.Add(&(add 1; c).F, (add 2; AsyncHelpers.Await(later 7))))
+
+let digits () : Task<int> = __runtimeAsyncReturn (
+    let a = [| 0 |]
+    let mutable y = 1
+    M.Digits(y, &a.[0], (y <- 5; AsyncHelpers.Await(later 7)), y)
+    a.[0])
+
+let suspensionInIndex () : Task<int> = __runtimeAsyncReturn (
+    let a = [| 1; 2 |]
+    let b = [| 0 |]
+    M.AddBoth(&a.[0], &a.[M.AddReturn(&b.[0], AsyncHelpers.Await(later 1))], AsyncHelpers.Await(later 7))
+    a.[0] * 100 + a.[1] * 10 + b.[0])
+
+[<EntryPoint>]
+let main _ =
+    let check name expected actual =
+        if actual <> expected then failwith $"%s{name}: %A{actual}"
+
+    check "element" [ 1; 2; 3 ] (logged (element 1))
+    check "bounds check" [ 1; 2; 8 ] (logged (element 5))
+    check "objectField" [ 1; 2 ] (logged (objectField (C())))
+    check "null check" [ 1; 9 ] (logged (objectField Unchecked.defaultof<C>))
+    check "digits" 175 (digits().Result)
+    check "suspensionInIndex" 891 (suspensionInIndex().Result)
+    0
+"""
+
+    let private byrefOperandRejection body =
+        FSharp(byrefOperandsHeader + $"let f (t: Task<int>) (a: int[]) : Task<int> = __runtimeAsyncReturn (\n{body})")
+        |> withLangVersionPreview
+        |> withFSharpCoreShippedNet
+        |> withNoWarn 9
+
+    // Optimization must not decide whether the code is accepted.
+    [<Theory>]
+    [<InlineData("span argument", "    M.Length(ReadOnlySpan<int>(a), AsyncHelpers.Await t)")>]
+    [<InlineData("converted span argument", "    M.Length(a, AsyncHelpers.Await t)")>]
+    [<InlineData("span receiver", "    ReadOnlySpan<int>(a).Slice(AsyncHelpers.Await t).Length")>]
+    [<InlineData("span element", "    Span<int>(a).[0] <- AsyncHelpers.Await t; a.[0]")>]
+    [<InlineData("byref-like record", "    M.RecordLength({ Span = ReadOnlySpan<int>(a); N = AsyncHelpers.Await t })")>]
+    [<InlineData("returned byref", "    M.Add(&M.Element(a, 0), AsyncHelpers.Await t); a.[0]")>]
+    [<InlineData("byref property", "    let c = C()\n    M.Add(&c.Ref, AsyncHelpers.Await t)\n    c.F")>]
+    [<InlineData("named span", "    let s = ReadOnlySpan<int>(a)\n    M.Length(s, AsyncHelpers.Await t)")>]
+    [<InlineData("named element address", "    let r = &a.[0]\n    M.Add(&r, AsyncHelpers.Await t)\n    a.[0]")>]
+    [<InlineData("named local address", "    let mutable x = 1\n    let r = &x\n    M.Add(&r, AsyncHelpers.Await t)\n    x")>]
+    [<InlineData("named address after a bound await", "    let mutable x = 1\n    let r = &x\n    let n = AsyncHelpers.Await t\n    addTo &r n\n    x")>]
+    [<InlineData("assignment to a byref", "    let r = &a.[0]\n    r <- AsyncHelpers.Await t\n    a.[0]")>]
+    [<InlineData("pinned pointer", "    use p = fixed &a.[0]\n    M.Read(p, AsyncHelpers.Await t)")>]
+    let ``runtime async rejects a byref operand from before the suspension`` (_shape: string, body: string) =
+        for optimize in [ false; true ] do
+            byrefOperandRejection body
+            |> withOptimization optimize
+            |> compile
+            |> shouldFail
+            |> withErrorCode 3919
+            |> ignore
+
+    [<Theory>]
+    [<InlineData(false)>]
+    [<InlineData(true)>]
+    let ``runtime async byref operand diagnostics point at the value`` (optimize: bool) =
+        let line = byrefOperandsHeader.Split('\n').Length + 1
+
+        byrefOperandRejection "    let s = ReadOnlySpan<int>(a)\n    M.Length(ReadOnlySpan<int>(a), AsyncHelpers.Await t) + M.Length(s, AsyncHelpers.Await t)"
+        |> withOptimization optimize
+        |> compile
+        |> shouldFail
+        |> withDiagnostics [
+            Error 3919, Line line, Col 9, Line line, Col 10,
+            "A byref, byref-like, or pinned local 's' cannot be used after a runtime async suspension."
+            Error 3919, Line (line + 1), Col 14, Line (line + 1), Col 34,
+            "The byref or byref-like value of this expression cannot be used after a runtime async suspension. Compute the value after the suspension, for example by binding the awaited result with 'let' first."
+        ]
 
     [<InlineData(false)>]
     [<InlineData(true)>]

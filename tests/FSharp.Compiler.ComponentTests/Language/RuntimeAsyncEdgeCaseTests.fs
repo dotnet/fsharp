@@ -483,6 +483,15 @@ let ``runtime async reports a byref local after suspension once`` () =
     |> assertSingleDiagnostic 3919
 
 [<Fact>]
+let ``runtime async reports only the alias that is used after suspension`` () =
+    compileDirect
+        "let f (a: int[]) : Task<int> = StateMachineHelpers.__runtimeAsyncReturn (let s = Span<int>(a) in let alias = s in AsyncHelpers.Await(Task.Delay(1)); alias.Length)"
+    |> shouldFail
+    |> withSingleDiagnostic
+        (Error 3919, Line 6, Col 102, Line 6, Col 107,
+         "A byref, byref-like, or pinned local 'alias' cannot be used after a runtime async suspension.")
+
+[<Fact>]
 // The CE builder rejects a ref-struct local captured by its continuation lambda (FS0406).
 let ``ref struct across a suspension is rejected through the CE builder`` () =
     FsFromPath builderPath

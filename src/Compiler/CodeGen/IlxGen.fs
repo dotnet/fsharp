@@ -7657,16 +7657,16 @@ and GenGenericArgs cenv m (tyenv: TypeReprEnv) tps =
     |> DropErasedTypars
     |> List.map (fun tp -> GenType cenv m tyenv (mkTyparTy tp))
 
-and CheckRuntimeAsyncFreeVars g m (cloinfo: IlxClosureInfo) =
+and CheckRuntimeAsyncFreeVars g (cloinfo: IlxClosureInfo) =
     for fv in cloinfo.cloFreeVars do
-        if fv.IsPinning || isByrefTy g fv.Type || isByrefLikeTy g m fv.Type then
+        if IsRuntimeAsyncNonPreservableVal g fv then
             errorR (Error(FSComp.SR.chkByrefUsedInInvalidWay (richTextOfValName g fv), fv.Range))
 
 /// Reports the first byref, byref-like or pinned local that the expression uses from outside itself.
 and CheckRuntimeAsyncFreeLocals g (expr: Expr) =
     (freeInExpr CollectLocals expr).FreeLocals
     |> Zset.elements
-    |> List.tryFind (fun v -> v.IsPinning || isByrefTy g v.Type || isByrefLikeTy g expr.Range v.Type)
+    |> List.tryFind (IsRuntimeAsyncNonPreservableVal g)
     |> Option.iter (fun v -> errorR (Error(FSComp.SR.chkByrefUsedInInvalidWay (richTextOfValName g v), v.Range)))
 
 and GetRuntimeAsyncMethodBody g body =
@@ -7674,12 +7674,12 @@ and GetRuntimeAsyncMethodBody g body =
     | Some info -> struct (true, List.isEmpty info.TypeArgs, info.Body)
     | None -> struct (false, false, body)
 
-and GenClosureBody cenv (cgbuf: CodeGenBuffer) eenv (cloinfo: IlxClosureInfo) entryPointInfo body m =
+and GenClosureBody cenv (cgbuf: CodeGenBuffer) eenv (cloinfo: IlxClosureInfo) entryPointInfo body =
     let struct (isRuntimeAsync, isRuntimeAsyncUnit, body) =
         GetRuntimeAsyncMethodBody cenv.g body
 
     if isRuntimeAsync then
-        CheckRuntimeAsyncFreeVars cenv.g m cloinfo
+        CheckRuntimeAsyncFreeVars cenv.g cloinfo
 
     let sequel = if isRuntimeAsyncUnit then discardAndReturnVoid else Return
 
@@ -7722,7 +7722,7 @@ and GenClosureAsLocalTypeFunction cenv (cgbuf: CodeGenBuffer) eenv thisVars expr
         strip cloinfo.ilCloLambdas
 
     let struct (isRuntimeAsync, ilCloBody) =
-        GenClosureBody cenv cgbuf eenvinner cloinfo entryPointInfo body m
+        GenClosureBody cenv cgbuf eenvinner cloinfo entryPointInfo body
 
     let ilCtorBody =
         mkILMethodBody (true, [], 8, nonBranchingInstrsToCode (mkCallBaseConstructor (g.ilg.typ_Object, [])), None, eenv.imports)
@@ -7770,7 +7770,7 @@ and GenClosureAsFirstClassFunction cenv (cgbuf: CodeGenBuffer) eenv thisVars m e
     let ilCloTypeRef = cloinfo.cloSpec.TypeRef
 
     let struct (_, ilCloBody) =
-        GenClosureBody cenv cgbuf eenvinner cloinfo entryPointInfo body m
+        GenClosureBody cenv cgbuf eenvinner cloinfo entryPointInfo body
 
     let cloTypeDefs =
         GenClosureTypeDefs

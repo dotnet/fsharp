@@ -459,6 +459,8 @@
     <Compile Include="Optimize\DelegateForwarding.fs" />
     <Compile Include="Optimize\RuntimeAsyncAnalysis.fsi" />
     <Compile Include="Optimize\RuntimeAsyncAnalysis.fs" />
+    <Compile Include="Optimize\RuntimeAsyncOperandRewrite.fsi" />
+    <Compile Include="Optimize\RuntimeAsyncOperandRewrite.fs" />
     <Compile Include="Optimize\RuntimeAsyncExceptionRewrite.fsi" />
     <Compile Include="Optimize\RuntimeAsyncExceptionRewrite.fs" />
     <Compile Include="Optimize\Optimizer.fsi" />
