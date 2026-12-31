@@ -117,3 +117,64 @@ type Solution with
         | Some projectId -> self.TryGetDocumentIdFromFSharpRange(range, projectId)
         | None -> self.TryGetDocumentIdFromFSharpRange range
         |> Option.map self.GetDocument
+
+type Document with
+
+    /// Runs a lookup against this document's solution and, when it finds nothing, against the
+    /// workspace's current solution: the document may come from a snapshot taken before every
+    /// project of the solution finished loading.
+    member document.TryFindInSolutions(find: Solution -> 'T voption) =
+        match find document.Project.Solution with
+        | ValueSome found -> ValueSome found
+        | ValueNone -> find document.Project.Solution.Workspace.CurrentSolution
+
+    /// Every document with the file path, from whichever project includes it. A snapshot taken while the
+    /// solution was loading may hold only some of them, so the current solution adds the ones it lacks.
+    member document.GetSolutionDocumentsWithFilePath(filePath: string) =
+        let filePath = Path.GetFullPathSafe filePath
+        let snapshot = document.Project.Solution
+        let current = snapshot.Workspace.CurrentSolution
+        let own = snapshot.GetDocumentIdsWithFilePath filePath
+
+        [
+            for id in own do
+                snapshot.GetDocument id
+
+            for id in current.GetDocumentIdsWithFilePath filePath do
+                if not (own.Contains id) then
+                    current.GetDocument id
+        ]
+
+    /// The document for the range's file, preferring this document's project or one it depends on.
+    /// A snapshot that predates the project this one depends on can still hold the file in another instance
+    /// of a multi-targeted project: that is the answer only when the current solution has no better one.
+    member document.TryGetSolutionDocumentFromFSharpRange(range: range) =
+        let projectId = document.Project.Id
+        let snapshot = document.Project.Solution
+
+        let find (solution: Solution) =
+            solution.TryGetDocumentFromFSharpRange(range, projectId) |> ValueOption.ofOption
+
+        let isOwnOrReferenced (found: Document) =
+            found.Project.Id = projectId
+            || found.Project.Solution.GetDependentProjectIds found.Project.Id
+               |> Seq.contains projectId
+
+        match find snapshot with
+        | ValueSome found when isOwnOrReferenced found -> ValueSome found
+        | fromSnapshot ->
+            let current = snapshot.Workspace.CurrentSolution
+
+            if obj.ReferenceEquals(current, snapshot) then
+                fromSnapshot
+            else
+                match find current with
+                | ValueSome found when fromSnapshot.IsNone || isOwnOrReferenced found -> ValueSome found
+                | _ -> fromSnapshot
+
+    /// The document with the file path, preferring this document's project or one it depends on: the
+    /// instances of a multi-targeted project hold the same file, and the file is read under the defines of
+    /// whichever instance answers, so the origin's own instance is the one that answers about its own code.
+    member document.TryGetSolutionDocumentFromPath(filePath: string) =
+        Range.mkRange filePath Position.pos0 Position.pos0
+        |> document.TryGetSolutionDocumentFromFSharpRange
