@@ -447,8 +447,8 @@ type cenv =
 
       realsig: bool
 
-      /// Specialized bodies of inline functions, keyed by type arguments and whether they were built for a
-      /// member of a generic type, which cannot hold debug helpers.
+      /// Specialized bodies of inline functions, keyed by type arguments and whether their debug helpers were
+      /// inlined in place for a member of a generic type.
       specializedInlineVals: HashMultiMap<Stamp, TType list * bool * Expr>
 
       forcedInlineVals: Dictionary<Stamp, bool>
@@ -1533,6 +1533,10 @@ let usesMethodLocalConstructsOrProtectedField cenv (fvs: FreeVars) expr =
     fvs.UsesMethodLocalConstructs
     || (fvs.ContainsILFieldAccess && AccessibilityLogic.exprReferencesProtectedILField cenv.amap expr)
 
+/// Under realsig+ debug helpers stay in the type of their member, which cannot hold them when it is generic.
+let debugHelpersInGenericType (cenv: cenv) (env: IncrementalOptimizationEnv) =
+    cenv.realsig && env.inGenericTypeMember
+
 /// Beta-reduce the debug helpers of a prepared inline body in place.
 let inlineDebugHelpersInPlace g expr =
     RewriteExpr
@@ -1540,6 +1544,10 @@ let inlineDebugHelpersInPlace g expr =
           PostTransform =
             (fun e ->
                 match e with
+                | Expr.Let(TBind(v, rhs, _), Expr.Val(vref, _, _), _, _) when
+                    v.InlineInfo = ValInline.InlinedDefinition && valEq v vref.Deref
+                    ->
+                    Some rhs
                 | Expr.Let(TBind(v, rhs, _), Expr.App(Expr.Val(vref, _, _), _, tyargs, args, m), _, _) when
                     v.InlineInfo = ValInline.InlinedDefinition && valEq v vref.Deref
                     ->
@@ -3648,7 +3656,7 @@ and TryOptimizeVal cenv env (vOpt: ValRef option, shouldInline, inlineIfLambda, 
             None
         else
             let exprCopy = CopyExprForInlining cenv inlineIfLambda expr m
-            Some exprCopy
+            Some(if debugHelpersInGenericType cenv env then inlineDebugHelpersInPlace g exprCopy else exprCopy)
 
     | TupleValue _ | UnionCaseValue _ | RecdValue _ when shouldInline ->
         failwith "tuple, union and record values cannot be marked 'inline'"
@@ -4141,12 +4149,12 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
                     { argEnv with
                         dontInline = Map.add origLambdaId insts argEnv.dontInline }
                 let specLambda =
-                    if env.inGenericTypeMember then inlineDebugHelpersInPlace g specLambda else specLambda
+                    if debugHelpersInGenericType cenv env then inlineDebugHelpersInPlace g specLambda else specLambda
                 OptimizeExpr cenv env specLambda |> fst
 
             let specLambdaR =
                 if allTyargsAreConcrete then
-                    let inGenericTypeMember = env.inGenericTypeMember
+                    let inGenericTypeMember = debugHelpersInGenericType cenv env
                     match
                         cenv.specializedInlineVals.FindAll(origLambdaId)
                         |> List.tryFind (fun (inst, inGeneric, _) -> inGeneric = inGenericTypeMember && specializationKeyEquiv g inst tyargs)
@@ -4189,12 +4197,17 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
             // Captured values are passed by value, so writes to a mutable local would be lost -
             // LowerLocalMutables promotes those to reference cells only after this loop. 'base' calls and
             // protected fields cannot leave their member at all. A helper in a generic type would need the
-            // type instantiation, which it is not given.
+            // type instantiation, which it is not given; under realsig- helpers go to the module instead,
+            // which protected fields cannot be accessed from.
+            let usesMemberLocalConstructs = usesMethodLocalConstructsOrProtectedField cenv specLambdaRFvs specLambdaR
+
             let cannotLiftCapturedVals =
-                usesMethodLocalConstructsOrProtectedField cenv specLambdaRFvs specLambdaR
+                usesMemberLocalConstructs
                 || capturedVals |> List.exists (fun v -> v.IsMutable)
 
-            if env.inGenericTypeMember || (not (List.isEmpty capturedVals) && cannotLiftCapturedVals) then
+            if debugHelpersInGenericType cenv env
+               || (env.inGenericTypeMember && usesMemberLocalConstructs)
+               || (not (List.isEmpty capturedVals) && cannotLiftCapturedVals) then
                 reduceRuntimeAsyncApplication specLambdaR specLambdaTy
             else
 

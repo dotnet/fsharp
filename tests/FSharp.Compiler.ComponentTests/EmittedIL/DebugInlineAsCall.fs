@@ -1854,7 +1854,27 @@ type K<'T>() =
     member _.R() = K<'T>.P 0
 
 printfn "%d" (K<int>().R())
-""", "5" ]
+""", "5";
+          // Forced inline function returning an inline function value
+          """
+[<NoDynamicInvocation>]
+let inline getSum () : int list -> int = List.sum
+
+type K<'T>() =
+    member _.M() = (getSum ()) [1; 2]
+
+printfn "%d" (K<int>().M())
+""", "3";
+          // Forced inline
+          """
+[<NoDynamicInvocation>]
+let inline f () = [1; 2] |> List.sum
+
+type K<'T>() =
+    member _.M() = f ()
+
+printfn "%d" (K<int>().M())
+""", "3" ]
         // The prepared body of an inline function, reused in members of both kinds in either order
         @ [ for first, second in [ "N", "K<'T>"; "K<'T>", "N" ] do
                 ($"""
@@ -1897,7 +1917,10 @@ namespace ProtectedBase {
         seq {
             for realsig in [ true; false ] do
                 for i in 0 .. genericClassSources.Length - 1 do
-                    yield [| box realsig; box i |]
+                    // Under realsig- the debug helper goes to the module, which cannot call private protected
+                    // methods; non-generic classes share this limitation.
+                    if realsig || (fst genericClassSources[i]).IndexOf("PrivProtM", System.StringComparison.Ordinal) < 0 then
+                        yield [| box realsig; box i |]
         }
 
     // https://github.com/dotnet/fsharp/issues/21048
@@ -2002,6 +2025,32 @@ type U<[<Measure>] 'u>() =
         |> compileAndRun
         |> shouldSucceed
         |> withStdOutContains "R 3 3 3 3 3"
+
+    let private genericMemberCallingSrtp realsig =
+        FSharp """
+let inline twice (x: ^T) = x + x
+
+type K<'T>() =
+    member _.M() = twice 3
+
+[<EntryPoint>]
+let main _ =
+    let i = K<int>().M()
+    if i = 6 then 0 else 1
+"""
+        |> withDebug
+        |> withNoOptimize
+        |> withRealInternalSignature realsig
+        |> asExe
+        |> compileAndRun
+
+    [<Fact>]
+    let ``Member 04 - Generic type - realsig+`` () =
+        genericMemberCallingSrtp true |> verifySequencePoints
+
+    [<Fact>]
+    let ``Member 05 - Generic type - realsig-`` () =
+        genericMemberCallingSrtp false |> verifySequencePoints
 
     [<Fact>]
     let ``Resumable 01`` () =
