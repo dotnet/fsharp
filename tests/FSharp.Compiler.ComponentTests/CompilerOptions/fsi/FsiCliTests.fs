@@ -352,6 +352,7 @@ printfn "RESULT_MARKER_18086_DEFAULT"
     // Issue #20590: Ctrl+C at the prompt discards the typed input.
     // Session.Run() ends the process, so a child fsi hosts the session with a console reader fed from `inputs`:
     // "<Ctrl+C>" calls Interrupt() and returns null, like fsi's console does;
+    // "<Ctrl+C, then>" calls Interrupt() and returns the next line, like a console racing a queued Enter;
     // "<Ctrl+C when evaluating>" calls Interrupt() once the evaluated code sets AppDomain data "evaluating".
     let private runHostedConsoleSession (inputs: string list) =
         let fcsPath = Path.Combine(Path.GetDirectoryName(TestFramework.initialConfig.FSI), "FSharp.Compiler.Service.dll")
@@ -375,6 +376,7 @@ let readLine () : string =
     sessionCreated.Wait()
     match inputs.TryDequeue() with
     | true, "<Ctrl+C>" -> session.Interrupt(); null
+    | true, "<Ctrl+C, then>" -> session.Interrupt(); inputs.TryDequeue() |> snd
     | true, "<Ctrl+C when evaluating>" ->
         Thread((fun () ->
             SpinWait.SpinUntil(fun () -> AppDomain.CurrentDomain.GetData "evaluating" <> null)
@@ -423,6 +425,11 @@ session.Run()
                 "let = $\"{(" // syntax error: recovery reads on, inside an interpolation
                 "<Ctrl+C>"
                 "let = 0;; printfn \"ok after syntax error\";;"
+                "<Ctrl+C, then>"
+                "printfn \"should not run\";;"
+                "let y ="
+                "<Ctrl+C, then>"
+                "printfn \"should not run\";;"
                 "1+1;;"
             ]
         // The input then ends, which still ends the session with exit code 1.
@@ -431,3 +438,4 @@ session.Run()
         assertStdOutContains "val it: int = 2" result
         Assert.DoesNotContain("FS0039", result.StdOut + result.StdErr)
         Assert.DoesNotContain("FS0058", result.StdOut + result.StdErr)
+        Assert.DoesNotContain("should not run", result.StdOut)

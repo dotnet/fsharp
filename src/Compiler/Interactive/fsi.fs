@@ -3249,7 +3249,9 @@ type internal FsiInterruptControllerKillerThreadRequest =
 type internal FsiInterruptController
     (fsiOptions: FsiCommandLineOptions, controlledExecution: ControlledExecution, fsiConsoleOutput: FsiConsoleOutput) =
 
+    [<VolatileField>]
     let mutable stdinInterruptState = StdinNormal
+
     let CTRL_C = 0
     let mutable interruptAllowed = InterruptIgnored
     let mutable killThreadRequest = NoRequest
@@ -3711,20 +3713,18 @@ type FsiStdinLexerProvider
             | Some console when fsiOptions.EnableConsoleKeyProcessing && not fsiOptions.UseServerPrompt ->
                 let rec lexbuf: UnicodeLexing.Lexbuf =
                     LexbufFromLineReader fsiStdinSyphon (fun () ->
-                        let line: string | null =
+                        let line =
                             match fsiConsoleInput.TryGetFirstLine() with
                             | Some firstLine -> firstLine
-                            | None ->
-                                fsiInterruptController.FsiInterruptStdinState <- StdinNormal
-                                console ()
+                            | None -> console ()
 
-                        match line with
-                        | Null when fsiInterruptController.FsiInterruptStdinState = StdinEOFPermittedBecauseCtrlCRecentlyPressed ->
-                            // Ctrl+C at the prompt: abandon the unfinished interaction before the parser sees an end of input.
-                            // The stdin loop then sees the end of this lexbuf and continues with a fresh lexer.
+                        // Ctrl+C at the prompt, even one racing a returned line: abandon the unfinished interaction.
+                        // The stdin loop then sees the end of this lexbuf and continues with a fresh lexer.
+                        if fsiInterruptController.FsiInterruptStdinState = StdinEOFPermittedBecauseCtrlCRecentlyPressed then
                             lexbuf.IsPastEndOfStream <- true
                             raise StopProcessing
-                        | _ -> line)
+
+                        line)
 
                 lexbuf
             | _ -> LexbufFromLineReader fsiStdinSyphon (fun () -> fsiConsoleInput.In.ReadLine() |> removeZeroCharsFromString)
@@ -4304,7 +4304,8 @@ type FsiInteractionProcessor
             istate, stepStatus
 
         else
-
+            // Acknowledge a Ctrl+C that interrupted the previous evaluation; one pressed from here on cancels this entry.
+            fsiInterruptController.FsiInterruptStdinState <- StdinNormal
             fsiConsolePrompt.Print()
 
             istate
