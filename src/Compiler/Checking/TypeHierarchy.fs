@@ -419,7 +419,7 @@ let ImportILTypeFromMetadataSkipNullness amap m scoref tinst minst ilTy =
 let ImportILTypeFromMetadataWithAttributes amap m scoref tinst minst nullnessSource ilTy =
     let ty = RescopeAndImportILType scoref amap m (tinst@minst) nullnessSource ilTy
 
-    // If the type is a byref and one of attributes from a return or parameter has
+    // If the type is a byref and one of attributes from a return, parameter or field has
     // - a `IsReadOnlyAttribute` - it's an inref
     // - a `RequiresLocationAttribute` (in which case it's a `ref readonly`) which we treat as inref,
     // latter is an ad-hoc fix for https://github.com/dotnet/runtime/issues/94317.
