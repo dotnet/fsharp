@@ -9,7 +9,7 @@
     <FsiJsonRpcServerAssemblies>Microsoft.VisualStudio.Threading.dll;Microsoft.VisualStudio.Validation.dll;Nerdbank.MessagePack.dll;Nerdbank.Streams.dll;Newtonsoft.Json.dll;PolyType.dll;StreamJsonRpc.dll</FsiJsonRpcServerAssemblies>
 
     <!-- The rest of the copy in Visual Studio. The SDK gets these from the nuspec and from its own build. -->
-    <FsiVisualStudioAssemblies>FSharp.Compiler.Interactive.Settings.dll;FSharp.Compiler.Service.dll;FSharp.Core.dll;FSharp.DependencyManager.Nuget.dll;fsi.dll;Microsoft.Build.Framework.dll</FsiVisualStudioAssemblies>
+    <FsiVisualStudioAssemblies>FSharp.Compiler.Interactive.Settings.dll;FSharp.Compiler.Service.dll;FSharp.Core.dll;FSharp.DependencyManager.Nuget.dll;fsi.dll</FsiVisualStudioAssemblies>
   </PropertyGroup>
 
 </Project>
