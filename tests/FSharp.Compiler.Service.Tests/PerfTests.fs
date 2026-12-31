@@ -120,13 +120,16 @@ let ``Issue 14848 - editing a file does not reparse unchanged files when checkin
         checker.ParseAndCheckFileInProject(fC, version, SourceText.ofString (File.ReadAllText fC), options)
         |> Async.RunSynchronouslyImmediate
         |> ignore
+        lock parsed (fun () ->
+            let files = parsed.ToArray()
+            parsed.Clear()
+            files)
 
-    checkC 0
-    Assert.Contains(Path.GetFileName fB, parsed)
-    parsed.Clear()
+    let firstParsed = checkC 0
+    Assert.Contains(Path.GetFileName fB, firstParsed)
 
     File.WriteAllText(fA, "module A\nlet a = 2\n")
     File.SetLastWriteTimeUtc(fA, System.DateTime.UtcNow.AddSeconds 5.0)
-    checkC 1
-    Assert.Contains(Path.GetFileName fA, parsed)
-    Assert.DoesNotContain(Path.GetFileName fB, parsed)
+    let secondParsed = checkC 1
+    Assert.Contains(Path.GetFileName fA, secondParsed)
+    Assert.DoesNotContain(Path.GetFileName fB, secondParsed)
