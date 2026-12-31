@@ -84,6 +84,10 @@ module Targets =
     [<ReflectedDefinition>]
     let reflectedMatch u r = (match u with ReflectedCase1 x -> x | ReflectedCase2 -> 0) + r.RA
 
+    // Nothing references this, but its entry shares the resource with reflectedMatch
+    [<ReflectedDefinition>]
+    let reflectedUnused (x: int) = x + 1
+
     type ReflectedStaticUnion =
         | ReflectedStaticCase1 of int
         | ReflectedStaticCase2
