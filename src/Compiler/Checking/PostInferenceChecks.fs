@@ -311,18 +311,14 @@ let WarnSpanOverLocalMayEscape cenv m =
 let ByRefLikeMayReferToLocal g m arg (limit: Limit) =
     isByrefLikeTy g m (tyOfExpr g arg) && HasLimitFlag LimitFlags.LocalReferring limit
 
-/// The address of a local, or a byref-like value that may refer to one, possibly within tupled arguments.
+/// The address of a local, or a byref-like value that may refer to one.
 /// The address of a Span-like value is not counted: no Span-like value can hold a reference to another.
 let MayReferToLocal g m arg (limit: Limit) =
-    let tys =
-        match stripDebugPoints arg with
-        | Expr.Op (TOp.Tuple _, _, elems, _) -> List.map (tyOfExpr g) elems
-        | _ -> [ tyOfExpr g arg ]
+    let ty = tyOfExpr g arg
+    let isAddressOfNonSpan = isByrefTy g ty && not (isSpanLikeTy g m (destByrefTy g ty))
 
-    let isAddressOfNonSpan ty = isByrefTy g ty && not (isSpanLikeTy g m (destByrefTy g ty))
-
-    (limit.IsLocal && HasLimitFlag LimitFlags.ByRef limit && List.exists isAddressOfNonSpan tys) ||
-    (HasLimitFlag LimitFlags.LocalReferring limit && List.exists (isByrefLikeTy g m) tys)
+    (limit.IsLocal && HasLimitFlag LimitFlags.ByRef limit && isAddressOfNonSpan) ||
+    ByRefLikeMayReferToLocal g m arg limit
 
 /// Whether a Span-like call result may refer to the address of a local through one of its arguments.
 let MayCaptureLocal cenv m returnTy (argMayCapture: int -> Expr -> Limit -> bool) args argLimits =
@@ -330,19 +326,21 @@ let MayCaptureLocal cenv m returnTy (argMayCapture: int -> Expr -> Limit -> bool
     isSpanLikeTy cenv.g m returnTy &&
     List.zip args argLimits |> List.indexed |> List.exists (fun (i, (arg, limit)) -> argMayCapture i arg limit)
 
-/// An 'out' (not '[In, Out] ref') or 'scoped' parameter, which C# does not let the result capture.
-/// Overloads of the same arity must all agree.
+/// An 'out' (not '[In, Out] ref' or '[UnscopedRef] out') or 'scoped' parameter, which C# does not let the result capture.
 let IsScopedILParam cenv m (ilMethRef: ILMethodRef) i =
-    let isScoped (mdef: ILMethodDef) =
-        let p = mdef.Parameters[i]
-        (p.IsOut && not p.IsIn) ||
-        p.CustomAttrs.AsArray() |> Array.exists (isILAttribByName ([], "System.Runtime.CompilerServices.ScopedRefAttribute"))
+    let hasAttr name (p: ILParameter) =
+        p.CustomAttrs.AsArray() |> Array.exists (isILAttribByName ([], name))
+
+    let isScoped (p: ILParameter) =
+        (p.IsOut && not p.IsIn && not (hasAttr "System.Diagnostics.CodeAnalysis.UnscopedRefAttribute" p)) ||
+        hasAttr "System.Runtime.CompilerServices.ScopedRefAttribute" p
 
     match (ImportILTypeRef cenv.amap m ilMethRef.DeclaringTypeRef).TypeReprInfo with
-    | TILObjectRepr(TILObjectReprData(_, _, tdef)) ->
-        match tdef.Methods.FindByNameAndArity(ilMethRef.Name, ilMethRef.ArgCount) with
-        | [] -> false
-        | mdefs -> List.forall isScoped mdefs
+    | TILObjectRepr(TILObjectReprData(scoref, _, tdef)) ->
+        try
+            isScoped (resolveILMethodRefWithRescope (rescopeILType scoref) tdef ilMethRef).Parameters[i]
+        with Failure _ ->
+            false
     | _ -> false
 
 let BindVal cenv env (v: Val) =
@@ -1637,7 +1635,19 @@ and CheckApplication cenv env expr (f, tyargs, argsl, m) ctxt =
         | Expr.Val (vref, _, _) when vref.IsInstanceMember && not argsl.IsEmpty -> true
         | _ -> false
 
-    let ctxts = mkArgsForAppliedExpr false argsl f
+    // Check tupled arguments one by one, so that each keeps its own limit.
+    let argsl, ctxts =
+        let ctxts = mkArgsForAppliedExpr false argsl f
+        argsl
+        |> List.mapi (fun i arg ->
+            match List.tryItem i ctxts, stripDebugPoints arg with
+            | Some (PermitByRefExpr.YesTupleOfArgs nArity), Expr.Op (TOp.Tuple tupInfo, _, elems, _)
+                when not (evalTupInfoIsStruct tupInfo) && elems.Length = nArity ->
+                elems |> List.map (fun elem -> elem, PermitByRefExpr.Yes)
+            | ctxt, _ -> [ arg, defaultArg ctxt PermitByRefExpr.No ])
+        |> List.concat
+        |> List.unzip
+
     let argMayCapture i arg limit =
         if hasReceiver && i = 0 then ByRefLikeMayReferToLocal g m arg limit else MayReferToLocal g m arg limit
 
@@ -1846,7 +1856,7 @@ and CheckExprOp cenv env (op, tyargs, args, m) ctxt expr =
         let isVrefLimited = not (HasLimitFlag LimitFlags.ByRefOfStackReferringSpanLike limit)
         if isVrefLimited && HasLimitFlag LimitFlags.StackReferringSpanLike argLimit then
             errorR(Error(FSComp.SR.chkNoWriteToLimitedSpan(richTextOfValName g vref.Deref), m))
-        elif not limit.IsLocal && HasLimitFlag LimitFlags.LocalReferring argLimit then
+        elif not limit.IsLocal && ByRefLikeMayReferToLocal g m arg argLimit then
             WarnSpanOverLocalMayEscape cenv m
         NoLimit
 
@@ -1902,7 +1912,7 @@ and CheckExprOp cenv env (op, tyargs, args, m) ctxt expr =
         let isRhsLimited = HasLimitFlag LimitFlags.StackReferringSpanLike limit2
         if isLhsLimited && isRhsLimited then
             errorR(Error(FSComp.SR.chkNoWriteToLimitedSpan(RichText.mkRecordField rf.FieldName), m))
-        elif not limit1.IsLocal && HasLimitFlag LimitFlags.LocalReferring limit2 then
+        elif not limit1.IsLocal && ByRefLikeMayReferToLocal g m arg2 limit2 then
             WarnSpanOverLocalMayEscape cenv m
         NoLimit
 
@@ -1974,9 +1984,16 @@ and CheckExprOp cenv env (op, tyargs, args, m) ctxt expr =
         CheckTypeInstNoByrefs cenv env m tyargs
         match instrs, args with
         // Write a .NET instance field
-        | [ I_stfld (_alignment, _vol, _fspec) ], _ ->
+        | [ I_stfld (_alignment, _vol, _fspec) ], [ obj; arg ] ->
             // permit byref for lhs lvalue
             // permit byref for rhs lvalue (field would have to have ByRefLike type, i.e. be a field in another ByRefLike type)
+            let objLimit = CheckExprPermitByRefLike cenv env obj
+            let argLimit = CheckExprPermitByRefLike cenv env arg
+            if not objLimit.IsLocal && ByRefLikeMayReferToLocal g m arg argLimit then
+                WarnSpanOverLocalMayEscape cenv m
+            CombineTwoLimits objLimit argLimit
+
+        | [ I_stfld (_alignment, _vol, _fspec) ], _ ->
             CheckExprsPermitByRefLike cenv env args
 
         // Read a .NET instance field

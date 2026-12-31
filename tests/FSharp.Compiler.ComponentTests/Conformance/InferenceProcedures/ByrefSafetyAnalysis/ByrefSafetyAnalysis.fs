@@ -1116,6 +1116,37 @@ let viaInstance () : Span<int> =
     let mutable x = 1
     Lib().CaptureInstance(&x)
 """             [ 6, 5, 6, 20; 9, 5, 9, 23; 12, 5, 12, 30 ]
+            case "preview" """
+module M
+open System
+open System.Runtime.CompilerServices
+type V =
+    static member View(r: byref<int>, s: byref<Span<int>>) : Span<int> = Span<int>(&r)
+let mixedTupled (arr: int[]) : Span<int> =
+    let mutable s = Span<int>(arr)
+    V.View(&arr[0], &s)
+[<Struct; IsByRefLike>]
+type Holder =
+    val S: Span<int>
+    val N: int
+    new(s, n) = { S = s; N = n }
+type Box = { mutable N: int }
+let copyN (dst: byref<int>) (b: Box) =
+    let mutable x = 1
+    let h = Holder(Span<int>(&x), 2)
+    dst <- h.N
+    b.N <- h.N
+"""             []
+            case "preview" """
+module M
+open System
+let unscopedOut () : Span<int> =
+    let mutable n = 0
+    Lib.UnscopedOut(&n)
+let fillImported (h: byref<ImportedHolder>) =
+    let mutable x = 1
+    h.S <- Span<int>(&x)
+"""             [ 6, 5, 6, 24; 9, 5, 9, 25 ]
             case "11.0" """
 module M
 open System
@@ -1130,9 +1161,13 @@ let direct () : Span<int> =
         let csLib =
             CSharp """
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
+public ref struct ImportedHolder { public Span<int> S; }
 public class Lib {
     public static ReadOnlySpan<int> Take(ReadOnlySpan<int> input, out int n) { n = input.Length; return input; }
+    public static Span<int> Take(int[] input, ref int n) => new Span<int>(ref n);
+    public static Span<int> UnscopedOut([UnscopedRef] out int n) { n = 1; return new Span<int>(ref n); }
     public static Span<int> Scoped(int[] arr, scoped ref int n) { n = 1; return arr; }
     public static Span<int> Capture(ref int x) => new Span<int>(ref x);
     public static Span<int> InOut(int[] arr, [In, Out] ref int n) => new Span<int>(ref n);
