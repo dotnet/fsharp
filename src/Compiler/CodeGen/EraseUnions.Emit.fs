@@ -412,14 +412,15 @@ let private emitCaseSwitch ilg (cg: ICodeGen<'Mark>) access cuspec (layout: Unio
             cg.SetMarkToHere failLab
 
     | DiscriminateByTagField _ ->
-        // Compact forms only where they drop at least 64 table entries (256 IL bytes); elsewhere the full
-        // table is kept, because its range check never fails and Dynamic PGO can move its hot case first.
-        let caseCount = cuspec.AlternativesArray.Length
-        let tags = List.map fst cases
+        // Compact only where it drops at least 64 jump-table entries (256 IL bytes). The full table's
+        // range check never fails, and Dynamic PGO can move its hot case first.
+        let compacts tableLength =
+            cuspec.AlternativesArray.Length - tableLength >= 64
 
         match cases with
         | [] -> cg.EmitInstr AI_pop
-        | _ when caseCount > 64 && cases.Length <= 2 && 2 * cases.Length < 1 + List.max tags ->
+        | [ _ ]
+        | [ _; _ ] when compacts 0 ->
             let tag = cg.GenLocal ilg.typ_Int32
             cg.EmitInstrs [ mkGetTag ilg cuspec; mkStloc tag ]
 
@@ -438,17 +439,20 @@ let private emitCaseSwitch ilg (cg: ICodeGen<'Mark>) access cuspec (layout: Unio
                 | true, res -> res
                 | _ -> cg.CodeLabel failLab
 
-            let minTag, maxTag =
-                if caseCount - (List.max tags - List.min tags + 1) >= 64 then
-                    List.min tags, List.max tags
-                else
-                    0, caseCount - 1
+            let tags = List.map fst cases
+            let lo, hi = List.min tags, List.max tags
 
-            let dests = [ for i in minTag..maxTag -> emitCase i ]
+            let lo, hi =
+                if compacts (hi - lo + 1) then
+                    lo, hi
+                else
+                    0, cuspec.AlternativesArray.Length - 1
+
+            let dests = [ for i in lo..hi -> emitCase i ]
             cg.EmitInstr(mkGetTag ilg cuspec)
 
-            if minTag > 0 then
-                cg.EmitInstrs [ mkLdcInt32 minTag; AI_sub ]
+            if lo > 0 then
+                cg.EmitInstrs [ mkLdcInt32 lo; AI_sub ]
 
             cg.EmitInstr(I_switch dests)
             cg.SetMarkToHere failLab
