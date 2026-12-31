@@ -13,6 +13,11 @@ open Xunit
 [<Measure>]
 type m
 
+type SByteEnum =
+    | Negative = -1y
+    | Zero = 0y
+    | Positive = 1y
+
 type LanguagePrimitivesModule() =
 
     [<Fact>]
@@ -173,6 +178,23 @@ type LanguagePrimitivesModule() =
 
         let resultRef = LanguagePrimitives.GenericComparisonWithComparer System.Collections.Comparer.Default null "abc"
         Assert.AreEqual(-1, sign resultRef)
+
+    [<Fact>]
+    member _.``Issue 5263 - sbyte arrays compare as signed``() =
+        Assert.True([| -1y |] < [| 0y |])
+        Assert.AreEqual(-1, compare [| SByte.MinValue |] [| SByte.MaxValue |])
+        Assert.AreEqual(1, compare [| 0y; 1y |] [| 0y; -1y |])
+        Assert.AreEqual(0, compare [| -5y |] [| -5y |])
+        Assert.AreEqual([ [| -1y |]; [| 0y |]; [| 1y |] ], List.sort [ [| 1y |]; [| -1y |]; [| 0y |] ])
+        Assert.AreEqual([| [| 0uy |]; [| 127uy |]; [| 128uy |]; [| 255uy |] |], Array.sort [| [| 255uy |]; [| 128uy |]; [| 0uy |]; [| 127uy |] |])
+        Assert.True(([| -1y |], 0) < ([| 0y |], 0))
+        Assert.True({ contents = [| -1y |] } < { contents = [| 0y |] })
+        Assert.AreEqual([ [| -1y |]; [| 1y |] ], Set.ofList [ [| 1y |]; [| -1y |] ] |> Set.toList)
+
+    [<Fact>]
+    member _.``Issue 5263 - arrays of sbyte-based enums compare as signed``() =
+        Assert.True([| SByteEnum.Negative |] < [| SByteEnum.Zero |])
+        Assert.AreEqual([| [| SByteEnum.Negative |]; [| SByteEnum.Zero |]; [| SByteEnum.Positive |] |], Array.sort [| [| SByteEnum.Positive |]; [| SByteEnum.Negative |]; [| SByteEnum.Zero |] |])
 
     [<Fact>]
     member this.GenericEquality() =
