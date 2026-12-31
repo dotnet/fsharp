@@ -66,10 +66,28 @@ let private RewriteReraise g amap handlerVal handler =
         }
         handler
 
-let private IsSuspendingExceptionHandler (analyzer: RuntimeAsyncAnalyzer) expr =
+/// Suspensions inside a nested runtime-async method do not suspend the enclosing handler.
+let private ContainsOwnSuspension g (analyzer: RuntimeAsyncAnalyzer) expr =
+    let folder =
+        { ExprFolder0 with
+            exprIntercept =
+                fun _ noInterceptF acc expr ->
+                    if acc || (TryGetRuntimeAsyncReturn g expr).IsSome then
+                        acc
+                    elif (TryGetRuntimeAsyncSequence g expr).IsSome then
+                        analyzer.ContainsSuspension expr
+                    else
+                        IsRuntimeAsyncSuspensionExpr g expr || noInterceptF acc expr
+        }
+
+    FoldExpr folder false expr
+
+let private IsSuspendingExceptionHandler g analyzer expr =
     match stripExpr expr with
-    | TryFinallyExpr(_, _, _, _, compensation, _) -> analyzer.ContainsSuspension compensation
-    | TryWithExpr(_, _, _, _, _, filter, _, handler, _) -> analyzer.ContainsSuspension filter || analyzer.ContainsSuspension handler
+    | TryFinallyExpr(_, _, _, _, compensation, _) -> ContainsOwnSuspension g analyzer compensation
+    | TryWithExpr(_, _, _, _, _, filter, _, handler, _) ->
+        ContainsOwnSuspension g analyzer filter
+        || ContainsOwnSuspension g analyzer handler
     | _ -> false
 
 let RewriteRuntimeAsyncExceptionHandlers (g: TcGlobals) amap expr =
@@ -122,11 +140,11 @@ let RewriteRuntimeAsyncExceptionHandlers (g: TcGlobals) amap expr =
         | TryFinallyExpr(_, _, resultTy, _, _, m)
         | TryWithExpr(_, _, resultTy, _, _, _, _, _, m) when
             (isByrefTy g resultTy || isByrefLikeTy g m resultTy)
-            && IsSuspendingExceptionHandler analyzer expr
+            && IsSuspendingExceptionHandler g analyzer expr
             ->
             errorR (Error(FSComp.SR.ilRuntimeAsyncByrefTryResult (), m))
             None
-        | TryFinallyExpr(_, _, resultTy, body, compensation, m) when IsSuspendingExceptionHandler analyzer expr ->
+        | TryFinallyExpr(_, _, resultTy, body, compensation, m) when IsSuspendingExceptionHandler g analyzer expr ->
             Some(
                 rewriteCapturedException m resultTy body (fun pending bodyResult ->
                     let result =
@@ -134,7 +152,7 @@ let RewriteRuntimeAsyncExceptionHandlers (g: TcGlobals) amap expr =
 
                     mkCompGenSequential m compensation result)
             )
-        | TryWithExpr(_, _, resultTy, body, _, _, handlerVal, handler, m) when IsSuspendingExceptionHandler analyzer expr ->
+        | TryWithExpr(_, _, resultTy, body, _, _, handlerVal, handler, m) when IsSuspendingExceptionHandler g analyzer expr ->
             Some(
                 rewriteCapturedException m resultTy body (fun pending bodyResult ->
                     let handler = RewriteReraise g amap handlerVal handler
@@ -143,7 +161,7 @@ let RewriteRuntimeAsyncExceptionHandlers (g: TcGlobals) amap expr =
             )
         | _ -> None
 
-    if ExistsExpr (IsSuspendingExceptionHandler analyzer) expr then
+    if ExistsExpr (IsSuspendingExceptionHandler g analyzer) expr then
         RewriteExpr
             {
                 PreIntercept = None

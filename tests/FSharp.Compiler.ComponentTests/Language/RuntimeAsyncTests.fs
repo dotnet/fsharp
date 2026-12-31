@@ -304,19 +304,21 @@ let run (data: byte[]) (gate: Task<unit>) =
         |> withErrorCode 3919
 
     [<Theory>]
-    [<InlineData(false)>]
-    [<InlineData(true)>]
-    let ``Suspending finally rejects a byref-like result once`` (sequence: bool) =
-        let body = """
+    [<InlineData(false, "AsyncHelpers.Await(Task.Delay 1)", true)>]
+    [<InlineData(true, "AsyncHelpers.Await(Task.Delay 1)", true)>]
+    [<InlineData(false, "ignore (StateMachineHelpers.__runtimeAsyncReturnUnit (AsyncHelpers.Await(Task.Delay 1)))", false)>] // the nested method suspends, not this finally
+    let ``Suspending finally rejects a byref-like result once`` (sequence: bool, compensation: string, rejected: bool) =
+        let body = $"""
         let s =
             try ReadOnlySpan<int>([| 10; 20 |])
-            finally AsyncHelpers.Await(Task.Delay 1)
+            finally {compensation}
 """
         let expression =
             if sequence then $"__runtimeAsyncSequence (fun () -> seq {{{body}        yield s[1] }})"
             else $"__runtimeAsyncReturn ({body}        s[1])"
 
-        FSharp $"""
+        let result =
+            FSharp $"""
 module RuntimeAsyncSpanFinally
 open System
 open System.Threading.Tasks
@@ -325,11 +327,17 @@ open Microsoft.FSharp.Core.CompilerServices
 let values () =
     StateMachineHelpers.{expression}
 """
-        |> withLangVersionPreview
-        |> withFSharpCoreShippedNet
-        |> compile
-        |> shouldFail
-        |> withSingleDiagnostic (Error 3926, Line 10, Col 13, Line 11, Col 53, "The result of a 'try' expression whose handler or 'finally' block suspends cannot be a byref or byref-like type.")
+            |> withLangVersionPreview
+            |> withFSharpCoreShippedNet
+            |> compile
+
+        if rejected then
+            result
+            |> shouldFail
+            |> withSingleDiagnostic (Error 3926, Line 10, Col 13, Line 11, Col 53, "The result of a 'try' expression whose handler or 'finally' block suspends cannot be a byref or byref-like type.")
+            |> fun result -> Assert.Single(result.Output.Diagnostics) |> ignore
+        else
+            result |> shouldSucceed |> ignore
 
     [<InlineData(false)>]
     [<InlineData(true)>]
