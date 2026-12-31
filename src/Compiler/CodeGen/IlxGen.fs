@@ -3583,15 +3583,7 @@ and GenRuntimeAsyncReturnAsStartedTask cenv cgbuf eenv expr sequel =
     let m = expr.Range
 
     checkLanguageFeatureError cenv.g.langVersion LanguageFeature.RuntimeAsync m
-
-    let nonPreservableFreeVal =
-        (freeInExpr CollectLocals expr).FreeLocals
-        |> Zset.elements
-        |> List.tryFind (fun v -> v.IsPinning || isByrefTy cenv.g v.Type || isByrefLikeTy cenv.g m v.Type)
-
-    match nonPreservableFreeVal with
-    | Some v -> errorR (Error(FSComp.SR.chkByrefUsedInInvalidWay (richTextOfValName cenv.g v), v.Range))
-    | None -> ()
+    CheckRuntimeAsyncFreeLocals cenv.g expr
 
     let unitVal, _ = mkLocal m "unit" cenv.g.unit_ty
     let lambdaExpr = mkLambda m unitVal (expr, tyOfExpr cenv.g expr)
@@ -6667,8 +6659,16 @@ and GenObjectExprMethod cenv eenvinner (cgbuf: CodeGenBuffer) useMethodImpl tmet
         let eenvForMeth =
             AddStorageForLocalVals g (methParams |> List.mapi (fun i v -> (v, Arg i))) eenvUnderTypars
 
+        let struct (isRuntimeAsync, isRuntimeAsyncUnit, methBodyExpr) =
+            GetRuntimeAsyncMethodBody g methBodyExpr
+
+        if isRuntimeAsync then
+            checkLanguageFeatureError g.langVersion LanguageFeature.RuntimeAsync m
+            // The parameters are free in the body, so this also rejects a byref parameter.
+            CheckRuntimeAsyncFreeLocals g methBodyExpr
+
         let sequel =
-            (if slotSigHasVoidReturnTy slotsig then
+            (if isRuntimeAsyncUnit || slotSigHasVoidReturnTy slotsig then
                  discardAndReturnVoid
              else
                  Return)
@@ -6679,7 +6679,11 @@ and GenObjectExprMethod cenv eenvinner (cgbuf: CodeGenBuffer) useMethodImpl tmet
                     inInlineMethod = false
                 }
 
-            CodeGenMethodForExpr cenv cgbuf.mgbuf false ([], nameOfOverridenMethod, eenvForMeth, 0, selfArgOpt, methBodyExpr, sequel)
+            CodeGenMethodForExpr
+                cenv
+                cgbuf.mgbuf
+                isRuntimeAsync
+                ([], nameOfOverridenMethod, eenvForMeth, 0, selfArgOpt, methBodyExpr, sequel)
 
         let nameOfOverridingMethod, methodImplGenerator =
             GenMethodImpl cenv eenvinner (useMethodImpl, slotsig) methBodyExpr.Range true
@@ -6697,7 +6701,10 @@ and GenObjectExprMethod cenv eenvinner (cgbuf: CodeGenBuffer) useMethodImpl tmet
         // fixup attributes to generate a method impl
         let mdef = if useMethodImpl then fixupMethodImplFlags mdef else mdef
         let mdef = fixupVirtualSlotFlags mdef
-        let mdef = mdef.With(customAttrs = mkILCustomAttrs ilAttribs)
+
+        let mdef =
+            mdef.WithAsync(isRuntimeAsync).With(customAttrs = mkILCustomAttrs ilAttribs)
+
         [ (useMethodImpl, methodImplGenerator, methTyparsOfOverridingMethod), mdef ]
 
 and GenClassStateMachineMethodBody cenv mgbuf eenv ilMachineTy (thisVals: ValRef list) (methodName, argCount, body: Expr, sequel) =
@@ -7654,6 +7661,13 @@ and CheckRuntimeAsyncFreeVars g m (cloinfo: IlxClosureInfo) =
     for fv in cloinfo.cloFreeVars do
         if fv.IsPinning || isByrefTy g fv.Type || isByrefLikeTy g m fv.Type then
             errorR (Error(FSComp.SR.chkByrefUsedInInvalidWay (richTextOfValName g fv), fv.Range))
+
+/// Reports the first byref, byref-like or pinned local that the expression uses from outside itself.
+and CheckRuntimeAsyncFreeLocals g (expr: Expr) =
+    (freeInExpr CollectLocals expr).FreeLocals
+    |> Zset.elements
+    |> List.tryFind (fun v -> v.IsPinning || isByrefTy g v.Type || isByrefLikeTy g expr.Range v.Type)
+    |> Option.iter (fun v -> errorR (Error(FSComp.SR.chkByrefUsedInInvalidWay (richTextOfValName g v), v.Range)))
 
 and GetRuntimeAsyncMethodBody g body =
     match TryGetRuntimeAsyncReturn g body with
