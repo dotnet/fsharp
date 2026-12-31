@@ -554,14 +554,12 @@ type Project with
                 |> Option.defaultValue symbol.DeclarationLocation
 
             let declarationDocument =
-                match declarationLocation with
-                | Some location -> this.Solution.TryGetDocumentFromFSharpRange location
-                | None -> ValueNone
+                declarationLocation |> Option.bind this.Solution.TryGetDocumentFromFSharpRange
 
             // Can we skip documents, which are above current, since they can't contain symbols from current one.
             let! canSkipDocuments =
                 match declarationDocument with
-                | ValueSome document when this.IsFastFindReferencesEnabled && document.Project = this ->
+                | Some document when this.IsFastFindReferencesEnabled && document.Project = this ->
                     cancellableTask {
                         let! _, _, _, options = document.GetFSharpCompilationOptionsAsync(userOpName)
 

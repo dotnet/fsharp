@@ -13,7 +13,6 @@ open Microsoft.CodeAnalysis.ExternalAccess.FSharp.Editor.FindUsages
 
 open FSharp.Compiler.CodeAnalysis
 open FSharp.Compiler.EditorServices
-open FSharp.Compiler.Symbols
 open FSharp.Compiler.Text
 open CancellableTasks
 
@@ -61,13 +60,12 @@ module FSharpFindUsagesService =
         }
 
     // File can be included in more than one project, hence single `range` may results with multiple `Document`s.
-    let rangeToDocumentSpans (solution: Solution, range: range, symbolName: string, symbol: FSharpSymbol) =
+    let rangeToDocumentSpans (solution: Solution, range: range, symbolName: string) =
         if range.Start = range.End then
             CancellableTask.singleton [||]
         else
             cancellableTask {
-                let documentIds =
-                    solution.GetDocumentIdsWithFSharpFileName(range.FileName, symbol.Assembly.SimpleName)
+                let documentIds = solution.GetDocumentIdsWithFilePath(range.FileName)
 
                 let! spans =
                     seq {
@@ -78,14 +76,13 @@ module FSharpFindUsagesService =
                                 let! sourceText = doc.GetTextAsync(cancellationToken)
 
                                 match Tokenizer.TryFSharpRangeToTextSpanForEditor(sourceText, range, symbolName) with
-                                | ValueSome fixedSpan when doc.CanDeclare(range, symbolName, symbol) ->
-                                    return ValueSome(FSharpDocumentSpan(doc, fixedSpan))
-                                | _ -> return ValueNone
+                                | ValueSome fixedSpan -> return Some(FSharpDocumentSpan(doc, fixedSpan))
+                                | ValueNone -> return None
                             }
                     }
                     |> CancellableTask.whenAll
 
-                return spans |> Array.chooseV id
+                return spans |> Array.choose id
             }
 
     let findReferencedSymbolsAsync
@@ -123,7 +120,7 @@ module FSharpFindUsagesService =
 
                     let! declarationSpans =
                         match declarationRange with
-                        | Some range -> rangeToDocumentSpans (document.Project.Solution, range, symbol.Ident.idText, symbolUse.Symbol)
+                        | Some range -> rangeToDocumentSpans (document.Project.Solution, range, symbol.Ident.idText)
                         | None -> CancellableTask.singleton [||]
 
                     let declarationSpans =
