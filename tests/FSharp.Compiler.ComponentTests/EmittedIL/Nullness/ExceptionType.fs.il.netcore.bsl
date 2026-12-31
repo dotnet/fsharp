@@ -49,6 +49,9 @@
 
     .method public specialname rtspecialname instance void  .ctor() cil managed
     {
+      .custom instance void [runtime]System.Diagnostics.CodeAnalysis.DynamicDependencyAttribute::.ctor(string,
+                                                                                                              class [runtime]System.Type) = ( 01 00 05 44 61 74 61 30 15 4D 79 4C 69 62 72 61   
+                                                                                                                                                     72 79 2B 4A 75 73 74 53 74 72 69 6E 67 45 00 00 ) 
       
       .maxstack  8
       IL_0000:  ldarg.0
@@ -132,6 +135,12 @@
 
     .method public specialname rtspecialname instance void  .ctor() cil managed
     {
+      .custom instance void [runtime]System.Diagnostics.CodeAnalysis.DynamicDependencyAttribute::.ctor(string,
+                                                                                                              class [runtime]System.Type) = ( 01 00 02 4D 31 14 4D 79 4C 69 62 72 61 72 79 2B   
+                                                                                                                                                     54 77 6F 53 74 72 69 6E 67 73 00 00 )             
+      .custom instance void [runtime]System.Diagnostics.CodeAnalysis.DynamicDependencyAttribute::.ctor(string,
+                                                                                                              class [runtime]System.Type) = ( 01 00 02 4D 32 14 4D 79 4C 69 62 72 61 72 79 2B   
+                                                                                                                                                     54 77 6F 53 74 72 69 6E 67 73 00 00 )             
       
       .maxstack  8
       IL_0000:  ldarg.0
@@ -227,6 +236,10 @@
 
     .method public specialname rtspecialname instance void  .ctor() cil managed
     {
+      .custom instance void [runtime]System.Diagnostics.CodeAnalysis.DynamicDependencyAttribute::.ctor(string,
+                                                                                                              class [runtime]System.Type) = ( 01 00 05 44 61 74 61 30 19 4D 79 4C 69 62 72 61   
+                                                                                                                                                     72 79 2B 4E 75 6C 6C 61 62 6C 65 53 74 72 69 6E   
+                                                                                                                                                     67 45 00 00 )                                     
       
       .maxstack  8
       IL_0000:  ldarg.0
@@ -307,6 +320,10 @@
 
     .method public specialname rtspecialname instance void  .ctor() cil managed
     {
+      .custom instance void [runtime]System.Diagnostics.CodeAnalysis.DynamicDependencyAttribute::.ctor(string,
+                                                                                                              class [runtime]System.Type) = ( 01 00 07 4D 65 73 73 61 67 65 19 4D 79 4C 69 62   
+                                                                                                                                                     72 61 72 79 2B 4E 75 6C 6C 61 62 6C 65 4D 65 73   
+                                                                                                                                                     73 61 67 65 00 00 )                               
       
       .maxstack  8
       IL_0000:  ldarg.0
@@ -354,6 +371,7 @@
        extends [runtime]System.Object
 {
 } 
+
 
 
 

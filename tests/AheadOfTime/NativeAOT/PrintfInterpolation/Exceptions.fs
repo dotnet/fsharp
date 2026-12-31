@@ -12,6 +12,8 @@ exception MessageOverride of int with
     override _.Message = "custom"
 // Field names a trimmer cannot parse as a member signature must not produce trim warnings.
 exception OddNames of ``a.b``: int * x': string
+// Only constructed through the generated parameterless constructor.
+exception DefaultCtorOnly of int
 
 let message (e: exn) = e.Message
 
@@ -22,4 +24,5 @@ let runChecks () =
     check "m" (message (MessageField "m"))
     check "custom" (message (MessageOverride 1))
     check "OddNames" ((message (OddNames(1, "x"))).Split(' ').[0])
+    check "DefaultCtorOnly 0" (message (System.Activator.CreateInstance<DefaultCtorOnly>()))
     check "3" (string (FSharpValue.GetExceptionFields(ThreeFields(1, "a", true))).Length)
