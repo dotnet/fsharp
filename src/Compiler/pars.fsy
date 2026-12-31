@@ -834,6 +834,13 @@ tyconSpfn:
             let trivia: SynTypeDefnSigTrivia = { LeadingKeyword = leadingKeyword; EqualsRange = None; WithKeyword = mWithKwd }
             SynTypeDefnSig($1, SynTypeDefnSigRepr.Simple(SynTypeDefnSimpleRepr.None m, m), members, m, trivia) }
 
+  | typeNameInfo barAndgrabXmlDoc attrUnionCaseDecls
+      { reportParseErrorAt (rhs parseState 2) (FSComp.SR.parsMissingEqualsInTypeDefinition ())
+        let repr = mkSynUnionOrEnumRepr (rhs2 parseState 2 3) None ($3 $2)
+        fun leadingKeyword ->
+            let trivia: SynTypeDefnSigTrivia = { LeadingKeyword = leadingKeyword; EqualsRange = None; WithKeyword = None }
+            SynTypeDefnSig($1, SynTypeDefnSigRepr.Simple(repr, repr.Range), [], unionRanges $1.Range repr.Range, trivia) }
+
 
 /* The right-hand-side of a type definition in a signature */
 tyconSpfnRhsBlock:

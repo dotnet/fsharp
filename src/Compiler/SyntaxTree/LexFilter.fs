@@ -2233,6 +2233,13 @@ type LexFilterImpl (
             pushCtxtSeqBlock tokenTup AddBlockEnd
             returnToken tokenLexbufState token
 
+        //  'type X | A = 1' ~~> the '=' is missing: the '=' of a case is not the '=' of the type
+        | BAR, CtxtTypeDefns(p, None) :: _ ->
+            if debug then dprintf "CtxType: BAR before EQUALS, pushing CtxtSeqBlock\n"
+            replaceCtxtIgnoreIndent tokenTup (CtxtTypeDefns(p, Some tokenTup.StartPos))
+            pushCtxtSeqBlockAt true true tokenTup tokenTup NoAddBlockEnd
+            returnToken tokenLexbufState token
+
         | (LAZY | ASSERT), _ ->
             if isControlFlowOrNotSameLine() then
                 if debug then dprintf "LAZY/ASSERT, pushing CtxtSeqBlock\n"

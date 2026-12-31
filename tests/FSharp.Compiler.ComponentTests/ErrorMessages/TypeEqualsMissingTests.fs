@@ -39,20 +39,23 @@ let x = B
         |> shouldFail
         |> withSingleDiagnostic (Error 3927, Line 4, Col 8, Line 4, Col 9, missingEquals)
 
-    // LexFilter reads the '=' of the first enum case as the '=' of the type, so the enum cases are not recovered.
     [<Fact>]
-    let ``Enum without equals reports the missing equals first`` () =
+    let ``Enum without equals keeps its cases`` () =
         FSharp """
 module M
 
 type E | A = 1 | B = 2
 
-let x = 1
+type F
+| C = 1
+| D = 2
+
+let x = E.B
+let y = F.D
         """
-        |> parse
+        |> typecheck
         |> shouldFail
         |> withDiagnostics [
-            (Error 10, Line 4, Col 14, Line 4, Col 15, "Unexpected start of structured construct in union case")
             (Error 3927, Line 4, Col 8, Line 4, Col 9, missingEquals)
-            (Error 10, Line 6, Col 1, Line 6, Col 4, "Unexpected keyword 'let' or 'use' in implementation file")
+            (Error 3927, Line 7, Col 1, Line 7, Col 2, missingEquals)
         ]
