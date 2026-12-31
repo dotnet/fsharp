@@ -255,7 +255,7 @@ let outer (n: int) : Task<int> =
 // at the `use` resource allocation because the checker anchors on the first line, and a bare `.try`
 // also matches the builder's own TryWith/TryFinally members.
 let private ceAwaitInsideTry = """
-      IL_0052:  newobj     instance void M/'outer@13-1'::.ctor()
+      IL_0052:  newobj     instance void M/resource@18::.ctor()
       IL_0057:  stloc.s    V_4
       IL_0059:  ldc.i4.0
       IL_005a:  stloc.3

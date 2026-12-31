@@ -309,11 +309,6 @@
         <target state="new">Solid underline</target>
         <note />
       </trans-unit>
-      <trans-unit id="UnifiedSettingsStaleCompletionDescription">
-        <source>Enter an integer from 0 to 10000 milliseconds before stale results are used.</source>
-        <target state="new">Enter an integer from 0 to 10000 milliseconds before stale results are used.</target>
-        <note />
-      </trans-unit>
       <trans-unit id="UnifiedSettingsTransparentCompilerDescription">
         <source>WARNING! Transparent Compiler does not yet support all features and can cause crashes or give incorrect results. Use at your own risk! Enabling this also opts in to additional performance telemetry.</source>
         <target state="new">WARNING! Transparent Compiler does not yet support all features and can cause crashes or give incorrect results. Use at your own risk! Enabling this also opts in to additional performance telemetry.</target>
@@ -397,6 +392,16 @@
       <trans-unit id="UseNameof">
         <source>Use 'nameof'</source>
         <target state="translated">Utiliser « nameof »</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="UseOptionActivePatternReturn">
+        <source>Use option return for active pattern</source>
+        <target state="new">Use option return for active pattern</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="UseStructActivePatternReturn">
+        <source>Use struct return for active pattern</source>
+        <target state="new">Use struct return for active pattern</target>
         <note />
       </trans-unit>
       <trans-unit id="UseTripleQuotedInterpolation">
