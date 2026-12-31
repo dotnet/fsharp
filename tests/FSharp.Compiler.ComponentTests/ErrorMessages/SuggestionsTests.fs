@@ -196,7 +196,7 @@ module C =
     type Other = { Beta: int }
     type R = { Alpha: int; R: int; Beta: int }
 module K =
-    type R = { Alpha: int; ``mod``: int; ``fixed``: int }
+    type R = { Alpha: int; ``mod``: int; ``fixed``: int; ``__SOURCE_FILE__``: int }
 module ``My Module`` =
     type R = { ``First Label``: int; ``Second Label``: int }
 module Program =
@@ -212,6 +212,7 @@ module Program =
     [<InlineData("let f () = { Q.Alpha = 1; Beta = 2 }", 31, 35, "Beta", "Q.R.Beta")>]
     [<InlineData("let f () = { K.Alpha = 1; ``mod`` = 2 }", 31, 38, "mod", "K.``mod``")>]
     [<InlineData("let f () = { K.Alpha = 1; ``fixed`` = 2 }", 31, 40, "fixed", "K.``fixed``")>]
+    [<InlineData("let f () = { K.Alpha = 1; ``__SOURCE_FILE__`` = 2 }", 31, 50, "__SOURCE_FILE__", "K.``__SOURCE_FILE__``")>]
     [<InlineData("let f () = { ``My Module``.``First Label`` = 1; ``Second Label`` = 2 }", 53, 69, "Second Label", "``My Module``.``Second Label``")>]
     [<InlineData("let p r = match r with { Test1.Label1 = a; Label2 = b } -> a + b", 48, 54, "Label2", "Test1.Label2")>]
     [<InlineData("let f () = { Test1.Label1 = \"\"; Label2 = \"\"; Label3 = \"\" }", 37, 43, "Label2", "Test1.Label2")>]

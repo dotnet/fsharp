@@ -1971,10 +1971,12 @@ let BuildFieldMap (cenv: cenv) env isPartial ty (flds: (Ident * ExplicitOrSpread
             false
 
     let renderIdent (i: Ident) =
-        if IsIdentifierName i.idText && not (List.contains i.idText Lexhelp.Keywords.keywordNames) then
-            i.idText
-        else
-            "``" + i.idText + "``"
+        match i.idText with
+        | "__SOURCE_DIRECTORY__"
+        | "__SOURCE_FILE__"
+        | "__LINE__" as text -> "``" + text + "``"
+        | text when IsIdentifierName text && not (List.contains text Lexhelp.Keywords.keywordNames) -> text
+        | text -> "``" + text + "``"
 
     // A sibling written as 'Path.Label' tells which record an unresolved bare label belongs to.
     let suggestQualifiedLabel (id: Ident) (addToBuffer: string -> unit) =
