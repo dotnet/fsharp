@@ -105,3 +105,77 @@ let main _ =
         |> shouldSucceed
         |> ignore
 
+    /// Exe that fails unless the last parameter of the override `ov` has the expected IL in/out flags
+    /// and the same modreqs and IsReadOnlyAttribute as the slot parameter.
+    let private slotFlagsExe (decls: string) (ovAndSlot: string) (expectedIn: bool) (expectedOut: bool) =
+        $"""
+module Repro
+open System
+open System.Runtime.InteropServices
+
+{decls}
+
+let implOf (t: Type) (i: Type) = t.GetInterfaceMap(i).TargetMethods.[0]
+
+[<EntryPoint>]
+let main _ =
+    let (ov: Reflection.MethodInfo), (slot: Reflection.MethodInfo) = {ovAndSlot}
+    let last (m: Reflection.MethodInfo) = m.GetParameters() |> Array.last
+    let p, s = last ov, last slot
+    let shape (p: Reflection.ParameterInfo) =
+        p.GetRequiredCustomModifiers() |> Array.map _.FullName |> Array.toList,
+        p.GetCustomAttributes(false) |> Array.exists (fun a -> a.GetType().Name = "IsReadOnlyAttribute")
+    let actual = p.IsIn, p.IsOut, shape p
+    let expected = {expectedIn.ToString().ToLowerInvariant()}, {expectedOut.ToString().ToLowerInvariant()}, shape s
+    if actual <> expected then failwithf "Expected %%A, got %%A" expected actual
+    0
+"""
+
+    // https://github.com/dotnet/fsharp/issues/21080
+    [<Theory>]
+    [<InlineData("[<AbstractClass>]\ntype A() =\n    abstract Fill: x: byref<int> * [<Out>] dst: byref<int> -> unit\ntype S() =\n    inherit A()\n    override _.Fill(x: byref<int>, dst: byref<int>) = dst <- x",
+                 "typeof<S>.GetMethod \"Fill\", typeof<A>.GetMethod \"Fill\"", false, true)>]
+    [<InlineData("type I =\n    abstract Fill: x: byref<int> * [<Out>] dst: byref<int> -> unit\ntype S() =\n    interface I with\n        member _.Fill(x: byref<int>, dst: byref<int>) = dst <- x",
+                 "implOf typeof<S> typeof<I>, typeof<I>.GetMethod \"Fill\"", false, true)>]
+    [<InlineData("type I =\n    abstract Fill: x: byref<int> * [<Out>] dst: byref<int> -> unit\nlet o = { new I with member _.Fill(x, dst) = dst <- x }",
+                 "implOf (o.GetType()) typeof<I>, typeof<I>.GetMethod \"Fill\"", false, true)>]
+    [<InlineData("type B() =\n    abstract TryGet: [<Out>] v: byref<int> -> bool\n    default _.TryGet(v: byref<int>) = v <- 1; true",
+                 "typeof<B>.GetMethod \"TryGet\", typeof<B>.GetMethod \"TryGet\"", false, true)>]
+    [<InlineData("[<AbstractClass>]\ntype A() =\n    abstract Fill: x: byref<int> * [<In>] dst: outref<int> -> unit\ntype S() =\n    inherit A()\n    override _.Fill(_x, dst) = dst <- 0",
+                 "typeof<S>.GetMethod \"Fill\", typeof<A>.GetMethod \"Fill\"", true, true)>]
+    [<InlineData("[<AbstractClass>]\ntype A() =\n    abstract Fill: dst: outref<int> -> unit\ntype S() =\n    inherit A()\n    override _.Fill(dst) = dst <- 0",
+                 "typeof<S>.GetMethod \"Fill\", typeof<A>.GetMethod \"Fill\"", false, true)>]
+    [<InlineData("[<AbstractClass>]\ntype A() =\n    abstract Read: src: inref<int> -> int\ntype S() =\n    inherit A()\n    override _.Read(src) = src",
+                 "typeof<S>.GetMethod \"Read\", typeof<A>.GetMethod \"Read\"", true, false)>]
+    [<InlineData("[<AbstractClass>]\ntype A() =\n    abstract Fill<'T> : [<Out>] dst: byref<'T> -> unit\ntype S() =\n    inherit A()\n    override _.Fill<'T>(dst: byref<'T>) = dst <- Unchecked.defaultof<'T>",
+                 "typeof<S>.GetMethod \"Fill\", typeof<A>.GetMethod \"Fill\"", false, true)>]
+    [<InlineData("[<AbstractClass>]\ntype A() =\n    abstract Fill: dst: byref<int> -> unit\ntype S() =\n    inherit A()\n    override _.Fill(dst) = dst <- 0",
+                 "typeof<S>.GetMethod \"Fill\", typeof<A>.GetMethod \"Fill\"", false, false)>]
+    [<InlineData("[<AbstractClass>]\ntype A() =\n    abstract Fill: [<Out>] dst: int[] -> unit\ntype S() =\n    inherit A()\n    override _.Fill(dst) = dst.[0] <- 0",
+                 "typeof<S>.GetMethod \"Fill\", typeof<A>.GetMethod \"Fill\"", false, false)>]
+    let ``Issue_21080_FSharpSlotInOutFlags_Runtime`` (decls: string, ovAndSlot: string, expectedIn: bool, expectedOut: bool) =
+        FSharp(slotFlagsExe decls ovAndSlot expectedIn expectedOut)
+        |> asExe
+        |> compile
+        |> shouldSucceed
+        |> run
+        |> shouldSucceed
+        |> ignore
+
+    // https://github.com/dotnet/fsharp/issues/21080
+    [<Fact>]
+    let ``Issue_21080_FSharpSlotInOutFlags_CrossAssembly`` () =
+        let slotLib =
+            FSharp "namespace SlotLib\nopen System.Runtime.InteropServices\n[<AbstractClass>]\ntype A() =\n    abstract Fill: [<Out>] dst: byref<int> -> unit"
+            |> asLibrary
+            |> withName "SlotLib"
+
+        FSharp(slotFlagsExe "open SlotLib\ntype S() =\n    inherit A()\n    override _.Fill(dst: byref<int>) = dst <- 1" "typeof<S>.GetMethod \"Fill\", typeof<A>.GetMethod \"Fill\"" false true)
+        |> withReferences [ slotLib ]
+        |> asExe
+        |> compile
+        |> shouldSucceed
+        |> run
+        |> shouldSucceed
+        |> ignore
+

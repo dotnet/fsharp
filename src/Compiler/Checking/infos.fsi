@@ -46,7 +46,7 @@ val GetCompiledReturnTyOfProvidedMethodInfo:
 val ReparentSlotSigToUseMethodTypars: g: TcGlobals -> ovByMethValRef: ValRef -> slotsig: SlotSig -> SlotSig
 
 /// Construct the data representing a parameter in the signature of an abstract method slot
-val MakeSlotParam: ty: TType * argInfo: ArgReprInfo -> SlotParam
+val MakeSlotParam: g: TcGlobals -> ty: TType * argInfo: ArgReprInfo -> SlotParam
 
 /// Construct the data representing the signature of an abstract method slot
 val MakeSlotSig:
