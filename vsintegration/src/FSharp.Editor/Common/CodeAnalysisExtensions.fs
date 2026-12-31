@@ -6,20 +6,31 @@ open FSharp.Compiler.Symbols
 open FSharp.Compiler.Text
 open System
 open System.IO
+open System.Text.RegularExpressions
 open CancellableTasks
 
-/// Whether the build's path map (DeterministicSourcePaths sets one) left the file name of a range relative to a root
-/// that the assembly does not record.
+/// The source root that DeterministicSourcePaths maps to `/_/`, `/_1/` and so on, which Windows reads as `C:\_`.
+let private mappedSourceRoot =
+    Regex(@"^[a-z]:\\_\d*(?=\\)", RegexOptions.IgnoreCase ||| RegexOptions.CultureInvariant)
+
+/// Whether the build's path map left the file name of a range relative to a root that the assembly does not record.
 let isPathMapped (range: range) =
     try
         not (Path.IsPathRooted range.FileName)
+        || mappedSourceRoot.IsMatch(Path.GetFullPathSafe range.FileName)
     with :? ArgumentException ->
         true // .NET Framework, for a name written for another OS
 
 /// What a mapped file name leaves of the document's path, from a separator on.
 let pathMappedTail (fileName: string) =
-    // Any drive will do: GetFullPath resolves `.`, `..` and repeated separators under it.
-    (Path.GetFullPathSafe $@"C:\{fileName}").Substring 2
+    let path = Path.GetFullPathSafe fileName
+    let root = mappedSourceRoot.Match path
+
+    if root.Success then
+        path.Substring root.Length
+    else
+        // Any drive will do: GetFullPath resolves `.`, `..` and repeated separators under it.
+        (Path.GetFullPathSafe $@"C:\{fileName}").Substring 2
 
 /// Whether `text` is how the source names `symbol`, which can be used by another name: an abbreviation, `Is<Case>`.
 let private isDeclaredAs (text: string) (symbol: FSharpSymbol) =
