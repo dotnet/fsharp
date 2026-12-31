@@ -97,10 +97,10 @@ module private AttributeConformance =
         let v = LanguagePrimitives.EnumToValue flag
         let lsb : ^T = LanguagePrimitives.EnumOfValue (v &&& (0uL - v))
         let s = string lsb
-        let s = if s.EndsWith "_True"  then s.Substring(0, s.Length - 5)
-                elif s.EndsWith "_False" then s.Substring(0, s.Length - 6)
+        let s = if s.EndsWithOrdinal "_True"  then s.Substring(0, s.Length - 5)
+                elif s.EndsWithOrdinal "_False" then s.Substring(0, s.Length - 6)
                 else s
-        if s.EndsWith "Attribute" then s.Substring(0, s.Length - 9) else s
+        if s.EndsWithOrdinal "Attribute" then s.Substring(0, s.Length - 9) else s
 
     // Squiggle the impl attribute, not the value/type identifier.
     let inline private rangeOfMissing

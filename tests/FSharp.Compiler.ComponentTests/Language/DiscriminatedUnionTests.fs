@@ -77,6 +77,22 @@ if not marsbar.``IsMars Bar`` then failwith "Should be ``Mars Bar``"
         |> compileExeAndRun
         |> shouldSucceed
 
+    // https://github.com/dotnet/fsharp/issues/18263
+    [<Fact>]
+    let ``Is* discriminated union properties are emitted once when the case name combines with the prefix`` () =
+        let case = "\u0301A"
+
+        Fsx $"""
+[<RequireQualifiedAccess>]
+type Foo = | ``{case}`` of string | B of string | C | D
+
+let foo = Foo.``{case}`` "hi"
+if not foo.``Is{case}`` then failwith "Should be the combining case"
+if foo.IsB then failwith "Should not be B"
+        """
+        |> compileExeAndRun
+        |> shouldSucceed
+
     [<Fact>]
     let ``Is* discriminated union properties are visible, proper values are returned in recursive namespace, before the definition`` () =
         FSharp """

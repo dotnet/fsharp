@@ -2156,7 +2156,7 @@ and SolveMemberConstraintImpl (csenv: ConstraintSolverEnv) ignoreUnresolvedOverl
                                             else FSComp.SR.csTypesDoNotSupportOperatorNullable(tyString, RichText.mkOperator opName)
                                         | _ ->
                                             match supportTys, source.Value with
-                                            | [_], Some s when s.StartsWith("Operators.") ->
+                                            | [_], Some s when s.StartsWithOrdinal("Operators.") ->
                                                 let opSource = s[10..]
                                                 if opSource = nm then FSComp.SR.csTypeDoesNotSupportOperator(tyString, RichText.mkOperator opName)
                                                 else FSComp.SR.csTypeDoesNotSupportOperator(tyString, RichText.mkOperator opSource)

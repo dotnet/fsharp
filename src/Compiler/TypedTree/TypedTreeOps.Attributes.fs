@@ -145,7 +145,7 @@ module internal ILExtensions =
         else
             let name = atref.Name
 
-            if name.StartsWith("System.Runtime.CompilerServices.") then
+            if name.StartsWithOrdinal("System.Runtime.CompilerServices.") then
                 match name with
                 | "System.Runtime.CompilerServices.IsReadOnlyAttribute" -> WellKnownILAttributes.IsReadOnlyAttribute
                 | "System.Runtime.CompilerServices.IsUnmanagedAttribute" -> WellKnownILAttributes.IsUnmanagedAttribute
@@ -168,7 +168,7 @@ module internal ILExtensions =
                     WellKnownILAttributes.OverloadResolutionPriorityAttribute
                 | _ -> WellKnownILAttributes.None
 
-            elif name.StartsWith("Microsoft.FSharp.Core.") then
+            elif name.StartsWithOrdinal("Microsoft.FSharp.Core.") then
                 match name with
                 | "Microsoft.FSharp.Core.AllowNullLiteralAttribute" -> WellKnownILAttributes.AllowNullLiteralAttribute
                 | "Microsoft.FSharp.Core.ReflectedDefinitionAttribute" -> WellKnownILAttributes.ReflectedDefinitionAttribute

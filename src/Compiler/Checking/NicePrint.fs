@@ -683,7 +683,7 @@ module PrintTypes =
         let attrsL =
             [ for a in attrs.AsArray() do
                 let name =  a.Method.DeclaringType.BasicQualifiedName
-                if name.StartsWith("System.Diagnostics.CodeAnalysis") then
+                if name.StartsWithOrdinal("System.Diagnostics.CodeAnalysis") then
                     let params_, _args = decodeILAttribData a
                     layoutILAttrib (denvShortNames()) (a.Method.DeclaringType, params_)
             ]

@@ -2309,7 +2309,7 @@ and CheckBinding cenv env alwaysCheckNoReraise ctxt (TBind(v, bindRhs, _) as bin
         let access =  AdjustAccess (IsHiddenVal env.sigToImplRemapInfo v) (fun () -> v.DeclaringEntity.CompilationPath) v.Accessibility
         // Compiler-generated patternInput temps are module-init scaffolding; their promoted
         // accessibility does not reflect the enclosing binding scope (dotnet/fsharp#4161).
-        let skipAccessibilityCheck = v.IsCompilerGenerated && v.LogicalName.StartsWith("patternInput")
+        let skipAccessibilityCheck = v.IsCompilerGenerated && v.LogicalName.StartsWithOrdinal("patternInput")
         CheckTypeForAccess cenv env (fun () -> NicePrint.richTextOfQualifiedValOrMember cenv.denv cenv.infoReader vref) access skipAccessibilityCheck v.Range v.Type
 
     CheckInlineValueIsSufficientlyAccessible cenv env v bindRhs

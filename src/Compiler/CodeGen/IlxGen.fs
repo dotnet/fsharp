@@ -13231,8 +13231,9 @@ and GenTypeDef cenv mgbuf lazyInitInfo eenv m (tycon: Tycon) : ILTypeRef option 
                                 || (cuinfo.HasHelpers = SpecialFSharpOptionHelpers
                                     && (md.Name = "get_Value" || md.Name = "get_None" || md.Name = "Some"))
                                 || (cuinfo.HasHelpers = AllHelpers
-                                    && (md.Name.StartsWith("get_Is") && not (tdef2.Methods.FindByName(md.Name).IsEmpty)))
-                                || (md.Name.StartsWith("get_")
+                                    && (md.Name.StartsWithOrdinal("get_Is")
+                                        && not (tdef2.Methods.FindByName(md.Name).IsEmpty)))
+                                || (md.Name.StartsWithOrdinal("get_")
                                     && md.Name.Length > 4
                                     && isNullaryCaseClash (md.Name.Substring(4))
                                     && not (tdef2.Methods.FindByName(md.Name).IsEmpty))),
@@ -13243,7 +13244,8 @@ and GenTypeDef cenv mgbuf lazyInitInfo eenv m (tycon: Tycon) : ILTypeRef option 
                                 || (cuinfo.HasHelpers = SpecialFSharpOptionHelpers
                                     && (pd.Name = "Value" || pd.Name = "None"))
                                 || (cuinfo.HasHelpers = AllHelpers
-                                    && (pd.Name.StartsWith("Is") && not (tdef2.Properties.LookupByName(pd.Name).IsEmpty)))
+                                    && (pd.Name.StartsWithOrdinal("Is")
+                                        && not (tdef2.Properties.LookupByName(pd.Name).IsEmpty)))
                                 || (isNullaryCaseClash pd.Name
                                     && (not (tdef2.Properties.LookupByName(pd.Name).IsEmpty)
                                         || not (tdef2.Methods.FindByName("get_" + pd.Name).IsEmpty))))

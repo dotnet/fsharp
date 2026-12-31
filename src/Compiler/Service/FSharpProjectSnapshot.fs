@@ -61,7 +61,7 @@ module internal Helpers =
 
     let findOutputFileName options =
         options
-        |> Seq.tryFind (fun (x: string) -> x.StartsWith("-o:"))
+        |> Seq.tryFind (fun (x: string) -> x.StartsWithOrdinal("-o:"))
         |> Option.map (fun x -> x.Substring(3))
 
 /// A snapshot of an F# source file.
@@ -335,8 +335,8 @@ type internal ProjectSnapshotBase<'T when 'T :> IFileSnapshot>
 
             yield!
                 sourceFiles
-                |> Seq.filter (fun x -> not (x.FileName.EndsWith(".AssemblyInfo.fs"))) // TODO: is this safe? any better way of doing this?
-                |> Seq.filter (fun x -> not (x.FileName.EndsWith(".AssemblyAttributes.fs")))
+                |> Seq.filter (fun x -> not (x.FileName.EndsWithOrdinal(".AssemblyInfo.fs"))) // TODO: is this safe? any better way of doing this?
+                |> Seq.filter (fun x -> not (x.FileName.EndsWithOrdinal(".AssemblyAttributes.fs")))
                 |> Seq.map (fun x -> x.FileName)
         }
         |> Seq.map FileSystem.GetLastWriteTimeShim
@@ -694,7 +694,7 @@ and [<Experimental("This FCS API is experimental and subject to change.")>] FSha
 
                 let referencesOnDisk, otherOptions =
                     options.OtherOptions
-                    |> Array.partition (fun x -> x.StartsWith("-r:"))
+                    |> Array.partition (fun x -> x.StartsWithOrdinal("-r:"))
                     |> map1Of2 (
                         Array.map (fun x ->
                             let path = x.Substring(3)
@@ -779,7 +779,7 @@ and [<Experimental("This FCS API is experimental and subject to change.")>] FSha
         let isFSharpFile (file: string) =
             Set.exists (fun (ext: string) -> file.EndsWith(ext, StringComparison.Ordinal)) fsharpFileExtensions
 
-        let isReference: string -> bool = _.StartsWith("-r:")
+        let isReference: string -> bool = _.StartsWithOrdinal("-r:")
 
         let fsharpFiles =
             compilerArgs
