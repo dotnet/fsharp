@@ -118,6 +118,9 @@ type internal PartialCheckResults =
 
     member TryPeekTcInfo: unit -> TcInfo option
 
+    /// The parse results of the file whose check these results follow, from the same file version as the check.
+    member TryGetParseResults: unit -> Async<(ParsedInput * range * string * PhasedDiagnostic[]) option>
+
     member TryPeekTcInfoWithExtras: unit -> (TcInfo * TcInfoExtras) option
 
     /// Compute the "TcInfo" part of the results.  If `enablePartialTypeChecking` is false then

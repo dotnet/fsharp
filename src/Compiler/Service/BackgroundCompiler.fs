@@ -999,8 +999,12 @@ type internal BackgroundCompiler
                 let typedResults = FSharpCheckFileResults.MakeEmpty(fileName, creationDiags, true)
                 return (parseResults, typedResults)
             | Some builder ->
-                let parseTree, _, _, parseDiagnostics = builder.GetParseResultsForFile fileName
                 let! tcProj = builder.GetFullCheckResultsAfterFileInProject fileName
+                let! parseResults = tcProj.TryGetParseResults()
+
+                let parseTree, _, _, parseDiagnostics =
+                    parseResults
+                    |> Option.defaultWith (fun () -> builder.GetParseResultsForFile fileName)
 
                 let! tcInfo, tcInfoExtras = tcProj.GetOrComputeTcInfoWithExtras()
 

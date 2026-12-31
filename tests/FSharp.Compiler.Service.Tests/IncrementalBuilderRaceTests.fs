@@ -5,6 +5,7 @@ open System
 open System.IO
 open System.Collections.Concurrent
 open FSharp.Compiler.CodeAnalysis
+open FSharp.Compiler.Syntax
 open FSharp.Compiler.Text
 open FSharp.Compiler.Service.Tests.Common
 open FSharp.Test.Assert
@@ -72,3 +73,27 @@ let ``Parse results the caller retains are served from the cache after a collect
 
     Object.ReferenceEquals(retained[0], parse fileNames[0]) |> shouldBeTrue
     GC.KeepAlive retained
+[<Fact>]
+let ``Background check results pair the parse tree and the check of the same file version`` () =
+    let checker = FSharpChecker.Create(useTransparentCompiler = false)
+    let options = createProjectOptions [ "module M\nlet a = 1" ] []
+    let file = options.SourceFiles[0]
+
+    let names () =
+        let parseResults, checkResults =
+            checker.GetBackgroundCheckResultsForFileInProject(file, options) |> Async.RunSynchronouslyImmediate
+
+        let parsed =
+            match parseResults.ParseTree with
+            | ParsedInput.ImplFile(ParsedImplFileInput(contents = [ SynModuleOrNamespace(decls = [ SynModuleDecl.Let(bindings = [ SynBinding(headPat = SynPat.Named(ident = SynIdent(id, _))) ]) ]) ])) ->
+                id.idText
+            | _ -> "?"
+
+        parsed, checkResults.PartialAssemblySignature.Entities[0].MembersFunctionsAndValues[0].DisplayName
+
+    names () |> shouldEqual ("a", "a")
+
+    // The file changes on disk without a notification; the next request must not pair the old parse tree with the new check.
+    File.WriteAllText(file, "module M\nlet b = 1")
+    File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddSeconds 2.0)
+    names () |> shouldEqual ("b", "b")
