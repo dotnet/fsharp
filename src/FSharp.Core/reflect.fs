@@ -201,6 +201,7 @@ module internal Impl =
 
         expr.Compile()
 
+#if NETSTANDARD2_0
     let compileTupleReader tupleEncField getTupleElementAccessors typ =
         let rec writeTupleIntoArray (typ: Type) (tuple: Expression) outputArray startIndex =
             seq {
@@ -261,6 +262,7 @@ module internal Impl =
             )
 
         expr.Compile()
+#endif
 
     //-----------------------------------------------------------------
     // ATTRIBUTE DECOMPILATION
@@ -818,7 +820,7 @@ module internal Impl =
     [<System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming",
                                                                    "IL2070",
                                                                    Justification =
-                                                                       "Only tuple types without ITuple are read through their members.")>]
+                                                                       "CoreLib tuples are read through ITuple; only tuple types defined elsewhere reach this.")>]
 #endif
     let getTupleElementAccessors (typ: Type) =
         if typ.IsValueType then
