@@ -1097,6 +1097,11 @@
         <target state="translated">此成员访问权限不明确。请在对象创建周围使用括号，例如 “(new SomeType(args)).MemberName”</target>
         <note />
       </trans-unit>
+      <trans-unit id="parsNullBeforeType">
+        <source>'null' must come after the type in a nullable reference type, as in 'string | null'.</source>
+        <target state="new">'null' must come after the type in a nullable reference type, as in 'string | null'.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="parsOnlySimplePatternsAreAllowedInConstructors">
         <source>Only simple patterns are allowed in primary constructors</source>
         <target state="translated">主构造函数中只允许使用简单模式</target>

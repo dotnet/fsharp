@@ -2766,3 +2766,29 @@ let test (x: {paramTypeName} | null) : int =
     |> typeCheckWithStrictNullness
     |> shouldFail
     |> withDiagnosticMessageMatches expectedSubstring
+
+// https://github.com/dotnet/fsharp/issues/17408
+[<Theory>]
+[<InlineData("let x: null | string = \"hi\"", 8)>]
+[<InlineData("let f (x: null | string) = x", 11)>]
+[<InlineData("let f (x: null | string list) = x", 11)>]
+[<InlineData("let f (x: null | int) = x", 11)>]
+let ``Null before the type is reported once and read as a nullable type`` (code: string, col: int) =
+    FSharp $"module Test\n\n{code}"
+    |> asLibrary
+    |> typeCheckWithStrictNullness
+    |> shouldFail
+    |> withSingleDiagnostic (Error 3928, Line 3, Col col, Line 3, Col (col + 4),
+                             "'null' must come after the type in a nullable reference type, as in 'string | null'.")
+
+[<Fact>]
+let ``Null before bar in patterns and constraints still compiles`` () =
+    FSharp """module Test
+
+let f (x: string | null) = match x with null | "" -> 0 | _ -> 1
+let g<'T when 'T : null> (x: 'T) = match x with null -> 0 | _ -> 1
+type U = A of string | B
+"""
+    |> asLibrary
+    |> typeCheckWithStrictNullness
+    |> shouldSucceed

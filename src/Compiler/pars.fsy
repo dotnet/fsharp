@@ -263,6 +263,7 @@ let parse_error_rich = Some(fun (ctxt: ParseErrorContext<_>) ->
 /* Lower than "if a then b" */
 %left prec_then_before
 %nonassoc prec_then_if
+%nonassoc prec_atomtyp_null /* lower than BAR, so 'null | T' in a type shifts the BAR */
 %nonassoc BAR_JUST_BEFORE_NULL
 %left BAR
 
@@ -6583,6 +6584,10 @@ appTypeCanBeNullable:
   | appTypeWithoutNull BAR_JUST_BEFORE_NULL NULL
     { SynType.WithNull($1, false, lhs parseState, { BarRange = rhs parseState 2 }) }
 
+  | NULL BAR appTypeCanBeNullable
+    { reportParseErrorAt (rhs parseState 1) (FSComp.SR.parsNullBeforeType ())
+      SynType.WithNull($3, false, lhs parseState, { BarRange = rhs parseState 2 }) }
+
   | appTypeWithoutNull
     { $1 }
 
@@ -6800,7 +6805,7 @@ atomType:
   | rawConstant
      { SynType.StaticConstant($1, rhs parseState 1) }
 
-  | NULL
+  | NULL %prec prec_atomtyp_null
      { let m = rhs parseState 1
        SynType.StaticConstantNull(m) }
 

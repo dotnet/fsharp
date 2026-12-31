@@ -1097,6 +1097,11 @@
         <target state="translated">Dieser Memberzugriff ist mehrdeutig. Setzen Sie Klammern um die Objekterstellung, z. B. "(new SomeType(args)). MemberName“</target>
         <note />
       </trans-unit>
+      <trans-unit id="parsNullBeforeType">
+        <source>'null' must come after the type in a nullable reference type, as in 'string | null'.</source>
+        <target state="new">'null' must come after the type in a nullable reference type, as in 'string | null'.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="parsOnlySimplePatternsAreAllowedInConstructors">
         <source>Only simple patterns are allowed in primary constructors</source>
         <target state="translated">In primären Konstruktoren sind nur einfache Muster zulässig</target>

@@ -1097,6 +1097,11 @@
         <target state="translated">Tento přístup člena je nejednoznačný. Při vytváření objektu použijte závorky, např. (new SomeType(args)).MemberName'</target>
         <note />
       </trans-unit>
+      <trans-unit id="parsNullBeforeType">
+        <source>'null' must come after the type in a nullable reference type, as in 'string | null'.</source>
+        <target state="new">'null' must come after the type in a nullable reference type, as in 'string | null'.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="parsOnlySimplePatternsAreAllowedInConstructors">
         <source>Only simple patterns are allowed in primary constructors</source>
         <target state="translated">V primárních konstruktorech jsou povoleny pouze jednoduché vzory.</target>

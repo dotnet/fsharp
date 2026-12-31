@@ -1097,6 +1097,11 @@
         <target state="translated">이 구성원 액세스가 모호합니다. 개체 생성 주위에 괄호를 사용하세요. 예: '(새로운 SomeType(인수)).MemberName'</target>
         <note />
       </trans-unit>
+      <trans-unit id="parsNullBeforeType">
+        <source>'null' must come after the type in a nullable reference type, as in 'string | null'.</source>
+        <target state="new">'null' must come after the type in a nullable reference type, as in 'string | null'.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="parsOnlySimplePatternsAreAllowedInConstructors">
         <source>Only simple patterns are allowed in primary constructors</source>
         <target state="translated">기본 생성자에서는 단순 패턴만 허용됩니다.</target>
