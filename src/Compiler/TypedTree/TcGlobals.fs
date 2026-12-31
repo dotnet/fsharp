@@ -1620,6 +1620,10 @@ type TcGlobals(
   member val unchecked_multiply_vref    = ValRefForIntrinsic v_unchecked_multiply_info
   member val unchecked_division_vref    = ValRefForIntrinsic v_unchecked_division_info
   member val unchecked_modulus_vref     = ValRefForIntrinsic v_unchecked_modulus_info
+  member val checked_addition_vref      = ValRefForIntrinsic v_checked_addition_info
+  member val checked_subtraction_vref   = ValRefForIntrinsic v_checked_subtraction_info
+  member val checked_multiply_vref      = ValRefForIntrinsic v_checked_multiply_info
+  member val checked_unary_minus_vref   = ValRefForIntrinsic v_checked_unary_minus_info
   member val unchecked_defaultof_vref    = ValRefForIntrinsic v_unchecked_defaultof_info
   member val refcell_deref_vref = ValRefForIntrinsic v_refcell_deref_info
   member val refcell_assign_vref = ValRefForIntrinsic v_refcell_assign_info

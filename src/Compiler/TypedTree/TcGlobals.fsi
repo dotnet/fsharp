@@ -479,11 +479,19 @@ type internal TcGlobals =
 
     member checked_addition_info: IntrinsicValRef
 
+    member checked_addition_vref: TypedTree.ValRef
+
     member checked_multiply_info: IntrinsicValRef
+
+    member checked_multiply_vref: TypedTree.ValRef
 
     member checked_subtraction_info: IntrinsicValRef
 
+    member checked_subtraction_vref: TypedTree.ValRef
+
     member checked_unary_minus_info: IntrinsicValRef
+
+    member checked_unary_minus_vref: TypedTree.ValRef
 
     member choice2_tcr: TypedTree.EntityRef
 
