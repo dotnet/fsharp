@@ -12,6 +12,7 @@ open System.Threading
 open Xunit
 open Microsoft.CodeAnalysis
 open Microsoft.CodeAnalysis.Text
+open FSharp.Compiler.Text
 open Microsoft.VisualStudio.FSharp.Editor
 open Microsoft.VisualStudio.FSharp.Editor.CancellableTasks
 open FSharp.Editor.Tests.Helpers
@@ -109,6 +110,8 @@ let ``goto definition into a project built with a path map reaches its source`` 
              Label = "the separator doubled after the map's replacement, as the compiler writes it")>]
 [<InlineData("./src/Lib/File.fs", @"\src\Lib\File.fs")>]
 [<InlineData(@"src\Scratch\..\Lib\.\File.fs", @"\src\Lib\File.fs")>]
+[<InlineData("/_/src/Lib/File.fs", @"\src\Lib\File.fs", Label = "the source root that DeterministicSourcePaths writes")>]
+[<InlineData(@"D:\_1\src\Lib\File.fs", @"\src\Lib\File.fs", Label = "a second source root, as the compiler reads it back")>]
 let ``a mapped name ends a path from a separator on`` (fileName: string) (expected: string) =
     Assert.Equal(expected, pathMappedTail fileName)
 
@@ -286,6 +289,24 @@ let ``a symbol of a mapped assembly leads where it does without the map`` (snipp
     let struct (reported, _) as references = referencesAt mappedApp snippet
     Assert.NotEqual<string>("", reported)
     Assert.Equal(referencesAt unmappedApp snippet, references)
+
+[<Fact>]
+let ``an assembly built with DeterministicSourcePaths leads to its source`` () =
+    let library = externalLibrary ()
+    let consumer = consumerOf library
+
+    build
+        library
+        [
+            $"--pathmap:{Path.GetDirectoryName library.ProjectDir}{Path.DirectorySeparatorChar}=/_/"
+        ]
+
+    let solution = solutionOf consumer [ library ]
+    let app = documentAt solution (consumer.GetFilePath "App")
+
+    Assert.Equal(struct (library.GetFilePath "Library", "value"), definitionAt app "Lib.value")
+    Assert.Equal(struct (library.GetFilePath "Signed", "area"), definitionAt app "ModuleSigned.area")
+    Assert.Equal(referencesAt unmappedApp.Value "Lib.value", referencesAt app "Lib.value")
 
 [<Fact>]
 let ``goto definition into a mapped assembly prefers the file of the origin's kind`` () =
