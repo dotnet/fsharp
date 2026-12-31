@@ -719,11 +719,11 @@ type Exception with
             | TType_measure _, TType_measure _ -> os.Append(ConstraintSolverTypesNotInEqualityRelation1E(), ty1Text, ty2Text)
             | _ ->
                 OutputTypesNotInEqualityRelationContextInfo contextInfo ty1Text ty2Text m os (fun _ ->
-                    os.Append(ConstraintSolverTypesNotInEqualityRelation2E(), ty1Text, ty2Text)
+                    os.Append(ConstraintSolverTypesNotInEqualityRelation2E(), ty1Text, ty2Text))
 
-                    if ty1IsExpected && isFunctionMissingArgs denv.g ty1 ty2 then
-                        os.Append(Environment.NewLine)
-                        os.Append(FSComp.SR.typeMismatchFunctionMayNeedArgs ty2Text))
+                if ty1IsExpected && isFunctionMissingArgs denv.g ty1 ty2 then
+                    os.Append(Environment.NewLine)
+                    os.Append(FSComp.SR.typeMismatchFunctionMayNeedArgs ty2Text)
 
             if m.StartLine <> m2.StartLine then
                 os.Append(SeeAlsoE().Format(stringOfRange m))
@@ -868,12 +868,11 @@ type Exception with
                 | _ when ty2.Text = "bool" && ty1.Text.EndsWithOrdinal(" ref") ->
                     os.Append(typeEquation1E (), ty2, ty1, tpcs)
                     os.Append(Environment.NewLine + FSComp.SR.derefInsteadOfNot ())
-                | _ ->
-                    os.Append(typeEquation1E (), ty2, ty1, tpcs)
+                | _ -> os.Append(typeEquation1E (), ty2, ty1, tpcs))
 
-                    if actualIsFunctionMissingArgs then
-                        os.Append(Environment.NewLine)
-                        os.Append(FSComp.SR.typeMismatchFunctionMayNeedArgs ty2))
+            if actualIsFunctionMissingArgs then
+                os.Append(Environment.NewLine)
+                os.Append(FSComp.SR.typeMismatchFunctionMayNeedArgs ty2)
 
         | ErrorFromAddingTypeEquation(g, _, ty1, ty2, (ConstraintSolverTypesNotInEqualityRelation(_, _, _, _, _, contextInfo) as e), _) when
             (match contextInfo with
