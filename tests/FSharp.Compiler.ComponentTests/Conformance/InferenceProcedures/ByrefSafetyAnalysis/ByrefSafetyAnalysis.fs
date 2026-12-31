@@ -1118,7 +1118,10 @@ let viaInstance () : Span<int> =
 let refOverload (arr: int[]) : Span<int> =
     let mutable n = 0
     Lib.Take(arr, &n)
-"""             [ 6, 5, 6, 20; 9, 5, 9, 23; 12, 5, 12, 30; 15, 5, 15, 22 ]
+let outByValue () : Span<int> =
+    let mutable x = 1
+    Lib.Forward(Span<int>(&x))
+"""             [ 6, 5, 6, 20; 9, 5, 9, 23; 12, 5, 12, 30; 15, 5, 15, 22; 18, 5, 18, 31 ]
             case "preview" """
 module M
 open System
@@ -1175,6 +1178,7 @@ public class Lib {
     public static Span<int> Capture(ref int x) => new Span<int>(ref x);
     public static Span<int> InOut(int[] arr, [In, Out] ref int n) => new Span<int>(ref n);
     public Span<int> CaptureInstance(ref int x) => new Span<int>(ref x);
+    public static Span<int> Forward([Out] Span<int> s) => s;
 }"""
             |> withCSharpLanguageVersionPreview
             |> withName "SpanOverLocalEscapeLib"
@@ -1183,7 +1187,9 @@ public class Lib {
         |> asLibrary
         |> withLangVersion langVersion
         |> withReferences [ csLib ]
+        |> ignoreWarnings
         |> compile
+        |> shouldSucceed
         |> withDiagnostics [
             for l1, c1, l2, c2 in ranges ->
                 (Warning 3926, Line l1, Col c1, Line l2, Col c2, "This Span or IsByRefLike value may refer to the address of a local value and is used where it can outlive that value. Use it only within this function, or create it over heap memory such as an array.")

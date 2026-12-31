@@ -332,7 +332,7 @@ let IsScopedILParam cenv m (ilMethRef: ILMethodRef) i =
         p.CustomAttrs.AsArray() |> Array.exists (isILAttribByName ([], name))
 
     let isScoped (p: ILParameter) =
-        (p.IsOut && not p.IsIn && not (hasAttr "System.Diagnostics.CodeAnalysis.UnscopedRefAttribute" p)) ||
+        (p.IsOut && not p.IsIn && p.Type.IsByref && not (hasAttr "System.Diagnostics.CodeAnalysis.UnscopedRefAttribute" p)) ||
         hasAttr "System.Runtime.CompilerServices.ScopedRefAttribute" p
 
     match (ImportILTypeRef cenv.amap m ilMethRef.DeclaringTypeRef).TypeReprInfo with
@@ -1637,14 +1637,15 @@ and CheckApplication cenv env expr (f, tyargs, argsl, m) ctxt =
 
     // Check tupled arguments one by one, so that each keeps its own limit.
     let argsl, ctxts =
-        let ctxts = mkArgsForAppliedExpr false argsl f
+        let ctxts = mkArgsForAppliedExpr false argsl f |> Array.ofList
         argsl
         |> List.mapi (fun i arg ->
-            match List.tryItem i ctxts, stripDebugPoints arg with
-            | Some (PermitByRefExpr.YesTupleOfArgs nArity), Expr.Op (TOp.Tuple tupInfo, _, elems, _)
+            let ctxt = if i < ctxts.Length then ctxts[i] else PermitByRefExpr.No
+            match ctxt, stripDebugPoints arg with
+            | PermitByRefExpr.YesTupleOfArgs nArity, Expr.Op (TOp.Tuple tupInfo, _, elems, _)
                 when not (evalTupInfoIsStruct tupInfo) && elems.Length = nArity ->
                 elems |> List.map (fun elem -> elem, PermitByRefExpr.Yes)
-            | ctxt, _ -> [ arg, defaultArg ctxt PermitByRefExpr.No ])
+            | _ -> [ arg, ctxt ])
         |> List.concat
         |> List.unzip
 
