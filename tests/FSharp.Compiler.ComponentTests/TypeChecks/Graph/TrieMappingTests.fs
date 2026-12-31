@@ -553,6 +553,36 @@ module B =
     Assert.True(bNode.Children.ContainsKey("module"))
 
 [<Fact>]
+let ``Two nested modules with the same name and different content are merged`` () =
+    let trie =
+        getLastTrie
+            [|
+                {
+                    Idx = 0
+                    FileName = "A.fs"
+                    ParsedInput =
+                        parseSourceCode (
+                            "A.fs",
+                            """
+module Top
+
+module M =
+    module K =
+        let x = 1
+
+module M =
+    module L =
+        let y = 2
+"""                     )
+                }
+            |]
+
+    let mNode = trie.Children["Top"].Children["M"]
+    Assert.Equal(2, mNode.Children.Count)
+    Assert.True(mNode.Children.ContainsKey("K"))
+    Assert.True(mNode.Children.ContainsKey("L"))
+
+[<Fact>]
 let ``Two namespaces with the same name in the same implementation file`` () =
     let trie =
         getLastTrie
