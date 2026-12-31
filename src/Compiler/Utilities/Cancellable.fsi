@@ -7,6 +7,7 @@ open System.Threading
 type Cancellable =
     static member internal UseToken: unit -> Async<IDisposable>
 
+    /// Sets the ambient cancellation token until disposed.
     static member internal UsingToken: ct: CancellationToken -> IDisposable
 
     static member HasCancellationToken: bool

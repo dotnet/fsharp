@@ -34,8 +34,12 @@ let private isPending (processing: Task<_>) =
 [<Fact>]
 let ``Cancellation is reported after every running node finishes`` () =
     use cancellation = new CancellationTokenSource()
-    let started = Array.init 2 (fun _ -> new ManualResetEventSlim())
-    let release = Array.init 2 (fun _ -> new ManualResetEventSlim())
+    use started1 = new ManualResetEventSlim()
+    use started2 = new ManualResetEventSlim()
+    use release1 = new ManualResetEventSlim()
+    use release2 = new ManualResetEventSlim()
+    let started = [| started1; started2 |]
+    let release = [| release1; release2 |]
 
     let work _ (node: NodeInfo<int>) =
         started[node.Item - 1].Set()
