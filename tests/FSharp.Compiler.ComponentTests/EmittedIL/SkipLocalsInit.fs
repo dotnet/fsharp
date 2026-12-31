@@ -213,3 +213,60 @@ let compute () =
 
 	.maxstack  4
 	.locals (valuetype SkipLocalsInit/compute@7 V_0,"""]
+
+    [<FSharp.Test.FactForNETCOREAPP>]
+    let ``Struct locals bound to a zero constant are initialized despite the attribute``() =
+        FSharp """
+module SkipLocalsInit
+open System
+
+[<System.Runtime.CompilerServices.SkipLocalsInit>]
+let ctor add =
+    let mutable a = DateTime()
+    if add then a <- DateTime.MaxValue
+    a
+
+[<System.Runtime.CompilerServices.SkipLocalsInit>]
+let arrayCollector (xs: ResizeArray<int>) =
+    [| for x in xs do if x > 0 then x |]
+
+[<System.Runtime.CompilerServices.SkipLocalsInit>]
+let listCollector (xs: ResizeArray<int>) =
+    [ for x in xs do if x > 0 then x ]
+        """
+        |> compile
+        |> shouldSucceed
+        |> verifyIL [
+            "initobj    [runtime]System.DateTime"
+            "initobj    valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ArrayCollector`1<int32>"
+            "initobj    valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>" ]
+
+    [<FSharp.Test.FactForNETCOREAPP>]
+    let ``Struct default constructor yields zero on a dirty stack despite the attribute``() =
+        FSharp """
+module SkipLocalsInit
+#nowarn "9"
+open System
+open System.Runtime.CompilerServices
+open Microsoft.FSharp.NativeInterop
+
+[<MethodImpl(MethodImplOptions.NoInlining)>]
+let dirtyStack () =
+    let span = Span<byte>(NativePtr.stackalloc<byte> 4096 |> NativePtr.toVoidPtr, 4096)
+    span.Fill 0x7Fuy
+    span.[5]
+
+[<SkipLocalsInit; MethodImpl(MethodImplOptions.NoInlining)>]
+let ticks add =
+    let mutable a = DateTime()
+    if add then a <- DateTime.MaxValue
+    a.Ticks
+
+// The first call is JIT-compiled on the same stack, which can overwrite the garbage
+for _ in 1 .. 100 do
+    dirtyStack () |> ignore
+    let actual = ticks false
+    if actual <> 0L then failwith $"Expected 0 ticks, got {actual}"
+        """
+        |> compileExeAndRun
+        |> shouldSucceed
