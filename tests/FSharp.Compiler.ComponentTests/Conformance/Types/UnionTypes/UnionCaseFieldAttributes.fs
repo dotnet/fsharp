@@ -183,6 +183,7 @@ check "typedefof" 1 (count<TypeArgAttribute> "ty")
             |> typecheck
             |> shouldFail
             |> withErrorCodes [ 3934; 3934 ]
+            |> ignore
 
     [<Fact>]
     let ``Struct union fields with different types give the type error only`` () =
