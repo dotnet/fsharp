@@ -354,7 +354,8 @@ module SyntaxTraversal =
                     synTypeDefnList
                     |> List.map (fun x -> dive x x.Range (traverseSynTypeDefn path))
                     |> pick decl
-                | SynModuleDecl.Exception(_synExceptionDefn, _range) -> None
+                | SynModuleDecl.Exception(SynExceptionDefn(exnRepr = exnRepr), _range) ->
+                    traverseExceptionDefnRepr path exnRepr |> pick decl
                 | SynModuleDecl.Open(_target, _range) -> None
                 | SynModuleDecl.Attributes(attributes, _) -> attributeApplicationDives path attributes |> pick decl
                 | SynModuleDecl.HashDirective(parsedHashDirective, range) -> visitor.VisitHashDirective(path, parsedHashDirective, range)
@@ -939,6 +940,17 @@ module SyntaxTraversal =
                 | SynFieldOrSpread.Spread _ -> None)
             |> Option.orElseWith (fun () -> visitor.VisitRecordDefn(path, fieldsAndSpreads, m))
 
+        and traverseExceptionDefnRepr path (SynExceptionDefnRepr(attributes = attributes; caseName = SynUnionCase(caseType = caseType))) =
+            [
+                yield! attributeApplicationDives path attributes
+
+                match caseType with
+                | SynUnionCaseKind.Fields fields ->
+                    for SynField(attributes = attributes) in fields do
+                        yield! attributeApplicationDives path attributes
+                | SynUnionCaseKind.FullType _ -> ()
+            ]
+
         and traverseEnumDefn path cases m =
             cases
             |> List.tryPick (fun (SynEnumCase(attributes = attributes)) -> attributeApplicationDives path attributes |> pick m attributes)
@@ -1086,7 +1098,8 @@ module SyntaxTraversal =
                     types
                     |> List.map (fun t -> dive t range (traverseSynTypeDefnSig path))
                     |> pick decl
-                | SynModuleSigDecl.Exception(_synExceptionDefn, _range) -> None
+                | SynModuleSigDecl.Exception(SynExceptionSig(exnRepr = exnRepr), _range) ->
+                    traverseExceptionDefnRepr path exnRepr |> pick decl
                 | SynModuleSigDecl.Open(_target, _range) -> None
                 | SynModuleSigDecl.HashDirective(parsedHashDirective, range) -> visitor.VisitHashDirective(path, parsedHashDirective, range)
                 | SynModuleSigDecl.NamespaceFragment synModuleOrNamespaceSig -> traverseSynModuleOrNamespaceSig path synModuleOrNamespaceSig
@@ -1191,7 +1204,13 @@ module SyntaxNode =
             | SynFieldOrSpread.Field(SynField(attributes = attributes)) -> attributes
             | SynFieldOrSpread.Spread _ -> []
 
-        let unionCase (SynUnionCase(attributes = attributes)) = attributes
+        let unionCase =
+            function
+            | SynUnionCase(attributes = attributes; caseType = SynUnionCaseKind.Fields fields) ->
+                attributes
+                @ (fields |> List.collect (fun (SynField(attributes = attributes)) -> attributes))
+            | SynUnionCase(attributes = attributes) -> attributes
+
         let enumCase (SynEnumCase(attributes = attributes)) = attributes
         let typar (SynTyparDecl(attributes = attributes)) = attributes
 

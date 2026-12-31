@@ -626,9 +626,15 @@ module Structure =
             | SynTypeDefnSimpleRepr.Union(_, cases, ur) ->
                 rcheck Scope.UnionDefn Collapse.Same ur ur
 
-                for SynUnionCase(attributes = attrs; range = cr) in cases do
+                for SynUnionCase(attributes = attrs; caseType = caseType; range = cr) in cases do
                     rcheck Scope.UnionCase Collapse.Below cr cr
                     parseAttributes attrs
+
+                    match caseType with
+                    | SynUnionCaseKind.Fields fields ->
+                        for SynField(attributes = attrs) in fields do
+                            parseAttributes attrs
+                    | SynUnionCaseKind.FullType _ -> ()
 
             | _ -> ()
 
