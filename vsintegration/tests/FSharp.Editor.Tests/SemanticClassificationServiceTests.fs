@@ -186,13 +186,10 @@ type SemanticClassificationServiceTests() =
         let token = ref CancellationToken.None
 
         let inFlight =
-            InFlightClassification(
-                someVersion (),
-                fun ct ->
-                    Interlocked.Increment computations |> ignore
-                    token.Value <- ct
-                    gate.Task
-            )
+            InFlightClassification(fun ct ->
+                Interlocked.Increment computations |> ignore
+                token.Value <- ct
+                gate.Task)
 
         {|
             InFlight = inFlight
@@ -763,6 +760,56 @@ let result2 = s.(*2*)IsHyperbolicCaseWithLongName
         Assert.Equal(1, shared.Computations.Value)
 
     [<Fact>]
+    member _.``A classification in flight is joined again after a request for another version``() : Task =
+        task {
+            let document = openDocument "let x = 1"
+            let gate = TaskCompletionSource<OpenDocumentClassification voption>()
+            let computations = ref 0
+
+            let request version =
+                FSharpClassificationService.ClassifyOpenDocument(
+                    document,
+                    version,
+                    (fun _ ->
+                        Interlocked.Increment computations |> ignore
+                        gate.Task),
+                    CancellationToken.None
+                )
+
+            let version = versionOf document
+            let requests = [| request version; request (someVersion ()); request version |]
+            gate.SetResult ValueNone
+            let! _ = Task.WhenAll requests
+
+            Assert.Equal(2, computations.Value)
+        }
+
+    [<Fact>]
+    member _.``A request that missed a remembered classification does not compute it again``() : Task =
+        task {
+            let document = openDocument "let x = 1"
+            let version = versionOf document
+            let classification = classificationOf version (sourceTextOf document)
+            let computations = ref 0
+
+            let request () =
+                FSharpClassificationService.ClassifyOpenDocument(
+                    document,
+                    version,
+                    (fun _ ->
+                        Interlocked.Increment computations |> ignore
+                        Task.FromResult(ValueSome classification)),
+                    CancellationToken.None
+                )
+
+            let! _ = request ()
+            let! again = request ()
+
+            Assert.Same(classification.Lookup, again.Value.Lookup)
+            Assert.Equal(1, computations.Value)
+        }
+
+    [<Fact>]
     member _.``A shared classification is cancelled only when its last waiter leaves``() =
         let shared = newInFlight ()
         use first = new CancellationTokenSource()
@@ -786,6 +833,8 @@ let result2 = s.(*2*)IsHyperbolicCaseWithLongName
     [<InlineData("fork", false)>]
     [<InlineData("older semantics", true)>]
     [<InlineData("older semantics", false)>]
+    [<InlineData("newer semantics", true)>]
+    [<InlineData("newer semantics", false)>]
     member _.``The classification of what is on screen is kept whatever order the others finish in``
         (other: string, onScreenFinishesFirst: bool)
         =
@@ -797,6 +846,11 @@ let result2 = s.(*2*)IsHyperbolicCaseWithLongName
             | "fork" ->
                 { someVersion () with
                     FilePathsStamp = onScreen.FilePathsStamp
+                }
+            // A fork that edits another file keeps the text and the paths of the document.
+            | "newer semantics" ->
+                { onScreen with
+                    SemanticVersion = VersionStamp.Create()
                 }
             | _ ->
                 { onScreen with

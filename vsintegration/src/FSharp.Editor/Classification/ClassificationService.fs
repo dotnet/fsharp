@@ -49,14 +49,12 @@ type internal ClassifyWholeFile = CancellationToken -> Task<OpenDocumentClassifi
 
 /// One classification shared by every request for its version, cancelled only when the last one leaves.
 [<Sealed>]
-type internal InFlightClassification(version: DocumentVersion, compute: ClassifyWholeFile) =
+type internal InFlightClassification(compute: ClassifyWholeFile) =
     let cts = new CancellationTokenSource()
     let job = lazy (compute cts.Token)
     let gate = obj ()
     let mutable waiters = 0
     let mutable closed = false
-
-    member _.Version = version
 
     member _.IsCancelled = lock gate (fun () -> closed)
 
@@ -228,7 +226,7 @@ type internal FSharpClassificationService(provider: string, options: EditorOptio
         ConditionalWeakTable<DocumentId, OpenDocumentClassification>()
 
     static let inFlightClassifications =
-        ConcurrentDictionary<DocumentId, InFlightClassification>()
+        ConcurrentDictionary<struct (DocumentId * DocumentVersion), InFlightClassification>()
 
     static let workspacesWatchedForClose = ConditionalWeakTable<Workspace, obj>()
 
@@ -245,33 +243,36 @@ type internal FSharpClassificationService(provider: string, options: EditorOptio
 
     // Captured and forked snapshots are classified too, and can finish after the one on screen.
     static let remember (document: Document) (classification: OpenDocumentClassification) =
-        let onScreen =
-            match document.Project.Solution.Workspace.CurrentSolution.GetDocument document.Id with
-            | null -> ValueNone
-            | current ->
-                match current.TryGetTextVersion() with
-                | true, textVersion -> ValueSome(struct (textVersion, DocumentVersion.FilePathsStampOf current.Project))
-                | _ -> ValueNone
+        task {
+            let! onScreen =
+                task {
+                    match document.Project.Solution.Workspace.CurrentSolution.GetDocument document.Id with
+                    | null -> return ValueNone
+                    | current ->
+                        // Not cancellable: the classification is computed, so it is kept even as its last waiter leaves.
+                        let! version = DocumentVersion.OfDocument(current, CancellationToken.None)
+                        return ValueSome version
+                }
 
-        let isOnScreen (candidate: OpenDocumentClassification) =
-            onScreen = ValueSome(struct (candidate.Version.TextVersion, candidate.Version.FilePathsStamp))
+            let isOnScreen (candidate: OpenDocumentClassification) = onScreen = ValueSome candidate.Version
 
-        let isPreferred (kept: OpenDocumentClassification) =
-            if isOnScreen kept <> isOnScreen classification then
-                isOnScreen kept
-            else
-                let semanticVersion = kept.Version.SemanticVersion
+            let isPreferred (kept: OpenDocumentClassification) =
+                if isOnScreen kept <> isOnScreen classification then
+                    isOnScreen kept
+                else
+                    let semanticVersion = kept.Version.SemanticVersion
 
-                semanticVersion <> classification.Version.SemanticVersion
-                && semanticVersion.GetNewerVersion classification.Version.SemanticVersion = semanticVersion
+                    semanticVersion <> classification.Version.SemanticVersion
+                    && semanticVersion.GetNewerVersion classification.Version.SemanticVersion = semanticVersion
 
-        // net472 has no ConditionalWeakTable.AddOrUpdate.
-        lock openDocumentClassifications (fun () ->
-            match openDocumentClassifications.TryGetValue document.Id with
-            | true, kept when isPreferred kept -> ()
-            | _ ->
-                openDocumentClassifications.Remove document.Id |> ignore
-                openDocumentClassifications.Add(document.Id, classification))
+            // net472 has no ConditionalWeakTable.AddOrUpdate.
+            lock openDocumentClassifications (fun () ->
+                match openDocumentClassifications.TryGetValue document.Id with
+                | true, kept when isPreferred kept -> ()
+                | _ ->
+                    openDocumentClassifications.Remove document.Id |> ignore
+                    openDocumentClassifications.Add(document.Id, classification))
+        }
 
     static let tryGetRemembered (documentId: DocumentId) =
         lock openDocumentClassifications (fun () ->
@@ -303,46 +304,55 @@ type internal FSharpClassificationService(provider: string, options: EditorOptio
             | _ -> return ValueNone
         }
 
-    static let classifyAndRemember (document: Document) (classifyWholeFile: ClassifyWholeFile) : ClassifyWholeFile =
+    static let classifyAndRemember
+        (document: Document)
+        (version: DocumentVersion)
+        (classifyWholeFile: ClassifyWholeFile)
+        : ClassifyWholeFile =
         fun cancellationToken ->
             task {
-                let! classification = classifyWholeFile cancellationToken
-                classification |> ValueOption.iter (remember document)
-                return classification
+                // A request can miss the remembered classification and get here after the flight that made it is gone.
+                match tryGetRemembered document.Id with
+                | ValueSome kept when kept.Version = version -> return ValueSome kept
+                | _ ->
+                    let! classification = classifyWholeFile cancellationToken
+
+                    match classification with
+                    | ValueSome computed -> do! remember document computed
+                    | ValueNone -> ()
+
+                    return classification
             }
 
-    static let rec joinClassification (documentId: DocumentId) (version: DocumentVersion) start cancellationToken =
+    static let rec joinClassification key start cancellationToken =
         let inFlight =
             inFlightClassifications.AddOrUpdate(
-                documentId,
+                key,
                 (fun _ -> start ()),
-                fun _ (running: InFlightClassification) ->
-                    if running.Version = version && not running.IsCancelled then
-                        running
-                    else
-                        start ()
+                fun _ (running: InFlightClassification) -> if running.IsCancelled then start () else running
             )
 
         match inFlight.TryJoin cancellationToken with
         | ValueSome work -> struct (inFlight, work)
-        | ValueNone -> joinClassification documentId version start cancellationToken
+        | ValueNone -> joinClassification key start cancellationToken
 
     static let classifyOpenDocument (document: Document) (version: DocumentVersion) (classifyWholeFile: ClassifyWholeFile) =
         cancellableTask {
             let! cancellationToken = CancellableTask.getCancellationToken ()
 
-            let start () =
-                InFlightClassification(version, classifyAndRemember document classifyWholeFile)
+            let key = struct (document.Id, version)
 
-            let struct (inFlight, work) =
-                joinClassification document.Id version start cancellationToken
+            let start () =
+                InFlightClassification(classifyAndRemember document version classifyWholeFile)
+
+            let struct (inFlight, work) = joinClassification key start cancellationToken
 
             try
                 return! work
             finally
                 // A waiter that leaves early keeps the entry for those still waiting.
                 if inFlight.IsCompleted || inFlight.IsCancelled then
-                    (inFlightClassifications :> ICollection<KeyValuePair<_, _>>).Remove(KeyValuePair(document.Id, inFlight))
+                    (inFlightClassifications :> ICollection<KeyValuePair<_, _>>).Remove(KeyValuePair(key, inFlight))
                     |> ignore
         }
 
