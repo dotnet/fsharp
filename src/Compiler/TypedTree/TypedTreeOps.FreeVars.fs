@@ -1392,19 +1392,7 @@ module internal MemberRepresentation =
         if nlr.Path.Length < 2 then
             ValueNone
         else
-            let path = nlr.EnclosingMangledPath
-
-            path
-            |> Array.mapi (fun i s ->
-                let isModuleOrNamespace =
-                    match NonLocalEntityRef(nlr.Ccu, path[..i]).TryDeref false with
-                    | ValueSome e -> e.IsModuleOrNamespace
-                    | ValueNone -> false
-
-                displayPathSegment isModuleOrNamespace s)
-            |> Array.toList
-            |> layoutOfPath
-            |> ValueSome
+            ValueSome(layoutOfPath (List.map (displayPathSegment false) (List.ofArray nlr.EnclosingMangledPath)))
 
     let fullNameOfParentOfEntityRef eref =
         match eref with
