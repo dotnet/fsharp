@@ -227,7 +227,15 @@ let rec GetImmediateIntrinsicPropInfosOfTypeAux (optFilter, ad) g amap m withExp
                 | ValueNone -> []
                 | ValueSome tcref ->
                     let propCollector = PropertyCollector(g, amap, m, origTy, optFilter, ad)
-                    SelectImmediateMemberVals g None (fun membInfo vref -> propCollector.Collect(membInfo, vref); None) withExplicitImpl tcref |> ignore
+                    let collect (accessorName: string option) =
+                        SelectImmediateMemberVals g accessorName (fun membInfo vref -> propCollector.Collect(membInfo, vref); None) withExplicitImpl tcref |> ignore
+
+                    match optFilter with
+                    | Some name ->
+                        collect (Some("set_" + name))
+                        collect (Some("get_" + name))
+                    | None -> collect None
+
                     propCollector.Close()
 
     let pinfos = pinfos |> List.filter (IsPropInfoAccessible g amap m ad)
