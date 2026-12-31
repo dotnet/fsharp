@@ -2,8 +2,12 @@
 
 namespace Interop
 
+open FSharp.Compiler.EditorServices
+open FSharp.Compiler.Symbols
+open FSharp.Compiler.Tokenization
 open FSharp.Test
 open FSharp.Test.Compiler
+open Xunit
 
 module ``Byref interop verification tests`` =
 
@@ -359,6 +363,77 @@ let nonVirtual (r: NonVirtualEquals) = r.Equals(null)
                   Error 3930, Line 11, Col 37, Line 11, Col 48, "The member 'GetType' is inherited from 'System.Object' and cannot be called on a value of the byref-like type 'WithOverride', because the call would box the value. Byref-like values cannot be boxed."
                   Error 3930, Line 12, Col 35, Line 12, Col 49, "The member 'Equals' is inherited from 'System.Object' and cannot be called on a value of the byref-like type 'EquatableInt', because the call would box the value. Byref-like values cannot be boxed."
                   Error 3930, Line 13, Col 40, Line 13, Col 54, "The member 'Equals' is inherited from 'System.Object' and cannot be called on a value of the byref-like type 'NonVirtualEquals', because the call would box the value. Byref-like values cannot be boxed." ]
+
+    let private refFieldsLib =
+        CSharp """
+namespace CsLib
+{
+    public ref struct Holder { public ref readonly int Value; public Holder(in int v) { Value = ref v; } }
+    public ref struct MutHolder { public ref int Value; public MutHolder(ref int v) { Value = ref v; } }
+}"""
+        |> withName "csLib"
+        |> withCSharpLanguageVersion CSharpLanguageVersion.Preview
+
+    // https://github.com/dotnet/fsharp/issues/21337
+    [<FactForNETCOREAPP>]
+    let ``C# ref readonly field is inref and C# ref field is byref`` () =
+        let inrefMismatch =
+            "Type mismatch. Expecting a\n'byref<int>' \nbut given a\n'inref<int>' \nThe type 'ByRefKinds.InOut' does not match the type 'ByRefKinds.In'"
+
+        FSharp """module Foo
+open CsLib
+
+let takeByref (x: byref<int>) = x <- 1
+
+let write (p: inref<int>) =
+    let h = Holder(&p)
+    let r: byref<int> = h.Value
+    r <- 1
+
+let pass (p: inref<int>) =
+    let h = Holder(&p)
+    takeByref h.Value
+
+let read (p: inref<int>) =
+    let h = Holder(&p)
+    let v = h.Value
+    let r: inref<int> = h.Value
+    v + r
+
+let writeMut (p: byref<int>) =
+    let h = MutHolder(&p)
+    let r: byref<int> = h.Value
+    r <- 1
+    takeByref h.Value
+        """
+        |> withReferences [refFieldsLib]
+        |> compile
+        |> shouldFail
+        |> withDiagnostics
+                [ Error 1, Line 8, Col 25, Line 8, Col 32, inrefMismatch
+                  Error 1, Line 13, Col 15, Line 13, Col 22, inrefMismatch ]
+
+    // https://github.com/dotnet/fsharp/issues/21337
+    [<FactForNETCOREAPP>]
+    let ``Tooltip and symbol of a C# ref readonly field show inref`` () =
+        let lineText = "let f (h: CsLib.Holder) = h.Value"
+        let checkResults =
+            FSharp $"module Foo\n{lineText}"
+            |> withReferences [refFieldsLib]
+            |> typecheckResults
+
+        let field =
+            checkResults.GetSymbolUsesAtLocation(2, lineText.Length, lineText, [ "Value" ])
+            |> List.exactlyOne
+        let fieldType = (field.Symbol :?> FSharpField).FieldType.Format(field.DisplayContext)
+
+        let tooltip =
+            match checkResults.GetToolTip(2, lineText.Length, lineText, [ "Value" ], FSharpTokenTag.Identifier) with
+            | ToolTipText [ ToolTipElement.Group [ item ] ] -> item.MainDescription.Text
+            | tip -> failwith $"Unexpected tooltip: %A{tip}"
+
+        Assert.Equal("inref<int>", fieldType)
+        Assert.Equal("field CsLib.Holder.Value: inref<int>", tooltip)
 
     // https://github.com/dotnet/fsharp/issues/7114
     [<FactForNETCOREAPP>]
