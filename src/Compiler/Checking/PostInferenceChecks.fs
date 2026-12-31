@@ -1389,7 +1389,7 @@ and CheckExpr (cenv: cenv) (env: env) origExpr (ctxt: PermitByRefExpr) : Limit =
           when ((match vFlags with VSlotDirectCall -> true | _ -> false) &&
                 baseVal.IsBaseVal) ->
 
-        CheckFSharpBaseCall cenv env expr (v, f, _fty, tyargs, baseVal, rest, m)
+        CheckFSharpBaseCall cenv env expr (v, f, _fty, tyargs, baseVal, rest, m) ctxt
 
     // Allow base calls to IL methods
     | Expr.Op (TOp.ILCall (isVirtual, _, _, _, _, _, _, ilMethRef, enclTypeInst, methInst, retTypes), tyargs, Expr.Val (baseVal, _, _) :: rest, m)
@@ -1499,7 +1499,7 @@ and CheckObjectExpr cenv env (ty, basev, superInitCall, overrides, iimpls, m) =
     CheckMultipleInterfaceInstantiations cenv ty interfaces true m
     NoLimit
 
-and CheckFSharpBaseCall cenv env expr (v, f, _fty, tyargs, baseVal, rest, m) =
+and CheckFSharpBaseCall cenv env expr (v, f, _fty, tyargs, baseVal, rest, m) ctxt =
     let g = cenv.g
     let memberInfo = Option.get v.MemberInfo
     if memberInfo.MemberFlags.IsDispatchSlot then
@@ -1513,7 +1513,7 @@ and CheckFSharpBaseCall cenv env expr (v, f, _fty, tyargs, baseVal, rest, m) =
         CheckValRef cenv env baseVal m PermitByRefExpr.No
         CheckTypeInstNoByrefs cenv env m tyargs
         CheckTypeNoInnerByrefs cenv env m returnTy
-        CheckExprs cenv env rest (mkArgsForAppliedExpr true rest f)
+        CheckCall cenv env m returnTy rest (mkArgsForAppliedExpr true rest f) ctxt
 
 and CheckILBaseCall cenv env (ilMethRef, enclTypeInst, methInst, retTypes, tyargs, baseVal, rest, m) =
     let g = cenv.g
