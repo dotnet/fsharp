@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <IsPackable>true</IsPackable>
+    <IgnoreMIBC>true</IgnoreMIBC>
+    <Description>Tracks the F# public signature in PublicAPI.Shipped and PublicAPI.Unshipped files.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Signature.fs" />
+    <Compile Include="Analyzer.fs" />
+    <ProjectReference Include="..\FSharp.Analyzers.Contracts\FSharp.Analyzers.Contracts.fsproj" />
+    <None Include="buildTransitive\FSharp.Analyzers.PublicApi.targets" Pack="true" PackagePath="buildTransitive" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(FSHARPCORE_USE_PACKAGE)' != 'true'">
+    <ProjectReference Include="..\FSharp.Core\FSharp.Core.fsproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(FSHARPCORE_USE_PACKAGE)' == 'true'">
+    <PackageReference Include="FSharp.Core" />
+  </ItemGroup>
+  <Import Project="..\FSharp.Analyzers.Authoring\build\FSharp.Analyzers.Authoring.targets" />
+</Project>

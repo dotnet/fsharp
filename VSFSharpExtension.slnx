@@ -8,6 +8,7 @@
     <Project Path="src/Compiler/FSharp.Compiler.Service.fsproj" />
     <Project Path="src/FSharp.Core/FSharp.Core.fsproj" />
     <Project Path="src/FSharp.Analyzers.Contracts/FSharp.Analyzers.Contracts.fsproj" />
+    <Project Path="src/FSharp.Analyzers.Authoring/FSharp.Analyzers.Authoring.fsproj" />
     <Project Path="src/FSharp.DependencyManager.Nuget/FSharp.DependencyManager.Nuget.fsproj" />
   </Folder>
   <Folder Name="/vsintegration/">

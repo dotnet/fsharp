@@ -14,6 +14,8 @@
   <Project Path="src/FSharp.Compiler.Interactive.Settings/FSharp.Compiler.Interactive.Settings.fsproj" />
   <Project Path="src/FSharp.Core/FSharp.Core.fsproj" />
   <Project Path="src/FSharp.Analyzers.Contracts/FSharp.Analyzers.Contracts.fsproj" />
+  <Project Path="src/FSharp.Analyzers.Authoring/FSharp.Analyzers.Authoring.fsproj" />
+  <Project Path="src/FSharp.Analyzers.Testing/FSharp.Analyzers.Testing.fsproj" />
   <Project Path="src/FSharp.DependencyManager.Nuget/FSharp.DependencyManager.Nuget.fsproj" />
   <Project Path="src/fsi/fsiProject/fsi.fsproj" />
   <Project Path="tests/FSharp.Compiler.ComponentTests/FSharp.Compiler.ComponentTests.fsproj">

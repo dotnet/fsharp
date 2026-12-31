@@ -35,6 +35,9 @@ echo %__scriptpath%DesignTimeProviderPackaging\TestDesignTimeProviderPackaging.c
 call %__scriptpath%DesignTimeProviderPackaging\TestDesignTimeProviderPackaging.cmd -c %configuration%
 if ERRORLEVEL 1 echo Error: TestDesignTimeProviderPackaging failed  && goto :failure
 
+call "%__scriptpath%..\..\docs\fcs-samples\Analyzers\Test.cmd" %configuration%
+if ERRORLEVEL 1 echo Error: Analyzer sample failed && goto :failure
+
 :success
 endlocal
 echo Succeeded

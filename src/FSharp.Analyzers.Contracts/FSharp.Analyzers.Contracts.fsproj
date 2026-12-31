@@ -1,7 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>netstandard2.0</TargetFramework>
-    <VersionPrefix>$(AnalyzerContractsVersionPrefix)</VersionPrefix>
     <!-- 0.x releases may break; from 1.0 the assembly version stays fixed for all 1.x releases, which only add API. -->
     <AssemblyVersion>$(AnalyzerContractsAssemblyVersion)</AssemblyVersion>
     <IsPackable>true</IsPackable>

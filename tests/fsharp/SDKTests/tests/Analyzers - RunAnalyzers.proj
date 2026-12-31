@@ -1,0 +1,27 @@
+<Project ToolsVersion="4.0" DefaultTargets="Test" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+
+  <PropertyGroup Condition="'$(ExpectedAnalyzers)' != 'none'">
+    <_ExpectedAnalyzers>Rules</_ExpectedAnalyzers>
+    <_ExpectedAdditionalFiles>Banned</_ExpectedAdditionalFiles>
+    <_ExpectedCache>Rules;Banned</_ExpectedCache>
+  </PropertyGroup>
+
+  <Import Project="ToolsTest.props" />
+
+  <ItemGroup>
+    <Analyzer Include="analyzers\Rules.dll" />
+    <Analyzer Include="analyzers\Rules.dll" />
+    <AdditionalFiles Include="Banned.txt" />
+  </ItemGroup>
+
+  <Import Project="$(TargetsDirectory)\Microsoft.FSharp.ShimHelpers.props" />
+  <Import Project="$(TargetsDirectory)\Microsoft.FSharp.targets" />
+
+  <Target Name="Test" DependsOnTargets="_ResolveFSharpAnalyzers">
+    <Message Importance="High" Text="Testing : $(MSBuildProjectName) RunAnalyzers='$(RunAnalyzers)' DuringBuild='$(RunAnalyzersDuringBuild)' DesignTimeBuild='$(DesignTimeBuild)' DuringLiveAnalysis='$(RunAnalyzersDuringLiveAnalysis)'" />
+    <Error Condition="'@(_FSharpAnalyzer->'%(Filename)')' != '$(_ExpectedAnalyzers)'" Text="Analyzers expected:'$(_ExpectedAnalyzers)' actual:'@(_FSharpAnalyzer->'%(Filename)')'" />
+    <Error Condition="'@(_FSharpAnalyzerAdditionalFile->'%(Filename)')' != '$(_ExpectedAdditionalFiles)'" Text="Additional files expected:'$(_ExpectedAdditionalFiles)' actual:'@(_FSharpAnalyzerAdditionalFile->'%(Filename)')'" />
+    <Error Condition="'@(CoreCompileCache->'%(Filename)')' != '$(_ExpectedCache)'" Text="CoreCompileCache expected:'$(_ExpectedCache)' actual:'@(CoreCompileCache->'%(Filename)')'" />
+  </Target>
+
+</Project>

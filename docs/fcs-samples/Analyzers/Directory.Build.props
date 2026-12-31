@@ -1,0 +1,19 @@
+<Project>
+  <!-- Only needed in this repository, for isolation, local packages and the unreleased compiler. -->
+  <PropertyGroup>
+    <ImportDirectoryPackagesProps>false</ImportDirectoryPackagesProps>
+    <ImportDirectoryBuildTargets>false</ImportDirectoryBuildTargets>
+    <AnalyzerContractsVersion Condition="'$(AnalyzerContractsVersion)' == ''">0.9.0-dev</AnalyzerContractsVersion>
+    <RestoreAdditionalProjectSources Condition="'$(RestoreAdditionalProjectSources)' == ''">$(MSBuildThisFileDirectory)feed</RestoreAdditionalProjectSources>
+    <RestorePackagesPath>$(MSBuildThisFileDirectory)packages</RestorePackagesPath>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(RepositoryRoot)' != ''">
+    <RestoreEnableAnalyzerAssets Condition="'$(RestoreEnableAnalyzerAssets)' == ''">true</RestoreEnableAnalyzerAssets>
+    <FSharpTargetsShim>$(RepositoryRoot)\artifacts\bin\FSharp.Build\$(Configuration)\netstandard2.0\Microsoft.FSharp.NetSdk.targets</FSharpTargetsShim>
+    <FSharpBuildAssemblyFile>$(RepositoryRoot)\artifacts\bin\FSharp.Build\$(Configuration)\netstandard2.0\FSharp.Build.dll</FSharpBuildAssemblyFile>
+    <FscToolPath>$([System.IO.Path]::GetDirectoryName('$(DOTNET_HOST_PATH)'))</FscToolPath>
+    <FscToolExe>$([System.IO.Path]::GetFileName('$(DOTNET_HOST_PATH)'))</FscToolExe>
+    <DotnetFscCompilerPath>"$(RepositoryRoot)\artifacts\bin\fsc\$(Configuration)\net11.0\fsc.dll"</DotnetFscCompilerPath>
+  </PropertyGroup>
+</Project>

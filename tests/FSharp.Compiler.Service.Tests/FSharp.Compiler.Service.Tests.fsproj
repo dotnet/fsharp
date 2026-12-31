@@ -60,6 +60,8 @@
     <Compile Include="..\..\eng\analyzers\AnalyzerHostGenerator.fs" Link="AnalyzerGenerator\AnalyzerHostGenerator.fs" Condition="'$(TargetFrameworkIdentifier)' == '.NETCoreApp'" />
     <Compile Include="..\..\eng\analyzers\AnalyzerGenerator.fs" Link="AnalyzerGenerator\AnalyzerGenerator.fs" Condition="'$(TargetFrameworkIdentifier)' == '.NETCoreApp'" />
     <Compile Include="AnalyzerTypedApiTests.fs" />
+    <Compile Include="ShippedAnalyzerTests.fs" />
+    <Compile Include="AnalyzerTestingTests.fs" />
     <Compile Include="ReferenceStampProviderTests.fs" />
     <Compile Include="FrameworkVersionLookupTests.fs" />
     <Compile Include="PerfTests.fs" />
@@ -245,6 +247,9 @@
 		<SetTargetFramework>TargetFramework=netstandard2.1</SetTargetFramework>
 	</ProjectReference>
     <ProjectReference Include="..\..\tests\FSharp.Test.Utilities\FSharp.Test.Utilities.fsproj" />
+    <ProjectReference Include="..\..\src\FSharp.Analyzers.BannedApi\FSharp.Analyzers.BannedApi.fsproj" />
+    <ProjectReference Include="..\..\src\FSharp.Analyzers.PublicApi\FSharp.Analyzers.PublicApi.fsproj" />
+    <ProjectReference Include="..\..\src\FSharp.Analyzers.Testing\FSharp.Analyzers.Testing.fsproj" />
     <ProjectReference Include="..\service\data\CSharp_Analysis\CSharp_Analysis.csproj" />
   </ItemGroup>
 

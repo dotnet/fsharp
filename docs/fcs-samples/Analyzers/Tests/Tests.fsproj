@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="AnalyzerTests.fs" />
+    <ProjectReference Include="..\Author\FSharp.Sample.Analyzers.fsproj" />
+    <PackageReference Include="FSharp.Analyzers.Testing" Version="$(AnalyzerContractsVersion)" />
+    <PackageReference Include="xunit.v3" Version="3.2.2" />
+  </ItemGroup>
+</Project>

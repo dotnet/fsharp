@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <IsPackable>true</IsPackable>
+    <DevelopmentDependency>true</DevelopmentDependency>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <IgnoreMIBC>true</IgnoreMIBC>
+    <CentralPackageTransitivePinningEnabled>false</CentralPackageTransitivePinningEnabled>
+    <Description>Build targets and an authoring skill for F# analyzer packages.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\FSharp.Analyzers.Contracts\FSharp.Analyzers.Contracts.fsproj" />
+    <None Include="_._" Pack="true" PackagePath="lib\$(TargetFramework)" />
+    <None Include="build\FSharp.Analyzers.Authoring.targets" CopyToOutputDirectory="PreserveNewest" Pack="true" PackagePath="build" />
+    <None Include="buildMultiTargeting\FSharp.Analyzers.Authoring.targets" CopyToOutputDirectory="PreserveNewest" Pack="true" PackagePath="buildMultiTargeting" />
+    <None Include="skills\port-roslyn-analyzer\SKILL.md" CopyToOutputDirectory="PreserveNewest" Pack="true" PackagePath="skills\port-roslyn-analyzer" />
+  </ItemGroup>
+</Project>

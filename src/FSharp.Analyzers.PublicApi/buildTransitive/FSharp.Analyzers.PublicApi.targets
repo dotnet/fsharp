@@ -1,0 +1,10 @@
+<Project>
+  <Target Name="_FSharpPublicApiInputs" BeforeTargets="_ResolveFSharpAnalyzers;CoreCompile">
+    <ItemGroup>
+      <!-- Defaults also declare missing files, so the first fix can create them. Explicit per-TFM items win. -->
+      <_FSharpPublicApiInput Include="@(AdditionalFiles)" Condition="$([System.String]::Copy('%(Filename)').StartsWith('PublicAPI.'))" />
+      <AdditionalFiles Include="$(MSBuildProjectDirectory)\PublicAPI.Shipped.txt;$(MSBuildProjectDirectory)\PublicAPI.Unshipped.txt" Condition="'@(_FSharpPublicApiInput)' == ''" />
+      <AdditionalFiles Include="@(EditorConfigFiles);@(GlobalAnalyzerConfigFiles)" />
+    </ItemGroup>
+  </Target>
+</Project>

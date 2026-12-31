@@ -529,6 +529,8 @@
     <Compile Include="Analyzers\ProjectFactsTests.fs" />
     <Compile Include="Analyzers\AnalyzerConfigConformanceTests.fs" />
     <Compile Include="Analyzers\TypedContractTests.fs" />
+    <Compile Include="Analyzers\ShippedAnalyzerTests.fs" />
+    <Compile Include="Analyzers\CliTests.fs" Condition="'$(TargetFramework)' != 'net472'" />
     <Compile Include="Globalization\GlobalizationTestCases.fs" />
     <Compile Include="Miscellaneous\ListLiterals.fs" />
     <Compile Include="Miscellaneous\SemanticClassificationKeyBuilder.fs" />
@@ -593,6 +595,9 @@
     <ProjectReference Include="$(FSharpSourcesRoot)\Compiler\FSharp.Compiler.Service.fsproj" />
     <ProjectReference Include="$(FSharpSourcesRoot)\FSharp.Compiler.Interactive.Settings\FSharp.Compiler.Interactive.Settings.fsproj" />
     <ProjectReference Include="$(FSharpTestsRoot)\FSharp.Test.Utilities\FSharp.Test.Utilities.fsproj" />
+    <ProjectReference Include="$(FSharpSourcesRoot)\FSharp.Analyzers.Cli\FSharp.Analyzers.Cli.fsproj" Condition="'$(TargetFramework)' != 'net472'" />
+    <ProjectReference Include="$(FSharpSourcesRoot)\FSharp.Analyzers.BannedApi\FSharp.Analyzers.BannedApi.fsproj" />
+    <ProjectReference Include="$(FSharpSourcesRoot)\FSharp.Analyzers.PublicApi\FSharp.Analyzers.PublicApi.fsproj" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(FSHARPCORE_USE_PACKAGE)' != 'true'">

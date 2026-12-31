@@ -70,6 +70,10 @@ type FSharpCommandLineBuilder() =
         if s <> String.Empty then
             args <- s :: args
 
+    member internal this.AppendTaskItems(switch: string, items: ITaskItem[]) =
+        for item in items do
+            this.AppendSwitchIfNotNull(switch, item.ItemSpec)
+
     member this.AppendOptionalSwitch(switch: string, value: bool option) =
         match value with
         | Some true -> this.AppendSwitch($"{switch}+")

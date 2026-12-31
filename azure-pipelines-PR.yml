@@ -180,6 +180,8 @@ stages:
                 _project: "FSharp.Compiler.Service_notshipped.fsproj"
               FSCore:
                 _project: "FSharp.Core_notshipped.fsproj"
+              Analyzers:
+                _project: "analyzers"
           steps:
           - checkout: self
             clean: true
@@ -558,6 +560,8 @@ stages:
               NativeToolsOnMachine: true
           - script: .\eng\common\dotnet.cmd fsi .\tests\AheadOfTime\NetPackage\VerifyNetPackage.fsx -- .\artifacts\packages\Release
             displayName: Verify FSharp.Core package assets
+          - script: powershell -ExecutionPolicy ByPass -NoProfile -Command "& .\eng\tests\AnalyzerShipping.Tests.ps1 -Configuration Release; & .\eng\tests\PublishedAnalyzerVersions.Tests.ps1"
+            displayName: Verify analyzer packages
           - script: .\tests\EndToEndBuildTests\EndToEndBuildTests.cmd -c Release
             displayName: End to end build tests
           # The real SDK MP / MT integration runs in the WindowsCompressedMetadata vs_release job,

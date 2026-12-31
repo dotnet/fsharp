@@ -1,0 +1,30 @@
+<Project>
+  <!--
+    Packs a project that references FSharp.Analyzers.Authoring as an analyzer package: the assembly and its private
+    dependencies go to analyzers/dotnet/fs, where the SDK finds them for F# consumers with NuGet's rules for analyzer
+    assets (IncludeAssets, ExcludeAssets, PrivateAssets). A multi-targeting project packs its first target framework, or
+    FSharpAnalyzerTargetFramework. Set IsFSharpAnalyzerPackage to false to pack the project as a library.
+  -->
+  <PropertyGroup Condition="'$(IsFSharpAnalyzerPackage)' != 'false'">
+    <DevelopmentDependency>true</DevelopmentDependency>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <BuildProjectReferences Condition="'$(NoBuild)' == 'true'">false</BuildProjectReferences>
+    <FSharpAnalyzerTargetFramework Condition="'$(FSharpAnalyzerTargetFramework)' == '' and '$(TargetFrameworks)' != ''">$([System.String]::Copy('$(TargetFrameworks)').Split(';')[0].Trim())</FSharpAnalyzerTargetFramework>
+    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);_FSharpAnalyzerPackageFiles</TargetsForTfmSpecificContentInPackage>
+  </PropertyGroup>
+
+  <Target
+    Name="_FSharpAnalyzerPackageFiles"
+    DependsOnTargets="ResolveReferences"
+    Condition="'$(FSharpAnalyzerTargetFramework)' == '' or '$(TargetFramework)' == '$(FSharpAnalyzerTargetFramework)'">
+    <ItemGroup>
+      <TfmSpecificPackageFile Include="@(IntermediateAssembly->'%(FullPath)')" PackagePath="analyzers/dotnet/fs" />
+      <TfmSpecificPackageFile
+        Include="@(ReferenceCopyLocalPaths)"
+        Condition="'%(ReferenceCopyLocalPaths.Extension)' == '.dll' and '%(ReferenceCopyLocalPaths.DestinationSubDirectory)' == '' and '%(ReferenceCopyLocalPaths.Filename)' != 'FSharp.Core' and '%(ReferenceCopyLocalPaths.Filename)' != 'FSharp.Analyzers.Contracts'"
+        PackagePath="analyzers/dotnet/fs" />
+    </ItemGroup>
+  </Target>
+</Project>

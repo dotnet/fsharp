@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <IsPackable>true</IsPackable>
+    <IsShipping>true</IsShipping>
+    <IgnoreMIBC>true</IgnoreMIBC>
+    <CentralPackageTransitivePinningEnabled>false</CentralPackageTransitivePinningEnabled>
+    <Description>Test helpers for F# analyzers hosted by the F# compiler.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="FcsAdapter.fs" />
+    <Compile Include="Discovery.fs" />
+    <Compile Include="Markup.fs" />
+    <Compile Include="Testing.fsi" />
+    <Compile Include="Testing.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Compiler\FSharp.Compiler.Service.fsproj" />
+    <ProjectReference Include="..\FSharp.Analyzers.Contracts\FSharp.Analyzers.Contracts.fsproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(FSHARPCORE_USE_PACKAGE)' != 'true'">
+    <ProjectReference Include="$(FSharpSourcesRoot)\FSharp.Core\FSharp.Core.fsproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(FSHARPCORE_USE_PACKAGE)' == 'true'">
+    <PackageReference Include="FSharp.Core" />
+  </ItemGroup>
+
+  <!-- The product pack also pins build dependencies when it repacks. Pin these for standalone pack as well. -->
+  <Target Name="PinAnalyzerTestingDependencies" AfterTargets="_GetProjectReferenceVersions">
+    <ItemGroup>
+      <_ProjectReferencesWithVersions Update="@(_ProjectReferencesWithVersions)"
+                                      Condition="'%(_ProjectReferencesWithVersions.Filename)' == 'FSharp.Compiler.Service' or '%(_ProjectReferencesWithVersions.Filename)' == 'FSharp.Analyzers.Contracts'">
+        <ProjectVersion>[%(_ProjectReferencesWithVersions.ProjectVersion)]</ProjectVersion>
+      </_ProjectReferencesWithVersions>
+    </ItemGroup>
+  </Target>
+</Project>
