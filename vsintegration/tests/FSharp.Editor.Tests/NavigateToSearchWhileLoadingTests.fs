@@ -51,19 +51,21 @@ let private searchWhileLoading
 
         do!
             advanced.SearchCachedDocumentsAsync(
-                (List.head projects).Solution,
-                ImmutableArray.CreateRange projects,
-                ImmutableArray.Empty,
-                pattern,
-                service.KindsProvided,
-                null,
-                (fun results ->
-                    lock found (fun () -> found.AddRange results)
-                    Task.CompletedTask),
-                (fun () ->
-                    Interlocked.Increment &completed.contents |> ignore
-                    Task.CompletedTask),
-                CancellationToken.None
+                solution = (List.head projects).Solution,
+                projects = ImmutableArray.CreateRange projects,
+                priorityDocuments = ImmutableArray.Empty,
+                searchPattern = pattern,
+                kinds = service.KindsProvided,
+                activeDocument = null,
+                onResultsFound =
+                    (fun results ->
+                        lock found (fun () -> found.AddRange results)
+                        Task.CompletedTask),
+                onProjectCompleted =
+                    (fun () ->
+                        Interlocked.Increment &completed.contents |> ignore
+                        Task.CompletedTask),
+                cancellationToken = CancellationToken.None
             )
 
         return found |> Seq.map _.Name, completed.Value
