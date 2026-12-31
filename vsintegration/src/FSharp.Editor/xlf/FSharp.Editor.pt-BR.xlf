@@ -42,6 +42,11 @@
         <target state="translated">Usar ":" para tipo na declaração de campo</target>
         <note />
       </trans-unit>
+      <trans-unit id="ConversionNotApplied">
+        <source>The conversion was not applied, because some uses of the value cannot be converted.</source>
+        <target state="new">The conversion was not applied, because some uses of the value cannot be converted.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="ConvertCSharpUsingToFSharpOpen">
         <source>Convert C# 'using' to F# 'open'</source>
         <target state="translated">Converter 'using' de C# em 'open' de F#</target>
@@ -57,6 +62,16 @@
         <target state="translated">Usar '&lt;&gt;' para a verificação de desigualdade</target>
         <note />
       </trans-unit>
+      <trans-unit id="ConvertToReferenceAnonymousRecord">
+        <source>Convert to reference anonymous record</source>
+        <target state="new">Convert to reference anonymous record</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="ConvertToReferenceTuple">
+        <source>Convert to reference tuple</source>
+        <target state="new">Convert to reference tuple</target>
+        <note />
+      </trans-unit>
       <trans-unit id="ConvertToSingleEqualsEqualityExpression">
         <source>Use '=' for equality check</source>
         <target state="translated">Usar '=' para verificação de igualdade</target>
@@ -67,12 +82,22 @@
         <target state="translated">Use a subtração em vez da negação</target>
         <note />
       </trans-unit>
+      <trans-unit id="ConvertToStructAnonymousRecord">
+        <source>Convert to struct anonymous record</source>
+        <target state="new">Convert to struct anonymous record</target>
+        <note />
+      </trans-unit>
       <trans-unit id="CopilotSymbolTooltip">
         <source>{0} in {1}
 {2}</source>
         <target state="new">{0} in {1}
 {2}</target>
         <note>Tooltip of an F# declaration in the Copilot Chat "#" picker, as Copilot shows a C# one. {0} is the kind of declaration (Class, Method, Field...), {1} the file name, {2} the declaration's name.</note>
+      </trans-unit>
+      <trans-unit id="ConvertToStructTuple">
+        <source>Convert to struct tuple</source>
+        <target state="new">Convert to struct tuple</target>
+        <note />
       </trans-unit>
       <trans-unit id="ExtractToLetBinding">
         <source>Extract to let binding</source>
