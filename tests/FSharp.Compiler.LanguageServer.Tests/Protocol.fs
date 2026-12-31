@@ -110,7 +110,7 @@ let ``Server capabilities include diagnostics support`` () =
         let! client = initializeLanguageServer None
         Assert.NotNull(client.Capabilities.DiagnosticOptions)
         Assert.True(client.Capabilities.DiagnosticOptions.InterFileDependencies, "DiagnosticOptions should advertise InterFileDependencies")
-        Assert.True(client.Capabilities.DiagnosticOptions.WorkspaceDiagnostics, "DiagnosticOptions should advertise WorkspaceDiagnostics")
+        Assert.False(client.Capabilities.DiagnosticOptions.WorkspaceDiagnostics, "No handler answers workspace/diagnostic")
     }
 
 [<Fact>]

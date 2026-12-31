@@ -11,7 +11,6 @@ open Microsoft.VisualStudio.FSharp.Editor.CancellableTasks
 open Microsoft.VisualStudio.LanguageServer.Protocol
 open StreamJsonRpc
 
-open FSharp.Compiler.CodeAnalysis
 open FSharp.Compiler.EditorServices
 open FSharp.Compiler.LanguageServer
 open FSharp.Compiler.LanguageServer.Common
@@ -21,24 +20,6 @@ open FSharp.Compiler.LanguageServer.Common
 type SemanticTokensHandler() =
     interface IMethodHandler with
         member _.MutatesSolutionState = false
-
-    member private _.GetParsingOptions
-        (uri: System.Uri, context: FSharpRequestContext, snapshot: ProjectSnapshot.FSharpProjectSnapshot option)
-        =
-        snapshot
-        |> Option.map (fun snapshot ->
-            let checker = context.Workspace.Checker
-
-            let opts, _ =
-                // Should these be cached somewhere?
-                checker.GetParsingOptionsFromCommandLineArgs(
-                    [ uri.LocalPath ],
-                    snapshot.ProjectConfig.CommandLineOptions,
-                    isInteractive = snapshot.UseScriptResolutionRules,
-                    isEditing = true
-                )
-
-            opts)
 
     member private this.GetSemanticTokens<'TResponse>
         (
@@ -66,10 +47,7 @@ type SemanticTokensHandler() =
 
             try
                 try
-                    let! document =
-                        match context.Document with
-                        | Some document -> document
-                        | None -> Task.FromResult(context.CaptureDocument textDocument)
+                    let! document = context.GetDocument textDocument
 
                     contextSource <-
                         if document.ExplicitContext.IsSome then "explicit"
@@ -95,14 +73,8 @@ type SemanticTokensHandler() =
                         document.Snapshot
                         |> Option.exists (fun snapshot -> context.SyntheticProjects.IsSynthetic snapshot.Identifier)
 
-                    let sourceFile =
-                        document.Snapshot
-                        |> Option.bind (fun snapshot ->
-                            snapshot.SourceFiles
-                            |> Array.tryFind (fun file -> String.Equals(file.FileName, uri.LocalPath, StringComparison.Ordinal)))
-
                     let! source =
-                        match sourceFile with
+                        match document.SourceFile with
                         | Some file ->
                             task {
                                 let! text = file.GetSource()
@@ -119,6 +91,7 @@ type SemanticTokensHandler() =
                         outcome <- "no_source"
                         return response
                     | Some source ->
+                        let source = InteractiveInput.source document.Header source
                         documentLength <- source.Length
 
                         spanLength <-
@@ -144,10 +117,15 @@ type SemanticTokensHandler() =
                             | None -> [||]
                             | Some view ->
                                 let items = ResizeArray<SemanticClassificationItem>()
-                                view.ForEach items.Add
+
+                                view.ForEach(fun item ->
+                                    match InteractiveInput.tryRange document.Header item.Range with
+                                    | ValueSome range -> items.Add(SemanticClassificationItem((range, item.Type)))
+                                    | ValueNone -> ())
+
                                 items.ToArray()
 
-                        let parsingOptions = this.GetParsingOptions(uri, context, document.Snapshot)
+                        let parsingOptions = context.GetParsingOptions document
 
                         let data =
                             LspSemanticTokens.encodeFor source uri.LocalPath semanticItems range parsingOptions cancellationToken

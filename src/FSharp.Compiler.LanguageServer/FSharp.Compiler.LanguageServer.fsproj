@@ -50,10 +50,14 @@
 		<Compile Include="Common\SemanticTokensRefreshQueue.fs" />
 		<Compile Include="Common\SemanticTokensResultCache.fs" />
 		<Compile Include="Common\SyntheticProjects.fs" />
+		<Compile Include="Common\InteractiveSessions.fs" />
+		<Compile Include="Common\Descriptions.fs" />
 		<Compile Include="Common\FSharpRequestContext.fs" />
 		<Compile Include="Handlers\LanguageFeaturesHandler.fs" />
 		<Compile Include="Handlers\SemanticTokensHandler.fs" />
+		<Compile Include="Handlers\IntelliSenseHandler.fs" />
 		<Compile Include="Handlers\ProjectContextsHandler.fs" />
+		<Compile Include="Handlers\InteractiveSessionHandler.fs" />
 		<Compile Include="Handlers\DocumentStateHandler.fs" />
 		<Compile Include="FSharpLanguageServer.fs" />
 		<Compile Include="Executable.fs" />
@@ -61,6 +65,8 @@
 
 	<ItemGroup>
 		<ProjectReference Include="..\Compiler\FSharp.Compiler.Service.fsproj" />
+		<!-- Defines the `fsi` object of scripts. The checker looks for it beside FSharp.Compiler.Service. -->
+		<ProjectReference Include="..\FSharp.Compiler.Interactive.Settings\FSharp.Compiler.Interactive.Settings.fsproj" />
 		<ProjectReference Include="..\Microsoft.CommonLanguageServerProtocol.Framework.Proxy\Microsoft.CommonLanguageServerProtocol.Framework.Proxy.csproj" />
 	</ItemGroup>
 

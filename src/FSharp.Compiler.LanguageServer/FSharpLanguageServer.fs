@@ -98,8 +98,10 @@ type FSharpLanguageServer
                 .AddSingleton<IMethodHandler, DocumentStateHandler>()
                 .AddSingleton<IMethodHandler, LanguageFeaturesHandler>()
                 .AddSingleton<IMethodHandler, SemanticTokensHandler>()
+                .AddSingleton<IMethodHandler, IntelliSenseHandler>()
                 .AddSingleton<IMethodHandler, ProjectContextsHandler>()
                 .AddSingleton<IMethodHandler, ActiveProjectContextHandler>()
+                .AddSingleton<IMethodHandler, InteractiveSessionHandler>()
                 .AddSingleton<ILspLogger>(logger)
                 .AddSingleton<ILspTelemetry>(NullTelemetry.Instance)
                 .AddSingleton<AbstractRequestContextFactory<FSharpRequestContext>, FShapRequestContextFactory>()
@@ -117,6 +119,10 @@ type FSharpLanguageServer
                 .AddSingleton<SyntheticProjects>()
                 .AddSingleton<IOnServerShutdown>(
                     Func<IServiceProvider, IOnServerShutdown>(fun services -> services.GetRequiredService<SyntheticProjects>())
+                )
+                .AddSingleton<InteractiveSessions>()
+                .AddSingleton<IOnServerShutdown>(
+                    Func<IServiceProvider, IOnServerShutdown>(fun services -> services.GetRequiredService<InteractiveSessions>())
                 )
 
         match addExtraHandlers with

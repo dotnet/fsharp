@@ -54,20 +54,20 @@ type FSharpWorkspaceQuery internal (depGraph: IThreadSafeDependencyGraph<_, _>, 
     /// file) falls back to the first snapshot, matching the prior behavior. This fallback keeps
     /// behavior reasonable for clients that don't send a VS project context (e.g. non-VS clients
     /// or before the project-context dropdown selection arrives).
-    member _.GetProjectSnapshotForFile(file: Uri, ?context: ProjectSnapshot.FSharpProjectIdentifier) =
+    member _.GetProjectSnapshotForFile(file: Uri, [<Struct>] ?context: ProjectSnapshot.FSharpProjectIdentifier) =
         use _ =
             Activity.start "GetProjectSnapshotForFile" [ Activity.Tags.fileName, file.LocalPath ]
 
         let candidates = projectsContaining file
 
         match context with
-        | Some ctx ->
-            let matching = candidates |> Seq.tryFind (fun s -> s.Identifier = ctx)
+        | ValueSome ctx ->
+            let matching = candidates |> Array.tryFindV (fun s -> s.Identifier = ctx)
 
             match matching with
-            | Some _ -> matching
-            | None -> candidates |> Seq.tryHead
-        | None -> candidates |> Seq.tryHead
+            | ValueSome _ -> matching
+            | ValueNone -> candidates |> Array.tryHeadV
+        | ValueNone -> candidates |> Array.tryHeadV
 
     member _.GetProjectSnapshotsForFile(file: Uri) =
         use _ =
@@ -75,7 +75,7 @@ type FSharpWorkspaceQuery internal (depGraph: IThreadSafeDependencyGraph<_, _>, 
 
         projectsContaining file
 
-    member this.GetParseAndCheckResultsForFile(file: Uri, ?context: ProjectSnapshot.FSharpProjectIdentifier) =
+    member this.GetParseAndCheckResultsForFile(file: Uri, [<Struct>] ?context: ProjectSnapshot.FSharpProjectIdentifier) =
         async {
 
             use _ =
@@ -83,7 +83,7 @@ type FSharpWorkspaceQuery internal (depGraph: IThreadSafeDependencyGraph<_, _>, 
 
             return!
                 this.GetProjectSnapshotForFile(file, ?context = context)
-                |> Option.map (fun snapshot ->
+                |> ValueOption.map (fun snapshot ->
                     async {
                         let! parseResult, checkFileAnswer = checker.ParseAndCheckFileInProject(file.LocalPath, snapshot)
 
@@ -92,15 +92,15 @@ type FSharpWorkspaceQuery internal (depGraph: IThreadSafeDependencyGraph<_, _>, 
                             | FSharpCheckFileAnswer.Succeeded result -> Some parseResult, Some result
                             | FSharpCheckFileAnswer.Aborted -> Some parseResult, None
                     })
-                |> Option.defaultValue (async.Return(None, None))
+                |> ValueOption.defaultValue (async.Return(None, None))
 
         }
 
-    member this.GetCheckResultsForFile(file, ?context: ProjectSnapshot.FSharpProjectIdentifier) =
+    member this.GetCheckResultsForFile(file, [<Struct>] ?context: ProjectSnapshot.FSharpProjectIdentifier) =
         this.GetParseAndCheckResultsForFile(file, ?context = context) |> Async.map snd
 
     // TODO: split to parse and check diagnostics
-    member this.GetDiagnosticsForFile(file: Uri, ?context: ProjectSnapshot.FSharpProjectIdentifier) =
+    member this.GetDiagnosticsForFile(file: Uri, [<Struct>] ?context: ProjectSnapshot.FSharpProjectIdentifier) =
         use _ =
             Activity.start "GetDiagnosticsForFile" [ Activity.Tags.fileName, file.LocalPath ]
 
@@ -114,14 +114,14 @@ type FSharpWorkspaceQuery internal (depGraph: IThreadSafeDependencyGraph<_, _>, 
 
             FSharpDiagnosticReport(diagnostics, getDiagnosticResultId ()))
 
-    member this.GetSemanticClassification(file: Uri, ?context: ProjectSnapshot.FSharpProjectIdentifier) =
+    member this.GetSemanticClassification(file: Uri, [<Struct>] ?context: ProjectSnapshot.FSharpProjectIdentifier) =
         use _ =
             Activity.start "GetSemanticClassification" [ Activity.Tags.fileName, file.LocalPath ]
 
         this.GetProjectSnapshotForFile(file, ?context = context)
-        |> Option.map (fun snapshot ->
+        |> ValueOption.map (fun snapshot ->
             checker.GetBackgroundSemanticClassificationForFile(file.LocalPath, snapshot, "LSP Get semantic classification"))
-        |> Option.defaultValue (async.Return None)
+        |> ValueOption.defaultValue (async.Return None)
 
     member _.GetSource(file: Uri) =
         task {
