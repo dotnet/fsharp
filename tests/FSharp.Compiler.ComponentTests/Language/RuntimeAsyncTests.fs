@@ -303,49 +303,33 @@ let run (data: byte[]) (gate: Task<unit>) =
         |> shouldFail
         |> withErrorCode 3919
 
-    [<Fact>]
-    let ``Byref-like result of a suspending try finally is rejected once`` () =
-        FSharp """
+    [<Theory>]
+    [<InlineData(false)>]
+    [<InlineData(true)>]
+    let ``Suspending finally rejects a byref-like result once`` (sequence: bool) =
+        let body = """
+        let s =
+            try ReadOnlySpan<int>([| 10; 20 |])
+            finally AsyncHelpers.Await(Task.Delay 1)
+"""
+        let expression =
+            if sequence then $"__runtimeAsyncSequence (fun () -> seq {{{body}        yield s[1] }})"
+            else $"__runtimeAsyncReturn ({body}        s[1])"
+
+        FSharp $"""
 module RuntimeAsyncSpanFinally
 open System
 open System.Threading.Tasks
 open System.Runtime.CompilerServices
 open Microsoft.FSharp.Core.CompilerServices
 let values () =
-    StateMachineHelpers.__runtimeAsyncReturn (
-        let s =
-            try ReadOnlySpan<int>([| 10; 20 |])
-            finally AsyncHelpers.Await(Task.Delay 1)
-        s[1])
+    StateMachineHelpers.{expression}
 """
         |> withLangVersionPreview
         |> withFSharpCoreShippedNet
         |> compile
         |> shouldFail
         |> withSingleDiagnostic (Error 3926, Line 10, Col 13, Line 11, Col 53, "The result of a 'try' expression whose handler or 'finally' block suspends cannot be a byref or byref-like type.")
-
-    [<Fact>]
-    let ``Byref-like result of a suspending try finally is rejected in sequences`` () =
-        FSharp """
-module RuntimeAsyncSpanFinally
-open System
-open System.Threading.Tasks
-open System.Runtime.CompilerServices
-open Microsoft.FSharp.Core.CompilerServices
-let values () =
-    StateMachineHelpers.__runtimeAsyncSequence (fun () ->
-        seq {
-            let s =
-                try ReadOnlySpan<int>([| 10; 20 |])
-                finally AsyncHelpers.Await(Task.Delay 1)
-            yield s[1]
-        })
-"""
-        |> withLangVersionPreview
-        |> withFSharpCoreShippedNet
-        |> compile
-        |> shouldFail
-        |> withErrorCode 3926
 
     [<InlineData(false)>]
     [<InlineData(true)>]
@@ -649,29 +633,25 @@ match invoke "Bind" [| typeof<int>; typeof<int> |] [| box (Task.FromResult 1); b
 | Error t when t = typeof<NotSupportedException> -> ()
 | r -> failwith $"Bind: %A{r}"
 
+match invoke "Started" [||] [| box (Task.FromResult 41) |] with
+| Ok(:? Task<int> as t) when t.Result = 42 -> ()
+| r -> failwith $"Started: %A{r}"
+
 match invoke "Quoted" [||] [| box (Task.FromResult 1) |] with
 | Ok(:? Quotations.Expr) -> ()
 | r -> failwith $"Quoted: %A{r}"
 
-match invoke "Spliced" [||] [| box (Task.FromResult 1) |] with
-| Error t when t = typeof<NotSupportedException> -> ()
-| r -> failwith $"Spliced: %A{r}"
+for name, args in
+    [ "Spliced", [| box (Task.FromResult 1) |]
+      "RunWith", [| box (Task.FromResult 1); box (fun (f: unit -> int) -> f ()) |] ] do
+    match invoke name [||] args with
+    | Error t when t = typeof<NotSupportedException> -> ()
+    | r -> failwith $"{name}: %A{r}"
 
-match invoke "RunWith" [||] [| box (Task.FromResult 1); box (fun (f: unit -> int) -> f ()) |] with
-| Error t when t = typeof<NotSupportedException> -> ()
-| r -> failwith $"RunWith: %A{r}"
-
-match invoke "RunAsyncClosure" [||] [| box (Task.FromResult 42) |] with
-| Ok(:? Task<int> as t) when t.Result = 42 -> ()
-| r -> failwith $"RunAsyncClosure: %A{r}"
-
-match invoke "RunTry" [||] [| box (Task.FromResult 41) |] with
-| Ok(:? Task<int> as t) when t.Result = 42 -> ()
-| r -> failwith $"RunTry: %A{r}"
-
-match invoke "Started" [||] [| box (Task.FromResult 41) |] with
-| Ok(:? Task<int> as t) when t.Result = 42 -> ()
-| r -> failwith $"Started: %A{r}"
+for name, input in [ "RunAsyncClosure", 42; "RunTry", 41 ] do
+    match invoke name [||] [| box (Task.FromResult input) |] with
+    | Ok(:? Task<int> as t) when t.Result = 42 -> ()
+    | r -> failwith $"{name}: %A{r}"
 """
         |> withLangVersionPreview
         |> withFSharpCoreShippedNet

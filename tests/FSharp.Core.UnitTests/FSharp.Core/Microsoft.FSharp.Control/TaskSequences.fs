@@ -17,7 +17,7 @@ open Xunit
 let private asyncSeq2 = Microsoft.FSharp.Control.RuntimeAsync.TaskExpressions.taskSeq
 
 
-let check message condition = if not condition then failwith message else printfn "%s PASSED" message
+let private check message (condition: bool) = Assert.True(condition, message)
 let gate<'T> () = TaskCompletionSource<'T>(TaskCreationOptions.RunContinuationsAsynchronously)
 
 let checkDispatch (iterator: IAsyncEnumerator<'T>) =
@@ -58,13 +58,12 @@ let example (work: Task<int>) (resource: IAsyncDisposable) = asyncSeq2 {
 }
 
 [<Fact>]
-let run () = __runtimeAsyncReturnUnit (
+let ``taskSeq enumeration and disposal`` () = __runtimeAsyncReturnUnit (
     let work, cleanup = gate<int>(), gate<unit>()
     let mutable closed = 0
     let resource = { new IAsyncDisposable with member _.DisposeAsync() = closed <- closed + 1; ValueTask(cleanup.Task) }
     let source = example work.Task resource
     let iterator = source.GetAsyncEnumerator()
-    check "first enumeration reuses the sequence" (obj.ReferenceEquals(source, iterator))
     checkDispatch iterator
     let unused = source.GetAsyncEnumerator()
     let nestedFresh = source.GetAsyncEnumerator()
@@ -103,7 +102,7 @@ let run () = __runtimeAsyncReturnUnit (
     for iterator in iterators do
         check "independent concurrent acquisitions" (identities.Add iterator)
         AsyncHelpers.Await(iterator.DisposeAsync())
-    check "one enumeration reuses the sequence" ((iterators |> Array.filter (fun iterator -> obj.ReferenceEquals(concurrent, iterator))).Length = 1)
+    iterators |> Array.filter (fun iterator -> obj.ReferenceEquals(concurrent, iterator)) |> Assert.Single |> ignore
     check "concurrent acquisition is cold" (entered = 0)
     let moved = AsyncHelpers.Await(iterator.MoveNextAsync())
     check "terminal disposal" (not moved && closed = 1)

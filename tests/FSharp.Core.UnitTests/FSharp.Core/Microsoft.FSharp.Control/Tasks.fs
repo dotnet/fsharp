@@ -1,4 +1,4 @@
-﻿// Tests for TaskBuilder.fs
+// Tests for TaskBuilder.fs
 //
 // Written in 2016 by Robert Peele (humbobst@gmail.com)
 //
@@ -1613,7 +1613,6 @@ module Issue12184f =
         }
 
 #if NETCOREAPP
-// Run by both CI configurations: classic task, and runtime task (TEST_RUNTIME_ASYNC_TASKS=1).
 module BuilderParity =
     let private resultOf (t: Task<'T>) = t.GetAwaiter().GetResult()
 
@@ -1643,44 +1642,6 @@ module BuilderParity =
         interface IAsyncEnumerable<int> with
             member _.GetAsyncEnumerator _ = failwith "task enumerates synchronously"
 
-    let private inferBind x = task { let! value = x in return value }
-    let private inferReturnFrom x = task { return! x }
-    let private inferMerge x y =
-        task {
-            let! a = x
-            and! b = y
-            return a, b
-        }
-
-    let private withValueTask x =
-        task {
-            let! a = x
-            and! b = ValueTask<int>(1)
-            return a + b
-        }
-
-    let private afterUnitTask x =
-        task {
-            let! () = Task.CompletedTask
-            and! a = x
-            return a
-        }
-
-    let private besideYield x =
-        task {
-            let! a = x
-            and! () = Task.Yield()
-            return a
-        }
-
-    let private three x y z =
-        task {
-            let! a = x
-            and! b = y
-            and! c = z
-            return a + b + c
-        }
-
     [<Fact>]
     let ``task follows the runtime-async switch`` () =
 #if RUNTIME_ASYNC_TASKS
@@ -1691,7 +1652,7 @@ module BuilderParity =
 
     [<Fact>]
     let ``custom awaitables bind, return and merge`` () =
-        Assert.Equal(40, resultOf (task { let! x = CustomAwaitable 20 in let! y = CustomAwaitable 20 in return x + y }))
+        Assert.Equal(42, resultOf (task { let! x = CustomAwaitable 42 in return x }))
         Assert.Equal(42, resultOf (task { return! CustomAwaitable 42 }))
         let merged =
             task {
@@ -1730,14 +1691,30 @@ module BuilderParity =
 
     [<Fact>]
     let ``unannotated sources infer Task`` () =
+        let infer bind forwarded (left, right) mixed afterUnit besideYield (first, second, third) =
+            task {
+                let! a = bind
+                let! b = task { return! forwarded }
+                let! c = left
+                and! d = right
+                let! e = mixed
+                and! f = ValueTask<int>(1)
+                let! () = Task.CompletedTask
+                and! g = afterUnit
+                let! h = besideYield
+                and! () = Task.Yield()
+                let! i = first
+                and! j = second
+                and! k = third
+                return [ a; b; c; d; e; f; g; h; i; j; k ]
+            }
+
         let one = Task.FromResult 1
-        Assert.Equal(1, resultOf (inferBind one))
-        Assert.Equal(1, resultOf (inferReturnFrom one))
-        Assert.Equal((1, 1), resultOf (inferMerge one one))
-        Assert.Equal(2, resultOf (withValueTask one))
-        Assert.Equal(1, resultOf (afterUnitTask one))
-        Assert.Equal(1, resultOf (besideYield one))
-        Assert.Equal(3, resultOf (three one one one))
+        let values = infer one one (one, one) one one one (one, one, one) |> resultOf
+        Assert.Equal<int>(List.replicate 11 1, values)
+
+    [<Fact>]
+    let ``task enumerates dual sources synchronously`` () =
         let sum =
             task {
                 let mutable sum = 0

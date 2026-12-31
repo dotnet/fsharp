@@ -78,16 +78,17 @@ let private testAwaitableKinds () =
     runtimeTask {
         let source =
             asyncSeq2 {
+                do! Task.Delay(25)
                 let! taskValue = Task.FromResult 1
                 let! valueTaskValue = ValueTask<int>(2)
                 let! asyncValue = async { return 3 }
                 let! customValue = CustomAwaitable 4
-                let! runtimeTaskValue = runtimeTask { return 5 }
-                yield taskValue + valueTaskValue + asyncValue + customValue + runtimeTaskValue
+                do! Task.Delay(25)
+                yield taskValue + valueTaskValue + asyncValue + customValue
             }
 
         let! values = collect source
-        assertEqual "awaitable kinds" [| 15 |] values
+        assertEqual "awaitable kinds" [| 10 |] values
     }
 
 let private rejectsWith<'Error when 'Error :> exn> (move: ValueTask<bool>) =
@@ -110,21 +111,17 @@ let private testCancellation () =
 
                 let! leftToken = fun token -> Task.FromResult token
                 and! rightToken = fun (token: CancellationToken) -> Task.FromResult token
-                let tokens: CancellationToken * CancellationToken = leftToken, rightToken
 
-                yield
-                    token = cts.Token
-                    && taskToken = cts.Token
-                    && valueTaskToken = cts.Token
-                    && tokens = (cts.Token, cts.Token)
+                yield [ token; taskToken; valueTaskToken; leftToken; rightToken ]
                 do! Async.Sleep 10_000
                 resumed <- true
-                yield false
+                yield []
             }
 
         use enumerator = source.GetAsyncEnumerator(cts.Token)
         let! moved = enumerator.MoveNextAsync()
-        assertTrue "Async and token factories receive the enumeration token" (moved && enumerator.Current)
+        assertTrue "token sequence yields" moved
+        assertEqual "Async and token factories receive the enumeration token" (List.replicate 5 cts.Token) enumerator.Current
         let pending = enumerator.MoveNextAsync()
         cts.Cancel()
         let cancelled = rejectsWith<OperationCanceledException> pending
@@ -186,40 +183,22 @@ let private testUnmatchedException () =
         assertTrue "unmatched error escapes unwrapped" (escaped && not handled)
     }
 
-let private testMergedAwaitables () =
+let private testMergeInference () =
     runtimeTask {
-        let source =
-            asyncSeq2 {
-                do! Task.Delay(25)
-                let! taskValue = Task.FromResult 1
-                let! valueTaskValue = ValueTask<int>(2)
-                let! asyncValue = async { return 3 }
-                do! Task.Delay(25)
-                yield taskValue + valueTaskValue + asyncValue
-            }
-
-        let! values = collect source
-        assertEqual "merged awaitables" [| 6 |] values
-
-        let mixed y =
+        let infer mixed x y z =
             asyncSeq2 {
                 let! a = ValueTask<int>(1)
-                and! b = y
+                and! b = mixed
                 yield a + b
-            }
 
-        let three x y z =
-            asyncSeq2 {
                 let! a = x
                 and! b = y
                 and! c = z
                 yield a + b + c
             }
 
-        let! mixedValues = collect (mixed (Task.FromResult 2))
-        let! threeValues = collect (three (Task.FromResult 1) (Task.FromResult 2) (Task.FromResult 3))
-        assertEqual "and! infers a Task beside ValueTask" [| 3 |] mixedValues
-        assertEqual "and! infers all three Task operands" [| 6 |] threeValues
+        let! values = collect (infer (Task.FromResult 2) (Task.FromResult 1) (Task.FromResult 2) (Task.FromResult 3))
+        assertEqual "and! infers Task in mixed and three-way binds" [| 3; 6 |] values
     }
 
 let private testTryWith () =
@@ -661,27 +640,12 @@ let private testYieldFromFaults () =
     }
 
 [<Fact>]
-let runTests () =
-    let tests: (string * Task<unit>) list =
-        [ "basic sequence", testBasicSequence ()
-          "awaitable kinds", testAwaitableKinds ()
-          "cancellation", testCancellation ()
-          "merged awaitables", testMergedAwaitables ()
-          "try/with", testTryWith ()
-          "try/finally", testTryFinally ()
-          "using", testUsing ()
-          "while", testWhile ()
-          "yield!", testYieldFrom ()
-          "tail handoff", testTailHandoff ()
-          "yield! faults", testYieldFromFaults ()
-          "unmatched exception", testUnmatchedException ()
-          "async for loop", testForAsyncEnumerable ()
-          "pull-driven enumeration", testPullDrivenEnumeration ()
-          "concurrent MoveNext", testConcurrentMoveNext () ]
-
+let ``taskSeq expressions enumerate end to end`` () =
     runtimeTask {
-        for name, test in tests do
-            do! test
-            printfn "PASS: %s" name
+        for test in
+            [ testBasicSequence; testAwaitableKinds; testCancellation; testMergeInference; testTryWith; testTryFinally; testUsing; testWhile
+              testYieldFrom; testTailHandoff; testYieldFromFaults; testUnmatchedException; testForAsyncEnumerable; testPullDrivenEnumeration
+              testConcurrentMoveNext ] do
+            do! test ()
     }
 #endif

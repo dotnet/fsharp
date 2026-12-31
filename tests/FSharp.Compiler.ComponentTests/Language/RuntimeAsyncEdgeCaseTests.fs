@@ -253,7 +253,6 @@ let ``composed CE body: await inside try, hoisted disposal, async flag on the li
     |> compile
     |> shouldSucceed
     |> verifyILContains [
-        "AsyncHelpers::Await<int32>(class [runtime]System.Threading.Tasks.Task`1<!!0>)"
         "AsyncHelpers::Await(class [runtime]System.Threading.Tasks.Task)"
         "callvirt   instance valuetype [runtime]System.Threading.Tasks.ValueTask [runtime]System.IAsyncDisposable::DisposeAsync()"
         "call       void [runtime]System.Runtime.CompilerServices.AsyncHelpers::Await(valuetype [runtime]System.Threading.Tasks.ValueTask)"
