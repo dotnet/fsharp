@@ -72,7 +72,9 @@ def main():
         print(f"median {name}: {elapsed:.1f} s, peak RSS {rss:.0f} MiB")
     for i, metric in enumerate(("elapsed", "peak RSS")):
         change = 100 * (medians["candidate"][i] / medians["baseline"][i] - 1)
-        print(f"candidate vs baseline {metric}: {change:+.1f}%")
+        paired = [100 * (c[i] / b[i] - 1) for b, c in zip(samples["baseline"], samples["candidate"])]
+        print(f"candidate vs baseline {metric}: {change:+.1f}% median, pairs "
+              f"{' '.join(f'{p:+.1f}%' for p in paired)}, noise {max(abs(p) for p in paired):.1f}%")
 
 
 if __name__ == "__main__":

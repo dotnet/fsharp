@@ -16,6 +16,11 @@ if: github.event_name != 'schedule' || github.repository == 'dotnet/fsharp'
 
 timeout-minutes: 300
 
+# The agent sandbox does not mount the runner's home, so keep the NuGet cache and tool data in the workspace.
+env:
+  NUGET_PACKAGES: ${{ github.workspace }}/.packages
+  DOTNET_CLI_HOME: ${{ github.workspace }}/artifacts/dotnet-home
+
 permissions: read-all
 
 network:
@@ -74,7 +79,8 @@ append a line saying so to the notes, call `noop` and stop.
 
 ## 2. Profile
 
-Run the workload command once with `artifacts/fsc-baseline/fsc.dll`, after `mkdir -p artifacts/traces`,
+Run the workload command once with `$PWD/artifacts/fsc-baseline/fsc.dll` (MSBuild resolves a
+relative path from `src/Compiler`), after `mkdir -p artifacts/traces`,
 with these variables set:
 
 ```bash
@@ -92,9 +98,12 @@ plausible, local fix.
 
 Make the smallest change in `src/Compiler` that addresses it. Then:
 
-1. Rebuild the compiler: `./.dotnet/dotnet build src/fsc/fscProject/fsc.fsproj -c Release`.
+`build.sh` built the baseline with `BuildNoRealsig=true`, so pass it to every build and test
+below; otherwise the candidate is compiled with `--realsig+` and differs from the baseline.
+
+1. Rebuild the compiler: `./.dotnet/dotnet build src/fsc/fscProject/fsc.fsproj -c Release -p:BuildNoRealsig=true`.
 2. Run the tests that cover the changed code, e.g.
-   `./.dotnet/dotnet test --project tests/FSharp.Compiler.ComponentTests -c Release -- --filter-class "<area>*"`.
+   `./.dotnet/dotnet test --project tests/FSharp.Compiler.ComponentTests -c Release -p:BuildNoRealsig=true -- --filter-class "<area>*"`.
 3. Measure noise, then the change. Both arms compile the same sources, so the comparison is fair
    even though the workload includes your edit.
 
@@ -104,9 +113,14 @@ Make the smallest change in `src/Compiler` that addresses it. Then:
    python3 eng/scripts/compiler-self-profile.py artifacts/fsc-baseline artifacts/fsc-candidate
    ```
 
-Keep the change only if the tests pass and the candidate's improvement in elapsed time or peak RSS
-is clearly larger than the A/A difference. Otherwise revert it and record why in the notes. Try
-another hot spot only if fewer than 150 minutes have passed since you started; then go to step 4.
+Both runs print each pair's candidate-vs-baseline difference and `noise`, the largest absolute
+one. Keep the change only if the tests pass and, for elapsed time or peak RSS, every A/B pair
+improves by more than the A/A noise. If the tests pass but the gain falls short, rerun both
+commands once with `--pairs 7` and apply the same rule; if it still falls short, reject the idea.
+
+After the first kept change, go to step 4. After a rejected idea, revert it completely (the tree
+must match the baseline) and record why in the notes; try another hot spot only if fewer than
+150 minutes have passed since you started, otherwise go to step 4.
 
 ## 4. Report
 
