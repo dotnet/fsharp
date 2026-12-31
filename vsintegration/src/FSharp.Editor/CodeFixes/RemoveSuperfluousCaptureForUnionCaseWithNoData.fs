@@ -54,6 +54,17 @@ type internal RemoveSuperfluousCaptureForUnionCaseWithNoDataCodeFixProvider [<Im
 
                 // The diagnostic covers the whole pattern, like "Ns.Type.Case binding": keep the head and remove the rest.
                 // The head is the first case or literal not followed by '.' (an enum type classifies like its cases).
+                let nextTokenIs ch start =
+                    let mutable i = start
+
+                    while i < context.Span.End && System.Char.IsWhiteSpace sourceText[i] do
+                        i <- i + 1
+
+                    if i < context.Span.End && sourceText[i] = ch then
+                        ValueSome i
+                    else
+                        ValueNone
+
                 let headEnd (c: SemanticClassificationItem) =
                     match c.Type with
                     | SemanticClassificationType.UnionCase
@@ -63,8 +74,8 @@ type internal RemoveSuperfluousCaptureForUnionCaseWithNoDataCodeFixProvider [<Im
                         RoslynHelpers.TryFSharpRangeToTextSpan(sourceText, c.Range)
                         |> ValueOption.map _.End
                         |> ValueOption.filter (fun e -> e < context.Span.End)
-                        |> ValueOption.map (fun e -> if sourceText[e] = ')' then e + 1 else e) // the operator in "M.(+) x"
-                        |> ValueOption.filter (fun e -> sourceText[e] <> '.')
+                        |> ValueOption.map (fun e -> nextTokenIs ')' e |> ValueOption.map ((+) 1) |> ValueOption.defaultValue e) // the operator in "M.( + ) x"
+                        |> ValueOption.filter (fun e -> (nextTokenIs '.' e).IsNone)
                     | _ -> ValueNone
 
                 return
