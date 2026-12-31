@@ -4304,8 +4304,6 @@ type FsiInteractionProcessor
             istate, stepStatus
 
         else
-            // Acknowledge a Ctrl+C that interrupted the previous evaluation; one pressed from here on cancels this entry.
-            fsiInterruptController.FsiInterruptStdinState <- StdinNormal
             fsiConsolePrompt.Print()
 
             istate
@@ -4326,6 +4324,11 @@ type FsiInteractionProcessor
                     istate
                     |> runCodeOnMainThread (fun ctok istate ->
                         ExecuteParsedInteractionOnMainThread(ctok, diagnosticsLogger, action, istate, cancellationToken))
+
+                // A Ctrl+C that interrupted this evaluation must not cancel the next entry.
+                // One that cancelled this entry ended the lexbuf, and is acknowledged at its end.
+                if not tokenizer.LexBuffer.IsPastEndOfStream then
+                    fsiInterruptController.FsiInterruptStdinState <- StdinNormal
 
                 if progress then
                     fprintfn fsiConsoleOutput.Out "Just called runCodeOnMainThread, res = %O..." res
@@ -4411,6 +4414,8 @@ type FsiInteractionProcessor
         setCurrState (consume currState fsiOptions.SourceFiles)
 
         if not (List.isEmpty fsiOptions.SourceFiles) then
+            // A Ctrl+C that interrupted the initial files must not cancel the first entry.
+            fsiInterruptController.FsiInterruptStdinState <- StdinNormal
             fsiConsolePrompt.PrintAhead() // Seems required. I expected this could be deleted. Why not?
 
     /// Send a dummy interaction through F# Interactive, to ensure all the most common code generation paths are

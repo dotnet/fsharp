@@ -367,13 +367,13 @@ open System.Threading
 open FSharp.Compiler.Interactive.Shell
 
 let inputs = ConcurrentQueue<string>([ {inputList} ])
-let sessionCreated = new ManualResetEventSlim()
+let ctrlCHandlerInstalled = new ManualResetEventSlim()
 let mutable session = Unchecked.defaultof<FsiEvaluationSession>
 
 Thread((fun () -> Thread.Sleep 60000; eprintfn "TIMEOUT"; exit 2), IsBackground = true).Start()
 
 let readLine () : string =
-    sessionCreated.Wait()
+    ctrlCHandlerInstalled.Wait()
     match inputs.TryDequeue() with
     | true, "<Ctrl+C>" -> session.Interrupt(); null
     | true, "<Ctrl+C, then>" -> session.Interrupt(); inputs.TryDequeue() |> snd
@@ -400,7 +400,7 @@ let config =
         member _.PrintLength = d.PrintLength
         member _.ReportUserCommandLineArgs args = d.ReportUserCommandLineArgs args
         member _.StartServer name = d.StartServer name
-        member _.EventLoopRun() = d.EventLoopRun()
+        member _.EventLoopRun() = ctrlCHandlerInstalled.Set(); d.EventLoopRun()
         member _.EventLoopInvoke f = d.EventLoopInvoke f
         member _.EventLoopScheduleRestart() = d.EventLoopScheduleRestart()
         member _.UseFsiAuxLib = d.UseFsiAuxLib
@@ -408,14 +408,21 @@ let config =
 
 let reader = {{ new StringReader("") with member _.Peek() = int ' ' }}
 session <- FsiEvaluationSession.Create(config, [| "fsi.exe"; "--nologo" |], reader, Console.Out, Console.Error)
-sessionCreated.Set()
 session.Run()
 """
 
-    [<FactForNETCOREAPP>]
-    let ``Issue 20590 - Ctrl+C at the prompt discards the unfinished entry`` () =
+    [<TheoryForNETCOREAPP>]
+    [<InlineData(false)>]
+    [<InlineData(true)>]
+    let ``Issue 20590 - Ctrl+C at the prompt discards the unfinished entry`` (ctrlCRacesFirstLine: bool) =
         let result =
             runHostedConsoleSession [
+                // The first line is read before the first interaction starts.
+                if ctrlCRacesFirstLine then
+                    "<Ctrl+C, then>"
+                    "printfn \"should not run\";;"
+                else
+                    "<Ctrl+C>"
                 "<Ctrl+C when evaluating>"
                 "System.AppDomain.CurrentDomain.SetData(\"evaluating\", true); while true do ();;"
                 "abcd"
