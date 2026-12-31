@@ -4154,15 +4154,15 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
 
             let specLambdaR =
                 if allTyargsAreConcrete then
-                    let inGenericTypeMember = debugHelpersInGenericType cenv env
+                    let helpersInPlace = debugHelpersInGenericType cenv env
                     match
                         cenv.specializedInlineVals.FindAll(origLambdaId)
-                        |> List.tryFind (fun (inst, inGeneric, _) -> inGeneric = inGenericTypeMember && specializationKeyEquiv g inst tyargs)
+                        |> List.tryFind (fun (inst, inPlace, _) -> inPlace = helpersInPlace && specializationKeyEquiv g inst tyargs)
                     with
                     | Some (_, _, body) -> copyExpr g CloneAll body
                     | None ->
                     let specLambdaR = specialize ()
-                    cenv.specializedInlineVals.Add(origLambdaId, (tyargs, inGenericTypeMember, specLambdaR))
+                    cenv.specializedInlineVals.Add(origLambdaId, (tyargs, helpersInPlace, specLambdaR))
                     specLambdaR
                 else
                     specialize ()

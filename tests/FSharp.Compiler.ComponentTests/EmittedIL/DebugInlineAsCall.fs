@@ -1855,7 +1855,15 @@ type K<'T>() =
 
 printfn "%d" (K<int>().R())
 """, "5";
-          // Forced inline function returning an inline function value
+          // Inline function returning an inline function value, plain and forced
+          """
+let inline getSum () : int list -> int = List.sum
+
+type K<'T>() =
+    member _.M() = (getSum ()) [1; 2]
+
+printfn "%d" (K<int>().M())
+""", "3";
           """
 [<NoDynamicInvocation>]
 let inline getSum () : int list -> int = List.sum
