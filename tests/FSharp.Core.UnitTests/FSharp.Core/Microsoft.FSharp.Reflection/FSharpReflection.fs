@@ -830,6 +830,17 @@ type FSharpValueTests() =
         Assert.Equal<obj array>(elements, FSharpValue.GetTupleFields(FSharpValue.PreComputeTupleConstructor hidden elements))
 
     [<Fact>]
+    member _.``Issue 21309 - tuple types without ITuple are still read through reflection``() =
+        let tupleType = FSharpType.MakeTupleType(typeof<FSharpValueTests>.Assembly, [| typeof<int>; typeof<string> |])
+        Assert.Equal(typeof<FSharpValueTests>.Assembly, tupleType.Assembly)
+        let tuple = FSharpValue.MakeTuple([| box 1; box "a" |], tupleType)
+        Assert.Equal<obj array>([| box 1; box "a" |], FSharpValue.GetTupleFields tuple)
+        Assert.Equal(box "a", FSharpValue.GetTupleField(tuple, 1))
+        Assert.Equal<obj array>([| box 1; box "a" |], FSharpValue.PreComputeTupleReader tupleType tuple)
+        Assert.Equal("(1, \"a\")", sprintf "%A" tuple)
+        Assert.Throws<InvalidCastException>(fun () -> FSharpValue.PreComputeTupleReader tupleType (box (1, "a")) |> ignore) |> ignore
+
+    [<Fact>]
     member _.``Issue 21309 - tuple readers keep float bits and check the tuple type``() =
         let tuple = box (nan, -0.0, Single.NaN, infinity)
         let bits (values: obj array) =

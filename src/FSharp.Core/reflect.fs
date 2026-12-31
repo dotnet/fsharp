@@ -813,6 +813,13 @@ module internal Impl =
         (fun (args: objnull array) ->
             ctor.Invoke(BindingFlags.InvokeMethod ||| BindingFlags.Instance ||| BindingFlags.Public, null, args, null))
 
+#if NET5_0_OR_GREATER
+    // Modern targets read CoreLib tuples through ITuple and reach this only for tuple types defined elsewhere.
+    [<System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming",
+                                                                   "IL2070",
+                                                                   Justification =
+                                                                       "Only tuple types without ITuple are read through their members.")>]
+#endif
     let getTupleElementAccessors (typ: Type) =
         if typ.IsValueType then
             Choice1Of2(typ.GetFields(instanceFieldFlags ||| BindingFlags.Public) |> orderTupleFields)
@@ -822,8 +829,7 @@ module internal Impl =
                 |> orderTupleProperties
             )
 
-#if NETSTANDARD2_0
-    let rec getTupleReader (typ: Type) =
+    let rec getTupleReaderByReflection (typ: Type) =
         let etys = typ.GetGenericArguments()
         // Get the reader for the outer tuple record
         let reader =
@@ -835,17 +841,25 @@ module internal Impl =
             reader
         else
             let tyBenc = etys.[tupleEncField]
-            let reader2 = getTupleReader tyBenc
+            let reader2 = getTupleReaderByReflection tyBenc
 
             (fun obj ->
                 let directVals = reader obj
                 let encVals = reader2 directVals.[tupleEncField]
                 Array.append directVals.[0 .. tupleEncField - 1] encVals)
+
+#if NETSTANDARD2_0
+    let getTupleReader = getTupleReaderByReflection
 #else
     // ITuple flattens nested tuples and needs no member metadata, which trimming and Native AOT remove.
-    let getTupleReader (_: Type) (obj: obj) =
-        let tuple = obj :?> System.Runtime.CompilerServices.ITuple
+    let readITuple (tuple: System.Runtime.CompilerServices.ITuple) =
         Array.init tuple.Length (fun i -> tuple.[i])
+
+    // Tuple types from other assemblies may not implement ITuple.
+    let getTupleReader (typ: Type) (obj: obj) =
+        match obj with
+        | :? System.Runtime.CompilerServices.ITuple as tuple -> readITuple tuple
+        | _ -> getTupleReaderByReflection typ obj
 #endif
 
     let rec getTupleConstructor (typ: Type) =
@@ -1308,12 +1322,18 @@ type FSharpValue =
 #if NETSTANDARD2_0
         (compileTupleReader tupleEncField getTupleElementAccessors tupleType).Invoke
 #else
+        let read =
+            if typeof<System.Runtime.CompilerServices.ITuple>.IsAssignableFrom tupleType then
+                fun (obj: obj) -> readITuple (obj :?> System.Runtime.CompilerServices.ITuple)
+            else
+                getTupleReaderByReflection tupleType
+
         fun obj ->
             // Match the compiled reader, which casts its input to tupleType.
             if not (isNull obj || tupleType.IsInstanceOfType obj) then
                 raise (InvalidCastException())
 
-            getTupleReader tupleType obj
+            read obj
 #endif
 
     static member PreComputeTuplePropertyInfo(tupleType: Type, index: int) =
