@@ -3,4 +3,4 @@ paths:
   - "src/Compiler/FSComp.txt"
 ---
 
-Read `.github/instructions/FSComp.instructions.md`.
+Read [FSComp.instructions.md](../../.github/instructions/FSComp.instructions.md).

@@ -5,4 +5,4 @@ paths:
   - "src/Compiler/Driver/CompilerImports.{fs,fsi}"
 ---
 
-Read `.github/instructions/TypedTreePickle.instructions.md`.
+Read [TypedTreePickle.instructions.md](../../.github/instructions/TypedTreePickle.instructions.md).
