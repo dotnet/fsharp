@@ -56,15 +56,7 @@ let private rewriteCancellationToken (g: TcGlobals) tokenExpr =
             StackGuard = StackGuard("LowerAsyncSeqCancellationToken")
         }
 
-let private prepareMethods
-    (g: TcGlobals)
-    amap
-    m
-    (stateVars: ValRef list)
-    generateNext
-    (unwind: RuntimeAsyncUnwind)
-    cancellationTokenValRef
-    =
+let private prepareMethods (g: TcGlobals) amap m (stateVars: ValRef list) generateNext (unwind: RuntimeAsyncUnwind) =
     for value in stateVars do
         if value.Deref.IsPinning || isByrefTy g value.Type || isByrefLikeTy g m value.Type then
             error (Error(FSComp.SR.ilRuntimeAsyncSequenceNotStaticallyKnown (), value.Range))
@@ -88,23 +80,6 @@ let private prepareMethods
             | _ -> None)
 
     let faultExpr = exprForValRef m unwind.Fault
-
-    // Cleanup runs regardless of cancellation.
-    let body =
-        match cancellationTokenValRef with
-        | Some cancellationTokenValRef ->
-            let wrap, cancellationTokenAddress, _, _ =
-                mkExprAddrOfExpr g true false NeverMutates (exprForValRef m cancellationTokenValRef) None m
-
-            let cancellationCheck =
-                callNonOverloadedILMethod g amap m "ThrowIfCancellationRequested" g.system_CancellationToken_ty [ cancellationTokenAddress ]
-                |> wrap
-
-            let isUnwinding =
-                mkLazyOr g m (mkNonNullTest g m faultExpr) (exprForValRef m unwind.Disposing)
-
-            mkCompGenSequential m (mkCond DebugPointAtBinding.NoneAtInvisible m g.unit_ty isUnwinding (mkUnit g m) cancellationCheck) body
-        | None -> body
 
     // Yield exits leave the protected body.
     let body = mkCompGenSequential m body (mkLabelled m stepExit (mkUnit g m))
@@ -207,8 +182,7 @@ let TryConvert g amap (expr: Expr) =
             ->
             let stateVars = mkLocalValRef cancellationTokenVar :: unwind.Disposing :: stateVars
 
-            let generateNext =
-                prepareMethods g amap range stateVars generateNext unwind (Some(mkLocalValRef cancellationTokenVar))
+            let generateNext = prepareMethods g amap range stateVars generateNext unwind
 
             Some(
                 Sequence(
