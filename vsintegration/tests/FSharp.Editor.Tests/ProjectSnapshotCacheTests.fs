@@ -150,8 +150,7 @@ let ``A project from before a reload keeps no snapshot and leaves the reloaded p
 
         let! first = snapshotOf reloaded
         let! _ = snapshotOf outdated
-        let kept, _, _, _, _ = ProjectSnapshotCache.latest[outdated.Id]
-        Assert.Same(reloaded, kept)
+        Assert.Same(reloaded, ProjectSnapshotCache.latest[outdated.Id].Project)
 
         let! again = snapshotOf reloaded
         Assert.Same(first, again)

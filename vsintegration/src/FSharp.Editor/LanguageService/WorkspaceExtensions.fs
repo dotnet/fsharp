@@ -103,11 +103,19 @@ open System.Collections.Concurrent
 [<RequireQualifiedAccess>]
 module internal ProjectSnapshotCache =
 
+    type LatestSnapshot =
+        {
+            Project: Project
+            ProjectVersion: VersionStamp
+            ReferenceVersions: Set<string>
+            Options: FSharpProjectOptions
+            Snapshot: FSharpProjectSnapshot
+        }
+
     let snapshots =
         AsyncMemoize<ProjectId, Project, FSharpProjectSnapshot>(1000, 500, "SnapshotCache")
 
-    let latest =
-        ConcurrentDictionary<ProjectId, Project * VersionStamp * Set<string> * FSharpProjectOptions * FSharpProjectSnapshot>()
+    let latest = ConcurrentDictionary<ProjectId, LatestSnapshot>()
 
     let removeProject (projectId: ProjectId) =
         snapshots.Clear(fun key -> key = projectId)
@@ -201,22 +209,19 @@ module private CheckerExtensions =
 
             let updatedSnapshot =
                 match project.IsTransparentCompilerSnapshotReuseEnabled, ProjectSnapshotCache.latest.TryGetValue project.Id with
-                | true, (true, (_, _, oldReferenceVersions, _, _)) when referenceVersions <> oldReferenceVersions ->
+                | true, (true, latest) when referenceVersions <> latest.ReferenceVersions ->
                     System.Diagnostics.Trace.TraceWarning "Reference versions changed"
                     None
 
-                | true, (true, (_, _, _, _, oldSnapshot: FSharpProjectSnapshot)) when referencesOnDiskChanged project oldSnapshot options ->
+                | true, (true, latest) when referencesOnDiskChanged project latest.Snapshot options ->
                     System.Diagnostics.Trace.TraceWarning "References on disk changed"
                     None
 
-                | true, (true, (_, oldProjectVersion, _, _, oldSnapshot: FSharpProjectSnapshot)) when projectVersion = oldProjectVersion ->
-                    Some(CancellableTask.singleton oldSnapshot)
+                | true, (true, latest) when projectVersion = latest.ProjectVersion -> Some(CancellableTask.singleton latest.Snapshot)
 
-                | true, (true, (oldProject, _oldProjectVersion, _oldReferencesVersion, oldOptions, oldSnapshot: FSharpProjectSnapshot)) when
-                    FSharpProjectOptions.AreSameForChecking(options, oldOptions)
-                    ->
+                | true, (true, latest) when FSharpProjectOptions.AreSameForChecking(options, latest.Options) ->
 
-                    let changes = project.GetChanges(oldProject)
+                    let changes = project.GetChanges(latest.Project)
 
                     if
                         changes.GetAddedDocuments() |> exist
@@ -236,7 +241,7 @@ module private CheckerExtensions =
                         let changedDocuments = changes.GetChangedDocuments() |> Seq.toList
 
                         System.Diagnostics.Trace.TraceInformation
-                            $"Incremental update of FSharpProjectSnapshot ({oldSnapshot.Label}) - {changedDocuments.Length} changed documents"
+                            $"Incremental update of FSharpProjectSnapshot ({latest.Snapshot.Label}) - {changedDocuments.Length} changed documents"
 
                         if changedDocuments.Length = 0 then
                             // this is suspicious
@@ -246,7 +251,7 @@ module private CheckerExtensions =
                         changedDocuments
                         |> Seq.map (project.GetDocument >> documentToSnapshot)
                         |> CancellableTask.whenAll
-                        |> CancellableTask.map oldSnapshot.Replace
+                        |> CancellableTask.map latest.Snapshot.Replace
                         |> Some
 
                 | _ -> None
@@ -315,12 +320,15 @@ module private CheckerExtensions =
                         return snapshot
                     }
 
-            let latestSnapshotData =
-                project, projectVersion, referenceVersions, options, newSnapshot
-
             if not (ProjectSnapshotCache.isFromOutdatedSolution project) then
-                ProjectSnapshotCache.latest.AddOrUpdate(project.Id, latestSnapshotData, (fun _ _ -> latestSnapshotData))
-                |> ignore
+                ProjectSnapshotCache.latest[project.Id] <-
+                    {
+                        Project = project
+                        ProjectVersion = projectVersion
+                        ReferenceVersions = referenceVersions
+                        Options = options
+                        Snapshot = newSnapshot
+                    }
 
             return newSnapshot
         }
