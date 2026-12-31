@@ -1530,13 +1530,7 @@ if r <> 6.0<m/s> then failwith $"Expected 6.0, got {r}"
 module {name} =
     type System.String with
         static member Scale(s: string, n: int) = {scale}
-    type Dispatch with
-        static member inline Mul(x: ^T, n: int) = (^T : (static member Scale: ^T * int -> ^T) (x, n))
-    type Dispatch with
-        static member inline Twice(x: ^T, n: int) : ^T =
-            let y = ((^T or Dispatch) : (static member Mul: ^T * int -> ^T) (x, n))
-            ((^T or Dispatch) : (static member Mul: ^T * int -> ^T) (y, n))
-    let inline run (x: string) n = Dispatch.Twice(x, n)
+    let inline run (x: string) n = Dispatcher.Dispatch.Twice(x, n)
     let runNow () = run "ha" 2
 """
 
@@ -1546,12 +1540,28 @@ module {name} =
     [<InlineData("--optimize-", "--optimize+")>]
     [<InlineData("--optimize-", "--optimize-")>]
     let ``Imported nested F# method solutions retain competing library-selected extension witnesses`` libraryOptimize optimize =
+        let dispatcher =
+            FSharp """
+module Dispatcher
+[<AbstractClass; Sealed>]
+type Dispatch =
+    static member inline Mul(x: ^T, n: int) = (^T : (static member Scale: ^T * int -> ^T) (x, n))
+    static member inline Twice(x: ^T, n: int) : ^T =
+        let y = ((^T or Dispatch) : (static member Mul: ^T * int -> ^T) (x, n))
+        ((^T or Dispatch) : (static member Mul: ^T * int -> ^T) (y, n))
+            """
+            |> withName "Dispatcher"
+            |> asLibrary
+            |> withLangVersionPreview
+            |> withOptions [ libraryOptimize ]
+
         let library =
-            FSharp ("module Library\ntype Dispatch = Dispatch" + nestedWitnessModule "A" "String.replicate n s" + nestedWitnessModule "B" "s + string n")
+            FSharp ("module Library" + nestedWitnessModule "A" "String.replicate n s" + nestedWitnessModule "B" "s + string n")
             |> withName "Library"
             |> asLibrary
             |> withLangVersionPreview
             |> withOptions [ libraryOptimize ]
+            |> withReferences [ dispatcher ]
 
         FSharp """
 module Consumer
@@ -1568,6 +1578,6 @@ let main _ =
         """
         |> withLangVersionPreview
         |> withOptions [ optimize ]
-        |> withReferences [ library ]
+        |> withReferences [ dispatcher; library ]
         |> compileExeAndRun
         |> shouldSucceed
