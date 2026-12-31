@@ -34,6 +34,11 @@ type OverloadedAttribute(value: obj) =
     new(text: string) = OverloadedAttribute(box text)
     member _.Value = value
 
+type TagAttribute() =
+    inherit Attribute()
+    let mutable value: obj = null
+    member _.Value with get () : obj = value and set (v: obj) = value <- v
+
 type FloatAttribute(value: float) =
     inherit Attribute()
     member _.Value = value
@@ -192,6 +197,8 @@ type S =
     | N of [<Any(DayOfWeek.Monday)>] day: int
     | O of [<Day(DayOfWeek.Monday, Other = DayOfWeek.Friday)>] typedDay: int
     | P of [<Day(enum<DayOfWeek> 1, Other = enum<DayOfWeek> 5)>] typedDay: int
+    | Q of [<Tag(Value = DayOfWeek.Monday)>] boxedDay: int
+    | R of [<Tag(Value = DayOfWeek.Monday)>] boxedDay: int
 
 let count<'A when 'A :> Attribute> (name: string) =
     typeof<S>.GetProperty(name).GetCustomAttributes(typeof<'A>, false).Length
@@ -205,6 +212,7 @@ check "plain" 1 (count<TypeArgAttribute> "plain")
 check "nan" 1 (count<FloatAttribute> "nan")
 check "day" 1 (count<AnyAttribute> "day")
 check "typedDay" 1 (count<DayAttribute> "typedDay")
+check "boxedDay" 1 (count<TagAttribute> "boxedDay")
 """
 
     [<Theory>]
@@ -221,6 +229,7 @@ check "typedDay" 1 (count<DayAttribute> "typedDay")
     [<InlineData("[<Any(DayOfWeek.Monday)>]", "[<Any(1)>]")>]
     [<InlineData("[<Overloaded(DayOfWeek.Monday)>]", "[<Overloaded(enum<DayOfWeek> 1)>]")>]
     [<InlineData("[<Day(DayOfWeek.Monday)>]", "[<Day(DayOfWeek.Friday)>]")>]
+    [<InlineData("[<Tag(Value = DayOfWeek.Monday)>]", "[<Tag(Value = 1)>]")>]
     let ``Struct union fields with different attributes cannot share a property`` (first: string, second: string) =
         for name in [ ""; "x: " ] do
             preview $"\n[<Struct>]\ntype S =\n    | A of {first} {name}int\n    | B of {second} {name}int"
@@ -318,6 +327,14 @@ exception E of [<Obsolete "y">] b: int
         |> compile
         |> shouldSucceed
         |> withDiagnostics []
+
+    [<Fact>]
+    let ``Enum and integer elements of an obj array in signature and implementation give a warning`` () =
+        Fsi "module Lib\ntype XAttribute =\n    inherit System.Attribute\n    new: xs: obj[] -> XAttribute\ntype U = A of [<X([| System.DayOfWeek.Monday :> obj |])>] a: int"
+        |> withAdditionalSourceFile (FsSource "module Lib\ntype XAttribute(xs: obj[]) =\n    inherit System.Attribute()\ntype U = A of [<X([| 1 :> obj |])>] a: int")
+        |> withLangVersionPreview
+        |> compile
+        |> withExactly [ Warning 1200 ]
 
     [<Fact>]
     let ``Generated signature has the attributes`` () =

@@ -2456,6 +2456,13 @@ module internal ConstantEvaluation =
     let private compiledTypeDefinition g ty =
         tryTcrefOfAppTy g (convertToTypeWithMetadataIfPossible g ty)
 
+    /// Metadata records the enum type of a value only where the parameter, property or array element is 'obj'
+    let private sameBoxedEnumType g targetTy e1 e2 =
+        match e1, e2 with
+        | Expr.Const(_, _, ty1), Expr.Const(_, _, ty2) when isObjTyAnyNullness g targetTy && (isEnumTy g ty1 || isEnumTy g ty2) ->
+            typeEquiv g ty1 ty2
+        | _ -> true
+
     // See also PostTypeCheckSemanticChecks.CheckAttribArgExpr, which must match this precisely
     let rec EvalAttribArgExpr (g: TcGlobals) (x: Expr) =
         let ignore (_x: 'a) = Unchecked.defaultof<'a>
@@ -2672,6 +2679,7 @@ module internal ConstantEvaluation =
         | Expr.Op(TOp.Array, [ elemTy1 ], elems1, _), Expr.Op(TOp.Array, [ elemTy2 ], elems2, _) ->
             typeEquiv g elemTy1 elemTy2
             && List.lengthsEqAndForall2 (EvaledAttribExprEquality g) elems1 elems2
+            && List.forall2 (sameBoxedEnumType g elemTy1) elems1 elems2
         | _ -> false
 
     let EvaledAttribEquality g (Attrib(tcref1, _, args1, namedArgs1, _, _, _)) (Attrib(tcref2, _, args2, namedArgs2, _, _, _)) =
@@ -2694,24 +2702,16 @@ module internal ConstantEvaluation =
             | FSAttrib vref1, FSAttrib vref2 -> valRefEq g vref1 vref2
             | _ -> false
 
-        // Metadata records the enum type of a value only where the parameter, property or array element is 'obj'
-        let rec sameEnumTypes targetTy e1 e2 =
-            match e1, e2 with
-            | Expr.Const(_, _, ty1), Expr.Const(_, _, ty2) when isObjTyAnyNullness g targetTy && (isEnumTy g ty1 || isEnumTy g ty2) ->
-                typeEquiv g ty1 ty2
-            | Expr.Op(TOp.Array, [ elemTy ], elems1, _), Expr.Op(TOp.Array, _, elems2, _) ->
-                List.forall2 (sameEnumTypes elemTy) elems1 elems2
-            | _ -> true
+        let sameArg (AttribExpr(source, e1)) (AttribExpr(_, e2)) =
+            sameBoxedEnumType g (tyOfExpr g source) e1 e2
 
-        let sameArgEnumTypes (AttribExpr(source, e1)) (AttribExpr(_, e2)) = sameEnumTypes (tyOfExpr g source) e1 e2
+        let sameNamedArg (AttribNamedArg(_, ty, _, AttribExpr(_, e1))) (AttribNamedArg(_, _, _, AttribExpr(_, e2))) =
+            sameBoxedEnumType g ty e1 e2
 
         EvaledAttribEquality g attrib1 attrib2
         && sameConstructor
-        && List.forall2 sameArgEnumTypes args1 args2
-        && List.forall2
-            (fun (AttribNamedArg(_, _, _, arg1)) (AttribNamedArg(_, _, _, arg2)) -> sameArgEnumTypes arg1 arg2)
-            namedArgs1
-            namedArgs2
+        && List.forall2 sameArg args1 args2
+        && List.forall2 sameNamedArg namedArgs1 namedArgs2
 
     [<return: Struct>]
     let (|ConstToILFieldInit|_|) c =
