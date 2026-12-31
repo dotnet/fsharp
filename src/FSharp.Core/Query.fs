@@ -1082,6 +1082,323 @@ module Query =
 
     let (|CallGroupValBy|_|) = (|SpecificCall3|_|) (methodhandleof (fun (query:QueryBuilder, arg1, arg2, arg3) -> query.GroupValBy(arg1, arg2, arg3)))
 
+    [<return: Struct>]
+    let (|CallGroupsBuiltHere|_|) (expr: Expr) =
+        match expr with
+        | Call(None, methodInfo, [ value ]) when
+            methodInfo.IsGenericMethod && methodInfo.GetGenericMethodDefinition() = GroupsBuiltHereMeth
+            -> ValueSome value
+        | _ -> ValueNone
+
+    let withoutGroupsBuiltHere (expr: Expr) =
+        match expr with
+        | CallGroupsBuiltHere value -> value
+        | _ -> expr
+
+    let isGroupingTy (ty: Type) =
+        ty.IsGenericType && ty.GetGenericTypeDefinition() = typedefof<IGrouping<_, _>>
+
+    /// The methods that give back the sequence they take
+    let SequenceGivenBackMeths =
+        [|
+            methodhandleof (fun (source: IEnumerable<_>) -> Enumerable.AsEnumerable source)
+            methodhandleof (fun (source: IEnumerable) -> Enumerable.Cast source)
+            methodhandleof (fun (source: seq<_>) -> seq source)
+        |]
+        |> Array.map (fun handle -> MethodInfo.GetMethodFromHandle handle :?> MethodInfo)
+
+    let returnsItsArgument (methodInfo: MethodInfo) =
+        methodInfo.IsGenericMethod
+        && Array.contains (methodInfo.GetGenericMethodDefinition()) SequenceGivenBackMeths
+
+    /// The expression behind the casts and the calls that give back the sequence they take
+    let rec behindCasts (expr: Expr) =
+        match expr with
+        | Coerce(inner, _) -> behindCasts inner
+        | Call(None, methodInfo, [ inner ]) when returnsItsArgument methodInfo -> behindCasts inner
+        | _ -> expr
+
+    let isGroupExpr (expr: Expr) =
+        isGroupingTy (behindCasts expr).Type
+
+    /// The types of the groups that a value of the type holds: itself, or in a tuple, a record, a union or an array.
+    /// Each type is given once.
+    let groupTysIn (ty: Type) =
+        let showAll = BindingFlags.Public ||| BindingFlags.NonPublic
+        let visited = HashSet<Type>()
+
+        let rec find (found: Type list) (ty: Type) =
+            if isGroupingTy ty then
+                if List.contains ty found then found else ty :: found
+            elif ty.IsArray then
+                find found (ty.GetElementType())
+            elif FSharpType.IsTuple ty then
+                FSharpType.GetTupleElements ty |> Array.fold find found
+            elif not (visited.Add ty) then
+                found
+            else
+                let isRecord = FSharpType.IsRecord(ty, showAll)
+
+                if not isRecord && not (FSharpType.IsUnion(ty, showAll)) then
+                    found
+                elif ty.IsGenericType && not (visited.Add(ty.GetGenericTypeDefinition())) then
+                    // The parts of the type were followed for other type arguments. A type can hold itself with ever
+                    // larger ones, as in 'type Nested<'a> = Leaf of 'a | Nest of Nested<'a list>', so only the
+                    // arguments are followed here.
+                    ty.GetGenericArguments() |> Array.fold find found
+                elif isRecord then
+                    FSharpType.GetRecordFields(ty, showAll)
+                    |> Array.fold (fun found field -> find found field.PropertyType) found
+                else
+                    FSharpType.GetUnionCases(ty, showAll)
+                    |> Seq.collect _.GetFields()
+                    |> Seq.fold (fun found field -> find found field.PropertyType) found
+
+        find [] ty
+
+    [<return: Struct>]
+    let (|Construction|_|) (expr: Expr) =
+        match expr with
+        | NewTuple args
+        | NewStructTuple args
+        | NewRecord(_, args)
+        | NewUnionCase(_, args)
+        | NewArray(_, args) -> ValueSome args
+        | _ -> ValueNone
+
+    /// The types of the groups that the value of the expression holds, one for each place it holds a group in
+    let rec groupsIn (expr: Expr) =
+        match behindCasts expr with
+        | Construction args -> List.collect groupsIn args
+        | expr -> groupTysIn expr.Type
+
+    let holdsGroup (expr: Expr) = not (List.isEmpty (groupsIn expr))
+
+    /// Whether the parameter takes a sequence
+    let takesSequence (ty: Type) =
+        ty.IsGenericType
+        && (let definition = ty.GetGenericTypeDefinition()
+            definition = typedefof<IEnumerable<_>> || definition = typedefof<IQueryable<_>>)
+        || Type.op_Equality (ty, typeof<IEnumerable>)
+
+    /// Whether what the method or constructor takes as a sequence is only read by it. That is known of the sequence
+    /// functions of LINQ and FSharp.Core, of 'String.Join', and of the constructors of collections. Any other method
+    /// can compare the group it gets with another one.
+    let onlyReadsSequences (method: MethodBase) =
+        let declaringType = method.DeclaringType
+
+        if method.IsConstructor then
+            typeof<IEnumerable>.IsAssignableFrom declaringType
+            && declaringType.Namespace = typeof<List<int>>.Namespace
+        else
+            not declaringType.IsGenericType
+            && (Type.op_Equality (declaringType, typeof<Enumerable>)
+                || Type.op_Equality (declaringType, typeof<Queryable>)
+                || Type.op_Equality (declaringType, typeof<string>)
+                || declaringType.Assembly = typeof<Unit>.Assembly)
+
+    /// Whether the sequence is one of values that hold groups
+    let isSequenceOfGroups (expr: Expr) =
+        let ty = (behindCasts expr).Type
+
+        ty.IsGenericType
+        && (takesSequence ty || isGroupingTy ty)
+        && not (List.isEmpty (groupTysIn (Array.last (ty.GetGenericArguments()))))
+
+    /// Whether the function gives a group, or a value that holds one, each time it is called. One that gives the group
+    /// as a sequence, as in 'groups.SelectMany(fun g -> g)', does not.
+    let rec givesGroup (func: Expr) =
+        match func with
+        | NewDelegate(_, _, body)
+        | Lambda(_, body) -> givesGroup body || (holdsGroup body && not (takesSequence body.Type))
+        | _ -> false
+
+    /// Whether the method or constructor can use a group among its arguments, or one that an argument holds, as an
+    /// object of its own
+    let usesGroupArgument (method: MethodBase) (args: Expr list) =
+        // The query builds the groups that a function of an operator gives where the operator gives them
+        (not (Type.op_Equality (method.DeclaringType, typeof<QueryBuilder>)) && List.exists givesGroup args)
+        || List.exists holdsGroup args
+        && (not (onlyReadsSequences method)
+            // Two sequences of groups can be compared element by element
+            || (args |> List.filter isSequenceOfGroups).Length > 1
+            || (
+                // The parameters as they are declared: the parameter of '(=)' takes any value, also in a call that
+                // compares two sequences
+                let parameters =
+                    match method with
+                    | :? MethodInfo as methodInfo when methodInfo.IsGenericMethod ->
+                        methodInfo.GetGenericMethodDefinition().GetParameters()
+                    | _ -> method.GetParameters()
+
+                args
+                |> List.indexed
+                |> List.exists (fun (i, arg) ->
+                    i < parameters.Length
+                    && holdsGroup arg
+                    // A list or a tuple with a group in it is not read as the group is
+                    && not (isGroupExpr arg && takesSequence parameters.[i].ParameterType))))
+
+    /// The operator of the query builder that the call is of, and its arguments
+    [<return: Struct>]
+    let (|QueryOperator|_|) (expr: Expr) =
+        match expr with
+        | Call(Some _, methodInfo, args) when Type.op_Equality (methodInfo.DeclaringType, typeof<QueryBuilder>) ->
+            ValueSome(struct (methodInfo.Name, args))
+        | _ -> ValueNone
+
+    /// The functions of an operator that give a value the query goes on with. The last function of a join only puts the
+    /// two elements side by side.
+    let selectorsOf (name: string) (args: Expr list) =
+        match name with
+        | "Join"
+        | "GroupJoin"
+        | "LeftOuterJoin" -> List.take (args.Length - 1) args
+        | _ -> args
+
+    /// Whether the elements can hold one group more than once: a 'for' or a 'join' came after the 'groupBy' that made it
+    let rec repeatsGroups (source: Expr) =
+        let rec isLoop (body: Expr) =
+            match body with
+            | Let(_, _, body) -> isLoop body
+            | IfThenElse(_, body, otherwise) -> isLoop body || isLoop otherwise
+            | QueryOperator(struct (("Yield" | "Zero"), _)) -> false
+            | _ -> true
+
+        match source with
+        | CallGroupBy _
+        | CallGroupValBy _ -> false
+        | QueryOperator(struct ("Join", _)) -> true
+        | QueryOperator(struct ("For", [ source; Lambda(_, body) ])) -> repeatsGroups source || isLoop body
+        | QueryOperator(struct (_, source :: _)) -> repeatsGroups source
+        | _ -> false
+
+    /// Whether the elements are, or hold, groups that the query would build again for each element with the same group
+    let givesRepeatedGroups (source: Expr) =
+        source.Type.IsGenericType
+        && Type.op_Equality (source.Type.GetGenericTypeDefinition(), typedefof<QuerySource<_, _>>)
+        && not (List.isEmpty (groupTysIn (source.Type.GetGenericArguments().[0])))
+        && repeatsGroups source
+
+    /// Whether a nested query gives a group of the query around it, which it would build again for each of its elements
+    let givesOuterGroup (nestedQuery: Expr) =
+        let rec gives (outer: Var list) (expr: Expr) =
+            let isOuterGroup (value: Expr) =
+                holdsGroup value
+                && value.GetFreeVars() |> Seq.exists (fun v -> List.contains v outer)
+
+            let rec givesOuter (func: Expr) =
+                match func with
+                | Lambda(_, body) -> givesOuter body
+                | Let(v, value, body) when isOuterGroup value ->
+                    givesOuter (body.Substitute(fun v2 -> if v = v2 then Some value else None))
+                | Let(_, _, body) -> givesOuter body
+                | _ -> isOuterGroup func
+
+            match expr with
+            | Let(v, value, body) when isOuterGroup value -> gives (v :: outer) body
+            | CallQueryBuilderYield(_, _, value) when isOuterGroup value -> true
+            | QueryOperator(struct (name, args)) when
+                selectorsOf name args
+                |> List.exists (function
+                    | Lambda _ as func -> givesOuter func
+                    | _ -> false)
+                ->
+                true
+            | ExprShape.ShapeVar _ -> false
+            | ExprShape.ShapeLambda(_, body) -> gives outer body
+            | ExprShape.ShapeCombination(_, args) -> List.exists (gives outer) args
+
+        match
+            nestedQuery.GetFreeVars()
+            |> Seq.filter (fun v -> not (List.isEmpty (groupTysIn v.Type)))
+            |> Seq.toList
+        with
+        | [] -> false
+        | outer -> gives outer nestedQuery
+
+    /// Whether a query uses a group as an object of its own: gives it, or a value that holds it, to something that can
+    /// compare it with another one, as in 'g.Equals g', '[ g ] = [ g ]', 'groups.Contains g' or a call of a function of
+    /// the user's, or puts two groups of one type, which can be the same group, in a tuple. Reading the key of a group,
+    /// passing it to a function of LINQ or FSharp.Core that takes a sequence, or putting it in a tuple once, as in
+    /// '(g.Key, g.Count(), g)', does not. What a query yields is a use only where it can yield one group more than once:
+    /// the query builds the groups it yields where it yields them.
+    let rec UsesGroupAsObject (expr: Expr) =
+        match expr with
+        | CallQueryBuilderYield(_, _, value)
+        | CallGroupsBuiltHere value -> UsesGroupAsObject value
+        // The translation expands these too
+        | MacroReduction reduced -> UsesGroupAsObject reduced
+        | CallQueryBuilderRunValue _
+        | CallQueryBuilderRunEnumerable _
+        | CallQueryBuilderRunQueryable _ when givesOuterGroup expr -> true
+        | QueryOperator(struct ("Distinct", [ source ])) when givesRepeatedGroups source -> true
+        | QueryOperator(struct (name, source :: args)) when
+            List.exists givesGroup (selectorsOf name args) && repeatsGroups source
+            ->
+            true
+        | Let(v, group, body) when holdsGroup group ->
+            UsesGroupAsObject group
+            || UsesGroupAsObject(body.Substitute(fun v2 -> if v = v2 then Some group else None))
+        | Call(receiver, methodInfo, args) ->
+            let receiverHeld =
+                match receiver with
+                | Some receiver ->
+                    holdsGroup receiver
+                    && (not (isGroupExpr receiver) || Type.op_Equality (methodInfo.DeclaringType, typeof<obj>))
+                | None -> false
+
+            receiverHeld
+            || usesGroupArgument methodInfo args
+            || Option.exists UsesGroupAsObject receiver
+            || List.exists UsesGroupAsObject args
+        | NewObject(constructor, args) -> usesGroupArgument constructor args || List.exists UsesGroupAsObject args
+        | Application(func, arg) -> holdsGroup arg || UsesGroupAsObject func || UsesGroupAsObject arg
+        | PropertyGet(receiver, _, args) ->
+            List.exists holdsGroup args
+            || Option.exists UsesGroupAsObject receiver
+            || List.exists UsesGroupAsObject args
+        | Construction args ->
+            let groups = groupsIn expr
+            groups.Length <> (List.distinct groups).Length || List.exists UsesGroupAsObject args
+        | ExprShape.ShapeVar _ -> false
+        | ExprShape.ShapeLambda(_, body) -> UsesGroupAsObject body
+        | ExprShape.ShapeCombination(_, args) -> List.exists UsesGroupAsObject args
+
+    /// Puts 'GroupsBuiltHere' around the group that a 'yield' or 'select' gives in a query that uses a group as an
+    /// object of its own, so that the groups are the same objects as in FSharp.Core 10.1: 'into g' gives one object per
+    /// group, and a 'for' right after it one per row. A query that does not is left as it is.
+    let MarkGroupsBuiltHere (query: Expr) =
+        let rec makesGroups (expr: Expr) =
+            match expr with
+            | CallGroupBy _
+            | CallGroupValBy _ -> true
+            | ExprShape.ShapeVar _ -> false
+            | ExprShape.ShapeLambda(_, body) -> makesGroups body
+            | ExprShape.ShapeCombination(_, args) -> List.exists makesGroups args
+
+        if not (makesGroups query && (givesRepeatedGroups query || UsesGroupAsObject query)) then
+            query
+        else
+            // The groups in a tuple or a record that is given on were built where it was made
+            let mark (value: Expr) =
+                match value with
+                | CallGroupsBuiltHere _ -> value
+                | _ when isGroupingTy value.Type -> Expr.Call(GroupsBuiltHereMeth.MakeGenericMethod [| value.Type |], [ value ])
+                | _ -> value
+
+            query
+            |> RewriteExpr(fun walk expr ->
+                match expr with
+                | Call(Some builder, methodInfo, args) ->
+                    match expr, args with
+                    | QueryOperator(struct ("Yield", _)), [ value ] ->
+                        Some(Expr.Call(builder, methodInfo, [ mark (walk value) ]))
+                    | QueryOperator(struct ("Select", _)), [ source; Lambda(v, body) ] ->
+                        Some(Expr.Call(builder, methodInfo, [ walk source; Expr.Lambda(v, mark (walk body)) ]))
+                    | _ -> None
+                | _ -> None)
+
     let (|CallMinBy|_|) = (|SpecificCall2|_|) (methodhandleof (fun (query:QueryBuilder, arg1, arg2) -> query.MinBy(arg1, arg2)))
 
     let (|CallMaxBy|_|) = (|SpecificCall2|_|) (methodhandleof (fun (query:QueryBuilder, arg1, arg2) -> query.MaxBy(arg1, arg2)))
@@ -1227,6 +1544,20 @@ module Query =
         let mutConsumingExpr = SimplifyConsumingExpr mutConsumingExprBeforeSimplification
         mutConsumingVar, mutConsumingExpr
 
+    /// Whether 'expr' is 'original' itself, or the elements of the tuple 'original' put back together in order.
+    let rec IsSameValue (original: Expr) (expr: Expr) =
+        match expr with
+        | NewTuple elements when Type.op_Equality(expr.Type, original.Type) ->
+            elements |> List.indexed |> List.forall (fun (i, element) -> IsSameValue (Expr.TupleGet(original, i)) element)
+        | _ -> expr = original
+
+    /// A 'yield' or 'select' of the element itself hands converted elements on as the provider produced them,
+    /// rather than rebuilding each of them, and each grouping, in the middle of the query.
+    let YieldsConvertedElementItself sourceConv (immutVar: Var, immutBody: Expr) =
+        match sourceConv with
+        | NoConv -> false
+        | _ -> IsSameValue (Expr.Var immutVar) (MacroExpand immutBody)
+
     let (|AnyNestedQuery|_|) e =
         match e with
         | CallQueryBuilderRunValue (None, _, [_; QuoteTyped e ])
@@ -1308,10 +1639,14 @@ module Query =
             let rec TransFor mutSource immutSelector =
                 match immutSelector with
 
+                | CallQueryBuilderYield(_, _, immutSelectorBody) when YieldsConvertedElementItself sourceConv (immutSelectorVar, immutSelectorBody) ->
+                    mutSource, sourceConv
+
                 // query.For (source, (fun selectorVar -> yield res)) @>
                 //    ~~> TRANS(source.Select(selectorVar -> res)
                 | CallQueryBuilderYield(_, _, immutSelectorBody) ->
 
+                    let immutSelectorBody = withoutGroupsBuiltHere immutSelectorBody
                     let mutSelectorVar, mutSelectorBody = ConvertImmutableConsumerToMutableConsumer sourceConv (immutSelectorVar, MacroExpand immutSelectorBody)
                     let mutSelectorBody, selectorConv = ProduceMoreMutables TransInnerNoCheck mutSelectorBody
                     let mutSelectorBody = CleanupLeaf mutSelectorBody
@@ -1373,16 +1708,21 @@ module Query =
 
         | CallSelect (_, [_; qTy; _], mutSource, Lambda(immutSelectorVar, immutSelectorBody)) ->
 
-            let mutSource, _sourceConv, mutSelectorVar, mutSelectorBody = TransInnerApplicative check mutSource (immutSelectorVar, immutSelectorBody)
-            let mutSelectorBody, selectorConv = ProduceMoreMutables TransInnerNoCheck mutSelectorBody
-            let mutSelectorBody = CleanupLeaf mutSelectorBody
+            let mutSource, sourceConv, mutSelectorVar, mutSelectorBody =
+                TransInnerApplicative check mutSource (immutSelectorVar, withoutGroupsBuiltHere immutSelectorBody)
 
-            TransInnerResult.MakeSelect(canElim, qTyIsIQueryable qTy, mutSource, mutSelectorVar, mutSelectorBody), selectorConv
+            if YieldsConvertedElementItself sourceConv (immutSelectorVar, immutSelectorBody) then
+                mutSource, sourceConv
+            else
+                let mutSelectorBody, selectorConv = ProduceMoreMutables TransInnerNoCheck mutSelectorBody
+                let mutSelectorBody = CleanupLeaf mutSelectorBody
+
+                TransInnerResult.MakeSelect(canElim, qTyIsIQueryable qTy, mutSource, mutSelectorVar, mutSelectorBody), selectorConv
 
         | CallQueryBuilderYieldFrom (_, _, [source]) -> TransInner canElim check source
 
         | CallQueryBuilderYield (_, [elemTy; qTy], immutSelectorBody) ->
-            let immutSelectorBody = CleanupLeaf immutSelectorBody
+            let immutSelectorBody = CleanupLeaf(withoutGroupsBuiltHere immutSelectorBody)
             let enumExpr = Expr.Coerce (Expr.NewArray (elemTy, [ immutSelectorBody ]), MakeIEnumerableTy elemTy)
             let expr =
                 if qTyIsIQueryable qTy then
@@ -1718,10 +2058,19 @@ module Query =
             | TransInnerResult.Select(selectCanElim, isQTy, selectSource, selectVar, selectBody) when isQTy = mustReturnIQueryable ->
                 MakeSelect(selectCanElim, isQTy, CommitTransInnerResult selectSource, selectVar, ConvMutableToImmutable sourceConv selectBody)
             | _ ->
-            let immutVar = Var("after", immutSourceElemTy)
+            let mutSource = CommitTransInnerResult mutSource
+            // What reads the elements of a join or a second 'for' used to be the lambda of the query's next
+            // operator, which the compiler names 'tupledArg'. Providers written for F# queries know those
+            // elements by that name, so the conversion bears it where it is the one to read them.
+            let name =
+                match mutSource with
+                | Call (_, source, _) when source.Name = "Select" -> "after"
+                | _ -> "tupledArg"
+
+            let immutVar = Var(name, immutSourceElemTy)
             let mutVar, mutToImmutSelector = ConvertImmutableConsumerToMutableConsumer sourceConv (immutVar, Expr.Var immutVar)
             // Use Queryable.Select when source should be IQueryable to preserve query composition
-            MakeSelect(CanEliminate.Yes, mustReturnIQueryable, CommitTransInnerResult mutSource, mutVar, mutToImmutSelector)
+            MakeSelect(CanEliminate.Yes, mustReturnIQueryable, mutSource, mutVar, mutToImmutSelector)
 
     /// Like TransInnerApplicativeAndCommit but (a) assumes the query is nested and (b) throws away the conversion information,
     /// i.e. assumes that the function "(fun immutConsumingVar -> immutConsumingExpr)" is the only consumption of the query.
@@ -1801,9 +2150,10 @@ module Query =
             let source, v, predicate = TransNestedInnerWithConsumer source (v, predicate)
             MakeAll (qTyIsIQueryable qTy, source, v, predicate)
 
+        // The element found is what the query gives, so it is found among the elements as the query wrote them
         | CallFind (_, [_; qTy], source, Lambda(v, predicate)) ->
-            let source, v, predicate = TransNestedInnerWithConsumer source (v, predicate)
-            MakeFirstFind (qTyIsIQueryable qTy, source, v, predicate)
+            let source = TransInnerWithFinalConsume CanEliminate.Yes source
+            MakeFirstFind (qTyIsIQueryable qTy, source, v, MacroExpand predicate)
 
         | CallContains (_, [srcItemTy; qTy], source, valToFindExpr)         ->
             let source = TransInnerWithFinalConsume CanEliminate.Yes source
@@ -1829,7 +2179,7 @@ module Query =
     let EliminateNestedQueries q =
         q |> RewriteExpr (fun walk p ->
             match p with
-            | AnyNestedQuery e -> Some (walk (TransNestedOuter CanEliminate.No e))
+            | AnyNestedQuery e -> Some (walk (TransNestedOuter CanEliminate.No (MarkGroupsBuiltHere e)))
             | _ -> None)
 
     /// Evaluate the inner core of a query that actually produces a sequence of results.
@@ -2031,7 +2381,7 @@ module Query =
 
     let QueryExecute (p: Expr<'T>) : 'U =
         // We use Unchecked.unbox to allow headOrDefault, lastOrDefault and exactlyOneOrDefault to return Unchecked.defaultof<_> values for F# types
-        Unchecked.unbox (EvalNonNestedOuter CanEliminate.No p)
+        Unchecked.unbox (EvalNonNestedOuter CanEliminate.No (MarkGroupsBuiltHere p))
 
     do ForwardDeclarations.Query <-
         {
