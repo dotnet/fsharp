@@ -18,6 +18,12 @@
     <ProjectReference Include="$(FSharpSourcesRoot)\FSharp.DependencyManager.Nuget\FSharp.DependencyManager.Nuget.fsproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Security: this project is outside CPM, so lift the System.Text.Json pulled transitively via MSBuild
+         to the patched version pinned in eng/Packages.props (NU1903). -->
+    <PackageReference Include="System.Text.Json" Version="$(SystemTextJsonVersion)" IncludeAssets="none" />
+  </ItemGroup>
+
   <!--
   Splits the $(XlfLanguages) property into an item group.  E.g., this:
 
