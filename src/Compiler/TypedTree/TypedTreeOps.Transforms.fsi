@@ -31,6 +31,13 @@ module internal XmlDocSignatures =
 
     val XmlDocArgsEnc: TcGlobals -> Typars * Typars -> TType list -> string
 
+    /// Compiled names of the conversion operators whose .NET doc IDs end with '~ReturnType'.
+    val IsConversionOpName: string -> bool
+
+    val XmlDocRetTyEnc: TcGlobals -> Typars * Typars -> TType option -> string
+
+    /// For the doc ID ('full = false'), static non-generic single-parameter conversion operators, and methods whose
+    /// ID would otherwise equal that of a method with a different return type, end with '~ReturnType'.
     val XmlDocSigOfVal: TcGlobals -> full: bool -> string -> Val -> string
 
     val XmlDocSigOfUnionCase: path: string list -> string

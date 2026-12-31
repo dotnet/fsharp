@@ -1286,7 +1286,14 @@ let rec GetXmlDocSigOfMethInfo (infoReader: InfoReader)  m (minfo: MethInfo) =
             // qualified name of the String constructor would be "System.String.#ctor".
             let normalizedName = ilminfo.ILName.Replace(".", "#")
 
-            Some (ccuFileName, "M:"+actualTypeName+"."+normalizedName+genericArity+XmlDocArgsEnc g (formalTypars, fmtps) args)
+            let mdef = ilminfo.RawMetadata
+            let retTyEnc =
+                if IsConversionOpName mdef.Name && mdef.IsStatic && fmtps.IsEmpty && mdef.Parameters.Length = 1 then
+                    XmlDocRetTyEnc g (formalTypars, fmtps) (filminfo.GetCompiledReturnType(amap, m, minfo.FormalMethodInst))
+                else
+                    ""
+
+            Some (ccuFileName, "M:"+actualTypeName+"."+normalizedName+genericArity+XmlDocArgsEnc g (formalTypars, fmtps) args+retTyEnc)
 
     | MethInfoWithModifiedReturnType(mi,_) -> GetXmlDocSigOfMethInfo infoReader m mi
     | DefaultStructCtor(g, ty) ->
