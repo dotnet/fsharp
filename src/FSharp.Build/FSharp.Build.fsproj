@@ -88,10 +88,19 @@
     <PackageReference Include="FSharp.Core" />
   </ItemGroup>
 
-  <ItemGroup>
+  <ItemGroup Condition="'$(Configuration)' != 'Proto'">
     <PackageReference Include="Microsoft.Build.Framework" />
     <PackageReference Include="Microsoft.Build.Tasks.Core" />
     <PackageReference Include="Microsoft.Build.Utilities.Core" />
+  </ItemGroup>
+
+  <!-- The bootstrap FSharp.Build is loaded by the MSBuild building this repo (the global.json SDK), which can be
+       older than the flowed Microsoft.Build packages; compile it against that MSBuild's own version so the task
+       contract (e.g. which assembly TaskLoggingHelper lives in) matches its host. -->
+  <ItemGroup Condition="'$(Configuration)' == 'Proto'">
+    <PackageReference Include="Microsoft.Build.Framework" VersionOverride="$(MSBuildVersion)" />
+    <PackageReference Include="Microsoft.Build.Tasks.Core" VersionOverride="$(MSBuildVersion)" />
+    <PackageReference Include="Microsoft.Build.Utilities.Core" VersionOverride="$(MSBuildVersion)" />
   </ItemGroup>
 
 </Project>
