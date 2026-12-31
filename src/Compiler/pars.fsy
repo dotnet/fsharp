@@ -4486,11 +4486,18 @@ declExpr:
         let bodyExpr = arbExpr ("forLoopBody1", mForLoopBodyArb)
         SynExpr.ForEach(spFor, spIn, SeqExprOnly false, true, pat, expr, bodyExpr, unionRanges mFor mForLoopBodyArb) }
 
-  | FOR forLoopBinder opt_OBLOCKSEP arrowThenExprR %prec expr_let
+  | FOR forLoopBinder arrowThenExprR %prec expr_let
      { let mFor = rhs parseState 1
        let spFor = DebugPointAtFor.Yes mFor
        let (pat, expr, _, spIn) = $2
-       SynExpr.ForEach(spFor, spIn, SeqExprOnly true, true, pat, expr, $4, unionRanges mFor $4.Range) }
+       SynExpr.ForEach(spFor, spIn, SeqExprOnly true, true, pat, expr, $3, unionRanges mFor $3.Range) }
+
+  | FOR forLoopBinder OBLOCKSEP sequentialExpr
+     { let mFor = rhs parseState 1
+       reportParseErrorAt mFor (FSComp.SR.parsForDoExpected ())
+       let spFor = DebugPointAtFor.Yes mFor
+       let (pat, expr, _, spIn) = $2
+       SynExpr.ForEach(spFor, spIn, SeqExprOnly false, true, pat, expr, $4, unionRanges mFor $4.Range) }
 
   | FOR forLoopRange doToken typedSequentialExprBlock doneDeclEnd
       { let mFor = rhs parseState 1

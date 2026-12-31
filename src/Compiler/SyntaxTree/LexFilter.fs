@@ -318,6 +318,9 @@ let rec isForLoopContinuator token =
     //                          ...
     //                       done
     | DONE -> true
+    //                      [ for ... in ...
+    //                        -> ... ]
+    | RARROW -> true
     | ORIGHT_BLOCK_END _ | OBLOCKEND _ | ODECLEND (_, _) -> true// The following arise during reprocessing of the inserted tokens when we hit a DONE
     | ODUMMY token -> isForLoopContinuator token
     | _ -> false
