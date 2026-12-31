@@ -265,18 +265,17 @@ type internal FSharpNavigateToSearchService [<ImportingConstructor>] (itemsCache
 
     interface IFSharpNavigateToSearchService with
         member _.SearchProjectAsync
-            (project, _priorityDocuments, searchPattern, kinds, cancellationToken)
+            (project, priorityDocuments, searchPattern, kinds, cancellationToken)
             : Task<ImmutableArray<FSharpNavigateToSearchResult>> =
             cancellableTask {
                 let tryMatch = createMatcherFor searchPattern
+                let priorityIds = ImmutableHashSet.CreateRange(priorityDocuments |> Seq.map _.Id)
 
-                let tasks =
-                    [|
-                        for doc in project.Documents do
-                            yield processDocument itemsCache.GetNavigableItems tryMatch kinds doc
-                    |]
-
-                let! results = CancellableTask.whenAll tasks
+                let! results =
+                    project.Documents
+                    |> prioritize (fun document -> priorityIds.Contains document.Id)
+                    |> Seq.map (processDocument itemsCache.GetNavigableItems tryMatch kinds)
+                    |> CancellableTask.whenAllThrottled (max 1 Environment.ProcessorCount)
 
                 let results' = ImmutableArray.CreateBuilder()
 
