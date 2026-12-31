@@ -15,3 +15,14 @@ Rules:
 - fsharp PR/CI does **not** run the VMR source-only prebuilt gate (`SB_CentOSStream10_Online_MsftSdk_x64`), so a green PR restore does not prove source-build correctness. Reason about these edits against source-build.
 
 See `docs/postmortems/regression-sourcebuild-cpm-runtime-version-floor.md` for why.
+
+VS cut: net472, one `devenv.exe` process with Roslyn and MSBuild. It has a second ceiling:
+
+- Roslyn and MSBuild must not be newer than the VS that `VSInsertionTargetBranchName` in `azure-pipelines.yml` names.
+- A newer Roslyn or MSBuild that arrived through Maestro means a wrong channel. Fix the channel, not the pins.
+- Exception: a Roslyn branch for a servicing VS branch can have no Maestro channel or public feed. Then pin it with `Pinned="true"` at the version that VS branch uses, in `eng/Version.Details.xml` (see the `dependency-flow` skill, rule 2, and #20950).
+- Exception: newer packages lack assets for the branch's product target framework. Then pin with `Pinned="true"` the newest compatible build, still at or below the VS ceiling. Do not replace it with the VS-branch version (e.g. `release/dev18.11` pins MSBuild 18.9.27 for net10.0, #21049).
+- Raise a `Microsoft.VisualStudio.*` pin only to the version that NU1109 names for that Roslyn or MSBuild. Never align pins to a newer VS.
+- In a flow PR, keep the versions darc writes. Add no manual pins, `VersionOverride` or floors beyond the two `Pinned="true"` exceptions and NU1109 raises above.
+
+See the `dependency-flow` skill for darc, Maestro, owners and recipes.
