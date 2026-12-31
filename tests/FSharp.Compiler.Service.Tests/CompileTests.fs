@@ -163,6 +163,7 @@ let ``Compile stops when cancelled after type checking`` mode atEndOfTypeCheckin
     let moduleName = $"Input{Guid.NewGuid():N}"
     let source = Path.Combine(dir.FullName, $"{moduleName}.fs")
     let output = Path.Combine(dir.FullName, "Project.dll")
+    let xmlDoc = Path.ChangeExtension(output, ".xml")
 
     try
         File.WriteAllText(source, $"module {moduleName}\nlet value = 42")
@@ -171,7 +172,10 @@ let ``Compile stops when cancelled after type checking`` mode atEndOfTypeCheckin
             [|
                 yield "fsc.exe"
                 yield mode
-                yield! mkProjectCommandLineArgsSilent (output, [| source |])
+                yield!
+                    mkProjectCommandLineArgsSilent (output, [| source |])
+                    |> Array.filter (fun arg -> not (arg.StartsWith("--doc:", StringComparison.Ordinal)))
+                yield $"--doc:{xmlDoc}"
             |]
 
         use cancellation = new CancellationTokenSource()
@@ -189,8 +193,7 @@ let ``Compile stops when cancelled after type checking`` mode atEndOfTypeCheckin
         if atEndOfTypeChecking then
             listener.ActivityStopped <-
                 cancelOn (fun activity ->
-                    activity.OperationName = "CheckDeclarations.CheckOneImplFile"
-                    && tagIs "fileName" source activity)
+                    activity.OperationName = "fsc.TypeCheck" && tagIs "project" output activity)
         else
             listener.ActivityStarted <- cancelOn (tagIs "QualifiedNameOfFile" moduleName)
 
@@ -207,5 +210,7 @@ let ``Compile stops when cancelled after type checking`` mode atEndOfTypeCheckin
 
         if atEndOfTypeChecking then
             Assert.False(File.Exists output)
+
+        Assert.Equal(not atEndOfTypeChecking, File.Exists xmlDoc)
     finally
         dir.Delete(true)

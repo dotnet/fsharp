@@ -149,17 +149,28 @@ let TypeCheck
 
         let eagerFormat (diag: PhasedDiagnostic) = diag.EagerlyFormatCore true
 
-        CheckClosedInputSet(
-            ctok,
-            (fun () -> diagnosticsLogger.CheckForRealErrorsIgnoringWarnings),
-            tcConfig,
-            tcImports,
-            tcGlobals,
-            None,
-            tcInitialState,
-            eagerFormat,
-            inputs
-        )
+        let checkedInputs =
+            use _ =
+                Activity.start
+                    "fsc.TypeCheck"
+                    [|
+                        Activity.Tags.project, tcConfig.outputFile |> Option.defaultValue String.Empty
+                    |]
+
+            CheckClosedInputSet(
+                ctok,
+                (fun () -> diagnosticsLogger.CheckForRealErrorsIgnoringWarnings),
+                tcConfig,
+                tcImports,
+                tcGlobals,
+                None,
+                tcInitialState,
+                eagerFormat,
+                inputs
+            )
+
+        Cancellable.AmbientToken.ThrowIfCancellationRequested()
+        checkedInputs
     with
     | :? OperationCanceledException when Cancellable.AmbientToken.IsCancellationRequested -> reraise ()
     | exn ->
