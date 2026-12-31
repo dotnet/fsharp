@@ -148,6 +148,17 @@ module internal XmlDocSignatures =
         | Some ty -> "~" + typeEnc g (gtpsType, gtpsMethod) ty
         | None -> ""
 
+    [<Struct; NoEquality; NoComparison>]
+    type private XmlDocSigParts =
+        {
+            BaseSig: string
+            Prefix: string
+            Name: string
+            Typars: Typars * Typars
+            ParamCount: int
+            RetTy: TType option
+        }
+
     let private xmlDocSigParts g full path (v: Val) =
         let parentTypars, methTypars, cxs, argInfos, retTy, prefix, path, name =
 
@@ -219,14 +230,14 @@ module internal XmlDocSignatures =
         let arity = List.length methTypars
         let genArity = if arity = 0 then "" else sprintf "``%d" arity
 
-        struct {|
+        {
             BaseSig = prefix + prependPath path name + genArity + args
             Prefix = prefix
             Name = name
             Typars = (parentTypars, methTypars)
             ParamCount = paramTys.Length
             RetTy = retTy
-        |}
+        }
 
     /// Per declaring entity, the path-less method IDs shared by members with different return types.
     let private returnTypeCollisions =
