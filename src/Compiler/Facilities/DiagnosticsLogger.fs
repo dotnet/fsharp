@@ -960,8 +960,8 @@ module StackGuardMetrics =
 /// Guard against depth of expression nesting, by moving to new stack when a maximum depth is reached
 type StackGuard(name: string) =
 
-    [<ThreadStatic; DefaultValue>]
-    static val mutable private depth: int
+    // An instance is used by one thread at a time.
+    let mutable depth = 0
 
     static member inline IsStackSufficient() =
 
@@ -978,26 +978,29 @@ type StackGuard(name: string) =
 #endif
 
     [<DebuggerHidden; DebuggerStepThrough>]
-    member _.EnterGuard() =
-        StackGuard.depth <- StackGuard.depth + 1
+    member _.EnterGuard() = depth <- depth + 1
 
     [<DebuggerHidden; DebuggerStepThrough>]
-    member _.ExitGuard() =
-        StackGuard.depth <- StackGuard.depth - 1
+    member _.ExitGuard() = depth <- depth - 1
 
     [<DebuggerHidden; DebuggerStepThrough>]
     member _.RunOnNewStack(f: unit -> 'T, memberName: string, path: string, line: int) : 'T =
         let fileName = System.IO.Path.GetFileName(path)
-        let depthWhenJump = StackGuard.depth
+        let depthWhenJump = depth
 
         StackGuardMetrics.countJump memberName $"{fileName}:{line}" depthWhenJump
 
-        async {
-            do! Async.SwitchToNewThread()
-            Thread.CurrentThread.Name <- $"F# Extra Compilation Thread for {name} (depth {depthWhenJump})"
-            return f ()
-        }
-        |> Async.RunSynchronouslyImmediate
+        depth <- 0
+
+        try
+            async {
+                do! Async.SwitchToNewThread()
+                Thread.CurrentThread.Name <- $"F# Extra Compilation Thread for {name} (depth {depthWhenJump})"
+                return f ()
+            }
+            |> Async.RunSynchronouslyImmediate
+        finally
+            depth <- depthWhenJump
 
     [<DebuggerHidden; DebuggerStepThrough>]
     member inline this.Guard
