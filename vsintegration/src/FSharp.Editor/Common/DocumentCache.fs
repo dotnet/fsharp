@@ -18,10 +18,22 @@ type DocumentCache<'Value when 'Value: not struct>(name: string, [<Struct>] ?cac
     let policy =
         defaultValueArg cacheItemPolicy (CacheItemPolicy(SlidingExpiration = (TimeSpan.FromSeconds defaultSlidingExpiration)))
 
-    // Renaming another file changes its module name but moves neither version.
+    // Renaming a file, here or in a referenced F# project, changes its module name but moves neither version.
     static let filesStamp (project: Project) =
-        (0, project.Documents)
-        ||> Seq.fold (fun stamp document -> stamp * 31 + StringComparer.OrdinalIgnoreCase.GetHashCode document.FilePath)
+        let referenced =
+            project.Solution.GetProjectDependencyGraph().GetProjectsThatThisProjectTransitivelyDependsOn project.Id
+            |> Seq.map project.Solution.GetProject
+            |> Seq.filter (fun referenced -> referenced.Language = LanguageNames.FSharp)
+
+        (0,
+         seq {
+             yield project
+             yield! referenced
+         })
+        ||> Seq.fold (fun stamp project ->
+            (stamp, project.Documents)
+            // The case of a file name is part of the module name.
+            ||> Seq.fold (fun stamp document -> stamp * 31 + StringComparer.Ordinal.GetHashCode document.FilePath))
 
     static let currentVersion (doc: Document) (ct: CancellationToken) =
         task {
