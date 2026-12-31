@@ -957,6 +957,8 @@ module FSharpExprConvert =
                 let replExpr = mkRecdFieldGetAddrViaExprAddr(readonly, e, mkRefCellContentsRef g, [ty], m)
                 ConvExprPrim cenv env replExpr
 
+            | TOp.DebugLocalScope _, [], [body] -> ConvExprPrim cenv env body
+
             | _ -> wfail (sprintf "unhandled construct in AST", m)
 
         | Expr.WitnessArg (traitInfo, _m) ->
