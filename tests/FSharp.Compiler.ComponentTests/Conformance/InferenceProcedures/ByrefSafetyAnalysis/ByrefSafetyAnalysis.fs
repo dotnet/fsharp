@@ -1115,7 +1115,10 @@ let inOut (arr: int[]) : Span<int> =
 let viaInstance () : Span<int> =
     let mutable x = 1
     Lib().CaptureInstance(&x)
-"""             [ 6, 5, 6, 20; 9, 5, 9, 23; 12, 5, 12, 30 ]
+let refOverload (arr: int[]) : Span<int> =
+    let mutable n = 0
+    Lib.Take(arr, &n)
+"""             [ 6, 5, 6, 20; 9, 5, 9, 23; 12, 5, 12, 30; 15, 5, 15, 22 ]
             case "preview" """
 module M
 open System
