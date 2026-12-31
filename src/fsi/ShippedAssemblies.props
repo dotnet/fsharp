@@ -1,0 +1,15 @@
+<Project>
+
+  <!-- The assemblies of the .NET fsi that ship. FsiJsonRpcServerTests.fs checks that a session loads each of them
+       and needs no other. -->
+  <PropertyGroup>
+    <!-- StreamJsonRpc and what it loads, for the JSON-RPC server. It does not start without PolyType and
+         Nerdbank.MessagePack, even with the JSON formatter. It loads MessagePack only for a formatter that fsi does
+         not use. -->
+    <FsiJsonRpcServerAssemblies>Microsoft.VisualStudio.Threading.dll;Microsoft.VisualStudio.Validation.dll;Nerdbank.MessagePack.dll;Nerdbank.Streams.dll;Newtonsoft.Json.dll;PolyType.dll;StreamJsonRpc.dll</FsiJsonRpcServerAssemblies>
+
+    <!-- The rest of the copy in Visual Studio. The SDK gets these from the nuspec and from its own build. -->
+    <FsiVisualStudioAssemblies>FSharp.Compiler.Interactive.Settings.dll;FSharp.Compiler.Service.dll;FSharp.Core.dll;FSharp.DependencyManager.Nuget.dll;fsi.dll</FsiVisualStudioAssemblies>
+  </PropertyGroup>
+
+</Project>
