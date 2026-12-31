@@ -17,6 +17,51 @@
         <target state="translated">La chaîne interpolée contient des identifiants non typés. L'ajout de spécificateurs de format typés est recommandé.</target>
         <note />
       </trans-unit>
+      <trans-unit id="analyzerConfigInvalidGlobalSection">
+        <source>Global analyzer config section name '{0}' is invalid as it is not an absolute path. Section will be ignored. Section was declared in file: '{1}'</source>
+        <target state="new">Global analyzer config section name '{0}' is invalid as it is not an absolute path. Section will be ignored. Section was declared in file: '{1}'</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="analyzerConfigInvalidSeverity">
+        <source>The diagnostic '{0}' was given an invalid severity '{1}' in the analyzer config file at '{2}'.</source>
+        <target state="new">The diagnostic '{0}' was given an invalid severity '{1}' in the analyzer config file at '{2}'.</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="analyzerConfigLoadFailed">
+        <source>Unable to read analyzer configuration '{0}': {1}</source>
+        <target state="new">Unable to read analyzer configuration '{0}': {1}</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="analyzerConfigMultipleGlobalKeys">
+        <source>Multiple global analyzer config files set the same key '{0}' in section '{1}'. It has been unset. Key was set by the following files: '{2}'</source>
+        <target state="new">Multiple global analyzer config files set the same key '{0}' in section '{1}'. It has been unset. Key was set by the following files: '{2}'</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="analyzerInvalidExport">
+        <source>The analyzer export '{0}' must be a public static method without parameters that returns IAnalyzerRegistration.</source>
+        <target state="new">The analyzer export '{0}' must be a public static method without parameters that returns IAnalyzerRegistration.</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="analyzerInvalidFix">
+        <source>The fix '{0}' has edits outside the analyzed source or declared additional files, invalid ranges, or overlapping edits.</source>
+        <target state="new">The fix '{0}' has edits outside the analyzed source or declared additional files, invalid ranges, or overlapping edits.</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="analyzerInvalidRule">
+        <source>The analyzer rule '{0}' has an invalid diagnostic ID or an unsupported kind.</source>
+        <target state="new">The analyzer rule '{0}' has an invalid diagnostic ID or an unsupported kind.</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="analyzerLoadFailed">
+        <source>Unable to load analyzer '{0}': {1}</source>
+        <target state="new">Unable to load analyzer '{0}': {1}</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="analyzerRuleFailed">
+        <source>Analyzer rule '{0}' failed: {1}</source>
+        <target state="new">Analyzer rule '{0}' failed: {1}</target>
+        <note />
+      </trans-unit>
       <trans-unit id="arrayElementHasWrongTypeTuple">
         <source>All elements of an array must be implicitly convertible to the type of the first element, which here is a tuple of length {0} of type\n    {1}    \nThis element is a tuple of length {2} of type\n    {3}    \n</source>
         <target state="translated">Tous les éléments d’un tableau doivent être implicitement convertibles en type du premier élément, qui est ici un tuple de longueur {0} de type\n    {1}    \nCet élément est un tuple de longueur {2} de type\n    {3}    \n</target>

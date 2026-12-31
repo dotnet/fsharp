@@ -100,25 +100,16 @@ let GetWarningNumber (m, description: WarningDescription, langVersion: LanguageV
     let argFeature = LanguageFeature.ParsedHashDirectiveArgumentNonQuotes
 
     let parse (numStr: string) =
-        let trimPrefix (s: string) =
-            if s.StartsWithOrdinal "FS" then s[2..] else s
+        let isDirective = source = WarningNumberSource.CompilerDirective
+        let supportsPrefix = isDirective && langVersion.SupportsFeature argFeature
 
-        let tryParseIntWithFailAction (s: string) (failAction: unit -> unit) =
-            match Int32.TryParse s with
-            | true, n -> Some n
-            | false, _ ->
-                failAction ()
-                None
+        let number =
+            DiagnosticId.tryParseWarningNumber (not isDirective || supportsPrefix) numStr
 
-        let warnInvalid () =
+        if number.IsNone && supportsPrefix then
             warning (Error(FSComp.SR.buildInvalidWarningNumber numStr, m))
 
-        if source = WarningNumberSource.CommandLineOption then
-            tryParseIntWithFailAction (trimPrefix numStr) id
-        elif langVersion.SupportsFeature(argFeature) then
-            tryParseIntWithFailAction (trimPrefix numStr) warnInvalid
-        else
-            tryParseIntWithFailAction numStr id
+        number
 
     match description with
     | WarningDescription.Int32 n ->
@@ -662,6 +653,12 @@ type TcConfigBuilder =
 
         mutable typeCheckingConfig: TypeCheckingConfig
 
+        mutable analyzerPaths: string list
+
+        mutable analyzerAdditionalFiles: string list
+        mutable analyzerConfigPaths: string list
+        analyzerConfigCache: (struct (string * DateTime) list * AnalyzerConfig.Configuration) voption ref
+
         mutable dumpSignatureData: bool
 
         mutable realsig: bool
@@ -862,6 +859,10 @@ type TcConfigBuilder =
             parallelReferenceResolution = ParallelReferenceResolution.On
             shareImportedAssemblies = true
             captureIdentifiersWhenParsing = false
+            analyzerPaths = []
+            analyzerAdditionalFiles = []
+            analyzerConfigPaths = []
+            analyzerConfigCache = ref ValueNone
             typeCheckingConfig =
                 {
                     TypeCheckingConfig.Mode = TypeCheckingMode.Graph
@@ -966,27 +967,27 @@ type TcConfigBuilder =
         tcConfigB.outputFile <- Some outfile
         outfile, pdbfile, assemblyName
 
-    member tcConfigB.TurnWarningOff(m, s: string) =
+    member private tcConfigB.SetWarning(m, s: string, enabled) =
         use _ = UseBuildPhase BuildPhase.Parameter
+
+        tcConfigB.diagnosticsOptions <- tcConfigB.diagnosticsOptions.WithCustomWarning(s, Some enabled, None)
 
         match GetWarningNumber(m, WarningDescription.String s, tcConfigB.langVersion, WarningNumberSource.CommandLineOption) with
         | None -> ()
+        | Some n when enabled ->
+            tcConfigB.diagnosticsOptions <-
+                { tcConfigB.diagnosticsOptions with
+                    WarnOn = ListSet.insert (=) n tcConfigB.diagnosticsOptions.WarnOn
+                }
         | Some n ->
             tcConfigB.diagnosticsOptions <-
                 { tcConfigB.diagnosticsOptions with
                     WarnOff = ListSet.insert (=) n tcConfigB.diagnosticsOptions.WarnOff
                 }
 
-    member tcConfigB.TurnWarningOn(m, s: string) =
-        use _ = UseBuildPhase BuildPhase.Parameter
+    member tcConfigB.TurnWarningOff(m, s) = tcConfigB.SetWarning(m, s, false)
 
-        match GetWarningNumber(m, WarningDescription.String s, tcConfigB.langVersion, WarningNumberSource.CommandLineOption) with
-        | None -> ()
-        | Some n ->
-            tcConfigB.diagnosticsOptions <-
-                { tcConfigB.diagnosticsOptions with
-                    WarnOn = ListSet.insert (=) n tcConfigB.diagnosticsOptions.WarnOn
-                }
+    member tcConfigB.TurnWarningOn(m, s) = tcConfigB.SetWarning(m, s, true)
 
     member tcConfigB.AddIncludePath(m, path, pathIncludedFrom) =
         let absolutePath = ComputeMakePathAbsolute pathIncludedFrom path
@@ -1223,6 +1224,65 @@ type TcConfig private (data: TcConfigBuilder, validate: bool) =
     let makePathAbsolute path =
         ComputeMakePathAbsolute data.implicitIncludeDir path
 
+    let absoluteAnalyzerPaths = List.map makePathAbsolute data.analyzerPaths
+    let absoluteAdditionalFiles = List.map makePathAbsolute data.analyzerAdditionalFiles
+    let absoluteAnalyzerConfigs = List.map makePathAbsolute data.analyzerConfigPaths
+
+    let configuredDiagnosticsOptions =
+        if absoluteAnalyzerConfigs.IsEmpty then
+            data.diagnosticsOptions
+        else
+            let inputs =
+                [
+                    for path in absoluteAnalyzerConfigs |> List.distinct do
+                        let stamp =
+                            try
+                                FileSystem.GetLastWriteTimeShim path
+                            with (:? IOException | :? UnauthorizedAccessException) ->
+                                DateTime.MinValue
+
+                        yield struct (path, stamp)
+                ]
+
+            let config =
+                lock data.analyzerConfigCache (fun () ->
+                    match data.analyzerConfigCache.Value with
+                    | ValueSome(cachedInputs, config) when cachedInputs = inputs -> config
+                    | _ ->
+                        let failures = ResizeArray<string * string>()
+                        let files = ResizeArray<string * string>()
+
+                        for struct (path, _) in inputs do
+                            try
+                                use stream = FileSystem.OpenFileForReadShim path
+                                files.Add(path, stream.ReadAllText())
+                            with (:? IOException | :? UnauthorizedAccessException) as error ->
+                                failures.Add(path, error.Message)
+
+                        let report issue =
+                            let message =
+                                match issue with
+                                | AnalyzerConfig.Diagnostic.InvalidSeverity(id, value, path) ->
+                                    FSComp.SR.analyzerConfigInvalidSeverity (id, value, path)
+                                | AnalyzerConfig.Diagnostic.InvalidGlobalSection(name, path) ->
+                                    FSComp.SR.analyzerConfigInvalidGlobalSection (name, path)
+                                | AnalyzerConfig.Diagnostic.MultipleGlobalKeys(key, section, paths) ->
+                                    FSComp.SR.analyzerConfigMultipleGlobalKeys (key, section, String.concat ", " paths)
+
+                            warning (Error(message, rangeCmdArgs))
+
+                        let config = AnalyzerConfig.Configuration(List.ofSeq files, report)
+                        // Native diagnostic loggers reenter TcConfig creation while reporting.
+                        data.analyzerConfigCache.Value <- ValueSome(inputs, config)
+                        config.ReportDiagnostics()
+
+                        for path, message in failures do
+                            errorR (Error(FSComp.SR.analyzerConfigLoadFailed (path, message), rangeCmdArgs))
+
+                        config)
+
+            data.diagnosticsOptions.WithAnalyzerConfig config
+
     let targetFrameworkDirectories =
         try
             [
@@ -1322,7 +1382,7 @@ type TcConfig private (data: TcConfigBuilder, validate: bool) =
     member _.inputCodePage = data.inputCodePage
     member _.clearResultsCache = data.clearResultsCache
     member _.embedResources = data.embedResources
-    member _.diagnosticsOptions = data.diagnosticsOptions
+    member _.diagnosticsOptions = configuredDiagnosticsOptions
     member _.checkNullness = data.checkNullness
     member _.checkOverflow = data.checkOverflow
     member _.showReferenceResolutions = data.showReferenceResolutions
@@ -1434,6 +1494,9 @@ type TcConfig private (data: TcConfigBuilder, validate: bool) =
     member _.shareImportedAssemblies = data.shareImportedAssemblies
     member _.captureIdentifiersWhenParsing = data.captureIdentifiersWhenParsing
     member _.typeCheckingConfig = data.typeCheckingConfig
+    member _.analyzerPaths = absoluteAnalyzerPaths
+    member _.analyzerAdditionalFiles = absoluteAdditionalFiles
+    member _.analyzerConfigPaths = absoluteAnalyzerConfigs
 
     member _.importReuseKey =
         {

@@ -1,0 +1,51 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <VersionPrefix>$(AnalyzerContractsVersionPrefix)</VersionPrefix>
+    <!-- 0.x releases may break; from 1.0 the assembly version stays fixed for all 1.x releases, which only add API. -->
+    <AssemblyVersion>$(AnalyzerContractsAssemblyVersion)</AssemblyVersion>
+    <IsPackable>true</IsPackable>
+    <IgnoreMIBC>true</IgnoreMIBC>
+    <!-- The source Core project's MIBC inputs are not package dependencies. -->
+    <CentralPackageTransitivePinningEnabled>false</CentralPackageTransitivePinningEnabled>
+    <Description>Authoring API for F# analyzers hosted by the F# compiler.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Primitives.fsi" />
+    <Compile Include="Primitives.fs" />
+    <Compile Include="Kinds.Generated.fs" />
+    <Compile Include="Syntax.Generated.fs" />
+    <Compile Include="Symbols.Generated.fs" />
+    <Compile Include="Projects.fsi" />
+    <Compile Include="Projects.fs" />
+    <Compile Include="Typed.Generated.fs" />
+    <Compile Include="Types.fsi" />
+    <Compile Include="Types.fs" />
+    <Compile Include="Patterns.Generated.fs" />
+    <Compile Include="KindTable.Generated.fs" />
+    <Compile Include="Contracts.fsi" />
+    <Compile Include="Contracts.fs" />
+    <Compile Include="Traversal.fsi" />
+    <Compile Include="Traversal.fs" />
+    <Compile Include="Dsl.fsi" />
+    <Compile Include="Dsl.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="FSharp.Compiler.Service" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(FSHARPCORE_USE_PACKAGE)' != 'true'">
+    <ProjectReference Include="$(FSharpSourcesRoot)\FSharp.Core\FSharp.Core.fsproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(FSHARPCORE_USE_PACKAGE)' == 'true'">
+    <PackageReference Include="FSharp.Core" />
+  </ItemGroup>
+
+  <!-- Any FSharp.Core of this major version binds, so analyzer projects keep their SDK's FSharp.Core. -->
+  <Target Name="UseFSharpCoreFloor" AfterTargets="_GetProjectReferenceVersions">
+    <ItemGroup>
+      <_ProjectReferencesWithVersions Update="@(_ProjectReferencesWithVersions)" Condition="'%(_ProjectReferencesWithVersions.Filename)' == 'FSharp.Core'">
+        <ProjectVersion>$(FSMajorVersion).$(FSMinorVersion).100</ProjectVersion>
+      </_ProjectReferencesWithVersions>
+    </ItemGroup>
+  </Target>
+</Project>

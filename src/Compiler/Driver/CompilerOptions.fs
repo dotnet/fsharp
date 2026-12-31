@@ -808,6 +808,8 @@ let errorsAndWarningsFlags (tcConfigB: TcConfigBuilder) =
             "warnaserror",
             tagWarnList,
             OptionStringListSwitch(fun n switch ->
+                tcConfigB.diagnosticsOptions <- tcConfigB.diagnosticsOptions.WithCustomWarning(n, None, Some(switch <> OptionSwitch.Off))
+
                 match
                     GetWarningNumber(
                         rangeCmdArgs,
@@ -2294,6 +2296,9 @@ let testingAndQAFlags _tcConfigB =
 
 /// The core/common options used by fsc.exe. [not currently extended by fsc.fs].
 let GetCoreFscCompilerOptions (tcConfigB: TcConfigBuilder) =
+    let analyzerInput name add =
+        CompilerOption(name, tagFile, OptionString add, None, None)
+
     [
         PublicOptions(FSComp.SR.optsHelpBannerOutputFiles (), outputFileFlagsFsc tcConfigB)
         PublicOptions(FSComp.SR.optsHelpBannerInputFiles (), inputFileFlagsFsc tcConfigB)
@@ -2306,6 +2311,13 @@ let GetCoreFscCompilerOptions (tcConfigB: TcConfigBuilder) =
         PrivateOptions(
             List.concat
                 [
+                    [
+                        analyzerInput "analyzer" (fun path -> tcConfigB.analyzerPaths <- tcConfigB.analyzerPaths @ [ path ])
+                        analyzerInput "additionalfile" (fun path ->
+                            tcConfigB.analyzerAdditionalFiles <- tcConfigB.analyzerAdditionalFiles @ [ path ])
+                        analyzerInput "analyzerconfig" (fun path ->
+                            tcConfigB.analyzerConfigPaths <- tcConfigB.analyzerConfigPaths @ [ path ])
+                    ]
                     internalFlags tcConfigB
                     abbreviatedFlagsFsc tcConfigB
                     deprecatedFlagsFsc tcConfigB

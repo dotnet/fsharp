@@ -36,6 +36,7 @@ type NameResolver =
 
 /// Get the active pattern elements defined in a module, if any. Cache in the slot in the module type.
 val ActivePatternElemsOfModuleOrNamespace: g: TcGlobals -> ModuleOrNamespaceRef -> NameMap<ActivePatternElemRef>
+val ActivePatternElemsOfValRef: g: TcGlobals -> ValRef -> ActivePatternElemRef list
 
 /// Represents the item with which a named argument is associated.
 [<NoEquality; NoComparison; RequireQualifiedAccess>]

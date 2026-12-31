@@ -1,3 +1,4 @@
+! AssemblyReference: FSharp.Analyzers.Contracts
 ! AssemblyReference: FSharp.Core
 ! AssemblyReference: System.Buffers
 ! AssemblyReference: System.Collections.Immutable
@@ -2136,6 +2137,8 @@ FSharp.Compiler.CodeAnalysis.FSharpCheckFileResults: FSharp.Compiler.Symbols.FSh
 FSharp.Compiler.CodeAnalysis.FSharpCheckFileResults: FSharp.Compiler.Text.Range[] GetFormatSpecifierLocations()
 FSharp.Compiler.CodeAnalysis.FSharpCheckFileResults: Microsoft.FSharp.Collections.FSharpList`1[FSharp.Compiler.CodeAnalysis.FSharpSymbolUse] GetSymbolUsesAtLocation(Int32, Int32, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String])
 FSharp.Compiler.CodeAnalysis.FSharpCheckFileResults: Microsoft.FSharp.Collections.FSharpList`1[Microsoft.FSharp.Collections.FSharpList`1[FSharp.Compiler.CodeAnalysis.FSharpSymbolUse]] GetDeclarationListSymbols(Microsoft.FSharp.Core.FSharpOption`1[FSharp.Compiler.CodeAnalysis.FSharpParseFileResults], Int32, System.String, FSharp.Compiler.EditorServices.PartialLongName, Microsoft.FSharp.Core.FSharpOption`1[Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit,Microsoft.FSharp.Collections.FSharpList`1[FSharp.Compiler.EditorServices.AssemblySymbol]]], Microsoft.FSharp.Core.FSharpOption`1[FSharp.Compiler.CodeAnalysis.FSharpCodeCompletionOptions])
+FSharp.Compiler.CodeAnalysis.FSharpCheckFileResults: Microsoft.FSharp.Core.FSharpOption`1[FSharp.Analyzers.IExprNode] GetTypedView(FSharp.Compiler.CodeAnalysis.FSharpParseFileResults, FSharp.Compiler.Text.ISourceText)
+FSharp.Compiler.CodeAnalysis.FSharpCheckFileResults: Microsoft.FSharp.Core.FSharpOption`1[FSharp.Analyzers.IFSharpDeclarationFile] GetDeclarationView(FSharp.Compiler.CodeAnalysis.FSharpParseFileResults, FSharp.Compiler.Text.ISourceText)
 FSharp.Compiler.CodeAnalysis.FSharpCheckFileResults: Microsoft.FSharp.Core.FSharpOption`1[FSharp.Compiler.CodeAnalysis.FSharpSymbolUse] GetSymbolUseAtLocation(Int32, Int32, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String])
 FSharp.Compiler.CodeAnalysis.FSharpCheckFileResults: Microsoft.FSharp.Core.FSharpOption`1[FSharp.Compiler.Symbols.FSharpDisplayContext] GetDisplayContextForPos(FSharp.Compiler.Text.Position)
 FSharp.Compiler.CodeAnalysis.FSharpCheckFileResults: Microsoft.FSharp.Core.FSharpOption`1[FSharp.Compiler.Symbols.FSharpDisplayContext] TryGetCapturedDisplayContext(FSharp.Compiler.Text.Range)
@@ -2252,6 +2255,7 @@ FSharp.Compiler.CodeAnalysis.FSharpParseFileResults: Boolean IsTypeAnnotationGiv
 FSharp.Compiler.CodeAnalysis.FSharpParseFileResults: Boolean IsTypeName(FSharp.Compiler.Text.Range)
 FSharp.Compiler.CodeAnalysis.FSharpParseFileResults: Boolean ParseHadErrors
 FSharp.Compiler.CodeAnalysis.FSharpParseFileResults: Boolean get_ParseHadErrors()
+FSharp.Compiler.CodeAnalysis.FSharpParseFileResults: FSharp.Analyzers.ISyntaxNode GetSyntaxView(FSharp.Compiler.Text.ISourceText)
 FSharp.Compiler.CodeAnalysis.FSharpParseFileResults: FSharp.Compiler.Diagnostics.FSharpDiagnostic[] Diagnostics
 FSharp.Compiler.CodeAnalysis.FSharpParseFileResults: FSharp.Compiler.Diagnostics.FSharpDiagnostic[] get_Diagnostics()
 FSharp.Compiler.CodeAnalysis.FSharpParseFileResults: FSharp.Compiler.EditorServices.NavigationItems GetNavigationItems()
@@ -2845,6 +2849,30 @@ FSharp.Compiler.Diagnostics.ActivityNames: System.String[] AllRelevantNames
 FSharp.Compiler.Diagnostics.ActivityNames: System.String[] get_AllRelevantNames()
 FSharp.Compiler.Diagnostics.CompilerDiagnostics: System.Collections.Generic.IEnumerable`1[System.String] GetSuggestedNames(Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.FSharpFunc`2[System.String,Microsoft.FSharp.Core.Unit],Microsoft.FSharp.Core.Unit], System.String)
 FSharp.Compiler.Diagnostics.CompilerDiagnostics: System.String GetErrorMessage(FSharp.Compiler.Diagnostics.FSharpDiagnosticKind)
+FSharp.Compiler.Diagnostics.ExtendedData+AnalyzerFixesExtendedData: Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String,Microsoft.FSharp.Collections.FSharpList`1[FSharp.Compiler.Diagnostics.ExtendedData+AnalyzerTextEdit]]] Fixes
+FSharp.Compiler.Diagnostics.ExtendedData+AnalyzerFixesExtendedData: Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`2[System.String,Microsoft.FSharp.Collections.FSharpList`1[FSharp.Compiler.Diagnostics.ExtendedData+AnalyzerTextEdit]]] get_Fixes()
+FSharp.Compiler.Diagnostics.ExtendedData+AnalyzerFixesExtendedData: Microsoft.FSharp.Core.FSharpOption`1[FSharp.Analyzers.RuleDescriptor] Descriptor
+FSharp.Compiler.Diagnostics.ExtendedData+AnalyzerFixesExtendedData: Microsoft.FSharp.Core.FSharpOption`1[FSharp.Analyzers.RuleDescriptor] get_Descriptor()
+FSharp.Compiler.Diagnostics.ExtendedData+AnalyzerTextEdit: Boolean Equals(AnalyzerTextEdit)
+FSharp.Compiler.Diagnostics.ExtendedData+AnalyzerTextEdit: Boolean Equals(AnalyzerTextEdit, System.Collections.IEqualityComparer)
+FSharp.Compiler.Diagnostics.ExtendedData+AnalyzerTextEdit: Boolean Equals(System.Object)
+FSharp.Compiler.Diagnostics.ExtendedData+AnalyzerTextEdit: Boolean Equals(System.Object, System.Collections.IEqualityComparer)
+FSharp.Compiler.Diagnostics.ExtendedData+AnalyzerTextEdit: Boolean IsNewFile
+FSharp.Compiler.Diagnostics.ExtendedData+AnalyzerTextEdit: Boolean MergeLines
+FSharp.Compiler.Diagnostics.ExtendedData+AnalyzerTextEdit: Boolean get_IsNewFile()
+FSharp.Compiler.Diagnostics.ExtendedData+AnalyzerTextEdit: Boolean get_MergeLines()
+FSharp.Compiler.Diagnostics.ExtendedData+AnalyzerTextEdit: FSharp.Compiler.Text.Range Range
+FSharp.Compiler.Diagnostics.ExtendedData+AnalyzerTextEdit: FSharp.Compiler.Text.Range get_Range()
+FSharp.Compiler.Diagnostics.ExtendedData+AnalyzerTextEdit: Int32 GetHashCode()
+FSharp.Compiler.Diagnostics.ExtendedData+AnalyzerTextEdit: Int32 GetHashCode(System.Collections.IEqualityComparer)
+FSharp.Compiler.Diagnostics.ExtendedData+AnalyzerTextEdit: System.String ContentHash
+FSharp.Compiler.Diagnostics.ExtendedData+AnalyzerTextEdit: System.String NewText
+FSharp.Compiler.Diagnostics.ExtendedData+AnalyzerTextEdit: System.String OldText
+FSharp.Compiler.Diagnostics.ExtendedData+AnalyzerTextEdit: System.String ToString()
+FSharp.Compiler.Diagnostics.ExtendedData+AnalyzerTextEdit: System.String get_ContentHash()
+FSharp.Compiler.Diagnostics.ExtendedData+AnalyzerTextEdit: System.String get_NewText()
+FSharp.Compiler.Diagnostics.ExtendedData+AnalyzerTextEdit: System.String get_OldText()
+FSharp.Compiler.Diagnostics.ExtendedData+AnalyzerTextEdit: Void .ctor(FSharp.Compiler.Text.Range, System.String, System.String, System.String, Boolean, Boolean)
 FSharp.Compiler.Diagnostics.ExtendedData+ArgumentsInSigAndImplMismatchExtendedData: FSharp.Compiler.Text.Range ImplementationRange
 FSharp.Compiler.Diagnostics.ExtendedData+ArgumentsInSigAndImplMismatchExtendedData: FSharp.Compiler.Text.Range SignatureRange
 FSharp.Compiler.Diagnostics.ExtendedData+ArgumentsInSigAndImplMismatchExtendedData: FSharp.Compiler.Text.Range get_ImplementationRange()
@@ -2970,6 +2998,8 @@ FSharp.Compiler.Diagnostics.ExtendedData+ValueNotContainedDiagnosticExtendedData
 FSharp.Compiler.Diagnostics.ExtendedData+ValueNotContainedDiagnosticExtendedData: FSharp.Compiler.Symbols.FSharpMemberOrFunctionOrValue SignatureValue
 FSharp.Compiler.Diagnostics.ExtendedData+ValueNotContainedDiagnosticExtendedData: FSharp.Compiler.Symbols.FSharpMemberOrFunctionOrValue get_ImplementationValue()
 FSharp.Compiler.Diagnostics.ExtendedData+ValueNotContainedDiagnosticExtendedData: FSharp.Compiler.Symbols.FSharpMemberOrFunctionOrValue get_SignatureValue()
+FSharp.Compiler.Diagnostics.ExtendedData: FSharp.Compiler.Diagnostics.ExtendedData+AnalyzerFixesExtendedData
+FSharp.Compiler.Diagnostics.ExtendedData: FSharp.Compiler.Diagnostics.ExtendedData+AnalyzerTextEdit
 FSharp.Compiler.Diagnostics.ExtendedData: FSharp.Compiler.Diagnostics.ExtendedData+ArgumentsInSigAndImplMismatchExtendedData
 FSharp.Compiler.Diagnostics.ExtendedData: FSharp.Compiler.Diagnostics.ExtendedData+DefinitionsInSigAndImplNotCompatibleAbbreviationsDifferExtendedData
 FSharp.Compiler.Diagnostics.ExtendedData: FSharp.Compiler.Diagnostics.ExtendedData+DiagnosticContextInfo
@@ -3005,6 +3035,8 @@ FSharp.Compiler.Diagnostics.FSharpDiagnostic: Int32 get_EndLine()
 FSharp.Compiler.Diagnostics.FSharpDiagnostic: Int32 get_ErrorNumber()
 FSharp.Compiler.Diagnostics.FSharpDiagnostic: Int32 get_StartColumn()
 FSharp.Compiler.Diagnostics.FSharpDiagnostic: Int32 get_StartLine()
+FSharp.Compiler.Diagnostics.FSharpDiagnostic: Microsoft.FSharp.Core.FSharpOption`1[FSharp.Analyzers.RuleDescriptor] AnalyzerDescriptor
+FSharp.Compiler.Diagnostics.FSharpDiagnostic: Microsoft.FSharp.Core.FSharpOption`1[FSharp.Analyzers.RuleDescriptor] get_AnalyzerDescriptor()
 FSharp.Compiler.Diagnostics.FSharpDiagnostic: Microsoft.FSharp.Core.FSharpOption`1[FSharp.Compiler.Diagnostics.ExtendedData+IFSharpDiagnosticExtendedData] ExtendedData
 FSharp.Compiler.Diagnostics.FSharpDiagnostic: Microsoft.FSharp.Core.FSharpOption`1[FSharp.Compiler.Diagnostics.ExtendedData+IFSharpDiagnosticExtendedData] get_ExtendedData()
 FSharp.Compiler.Diagnostics.FSharpDiagnostic: System.String ErrorNumberPrefix

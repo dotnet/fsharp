@@ -14,6 +14,10 @@ type public FSharpParseFileResults =
     /// The syntax tree resulting from the parse
     member ParseTree: ParsedInput
 
+    /// The parse tree as the syntax view of analyzers: the nodes, kinds, fields and
+    /// source text that syntax rules see. Nodes are created when first read.
+    member GetSyntaxView: sourceText: ISourceText -> FSharp.Analyzers.ISyntaxNode
+
     /// Attempts to find the range of the name of the nearest outer binding that contains a given position.
     member TryRangeOfNameOfNearestOuterBindingContainingPos: pos: pos -> range option
 

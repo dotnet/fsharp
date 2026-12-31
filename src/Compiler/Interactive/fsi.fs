@@ -925,7 +925,7 @@ type internal DiagnosticsLoggerThatStopsOnFirstError
         let tcConfig = TcConfig.Create(tcConfigB, validate = false)
 
         match diagnostic.AdjustSeverity(tcConfig.diagnosticsOptions) with
-        | FSharpDiagnosticSeverity.Error ->
+        | ValueSome FSharpDiagnosticSeverity.Error ->
             fsiStdinSyphon.PrintDiagnostic(tcConfig, diagnostic)
             errorCount <- errorCount + 1
 
@@ -933,15 +933,15 @@ type internal DiagnosticsLoggerThatStopsOnFirstError
                 exit 1 (* non-zero exit code *)
             // STOP ON FIRST ERROR (AVOIDS PARSER ERROR RECOVERY)
             raise StopProcessing
-        | FSharpDiagnosticSeverity.Warning
-        | FSharpDiagnosticSeverity.Info as adjustedSeverity ->
+        | ValueSome(FSharpDiagnosticSeverity.Warning | FSharpDiagnosticSeverity.Info as adjustedSeverity) ->
             DoWithDiagnosticColor adjustedSeverity (fun () ->
                 fsiConsoleOutput.Error.WriteLine()
                 diagnostic.WriteWithContext(fsiConsoleOutput.Error, "  ", fsiStdinSyphon.GetLine, tcConfig, diagnostic.Severity)
                 fsiConsoleOutput.Error.WriteLine()
                 fsiConsoleOutput.Error.WriteLine()
                 fsiConsoleOutput.Error.Flush())
-        | FSharpDiagnosticSeverity.Hidden -> ()
+        | ValueNone
+        | ValueSome FSharpDiagnosticSeverity.Hidden -> ()
 
     override _.ErrorCount = errorCount
 
@@ -2348,6 +2348,7 @@ type internal FsiDynamicCompiler
                     tcImports,
                     tcGlobals,
                     Some prefixPath,
+                    (fun _ -> TcResultsSink.NoSink),
                     tcState,
                     eagerFormat,
                     inputs

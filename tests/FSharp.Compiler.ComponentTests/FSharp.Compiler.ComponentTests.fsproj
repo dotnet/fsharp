@@ -522,6 +522,13 @@
     <Compile Include="Diagnostics\NONTERM.fs" />
     <Compile Include="Diagnostics\RichTextTests.fs" />
     <Compile Include="Diagnostics\RichDiagnosticTests.fs" />
+    <Compile Include="Analyzers\AnalyzerHostTests.fs" />
+    <Compile Include="Analyzers\AnalyzerConfigTests.fs" />
+    <Compile Include="Analyzers\AnalyzerDescriptorTests.fs" />
+    <Compile Include="Analyzers\GeneratedCodeTests.fs" />
+    <Compile Include="Analyzers\ProjectFactsTests.fs" />
+    <Compile Include="Analyzers\AnalyzerConfigConformanceTests.fs" />
+    <Compile Include="Analyzers\TypedContractTests.fs" />
     <Compile Include="Globalization\GlobalizationTestCases.fs" />
     <Compile Include="Miscellaneous\ListLiterals.fs" />
     <Compile Include="Miscellaneous\SemanticClassificationKeyBuilder.fs" />
@@ -582,6 +589,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.Common" VersionOverride="$(MicrosoftCodeAnalysisCSharpVersion)" />
     <ProjectReference Include="$(FSharpSourcesRoot)\Compiler\FSharp.Compiler.Service.fsproj" />
     <ProjectReference Include="$(FSharpSourcesRoot)\FSharp.Compiler.Interactive.Settings\FSharp.Compiler.Interactive.Settings.fsproj" />
     <ProjectReference Include="$(FSharpTestsRoot)\FSharp.Test.Utilities\FSharp.Test.Utilities.fsproj" />

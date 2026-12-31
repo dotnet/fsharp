@@ -532,6 +532,14 @@ type TcConfigBuilder =
 
         mutable typeCheckingConfig: TypeCheckingConfig
 
+        mutable analyzerPaths: string list
+
+        mutable analyzerAdditionalFiles: string list
+
+        mutable analyzerConfigPaths: string list
+        analyzerConfigCache:
+            (struct (string * DateTime) list * FSharp.Compiler.AnalyzerConfig.Configuration) voption ref
+
         mutable dumpSignatureData: bool
 
         mutable realsig: bool
@@ -910,6 +918,12 @@ type TcConfig =
     member captureIdentifiersWhenParsing: bool
 
     member typeCheckingConfig: TypeCheckingConfig
+
+    member analyzerPaths: string list
+
+    member analyzerAdditionalFiles: string list
+
+    member analyzerConfigPaths: string list
 
     member importReuseKey: ImportReuseKey
 

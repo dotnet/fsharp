@@ -439,7 +439,14 @@ let ParseInput
     use _ = UseDiagnosticsLogger delayLogger
     use _ = UseBuildPhase BuildPhase.Parse
 
+    let unfiltered = diagnosticsLogger :? UnfilteredParsingDiagnosticsLogger
+
     try
+        match diagnosticOptions.AnalyzerConfig with
+        | ValueSome config when not unfiltered -> config.OptionsForFile fileName |> ignore
+        | ValueSome _ -> ()
+        | ValueNone -> ()
+
         let identStore = HashSet<string>()
 
         let lexer =
@@ -478,7 +485,10 @@ let ParseInput
     finally
         // OK, now commit the errors, since the ScopedPragmas will (hopefully) have been scraped
         let filteringDiagnosticsLogger =
-            GetDiagnosticsLoggerFilteringByScopedNowarn(diagnosticOptions, diagnosticsLogger)
+            if unfiltered then
+                diagnosticsLogger
+            else
+                GetDiagnosticsLoggerFilteringByScopedNowarn(diagnosticOptions, diagnosticsLogger)
 
         delayLogger.CommitDelayedDiagnostics filteringDiagnosticsLogger
 
@@ -1081,6 +1091,8 @@ type TcState =
     // a.fsi + b.fsi + c.fsi (after checking implementation file for c.fs)
     member x.CcuSig = x.tcsCcuSig
 
+    member x.TryGetSignatureForFile fileName = x.tcsRootSigs.TryFind fileName
+
     member x.NextStateAfterIncrementalFragment tcEnvAtEndOfLastInput =
         { x with
             tcsTcSigEnv = tcEnvAtEndOfLastInput
@@ -1356,7 +1368,11 @@ let DiagnosticsLoggerForInput (tcConfig: TcConfig, oldLogger) =
     GetDiagnosticsLoggerFilteringByScopedNowarn(tcConfig.diagnosticsOptions, oldLogger)
 
 /// Typecheck a single file (or interactive entry into F# Interactive)
-let CheckOneInputEntry (ctok, checkForErrors, tcConfig: TcConfig, tcImports, tcGlobals, prefixPathOpt) tcState input =
+let CheckOneInputEntry
+    (ctok, checkForErrors, tcConfig: TcConfig, tcImports, tcGlobals, prefixPathOpt, tcSinkOf)
+    tcState
+    (input: ParsedInput)
+    =
     cancellable {
         // Equip loggers to locally filter w.r.t. scope pragmas in each input
         use _ =
@@ -1364,9 +1380,13 @@ let CheckOneInputEntry (ctok, checkForErrors, tcConfig: TcConfig, tcImports, tcG
 
         use _ = UseBuildPhase BuildPhase.TypeCheck
 
+        match tcConfig.diagnosticsOptions.AnalyzerConfig with
+        | ValueSome config -> config.OptionsForFile input.FileName |> ignore
+        | ValueNone -> ()
+
         RequireCompilationThread ctok
 
-        return! CheckOneInput(checkForErrors, tcConfig, tcImports, tcGlobals, prefixPathOpt, TcResultsSink.NoSink, tcState, input)
+        return! CheckOneInput(checkForErrors, tcConfig, tcImports, tcGlobals, prefixPathOpt, tcSinkOf input, tcState, input)
     }
     |> Cancellable.runWithoutCancellation
 
@@ -1398,9 +1418,9 @@ let CheckClosedInputSetFinish (declaredImpls: CheckedImplFile list, tcState) =
 
     tcState, declaredImpls, ccuContents
 
-let CheckMultipleInputsSequential (ctok, checkForErrors, tcConfig, tcImports, tcGlobals, prefixPathOpt, tcState, inputs) =
+let CheckMultipleInputsSequential (ctok, checkForErrors, tcConfig, tcImports, tcGlobals, prefixPathOpt, tcSinkOf, tcState, inputs) =
     (tcState, inputs)
-    ||> List.mapFold (CheckOneInputEntry(ctok, checkForErrors, tcConfig, tcImports, tcGlobals, prefixPathOpt))
+    ||> List.mapFold (CheckOneInputEntry(ctok, checkForErrors, tcConfig, tcImports, tcGlobals, prefixPathOpt, tcSinkOf))
 
 open FSharp.Compiler.GraphChecking
 
@@ -1748,13 +1768,14 @@ let TransformDependencyGraph (graph: Graph<FileIndex>, filePairs: FilePairMap) =
 /// Constructs a file dependency graph and type-checks the files in parallel where possible.
 let CheckMultipleInputsUsingGraphMode
     (
-        (ctok, checkForErrors, tcConfig: TcConfig, tcImports: TcImports, tcGlobals, prefixPathOpt, tcState, eagerFormat, inputs):
+        (ctok, checkForErrors, tcConfig: TcConfig, tcImports: TcImports, tcGlobals, prefixPathOpt, tcSinkOf, tcState, eagerFormat, inputs):
             'a *
             (unit -> bool) *
             TcConfig *
             TcImports *
             TcGlobals *
             LongIdent option *
+            (ParsedInput -> TcResultsSink) *
             TcState *
             (PhasedDiagnostic -> PhasedDiagnostic) *
             ParsedInput list
@@ -1835,7 +1856,7 @@ let CheckMultipleInputsUsingGraphMode
                 let checkForErrors2 () =
                     priorErrors || logger.CheckForRealErrorsIgnoringWarnings
 
-                let tcSink = TcResultsSink.NoSink
+                let tcSink = tcSinkOf input
 
                 return!
                     CheckOneInputWithCallback
@@ -1886,7 +1907,9 @@ let CheckMultipleInputsUsingGraphMode
 
         partialResults, tcState)
 
-let CheckClosedInputSet (ctok, checkForErrors, tcConfig: TcConfig, tcImports, tcGlobals, prefixPathOpt, tcState, eagerFormat, inputs) =
+let CheckClosedInputSet
+    (ctok, checkForErrors, tcConfig: TcConfig, tcImports, tcGlobals, prefixPathOpt, tcSinkOf, tcState, eagerFormat, inputs)
+    =
     // tcEnvAtEndOfLastFile is the environment required by fsi.exe when incrementally adding definitions
     let results, tcState =
         match tcConfig.typeCheckingConfig.Mode with
@@ -1898,11 +1921,12 @@ let CheckClosedInputSet (ctok, checkForErrors, tcConfig: TcConfig, tcImports, tc
                 tcImports,
                 tcGlobals,
                 prefixPathOpt,
+                tcSinkOf,
                 tcState,
                 eagerFormat,
                 inputs
             )
-        | _ -> CheckMultipleInputsSequential(ctok, checkForErrors, tcConfig, tcImports, tcGlobals, prefixPathOpt, tcState, inputs)
+        | _ -> CheckMultipleInputsSequential(ctok, checkForErrors, tcConfig, tcImports, tcGlobals, prefixPathOpt, tcSinkOf, tcState, inputs)
 
     let (tcEnvAtEndOfLastFile, topAttrs, implFiles, _), tcState =
         CheckMultipleInputsFinish(results, tcState)

@@ -82,6 +82,10 @@ type FSharpParseFileResults(diagnostics: FSharpDiagnostic[], input: ParsedInput,
 
     member _.ParseTree = input
 
+    member _.GetSyntaxView(sourceText: ISourceText) =
+        (FSharp.Compiler.AnalyzerGeneratedProjection.syntaxView input (FSharp.Compiler.AnalyzerTree.Source(input.FileName, lazy sourceText)))
+            .Root
+
     member _.TryRangeOfNameOfNearestOuterBindingContainingPos pos =
         let tryGetIdentRangeFromBinding binding =
             match binding with

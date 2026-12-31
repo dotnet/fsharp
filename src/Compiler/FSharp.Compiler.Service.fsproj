@@ -67,6 +67,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <NuspecProperty Include="AnalyzerContractsPackageVersion=$(AnalyzerContractsVersionPrefix)" Condition="'$(VersionSuffix)'==''" />
+    <NuspecProperty Include="AnalyzerContractsPackageVersion=$(AnalyzerContractsVersionPrefix)-$(VersionSuffix)" Condition="'$(VersionSuffix)'!=''" />
     <NuspecProperty Include="FSharpCorePackageVersion=$(FSCorePackageVersionValue)" Condition="'$(VersionSuffix)'==''" />
     <NuspecProperty Include="FSharpCorePackageVersion=$(FSCorePackageVersionValue)-$(VersionSuffix)" Condition="'$(VersionSuffix)'!=''" />
     <NuspecProperty Include="MicrosoftBuildFrameworkPackageVersion=$(MicrosoftBuildFrameworkVersion)" />
@@ -173,6 +175,8 @@
     <EmbeddedText Include="Facilities\UtilsStrings.txt" />
     <Compile Include="Facilities\LanguageFeatures.fsi" />
     <Compile Include="Facilities\LanguageFeatures.fs" />
+    <Compile Include="Facilities\AnalyzerConfig.fsi" />
+    <Compile Include="Facilities\AnalyzerConfig.fs" />
     <Compile Include="Facilities\DiagnosticOptions.fsi" />
     <Compile Include="Facilities\DiagnosticOptions.fs" />
     <Compile Include="Facilities\TextLayoutRender.fsi" />
@@ -559,8 +563,6 @@
     <Compile Include="Driver\StaticLinking.fs" />
     <Compile Include="Driver\CreateILModule.fsi" />
     <Compile Include="Driver\CreateILModule.fs" />
-    <Compile Include="Driver\fsc.fsi" />
-    <Compile Include="Driver\fsc.fs" />
 
     <!-- the symbol API. -->
     <Compile Include="Symbols\SymbolHelpers.fsi" />
@@ -573,6 +575,33 @@
     <Compile Include="Symbols\Exprs.fs" />
     <Compile Include="Symbols\SymbolPatterns.fsi" />
     <Compile Include="Symbols\SymbolPatterns.fs" />
+    <Compile Include="Service\ServiceParseTreeWalk.fsi" />
+    <Compile Include="Service\ServiceParseTreeWalk.fs" />
+    <Compile Include="Service\SynExpr.fsi" />
+    <Compile Include="Service\SynExpr.fs" />
+    <Compile Include="Service\SynPat.fsi" />
+    <Compile Include="Service\SynPat.fs" />
+    <Compile Include="Driver\AnalyzerLoader.fsi" />
+    <Compile Include="Driver\AnalyzerLoader.fs" />
+    <Compile Include="Driver\AnalyzerTree.fsi" />
+    <Compile Include="Driver\AnalyzerTree.fs" />
+    <Compile Include="Service\AnalyzerFixPlanner.fs" />
+    <Compile Include="Driver\AnalyzerDeclarations.fs" />
+    <Compile Include="Driver\AnalyzerDeclaredSymbols.fs" />
+    <Compile Include="Driver\AnalyzerTypedPruning.fs" />
+    <Compile Include="Driver\AnalyzerSyntaxLinks.fs" />
+    <Compile Include="Driver\AnalyzerArguments.fs" />
+    <Compile Include="Driver\AnalyzerProjection.fs" />
+    <Compile Include="Driver\AnalyzerSymbolAdapters.Generated.fs" />
+    <Compile Include="Driver\AnalyzerSyntaxAdapters.Generated.fs" />
+    <Compile Include="Driver\AnalyzerTypedAdapters.Generated.fs" />
+    <Compile Include="Driver\AnalyzerGeneratedProjection.Generated.fs" />
+    <Compile Include="Driver\AnalyzerGeneratedCode.fs" />
+    <Compile Include="Driver\AnalyzerProjectFacts.fs" />
+    <Compile Include="Driver\AnalyzerHost.fsi" />
+    <Compile Include="Driver\AnalyzerHost.fs" />
+    <Compile Include="Driver\fsc.fsi" />
+    <Compile Include="Driver\fsc.fs" />
 
     <!-- the incremental builder and service . -->
     <Compile Include="Service\SemanticClassification.fsi" />
@@ -590,12 +619,6 @@
     <Compile Include="Service\ServiceConstants.fs" />
     <Compile Include="Service\ServiceLexing.fsi" />
     <Compile Include="Service\ServiceLexing.fs" />
-    <Compile Include="Service\ServiceParseTreeWalk.fsi" />
-    <Compile Include="Service\ServiceParseTreeWalk.fs" />
-    <Compile Include="Service\SynExpr.fsi" />
-    <Compile Include="Service\SynExpr.fs" />
-    <Compile Include="Service\SynPat.fsi" />
-    <Compile Include="Service\SynPat.fs" />
     <Compile Include="Service\ServiceNavigation.fsi" />
     <Compile Include="Service\ServiceNavigation.fs" />
     <Compile Include="Service\ServiceParamInfoLocations.fsi" />
@@ -671,6 +694,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\FSharp.Analyzers.Contracts\FSharp.Analyzers.Contracts.fsproj" />
     <ProjectReference Include="$(MSBuildThisFileDirectory)..\FSharp.DependencyManager.Nuget\FSharp.DependencyManager.Nuget.fsproj" />
   </ItemGroup>
 

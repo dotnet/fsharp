@@ -70,6 +70,9 @@ let main (argv) =
         // Get the handler for legacy resolution of references via MSBuild.
         let legacyReferenceResolver = LegacyMSBuildReferenceResolver.getResolver ()
 
+        // As csc, the short-lived compiler process loads analyzers in place; hosted compilations use shadow copies.
+        FSharp.Compiler.AnalyzerLoader.loadInPlace ()
+
         // Perform the main compilation.
         //
         // This is the only place where ReduceMemoryFlag.No is set. This is because fsc.exe is not a long-running process and

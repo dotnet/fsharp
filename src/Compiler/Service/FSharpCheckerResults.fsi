@@ -503,6 +503,17 @@ type public FSharpCheckFileResults =
     /// Open declarations in the file, including auto open modules.
     member OpenDeclarations: FSharpOpenDeclaration[]
 
+    /// The checked file as the typed view of analyzers, whose "Syntax" field is the
+    /// syntax view of parseResults. None when the check has no results, or for an implementation file when the checker
+    /// does not keep assembly contents.
+    member GetTypedView:
+        parseResults: FSharpParseFileResults * sourceText: ISourceText -> FSharp.Analyzers.IExprNode option
+
+    /// File-local checked declarations, available without keeping implementation bodies.
+    /// Signature locations take precedence. The root exposes no checked files or symbol uses.
+    member GetDeclarationView:
+        parseResults: FSharpParseFileResults * sourceText: ISourceText -> FSharp.Analyzers.IFSharpDeclarationFile option
+
     /// Lays out and returns the formatted signature for the typechecked file as source text.
     member GenerateSignature: ?pageWidth: int -> ISourceText option
 
@@ -528,6 +539,7 @@ type public FSharpCheckFileResults =
         keepAssemblyContents: bool *
         ccuSigForFile: ModuleOrNamespaceType *
         ownSigForFile: ModuleOrNamespaceType *
+        declarationSignature: ModuleOrNamespaceType *
         thisCcu: CcuThunk *
         tcImports: TcImports *
         tcAccessRights: AccessorDomain *

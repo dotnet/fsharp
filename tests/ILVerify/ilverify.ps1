@@ -125,7 +125,8 @@ if (-not (Test-Path $runtime_path)) {
 foreach ($project in $projects.Keys) {
     foreach ($tfm in $projects[$project]) {
         foreach ($configuration in $configurations) {
-            $dll_path = "$artifacts_bin_path/$project/$configuration/$tfm/$project.dll"
+            $reference_dir = "$artifacts_bin_path/$project/$configuration/$tfm"
+            $dll_path = "$reference_dir/$project.dll"
             if (-not (Test-Path $dll_path)) {
                 Write-Host "DLL not found: $dll_path"
                 exit 1
@@ -138,7 +139,11 @@ foreach ($project in $projects.Keys) {
                         "-g $_"
                     }
                 } else { "" }
-            $ilverify_cmd = "dotnet ilverify --sanity-checks --tokens $dll_path -r '$runtime_path/*.dll' -r '$artifacts_bin_path/$project/$configuration/$tfm/FSharp.Core.dll' $ignore_errors_string"
+            $references = "-r '$runtime_path/*.dll' -r '$reference_dir/FSharp.Core.dll'"
+            if ($project -eq "FSharp.Compiler.Service") {
+                $references += " -r '$reference_dir/FSharp.Analyzers.Contracts.dll'"
+            }
+            $ilverify_cmd = "dotnet ilverify --sanity-checks --tokens '$dll_path' $references $ignore_errors_string"
             Write-Host "Running ilverify command:`n $ilverify_cmd"
 
             # Append output to output array

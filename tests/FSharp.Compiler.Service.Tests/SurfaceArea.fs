@@ -17,15 +17,17 @@ type SurfaceAreaTest() =
     // Linux/macOS:
     //    export TEST_UPDATE_BSL=1
 
-    [<Fact>]
-    member _.VerifySurfaceAreaFSharpCompilerService() =
+    [<Theory>]
+    [<InlineData("FSharp.Compiler.Service")>]
+    [<InlineData("FSharp.Analyzers.Contracts")>]
+    member _.VerifySurfaceArea(assemblyName: string) =
         // System.Environment.SetEnvironmentVariable("TEST_UPDATE_BSL", "1")
 
         let platform = "netstandard20"
 
         let assembly =
-            let path = Path.Combine(Path.GetDirectoryName(typeof<int list>.Assembly.Location), "FSharp.Compiler.Service.dll")
+            let path = Path.Combine(Path.GetDirectoryName(typeof<int list>.Assembly.Location), $"{assemblyName}.dll")
             Assembly.LoadFrom path
 
-        let baseline = Path.Combine(__SOURCE_DIRECTORY__, $"FSharp.Compiler.Service.SurfaceArea.{platform}.bsl")
+        let baseline = Path.Combine(__SOURCE_DIRECTORY__, $"{assemblyName}.SurfaceArea.{platform}.bsl")
         FSharp.Test.SurfaceArea.verify assembly baseline

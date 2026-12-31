@@ -86,7 +86,7 @@ module ExprTranslationImpl =
 
 /// The core tree of data produced by converting F# compiler TAST expressions into the form which we make available through the compiler API
 /// through active patterns.
-type E =
+type internal E =
     | Value  of FSharpMemberOrFunctionOrValue
     | ThisValue  of FSharpType
     | BaseValue  of FSharpType
@@ -97,8 +97,8 @@ type E =
     | IfThenElse   of FSharpExpr * FSharpExpr * FSharpExpr
     | DecisionTree   of FSharpExpr * (FSharpMemberOrFunctionOrValue list * FSharpExpr) list
     | DecisionTreeSuccess of int * FSharpExpr list
-    | Call of FSharpExpr option * FSharpMemberOrFunctionOrValue * FSharpType list * FSharpType list * FSharpExpr list * FSharpExpr list
-    | NewObject of FSharpMemberOrFunctionOrValue * FSharpType list * FSharpExpr list
+    | Call of FSharpExpr option * FSharpMemberOrFunctionOrValue * FSharpType list * FSharpType list * Lazy<FSharpExpr list> * FSharpExpr list * ValUseFlag
+    | NewObject of FSharpMemberOrFunctionOrValue * FSharpType list * FSharpExpr list * ValUseFlag
     | LetRec of (FSharpMemberOrFunctionOrValue * FSharpExpr * DebugPointAtBinding) list * FSharpExpr
     | Let of (FSharpMemberOrFunctionOrValue * FSharpExpr * DebugPointAtBinding) * FSharpExpr
     | NewRecord of FSharpType * FSharpExpr list
@@ -143,22 +143,35 @@ and [<Sealed>]  FSharpObjectExprOverride(sgn: FSharpAbstractSignature, gps: FSha
     member _.CurriedParameterGroups = args
     member _.Body = body
 
+and internal IExprSource =
+    abstract Expression: Expr
+    abstract Convert: unit -> FSharpExpr
+
 /// The type of expressions provided through the compiler API.
-and [<Sealed>] FSharpExpr (cenv, f: (unit -> FSharpExpr) option, e: E, m: range, ty) =
+and [<Sealed>] FSharpExpr (cenv, f: IExprSource option, e: E, m: range, ty) =
 
     let mutable e = match f with None -> e | Some _ -> Unchecked.defaultof<E>
     member x.Range = m
     member x.Type = FSharpType(cenv, ty)
     member x.cenv = cenv
-    member x.E =
+    member internal x.E =
         match box e with
         | null ->
             lock f (fun () ->
                 match box e with
-                | null -> e <- f.Value().E
+                | null -> e <- f.Value.Convert().E
                 | _ -> ()
                 e)
         | _ -> e
+    member internal _.SourceExpression =
+        match f with
+        | Some source -> ValueSome source.Expression
+        | None -> ValueNone
+    member x.IsConstructorInitializer =
+        match x.E with
+        | E.Call (_, _, _, _, _, _, (CtorValUsedAsSuperInit | CtorValUsedAsSelfInit))
+        | E.NewObject (_, _, _, (CtorValUsedAsSuperInit | CtorValUsedAsSelfInit)) -> true
+        | _ -> false
     override x.ToString() = sprintf "%+A" x.E
 
     member x.ImmediateSubExpressions =
@@ -177,8 +190,8 @@ and [<Sealed>] FSharpExpr (cenv, f: (unit -> FSharpExpr) option, e: E, m: range,
         | E.NewUnionCase (_unionType, _unionCase, es) -> es
         | E.NewTuple (_tupleType, es) -> es
         | E.TupleGet (_tupleType, _itemIndex, tupleExpr) -> [tupleExpr]
-        | E.Call (objOpt, _b, _c, _d, ws, es) -> (match objOpt with None -> ws @ es | Some x -> x :: ws @ es)
-        | E.NewObject (_a, _b, c) -> c
+        | E.Call (objOpt, _b, _c, _d, ws, es, _) -> (match objOpt with None -> ws.Value @ es | Some x -> x :: ws.Value @ es)
+        | E.NewObject (_a, _b, c, _) -> c
         | E.FSharpFieldGet (objOpt, _b, _c) -> (match objOpt with None -> [] | Some x -> [x])
         | E.FSharpFieldSet (objOpt, _b, _c, d) -> (match objOpt with None -> [d] | Some x -> [x;d])
         | E.UnionCaseGet (obj, _b, _c, _d) -> [obj]
@@ -505,18 +518,20 @@ module FSharpExprConvert =
             if isMember then
                 let callArgs = (objArgs :: untupledCurriedArgs) |> List.concat
                 let enclTyArgs, methTyArgs = List.splitAfter numEnclTypeArgs tyargs
-                let witnessArgsR = GetWitnessArgs cenv env vref m tps tyargs
+                // Witnesses are only computed when asked for, by CallWithWitnesses or ImmediateSubExpressions.
+                let witnessArgsR = lazy (GetWitnessArgs cenv env vref m tps tyargs)
                 // tailcall
-                ConvObjectModelCallLinear cenv env (isNewObj, FSharpMemberOrFunctionOrValue.Shared(cenv, vref), enclTyArgs, methTyArgs, witnessArgsR, callArgs) contf2
+                ConvObjectModelCallLinear cenv env (isNewObj, vFlags, FSharpMemberOrFunctionOrValue.Shared(cenv, vref), enclTyArgs, methTyArgs, witnessArgsR, callArgs) contf2
             else
                 let v = FSharpMemberOrFunctionOrValue.Shared(cenv, vref)
-                let witnessArgsR = GetWitnessArgs cenv env vref m vref.Typars tyargs
+                let witnessArgsR = lazy (GetWitnessArgs cenv env vref m vref.Typars tyargs)
                 // tailcall
-                ConvObjectModelCallLinear cenv env (false, v, [], tyargs, witnessArgsR, List.concat untupledCurriedArgs) contf2
+                ConvObjectModelCallLinear cenv env (false, vFlags, v, [], tyargs, witnessArgsR, List.concat untupledCurriedArgs) contf2
 
     and GetWitnessArgs cenv (env: ExprTranslationEnv) (vref: ValRef) m tps tyargs : FSharpExpr list =
         let g = cenv.g
-        if not env.suppressWitnesses then
+        // Only trait constraints need witnesses; the other constraints have already been typechecked.
+        if not env.suppressWitnesses && not (GetTraitConstraintInfosOfTypars g tps).IsEmpty then
             /// There are two *conditional* properties a typar can have: equality and comparison.
             /// A generic type having that constraint may be conditional on whether a specific type parameter to that generic has that
             /// constraint.
@@ -1041,7 +1056,7 @@ module FSharpExprConvert =
         let enclosingTy = generalizedTyconRef g tcref
 
         let makeCall minfo =
-            ConvObjectModelCallLinear cenv env (isNewObj, minfo, enclTypeArgs, methTypeArgs, [], callArgs) id
+            ConvObjectModelCallLinear cenv env (isNewObj, valUseFlags, minfo, enclTypeArgs, methTypeArgs, lazy [], callArgs) id
 
         let makeFSCall isMember (vr: ValRef) =
             let memOrVal =
@@ -1232,7 +1247,7 @@ module FSharpExprConvert =
           with e ->
             failwithf "An IL call to '%s' could not be resolved: %s" (ilMethRef.ToString()) e.Message
 
-    and ConvObjectModelCallLinear cenv env (isNewObj, v: FSharpMemberOrFunctionOrValue, enclTyArgs, methTyArgs, witnessArgsR: FSharpExpr list, callArgs) contF =
+    and ConvObjectModelCallLinear cenv env (isNewObj, valUseFlags, v: FSharpMemberOrFunctionOrValue, enclTyArgs, methTyArgs, witnessArgsR: Lazy<FSharpExpr list>, callArgs) contF =
         let enclTyArgsR = ConvTypes cenv enclTyArgs
         let methTyArgsR = ConvTypes cenv methTyArgs
         let obj, callArgs =
@@ -1246,9 +1261,9 @@ module FSharpExprConvert =
         // tailcall
         ConvExprsLinear cenv env callArgs (contF << fun callArgsR ->
             if isNewObj then
-                E.NewObject(v, enclTyArgsR, callArgsR)
+                E.NewObject(v, enclTyArgsR, callArgsR, valUseFlags)
             else
-                E.Call(objR, v, enclTyArgsR, methTyArgsR, witnessArgsR, callArgsR))
+                E.Call(objR, v, enclTyArgsR, methTyArgsR, witnessArgsR, callArgsR, valUseFlags))
 
     and ConvExprs cenv env args = List.map (ConvExpr cenv env) args
 
@@ -1388,7 +1403,11 @@ module FSharpExprConvert =
     /// Wrap the conversion in a function to make it on-demand.  Any pattern matching on the FSharpExpr will
     /// force the evaluation of the entire conversion process eagerly.
     let ConvExprOnDemand cenv env expr =
-        FSharpExpr(cenv, Some(fun () -> ConvExpr cenv env expr), E.Unused, expr.Range, tyOfExpr cenv.g expr)
+        let source =
+            { new IExprSource with
+                member _.Expression = expr
+                member _.Convert() = ConvExpr cenv env expr }
+        FSharpExpr(cenv, Some source, E.Unused, expr.Range, tyOfExpr cenv.g expr)
 
 [<RequireQualifiedAccess; NoComparison; NoEquality>]
 type internal DeclarationsCache<'T when 'T: not struct> =
@@ -1455,6 +1474,13 @@ and FSharpImplementationFileContents(cenv, mimpl) =
 
     member _.FileName = qname.Range.FileName
 
+    member internal _.CheckedContents = contents
+
+    member internal _.GetDeclaration(bind: Binding) = getBind bind
+
+    member internal _.GetDeclaration(expr: Expr) =
+        FSharpImplementationFileDeclaration.InitAction(FSharpExprConvert.ConvExprOnDemand cenv (ExprTranslationEnv.Empty(g)) expr)
+
     member _.Declarations =
         lock gate (fun () ->
             match declarationsCache with
@@ -1504,11 +1530,11 @@ module FSharpExprPatterns =
 
     let (|TupleGet|_|) (e: FSharpExpr) = match e.E with E.TupleGet (ty, n, es) -> Some (ty, n, es) | _ -> None
 
-    let (|Call|_|) (e: FSharpExpr) = match e.E with E.Call (a, b, c, d, _e, f) -> Some (a, b, c, d, f) | _ -> None
+    let (|Call|_|) (e: FSharpExpr) = match e.E with E.Call (a, b, c, d, _e, f, _) -> Some (a, b, c, d, f) | _ -> None
 
-    let (|CallWithWitnesses|_|) (e: FSharpExpr) = match e.E with E.Call (a, b, c, d, e, f) -> Some (a, b, c, d, e, f) | _ -> None
+    let (|CallWithWitnesses|_|) (e: FSharpExpr) = match e.E with E.Call (a, b, c, d, e, f, _) -> Some (a, b, c, d, e.Value, f) | _ -> None
 
-    let (|NewObject|_|) (e: FSharpExpr) = match e.E with E.NewObject (a, b, c) -> Some (a, b, c) | _ -> None
+    let (|NewObject|_|) (e: FSharpExpr) = match e.E with E.NewObject (a, b, c, _) -> Some (a, b, c) | _ -> None
 
     let (|FSharpFieldGet|_|) (e: FSharpExpr) = match e.E with E.FSharpFieldGet (a, b, c) -> Some (a, b, c) | _ -> None
 
@@ -1573,4 +1599,3 @@ module FSharpExprPatterns =
     let (|TraitCall|_|) (e: FSharpExpr) = match e.E with E.TraitCall (a, b, c, d, e, f) -> Some (a, b, c, d, e, f) | _ -> None
 
     let (|WitnessArg|_|) (e: FSharpExpr) = match e.E with E.WitnessArg n -> Some n | _ -> None
-

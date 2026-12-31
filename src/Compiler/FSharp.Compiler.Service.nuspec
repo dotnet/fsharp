@@ -5,6 +5,7 @@
         <language>en-US</language>
         <dependencies>
           <group targetFramework=".NETStandard2.0">
+            <dependency id="FSharp.Analyzers.Contracts" version="$AnalyzerContractsPackageVersion$" exclude="Build,Analyzers" />
             <dependency id="FSharp.Core" version="$FSharpCorePackageVersion$" exclude="Build,Analyzers" />
             <dependency id="System.Buffers" version="$SystemBuffersPackageVersion$" exclude="Build,Analyzers" />
             <dependency id="System.Collections.Immutable" version="$SystemCollectionsImmutablePackageVersion$" exclude="Build,Analyzers" />

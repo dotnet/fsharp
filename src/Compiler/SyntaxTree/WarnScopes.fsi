@@ -31,8 +31,11 @@ module internal WarnScopes =
     /// Get the collected ranges of the warn directives
     val getDirectiveTrivia: Lexbuf -> WarnDirectiveTrivia list
 
-    /// Check if the range is inside a "warnon" scope for the given warning number.
-    val IsWarnon: FSharpDiagnosticOptions -> warningNumber: int -> mo: range option -> bool
+    /// Check if the range is inside a "warnon" scope for the given diagnostic ID, like FS0040 or APP0001.
+    val IsWarnon: FSharpDiagnosticOptions -> warningId: string -> mo: range option -> bool
 
-    /// Check if the range is inside a "nowarn" scope for the given warning number.
-    val IsNowarn: FSharpDiagnosticOptions -> warningNumber: int -> mo: range option -> bool
+    /// IDs with an enabling scope anywhere in this file, irrespective of individual diagnostic locations.
+    val WarnonIdsForFile: FSharpDiagnosticOptions -> fileName: string -> Set<string>
+
+    /// Check if the range is inside a "nowarn" scope for the given diagnostic ID, like FS0040 or APP0001.
+    val IsNowarn: FSharpDiagnosticOptions -> warningId: string -> mo: range option -> bool

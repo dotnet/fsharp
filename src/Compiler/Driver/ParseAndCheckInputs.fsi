@@ -161,6 +161,7 @@ type TcState =
     /// The inferred contents of the assembly, containing the signatures of all files.
     // a.fsi + b.fsi + c.fsi (after checking implementation file for c.fs)
     member CcuSig: ModuleOrNamespaceType
+    member TryGetSignatureForFile: QualifiedNameOfFile -> ModuleOrNamespaceType option
 
     member NextStateAfterIncrementalFragment: TcEnv -> TcState
 
@@ -231,7 +232,7 @@ val CheckMultipleInputsFinish:
 /// Finish the checking of a closed set of inputs
 val CheckClosedInputSetFinish: CheckedImplFile list * TcState -> TcState * CheckedImplFile list * ModuleOrNamespace
 
-/// Check a closed set of inputs
+/// Check a closed set of inputs. tcSinkOf receives the name resolutions of each input.
 val CheckClosedInputSet:
     ctok: CompilationThreadToken *
     checkForErrors: (unit -> bool) *
@@ -239,6 +240,7 @@ val CheckClosedInputSet:
     tcImports: TcImports *
     tcGlobals: TcGlobals *
     prefixPathOpt: LongIdent option *
+    tcSinkOf: (ParsedInput -> TcResultsSink) *
     tcState: TcState *
     eagerFormat: (PhasedDiagnostic -> PhasedDiagnostic) *
     inputs: ParsedInput list ->
