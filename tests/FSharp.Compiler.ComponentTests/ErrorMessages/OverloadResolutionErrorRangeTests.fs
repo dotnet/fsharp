@@ -427,7 +427,17 @@ U().N(1, q = 2)
            (Error 508, Line 6, Col 1, Line 6, Col 16, "No accessible member or object constructor named 'N' takes 1 arguments. The named argument 'q' doesn't correspond to any argument or settable return property for any overload.
 Candidates:
  - member U.N: a: int * b: int -> unit
- - member U.N: a: int -> unit")) ]
+ - member U.N: a: int -> unit"))
+
+          "10564-param-array",
+          ("""
+type T =
+    static member M(a: int, [<System.ParamArray>] args: obj[]) = ()
+T.M(1, x = 2)
+""",
+           (Error 508, Line 4, Col 1, Line 4, Col 14, "No accessible member or object constructor named 'M' takes 1 arguments. The named argument 'x' doesn't correspond to any argument or settable return property for any overload.
+Candidates:
+ - static member T.M: a: int * [<System.ParamArray>] args: obj array -> unit")) ]
 
 // https://github.com/dotnet/fsharp/issues/4969, https://github.com/dotnet/fsharp/issues/9517, https://github.com/dotnet/fsharp/issues/10564
 [<Theory>]
@@ -444,6 +454,7 @@ Candidates:
 [<InlineData("10564")>]
 [<InlineData("10564-506")>]
 [<InlineData("10564-508")>]
+[<InlineData("10564-param-array")>]
 let ``Method call errors name the problem and list accessible candidates`` (case: string) =
     let source, diagnostic = noCandidatesCases[case]
 
@@ -451,3 +462,18 @@ let ``Method call errors name the problem and list accessible candidates`` (case
     |> typecheck
     |> shouldFail
     |> withDiagnostics [ diagnostic ]
+
+[<Fact>]
+let ``Positional argument after named argument gets no equality test hint`` () =
+    FSharp
+        """
+type T =
+    static member M(a: int) = ()
+let z = 1
+T.M(a = 1, z)
+"""
+    |> typecheck
+    |> shouldFail
+    |> withDiagnostics
+        [ (Error 691, Line 5, Col 12, Line 5, Col 13, "Named arguments must appear after all other arguments")
+          (Error 495, Line 5, Col 12, Line 5, Col 13, "The member or object constructor 'M' has no argument or settable return property 'z'. The required signature is static member T.M: a: int -> unit.") ]

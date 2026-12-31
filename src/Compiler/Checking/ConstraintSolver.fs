@@ -3582,7 +3582,10 @@ and ReportNoCandidatesError (csenv: ConstraintSolverEnv) (nUnnamedCallerArgs, nN
     let accessibleMeths = calledMethGroup |> List.filter (CalledMeth.GetMethod >> IsMethInfoAccessible amap m ad)
 
     let withCandidates (msgNum, msgText) =
-        let candidates = accessibleMeths |> List.map (fun cmeth -> NicePrint.richTextOfMethInfoForOverloadError infoReader m denv cmeth.Method)
+        let candidates =
+            accessibleMeths
+            |> List.map (fun cmeth -> NicePrint.richTextOfMethInfoForOverloadError infoReader m denv cmeth.Method)
+            |> List.distinctBy _.Text
         msgNum, RichText.concat [ msgText; RichText.mkText System.Environment.NewLine; FSComp.SR.csCandidates (formatCandidateList candidates) ]
 
     let namedArgUnassignedByAll =

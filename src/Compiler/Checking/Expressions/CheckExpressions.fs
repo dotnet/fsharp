@@ -10926,6 +10926,11 @@ and TcMethodApplication
         TcMethodApplication_CheckArguments cenv env exprTy curriedCallerArgsOpt candidates preArgumentTypeCheckingCalledMethGroup callerObjArgTys ad mMethExpr mItem tpenv
 
     let withEqualityTestHint result =
+        let isPositionalArgAfterNamedArg (arg: CallerNamedArg<SynExpr>) =
+            match arg.CallerArg.Expr with
+            | SynExpr.ArbitraryAfterError("namedArgWithoutValue", _) -> true
+            | _ -> false
+
         let withHint text =
             let reportedNamedArg =
                 match preArgumentTypeCheckingCalledMethGroup with
@@ -10939,7 +10944,7 @@ and TcMethodApplication
                     |> Option.bind (fun name -> cmeth.UnassignedNamedArgs |> List.tryFind (fun arg -> arg.Name = name))
 
             match reportedNamedArg with
-            | Some arg when not isCheckingAttributeCall && not arg.CallerArg.IsExplicitOptional ->
+            | Some arg when not isCheckingAttributeCall && not arg.CallerArg.IsExplicitOptional && not (isPositionalArgAfterNamedArg arg) ->
                 match env.NameEnv.eUnqualifiedItems.TryFind arg.Name with
                 | Some(Item.Value _) ->
                     Some(RichText.concat [ text; RichText.mkText Environment.NewLine; FSComp.SR.csNamedArgumentMayBeEqualityTest(RichText.mkParameter (NormalizeIdentifierBackticks arg.Name)) ])
