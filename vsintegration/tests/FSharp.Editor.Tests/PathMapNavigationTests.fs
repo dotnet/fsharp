@@ -11,6 +11,7 @@ open System.Reflection
 open System.Threading
 open Xunit
 open Microsoft.CodeAnalysis
+open Microsoft.CodeAnalysis.ExternalAccess.FSharp.Editor.FindUsages
 open Microsoft.CodeAnalysis.Text
 open Microsoft.VisualStudio.FSharp.Editor
 open Microsoft.VisualStudio.FSharp.Editor.CancellableTasks
@@ -63,6 +64,27 @@ let private definitionAt (document: Document) (snippet: string) =
     | ValueSome(FSharpGoToDefinitionResult.ExternalAssembly _, _) -> struct ("", "")
     | ValueNone -> failwith $"F12 on '{snippet}' goes nowhere"
 
+/// What each place a definition item leads to spells in its source, after its file and line.
+let private spellingsOf (definition: obj) =
+    let property (name: string) (value: obj) =
+        value.GetType().GetProperty(name, BindingFlags.Instance ||| BindingFlags.Public ||| BindingFlags.NonPublic).GetValue value
+
+    definition |> property "RoslynDefinitionItem" |> property "SourceSpans" :?> IEnumerable
+    |> Seq.cast<obj>
+    |> Seq.map (fun span ->
+        let document = span |> property "Document" :?> Document
+        let text = document.GetTextAsync(CancellationToken.None).Result
+        let span = span |> property "SourceSpan" :?> TextSpan
+        struct ($"{Path.GetFileName document.FilePath}:{text.Lines.GetLineFromPosition(span.Start).LineNumber}", text.ToString span))
+
+/// What Go To Implementation finds.
+let private implementationsAt (document: Document) (snippet: string) =
+    let context, definitions, _ = FindReferencesTests.FindReferences.getContext ()
+    let service = FSharpFindUsagesService() :> IFSharpFindUsagesService
+    service.FindImplementationsAsync(document, lastCharacterOf document snippet, context).Wait()
+
+    definitions |> Seq.collect spellingsOf |> Seq.sort |> Seq.toArray
+
 /// What the declaration that Find All References reports spells in its source, empty for metadata, and the number of references.
 let private referencesAt (document: Document) (snippet: string) =
     let context, definitions, references =
@@ -71,18 +93,10 @@ let private referencesAt (document: Document) (snippet: string) =
     FSharpFindUsagesService.findReferencedSymbolsAsync (document, lastCharacterOf document snippet, context, "test")
     |> CancellableTask.runSynchronouslyWithoutCancellation
 
-    let property (name: string) (value: obj) =
-        value.GetType().GetProperty(name, BindingFlags.Instance ||| BindingFlags.Public ||| BindingFlags.NonPublic).GetValue value
-
     let declared =
         Seq.exactlyOne definitions
-        |> property "RoslynDefinitionItem"
-        |> property "SourceSpans"
-        :?> IEnumerable
-        |> Seq.cast<obj>
-        |> Seq.map (fun span ->
-            let document = span |> property "Document" :?> Document
-            document.GetTextAsync(CancellationToken.None).Result.ToString(span |> property "SourceSpan" :?> TextSpan))
+        |> spellingsOf
+        |> Seq.map (fun struct (_, text) -> text)
         |> String.concat ";"
 
     struct (declared, references.Count)
@@ -112,19 +126,23 @@ let ``goto definition into a project built with a path map reaches its source`` 
 let ``a mapped name ends a path from a separator on`` (fileName: string) (expected: string) =
     Assert.Equal(expected, pathMappedTail fileName)
 
+let private assemblyOf (library: SyntheticProject) =
+    Path.Combine(library.ProjectDir, "bin", $"{library.Name}.dll")
+
 /// `Signed` has a signature file, `Library` declares every kind of symbol.
 let private externalLibrary () =
     let shape = "type Shape =\n    | Circle\n    | Square\n"
 
-    SyntheticProject.Create(
-        "External",
-        { sourceFile "Signed" [] with
-            SignatureFile = Custom $"{shape}\nval area: int"
-            Source = $"{shape}\nlet helper = 1\n\nlet area = 42"
-        },
-        { sourceFile "Library" [] with
-            Source =
-                """type Plain() = class end
+    let library =
+        SyntheticProject.Create(
+            "External",
+            { sourceFile "Signed" [] with
+                SignatureFile = Custom $"{shape}\nval area: int"
+                Source = $"{shape}\nlet helper = 1\n\nlet area = 42"
+            },
+            { sourceFile "Library" [] with
+                Source =
+                    """type Plain() = class end
 type Alias = Plain
 type Pair(x: int, y: int) =
     new(x) = Pair(x, x)
@@ -143,12 +161,26 @@ let (|Even|Odd|) n = if n % 2 = 0 then Even else Odd
 let (++) a b = a + b
 let ( *+ ) a b = a + b
 module Inner =
-    let deep = 1"""
-        }
-    )
+    let deep = 1
+type IArea =
+    abstract Area: int
+type Base() =
+    abstract Speak: unit -> int
+    default _.Speak() = 0
+type Derived() =
+    inherit Base()
+    override _.Speak() = 1
+    interface IArea with
+        member _.Area = 1
+type Leaf() =
+    inherit Derived()
+    override _.Speak() = 2"""
+            }
+        )
 
-let private assemblyOf (library: SyntheticProject) =
-    Path.Combine(library.ProjectDir, "bin", $"{library.Name}.dll")
+    { library with
+        OtherOptions = [ $"-o:{assemblyOf library}" ]
+    }
 
 /// References the assembly, never the project it was built from.
 let private consumerOf (library: SyntheticProject) =
@@ -177,7 +209,13 @@ let failed () = raise (Failed "")
 let parity = match 1 with Even -> 1 | Odd -> 2
 let plus = 1 ++ 2
 let star = 1 *+ 2
-let deep = Inner.deep"""
+let deep = Inner.deep
+let area: IArea = Derived()
+let measured = area.Area
+let spoken = Derived().Speak()
+type Own() =
+    interface IArea with
+        member _.Area = 3"""
 
     { SyntheticProject.Create(
           "Consumer",
@@ -286,6 +324,16 @@ let ``a symbol of a mapped assembly leads where it does without the map`` (snipp
     let struct (reported, _) as references = referencesAt mappedApp snippet
     Assert.NotEqual<string>("", reported)
     Assert.Equal(referencesAt unmappedApp snippet, references)
+
+[<Theory>]
+[<InlineData("area: IArea", "Own;Derived;Leaf")>]
+[<InlineData("area.Area", "Area;Area")>]
+[<InlineData("Derived().Speak", "Speak", Label = "an override, whose own overrides are asked for")>]
+let ``goto implementation finds in a mapped assembly what it finds without the map`` (snippet: string) (expected: string) =
+    let found = implementationsAt (appIn mapped.Value) snippet
+
+    Assert.Equal(expected, found |> Seq.map (fun struct (_, text) -> text) |> String.concat ";")
+    Assert.Equal<struct (string * string)>(implementationsAt unmappedApp.Value snippet, found)
 
 [<Fact>]
 let ``goto definition into a mapped assembly prefers the file of the origin's kind`` () =

@@ -84,29 +84,39 @@ let private classify (symbol: FSharpSymbol) =
         | _ -> Target.Self
     | _ -> Target.Self
 
+/// The compiler tells declarations apart by their files, which a path map renames: the name decides for those.
+let private isSameDeclaration (left: FSharpSymbol) (right: FSharpSymbol) =
+    left.IsEffectivelySameAs right
+    || left.DocumentationCommentId.IsSome
+       && left.DocumentationCommentId = right.DocumentationCommentId
+       && left.Assembly.SimpleName = right.Assembly.SimpleName
+
 let private entityComparer =
     { new IEqualityComparer<FSharpEntity> with
-        member _.Equals(left, right) = left.IsEffectivelySameAs right
-        member _.GetHashCode entity = entity.GetEffectivelySameAsHash()
+        member _.Equals(left, right) = isSameDeclaration left right
+
+        member _.GetHashCode entity =
+            StringComparer.Ordinal.GetHashCode entity.DisplayNameCore
     }
 
-/// The projects compiling the file that declares the symbol or, for a symbol from an assembly, referencing it.
+/// The projects compiling the file that declares the symbol, and those referencing the assembly it comes from.
 let private declaringProjects (symbol: FSharpSymbol) (solution: Solution) =
-    let inSolution =
+    [|
         match symbol.ImplementationLocation |> Option.orElse symbol.DeclarationLocation with
-        | Some range when isPathMapped range -> solution.GetFSharpProjectsOf symbol.Assembly |> Seq.map _.Id |> Seq.toArray
+        | Some range when isPathMapped range ->
+            for project in solution.GetFSharpProjectsOf symbol.Assembly do
+                project.Id
         | Some range ->
-            solution.GetDocumentIdsWithFilePath range.FileName
-            |> Seq.map _.ProjectId
-            |> Seq.toArray
-        | None -> [||]
+            for documentId in solution.GetDocumentIdsWithFilePath range.FileName do
+                documentId.ProjectId
+        | None -> ()
 
-    match inSolution, symbol.Assembly.FileName with
-    | [||], Some assemblyPath ->
-        ProjectFiltering.getProjectsReferencingAssembly assemblyPath solution
-        |> Seq.map _.Id
-        |> Seq.toArray
-    | projectIds, _ -> projectIds
+        match symbol.Assembly.FileName with
+        | Some assemblyPath ->
+            for project in ProjectFiltering.getProjectsReferencingAssembly assemblyPath solution do
+                project.Id
+        | None -> ()
+    |]
 
 /// The F# projects a type or member can be implemented in: the declaring projects and every project depending on them.
 let private projectsToSearch (symbol: FSharpSymbol) (solution: Solution) =
@@ -347,10 +357,13 @@ let private findMemberImplementations
 
                     let implemented =
                         [
-                            for slot in slots do
-                                for slotUse in checkResults.GetUsesOfSymbolInFile(slot, cancellationToken = cancellationToken) do
-                                    if slotUse.IsFromDispatchSlotImplementation && isInside slotUse.Range then
-                                        slotUse
+                            for slotUse in checkResults.GetAllUsesOfAllSymbolsInFile cancellationToken do
+                                if
+                                    slotUse.IsFromDispatchSlotImplementation
+                                    && isInside slotUse.Range
+                                    && slots |> List.exists (isSameDeclaration slotUse.Symbol)
+                                then
+                                    slotUse
                         ]
 
                     if not implemented.IsEmpty then
