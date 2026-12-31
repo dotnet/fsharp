@@ -134,14 +134,16 @@ The return intrinsics are ordinary values in the typed tree; no new expression
 node or `Val` flag is added. Type checking special-cases their applications in
 two places in `CheckExpressions.fs`:
 
-* `Propagate` skips function-type propagation for the intrinsic so the
-  argument is not checked against a function domain.
-* `TcApplicationThen` (`tryTcRuntimeAsyncApplication`) recognises the
+* `Propagate` gates the language feature for the intrinsic and then continues
+  as for an ordinary function. The expected type of the application reaches
+  the argument before the checker checks the argument. Thus type-directed
+  conversions, upcasts and lambda parameter types from the context apply, as
+  for an ordinary function argument.
+* `TcApplicationThen` (the `RuntimeAsyncApplication` pattern) recognises the
   intrinsic (possibly type-applied), gates the language feature and runtime
   capability, extracts the result carrier and argument type from the
   intrinsic's instantiated signature, and checks the argument with
-  `TcExprFlex2`. The result carrier then unifies with the declared return
-  type of the enclosing binding in the usual way.
+  `TcExprFlex2`.
 
 User code that defines its own same-named marker is unaffected: the intrinsic is
 only recognised when the `ValRef` resolves (via `valRefEq`) to the FSharp.Core
@@ -161,10 +163,19 @@ optimization is disabled. The analysis follows inline and local values with a
 cycle guard, and `InlineIfLambda` arguments are forced through when the caller
 is already in a runtime-async context.
 
+A call to a function that is not marked `inline`, local functions included, is
+never inlined if the function or an argument contains a marker or a suspension.
+Thus the optimization mode does not decide whether a suspension is legal, and
+code generation reports FS3918 for a suspension in such a function. Some programs
+still compile only with `--optimize+`, because it also simplifies local functions
+that are unused, are used once, or only call a callback of an `inline` function.
+
+A module function or member that is not marked `inline` and contains runtime-async
+code is not exported as an inline definition. A consumer with an older language
+version does not apply the rule above, and would inline it.
+
 Method splitting never moves an expression containing a suspension into a
-separate method, since that method would not be runtime-async. A method whose
-body is a return marker is never exported as an inline definition: its
-suspensions are valid only in the generated runtime-async method.
+separate method, since that method would not be runtime-async.
 
 ### Custom optimizations
 
@@ -274,7 +285,7 @@ Callback capture analysis uses the guarded free-variable collector.
 
 ## Code generation
 
-`IlxGen.fs` recognises the return-marker family in three placements through the
+`IlxGen.fs` recognises the return-marker family in four placements through the
 shared runtime-async boundary contract, which strips `DebugPoint` wrappers:
 
 1. **Method body** (`GenMethodForBinding`): the marker is unwrapped from the
@@ -288,7 +299,12 @@ shared runtime-async boundary contract, which strips `DebugPoint` wrappers:
    mark `DirectInvoke` explicitly; for first-class closures,
    `EraseClosures.convIlxClosureDef` copies the flag onto the emitted
    `Invoke` method.
-3. **Any other expression position** (`GenRuntimeAsyncReturnAsStartedTask`), e.g.
+3. **Object-expression method body** (`GenObjectExprMethod`): the generated
+   method that implements the slot is the runtime-async method, as for a class
+   override. A captured byref or byref-like value, and a byref or byref-like
+   parameter that the body uses, give FS0406. A class override permits such a
+   parameter before the first suspension.
+4. **Any other expression position** (`GenRuntimeAsyncReturnAsStartedTask`), e.g.
    a `let`-bound value initializer: the marker application is wrapped in a
    fresh `fun () -> ...` lambda that is immediately applied to `unit` and
    regenerated. The lambda flows through the closure path (2), producing a
@@ -297,15 +313,21 @@ shared runtime-async boundary contract, which strips `DebugPoint` wrappers:
    emits a closure plus an indirect call); see the comment at
    `GenRuntimeAsyncReturnAsStartedTask`.
 
-Named methods, closures, and sequence methods share marker unwrapping and
-unit-return classification. Both closure emission paths also share captured
+Named methods, closures, object-expression methods, and sequence methods share
+marker unwrapping and unit-return classification. Both closure emission paths also share captured
 value validation, runtime-async environment setup, and IL-body marking.
 
 A marker that ends up wrapped in anything other than `DebugPoint` at the top
 of a method or closure body is not detected there, but still reaches the
-catch-all case (3), so compilation stays correct — the cost is an extra
+catch-all case (4), so compilation stays correct — the cost is an extra
 nested runtime-async helper method rather than marking the enclosing method
 directly.
+
+An `AsyncHelpers.Await` directly on a call allocates no `Task` if two conditions
+apply. The called method must be runtime-async, and its slot must be declared to
+return a task type. An object-expression method and a class override then have the
+same cost. A slot that returns a type parameter always needs the `Task`, also when
+the type argument is a task type. `FSharpFunc<_, _>.Invoke` is such a slot.
 
 ## Debug stepping and call stacks
 
@@ -323,7 +345,7 @@ logical frames after a continuation cannot be repaired by inventing F# state
 machine metadata; such cases must be validated against the target runtime and
 tracked with the runtime/debugger implementation.
 
-Case (3) re-homes the marker argument into a compiler-synthesized closure
+Case (4) re-homes the marker argument into a compiler-synthesized closure
 during code generation, *after* `LowerLocalMutables` has run. Without special
 handling, mutable locals used both in that body and in the enclosing scope
 would be copied into the closure by value, silently disconnecting the two
@@ -387,7 +409,7 @@ let values (work: Task<int>) =
     })
 ```
 
-`__runtimeAsyncSequenceCancellationToken()` returns the token passed to `GetAsyncEnumerator`. Each resume checks this token before running recipe code; awaiting a non-cancellable operation does not make it cancellable.
+`__runtimeAsyncSequenceCancellationToken()` returns the token passed to `GetAsyncEnumerator`. The compiler does not check this token. A builder that wants automatic cancellation checks it, as the sample `asyncSeq2` does before each step.
 
 Generated types derive from `GeneratedRuntimeAsyncSequenceBase<'T>`, which implements the enumerator interfaces:
 
