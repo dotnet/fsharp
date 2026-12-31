@@ -27,10 +27,10 @@ let main (argv) =
             if text.StartsWith("=") then
                 match fsiSession.EvalExpression(text.Substring(1)) with
                 | Some value -> printfn "%A" value.ReflectionValue
-                | None -> printfn "Got no result!"
+                | None -> printn "Got no result!"
             else
                 fsiSession.EvalInteraction(text)
-                printfn "Ok"
+                printn "Ok"
         with e ->
             match e.InnerException with
             | null -> printfn "Error evaluating expression (%s)" e.Message

@@ -179,7 +179,7 @@ type O(o : int) =
             """
 [<AbstractClass>]
 type O(o : int) = 
-    new() = O() then printfn "A"
+    new() = O() then printn "A"
             """
         )
 
@@ -189,7 +189,7 @@ type O(o : int) =
             """
 [<AbstractClass>]
 type O(o : int) = 
-    new() = new O 1 then printfn "A"
+    new() = new O 1 then printn "A"
             """
         )
 

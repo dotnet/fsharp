@@ -504,4 +504,4 @@ let expectedValues =
         1
     ]
 printfn "length = %d" expectedValues.Length
-printf "TEST PASSED OK" ;
+print "TEST PASSED OK" ;

@@ -152,7 +152,7 @@ let aa =
   match !failures with 
   | [] -> 
       stdout.WriteLine "Test Passed"
-      printf "TEST PASSED OK" ;
+      print "TEST PASSED OK" ;
       exit 0
   | messages ->
       printfn "%A" messages

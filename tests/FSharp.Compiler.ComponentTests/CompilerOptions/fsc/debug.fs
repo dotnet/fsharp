@@ -11,7 +11,7 @@ module debug =
     [<Fact>]
     let ``fsc debug``() =
         FSharp """
-printfn "Hello, World"
+printn "Hello, World"
         """
         |> asExe
         |> withOptions ["--debug"]
@@ -22,7 +22,7 @@ printfn "Hello, World"
     [<Fact>]
     let ``fsc debug plus``() =
         FSharp """
-printfn "Hello, World"
+printn "Hello, World"
         """
         |> asExe
         |> withOptions ["--debug+"]
@@ -33,7 +33,7 @@ printfn "Hello, World"
     [<Fact>]
     let ``fsc debug minus``() =
         FSharp """
-printfn "Hello, World"
+printn "Hello, World"
         """
         |> asExe
         |> withOptions ["--debug-"]

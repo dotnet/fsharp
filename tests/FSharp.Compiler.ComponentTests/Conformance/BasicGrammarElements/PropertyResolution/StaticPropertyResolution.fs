@@ -34,7 +34,7 @@ module Lib =
     [<AutoOpen>]
     module Utils =
         type Label<'T> with
-            static member Text with set (v) = printfn "Extension"
+            static member Text with set (v) = printn "Extension"
 
 module Program =
     open Lib

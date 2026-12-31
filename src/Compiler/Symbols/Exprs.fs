@@ -959,7 +959,7 @@ module FSharpExprConvert =
 
             | TOp.DebugLocalScope _, [], [body] -> ConvExprPrim cenv env body
 
-            | _ -> wfail (sprintf "unhandled construct in AST", m)
+            | _ -> wfail ("unhandled construct in AST", m)
 
         | Expr.WitnessArg (traitInfo, _m) ->
             ConvWitnessInfoPrim env traitInfo
@@ -968,7 +968,7 @@ module FSharpExprConvert =
             ConvExprPrim cenv env innerExpr
 
         | _ ->
-            wfail (sprintf "unhandled construct in AST", expr.Range)
+            wfail ("unhandled construct in AST", expr.Range)
 
     and ConvWitnessInfoPrim env traitInfo : E =
         let witnessInfo = traitInfo.GetWitnessInfo()

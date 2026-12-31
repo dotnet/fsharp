@@ -17,7 +17,7 @@ module crossoptimize =
     [<InlineData("--crossoptimize-")>]
     [<Theory>]
     let ``crossoptimize_flag_fs`` option =
-        Fs """printfn "Hello, World!!!" """
+        Fs """printn "Hello, World!!!" """
         |> asExe
         |> withOptions  (if String.IsNullOrWhiteSpace option then [] else [option])
         |> compile
@@ -28,7 +28,7 @@ module crossoptimize =
     [<InlineData("--crossoptimize-")>]
     [<Theory>]
     let ``crossoptimize_flag_fsx`` option =
-        Fsx """printfn "Hello, World!!!" """
+        Fsx """printn "Hello, World!!!" """
         |> asExe
         |> withOptions (if String.IsNullOrWhiteSpace option then [] else [option])
         |> compile

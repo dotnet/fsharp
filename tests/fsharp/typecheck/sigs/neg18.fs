@@ -161,7 +161,7 @@ module AmbiguousTypeNameTests =
 
         let v = (new T<int64>()).M
 
-        printfn "Expected: 8"
+        printn "Expected: 8"
         printfn "Actual:   %d" v
 
 module FSharp_1_0_Bug_3183 =

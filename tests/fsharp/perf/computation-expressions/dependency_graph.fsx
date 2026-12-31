@@ -176,7 +176,7 @@ let test msg f =
     printfn "inp2.Dependees.Length = %d" inp2.Dependees.Length
     printfn "total recalcs %s = %d" msg recalcs
     printfn "total nodes %s = %d" msg nodes
-    printfn "----" 
+    printn "----" 
 
 test "using and!" test1
 test "using let!" test2

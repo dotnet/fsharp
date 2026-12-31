@@ -344,6 +344,6 @@ namespace Microsoft.FSharp.Core.CompilerServices
         let enumerator = new RuntimeHelpers.ConcatEnumerator<_,_>(x) :> IEnumerator
         let rec loop () =
             if enumerator.MoveNext() then
-                printfn $"{enumerator.Current}"
+                printn $"{enumerator.Current}"
                 loop ()
         loop ()

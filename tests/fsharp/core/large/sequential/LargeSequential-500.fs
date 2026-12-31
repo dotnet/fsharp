@@ -506,4 +506,4 @@ let expectedValues() =
     x <- x + rnd.Next(3)
     x
 printfn "expectedValues() = %A" (expectedValues())
-printf "TEST PASSED OK" ;
+print "TEST PASSED OK" ;

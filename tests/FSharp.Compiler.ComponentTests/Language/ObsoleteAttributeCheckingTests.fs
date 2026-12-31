@@ -1052,7 +1052,7 @@ let value2 = class1.A <- 12
 [<System.Obsolete("This is obsolete")>]
 [<AutoOpen>]
 module MyModule =
-    let testFun () = printfn "test"
+    let testFun () = printn "test"
 
 open MyModule
 
@@ -1070,7 +1070,7 @@ testFun ()
 [<System.Obsolete("This is obsolete", true)>]
 [<AutoOpen>]
 module MyModule =
-    let testFun () = printfn "test"
+    let testFun () = printn "test"
 
 open MyModule
 

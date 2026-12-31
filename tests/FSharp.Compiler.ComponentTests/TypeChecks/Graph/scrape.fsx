@@ -34,7 +34,7 @@ let mkCompilerArgsFromBinLog file =
         | _ -> ())
 
     match args with
-    | None -> printfn "Could not process the binlog file. Did you build using '--no-incremental'?"
+    | None -> printn "Could not process the binlog file. Did you build using '--no-incremental'?"
     | Some args ->
         let content =
             let idx = args.IndexOf "-o:"

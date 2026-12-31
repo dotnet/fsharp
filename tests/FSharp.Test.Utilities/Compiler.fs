@@ -1370,8 +1370,8 @@ $ code --diff {outFile} {expectedFile}
                 | true, _, _ -> result
                 | false, errorMsg, _actualIL -> failwith $"IL verification failed:\n{errorMsg}"
         | CompilationResult.Failure f ->
-            printfn "Failure:"
-            printfn $"{f}"
+            printn "Failure:"
+            printn $"{f}"
             failwith $"Result should be \"Success\" in order to get IL."
 
     let verifyIL = doILCheck ILChecker.checkIL
@@ -1398,8 +1398,8 @@ $ code --diff {outFile} {expectedFile}
                 else
                     failwith $"Expected assembly reference starting with '{prefix}'. Found: %A{refs}"
         | CompilationResult.Failure f ->
-            printfn "Failure:"
-            printfn $"{f}"
+            printn "Failure:"
+            printn $"{f}"
             failwith "Result should be \"Success\" in order to verify assembly references."
 
     let verifyILBinary (il: string list) (dll: string)= ILChecker.checkIL dll il
@@ -2538,7 +2538,7 @@ $ code --diff {outFile} {expectedFile}
             |> Array.filter (fun s -> s.Length > 0)
 
         if not (actual |> Array.contains expected) then
-            printfn $"The following signature:\n%s{expected}\n\nwas not found in:"
+            printn $"The following signature:\n%s{expected}\n\nwas not found in:"
             actual |> Array.iter (printfn "%s")
             failwith "Expected signature was not found."
 

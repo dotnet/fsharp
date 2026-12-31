@@ -6,6 +6,6 @@ type C () =
         let rec x y =
             foo "hello"
             y
-        and foo (x:string) = printfn "string"
-        and foo (x:obj) = printfn "obj"
+        and foo (x:string) = printn "string"
+        and foo (x:obj) = printn "obj"
         x "Hi"

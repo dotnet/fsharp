@@ -191,6 +191,6 @@ let verifyResults source outputPath =
                     ) true
 
         if not (verifiedexpectations && verifiederrormessages) then
-            failwith (sprintf "Failed validating error codes")
+            failwith ("Failed validating error codes")
 
 //HandleExpects.verifyResults @"C:\Users\kevinr\AppData\Local\Temp\FSharp.Cambridge\bcnyzkvb.ict\test.fs" @"C:\Users\kevinr\AppData\Local\Temp\FSharp.Cambridge\bcnyzkvb.ict\buildoutput.txt"

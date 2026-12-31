@@ -15,7 +15,7 @@ type Explicit =
           y = x
         }
         then
-        printfn "in the constructor"
+        printn "in the constructor"
         base.BaseMember()
         self.ExplicitMember()
     member this.ExplicitMember() = ()

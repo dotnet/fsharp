@@ -16,7 +16,7 @@ let pinIt (thing: RefField<int>) =
 [<EntryPoint>]
 let main _ =
     if (pinIt Unchecked.defaultof<RefField<int>>) then
-        printfn "Success - null guard worked"
+        printn "Success - null guard worked"
     else
         failwith "Test failed - null guard did not work"
     0

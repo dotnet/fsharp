@@ -4,7 +4,7 @@
 // Verify that type functions need to be declared explicitly
 //<Expects id="FS0030" status="error">Value restriction</Expects>
 
-let someTypeFunc<'a> = printfn "side effect"; ref ([] : 'a list);;
+let someTypeFunc<'a> = printn "side effect"; ref ([] : 'a list);;
 
 // This should fail since the type param needs to be declared explicitly.
 let shouldNotAllow = someTypeFunc

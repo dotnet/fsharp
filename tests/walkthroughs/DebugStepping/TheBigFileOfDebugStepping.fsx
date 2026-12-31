@@ -594,10 +594,10 @@ let InnerRecursiveFunctionDefinitionHadTwoBreakpoints (str: string) =
 let LocalValueShadowsArgument1 x =
     let x = // quick watch 1
         if isNull(x) then 
-            printf "value is null" // quick watch 2
+            print "value is null" // quick watch 2
             2
         else 
-            printf "value is not null" // breakpoint 1
+            print "value is not null" // breakpoint 1
             3
     ()
 
@@ -723,7 +723,7 @@ module InlinedCode =
     // NOTE: you can't place breakpoints in this method and hit them in either Debug and Release code
     let inline bodyRunner z body =
         let x = 1 + z
-        printfn "running"
+        printn "running"
         body x
         body x
 

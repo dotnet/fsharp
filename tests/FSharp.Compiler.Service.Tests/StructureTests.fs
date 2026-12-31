@@ -468,10 +468,10 @@ let ``tuple``() =
 let ``do!``() =
     """
 do! 
-    printfn "allo"
-    printfn "allo"
+    printn "allo"
+    printn "allo"
 """
-    =>  [ (2, 0, 4, 18), (2, 3, 4, 18) ]
+    =>  [ (2, 0, 4, 17), (2, 3, 4, 17) ]
 
 [<Fact>]
 let ``cexpr yield yield!``() =

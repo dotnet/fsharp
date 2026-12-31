@@ -24,7 +24,7 @@ let _ =
   if not failures.IsEmpty then (printfn "Test Failed, failures = %A" failures; exit 1) 
 
 do (stdout.WriteLine "Test Passed"; 
-    printf "TEST PASSED OK"; 
+    print "TEST PASSED OK"; 
     exit 0)
 
 

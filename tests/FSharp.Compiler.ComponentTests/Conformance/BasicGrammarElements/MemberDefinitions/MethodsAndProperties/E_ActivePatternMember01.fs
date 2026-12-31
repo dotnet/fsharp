@@ -18,5 +18,5 @@ type FaaBor() =
         | Bar -> ()
 
 match 1,2 with
-| FaaBor.Foo -> printfn "hi"  // The type 'FaaBor' does not define a field, constructor or member 'Foo'
+| FaaBor.Foo -> printn "hi"  // The type 'FaaBor' does not define a field, constructor or member 'Foo'
 | _ -> ()

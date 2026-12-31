@@ -652,7 +652,7 @@ type Original with
 module TestModule
 
 type TypeWithDo() =
-    do printfn "Initialized"
+    do printn "Initialized"
     type NestedType = int
     module NestedModule = begin end
     open System
@@ -673,7 +673,7 @@ type TypeWithDo() =
 module TestModule
 
 type TypeWithDo() =
-    do printfn "Initialized"
+    do printn "Initialized"
     type NestedType = int
     module NestedModule = begin end
     open System

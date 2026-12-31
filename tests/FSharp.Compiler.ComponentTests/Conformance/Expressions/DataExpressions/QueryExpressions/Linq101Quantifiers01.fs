@@ -12,7 +12,7 @@ let iAfterE =
         for w in words do
         exists (w.Contains("ei"))
     }
-if not iAfterE then printfn "iAfterE failed"; exit 1
+if not iAfterE then printn "iAfterE failed"; exit 1
 
 // Any - Grouped
 let products = getProductList()
@@ -25,7 +25,7 @@ let productGroups =
         select (g.Key, g)
     } |> Seq.toArray
 let _,firstElement = productGroups.[0]
-if productGroups.Length <> 3 || (firstElement.ToArray().[0].ProductName <> "Aniseed Syrup") then printfn "productGroups failed"; exit 1
+if productGroups.Length <> 3 || (firstElement.ToArray().[0].ProductName <> "Aniseed Syrup") then printn "productGroups failed"; exit 1
 
 // All - simple
 let numbers = [1;11;3;19;41;65;19]
@@ -35,7 +35,7 @@ let onlyOdd =
         for n in numbers do
         all (n % 2 = 1)
     }
-if not onlyOdd then printfn "onlyOdd failed"; exit 1
+if not onlyOdd then printn "onlyOdd failed"; exit 1
 
 // All - Grouped
 let productGroups2 =
@@ -46,4 +46,4 @@ let productGroups2 =
         select (g.Key, g)
     } |> Seq.toArray
 let _,firstElement2 = productGroups2.[0]
-if productGroups2.Length <> 5 || (firstElement2.ToArray().[0].ProductName <> "Chai") then printfn "productGroups2 failed"; exit 1
+if productGroups2.Length <> 5 || (firstElement2.ToArray().[0].ProductName <> "Chai") then printn "productGroups2 failed"; exit 1

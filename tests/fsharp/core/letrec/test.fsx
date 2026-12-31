@@ -347,11 +347,11 @@ module ClassInitTests =
     // one initial do bindings - raises exception
     type FooFail1() as this =
         do 
-            printfn "hi"
+            printn "hi"
             this.Bar()
         let x = 3
         do 
-            printfn "bye"
+            printn "bye"
             this.Bar()
 
         member this.Bar() = printfn "Bar %d" x
@@ -359,14 +359,14 @@ module ClassInitTests =
     // two initial do bindings - raises exception
     type FooFail2() as this =
         do 
-            printfn "hi"
+            printn "hi"
             this.Bar()
         do 
-            printfn "hi"
+            printn "hi"
             this.Bar()
         let x = 3
         do 
-            printfn "bye"
+            printn "bye"
             this.Bar()
 
         member this.Bar() = printfn "Bar %d" x
@@ -374,11 +374,11 @@ module ClassInitTests =
     // one initial let _ bindings - raises exception
     type FooFail3() as this =        
         let _ = 
-            printfn "hi"
+            printn "hi"
             this.Bar()
         let x = 3
         do 
-            printfn "bye"
+            printn "bye"
             this.Bar()
 
         member this.Bar() = printfn "Bar %d" x
@@ -386,13 +386,13 @@ module ClassInitTests =
     // one initial let _ bindings then one initial do binding - raises exception
     type FooFail4() as this =
         let _ =
-            printfn "hi"
+            printn "hi"
         do 
-            printfn "hi"
+            printn "hi"
             this.Bar()
         let x = 3
         do 
-            printfn "bye"
+            printn "bye"
             this.Bar()
 
         member this.Bar() = printfn "Bar %d" x
@@ -400,14 +400,14 @@ module ClassInitTests =
     // two initial let _ bindings - raises exception
     type FooFail5() as this =
         let _ =
-            printfn "hi"
+            printn "hi"
             this.Bar()
         let _ = 
-            printfn "hi"
+            printn "hi"
             this.Bar()
         let x = 3
         do 
-            printfn "bye"
+            printn "bye"
             this.Bar()
 
         member this.Bar() = printfn "Bar %d" x
@@ -415,13 +415,13 @@ module ClassInitTests =
     // one initial let _ bindings then one initial do binding - raises exception
     type FooFail6() as this =
         let _ =
-            printfn "hi"
+            printn "hi"
             this.Bar()
         do 
-            printfn "hi"
+            printn "hi"
         let x = 3
         do 
-            printfn "bye"
+            printn "bye"
             this.Bar()
 
         member this.Bar() = printfn "Bar %d" x
@@ -431,7 +431,7 @@ module ClassInitTests =
     type FooSucceeds() as this =
         let x = 3
         do 
-            printfn "bye"
+            printn "bye"
             this.Bar()
 
         member this.Bar() = printfn "Bar %d" x
@@ -812,7 +812,7 @@ let aa =
   match !failures with 
   | [] -> 
       stdout.WriteLine "Test Passed"
-      printf "TEST PASSED OK" ;
+      print "TEST PASSED OK" ;
       exit 0
   | _ -> 
       stdout.WriteLine "Test Failed"

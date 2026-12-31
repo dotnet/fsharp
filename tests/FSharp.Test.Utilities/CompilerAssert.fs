@@ -417,7 +417,7 @@ module CompilerAssertHelpers =
 
         let outcome, output, errors = worker.ExecuteTestCase assembly isFsx
         // Replay streams captured in appdomain.
-        printf $"{output}"
+        print $"{output}"
         eprintf $"{errors}"
 
         testCaseDomain.remove_AssemblyResolve handler
@@ -713,12 +713,12 @@ Updated automatically, please check diffs in your pull request, changes must be 
 
     static member GenerateFsInputPath() =
         let path = Path.Combine(Path.GetTempPath(), Path.ChangeExtension(Path.GetRandomFileName(), ".fs"))
-        printfn $"input path = {path}"
+        printn $"input path = {path}"
         path
 
     static member GenerateDllOutputPath() =
         let path = Path.Combine(Path.GetTempPath(), Path.ChangeExtension(Path.GetRandomFileName(), ".dll"))
-        printfn $"output path = {path}"
+        printn $"output path = {path}"
         path
 
     static member CompileWithErrors(cmpl: Compilation, expectedErrors, ?ignoreWarnings) =
@@ -1070,7 +1070,7 @@ Updated automatically, please check diffs in your pull request, changes must be 
             parseResults.Diagnostics
             |> Array.distinctBy (fun e -> e.Severity, e.ErrorNumber, e.StartLine, e.StartColumn, e.EndLine, e.EndColumn, e.Message)
 
-        printfn $"diagnostics: %A{[| for e in errors -> e.Severity, e.ErrorNumber, e.StartLine, e.StartColumn, e.EndLine, e.EndColumn, e.Message |]}"
+        printn $"diagnostics: %A{[| for e in errors -> e.Severity, e.ErrorNumber, e.StartLine, e.StartColumn, e.EndLine, e.EndColumn, e.Message |]}"
         Assert.True((Array.length expectedParseErrors = errors.Length), sprintf "Parse errors: %A" parseResults.Diagnostics)
 
         Array.zip errors expectedParseErrors

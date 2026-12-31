@@ -27,7 +27,7 @@ module SignatureGenerationTests =
             |> fun s -> s.Split('\n')
             |> Array.map (fun s -> s.TrimEnd(' '))
 
-        printfn $"actual is\n-------\n{text.ToString()}\n---------"
+        printn $"actual is\n-------\n{text.ToString()}\n---------"
 
         let expected2 =
             expected.Replace("\r\n", "\n")

@@ -31,5 +31,5 @@ module TestOfObj =
             | _ -> None
 
 
-    printf "TEST PASSED OK" ;
-    printfn "Succeeded"
+    print "TEST PASSED OK" ;
+    printn "Succeeded"

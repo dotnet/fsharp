@@ -453,13 +453,13 @@ module TestInferObjExprTypeParamFromKNownType =
 
     let x5 : {| A: int64; B: int32 |} = {| A=3; B=3 |}
 
-printfn "test done"
+printn "test done"
 
 let aa =
   match failures with 
   | [] -> 
       stdout.WriteLine "Test Passed"
-      printf "TEST PASSED OK" ;
+      print "TEST PASSED OK" ;
       exit 0
   | _ -> 
       printfn "Test Failed, failures = %A" failures

@@ -1298,8 +1298,8 @@ let f x =
 let ``TryRangeOfNameOfNearestOuterBindingContainingPos - nested and after other statements``() =
     let source = """
 let f x =
-    printfn "doot doot"
-    printfn "toot toot"
+    printn "doot doot"
+    printn "toot toot"
     let z = 12
     let h x = 
         h x

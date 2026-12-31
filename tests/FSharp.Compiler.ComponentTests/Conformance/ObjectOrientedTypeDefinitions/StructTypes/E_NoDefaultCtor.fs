@@ -4,4 +4,4 @@
 //<Expects id="FS0035" status="error" span="(7,5-7,38)">This construct is deprecated: Structs cannot contain 'do' bindings because the default constructor for structs would not execute these bindings$</Expects>
 [<Struct>]
 type Foo() =
-    do printfn "Default constructor!"   (* *)
+    do printn "Default constructor!"   (* *)

@@ -6,5 +6,5 @@
 module M =
  [<EntryPoint>]
  let main_does_not_need_to_be_called_main a =
-   printfn "Yo"
+   printn "Yo"
    exit 0

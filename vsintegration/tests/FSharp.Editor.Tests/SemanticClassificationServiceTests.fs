@@ -428,7 +428,7 @@ let sr2 = { sr with (*2*)Count = 1 }
             printfn "  Range: %A, Type: %s (%A)" item.Range classificationType item.Type
 
         if List.isEmpty overlappingRanges1 then
-            printfn "  (No classifications found)"
+            printn "  (No classifications found)"
 
         // The field should be classified as PropertyName (RecordField), not as a type name.
         // Before the fix, Item.Types was registered with mWholeExpr and ItemOccurrence.Use,

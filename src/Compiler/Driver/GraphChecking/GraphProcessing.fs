@@ -58,7 +58,7 @@ let processGraph<'Item, 'Result when 'Item: equality and 'Item: comparison>
                 || not (transitiveDeps.ContainsKey item)
                 || not (dependents.ContainsKey item)
             then
-                printfn $"Unexpected inconsistent state of the graph for item '{item}'"
+                printn $"Unexpected inconsistent state of the graph for item '{item}'"
 
             {
                 Item = item
@@ -195,7 +195,7 @@ let processGraphAsync<'Item, 'Result when 'Item: equality and 'Item: comparison>
                     || not (transitiveDeps.ContainsKey item)
                     || not (dependents.ContainsKey item)
                 then
-                    printfn $"Unexpected inconsistent state of the graph for item '{item}'"
+                    printn $"Unexpected inconsistent state of the graph for item '{item}'"
 
                 {
                     Item = item

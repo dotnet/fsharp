@@ -80,7 +80,7 @@ module Core_genericMeasures =
 #else
     RunAll();
     stdout.WriteLine "Test Passed"
-    printf "TEST PASSED OK" ;
+    print "TEST PASSED OK" ;
     exit 0
 #endif
 

@@ -295,4 +295,4 @@ let summary = sprintf "%d clean and no-op MP/MT pairs passed, %d projects, %d ar
 write (Path.Combine(root, "summary.txt")) summary
 printfn "%s" summary
 if trimFailures.Count <> 0 then failwith (String.concat "\n" trimFailures)
-printfn "PASS"
+printn "PASS"

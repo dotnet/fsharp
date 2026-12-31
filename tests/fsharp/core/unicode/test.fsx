@@ -27,7 +27,7 @@ let input_byte (x : System.IO.FileStream) =
 let bslFilePath = Path.Combine(__SOURCE_DIRECTORY__,"out.bsl")
 
 let test2925 () = 
-  printfn "test2925...";
+  printn "test2925...";
   (* This writes a file in the standard utf8 encoding.  Probably needs to be adjusted if default encodings differ *)
   let os = new System.IO.StreamWriter(new FileStream("out1.txt", FileMode.Create), System.Text.Encoding.UTF8) in
   os.Write "\u00a9"; (* copyright *)
@@ -49,7 +49,7 @@ let test2925 () =
 let _ = test2925 ()
 
 let test2925b () = 
-  printfn "test2925b...";
+  printn "test2925b...";
   (* This writes a file in the standard utf8 encoding.  Probably needs to be adjusted if default encodings differ *)
   let os = new System.IO.StreamWriter(new FileStream("out1.txt", FileMode.Create), System.Text.Encoding.UTF8) in
   os.Write "\U000000a9"; (* copyright *)
@@ -71,7 +71,7 @@ let test2925b () =
 let _ = test2925b ()
 
 let test2926 () = 
-  printfn "test2926...";
+  printn "test2926...";
   (* This writes a file in the standard utf8 encoding.  Probably needs to be adjusted if default encodings differ *)
   let os = new System.IO.StreamWriter(new FileStream("out2.txt", FileMode.Create), System.Text.Encoding.UTF8) in
   let s = "©≠" in   (* <<<<<  UNICODE STRING for "\u00a9\u2260" HERE!!! *)
@@ -95,7 +95,7 @@ let _ = test2926 ()
 
 
 let test2927 () = 
-  printfn "test2927...";
+  printn "test2927...";
   (* This writes a unicode string to stdout using the encoding in System.Console.OutputEncoding.  *)
   let s = "©≠" in   (* <<<<<  UNICODE STRING for "\u00a9\u2260" HERE!!! *)
   stdout.WriteLine s
@@ -103,7 +103,7 @@ let test2927 () =
 let _ = test2927 ()
 
 let test2928 () = 
-  printfn "test2928...";
+  printn "test2928...";
   (* This writes a file in the default encoding. *)
   let os = new System.IO.StreamWriter(new FileStream("out3.txt", FileMode.Create), System.Text.Encoding.UTF8) in
   let s = "©≠" in   (* <<<<<  UNICODE STRING for "\u00a9\u2260" HERE!!! *)
@@ -116,7 +116,7 @@ let _ = test2928 ()
 #endif
 
 let test2929 () = 
-  printfn "test2929...";
+  printn "test2929...";
   let s = "©≠" in   (* <<<<<  UNICODE STRING for "\u00a9\u2260" HERE!!! *)
   if (Printf.sprintf "%s" s <> s) then reportFailure "sprintf did not roundtrip (1)";
   if (Printf.sprintf "©≠" <> s) then reportFailure "sprintf did not roundtrip (2)"
@@ -139,7 +139,7 @@ let aa =
   match !failures with 
   | [] -> 
       stdout.WriteLine "Test Passed"
-      printf "TEST PASSED OK" ;
+      print "TEST PASSED OK" ;
       exit 0
   | _ -> 
       stdout.WriteLine "Test Failed"

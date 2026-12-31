@@ -192,7 +192,7 @@ type LowerStateMachine(g: TcGlobals, outerResumableCodeDefns: ValMap<Expr>) =
 
          // Eliminate 'if __useResumableCode ...'
          | IfUseResumableStateMachinesExpr g (thenExpr, _) ->
-            if sm_verbose then printfn "eliminating 'if __useResumableCode...'"
+            if sm_verbose then printn "eliminating 'if __useResumableCode...'"
             BindResumableCodeDefinitions env finalizing thenExpr
 
          // Look through debug points to find resumable code bindings inside
@@ -347,7 +347,7 @@ type LowerStateMachine(g: TcGlobals, outerResumableCodeDefns: ValMap<Expr>) =
         // but preserve real nested state machines so their own lowering can still choose
         // the dynamic fallback if static compilation fails.
         | IfUseResumableStateMachinesExpr g (thenExpr, _) when Option.isNone (IsStateMachineExpr g thenExpr) ->
-            if sm_verbose then printfn "reducing helper-local 'if __useResumableCode ...' to static branch"
+            if sm_verbose then printn "reducing helper-local 'if __useResumableCode ...' to static branch"
             Some (remake thenExpr)
 
         // defn --> [expand_code]
@@ -423,17 +423,17 @@ type LowerStateMachine(g: TcGlobals, outerResumableCodeDefns: ValMap<Expr>) =
                 (afterCodeThisVar, afterCodeBody)) ->
             let templateStructTy = g.mk_ResumableStateMachine_ty dataTy
             let env = { env with TemplateStructTy = Some templateStructTy }
-            if sm_verbose then printfn "Found struct machine..."
-            if sm_verbose then printfn "Found struct machine jump table call..."
+            if sm_verbose then printn "Found struct machine..."
+            if sm_verbose then printn "Found struct machine jump table call..."
             let setStateMachineBodyR = ConvertStateMachineLeafExpression env setStateMachineBody
             let afterCodeBodyR = ConvertStateMachineLeafExpression env afterCodeBody
             let remake2 (moveNextExprR, stateVars, thisVars) =
                 if sm_verbose then
-                    printfn "----------- AFTER REWRITE moveNextExprWithJumpTable ----------------------"
+                    printn "----------- AFTER REWRITE moveNextExprWithJumpTable ----------------------"
                     printfn "%s" (DebugPrint.showExpr moveNextExprR)
-                    printfn "----------- AFTER REWRITE setStateMachineBodyR ----------------------"
+                    printn "----------- AFTER REWRITE setStateMachineBodyR ----------------------"
                     printfn "%s" (DebugPrint.showExpr setStateMachineBodyR)
-                    printfn "----------- AFTER REWRITE afterCodeBodyR ----------------------"
+                    printn "----------- AFTER REWRITE afterCodeBodyR ----------------------"
                     printfn "%s" (DebugPrint.showExpr afterCodeBodyR)
                 LoweredStateMachine
                     (templateStructTy, dataTy, stateVars, thisVars,
@@ -468,15 +468,15 @@ type LowerStateMachine(g: TcGlobals, outerResumableCodeDefns: ValMap<Expr>) =
     /// Detect constructs allowed in state machines
     let rec ConvertResumableCode env (pcValInfo: ((Val * Expr) * Expr) option) expr : Result<StateMachineConversionFirstPhaseResult, string> =
         if sm_verbose then
-            printfn "---------ConvertResumableCode-------------------"
+            printn "---------ConvertResumableCode-------------------"
             printfn "%s" (DebugPrint.showExpr expr)
-            printfn "---------"
+            printn "---------"
 
         let env, expr = RepeatBindAndApplyOuterDefinitions env expr
 
         if sm_verbose then
             printfn "After RepeatBindAndApplyOuterDefinitions:\n%s" (DebugPrint.showExpr expr)
-            printfn "---------"
+            printn "---------"
 
         // Detect the different permitted constructs in the expanded state machine
         let res =
@@ -533,7 +533,7 @@ type LowerStateMachine(g: TcGlobals, outerResumableCodeDefns: ValMap<Expr>) =
                 // Restriction: compilation of state machines containing non-toplevel constrained generic functions is not supported
                 if not bind.Var.IsCompiledAsTopLevel && IsGenericValWithGenericConstraints g bind.Var then
                     if sm_verbose then
-                        printfn " --> Failing state machine compilation, state machine contains non-toplevel constrained generic function"
+                        printn " --> Failing state machine compilation, state machine contains non-toplevel constrained generic function"
                     Result.Error (FSComp.SR.reprResumableCodeContainsConstrainedGenericLet())
                 else
                     ConvertResumableLet env pcValInfo (bind, bodyExpr, m)
@@ -558,20 +558,20 @@ type LowerStateMachine(g: TcGlobals, outerResumableCodeDefns: ValMap<Expr>) =
         if sm_verbose then
             match res with
             | Result.Ok res ->
-                printfn "-------------------"
+                printn "-------------------"
                 printfn "Phase 1 Done for %s" (DebugPrint.showExpr res.phase1)
                 printfn "Phase 1 Done, resumableVars = %A" (res.resumableVars.FreeLocals |> Zset.elements |> List.map (fun v -> v.CompiledName(g.CompilerGlobalState)) |> String.concat ",")
                 printfn "Phase 1 Done, stateVars = %A" (res.stateVars |> List.map (fun v -> v.CompiledName(g.CompilerGlobalState)) |> String.concat ",")
                 printfn "Phase 1 Done, thisVars = %A" (res.thisVars |> List.map (fun v -> v.CompiledName(g.CompilerGlobalState)) |> String.concat ",")
-                printfn "-------------------"
+                printn "-------------------"
             | Result.Error msg->
                 printfn "Phase 1 failed: %s" msg
                 printfn "Phase 1 failed for %s" (DebugPrint.showExpr expr)
         res
 
     and ConvertResumableEntry env pcValInfo (noneBranchExpr, someVar, someBranchExpr, _rebuild) =
-        if sm_verbose then printfn "ResumableEntryMatchExpr"
-        // printfn "found sequential"
+        if sm_verbose then printn "ResumableEntryMatchExpr"
+        // printn "found sequential"
         let reenterPC = genPC()
         let envSome = { env with ResumableCodeDefns = env.ResumableCodeDefns.Add someVar (mkInt g someVar.Range reenterPC) }
         let resNone = ConvertResumableCode env pcValInfo noneBranchExpr
@@ -598,7 +598,7 @@ type LowerStateMachine(g: TcGlobals, outerResumableCodeDefns: ValMap<Expr>) =
         | Result.Error err, _ | _, Result.Error err -> Result.Error err
 
     and ConvertResumableResumeAt env (pcExpr , m)=
-        if sm_verbose then printfn "ResumeAtExpr"
+        if sm_verbose then printn "ResumeAtExpr"
         // Macro-evaluate the pcExpr
         let pcExprVal = ConvertStateMachineLeafExpression env pcExpr
         match pcExprVal with
@@ -619,8 +619,8 @@ type LowerStateMachine(g: TcGlobals, outerResumableCodeDefns: ValMap<Expr>) =
             Result.Error(FSComp.SR.reprResumableCodeContainsDynamicResumeAtInBody())
 
     and ConvertResumableSequential env pcValInfo (e1, e2, _m, recreate) =
-        if sm_verbose then printfn "SequentialResumableCode"
-        // printfn "found sequential"
+        if sm_verbose then printn "SequentialResumableCode"
+        // printn "found sequential"
         let res1 = ConvertResumableCode env pcValInfo e1
         let res2 = ConvertResumableCode env pcValInfo e2
         match res1, res2 with
@@ -659,7 +659,7 @@ type LowerStateMachine(g: TcGlobals, outerResumableCodeDefns: ValMap<Expr>) =
         | Result.Error err -> Result.Error err
 
     and ConvertResumableWhile env pcValInfo (sp1, sp2, guardExpr, bodyExpr, m) =
-        if sm_verbose then printfn "WhileExpr"
+        if sm_verbose then printn "WhileExpr"
 
         let resg = ConvertResumableCode env pcValInfo guardExpr
         let resb = ConvertResumableCode env pcValInfo bodyExpr
@@ -691,7 +691,7 @@ type LowerStateMachine(g: TcGlobals, outerResumableCodeDefns: ValMap<Expr>) =
         | Result.Error err, _ | _, Result.Error err -> Result.Error err
 
     and ConvertResumableTryFinally env pcValInfo (sp1, sp2, ty, e1, e2, m) =
-        if sm_verbose then printfn "TryFinallyExpr"
+        if sm_verbose then printn "TryFinallyExpr"
         let res1 = ConvertResumableCode env pcValInfo e1
         let res2 = ConvertResumableCode env pcValInfo e2
         match res1, res2 with
@@ -713,7 +713,7 @@ type LowerStateMachine(g: TcGlobals, outerResumableCodeDefns: ValMap<Expr>) =
         | Result.Error err, _ | _, Result.Error err -> Result.Error err
 
     and ConvertResumableIntegerForLoop env pcValInfo (spFor, spTo, style, e1, e2, v, e3, m) =
-        if sm_verbose then printfn "IntegerForLoopExpr"
+        if sm_verbose then printn "IntegerForLoopExpr"
         let res1 = ConvertResumableCode env pcValInfo e1
         let res2 = ConvertResumableCode env pcValInfo e2
         let res3 = ConvertResumableCode env pcValInfo e3
@@ -747,7 +747,7 @@ type LowerStateMachine(g: TcGlobals, outerResumableCodeDefns: ValMap<Expr>) =
         | Result.Error err, _, _ | _, Result.Error err, _ | _, _, Result.Error err -> Result.Error err
 
     and ConvertResumableTryWith env pcValInfo (spTry, spWith, resTy, bodyExpr, filterVar, filterExpr, handlerVar, handlerExpr, m) =
-        if sm_verbose then printfn "TryWithExpr"
+        if sm_verbose then printn "TryWithExpr"
         let resBody = ConvertResumableCode env pcValInfo bodyExpr
         let resFilter = ConvertResumableCode env pcValInfo filterExpr
         let resHandler = ConvertResumableCode env pcValInfo handlerExpr
@@ -796,7 +796,7 @@ type LowerStateMachine(g: TcGlobals, outerResumableCodeDefns: ValMap<Expr>) =
         | Result.Error err, _, _ | _, Result.Error err, _ | _, _, Result.Error err -> Result.Error err
 
     and ConvertResumableMatch env pcValInfo (spBind, mExpr, dtree, targets, m, ty) =
-        if sm_verbose then printfn "MatchExpr"
+        if sm_verbose then printn "MatchExpr"
         // lower all the targets.
         let dtreeR = ConvertStateMachineLeafDecisionTree env dtree
         let tglArray =
@@ -842,12 +842,12 @@ type LowerStateMachine(g: TcGlobals, outerResumableCodeDefns: ValMap<Expr>) =
     and ConvertResumableLet env pcValInfo (bind, bodyExpr, m) =
         // Non-control-flow let binding can appear as part of state machine. The body is considered state-machine code,
         // the expression being bound is not.
-        if sm_verbose then printfn "LetExpr (non-control-flow, rewrite rhs)"
+        if sm_verbose then printn "LetExpr (non-control-flow, rewrite rhs)"
 
         // Rewrite the expression on the r.h.s. of the binding
         let bindExpr = ConvertStateMachineLeafExpression env bind.Expr
         let bind = mkBind bind.DebugPoint bind.Var bindExpr
-        if sm_verbose then printfn "LetExpr (non-control-flow, body)"
+        if sm_verbose then printn "LetExpr (non-control-flow, body)"
 
         let resBody = ConvertResumableCode env pcValInfo bodyExpr
 
@@ -869,11 +869,11 @@ type LowerStateMachine(g: TcGlobals, outerResumableCodeDefns: ValMap<Expr>) =
             elif bind.Var.IsCompiledAsTopLevel ||
                 not (resBody.resumableVars.FreeLocals.Contains(bind.Var)) ||
                 bind.Var.LogicalName.StartsWithOrdinal(stackVarPrefix) then
-                if sm_verbose then printfn "LetExpr (non-control-flow, rewrite rhs, RepresentBindingAsTopLevelOrLocal)"
+                if sm_verbose then printn "LetExpr (non-control-flow, rewrite rhs, RepresentBindingAsTopLevelOrLocal)"
                 RepresentBindingAsTopLevelOrLocal bind resBody m
                 |> Result.Ok
             else
-                if sm_verbose then printfn "LetExpr (non-control-flow, rewrite rhs, RepresentBindingAsStateVar)"
+                if sm_verbose then printn "LetExpr (non-control-flow, rewrite rhs, RepresentBindingAsStateVar)"
                 // printfn "found state variable %s" bind.Var.DisplayName
                 RepresentBindingAsStateVar g bind resBody m
                 |> Result.Ok
@@ -909,12 +909,12 @@ type LowerStateMachine(g: TcGlobals, outerResumableCodeDefns: ValMap<Expr>) =
                     | Some e -> Some (mkMutableCompGenLocal e.Range "pcVal" g.int32_ty, e)
 
                 if sm_verbose then
-                    printfn "Found state machine override method and code expression..."
-                    printfn "----------- OVERALL EXPRESSION FOR STATE MACHINE CONVERSION ----------------------"
+                    printn "Found state machine override method and code expression..."
+                    printn "----------- OVERALL EXPRESSION FOR STATE MACHINE CONVERSION ----------------------"
                     printfn "%s" (DebugPrint.showExpr overallExpr)
-                    printfn "----------- INPUT TO STATE MACHINE CONVERSION ----------------------"
+                    printn "----------- INPUT TO STATE MACHINE CONVERSION ----------------------"
                     printfn "%s" (DebugPrint.showExpr codeExpr)
-                    printfn "----------- START STATE MACHINE CONVERSION ----------------------"
+                    printn "----------- START STATE MACHINE CONVERSION ----------------------"
 
                 // Perform phase1 of the conversion
                 let phase1 = ConvertResumableCode env pcValInfo codeExprR
@@ -929,12 +929,12 @@ type LowerStateMachine(g: TcGlobals, outerResumableCodeDefns: ValMap<Expr>) =
                 let pc2lab  = Map.ofList (List.zip pcs labs)
 
                 // Execute phase2, building the core of the method
-                if sm_verbose then printfn "----------- PHASE2 ----------------------"
+                if sm_verbose then printn "----------- PHASE2 ----------------------"
 
                 // Perform phase2 to build the final expression
                 let moveNextExprR = phase1.phase2 pc2lab
 
-                if sm_verbose then printfn "----------- ADDING JUMP TABLE ----------------------"
+                if sm_verbose then printn "----------- ADDING JUMP TABLE ----------------------"
 
                 // Add the jump table
                 let moveNextExprWithJumpTable =
@@ -942,7 +942,7 @@ type LowerStateMachine(g: TcGlobals, outerResumableCodeDefns: ValMap<Expr>) =
                     | None -> moveNextExprR
                     | Some ((v,pcValExprR),pcExprR) -> mkCompGenLet m v pcExprR (addPcJumpTable m pcs pc2lab pcValExprR moveNextExprR)
 
-                if sm_verbose then printfn "----------- REMAKE ----------------------"
+                if sm_verbose then printn "----------- REMAKE ----------------------"
 
                 // Build the result
                 let res = remake (moveNextExprWithJumpTable, phase1.stateVars, phase1.thisVars)

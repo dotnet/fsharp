@@ -52,7 +52,7 @@ let internal recordEvents groupBy =
     let check key expected =
         let events = getEvents()
         let actual = events |> Seq.filter (fun e -> fst e = key) |> Seq.map snd |> Seq.toList
-        printfn $"{key}: %A{actual}"
+        printn $"{key}: %A{actual}"
         Assert.Equal<JobEvent>(expected, actual)
 
     observe, check
@@ -1382,7 +1382,7 @@ do
     ()
 
 // For more information see https://aka.ms/fsharp-console-apps
-printfn "Hello from F#"
+printn "Hello from F#"
 """
                 SignatureFile = No
 

@@ -7,8 +7,8 @@
 
 type A() =
     [<RequiresExplicitTypeArgumentsAttribute>]
-    member x.Foo<'a>(y:'a) = printfn "first"
-    member x.Foo<'a>(y:'a, ?z:int) = printfn "second"
+    member x.Foo<'a>(y:'a) = printn "first"
+    member x.Foo<'a>(y:'a, ?z:int) = printn "second"
 
 let a = new A()
 a.Foo(42)         // first
@@ -18,9 +18,9 @@ a.Foo<int>(42, 0) // second
 
 type B() =
     [<RequiresExplicitTypeArgumentsAttribute>]
-    member x.Foo<'a>(y:'a) = printfn "first"
+    member x.Foo<'a>(y:'a) = printn "first"
     [<RequiresExplicitTypeArgumentsAttribute>]
-    member x.Foo<'a>(y:'a, ?z:int) = printfn "second"
+    member x.Foo<'a>(y:'a, ?z:int) = printn "second"
 
 let b = new B()
 b.Foo(42)         // first

@@ -4,8 +4,8 @@
 // This ones shows just one way to make the code compile again
 
 let (|A1|A2|A3|) (inp:int) : Choice<unit, unit, unit> =
-    printfn "hello"
-    printfn "hello"
+    printn "hello"
+    printn "hello"
     A1
 
 let f2 x = match x with A1 -> 1 | A2 -> 2 | A3 -> 3

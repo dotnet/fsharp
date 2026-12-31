@@ -4,9 +4,9 @@ module DuplicateOverloadUpToErasure1 =  begin
 
     type SomeClass() =
 
-        member this.Foo (x:int->int) = printfn "method 1"
+        member this.Foo (x:int->int) = printn "method 1"
 
-        member this.Foo (x:FSharpFunc<int,int>) = printfn "method 2"
+        member this.Foo (x:FSharpFunc<int,int>) = printn "method 2"
 end
 
 // This one also checks that duplicate generic methods are detected
@@ -14,54 +14,54 @@ module DuplicateOverloadUpToErasure2 =  begin
 
     type SomeClass() =
 
-        member this.Foo (x:'a->int) = printfn "method 1"
+        member this.Foo (x:'a->int) = printn "method 1"
 
-        member this.Foo (x:FSharpFunc<'b,int>) = printfn "method 2"
+        member this.Foo (x:FSharpFunc<'b,int>) = printn "method 2"
 end
 
 module DuplicateOverloadUpToErasure3 =  begin
 
     type SomeClass() =
 
-        member this.Foo (x:int*int) = printfn "method 1"
+        member this.Foo (x:int*int) = printn "method 1"
 
-        member this.Foo (x:System.Tuple<int,int>) = printfn "method 2"
+        member this.Foo (x:System.Tuple<int,int>) = printn "method 2"
 end
 
 module DuplicateOverloadUpToErasure4 =  begin
 
     type SomeClass() =
 
-        member this.Foo (x:int*int*int*int*int*int*int*int*int) = printfn "method 1"
+        member this.Foo (x:int*int*int*int*int*int*int*int*int) = printn "method 1"
 
-        member this.Foo (x:System.Tuple<int,int,int,int,int,int,System.Tuple<System.Tuple<int,int,int>>>) = printfn "method 2"
+        member this.Foo (x:System.Tuple<int,int,int,int,int,int,System.Tuple<System.Tuple<int,int,int>>>) = printn "method 2"
 end
 
 module DuplicateOverloadUpToErasure5 =  begin
 
     type SomeClass() =
 
-        member this.Foo (x:int*int*int*int*int*int*int) = printfn "method 1"
+        member this.Foo (x:int*int*int*int*int*int*int) = printn "method 1"
 
-        member this.Foo (x:System.Tuple<int,int,int,int,int,int,System.Tuple<int>>) = printfn "method 2"
+        member this.Foo (x:System.Tuple<int,int,int,int,int,int,System.Tuple<int>>) = printn "method 2"
 end
 
 module NotAnyMoreDuplicateOverloadUpToErasure6 =  begin
     // This is not the same IL type, not a duplicate
     type SomeClass() =
 
-        member this.Foo (x:nativeptr<int>) = printfn "method 1"
+        member this.Foo (x:nativeptr<int>) = printn "method 1"
 
-        member this.Foo (x:nativeint) =  printfn "method 2"
+        member this.Foo (x:nativeint) =  printn "method 2"
 end
 
 module NotAnyMoreDuplicateOverloadUpToErasure7 =  begin
     // This is not the same IL type, not a duplicate
     type SomeClass() =
 
-        member this.Foo (x:(int*int)*int*(int*nativeptr<int>)*int*int) = printfn "method 1"
+        member this.Foo (x:(int*int)*int*(int*nativeptr<int>)*int*int) = printn "method 1"
 
-        member this.Foo (x:System.Tuple<System.Tuple<int,int>,int,System.Tuple<int,nativeint>,int,int>) =  printfn "method 2"
+        member this.Foo (x:System.Tuple<System.Tuple<int,int>,int,System.Tuple<int,nativeint>,int,int>) =  printn "method 2"
 end
 
 module TestPrivateInheritance1 =
@@ -165,5 +165,5 @@ module X =
     member frame.GroupRowsBy(key) = ()
 
     // Up to erasure
-    member this.Foo (x:int->int) = printfn "method 1"
-    member this.Foo (x:FSharpFunc<int,int>) = printfn "method 2"
+    member this.Foo (x:int->int) = printn "method 1"
+    member this.Foo (x:FSharpFunc<int,int>) = printn "method 2"

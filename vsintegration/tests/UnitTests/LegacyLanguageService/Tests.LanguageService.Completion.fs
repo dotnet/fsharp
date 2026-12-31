@@ -431,18 +431,18 @@ type UsingMSBuild() as this  =
         printfn "%d TESTS, %d SUCCESS, %d FAILURE, %%%2.2f success rate" (nSuccess+nFail) successes.Count nFail  (float nSuccess / float (nSuccess+nFail) * 100.0)
 
         if failures.Count <> 0 then
-            printfn "EXTRA OBSERVED FAILURES:  "
-            printfn "["
+            printn "EXTRA OBSERVED FAILURES:  "
+            printn "["
             for (lineName,suffixName,builderName,check) in failures do
                 printfn "   (\"%s\", \"%s\", \"%s\", %A) " lineName suffixName builderName check
-            printfn "]"
+            printn "]"
 
         if unexpectedSuccesses.Count <> 0 then
-            printfn "EXTRA OBSERVED SUCCESSES:  "
-            printfn "["
+            printn "EXTRA OBSERVED SUCCESSES:  "
+            printn "["
             for (lineName,suffixName,builderName,check) in unexpectedSuccesses do
                 printfn "   (\"%s\", \"%s\", \"%s\", %A) " lineName suffixName builderName check
-            printfn "]"
+            printn "]"
 
         if failures.Count <> 0 || unexpectedSuccesses.Count <> 0 then
             raise <| new Exception("there were unexpected results, see console output for details")

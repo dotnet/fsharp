@@ -184,7 +184,7 @@ printfn ""
         #line 551 "file2.fs"
         let line2, file2 = C.M()
         
-        printfn $"{file1} {line1} {file2} {line2}"
+        printn $"{file1} {line1} {file2} {line2}"
 """
 
     [<Fact>]
@@ -288,7 +288,7 @@ namespace CSharpLib
                 
             [<EntryPoint>]
             let main (_:string[]) =
-                printfn "starting main"
+                printn "starting main"
                 let o = MyTy()
                 let o1 = MyTy("42")
 
@@ -356,7 +356,7 @@ namespace CSharpLib
 #line 100 "/temp/target.fs"
 let dir = __SOURCE_DIRECTORY__
 let d = dir[dir.Length - 4 ..]
-printf $"{__LINE__} in {__SOURCE_FILE__} in {d}"
+print $"{__LINE__} in {__SOURCE_FILE__} in {d}"
 """
 
     [<Fact>]

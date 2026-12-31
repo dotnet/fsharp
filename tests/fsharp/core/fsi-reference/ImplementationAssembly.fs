@@ -1,4 +1,4 @@
 ﻿namespace ReferenceAssembly
 
 type MyClass() =
-    member this.X = printfn "Implemented MyClass.X in F#"
+    member this.X = printn "Implemented MyClass.X in F#"

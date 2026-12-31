@@ -31,7 +31,7 @@ do
     let sync = SyncBuilder (expect ReturnFromFinal)
 
     sync {
-        printf "expect ReturnFromFinal: "
+        print "expect ReturnFromFinal: "
         return! sync { return 1 }
     } |> run
 
@@ -40,8 +40,8 @@ do
     let sync = SyncBuilder expectNone
 
     sync {
-        printf "expectNone: "
-        do! sync { printfn "inner" }
+        print "expectNone: "
+        do! sync { printn "inner" }
     } |> run
 
 do
@@ -50,7 +50,7 @@ do
    sync { return 1 } |> run
 
    sync {
-       printf "expect ReturnFrom: "
+       print "expect ReturnFrom: "
        try 
            return! sync { return 1 }
        finally ()
@@ -60,7 +60,7 @@ do
     let sync = SyncBuilder (expect YieldFromFinal)
 
     sync {
-        printf "expect YieldFromFinal: "
+        print "expect YieldFromFinal: "
         yield! sync { return 1 }
     } |> run
 
@@ -68,7 +68,7 @@ do
    let sync = SyncBuilder<int> (expect YieldFrom)
 
    sync {
-       printf "expect YieldFrom: "
+       print "expect YieldFrom: "
        try
            yield! sync { return 1 }
        with _ -> return 0
@@ -78,7 +78,7 @@ do
    let sync = SyncBuilder expectNone
 
    sync {
-       printf "expectNone: "
+       print "expectNone: "
        let! a = sync { return 1 }
        let! b = sync { return 2 }
        return a + b

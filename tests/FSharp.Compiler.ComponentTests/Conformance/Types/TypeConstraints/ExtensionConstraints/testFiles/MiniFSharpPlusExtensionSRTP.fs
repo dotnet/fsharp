@@ -92,12 +92,12 @@ module MiniFSharpPlus =
         module Default4 =
             type Zero with
                 [<AllowOverloadOnReturnType>]
-                static member inline get_Zer0 () = printfn "Default4"; (^t : (static member Empty: ^t) ()) : 't
+                static member inline get_Zer0 () = printn "Default4"; (^t : (static member Empty: ^t) ()) : 't
 
         module Default3 =
             type Zero with
                 [<AllowOverloadOnReturnType>]
-                static member inline get_Zer0 () = printfn "Default3"; LanguagePrimitives.GenericZero : 't
+                static member inline get_Zer0 () = printn "Default3"; LanguagePrimitives.GenericZero : 't
 
 
         [<AutoOpen>]
@@ -120,7 +120,7 @@ module MiniFSharpPlus =
             type AggregateException with static member Zer0 = new AggregateException ()
             type Exception          with static member Zer0 = new Exception ()
 
-            type Zero with static member inline get_Zer0 () = printfn "Default1"; (^t : (static member Zer0: ^t) ()) : 't
+            type Zero with static member inline get_Zer0 () = printn "Default1"; (^t : (static member Zer0: ^t) ()) : 't
             and Zero  with
                 static member inline Invoke () : 't =
                     let inline call_2 (a: ^a, b: ^b) = ((^a or ^b) : (static member Zer0 : ^b) ())
@@ -159,8 +159,8 @@ module MiniFSharpPlus =
     module Semigroup =
         type Plus = class end
 
-        module Default3 = type Plus with static member inline ``+`` (x: 'Plus, y: 'Plus) = printfn "Default3"; (^Plus :  (static member (<|>) : _*_ -> _) x, y) : ^Plus
-        module Default2 = type Plus with static member inline ``+`` (x: 'Plus, y: 'Plus) = printfn "Default2"; x + y : ^Plus
+        module Default3 = type Plus with static member inline ``+`` (x: 'Plus, y: 'Plus) = printn "Default3"; (^Plus :  (static member (<|>) : _*_ -> _) x, y) : ^Plus
+        module Default2 = type Plus with static member inline ``+`` (x: 'Plus, y: 'Plus) = printn "Default2"; x + y : ^Plus
 
         [<AutoOpen>]
         module Invoker =
@@ -178,7 +178,7 @@ module MiniFSharpPlus =
             type AggregateException with static member (++) (x: AggregateException, y: AggregateException) = Exception.add x y
             type Exception          with static member (++) (x: exn               , y: exn               ) = Exception.add x y :> exn
 
-            type Plus with static member inline ``+`` (x: 'Plus, y: 'Plus) = printfn "Default1"; x ++ y : ^Plus
+            type Plus with static member inline ``+`` (x: 'Plus, y: 'Plus) = printn "Default1"; x ++ y : ^Plus
             and Plus with
                 static member inline Invoke (x: 'Plus) (y: 'Plus) : 'Plus =
                     let inline call (mthd : ^M, input1 : ^I, input2 : ^I) = ((^M or ^I) : (static member ``+`` : _*_ -> _) input1, input2)
@@ -305,7 +305,7 @@ module MiniFSharpPlus =
     module Applicative =
         type Apply = class end
 
-        module Default3 = type Apply with static member inline (<*>) (f: '``Monad<'T -> 'U>`` , x: '``Monad<'T>``) = printfn "Default3"; Bind.Invoke f (fun f' -> Bind.Invoke x (fun x' -> Return.Invoke (f' x')))
+        module Default3 = type Apply with static member inline (<*>) (f: '``Monad<'T -> 'U>`` , x: '``Monad<'T>``) = printn "Default3"; Bind.Invoke f (fun f' -> Bind.Invoke x (fun x' -> Return.Invoke (f' x')))
 
         [<AutoOpen>]
         module Invoker =
@@ -350,8 +350,8 @@ module MiniFSharpPlus =
     module Functor =
         type Map = class end
 
-        module Default3 = type Map with static member inline (|>>) (x, f) = printfn "Default3"; Bind.Invoke x (fun a -> Return.Invoke (f a))
-        module Default2 = type Map with static member inline (|>>) (x: '``Applicative<'T>``, f) = printfn "Default2"; ((^``Applicative<'T>`` or Apply) : (static member (<*>) : _ * _ -> _) (Return.Invoke f, x))
+        module Default3 = type Map with static member inline (|>>) (x, f) = printn "Default3"; Bind.Invoke x (fun a -> Return.Invoke (f a))
+        module Default2 = type Map with static member inline (|>>) (x: '``Applicative<'T>``, f) = printn "Default2"; ((^``Applicative<'T>`` or Apply) : (static member (<*>) : _ * _ -> _) (Return.Invoke f, x))
 
         [<AutoOpen>]
         module Invoker =
@@ -374,7 +374,7 @@ module MiniFSharpPlus =
     module Traversable =
         type Traverse = class end
 
-        module Default2 = type Traverse with static member inline Traverse (t: '``Traversable<'T>``, f: 'T -> '``Applicative<'U>>``) = printfn "Default2"; (^``Traversable<'T>`` : (static member Sequence : _ -> _) (Map.Invoke f t))
+        module Default2 = type Traverse with static member inline Traverse (t: '``Traversable<'T>``, f: 'T -> '``Applicative<'U>>``) = printn "Default2"; (^``Traversable<'T>`` : (static member Sequence : _ -> _) (Map.Invoke f t))
 
         [<AutoOpen>]
         module Invoker =
@@ -404,7 +404,7 @@ module MiniFSharpPlus =
     module Sequence =
         type Sequence = class end
 
-        module Default2 = type Sequence with static member inline Sequence (t: '``Traversable<'Applicative<'T>>``) = printfn "Default2"; (^``Traversable<'Applicative<'T>>`` : (static member Traverse : _ * _ -> _) (t, id))
+        module Default2 = type Sequence with static member inline Sequence (t: '``Traversable<'Applicative<'T>>``) = printn "Default2"; (^``Traversable<'Applicative<'T>>`` : (static member Traverse : _ * _ -> _) (t, id))
 
         [<AutoOpen>]
         module Invoker =
@@ -523,19 +523,19 @@ let y09 = [Some [1]] |>>>> string
 
 type AA = AA of int with
     static member (<|>) (AA _, AA _) = AA 3
-    static member (+) (AA _, AA _) = printfn "+"; AA 2
-    static member (++) (AA _, AA _) = printfn "++"; AA 1
+    static member (+) (AA _, AA _) = printn "+"; AA 2
+    static member (++) (AA _, AA _) = printn "++"; AA 1
 
 let y10 = AA 0 ++ AA 0
 
 type BB = BB of int with
     static member (<|>) (BB _, BB _) = BB 3
-    static member (+) (BB _, BB _) = printfn "+"; BB 2
+    static member (+) (BB _, BB _) = printn "+"; BB 2
 
 let y11 = BB 0 ++ BB 0
 
 type CC = CC of int with
-    static member (<|>) (CC _, CC _) = printfn "<|>"; CC 3
+    static member (<|>) (CC _, CC _) = printn "<|>"; CC 3
 
 let y12 = CC 0 ++ CC 0
 
@@ -582,4 +582,4 @@ if concatAll [ (1,[10]); (2,[20]) ] <> (3,[10;20]) then failwith "concatAll tupl
 if mapF string [1;2;3] <> ["1";"2";"3"]        then failwith "mapF list"           // List (|>>)
 if mapF ((+) 1) (Some 4) <> Some 5             then failwith "mapF option"         // Option (|>>)
 
-printfn "MiniFSharpPlusExtensionSRTP: all assertions passed"
+printn "MiniFSharpPlusExtensionSRTP: all assertions passed"

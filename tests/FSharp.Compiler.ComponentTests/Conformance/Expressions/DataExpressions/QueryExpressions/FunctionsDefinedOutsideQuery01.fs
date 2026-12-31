@@ -16,23 +16,23 @@ let q3 (ds : seq<int>) =
         for i in ds do
         select (add i i)
     } |> Seq.toList
-if q3 ie <> [2;4;6;8;10] then printfn "q3 failed"; exit 1
-if q3 iq <> [2;4;6;8;10] then printfn "q3 failed"; exit 1
+if q3 ie <> [2;4;6;8;10] then printn "q3 failed"; exit 1
+if q3 iq <> [2;4;6;8;10] then printn "q3 failed"; exit 1
 
 let q3' (ds : seq<int>) =
     query {
         for i in ds do
         select (addInline i i)
     } |> Seq.toList
-if q3' ie <> [2;4;6;8;10] then printfn "q3' failed"; exit 1
-if q3' iq <> [2;4;6;8;10] then printfn "q3' failed"; exit 1
+if q3' ie <> [2;4;6;8;10] then printn "q3' failed"; exit 1
+if q3' iq <> [2;4;6;8;10] then printn "q3' failed"; exit 1
 
 let q3'' (ds : seq<int>) =
     query {
         for i in ds do
         select (fact i)
     } |> Seq.toList
-if q3'' ie <> [1;2;6;24;120] then printfn "q3'' failed"; exit 1
-if q3'' iq <> [1;2;6;24;120] then printfn "q3'' failed"; exit 1
+if q3'' ie <> [1;2;6;24;120] then printn "q3'' failed"; exit 1
+if q3'' iq <> [1;2;6;24;120] then printn "q3'' failed"; exit 1
 
 exit 0

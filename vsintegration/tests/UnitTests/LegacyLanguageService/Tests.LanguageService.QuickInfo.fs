@@ -39,12 +39,12 @@ type UsingMSBuild() =
 
     let checkTooltip expected ((tooltip, span : TextSpan), (row, col)) =
         // Instrumentation: Show actual tooltip for debugging
-        printfn "=== ACTUAL TOOLTIP START ==="
+        printn "=== ACTUAL TOOLTIP START ==="
         printfn "%s" tooltip
-        printfn "=== ACTUAL TOOLTIP END ==="
-        printfn "=== EXPECTED TOOLTIP START ==="
+        printn "=== ACTUAL TOOLTIP END ==="
+        printn "=== EXPECTED TOOLTIP START ==="
         printfn "%s" expected
-        printfn "=== EXPECTED TOOLTIP END ==="
+        printn "=== EXPECTED TOOLTIP END ==="
         AssertContains(tooltip, expected)
         // cursor should be inside the span
         Assert.True(row = (span.iStartLine + 1) && row = (span.iEndLine + 1), "Cursor should be one the same line with the tooltip span")

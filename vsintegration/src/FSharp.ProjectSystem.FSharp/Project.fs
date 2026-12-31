@@ -1393,7 +1393,7 @@ namespace rec Microsoft.VisualStudio.FSharp.ProjectSystem
                     member _.Description =
                         match sourcesAndFlags with
                         | Some (sources,flags) -> sprintf "Project System: flags(%A) sources:\n%A" flags sources
-                        | None -> sprintf "Project System, no flags available"
+                        | None -> "Project System, no flags available"
 
                     member _.ProjectFileName = MSBuildProject.GetFullPath(x.BuildProject)
 

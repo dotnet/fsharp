@@ -171,7 +171,7 @@ type Array2D1<'T> =
 ;;
 
 Array2D1 (array2D [[1];[2]]) |> ignore;;
-printfn "done";;
+printn "done";;
 ()
 """
         |> withOptions ["--nologo"]
@@ -493,7 +493,7 @@ type Matrix<'T> internal (ops: IOps<'T>, arr: 'T[,]) =
 
 type Array2D1<'T> =
   new(a: 'T[,]) =
-    printfn "start"
+    printn "start"
     { };;
 
 Array2D1 (array2D [[1];[2]]) |> ignore;;
@@ -1373,7 +1373,7 @@ if C<Tester>.StaticMember( new Tester() ) <> -1 then
         Fsx """
 // Use Action
 open System
-let a = new Action<_>(fun () -> printfn "stuff");;
+let a = new Action<_>(fun () -> printn "stuff");;
 
 a.Invoke();;
 
@@ -1570,7 +1570,7 @@ Matrix.Create 10 10;;
 
 type Array2D1<'T> =
   new(a: 'T[,]) =
-    printfn "start"
+    printn "start"
     {
     };;
 
@@ -2153,7 +2153,7 @@ exit 0
     let ``DefaultReferences - System.Core available by default`` () =
         Fsx """
 open System
-let a = new Action<_>(fun () -> printfn "stuff")
+let a = new Action<_>(fun () -> printn "stuff")
 a.Invoke()
 
 open System.Collections.Generic  
@@ -2216,10 +2216,10 @@ let f (c : #C) = ()
 let reduce gen = 
   match gen with 
   | [_; _] -> 
-     printfn "path1"
+     printn "path1"
      1
   | [_] -> 
-     printfn "path2"
+     printn "path2"
      2
   | _ -> 
      3

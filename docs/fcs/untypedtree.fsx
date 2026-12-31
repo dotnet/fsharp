@@ -113,7 +113,7 @@ used more often):
 /// let <pat> = <expr> or in the 'match' expression
 let rec visitPattern = function
   | SynPat.Wild _ -> 
-      printfn "  .. underscore pattern"
+      printn "  .. underscore pattern"
   | SynPat.Named(ident = SynIdent(ident = name)) ->
       printfn "  .. named as '%s'" name.idText
   | SynPat.LongIdent(longDotId = SynLongIdent(id = ident)) ->
@@ -136,7 +136,7 @@ let rec visitExpression e =
   match e with
   | SynExpr.IfThenElse(ifExpr=cond; thenExpr=trueBranch; elseExpr=falseBranchOpt) ->
       // Visit all sub-expressions
-      printfn "Conditional:"
+      printn "Conditional:"
       visitExpression cond
       visitExpression trueBranch
       falseBranchOpt |> Option.iter visitExpression 
@@ -144,13 +144,13 @@ let rec visitExpression e =
   | SynExpr.LetOrUse { Bindings = bindings; Body = body } ->
       // Visit bindings (there may be multiple 
       // for 'let .. = .. and .. = .. in ...'
-      printfn "LetOrUse with the following bindings:"
+      printn "LetOrUse with the following bindings:"
       for binding in bindings do
         let (SynBinding(headPat = headPat; expr = init)) = binding
         visitPattern headPat
         visitExpression init
       // Visit the body expression
-      printfn "And the following body:"
+      printn "And the following body:"
       visitExpression body
   | expr -> printfn " - not supported expression: %A" expr
 (**

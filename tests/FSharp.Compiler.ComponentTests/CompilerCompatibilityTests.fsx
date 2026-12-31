@@ -192,7 +192,7 @@ let manageGlobalJson compilerVersion enable =
     let globalJsonPath = Path.Combine(projectsPath, "global.json")
     if compilerVersion = "net9" then
         if enable && not (File.Exists(globalJsonPath) && File.ReadAllText(globalJsonPath).Contains("9.0.0")) then
-            printfn "  Enabling .NET 9 SDK via global.json..."
+            printn "  Enabling .NET 9 SDK via global.json..."
             let globalJsonContent = """{
   "sdk": {
     "version": "9.0.0",
@@ -204,7 +204,7 @@ let manageGlobalJson compilerVersion enable =
 }"""
             File.WriteAllText(globalJsonPath, globalJsonContent)
         elif not enable && File.Exists(globalJsonPath) then
-            printfn "  Removing global.json..."
+            printn "  Removing global.json..."
             File.Delete(globalJsonPath)
 
 let packProject projectPath compilerVersion outputDir =
@@ -254,7 +254,7 @@ let buildApp projectPath compilerVersion =
 
 let runApp() =
     let appDll = Path.Combine(appProjectPath, "bin", compilerConfiguration, "net8.0", "CompilerCompatApp.dll")
-    printfn "  Running app..."
+    printn "  Running app..."
     // Use --roll-forward Major to allow running net8.0 app on net10.0 runtime
     let envVars = [
         ("DOTNET_ROLL_FORWARD", "Major")
@@ -297,7 +297,7 @@ let verifyOutput libCompilerVersion appCompilerVersion (output: string) =
     if appIsLocal <> expectedAppIsLocal then
         failwith $"App: expected isLocalBuild={expectedAppIsLocal} for '{appCompilerVersion}', but got {appIsLocal}"
     
-    printfn "  ✓ Build info verification passed"
+    printn "  ✓ Build info verification passed"
 
 // Main test execution
 let runTest (libCompiler, appCompiler, description) =
@@ -344,8 +344,8 @@ let runTest (libCompiler, appCompiler, description) =
         false
 
 // Run all tests
-printfn "F# Compiler Compatibility Test Suite"
-printfn "======================================"
+printn "F# Compiler Compatibility Test Suite"
+printn "======================================"
 
 let results = testScenarios |> List.map runTest
 
@@ -356,8 +356,8 @@ printfn "\n======================================"
 printfn "Results: %d/%d tests passed" passed total
 
 if passed = total then
-    printfn "All tests PASSED ✓"
+    printn "All tests PASSED ✓"
     exit 0
 else
-    printfn "Some tests FAILED ✗"
+    printn "Some tests FAILED ✗"
     exit 1

@@ -757,8 +757,8 @@ module PatternMatching =
 
     let result = parseDateTimeOffset "1970-01-01"
     match result with
-    | Some dto -> printfn "It parsed!"
-    | None -> printfn "It didn't parse!"
+    | Some dto -> printn "It parsed!"
+    | None -> printn "It didn't parse!"
 
     // @@@ParseHelpers|Define some more functions which parse with the helper function.@@@
     let parseInt = parseHelper Int32.TryParse
@@ -780,7 +780,7 @@ module PatternMatching =
         | Double x -> printfn "%f" x
         | Date d -> printfn "%s" (d.ToString())
         | TimeSpan t -> printfn "%s" (t.ToString())
-        | _ -> printfn "Nothing was parse-able!"
+        | _ -> printn "Nothing was parse-able!"
 
     // @@@PrintParse|Call the printer with some different values to parse.@@@
     printParseResult "12"
@@ -935,7 +935,7 @@ module ImplementingInterfaces =
     /// @@@IDisposableObjectExpression-Line3|to implement an interface.@@@
     let interfaceImplementation =
         { new System.IDisposable with
-            member this.Dispose() = printfn "disposed" }
+            member this.Dispose() = printn "disposed" }
 
 
 /// @@@Parallel-Line1|The FSharp.Core library defines a range of parallel processing functions.  Here@@@
@@ -982,7 +982,7 @@ module Events =
 
     // @@@AddEventHandler2|Next, add a handler for this new event.@@@
     eventForDelegateType.Publish.AddHandler(
-        EventHandler(fun _ _ -> printfn "this handler was added with Publish.AddHandler"))
+        EventHandler(fun _ _ -> printn "this handler was added with Publish.AddHandler"))
 
     // @@@TriggerEventWithArgs|Next, trigger this event (note that sender argument should be set).@@@
     eventForDelegateType.Trigger(null, EventArgs.Empty)

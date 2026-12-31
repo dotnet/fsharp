@@ -386,18 +386,18 @@ type AsyncModule() =
         let cts = new CancellationTokenSource()
         let test =
             Async.StartAsTask( async {
-                printfn "starting the test"
+                printn "starting the test"
                 started.Set()
                 let! _ = Async.AwaitWaitHandle(wh)
-                printfn "should never get here"
+                printn "should never get here"
             }, cancellationToken = cts.Token)
 
         // Wait for the test to start then dispose waithandle - nothing should happen.
         started.Wait()
         Assert.False(test.Wait 1000, "Test completed too early.")
-        printfn "disposing"
+        printn "disposing"
         dispose wh
-        printfn "cancelling in 1 second"
+        printn "cancelling in 1 second"
         cts.CancelAfter 1000
         Assert.ThrowsAsync<TaskCanceledException>(fun () -> test)
 
@@ -707,7 +707,7 @@ type AsyncModule() =
                         Async.Sleep(1000), 
                         (fun _ -> printn "ok"; incr okCount), 
                         (fun _ -> printn "error"; incr errCount), 
-                        (fun _ -> printfn "cancel"; failwith "BOOM!"), 
+                        (fun _ -> printn "cancel"; failwith "BOOM!"), 
                         cancellationToken = cts.Token 
                     ) 
                 with _ -> () 

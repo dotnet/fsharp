@@ -201,7 +201,7 @@ let main argv =
     // test2
     for _ in CreateBadImageFormatException () do ()
 
-    printf "TEST PASSED OK";
+    print "TEST PASSED OK";
 
     match failures with
     | [] ->

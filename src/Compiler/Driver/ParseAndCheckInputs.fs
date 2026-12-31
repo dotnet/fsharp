@@ -497,7 +497,7 @@ let ShowAllTokensAndExit (tokenizer: Tokenizer, lexbuf: LexBuffer<char>, exiter:
             | _ -> indent
 
         let indentStr = String.replicate indent "  "
-        printfn $"{indentStr}{token_to_string t} {lexbuf.LexemeRange}"
+        printn $"{indentStr}{token_to_string t} {lexbuf.LexemeRange}"
 
         indent <-
             match t with

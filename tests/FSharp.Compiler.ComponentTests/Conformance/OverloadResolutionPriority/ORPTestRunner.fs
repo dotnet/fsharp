@@ -127,48 +127,48 @@ let testVirtualBaseOrpa () =
 
 [<EntryPoint>]
 let main _ =
-    printfn "Running OverloadResolutionPriority tests..."
+    printn "Running OverloadResolutionPriority tests..."
     printfn ""
 
-    printfn "=== Basic Priority Tests ==="
+    printn "=== Basic Priority Tests ==="
     testBasicPriority ()
     printfn ""
 
-    printfn "=== Extension Tests ==="
+    printn "=== Extension Tests ==="
     testExtensions ()
     printfn ""
 
-    printfn "=== Same Priority Tiebreaker Tests ==="
+    printn "=== Same Priority Tiebreaker Tests ==="
     testSamePriorityTiebreakers ()
     printfn ""
 
-    printfn "=== Inheritance Tests ==="
+    printn "=== Inheritance Tests ==="
     testInheritance ()
     printfn ""
 
-    printfn "=== Instance Method Tests ==="
+    printn "=== Instance Method Tests ==="
     testInstanceMethods ()
     printfn ""
 
-    printfn "=== Explicit vs Implicit Zero Tests ==="
+    printn "=== Explicit vs Implicit Zero Tests ==="
     testExplicitVsImplicit ()
     printfn ""
 
-    printfn "=== Complex Generics Tests ==="
+    printn "=== Complex Generics Tests ==="
     testComplexGenerics ()
     printfn ""
 
-    printfn "=== F# Using ORP Attribute Tests ==="
+    printn "=== F# Using ORP Attribute Tests ==="
     testFSharpUsingORP ()
     printfn ""
 
-    printfn "=== Virtual Base ORPA Tests ==="
+    printn "=== Virtual Base ORPA Tests ==="
     testVirtualBaseOrpa ()
     printfn ""
 
-    printfn "========================================"
+    printn "========================================"
     if failures = 0 then
-        printfn "All tests passed!"
+        printn "All tests passed!"
         0
     else
         printfn "FAILED: %d test(s) failed" failures

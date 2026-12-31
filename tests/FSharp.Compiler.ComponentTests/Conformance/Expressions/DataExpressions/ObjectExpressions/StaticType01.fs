@@ -28,9 +28,9 @@ let _ = oe2 : System.Object
 let oe3 =
     {
         new System.Object() with
-            member x.Finalize() = printfn "Finalize"
+            member x.Finalize() = printn "Finalize"
         interface System.IDisposable with
-            member x.Dispose() = printfn "Dispose"
+            member x.Dispose() = printn "Dispose"
     }
 let _ = oe3 : System.IDisposable
 

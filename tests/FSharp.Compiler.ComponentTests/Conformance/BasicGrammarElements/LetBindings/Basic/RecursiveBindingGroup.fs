@@ -18,5 +18,5 @@ let rec x y =
     y
 and baz (x:string) =
     let baz(x:obj) =
-      printfn "string"
+      printn "string"
     baz("hey")

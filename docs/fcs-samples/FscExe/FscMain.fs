@@ -78,7 +78,7 @@ module FSharpResidentCompiler =
 
         member x.Run() = 
             while serverExists do 
-               if !progress then printfn "server: startup thread sleeping..." 
+               if !progress then printn "server: startup thread sleeping..." 
                System.Threading.Thread.Sleep 1000
 
         abstract Ping : unit -> string
@@ -104,7 +104,7 @@ module FSharpResidentCompiler =
             box lease
             
         static member RunServer() =
-            if !progress then printfn "server: initializing server object" 
+            if !progress then printn "server: initializing server object" 
             let server = new FSharpCompilationServer()
             let chan = new Ipc.IpcChannel(channelName) 
             ChannelServices.RegisterChannel(chan,false);
@@ -122,17 +122,17 @@ module FSharpResidentCompiler =
             //let printfn fmt = Printf.kfprintf (fun () -> fprintfn os ""; os.Flush()) os fmt
             let pwd = System.Environment.CurrentDirectory
             let clientOpt = 
-                if !progress then printfn "client: creating client"
+                if !progress then printn "client: creating client"
                 // Detect the absence of the channel via the exception. Probably not the best way.
                 // Different exceptions get thrown here on Mono and Windows.
                 let client = FSharpCompilationServer.ConnectToServer()
                 try 
-                    if !progress then printfn "client: attempting to connect to existing service (1)"
+                    if !progress then printn "client: attempting to connect to existing service (1)"
                     client.Ping() |> ignore
-                    if !progress then printfn "client: connected to existing service"
+                    if !progress then printn "client: connected to existing service"
                     Some client
                 with _ ->
-                    if !progress then printfn "client: error while creating client, starting client instead"
+                    if !progress then printn "client: error while creating client, starting client instead"
                     let procInfo =
                         ProcessStartInfo(FileName=fscServerExe,
                                          Arguments = "/server",
@@ -154,9 +154,9 @@ module FSharpResidentCompiler =
                             None
                         else
                             try 
-                                if !progress then printfn "client: attempting to connect to existing service (2)"
+                                if !progress then printn "client: attempting to connect to existing service (2)"
                                 client.Ping() |> ignore
-                                if !progress then printfn "client: connected to existing service"
+                                if !progress then printn "client: connected to existing service"
                                 Some client
                             // Detect the absence of the channel via the exception. Probably not the best way.
                             // Different exceptions get thrown here on Mono and Windows.

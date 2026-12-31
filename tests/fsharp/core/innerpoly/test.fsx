@@ -208,9 +208,9 @@ module Bug1126BenjaminTeuber = begin
                 printf "%i" value  
             done 
         let CallPrintAll (values : int seq) =        
-            printfn "Calling Sum" ;
+            printn "Calling Sum" ;
             values |> PrintAll in           
-            printfn "Done" ;
+            printn "Done" ;
         let MyFun () =                    
             let mySeq = [5 ; 5] |> List.toSeq  in
             mySeq |> CallPrintAll in               
@@ -483,7 +483,7 @@ let aa =
   match !failures with 
   | [] -> 
       stdout.WriteLine "Test Passed"
-      printf "TEST PASSED OK" ;
+      print "TEST PASSED OK" ;
       exit 0
   | _ -> 
       stdout.WriteLine "Test Failed"

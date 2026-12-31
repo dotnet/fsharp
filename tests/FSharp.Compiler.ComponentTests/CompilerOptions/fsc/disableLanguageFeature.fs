@@ -11,7 +11,7 @@ module disableLanguageFeature =
     [<Fact>]
     let ``disableLanguageFeature with valid feature name should typecheck successfully``() =
         FSharp """
-printfn "Hello, World"
+printn "Hello, World"
         """
         |> withOptions ["--disableLanguageFeature:FromEndSlicing"]
         |> typecheck
@@ -21,7 +21,7 @@ printfn "Hello, World"
     [<Fact>]
     let ``disableLanguageFeature with invalid feature name should fail``() =
         FSharp """
-printfn "Hello, World"
+printn "Hello, World"
         """
         |> withOptions ["--disableLanguageFeature:InvalidFeatureName"]
         |> typecheck

@@ -1348,7 +1348,7 @@ module internal VsMocks =
                 _cookie := cookie
                 0
             member this.UnadviseTrackProjectRetargetingEvents(cookie) =
-                Debug.Assert((!_cookie = cookie), sprintf "Invalid cookie for advise/unadvise!")
+                Debug.Assert((!_cookie = cookie), "Invalid cookie for advise/unadvise!")
                 0
             member this.AdviseTrackBatchRetargetingEvents(sink, cookie) = 0
             member this.UnadviseTrackBatchRetargetingEvents(cookie) = 0

@@ -98,7 +98,7 @@ module Pdb =
     // Original: NOMONO SOURCE=pdb01.fs SCFLAGS="-g --debug:embedded --pdb:.\\pdbembedded.pdb"
     [<FactForWINDOWS>]
     let ``pdb - debug embedded with pdb option does not create pdb`` () =
-        FSharp """printfn "Hello, World" """
+        FSharp """printn "Hello, World" """
         |> asExe
         |> withOptions ["-g"; "--debug:embedded"; "--pdb:pdbembedded.pdb"]
         |> compile
@@ -109,7 +109,7 @@ module Pdb =
     // Original: NOMONO SOURCE=pdb01.fs SCFLAGS="-g --debug:portable --embed:pdb01.fs --pdb:.\\pdbportable.pdb"
     [<FactForWINDOWS>]
     let ``pdb - debug portable with embed creates pdb`` () =
-        FSharp """printfn "Hello, World" """
+        FSharp """printn "Hello, World" """
         |> asExe
         |> withOptions ["-g"; "--debug:portable"; "--pdb:pdbportable.pdb"]
         |> compile
@@ -119,7 +119,7 @@ module Pdb =
     // Original: NOMONO SOURCE=pdb01.fs SCFLAGS="-g --out:pdbembedded.exe --debug:embedded --embed:pdb01.fs"
     [<FactForWINDOWS>]
     let ``pdb - debug embedded with embed succeeds`` () =
-        FSharp """printfn "Hello, World" """
+        FSharp """printn "Hello, World" """
         |> asExe
         |> withOptions ["-g"; "--debug:embedded"]
         |> compile

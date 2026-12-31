@@ -1,3 +1,3 @@
 // #NoMT #FSI 
 #load "LoadOrderOfExecution1.fsx"
-printfn "let y z = f z"
+printn "let y z = f z"

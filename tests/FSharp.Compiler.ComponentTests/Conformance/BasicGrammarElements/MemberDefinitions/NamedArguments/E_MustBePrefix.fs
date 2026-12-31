@@ -9,7 +9,7 @@ end
 type Foo() = class
     interface IFoo with
         member this.NamedMeth1 (arg1, arg2, arg3, arg4) = printfn "%A" (arg1, arg2, arg3, arg4)
-    member x.Stuff() = printfn "Foo"
+    member x.Stuff() = printn "Foo"
 end
 let y = new Foo() :> IFoo
 

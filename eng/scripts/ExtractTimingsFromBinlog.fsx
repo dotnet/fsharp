@@ -58,8 +58,8 @@ build.VisitAllChildren<Task>(fun task ->
 )
 
 if not foundFscTasks then
-    printfn "No Fsc tasks found in binlog."
+    printn "No Fsc tasks found in binlog."
 elif not foundTimingData then
-    printfn "Fsc tasks found but no timing data present. Was --times flag set?"
+    printn "Fsc tasks found but no timing data present. Was --times flag set?"
 
 exit 0

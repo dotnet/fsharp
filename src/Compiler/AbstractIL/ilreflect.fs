@@ -2497,9 +2497,9 @@ let defineDynamicAssemblyAndLog (asmName, flags, asmDir: string) =
     let asmB = AssemblyBuilder.DefineDynamicAssembly(asmName, flags)
 
     if logRefEmitCalls then
-        printfn "open System"
-        printfn "open System.Reflection"
-        printfn "open System.Reflection.Emit"
+        printn "open System"
+        printn "open System.Reflection"
+        printn "open System.Reflection.Emit"
 
         printfn
             "let assemblyBuilder%d = System.AppDomain.CurrentDomain.DefineDynamicAssembly(AssemblyName(Name=\"%s\"), enum %d, %A)"

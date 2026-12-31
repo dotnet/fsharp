@@ -13,10 +13,10 @@ let expected = "Lambda (unitVar0, Quote (Lambda (x, Call (None, op_Addition, [x,
 exit <| if (x.Replace("\r\n", "\n") = expected.Replace("\r\n", "\n"))
                                       then 0
                                       else
-                                          printfn "Expected:"
-                                          printfn "========="
+                                          printn "Expected:"
+                                          printn "========="
                                           printfn "%s" expected
-                                          printfn "Actual:"
-                                          printfn "========="
+                                          printn "Actual:"
+                                          printn "========="
                                           printfn "%s" x
                                           1

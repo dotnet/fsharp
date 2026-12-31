@@ -1,3 +1,4 @@
+// Uses printfn because this is also built with SDKs older than 11, which lack printn.
 open CompilerCompatLib
 open CompilerCompatApp
 open System

@@ -14,4 +14,4 @@ let negCase =
     | MulN 5 result -> if result <> 6 then failwith "Failed: 1"
     | _ -> failwith "Failed: 2"
 
-printfn "Success!"
+printn "Success!"

@@ -5469,7 +5469,7 @@ let ``add files with same name from different folders`` () =
         wholeProjectResults.Diagnostics
         |> Array.filter (fun x -> x.Severity = FSharpDiagnosticSeverity.Error)
     if errors.Length > 0 then
-        printfn "add files with same name from different folders"
+        printn "add files with same name from different folders"
         for err in errors do
             printfn "ERROR: %s" err.Message
     shouldEqual 0 errors.Length

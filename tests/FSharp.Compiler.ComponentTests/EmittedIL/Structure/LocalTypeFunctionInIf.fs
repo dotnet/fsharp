@@ -67,4 +67,4 @@ let f inp =
        raise (Exception(sprintf "Oops: res = %d" (lf [1;2] 1)))
        4
 
-printfn "Hello, World!!!"
+printn "Hello, World!!!"

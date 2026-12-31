@@ -14,4 +14,4 @@ let oneHertz = 1.0</s>          // OK
 let twoHertz = 2.0f< /s>        // OK
 
 if (1.0</s/s> + 2.0<s'> <> 3.0</s^2>) then raise (new Exception("if (1.0</s/s> + 2.0<s'> <> 3.0</s^2>)"))
-printfn "Finished"
+printn "Finished"

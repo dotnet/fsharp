@@ -70,7 +70,7 @@ type UsingMSBuild()  =
         AssertNoErrorsOrWarnings(project2)
 
         // Now build project1
-        printfn "building dependent project..."
+        printn "building dependent project..."
         Build project1 |> ignore
         TakeCoffeeBreak(this.VS)
 
@@ -79,7 +79,7 @@ type UsingMSBuild()  =
         let file2 = OpenFile(project2,"File2.fs")
 
         // Now clean project1
-        printfn "cleaning dependent project..."
+        printn "cleaning dependent project..."
         BuildTarget(project1, "Clean") |> ignore
         TakeCoffeeBreak(this.VS)
         AssertNoErrorsOrWarnings(project1)
@@ -150,7 +150,7 @@ type UsingMSBuild()  =
         let file1 = OpenFile(project1,"File1.fs")
 
         // Now build project1
-        printfn "building dependent project..."
+        printn "building dependent project..."
         Build project1 |> ignore
         let errs = GetErrors(project2)
         Assert.True(List.length errs > 0, "There should be errors (unresolved reference)")
@@ -158,7 +158,7 @@ type UsingMSBuild()  =
         TakeCoffeeBreak(this.VS) // the code that should clear out the errors is in LanguageService.cs:LanguageService.OnIdle(),
                           // but unit tests do not call this FSharp.LanguageService.Base code; TakeCoffeeBreak(this.VS) just simulates
                           // idle processing for the currently-focused file
-        printfn "after idling, file2 errors should be cleared even though file2 is not focused"
+        printn "after idling, file2 errors should be cleared even though file2 is not focused"
         AssertNoErrorsOrWarnings(project2)
 
    // FEATURE: When a referenced assembly's timestamp changes the reference is reread.

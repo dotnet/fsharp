@@ -6,7 +6,7 @@ try
    let file = System.Environment.GetCommandLineArgs().[1]
    printf "Testing %s..." file
    doc.Load(file)
-   printfn "OK!"
+   printn "OK!"
 with
    | e -> printfn "ERROR LOADING XML!: %A" e.Message
           exit 1

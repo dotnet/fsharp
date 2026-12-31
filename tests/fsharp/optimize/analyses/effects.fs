@@ -152,4 +152,4 @@ module BasicAnalysisTests =
         member __.Z = base.X   // yes effects
         override __.A = i  // yes effects
 
-printfn "Test run"
+printn "Test run"

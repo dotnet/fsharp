@@ -23,7 +23,7 @@ module PlatformErrors =
     [<InlineData("PPC")>]
     [<InlineData("ARM")>]
     let ``platform - unrecognized platform value produces error 1064`` (platform: string) =
-        Fsx """printfn "test" """
+        Fsx """printn "test" """
         |> withOptions [$"--platform:{platform}"]
         |> compile
         |> shouldFail
@@ -39,7 +39,7 @@ module PlatformErrors =
     [<InlineData("--PLATFORM:anycpu")>]
     [<InlineData("--PlatForm:anycpu")>]
     let ``platform - case-sensitive option name produces error 243`` (option: string) =
-        Fsx """printfn "test" """
+        Fsx """printn "test" """
         |> withOptions [option]
         |> compile
         |> shouldFail
@@ -55,7 +55,7 @@ module PlatformErrors =
     [<InlineData("--PLATFORM+:anycpu", "--PLATFORM+")>]
     [<InlineData("---platform:anycpu", "---platform")>]
     let ``platform - misspelled option produces error 243`` (option: string, expectedOption: string) =
-        Fsx """printfn "test" """
+        Fsx """printn "test" """
         |> withOptions [option]
         |> compile
         |> shouldFail
@@ -69,7 +69,7 @@ module PlatformErrors =
 
     [<Fact>]
     let ``platform - missing argument produces error 224`` () =
-        Fsx """printfn "test" """
+        Fsx """printn "test" """
         |> withOptions ["--platform"]
         |> compile
         |> shouldFail

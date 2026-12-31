@@ -27,13 +27,13 @@ let next = compiled 30000;;
   
 //compile will succeed because shadow copy is enabled
 if next = true then
-    printfn "Succeeded -- compile worked because file not locked due to --shadowcopyReferences+"
+    printn "Succeeded -- compile worked because file not locked due to --shadowcopyReferences+"
     if verifyGetEntryAssembly then
-        printfn "Succeeded -- GetEntryAssembly() returned not null"
-        printf "TEST PASSED OK" ;
+        printn "Succeeded -- GetEntryAssembly() returned not null"
+        print "TEST PASSED OK" ;
     else
-        printfn "Failed -- GetEntryAssembly() returned null"
+        printn "Failed -- GetEntryAssembly() returned null"
 else
-    printfn "Failed -- compile failed because file was locked should not have been looked due to --shadowcopyReferences+";;
+    printn "Failed -- compile failed because file was locked should not have been looked due to --shadowcopyReferences+";;
     
 #quit;; 

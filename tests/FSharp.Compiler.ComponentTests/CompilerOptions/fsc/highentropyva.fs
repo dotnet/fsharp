@@ -29,7 +29,7 @@ module highentropyva =
     [<InlineData(ExecutionPlatform.Arm, "--highentropyva-")>]
     [<Theory>]
     let shouldNotGenerateHighEntropyVirtualAddressSpace platform options =
-        Fs """printfn "Hello, World!!!" """
+        Fs """printn "Hello, World!!!" """
         |> asExe
         |> withPlatform platform
         |> withOptions (if String.IsNullOrWhiteSpace options then [] else [options])
@@ -48,7 +48,7 @@ module highentropyva =
     [<InlineData(ExecutionPlatform.Arm, "--highentropyva+")>]
     [<Theory>]
     let shouldGenerateHighEntropyVirtualAddressSpace platform options =
-        Fs """printfn "Hello, World!!!" """
+        Fs """printn "Hello, World!!!" """
         |> asExe
         |> withPlatform platform
         |> withOptions  (if String.IsNullOrWhiteSpace options then [] else [options])

@@ -407,7 +407,7 @@ let test6() =
 
     // TryPostAndReply
     let test6c() =
-        printfn "starting test6c"
+        printn "starting test6c"
         mailbox.Post(Reset)
         let computations = async {
             let! arr = Async.Parallel (List.map compute [1 .. 100])
@@ -419,19 +419,19 @@ let test6() =
 
     // PostAndTryAsyncReply
     let test6d() =
-        printfn "starting test6d"
+        printn "starting test6d"
         mailbox.Post(Reset)
         let computations =
             let arr = Async.RunSynchronously (Async.Parallel (List.map compute [1 .. 50]))
             Seq.fold (+) 0 arr
 
-        printfn "running test6d: sent messages OK"
+        printn "running test6d: sent messages OK"
         let mails = mailbox.PostAndTryAsyncReply(fun chan -> Fetch chan) |> Async.RunSynchronously
         test "test6d - mailbox & TryPostAndReply" (computations = Option.get mails)
 
     // PostAndAsyncReply
     let test6e() =
-        printfn "starting test6e"
+        printn "starting test6e"
         mailbox.Post(Reset)
         let computations =
             let arr = Async.RunSynchronously (Async.Parallel (List.map compute [1 .. 50]))
@@ -449,7 +449,7 @@ let test6() =
 (*
 // like 6, with futures
 let test7() =
-    printfn "starting test7"
+    printn "starting test7"
     mailbox.Post(Reset)
     let computations =
         let arr = Array.init 50 (fun i -> Async.SpawnFuture (compute i))
@@ -468,7 +468,7 @@ let timeoutboxes str = new MailboxProcessor<'b>(fun inbox ->
 
 // Timeout
 let timeout_tpar() =
-    printfn "started timeout_tpar"
+    printn "started timeout_tpar"
     let tbox = timeoutboxes "timeout_tpar"
     tbox.Start()
     let mails = tbox.TryPostAndReply((fun chan -> Fetch chan), 50)
@@ -476,7 +476,7 @@ let timeout_tpar() =
 
 // Timeout
 let timeout_tpar_def() =
-    printfn "started timeout_tpar_def"
+    printn "started timeout_tpar_def"
     let tbox = timeoutboxes "timeout_tpar"
     tbox.Start()
     tbox.DefaultTimeout <- 50
@@ -485,7 +485,7 @@ let timeout_tpar_def() =
 
 // Timeout
 let timeout_tpara() =
-    printfn "started timeout_tpara"
+    printn "started timeout_tpara"
     let tbox = timeoutboxes "timeout_tpara"
     tbox.Start()
     let mails = tbox.PostAndTryAsyncReply((fun chan -> Fetch chan), 50) |> Async.RunSynchronously
@@ -493,7 +493,7 @@ let timeout_tpara() =
 
 // Timeout
 let timeout_tpara_def() =
-    printfn "started timeout_tpara_def"
+    printn "started timeout_tpara_def"
     let tbox = timeoutboxes "timeout_tpara_def"
     tbox.Start()
     tbox.DefaultTimeout <- 50
@@ -503,7 +503,7 @@ let timeout_tpara_def() =
 
 // Timeout
 let timeout_par() =
-    printfn "started timeout_para"
+    printn "started timeout_para"
     let tbox = timeoutboxes "timeout_par"
     tbox.Start()
     try tbox.PostAndReply(ignore, 50)
@@ -512,7 +512,7 @@ let timeout_par() =
 
 // Timeout
 let timeout_par_def() =
-    printfn "started timeout_par"
+    printn "started timeout_par"
     let tbox = timeoutboxes "timeout_par"
     tbox.Start()
     tbox.DefaultTimeout <- 50
@@ -522,7 +522,7 @@ let timeout_par_def() =
 
 // Timeout
 let timeout_para() =
-    printfn "started timeout_para"
+    printn "started timeout_para"
     let tbox = timeoutboxes "timeout_para"
     tbox.Start()
     try tbox.PostAndAsyncReply(ignore, 50) |> Async.RunSynchronously |> ignore
@@ -531,7 +531,7 @@ let timeout_para() =
 
 // Timeout
 let timeout_para_def() =
-    printfn "started timeout_para_def"
+    printn "started timeout_para_def"
     let tbox = timeoutboxes "timeout_para_def"
     tbox.Start()
     tbox.DefaultTimeout <- 50
@@ -552,7 +552,7 @@ module LotsOfMessages =
                         return! run (i + 1) }
             run 0)
     
-        printfn "filling queue with 200K messages..."
+        printn "filling queue with 200K messages..."
         
         for i = 0 to 200000 do
             logger.Post("Message!")
@@ -602,6 +602,6 @@ let aa =
       exit 1
   else   
       stdout.WriteLine "Test Passed"
-      printf "TEST PASSED OK" ;
+      print "TEST PASSED OK" ;
       exit 0
 #endif

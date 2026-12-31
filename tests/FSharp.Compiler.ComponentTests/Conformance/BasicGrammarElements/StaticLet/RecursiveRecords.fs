@@ -2,20 +2,20 @@ module rec Test
 
 type Chicken =
     {Eggs : Egg list}
-    static do printfn "Chicken init"
+    static do printn "Chicken init"
     static let firstEggEver =
-        printfn "creating firstEggEver"
+        printn "creating firstEggEver"
         {Mother = {Eggs = []}}
 
     static member FirstEgg = firstEggEver
 
 type Egg =
     {Mother : Chicken}
-    static do printfn "Egg init"
+    static do printn "Egg init"
 
 type Omelette =
     {Egg : Egg}
-    static do printfn "Omelette init"
+    static do printn "Omelette init"
 
 
 

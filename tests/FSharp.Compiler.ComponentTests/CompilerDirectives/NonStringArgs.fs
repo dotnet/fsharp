@@ -171,7 +171,7 @@ match None with None -> ()      // creates FS0025 - ignored due to flag
 #time "blah";;
 #time "on" "off";;
 
-printfn "Hello, World"
+printn "Hello, World"
         """
         |> withLangVersion langversion
         |> asExe
@@ -219,7 +219,7 @@ printfn "Hello, World"
 #time "blah";;
 #time "on" "off";;
 
-printfn "Hello, World"
+printn "Hello, World"
         """
         |> withLangVersion langversion
         |> asExe
@@ -260,7 +260,7 @@ printfn "Hello, World"
         #r Long.Ident;;
         #r 123;;
 
-        printfn "Hello, World"
+        printn "Hello, World"
         """
         |> withLangVersion langVersion
         |> asExe
@@ -287,7 +287,7 @@ printfn "Hello, World"
         #r Long.Ident;;
         #r 123;;
 
-        printfn "Hello, World"
+        printn "Hello, World"
         """
         |> withLangVersion langVersion
         |> asExe

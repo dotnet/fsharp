@@ -5,8 +5,8 @@
 
 let failures = ref false
 let report_failure () =
-  printfn " NO"; failures.contents <- true
-let test s b = printfn s;  if b then printfn " OK" else report_failure()
+  printn " NO"; failures.contents <- true
+let test s b = printfn s;  if b then printn " OK" else report_failure()
 
 #nowarn "0026"
 #nowarn "0025"

@@ -11,7 +11,7 @@
 
 // Use Action
 open System
-let a = new Action<_>(fun () -> printfn "stuff");;
+let a = new Action<_>(fun () -> printn "stuff");;
 
 
 a.Invoke();;

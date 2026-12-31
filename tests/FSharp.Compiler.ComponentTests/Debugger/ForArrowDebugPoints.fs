@@ -91,7 +91,7 @@ let test1 () =
 let test3 = [
     for x in test1() ->
         let xx = x * x
-        printf "test"
+        print "test"
         xx
     ]
         """
@@ -114,7 +114,7 @@ let test1 () =
 let test2 = [
     for x in test1() do
         let xx = x * x
-        printf "test"
+        print "test"
         xx
     ]
         """
@@ -139,7 +139,7 @@ let test1 () =
 let test3 = [
     for x in test1() ->
         let xx = x * x
-        printf "test"
+        print "test"
         xx
     ]
         """
@@ -162,7 +162,7 @@ let test1 () =
 let test2 = [
     for x in test1() do
         let xx = x * x
-        printf "test"
+        print "test"
         xx
     ]
         """
@@ -187,7 +187,7 @@ let test1 () =
 let test3 = [
     for x in test1() ->
         let xx = x * x
-        printf "test"
+        print "test"
         xx
     ]
         """

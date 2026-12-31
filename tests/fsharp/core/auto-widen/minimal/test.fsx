@@ -2,5 +2,5 @@
 #r "System.Xml.XDocument.dll"
 
 let ns : System.Xml.Linq.XNamespace = ""
-printf "TEST PASSED OK" ;
+print "TEST PASSED OK" ;
 exit 0

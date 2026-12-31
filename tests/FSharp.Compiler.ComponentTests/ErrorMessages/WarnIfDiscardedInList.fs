@@ -16,7 +16,7 @@ let view model dispatch =
        yield! subView model dispatch
        div [] []
    ]
-printfn "Finished"
+printn "Finished"
     """
 
     [<Fact>]
@@ -63,7 +63,7 @@ let view model dispatch =
         ]
     ]
         
-printfn "Finished"
+printn "Finished"
         """
         // This no longer gives a warning because implicit yields are allowed in preview
         FSharp source
@@ -93,7 +93,7 @@ let view model dispatch =
     ]
    ]
 
-printfn "Finished"
+printn "Finished"
 """
         // This no longer gives a warning because implicit yields are allowed in preview
         FSharp source
@@ -126,7 +126,7 @@ let view model dispatch =
         ]
     ]
         
-printfn "Finished"
+printn "Finished"
         """
         // This no longer gives a warning because implicit yields are allowed in preview
         FSharp source
@@ -155,7 +155,7 @@ let view model dispatch =
         ]
    ]
 
-printfn "Finished"
+printn "Finished"
         """
         // Warning 20 no longer fires in preview because implicit yields are allowed
         FSharp source
@@ -185,7 +185,7 @@ let view model dispatch =
            | _ -> subView model dispatch
         ]
    ]
-printfn "Finished"
+printn "Finished"
         """
         // This no longer gives a warning because implicit yields are allowed in preview
         FSharp source

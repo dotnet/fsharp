@@ -14,7 +14,7 @@ let test() =
     try
         raise (MyException)
     with
-    | MyException -> printfn "Caught MyException"
-    | _ -> printfn "Caught other"
+    | MyException -> printn "Caught MyException"
+    | _ -> printn "Caught other"
 
 let () = test()

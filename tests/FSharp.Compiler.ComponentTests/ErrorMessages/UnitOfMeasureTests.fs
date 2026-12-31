@@ -125,14 +125,14 @@ let ``Instance let bindings`` () =
 [<Measure>] 
 type Celsius =
     let instanceValue = 10
-    do printfn "init"
+    do printn "init"
         """
         |> typecheck
         |> shouldFail
         |> withDiagnostics [
             (Error 963, Line 4, Col 5, Line 4, Col 27, "This definition may only be used in a type with a primary constructor. Consider adding arguments to your type definition, e.g. 'type X(args) = ...'.")
             (Error 897, Line 4, Col 5, Line 4, Col 27, "Measure declarations may have only static members")
-            (Error 897, Line 5, Col 5, Line 5, Col 22, "Measure declarations may have only static members")
+            (Error 897, Line 5, Col 5, Line 5, Col 21, "Measure declarations may have only static members")
         ]
 
 [<Fact>]
@@ -231,13 +231,13 @@ type volt =
     let z = 3
     member this.Voltage = 0.0 
     static member Current = 1.0  // OK
-    do printfn "hello"
+    do printn "hello"
         """
         |> typecheck
         |> shouldFail
         |> withDiagnostics [
-            (Error 960, Line 8, Col 5, Line 8, Col 23, "'let' and 'do' bindings must come before member and interface definitions in type definitions")
+            (Error 960, Line 8, Col 5, Line 8, Col 22, "'let' and 'do' bindings must come before member and interface definitions in type definitions")
             (Error 897, Line 5, Col 5, Line 5, Col 14, "Measure declarations may have only static members")
-            (Error 897, Line 8, Col 5, Line 8, Col 23, "Measure declarations may have only static members")
+            (Error 897, Line 8, Col 5, Line 8, Col 22, "Measure declarations may have only static members")
             (Error 897, Line 6, Col 5, Line 6, Col 30, "Measure declarations may have only static members")
         ]

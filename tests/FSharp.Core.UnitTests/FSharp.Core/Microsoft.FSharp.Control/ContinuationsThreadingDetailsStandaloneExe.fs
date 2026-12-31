@@ -54,12 +54,12 @@ let Main(args) =
         printfn "%A" r
 
     let NonEmptyParallel() =
-        printf "NonEmptyParallel "
+        print "NonEmptyParallel "
         let r = SWCandContThrows(Async.Parallel [async.Return 0])
         printfn "%A" r
 
     let ParallelSeqArgumentThrows() =
-        printf "ParallelSeqArgumentThrows "
+        print "ParallelSeqArgumentThrows "
         let r = SWCandContThrows(Async.Parallel (seq { yield async.Return 0; failwith "zap" }))
         printfn "%A" r
 
@@ -72,40 +72,40 @@ let Main(args) =
         printfn "%A" r
 
     let Return() =
-        printf "Return "
+        print "Return "
         let r = SWCandContThrows(async.Return 0)
         printfn "%A" r
 
     let FromContinuations() =
-        printf "FromContinuationsSuccess "
+        print "FromContinuationsSuccess "
         let r = SWCandContThrows(Async.FromContinuations(fun (cont, _, _) -> cont 10))
         printfn "%A" r
-        printf "FromContinuationsError "
+        print "FromContinuationsError "
         let r = SWCandContThrows(Async.FromContinuations(fun (_, econt, _) -> econt(new System.Exception("err"))))
         printfn "%A" r
-        printf "FromContinuationsCancel "
+        print "FromContinuationsCancel "
         let r = SWCandContThrows(Async.FromContinuations(fun (_, _, ccont) -> ccont(new System.OperationCanceledException())))
         printfn "%A" r
 
     let FromContinuationsThrows() =
-        printf "FromContinuationsThrows "
+        print "FromContinuationsThrows "
         let r = SWCandContThrows(Async.FromContinuations(fun (cont, _, _) -> failwith "zing"))
         printfn "%A" r
 
     let FromContinuationsSchedulesFuture() =
-        printf "FromContinuationsSchedulesFutureSuccess "
+        print "FromContinuationsSchedulesFutureSuccess "
         let r = SWCandContThrowsTimeout(Async.FromContinuations(fun (cont, _, _) ->
                      ThreadPool.QueueUserWorkItem(fun _ -> Thread.Sleep(500); cont 10) |> ignore),
                      1000)
         Thread.Sleep(1500)
         printfn "%A" r
-        printf "FromContinuationsSchedulesFutureError "
+        print "FromContinuationsSchedulesFutureError "
         let r = SWCandContThrowsTimeout(Async.FromContinuations(fun (_, econt, _) ->
                      ThreadPool.QueueUserWorkItem(fun _ -> Thread.Sleep(500); econt(new System.Exception("err"))) |> ignore),
                      1000)
         Thread.Sleep(1500)
         printfn "%A" r
-        printf "FromContinuationsSchedulesFutureCancel "
+        print "FromContinuationsSchedulesFutureCancel "
         let r = SWCandContThrowsTimeout(Async.FromContinuations(fun (_, _, ccont) ->
                      ThreadPool.QueueUserWorkItem(fun _ -> Thread.Sleep(500); ccont(new System.OperationCanceledException())) |> ignore),
                      1000)
@@ -113,7 +113,7 @@ let Main(args) =
         printfn "%A" r
 
     let FromContinuationsSchedulesFutureAndThrowsSlowly() =
-        printf "FromContinuationsSchedulesFutureSuccessAndThrowsSlowly "
+        print "FromContinuationsSchedulesFutureSuccessAndThrowsSlowly "
         let r = SWCandContThrowsTimeout(Async.FromContinuations(fun (cont, _, _) ->
                      ThreadPool.QueueUserWorkItem(fun _ -> cont 10) |> ignore
                      Thread.Sleep(500)
@@ -121,7 +121,7 @@ let Main(args) =
                      1000)
         Thread.Sleep(1500)
         printfn "%A" r
-        printf "FromContinuationsSchedulesFutureErrorAndThrowsSlowly "
+        print "FromContinuationsSchedulesFutureErrorAndThrowsSlowly "
         let r = SWCandContThrowsTimeout(Async.FromContinuations(fun (_, econt, _) ->
                      ThreadPool.QueueUserWorkItem(fun _ -> econt(new System.Exception("err"))) |> ignore
                      Thread.Sleep(500)
@@ -129,7 +129,7 @@ let Main(args) =
                      1000)
         Thread.Sleep(1500)
         printfn "%A" r
-        printf "FromContinuationsSchedulesFutureCancelAndThrowsSlowly "
+        print "FromContinuationsSchedulesFutureCancelAndThrowsSlowly "
         let r = SWCandContThrowsTimeout(Async.FromContinuations(fun (_, _, ccont) ->
                      ThreadPool.QueueUserWorkItem(fun _ -> ccont(new System.OperationCanceledException())) |> ignore
                      Thread.Sleep(500)
@@ -139,21 +139,21 @@ let Main(args) =
         printfn "%A" r
 
     let FromContinuationsSchedulesFutureAndThrowsQuickly() =
-        printf "FromContinuationsSchedulesFutureSuccessAndThrowsQuickly "
+        print "FromContinuationsSchedulesFutureSuccessAndThrowsQuickly "
         let r = SWCandContThrowsTimeout(Async.FromContinuations(fun (cont, _, _) ->
                      ThreadPool.QueueUserWorkItem(fun _ -> Thread.Sleep(500); cont 10) |> ignore
                      failwith "pow"),
                      1000)
         Thread.Sleep(1500)
         printfn "%A" r
-        printf "FromContinuationsSchedulesFutureErrorAndThrowsQuickly "
+        print "FromContinuationsSchedulesFutureErrorAndThrowsQuickly "
         let r = SWCandContThrowsTimeout(Async.FromContinuations(fun (_, econt, _) ->
                      ThreadPool.QueueUserWorkItem(fun _ -> Thread.Sleep(500); econt(new System.Exception("err"))) |> ignore
                      failwith "pow"),
                      1000)
         Thread.Sleep(1500)
         printfn "%A" r
-        printf "FromContinuationsSchedulesFutureCancelAndThrowsQuickly "
+        print "FromContinuationsSchedulesFutureCancelAndThrowsQuickly "
         let r = SWCandContThrowsTimeout(Async.FromContinuations(fun (_, _, ccont) ->
                      ThreadPool.QueueUserWorkItem(fun _ -> Thread.Sleep(500); ccont(new System.OperationCanceledException())) |> ignore
                      failwith "pow"),

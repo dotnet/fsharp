@@ -15,7 +15,7 @@ let numberGroups =
         groupValBy n (n % 5) into g
         select (g.Key, g.ToArray())
     } |> Seq.toArray
-if numberGroups.[0] <> (0,[|5;0|]) then printfn "numberGroups failed"; exit 1
+if numberGroups.[0] <> (0,[|5;0|]) then printn "numberGroups failed"; exit 1
 
 // GroupBy - Simple 2
 let words = ["blueberry"; "chimpanzee"; "abacus"; "banana"; "apple"; "cheese" ]
@@ -26,7 +26,7 @@ let wordGroups =
         groupValBy w (w.[0]) into g
         select (g.Key, g.ToArray())
     } |> Seq.toArray
-if wordGroups.Count() <> 3 || wordGroups.[0] <> ('b', [|"blueberry"; "banana"|]) then printfn "wordGroups failed"; exit 1
+if wordGroups.Count() <> 3 || wordGroups.[0] <> ('b', [|"blueberry"; "banana"|]) then printn "wordGroups failed"; exit 1
 
 // GroupBy - Simple 3
 let products = getProductList()
@@ -38,7 +38,7 @@ let orderGroups =
         select (g.Key, g.ToArray())
     } |> Seq.toArray
 let _,firstElement = orderGroups.[0]
-if orderGroups.Length <> 8 || firstElement.Length <> 12 then printfn "orderGroups failed"; exit 1
+if orderGroups.Length <> 8 || firstElement.Length <> 12 then printn "orderGroups failed"; exit 1
 
 // GroupBy - Nested
 let customers = getCustomerList()
@@ -63,4 +63,4 @@ let customerOrderGroups =
 let _,firstGroup = customerOrderGroups.[0]
 let _, monthGroup = firstGroup.[0]
 let month,order = monthGroup.[0]
-if customerOrderGroups.Length <> 91 || firstGroup.Length <> 2 || (order.[0].OrderID <> 10643) then printfn "customerOrderGroups failed"; exit 1
+if customerOrderGroups.Length <> 91 || firstGroup.Length <> 2 || (order.[0].OrderID <> 10643) then printn "customerOrderGroups failed"; exit 1

@@ -96,7 +96,7 @@ let LowerComputedListOrArraySeqExpr tcVal g amap m collectorTy overallSeqExpr =
             let resBody = ConvertSeqExprCode false false bodyExpr
             match resBody with
             | Result.Ok (_, bodyExprR) ->
-                // printfn "found Seq.using"
+                // printn "found Seq.using"
                 let cleanupE = BuildDisposableCleanup tcVal g infoReader m v
                 let exprR =
                     mkLet spBind m v resource
@@ -110,7 +110,7 @@ let LowerComputedListOrArraySeqExpr tcVal g amap m collectorTy overallSeqExpr =
             let resBody = ConvertSeqExprCode false false bodyExpr
             match resBody with
             | Result.Ok (_, bodyExprR) ->
-                // printfn "found Seq.for"
+                // printn "found Seq.for"
                 let inpElemTy = v.Type
                 let inpEnumTy = mkIEnumeratorTy g inpElemTy
                 let enumv, enumve = mkCompGenLocal m "enum" inpEnumTy

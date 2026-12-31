@@ -702,7 +702,7 @@ module SimpleAsyncWebCrawl =
         new Control.MailboxProcessor<_>(fun inbox ->
             // The states of an agent form a set of mutually recursive functions
             let rec crawl(visited : Set<string>) = 
-               async { do printfn "waiting for url ..." 
+               async { do printn "waiting for url ..." 
                        //spawn all the requests
                        let! url = inbox.Receive() 
                        do printfn "got url %s, #visited = %d" url visited.Count
@@ -1048,7 +1048,7 @@ let aa =
   match !failures with 
   | [] -> 
       stdout.WriteLine "Test Passed"
-      printf "TEST PASSED OK" ;
+      print "TEST PASSED OK" ;
       exit 0
   | _ -> 
       stdout.WriteLine "Test Failed"

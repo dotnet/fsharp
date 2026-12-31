@@ -576,35 +576,35 @@ module InfiniteSequenceExpressionsExecuteWithFiniteResources =
     // These tests will stackoverflow or out-of-memory if the above functions are not compiled to "sequence expression tailcalls",
     // i.e. by compiling them to a state machine
     let tests() = 
-        printfn "starting seqOneUnusedNonCapturing"
+        printn "starting seqOneUnusedNonCapturing"
         check "celkecwecmkl" (Seq.item 10000000 (seqOneNonRecUnusedNonCapturing 1)) 1
 
-        printfn "starting seqOneRecNonCapturing"
+        printn "starting seqOneRecNonCapturing"
         check "celkecwecmkl2" (Seq.item 10000000 (seqOneNonRecNonCapturing 2)) 3
 
-        printfn "starting seqOneRecCapturingOne"
+        printn "starting seqOneRecCapturingOne"
         check "celkecwecmkl3" (Seq.item 10000000 (seqOneNonRecCapturingOne 2)) 2
 
-        printfn "starting seqOneRecCapturingTwo"
+        printn "starting seqOneRecCapturingTwo"
         check "celkecwecmkl4" (Seq.item 10000000 (seqOneNonRecCapturingTwo 2 2)) (2,2)
 
 
-        printfn "starting seqOneUnusedNonCapturing"
+        printn "starting seqOneUnusedNonCapturing"
         check "celkecwecmkl" (Seq.item 10000000 (seqOneRecUnusedNonCapturing 1)) 1
 
-        printfn "starting seqOneRecNonCapturing"
+        printn "starting seqOneRecNonCapturing"
         check "celkecwecmkl2" (Seq.item 10000000 (seqOneRecNonCapturing 2)) 3
 
-        printfn "starting seqOneRecCapturingOne"
+        printn "starting seqOneRecCapturingOne"
         check "celkecwecmkl3" (Seq.item 10000000 (seqOneRecCapturingOne 2)) 2
 
-        printfn "starting seqOneRecCapturingTwo"
+        printn "starting seqOneRecCapturingTwo"
         check "celkecwecmkl4" (Seq.item 10000000 (seqOneRecCapturingTwo 2 2)) (2,2)
 
-        printfn "starting seqTwoRecCapturingOne"
+        printn "starting seqTwoRecCapturingOne"
         check "celkecwecmkl5" (Seq.item 10000000 (seqTwoRecCapturingOne 2)) 2
 
-        printfn "starting seqThreeRecCapturingOne"
+        printn "starting seqThreeRecCapturingOne"
         check "celkecwecmkl6" (Seq.item 10000000 (seqThreeRecCapturingOne 2)) 2
 
 
@@ -677,23 +677,23 @@ module InfiniteSequenceExpressionsExecuteWithFiniteResources =
             yield! seqThreeRecCapturingOneWithThreeMemoized r
     }
 
-    printfn "starting seqOneRecCapturingOneWithOneMemoized"
+    printn "starting seqOneRecCapturingOneWithOneMemoized"
     printfn "%i" (Seq.item 10000000 (seqOneRecCapturingOneWithOneMemoized 2))
 
-    printfn "starting seqTwoRecCapturingOneWithOneMemoized"
+    printn "starting seqTwoRecCapturingOneWithOneMemoized"
     printfn "%i" (Seq.item 10000000 (seqTwoRecCapturingOneWithOneMemoized 2))
 
-    printfn "starting seqThreeRecCapturingOneWithOneMemoized"
+    printn "starting seqThreeRecCapturingOneWithOneMemoized"
     printfn "%i" (Seq.item 10000000 (seqThreeRecCapturingOneWithOneMemoized 2))
 
 
-    printfn "starting seqThreeRecCapturingOneWithTwoMemoized"
+    printn "starting seqThreeRecCapturingOneWithTwoMemoized"
     printfn "%i" (Seq.item 10000000 (seqThreeRecCapturingOneWithTwoMemoized 2))
 
-    printfn "starting syncLoopThreeRecCapturingWithThreeMemoized"
+    printn "starting syncLoopThreeRecCapturingWithThreeMemoized"
     printfn "%i" (syncLoopThreeRecCapturingWithThreeMemoized 10000000 2)
 
-    printfn "starting seqThreeRecCapturingOneWithThreeMemoized"
+    printn "starting seqThreeRecCapturingOneWithThreeMemoized"
     printfn "%i" (Seq.item 10000000 (seqThreeRecCapturingOneWithThreeMemoized 2))
 
     *)
@@ -768,7 +768,7 @@ let aa =
   match !failures with 
   | [] -> 
       stdout.WriteLine "Test Passed"
-      printf "TEST PASSED OK" ;
+      print "TEST PASSED OK" ;
       exit 0
   | _ -> 
       stdout.WriteLine "Test Failed"

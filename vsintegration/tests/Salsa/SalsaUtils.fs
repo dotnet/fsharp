@@ -240,7 +240,7 @@ module internal VsOpsUtils =
     let rec AssertCompListContainsExactly(completions : CompletionItem[], expectedCompletions) =
         AssertCompListContainsAll(completions, expectedCompletions)
         if (completions.Length <> (expectedCompletions |> List.length)) then
-            printfn "Completion list contained all the expected completions, but there were additional unexpected completions."
+            printn "Completion list contained all the expected completions, but there were additional unexpected completions."
             printfn "Expected = %A" expectedCompletions
             printfn "Actual = %A" completions
             Assert.Fail("Extra completions found in list")

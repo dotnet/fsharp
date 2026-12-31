@@ -32,11 +32,11 @@ let checkQuote (q : Expr) (expectedShape : string) =
     if (x.Replace("\r\n", "\n") = expectedShape.Replace("\r\n", "\n")) then
         0
     else
-        printfn "Expected:"
-        printfn "========="
+        printn "Expected:"
+        printn "========="
         printfn "%s" expectedShape
-        printfn "Actual:"
-        printfn "========="
+        printn "Actual:"
+        printn "========="
         printfn "%s" x
         1
 

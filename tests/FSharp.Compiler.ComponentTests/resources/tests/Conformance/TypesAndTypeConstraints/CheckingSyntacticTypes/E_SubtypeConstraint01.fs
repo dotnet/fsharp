@@ -8,7 +8,7 @@ type Animal() = class end
 
 type Dog() =
     inherit Animal()
-    member this.Bark() = printfn "Bark"
+    member this.Bark() = printn "Bark"
 
 // Works
 do isSubtype<Animal> (new Dog())

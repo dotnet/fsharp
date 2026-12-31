@@ -530,11 +530,11 @@ module Int32 =
     type T = FSharp.HelloWorld.HelloWorldTypeWithStaticInt32Parameter<1>
 
     let testBinaryCompatFunction (x:FSharp.HelloWorld.HelloWorldTypeWithStaticInt32Parameter<1>) = 
-       printfn "do not inline me"
-       printfn "do not inline me"
-       printfn "do not inline me"
-       printfn "do not inline me"
-       printfn "do not inline me"
+       printn "do not inline me"
+       printn "do not inline me"
+       printn "do not inline me"
+       printn "do not inline me"
+       printn "do not inline me"
        x
 
 
@@ -1172,13 +1172,13 @@ module DllImportSMokeTest =
 
    printfn "Testing DllImport: Win32 GetLastError() = %d" (DllImportSmokeTest.GetLastError())
    let f() = 
-      printfn "testing...."
-      printfn "testing...."
-      printfn "testing...."
-      printfn "testing...."
-      printfn "testing...."
-      printfn "testing...."
-      printfn "testing...."
+      printn "testing...."
+      printn "testing...."
+      printn "testing...."
+      printn "testing...."
+      printn "testing...."
+      printn "testing...."
+      printn "testing...."
       DllImportSmokeTest.GetLastError() // this tests a call to a pinvoke in tailcall position
    printfn "Testing DllImport: Win32 GetLastError() = %d" (f())
 
@@ -1192,7 +1192,7 @@ let _ =
   if not failures.IsEmpty then (printfn "Test Failed, failures = %A" failures; exit 1) 
 
 do (stdout.WriteLine "Test Passed"; 
-    printf "TEST PASSED OK"; 
+    print "TEST PASSED OK"; 
     exit 0)
 
 

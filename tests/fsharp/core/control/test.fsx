@@ -350,11 +350,11 @@ module SpawnTests =
    let Run() = 
     check "32o8f43kaI: Spawn" 
         (let mutable result = 0
-         Async.Start(async { do printfn "hello 1"
+         Async.Start(async { do printn "hello 1"
                              do! Async.Sleep(30) 
                              do result <- 1 });
          while result = 0 do 
-             printf "."
+             print "."
 #if NETCOREAPP
              Task.Delay(10).Wait()
 #else
@@ -566,7 +566,7 @@ module AsBeginEndTests =
 
     let AsBeginEndTest() = 
         check
-           (sprintf "cvew0-9rn1")
+           ("cvew0-9rn1")
            (let req = AsyncRequest( async { return 2087 } ) 
             let iar = req.BeginAsync(null,null)
             iar.CompletedSynchronously)
@@ -574,63 +574,63 @@ module AsBeginEndTests =
 
 
         check
-           (sprintf "cvew0-9rn2")
+           ("cvew0-9rn2")
            (let req = AsyncRequest( async { return 2087 } ) 
             let iar = req.BeginAsync(null,null)
             iar.IsCompleted)
            true
 
         check
-           (sprintf "cvew0-9rn2-state")
+           ("cvew0-9rn2-state")
            (let req = AsyncRequest( async { return 2087 } ) 
             let iar = req.BeginAsync(null,box 1)
             iar.AsyncState |> unbox<int>)
            1
 
         check
-           (sprintf "cvew0-9rn3")
+           ("cvew0-9rn3")
            (let req = AsyncRequest( async { do! Async.Sleep 100 } ) 
             let iar = req.BeginAsync(null,null)
             iar.IsCompleted)
            false
 
         check
-           (sprintf "cvew0-9rn3-state")
+           ("cvew0-9rn3-state")
            (let req = AsyncRequest( async { do! Async.Sleep 100 } ) 
             let iar = req.BeginAsync(null,box 1)
             iar.AsyncState |> unbox<int>)
            1
 
         check
-           (sprintf "cvew0-9rn4")
+           ("cvew0-9rn4")
            (let req = AsyncRequest( async { do! Async.Sleep 100 } ) 
             let iar = req.BeginAsync(null,null)
             iar.CompletedSynchronously)
            false
 
         check
-           (sprintf "cvew0-9rn5c")
+           ("cvew0-9rn5c")
            (let req = AsyncRequest( async { return 2087 } ) 
             let iar = req.BeginAsync(null,null)
             req.EndAsync(iar))
            2087
 
         check
-           (sprintf "cvew0-9rn5c-1")
+           ("cvew0-9rn5c-1")
            (let req = AsyncRequest1( fun i -> async { return i } ) 
             let iar = req.BeginAsync(2087, null,null)
             req.EndAsync(iar))
            2087
 
         check
-           (sprintf "cvew0-9rn5c-1-state")
+           ("cvew0-9rn5c-1-state")
            (let req = AsyncRequest1( fun i -> async { return i } ) 
             let iar = req.BeginAsync(2087, null,box 1)
             iar.AsyncState |> unbox<int>)
            1
 
         check
-           (sprintf "cvew0-9rn5c-2")
+           ("cvew0-9rn5c-2")
            (let req = AsyncRequest2( fun i j -> async { return i + int j } ) 
             let iar = req.BeginAsync(2087, "1", null,null)
             req.EndAsync(iar))
@@ -638,14 +638,14 @@ module AsBeginEndTests =
 
 
         check
-           (sprintf "cvew0-9rn5c-2-state")
+           ("cvew0-9rn5c-2-state")
            (let req = AsyncRequest2( fun i j -> async { return i + int j } ) 
             let iar = req.BeginAsync(2087, "1", null,box 10)
             iar.AsyncState |> unbox<int>)
            10
 
         check
-           (sprintf "cvew0-9rn5c-3")
+           ("cvew0-9rn5c-3")
            (let req = AsyncRequest3( fun i j k -> async { return i + int j + k} ) 
             let iar = req.BeginAsync(2087, "1", 2, null,null)
             req.EndAsync(iar))
@@ -653,14 +653,14 @@ module AsBeginEndTests =
 
 
         check
-           (sprintf "cvew0-9rn5c-3-state")
+           ("cvew0-9rn5c-3-state")
            (let req = AsyncRequest3( fun i j k -> async { return i + int j + k} ) 
             let iar = req.BeginAsync(2087, "1", 17, null,box "10")
             iar.AsyncState |> unbox<string>)
            "10"
 
         check
-           (sprintf "cvew0-9rn6")
+           ("cvew0-9rn6")
            (let req = AsyncRequest( async { return 2087 } ) 
             let iar = req.BeginAsync(null,null)
             req.EndAsync(iar) |> ignore
@@ -668,7 +668,7 @@ module AsBeginEndTests =
            100
 
         check
-           (sprintf "cvew0-9rn7")
+           ("cvew0-9rn7")
            (let req = AsyncRequest( async { return 2087 } ) 
             let iar = req.BeginAsync(null,null)
             iar.AsyncWaitHandle.WaitOne(100) |> ignore
@@ -676,7 +676,7 @@ module AsBeginEndTests =
            2087
 
         check
-           (sprintf "cvew0-9rn8")
+           ("cvew0-9rn8")
            (let req = AsyncRequest( async { return 2087 } ) 
             let mutable called = 0
             let iar = req.BeginAsync(System.AsyncCallback(fun _ -> called <- 10),null)
@@ -686,7 +686,7 @@ module AsBeginEndTests =
            2097
 
         check
-           (sprintf "cvew0-9rn9")
+           ("cvew0-9rn9")
            (let req = AsyncRequest( async { return 2087 } ) 
             let mutable called = 0
             let iar = req.BeginAsync(System.AsyncCallback(fun iar -> called <- req.EndAsync(iar)),null)
@@ -699,15 +699,15 @@ module AsBeginEndTests =
 
 
         check
-           (sprintf "cvew0-9rnA")
+           ("cvew0-9rnA")
            (let req = AsyncRequest( async { do! Async.SwitchToNewThread()
                                             while true do 
                                                 do! Async.Sleep 10 
                                             return 10 } ) 
             let iar = req.BeginAsync(null,null)
-            printfn "waiting"
+            printn "waiting"
             iar.AsyncWaitHandle.WaitOne(100) |> ignore
-            printfn "cancelling"
+            printn "cancelling"
             req.CancelAsync(iar)
             (try req.EndAsync(iar) with :? System.OperationCanceledException as e -> 100 ))
            100
@@ -720,21 +720,21 @@ check "32o8f43kaO: Cancel a While loop"
     (let count = ref 0
      let res = ref 0
      let asyncGroup = new System.Threading.CancellationTokenSource()
-     Async.Spawn(async { do! async { use! holder = Async.OnCancel (fun msg -> printfn "got cancellation...."; incr res) 
+     Async.Spawn(async { do! async { use! holder = Async.OnCancel (fun msg -> printn "got cancellation...."; incr res) 
                                      while true do
                                          do! Async.Sleep(10) 
-                                         do printfn "in loop..."
+                                         do printn "in loop..."
                                          do count := !count + 1 
-                                     do printfn "exited loop..." } 
-                         do printfn "exited use!..." },
+                                     do printn "exited loop..." } 
+                         do printn "exited use!..." },
                  asyncGroup=asyncGroup);
      while !count = 0 do 
-         do printfn "waiting to enter loop..."
+         do printn "waiting to enter loop..."
          Async.Sleep(10)
      
      asyncGroup.TriggerCancel "cancel"
      while !res= 0 do 
-         do printfn "32o8f43kaP: waiting to for cancellation...."
+         do printn "32o8f43kaP: waiting to for cancellation...."
          Async.Sleep(10)
      !res) 1
 
@@ -743,21 +743,21 @@ check "32o8f43ka2: Cancel a For loop"
     (let count = ref 0
      let res = ref 0
      let asyncGroup = new System.Threading.CancellationTokenSource()
-     Async.Spawn(async { do! async { use! holder = Async.OnCancel (fun msg -> printfn "got cancellation...."; incr res) 
+     Async.Spawn(async { do! async { use! holder = Async.OnCancel (fun msg -> printn "got cancellation...."; incr res) 
                                      for x in Seq.initInfinite (fun i -> i) do
                                          do! Async.Sleep(10) 
-                                         do printfn "in loop..."
+                                         do printn "in loop..."
                                          do count := !count + 1 
-                                     do printfn "exited loop without cancellation!" }
-                         do printfn "exited use without cancellation!" },
+                                     do printn "exited loop without cancellation!" }
+                         do printn "exited use without cancellation!" },
                  asyncGroup=asyncGroup);
      while !count = 0 do 
-         do printfn "waiting to enter loop..."
+         do printn "waiting to enter loop..."
          Async.Sleep(10)
      
      asyncGroup.TriggerCancel "cancel"
      while !res= 0 do 
-         do printfn "32o8f43ka2: waiting to for cancellation...."
+         do printn "32o8f43ka2: waiting to for cancellation...."
          Async.Sleep(10)
      !res) 1
 *)
@@ -768,11 +768,11 @@ module OnCancelTests =
         (let mutable count = 0
          let mutable res = 0
          let asyncGroup = new System.Threading.CancellationTokenSource ()
-         Async.Start(async { use! holder = Async.OnCancel (fun msg -> printfn "got cancellation...."; res <- (res + 1)) 
+         Async.Start(async { use! holder = Async.OnCancel (fun msg -> printn "got cancellation...."; res <- (res + 1)) 
                              do count <- (count + 1)
                              return () }, asyncGroup.Token);
          while count = 0 do 
-             do printfn "waiting to enter cancellation section"
+             do printn "waiting to enter cancellation section"
 #if NETCOREAPP
              Task.Delay(10).Wait()
 #else
@@ -792,11 +792,11 @@ module SyncContextReturnTests =
 
     let rec fakeCtxt = { new System.Threading.SynchronizationContext() with 
                              member x.Post(work,state) = 
-                                 //printfn "Posting..."
+                                 //printn "Posting..."
 
 
                                  System.Threading.ThreadPool.QueueUserWorkItem(System.Threading.WaitCallback(fun _ -> 
-                                     //printfn "Setting..."
+                                     //printn "Setting..."
                                      System.Threading.SynchronizationContext.SetSynchronizationContext fakeCtxt
                                      work.Invoke(state))) |> ignore }
 
@@ -809,7 +809,7 @@ module SyncContextReturnTests =
                 System.Threading.SynchronizationContext.SetSynchronizationContext fakeCtxt
                 return { new System.IDisposable with 
                              member x.Dispose() = 
-                                 printfn "Disposing..."
+                                 printn "Disposing..."
                                  // Set the synchronization context back to its original value
                                  System.Threading.SynchronizationContext.SetSynchronizationContext ctxt }  }
             
@@ -1360,10 +1360,10 @@ module ThreadAbortTests =
                 printfn "res = %d" (bp.PostAndReply(fun reply -> Fetch(reply)))
             ), IsBackground=true)
 
-        printfn "starting..." 
+        printn "starting..." 
         t.Start()
         Async.Sleep(10)
-        printfn "aborting..." 
+        printn "aborting..." 
         t.Abort()
 *)
 #endif
@@ -1474,13 +1474,13 @@ let test4 () =
     test "test4 - future (multi-core)" (r1 = r2)
     printfn "test4 - performance, ratio = %f, expect < 0.8" (float t2.Ticks / float t1.Ticks)
     if t2.Ticks > t1.Ticks * 80L / 100L then
-        printfn "  Warning: performance test failed."
+        printn "  Warning: performance test failed."
 
 *)
 
 // test thread safety (using a lock)
 let test8() =
-    printfn "test8 started"
+    printn "test8 started"
     let syncRoot = System.Object()
     let k = ref 0
     let comp _ = async { return lock syncRoot (fun () -> incr k
@@ -1520,7 +1520,7 @@ let test10() =
         test "test10 - Async.Parallel" (r1 = r2)
         printfn "test10 - performance, ratio = %f, expect < 0.8" (float t2.Ticks / float t1.Ticks)
         if t2.Ticks > t1.Ticks * 80L / 100L then
-            printfn "  Warning: performance test failed."
+            printn "  Warning: performance test failed."
     with
     | e ->
         test "test10 - Async.Parallel" false
@@ -1542,7 +1542,7 @@ let test11() =
     test "test11 - AsyncFuture" (r1 = r2)
     printfn "test11 - performance, ratio = %f, expect < 0.8" (float t2.Ticks / float t1.Ticks)
     if t2.Ticks > t1.Ticks * 80L / 100L then
-        printfn "  Warning: performance test failed."
+        printn "  Warning: performance test failed."
 *)
 
 
@@ -1560,7 +1560,7 @@ let test12() =
         test "test12 - Async.Generate" (r1 = r2)
         printfn "test12 - performance, ratio = %f, expect < 0.8" (float t2.Ticks / float t1.Ticks)
         if t2.Ticks > t1.Ticks * 80L / 100L then
-            printfn "  Warning: performance test failed."
+            printn "  Warning: performance test failed."
     with
     | e ->
         test "test12 - performance" false
@@ -2100,7 +2100,7 @@ let aa =
       exit 1
   else   
       stdout.WriteLine "Test Passed"
-      printf "TEST PASSED OK" ;
+      print "TEST PASSED OK" ;
       exit 0
 #endif
 

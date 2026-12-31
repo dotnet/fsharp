@@ -90,7 +90,7 @@ let meetingPlace chams n = MailboxProcessor.Start(fun (processor : MailboxProces
                 reply.Reply None
                 return! fadingLoop (total - 1)
             else
-                printfn "Done"
+                printn "Done"
         }
     let rec mainLoop curr = 
         async   {

@@ -87,4 +87,4 @@ let code, output, errors = run [ "--validate" ]
 if code <> 0 || not (output.Contains "test projects are accounted for") then
     failwith $"Manifest registration validation failed: {output} {errors}"
 
-printfn "TestSplit command-contract tests passed."
+printn "TestSplit command-contract tests passed."

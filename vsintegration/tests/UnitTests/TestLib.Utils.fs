@@ -82,7 +82,7 @@ module FilesystemHelpers =
             with e ->
                 printfn "failed to delete temp directory %s" dir
                 printfn "  error was %s" e.Message
-                printfn "  ignoring"
+                printn "  ignoring"
         DeleteAll(dir)
         r
 

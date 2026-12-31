@@ -12,6 +12,7 @@
 
     <ItemGroup>
       <PackageReference Include="BenchmarkDotNet" Version="$(BenchmarkDotNetVersion)" />
+      <PackageReference Include="FSharp.Core" Version="$(FSharpCoreShippedPackageVersionValue)" />
       <PackageReference Include="LibGit2Sharp" Version="0.26.2" />
       <PackageReference Include="Microsoft.Data.Analysis" Version="0.19.1" />
       <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="6.0.1" />

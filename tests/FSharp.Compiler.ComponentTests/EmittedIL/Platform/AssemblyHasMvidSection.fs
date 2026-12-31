@@ -14,6 +14,6 @@ let stream = File.OpenRead(pathToDll);
 let mvid = MvidReader.ReadAssemblyMvidOrEmpty(stream)
 
 let message = $"Mvid for {pathToDll} = {mvid}"
-printfn $"{message}"
+printn $"{message}"
 
 if mvid = Guid.Empty then failwith message

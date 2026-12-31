@@ -116,13 +116,13 @@ type Miscellaneous() =
 
     //[<Fact>]
     member public this.AttemptDragAndDrop() =
-        printfn "starting..."
+        printn "starting..."
         let fsproj = "D:\Depot\staging\Test.fsproj"
-        printfn "here1"
+        printn "here1"
         let buildEngine = Utilities.InitializeMsBuildEngine(null)
-        printfn "here2"
+        printn "here2"
         let buildProject = Utilities.InitializeMsBuildProject(buildEngine, fsproj, null)
-        printfn "here3"
+        printn "here3"
         let package = new FSharpProjectPackage()
         let project = new UnitTestingFSharpProjectNode(package)
         //let dte = Package.GetGlobalService(typeof<EnvDTE.DTE>)
@@ -132,13 +132,13 @@ type Miscellaneous() =
         let ivstrk = (new ServiceProvider(VsMocks.mockServiceProvider)).GetService(typeof<SVsTrackProjectDocuments>) :?> IVsTrackProjectDocuments2
         printfn "%A" ivstrk
         project.SetSite(VsMocks.mockServiceProvider) |> ignore
-        printfn "here4"
+        printn "here4"
         project.BuildProject <- buildProject
         let mutable cancelled = 0
         let mutable guid = Guid.NewGuid()
-        printfn "about to load .fsproj"
+        printn "about to load .fsproj"
         project.Load(fsproj, null, null, 2u, &guid, &cancelled)
-        printfn "loaded"
+        printn "loaded"
         let mutable dwEffect = 0u
         let mutable iOleDataObject = null
         let mutable iDropSource = null
@@ -147,7 +147,7 @@ type Miscellaneous() =
         let mutable keyboardState = 1u
         let mutable node = project.FirstChild
         let mutable finished = false
-        printfn "find file..."
+        printn "find file..."
         while not finished do
             match node with
             | :? FSharpFileNode as fileNode ->
@@ -304,17 +304,17 @@ type Miscellaneous() =
                         buildMgrAccessor.EndDesignTimeBuild() |> ValidateOK // this is not a design-time build, but our mock does all the right initialization of the build manager for us, similar to what the system would do in VS for real
                         AssertEqual true success
 
-                    printfn "Building..."
+                    printn "Building..."
                     doBuild "Build"
                     AssertEqual true (File.Exists (Path.Combine(project.ProjectFolder, "bin\\Debug\\Blah.dll")))
-                    printfn "Output files present."
+                    printn "Output files present."
 
                     isCleaning <- true
-                    printfn "Cleaning..."
+                    printn "Cleaning..."
                     doBuild "Clean"
-                    printfn "Finished build-then-clean."
+                    printn "Finished build-then-clean."
                     AssertEqual false (File.Exists (Path.Combine(project.ProjectFolder, "bin\\Debug\\Blah.dll")))
-                    printfn "Files were cleaned."
+                    printn "Files were cleaned."
                 finally
                     buildableCfg.UnadviseBuildStatusCallback(cookie) |> AssertEqual VSConstants.S_OK
         ))
@@ -419,7 +419,7 @@ type Miscellaneous() =
                 let srcFile = (Path.GetDirectoryName projFileName) + "\\" + "foo.fs"
                 File.AppendAllText(srcFile, "let x = 5\n")
                 project.BuildToOutput("Build", vso, null) |> ignore // Build the project using vso as the output logger
-                printfn "Build output:"
+                printn "Build output:"
                 !outputWindowPaneErrors |> Seq.iter (printfn "%s")
                 let expectedRegex = new Regex("\\s*ProjectExt\\[.fsproj\\]")
                 Assert.True(!outputWindowPaneErrors |> List.exists (fun s -> expectedRegex.IsMatch(s)), "did not see expected value in build output")

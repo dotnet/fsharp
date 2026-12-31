@@ -76,7 +76,7 @@ type TestDelegate = delegate of [<OptionalArgument; CallerLineNumber>] line: int
 let f = fun (line: int option) -> 
     match line with
     | Some l -> printf "line: %d" l
-    | None -> printf "no line"
+    | None -> print "no line"
 let d = TestDelegate f
 d.Invoke()"""
         |> compileExeAndRun
@@ -90,8 +90,8 @@ open System.Runtime.InteropServices
 type TestDelegate = delegate of [<OptionalArgument; CallerFilePath>] path: string option -> unit
 let f = fun (path: string option) -> 
     match path with
-    | Some p -> printf "has path"
-    | None -> printf "no path"
+    | Some p -> print "has path"
+    | None -> print "no path"
 let d = TestDelegate f
 d.Invoke()"""
         |> compileExeAndRun
@@ -105,8 +105,8 @@ open System.Runtime.InteropServices
 type TestDelegate = delegate of [<OptionalArgument; CallerMemberName>] memberName: string option -> unit
 let f = fun (memberName: string option) -> 
     match memberName with
-    | Some m -> printf "has member"
-    | None -> printf "no member"
+    | Some m -> print "has member"
+    | None -> print "no member"
 let d = TestDelegate f
 d.Invoke()"""
         |> compileExeAndRun
@@ -119,8 +119,8 @@ d.Invoke()"""
 let f = fun (x: int option option) -> 
     match x with
     | Some (Some v) -> printfn "value: %d" v
-    | Some None -> printfn "inner none"
-    | None -> printfn "outer none"
+    | Some None -> printn "inner none"
+    | None -> printn "outer none"
 let d = TestDelegate f
 d.Invoke(Some (Some 42))
 d.Invoke(Some None)

@@ -1247,7 +1247,7 @@ type Foo = class end
                     "Program"
                     """
 module RunMe
-printfn "Hello"
+printn "Hello"
 """
                     Set.empty
             ]

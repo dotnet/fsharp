@@ -107,5 +107,5 @@ let _ =
   let x = Class1()
   x.RunTests()
   System.Console.WriteLine "Test Passed"; 
-  printf "TEST PASSED OK" 
+  print "TEST PASSED OK" 
   exit 0

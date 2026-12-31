@@ -55,12 +55,12 @@ if IntPtr.Size = 8 then   // we don't use System.Environment.Is64BitOperatingSys
     test1()
     test2()
 #else
-    printfn "Did nothing"
+    printn "Did nothing"
     ()
 #endif
 else
 #if AMD64
-    printfn "Did nothing"
+    printn "Did nothing"
     ()
 #else
     test1()

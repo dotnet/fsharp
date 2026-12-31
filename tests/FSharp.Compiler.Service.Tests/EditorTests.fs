@@ -267,7 +267,7 @@ let date = System.DateTime.Now.ToString().PadRight(25)
 [<Fact>]
 let ``Expression typing test`` () =
 
-    printfn "------ Expression typing test -----------------"
+    printn "------ Expression typing test -----------------"
     // Split the input & define file name
     let inputLines = input3.Split('\n')
     let file = "/home/user/Test.fsx"

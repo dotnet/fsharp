@@ -20,7 +20,7 @@ module utf8output =
 
         Console.OutputEncoding <- encoding
 
-        Fs """printfn "Hello world" """
+        Fs """printn "Hello world" """
         |> asExe
         |> withOptionsString "--utf8output"
         |> compile
@@ -39,7 +39,7 @@ module utf8output =
 
         Console.OutputEncoding <- encoding
 
-        Fsx """printfn "Hello world" """
+        Fsx """printn "Hello world" """
         |> withOptionsString "--utf8output"
         |> runFsi
         |> shouldSucceed

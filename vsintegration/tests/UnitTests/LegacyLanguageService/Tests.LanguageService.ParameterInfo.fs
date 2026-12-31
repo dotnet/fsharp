@@ -335,7 +335,7 @@ We really need to rewrite some code paths here to use the real parse tree rather
                         + indent + p + Environment.NewLine
                         + testLine + Environment.NewLine
                         + indent + s
-            printfn "-----------------"
+            printn "-----------------"
             printfn "%s" allText
             this.TestParameterInfoLocationOfParams (allText, markAtEOF=needMarkAtEnd, ?additionalReferenceAssemblies=additionalReferenceAssemblies)
         )

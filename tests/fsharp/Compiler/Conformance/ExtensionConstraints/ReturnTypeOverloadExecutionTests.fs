@@ -70,7 +70,7 @@ if r7 <> "7m" then failwith $"Expected '7m', got '{r7}'"
 
 [<EntryPoint>]
 let main _ =
-    printfn "return-type-directed overloading executed"
+    printn "return-type-directed overloading executed"
     0
 """
         |> asExe

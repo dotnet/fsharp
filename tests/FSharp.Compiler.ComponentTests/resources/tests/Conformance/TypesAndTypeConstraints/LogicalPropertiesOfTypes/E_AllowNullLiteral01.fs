@@ -7,7 +7,7 @@ type Foo() =
 
 let printFoo (x : Foo) =
     match x with
-    | null -> printfn "Foo is null!"
+    | null -> printn "Foo is null!"
     | f    -> printfn "Foo has value %d" f.Value
 
 exit 1

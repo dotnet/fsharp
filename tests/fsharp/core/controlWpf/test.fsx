@@ -24,11 +24,11 @@ async {
             |   e -> return ()
         }
     if not (System.Threading.Thread.CurrentThread.Equals(thread)) then
-        printfn "Test Failed"
+        printn "Test Failed"
         app.Shutdown(128)
     else
-        printf "TEST PASSED OK" 
-        printf "TEST PASSED OK" ;
+        print "TEST PASSED OK" 
+        print "TEST PASSED OK" ;
         app.Shutdown(0)
 } |> Async.StartImmediate
 

@@ -9,7 +9,7 @@
 [<EntryPoint>]
 let main (args : string[]) =
 
-   printfn "Hello, World"
+   printn "Hello, World"
 
    // Error, must return an int!
    ()

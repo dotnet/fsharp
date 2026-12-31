@@ -49,9 +49,9 @@ let testBindingPatterns() =
     let undisposed = constructed - disposed
 
     if not undisposed.IsEmpty then
-        printfn $"Undisposed instances: %A{undisposed}"
+        printn $"Undisposed instances: %A{undisposed}"
         failwithf "Not all disposables were properly disposed"
     else
-        printfn $"Success! All %d{constructed.Count} disposables were properly disposed"
+        printn $"Success! All %d{constructed.Count} disposables were properly disposed"
 
 testBindingPatterns()

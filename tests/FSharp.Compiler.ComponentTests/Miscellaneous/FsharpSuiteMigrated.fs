@@ -50,7 +50,7 @@ module ScriptRunner =
                     failwith $"Results looked correct, but 'TEST PASSED OK' was not printed."
 
         | _ ->
-            printfn $"Cannot process %A{cu}"
+            printn $"Cannot process %A{cu}"
             failwith $"Compilation unit other than fsharp is not supported."
 
 /// This test file was created by porting over (slower) FsharpSuite.Tests

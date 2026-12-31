@@ -4814,7 +4814,7 @@ and GenApp (cenv: cenv) cgbuf eenv (f, fty, tyargs, curriedArgs, m) sequel =
             CG.EmitInstr cgbuf (pop 0) (Push [ g.iltyp_RuntimeMethodHandle ]) i
 
         | _ ->
-            System.Diagnostics.Debug.Assert(false, sprintf "Break for invalid methodhandleof argument expression")
+            System.Diagnostics.Debug.Assert(false, "Break for invalid methodhandleof argument expression")
             //System.Diagnostics.Debugger.Break()
             errorR (Error(FSComp.SR.ilxgenUnexpectedArgumentToMethodHandleOfDuringCodegen (), m))
 
@@ -12796,13 +12796,13 @@ and GenTypeDef cenv mgbuf lazyInitInfo eenv m (tycon: Tycon) : ILTypeRef option 
 
                             yield ilMethodDef.WithSpecialName |> AddNonUserCompilerGeneratedAttribs g
                         | None, _ ->
-                            //printfn "sprintf not found"
+                            //printn "sprintf not found"
                             ()
                         | _, None ->
-                            //printfn "new format not found"
+                            //printn "new format not found"
                             ()
                         | _ ->
-                            //printfn "neither found, or non-method"
+                            //printn "neither found, or non-method"
                             ()
 
                     // Build record constructors and the funky methods that go with records and delegate types.

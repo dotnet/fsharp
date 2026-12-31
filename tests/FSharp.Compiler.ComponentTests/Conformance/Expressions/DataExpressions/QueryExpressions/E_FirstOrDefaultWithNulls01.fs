@@ -11,4 +11,4 @@ let product789 =
         where (p.ProductID = 789)
         headOrDefault
     }
-if product789 <> null then printfn "product789 failed"; exit 1
+if product789 <> null then printn "product789 failed"; exit 1

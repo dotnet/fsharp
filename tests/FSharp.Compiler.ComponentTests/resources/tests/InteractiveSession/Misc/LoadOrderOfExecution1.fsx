@@ -1,2 +1,2 @@
 // #NoMT #FSI 
-printfn "let f x = x + 1"
+printn "let f x = x + 1"

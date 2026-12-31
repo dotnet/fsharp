@@ -21,7 +21,7 @@ module langversion =
         let expected =
             $"Language version '{version}' is out of support. The last compatible SDK feature band is .NET SDK 10.0.1xx. Download it at https://dotnet.microsoft.com/en-us/download/dotnet/10.0."
 
-        FSharp """printfn "Hello, World" """
+        FSharp """printn "Hello, World" """
         |> asExe
         |> withOptions [$"--langversion:{version}"]
         |> compile
@@ -34,7 +34,7 @@ module langversion =
     [<InlineData("default")>]
     [<InlineData("latest")>]
     let ``fsc langversion supports named selectors`` (version: string) =
-        FSharp """printfn "Hello, World" """
+        FSharp """printn "Hello, World" """
         |> asExe
         |> withOptions [$"--langversion:{version}"]
         |> compile
@@ -44,7 +44,7 @@ module langversion =
     [<Fact>]
     let ``fsc langversion is case-insensitive - --langversion:pRevIew``() =
         FSharp """
-printfn "Hello, World"
+printn "Hello, World"
         """
         |> asExe
         |> withOptions ["--langversion:pRevIew"]
@@ -55,7 +55,7 @@ printfn "Hello, World"
     [<Fact>]
     let ``fsi langversion is case-insensitive - --langversion:pRevIew``() =
         FSharp """
-printfn "Hello, World"
+printn "Hello, World"
         """
         |> asFsx
         |> withOptions ["--langversion:pRevIew"]
@@ -66,7 +66,7 @@ printfn "Hello, World"
     [<Fact>]
     let ``fsc langversion is case-insensitive - --langversion:laTestmaJor``() =
         FSharp """
-printfn "Hello, World"
+printn "Hello, World"
         """
         |> asExe
         |> withOptions ["--langversion:laTestmaJor"]
@@ -77,7 +77,7 @@ printfn "Hello, World"
     [<Fact>]
     let ``fsi langversion is case-insensitive - --langversion:laTestmaJor``() =
         FSharp """
-printfn "Hello, World"
+printn "Hello, World"
         """
         |> asFsx
         |> withOptions ["--langversion:laTestmaJor"]
@@ -88,7 +88,7 @@ printfn "Hello, World"
     [<Fact>]
     let ``fsc langversion supports simple version number - --langversion:8``() =
         FSharp """
-    printfn "Hello, World"
+    printn "Hello, World"
         """
         |> asExe
         |> withOptions ["--langversion:8"]
@@ -99,7 +99,7 @@ printfn "Hello, World"
     [<Fact>]
     let ``fsc langversion supports full version number - --langversion:8_0``() =
         FSharp """
-    printfn "Hello, World"
+    printn "Hello, World"
         """
         |> asExe
         |> withOptions ["--langversion:8.0"]
@@ -110,7 +110,7 @@ printfn "Hello, World"
     [<Fact>]
     let ``fsc langversion supports full version number - --langversion:4``() =
         FSharp """
-    printfn "Hello, World"
+    printn "Hello, World"
         """
         |> asExe
         |> withOptions ["--langversion:4"]
@@ -123,7 +123,7 @@ printfn "Hello, World"
     [<Fact>]
     let ``fsc langversion fails with invalid version number - --langversion:4_1 which never existed``() =
         FSharp """
-    printfn "Hello, World"
+    printn "Hello, World"
         """
         |> asExe
         |> withOptions ["--langversion:4.1"]

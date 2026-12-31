@@ -478,7 +478,7 @@ let ``Test multi project symbols should pick up changes in dependent projects`` 
     xSymbolUse.IsSome |> shouldEqual true
     let xSymbol = xSymbolUse.Value.Symbol
 
-    printfn "Symbol found. Checking symbol uses in another project..."
+    printn "Symbol found. Checking symbol uses in another project..."
 
     let proj2options = multiProjectDirty2.GetOptions()
 

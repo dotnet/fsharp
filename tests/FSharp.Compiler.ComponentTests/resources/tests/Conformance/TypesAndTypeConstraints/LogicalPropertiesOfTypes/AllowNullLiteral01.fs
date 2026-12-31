@@ -9,7 +9,7 @@ type Foo(x : int) =
 let fooArray = [| (null : Foo); new Foo(42) |]
 let fooList  = [  (null : Foo); new Foo(52)  ]
 
-fooArray |> Array.iter (function null -> printfn "null" | x -> printfn "Foo(%d)" x.Value)
-fooList  |> List.iter  (function null -> printfn "null" | x -> printfn "Foo(%d)" x.Value)
+fooArray |> Array.iter (function null -> printn "null" | x -> printfn "Foo(%d)" x.Value)
+fooList  |> List.iter  (function null -> printn "null" | x -> printfn "Foo(%d)" x.Value)
 
 exit 0

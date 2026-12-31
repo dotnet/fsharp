@@ -8,10 +8,10 @@
 open FSharp.Data
 type Auth = JsonProvider<"""{ "test": 1 }""">
 let auth = Auth.Parse("""{ "test": 1 }""")
-printfn $"{auth.Test}"
+printn $"{auth.Test}"
 
 // This is a compilation test, not a lot actually happens in the test
 do (System.Console.Out.WriteLine "Test Passed"; 
-    printf "TEST PASSED OK" ; 
+    print "TEST PASSED OK" ; 
     exit 0)
 

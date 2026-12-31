@@ -8,4 +8,4 @@ let foo =
     try
         assert(false)
     with
-        | :? Microsoft.FSharp.Core.AssertionFailureException -> printfn "Exception Caught!"
+        | :? Microsoft.FSharp.Core.AssertionFailureException -> printn "Exception Caught!"

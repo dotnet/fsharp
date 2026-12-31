@@ -61,10 +61,10 @@ module ``no compilation warning on user-defined let in task`` =
     let makeTask () = 
         task { 
             let f x = 
-                printfn "ewcvw"
-                printfn "ewcvw"
-                printfn "ewcvw"
-                printfn "ewcvw"
+                printn "ewcvw"
+                printn "ewcvw"
+                printn "ewcvw"
+                printn "ewcvw"
                 1
             return f 1
         }

@@ -180,7 +180,7 @@ let projectContext = checkFileResults.ProjectContext
     
 for assembly in projectContext.GetReferencedAssemblies() do
     match assembly.FileName with 
-    | None -> printfn "compilation referenced an assembly without a file" 
+    | None -> printn "compilation referenced an assembly without a file" 
     | Some s -> printfn "compilation references assembly '%s'" s
     
 
@@ -225,9 +225,9 @@ Now look at the results:
 
 let assemblySig = projectResults.AssemblySignature
     
-printfn $"#entities = {assemblySig.Entities.Count}" // 1
-printfn $"namespace = {assemblySig.Entities.[0].Namespace}"  // one entity
-printfn $"entity name = {assemblySig.Entities.[0].DisplayName}" // "Tmp28D0"
-printfn $"#members = {assemblySig.Entities.[0].MembersFunctionsAndValues.Count}" // 1 
-printfn $"member name = {assemblySig.Entities.[0].MembersFunctionsAndValues.[0].DisplayName}" // "foo" 
+printn $"#entities = {assemblySig.Entities.Count}" // 1
+printn $"namespace = {assemblySig.Entities.[0].Namespace}"  // one entity
+printn $"entity name = {assemblySig.Entities.[0].DisplayName}" // "Tmp28D0"
+printn $"#members = {assemblySig.Entities.[0].MembersFunctionsAndValues.Count}" // 1 
+printn $"member name = {assemblySig.Entities.[0].MembersFunctionsAndValues.[0].DisplayName}" // "foo" 
     

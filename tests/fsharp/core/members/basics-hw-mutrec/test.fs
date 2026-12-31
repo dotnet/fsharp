@@ -37,6 +37,6 @@ module StaticInitializerTest3 =
 let _ =
   if not failures.Value.IsEmpty then (eprintfn "Test Failed, failures = %A" failures.Value; exit 1)
   else (stdout.WriteLine "Test Passed";
-        printf "TEST PASSED OK";
+        print "TEST PASSED OK";
         exit 0)
 

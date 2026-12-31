@@ -75,5 +75,5 @@ module TestOverloadsWithSrtpThatDoResolve3 =
 
     let v4 = f4 [ 1 ]
 
-printfn "test completed"
+printn "test completed"
 exit 0

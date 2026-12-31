@@ -32,4 +32,4 @@ let h =
         | 10 -> 10
     @@>
 
-printfn "Finished"
+printn "Finished"

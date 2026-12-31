@@ -4,5 +4,5 @@ let f = function
     | [] -> 0
     | (_ :: _) & _ -> 0
 
-printfn "test completed"
+printn "test completed"
 exit 0

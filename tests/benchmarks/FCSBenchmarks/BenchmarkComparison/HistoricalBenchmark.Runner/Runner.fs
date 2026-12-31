@@ -35,14 +35,14 @@ module Utils =
         info.CreateNoWindow <- true
         envVariables
         |> List.iter (info.EnvironmentVariables.Add)
-        printfn $"Running '{name} {args}' in '{workingDir}'"
+        printn $"Running '{name} {args}' in '{workingDir}'"
         let p = Process.Start(info)
         let o = p.StandardOutput.ReadToEnd()
         let errors = p.StandardError.ReadToEnd()
         p.WaitForExit()
         if p.ExitCode <> 0 then
             let msg = $"Process {name} {args} failed: {errors}."
-            printfn $"{msg}. Its full output: {o}"
+            printn $"{msg}. Its full output: {o}"
             failwith msg
 
 module Build =
@@ -143,7 +143,7 @@ module NuGet =
         |> ignore
 
     let resolvePackageRevision (v : NuGetVersion) =
-        printfn $"Downloading FCS package version {v} to find out its revision"
+        printn $"Downloading FCS package version {v} to find out its revision"
         downloadPackage v
         let settings = Settings.LoadDefaultSettings(null)
         let globalPackagesFolder = SettingsUtility.GetGlobalPackagesFolder(settings)
@@ -207,7 +207,7 @@ module Git =
     open LibGit2Sharp
 
     let clone (path : string) : Repository =
-        printfn $"Fetching 'dotnet/fsharp.git' in '{path}'..."
+        printn $"Fetching 'dotnet/fsharp.git' in '{path}'..."
         Repository.Init(path) |> ignore
         let repo = new Repository(path)
         let remote = repo.Network.Remotes.Add("origin", "https://github.com/dotnet/fsharp.git")
@@ -215,7 +215,7 @@ module Git =
         repo
 
     let checkout (commit : string) (repo : Repository) : unit =
-        printfn $"Checkout {commit} in {repo.Info.Path}"
+        printn $"Checkout {commit} in {repo.Info.Path}"
         Commands.Checkout(repo, commit) |> ignore
 
     let revisionDir (baseDir : string) (revision : string) =
@@ -224,12 +224,12 @@ module Git =
     let prepareRevisionCheckout (baseDir : string) (revision : string) =
         let dir = revisionDir baseDir revision
         if Repository.IsValid dir |> not then
-            printfn $"Checking out revision {revision} in {dir}"
+            printn $"Checking out revision {revision} in {dir}"
             try Directory.Delete dir with _ -> ()
             use repo = clone dir
             checkout revision repo
         else
-            printfn $"{revision} already checked out in {dir}"
+            printn $"{revision} already checked out in {dir}"
 
     let private fcsDllPath (checkoutDir : string) =
         Path.Combine(checkoutDir, "artifacts/bin/FSharp.Compiler.Service/Release/netstandard2.0/FSharp.Compiler.Service.dll")
@@ -243,10 +243,10 @@ module Git =
     let private prepareRevisionBuild (checkoutsBaseDir : string) (revision : string) =
         let dir = revisionDir checkoutsBaseDir revision
         if checkoutContainsBuiltFcs dir |> not then
-            printfn $"'{fcsDllPath dir}' doesn't exist - building revision {revision} in {dir}..."
+            printn $"'{fcsDllPath dir}' doesn't exist - building revision {revision} in {dir}..."
             Build.buildFCS dir
         else
-            printfn $"{revision} already built in {dir}"
+            printn $"{revision} already built in {dir}"
 
     let checkoutAndBuild (checkoutsBaseDir : string) (revision : string) =
         prepareRevisionCheckout checkoutsBaseDir revision
@@ -270,7 +270,7 @@ module Git =
     let excludeBadCommits (badCommits : string list) (commits : Commit list) =
         let knownBadCommits = badCommits
         let goodCommits = commits |> List.filter (fun c -> knownBadCommits |> List.contains c.Sha |> not)
-        printfn $"Resolved {goodCommits.Length} valid commits out of {goodCommits.Length}"
+        printn $"Resolved {goodCommits.Length} valid commits out of {goodCommits.Length}"
         goodCommits
 
     let benchmark (checkoutsBaseDir : string) (bdnOutputDir : string) (commitHash: string) =
@@ -279,7 +279,7 @@ module Git =
         let fcsDll = fcsDllPath root
         let fsharpCoreDll = fsharpCoreDllPath root
 
-        printfn $"Benchmarking revision {commitHash}, fcsDllPath={fcsDll} fsharpCoreDll={fsharpCoreDll}"
+        printn $"Benchmarking revision {commitHash}, fcsDllPath={fcsDll} fsharpCoreDll={fsharpCoreDll}"
         if File.Exists(fcsDll) |> not then
             failwith $"{fcsDll} doesn't exist"
         if File.Exists(fsharpCoreDll) |> not then
@@ -357,11 +357,11 @@ module Runner =
         Chart.combine([meanLine;allocatedLine])
 
     let exportEntriesAsJson (path : string) (entries : Run list) =
-        printfn $"Saving {entries.Length} aggregate results as JSON in {path}"
+        printn $"Saving {entries.Length} aggregate results as JSON in {path}"
         File.WriteAllText(path, JsonConvert.SerializeObject(entries, Formatting.Indented))
 
     let exportEntriesAsCsv (path : string) (entries : Run list) =
-        printfn $"Saving {entries.Length} aggregate results as CSV in {path}"
+        printn $"Saving {entries.Length} aggregate results as CSV in {path}"
         let header = "Version,MeanS,AllocatedMB"
         let csv =
             entries
@@ -381,7 +381,7 @@ module Runner =
         exportEntriesAsCsv (pathWithoutExtension + ".csv") entries
         let chart = makeChart entries
         let htmlPath = pathWithoutExtension + ".html"
-        printfn $"Saving chart for {entries.Length} results as HTML in {htmlPath}"
+        printn $"Saving chart for {entries.Length} results as HTML in {htmlPath}"
         Chart.saveHtml (htmlPath, false) chart
         chart
 
@@ -417,10 +417,10 @@ module Runner =
     let benchmark (config : RunConfig) (version : FCSVersion) =
         let outputDir = getBdnArtifactDir (bdnBaseDir config) version
         if bdnResultExists config version then
-            printfn $"Benchmark result for '{version}' already exists in: {outputDir}"
+            printn $"Benchmark result for '{version}' already exists in: {outputDir}"
             Ok ()
         else
-            printfn $"Benchmarking '{version}' - output dir: {outputDir}"
+            printn $"Benchmarking '{version}' - output dir: {outputDir}"
             try
                 match version with
                 | FCSVersion.Local ->
@@ -429,10 +429,10 @@ module Runner =
                     Git.benchmark config.CheckoutBaseDir outputDir revision
                 | FCSVersion.NuGet version ->
                     NuGet.benchmark outputDir version
-                printfn $"Benchmarking '{version}' done"
+                printn $"Benchmarking '{version}' done"
                 Ok ()
             with e ->
-                printfn $"Failed to benchmark {version}: {e.Message}"
+                printn $"Failed to benchmark {version}: {e.Message}"
                 e.Message|> Error
 
     let loadResultsFromDisk (config : RunConfig) (v : FCSVersion) =
@@ -449,21 +449,21 @@ module Runner =
 
     /// Prepare version but don't run any benchmarks
     let prepareVersion (config : RunConfig) (version : FCSVersion) =
-        printfn $"*** Preparing version {version}"
+        printn $"*** Preparing version {version}"
         match version with
         | FCSVersion.Git revision ->
             async {
                 try
                     Git.checkoutAndBuild config.CheckoutBaseDir revision
                 with e ->
-                    printfn $"*** {nameof(Git.prepareRevisionCheckout)} {revision} failed: {e.Message}"
+                    printn $"*** {nameof(Git.prepareRevisionCheckout)} {revision} failed: {e.Message}"
             }
             |> Some
         | FCSVersion.Local
         | FCSVersion.NuGet _ -> None
 
     let prepareVersions (config : RunConfig) (parallelism : int) (versions : FCSVersion list) =
-        printfn $"Preparing {versions.Length} versions"
+        printn $"Preparing {versions.Length} versions"
         versions
         |> List.choose (prepareVersion config)
         |> List.toArray
@@ -472,19 +472,19 @@ module Runner =
         |> ignore
 
     let runAll (config : RunConfig) (versions : FCSVersion list) =
-        printfn $"*** Preparing and running benchmarks for the following {versions.Length} versions:"
-        versions |> List.iter (fun v -> printfn $"- {v}")
+        printn $"*** Preparing and running benchmarks for the following {versions.Length} versions:"
+        versions |> List.iter (fun v -> printn $"- {v}")
         prepareVersions config config.Parallelism versions
         let found, notFound = versions |> List.partition (bdnResultExists config)
-        printfn $"*** {found.Length}/{versions.Length} versions have existing benchmark results - will only run benchmarks for the remaining {notFound.Length}"
+        printn $"*** {found.Length}/{versions.Length} versions have existing benchmark results - will only run benchmarks for the remaining {notFound.Length}"
         let results =
             versions
             |> List.mapi (fun i v ->
-                printfn $"*** Benchmark {v} [{i+1}/{versions.Length}]"
+                printn $"*** Benchmark {v} [{i+1}/{versions.Length}]"
                 v, benchmark config v
             )
             |> List.choose (function (v, Ok()) -> Some v | _ -> None)
             |> List.map (loadResultsFromDisk config)
             |> List.choose (function Ok run -> Some run | _ -> None)
-        printfn $"*** After running benchmarks {results.Length} reports are now available - exporting to files and showing a chart."
+        printn $"*** After running benchmarks {results.Length} reports are now available - exporting to files and showing a chart."
         exportEntries config results

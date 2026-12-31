@@ -36,7 +36,7 @@ let cwd = System.Environment.CurrentDirectory |> System.IO.DirectoryInfo
 
 let _toolsPath = Init.init cwd None
 
-printfn "Cracking project options...."
+printn "Cracking project options...."
 let opts =
     match ProjectLoader.getProjectInfo projectFile [] BinaryLogGeneration.Off [] with 
     | Result.Ok res -> res
@@ -46,10 +46,10 @@ let checker = FSharpChecker.Create()
 
 let checkerOpts = checker.GetProjectOptionsFromCommandLineArgs(projectFile, [| yield! opts.SourceFiles; yield! opts.OtherOptions  |] )
 
-printfn "Checking project...."
+printn "Checking project...."
 let results = checker.ParseAndCheckProject(checkerOpts) |> Async.RunSynchronously
 
-printfn "Grouping symbol uses...."
+printn "Grouping symbol uses...."
 let symbols = results.GetAllUsesOfAllSymbols()
 
 let rec stripTy (ty: FSharpType) = 

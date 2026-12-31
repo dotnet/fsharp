@@ -28,7 +28,7 @@ module UnionTestsWithSignature =
           exit 1
       else
           stdout.WriteLine "Test Passed"
-          printf "TEST PASSED OK" ;
+          print "TEST PASSED OK" ;
           exit 0
 #endif
 
