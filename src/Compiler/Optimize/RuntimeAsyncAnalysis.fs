@@ -418,15 +418,16 @@ let private analyzeRuntimeAsyncExpr (g: TcGlobals) expr =
 
         | Expr.StaticOptimization(_, expr1, expr2, _) -> mergeRuntimeAsyncFlowSummaries (analyzeExpr expr1) (analyzeExpr expr2)
 
-        | Expr.Quote(_, splices, _, _, _) ->
-            let analyzeSplices (_, _, exprs, _) =
-                exprs
+        | Expr.Quote(quotedExpr, dataCell, _, _, _) ->
+            let analyzeSplices splices =
+                splices
                 |> List.map analyzeExpr
-                |> List.fold mergeRuntimeAsyncFlowSummaries emptyRuntimeAsyncFlowSummary
+                |> List.fold sequenceRuntimeAsyncFlowSummaries emptyRuntimeAsyncFlowSummary
 
-            match splices.Value with
-            | None -> emptyRuntimeAsyncFlowSummary
-            | Some(data1, data2) -> mergeRuntimeAsyncFlowSummaries (analyzeSplices data1) (analyzeSplices data2)
+            match dataCell.Value with
+            | None -> CollectSplices g quotedExpr |> analyzeSplices
+            | Some((_, _, splices1, _), (_, _, splices2, _)) ->
+                mergeRuntimeAsyncFlowSummaries (analyzeSplices splices1) (analyzeSplices splices2)
 
         | Expr.Link eref -> analyzeExpr eref.Value
 

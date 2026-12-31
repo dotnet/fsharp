@@ -106,11 +106,40 @@ let ExistsExpr (predicate: Expr -> bool) expr =
 
     FoldExpr folder false expr
 
+let rec private collectDecisionTree recurseF (targets: DecisionTreeTarget array) splices tree =
+    let collectTree = collectDecisionTree recurseF targets
+
+    match tree with
+    | TDSwitch(test, cases, defaultTree, _) ->
+        let splices = Option.fold collectTree splices defaultTree
+
+        (cases, splices)
+        ||> List.foldBack (fun (TCase(_, tree)) splices -> collectTree (recurseF splices test) tree)
+    | TDSuccess(args, targetNum) -> List.fold recurseF (recurseF splices targets[targetNum].TargetExpression) args
+    | TDBind(binding, rest) -> collectTree (recurseF splices binding.Expr) rest
+
+let CollectSplices (g: TcGlobals) quotedExpr =
+    let folder =
+        { ExprFolder0 with
+            exprIntercept =
+                fun recurseF noInterceptF splices expr ->
+                    match expr with
+                    | Expr.App(InnerExprPat(Expr.Val(vref, _, _)), _, _, splice :: quotedArgs, _) when g.isSpliceOperator vref ->
+                        List.fold recurseF (splice :: splices) quotedArgs
+                    | Expr.Match(_, _, tree, targets, _, _) -> collectDecisionTree recurseF targets splices tree
+                    | Expr.LetRec(bindings, body, _, _) ->
+                        (recurseF splices body, bindings)
+                        ||> List.fold (fun splices binding -> recurseF splices binding.Expr)
+                    | _ -> noInterceptF splices expr
+        }
+
+    FoldExpr folder [] quotedExpr |> List.rev
+
 let ContainsSuspensionOutsideMarkers (g: TcGlobals) expr =
     let folder =
         { ExprFolder0 with
             exprIntercept =
-                fun _ noInterceptF acc expr ->
+                fun recurseF noInterceptF acc expr ->
                     if acc then
                         true
                     elif
@@ -120,7 +149,11 @@ let ContainsSuspensionOutsideMarkers (g: TcGlobals) expr =
                         false
                     else
                         match expr with
-                        | Expr.Quote _ -> false
+                        | Expr.Quote(quotedExpr, dataCell, _, _, _) ->
+                            match dataCell.Value with
+                            | Some((_, _, splices, _), _) -> splices
+                            | None -> CollectSplices g quotedExpr
+                            |> List.fold recurseF false
                         | _ -> IsRuntimeAsyncSuspensionExpr g expr || noInterceptF acc expr
         }
 
