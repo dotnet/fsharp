@@ -342,7 +342,6 @@ let private consumers () =
           "exists after a record select, a member of the record that gives the record itself"
           (fun db -> query { for c in db.Customers do select { SelfN = c.Id } into p; exists (obj.ReferenceEquals(p.Identity, p.Identity)) })
           (fun _ -> true)
-      |> Scenario.violating [| Violation.ReadsUnnamedMember "SelfRecord" |]
 
       Scenario.value
           "exists after a record select, a struct in it with a tuple in it compared with itself"
@@ -353,7 +352,6 @@ let private consumers () =
                   exists (obj.ReferenceEquals(pairOf p.Wrapped, pairOf p.Wrapped))
               })
           (fun _ -> true)
-      |> Scenario.violating [| Violation.ReadsUnnamedMember "StructHolder" |]
 
       // Copies of a struct hold the same objects
       Scenario.value
@@ -376,7 +374,6 @@ let private consumers () =
                   exists (obj.ReferenceEquals(orders, orders))
               })
           (fun _ -> true)
-      |> Scenario.violating [| Violation.ReadsUnnamedMember "Tuple`2" |]
 
       // The groups of a nested query are built anew from the groups of the provider, like its tuples
       Scenario.value
@@ -388,7 +385,7 @@ let private consumers () =
                   exists (obj.ReferenceEquals(groups, groups))
               })
           (fun _ -> true)
-      |> Scenario.violating [| Violation.RuntimeHelperCall "new Grouping`2"; Violation.ReadsUnnamedMember "Tuple`2" |]
+      |> Scenario.violating [| Violation.RuntimeHelperCall "new Grouping`2" |]
 
       Scenario.value
           "exists with a nested query of struct tuples, the nested query compared with itself"
@@ -399,7 +396,6 @@ let private consumers () =
                   exists (obj.ReferenceEquals(orders, orders))
               })
           (fun _ -> true)
-      |> Scenario.violating [| Violation.ReadsUnnamedMember "Tuple`2" |]
 
       Scenario.value
           "all after a tuple select, the tuple compared with itself"
@@ -415,7 +411,6 @@ let private consumers () =
                   sumBy (if obj.ReferenceEquals(t.Item2, t.Item2) then 1 else 0)
               })
           (fun data -> data.Customers.Length)
-      |> Scenario.violating [| Violation.ReadsUnnamedMember "Tuple`2" |]
 
       Scenario.value
           "exists after a tuple select"
