@@ -10,6 +10,9 @@ type Cancellable =
     static member HasCancellationToken: bool
     static member Token: CancellationToken
 
+    /// The token of the enclosing computation, or CancellationToken.None.
+    static member internal AmbientToken: CancellationToken
+
     static member CheckAndThrow: unit -> unit
     static member TryCheckAndThrow: unit -> unit
 
@@ -40,6 +43,9 @@ module internal Cancellable =
     /// Run the computation in a mode where it may not be cancelled. The computation never results in a
     /// ValueOrCancelled.Cancelled.
     val runWithoutCancellation: comp: Cancellable<'T> -> 'T
+
+    /// Run the computation with the token of the enclosing computation, if any; raises OperationCanceledException when it is cancelled.
+    val runWithAmbientToken: comp: Cancellable<'T> -> 'T
 
     /// Bind the cancellation token associated with the computation
     val token: unit -> Cancellable<CancellationToken>

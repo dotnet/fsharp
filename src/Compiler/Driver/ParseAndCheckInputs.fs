@@ -1368,7 +1368,7 @@ let CheckOneInputEntry (ctok, checkForErrors, tcConfig: TcConfig, tcImports, tcG
 
         return! CheckOneInput(checkForErrors, tcConfig, tcImports, tcGlobals, prefixPathOpt, TcResultsSink.NoSink, tcState, input)
     }
-    |> Cancellable.runWithoutCancellation
+    |> Cancellable.runWithAmbientToken
 
 /// Finish checking multiple files (or one interactive entry into F# Interactive)
 let CheckMultipleInputsFinish (results, tcState: TcState) =
@@ -1760,7 +1760,7 @@ let CheckMultipleInputsUsingGraphMode
             ParsedInput list
     )
     : FinalFileResult list * TcState =
-    use cts = new CancellationTokenSource()
+    use cts = CancellationTokenSource.CreateLinkedTokenSource Cancellable.AmbientToken
 
     let sourceFiles: FileInProject array =
         inputs
@@ -1842,7 +1842,7 @@ let CheckMultipleInputsUsingGraphMode
                         node
                         (checkForErrors2, tcConfig, tcImports, tcGlobals, prefixPathOpt, tcSink, currentTcState, input, false)
             }
-            |> Cancellable.runWithoutCancellation
+            |> Cancellable.runWithAmbientToken
 
         Finisher(
             node,

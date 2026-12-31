@@ -58,7 +58,9 @@ module CompileHelpers =
         try
             f exiter
             None
-        with e ->
+        with
+        | :? OperationCanceledException when Cancellable.AmbientToken.IsCancellationRequested -> reraise ()
+        | e ->
             stopProcessingRecovery e range0
             Some e
 
@@ -335,10 +337,11 @@ type FSharpChecker
         let _userOpName = defaultArg userOpName "Unknown"
         use _ = Activity.start "FSharpChecker.Compile" [| Activity.Tags.userOpName, _userOpName |]
 
-        async {
+        cancellable {
             let ctok = CompilationThreadToken()
             return CompileHelpers.compileFromArgs (ctok, argv, legacyReferenceResolver, None, None)
         }
+        |> Cancellable.toAsync
 
     /// This function is called when the entire environment is known to have changed for reasons not encoded in the ProjectOptions of any project/compilation.
     /// For example, the type provider approvals file may have changed.

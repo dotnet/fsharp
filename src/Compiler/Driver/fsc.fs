@@ -160,7 +160,9 @@ let TypeCheck
             eagerFormat,
             inputs
         )
-    with exn ->
+    with
+    | :? OperationCanceledException when Cancellable.AmbientToken.IsCancellationRequested -> reraise ()
+    | exn ->
         errorRecovery exn rangeStartup
         exiter.Exit 1
 

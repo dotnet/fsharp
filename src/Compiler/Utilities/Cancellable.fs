@@ -28,6 +28,9 @@ type Cancellable =
 
     static member Token = ensureToken "Token not available outside of Cancellable computation."
 
+    static member internal AmbientToken =
+        tokenHolder.Value |> ValueOption.defaultValue CancellationToken.None
+
     static member UseToken() =
         async {
             let! ct = Async.CancellationToken
@@ -96,6 +99,14 @@ module Cancellable =
 
         match res with
         | ValueOrCancelled.Cancelled _ -> failwith "unexpected cancellation"
+        | ValueOrCancelled.Value r -> r
+
+    let runWithAmbientToken comp =
+        let ct = Cancellable.AmbientToken
+        use _ = Cancellable.UsingToken ct
+
+        match run ct comp with
+        | ValueOrCancelled.Cancelled e -> raise e
         | ValueOrCancelled.Value r -> r
 
     let toAsync c =
@@ -172,46 +183,20 @@ type CancellableBuilder() =
 
             __debugPoint ""
 
-            let body = comp (!!resource)
-
-            let compRes =
-                try
-                    match Cancellable.run ct body with
-                    | ValueOrCancelled.Value res -> ValueOrCancelled.Value(Choice1Of2 res)
-                    | ValueOrCancelled.Cancelled exn -> ValueOrCancelled.Cancelled exn
-                with err ->
-                    ValueOrCancelled.Value(Choice2Of2 err)
-
-            match compRes with
-            | ValueOrCancelled.Value res ->
-                Microsoft.FSharp.Core.LanguagePrimitives.IntrinsicFunctions.Dispose resource
-
-                match res with
-                | Choice1Of2 r -> ValueOrCancelled.Value r
-                | Choice2Of2 err -> raise err
-            | ValueOrCancelled.Cancelled err1 -> ValueOrCancelled.Cancelled err1)
+            try
+                Cancellable.run ct (comp (!!resource))
+            finally
+                Microsoft.FSharp.Core.LanguagePrimitives.IntrinsicFunctions.Dispose resource)
 
     member inline _.TryFinally(comp, [<InlineIfLambda>] compensation) =
         Cancellable(fun ct ->
 
             __debugPoint ""
 
-            let compRes =
-                try
-                    match Cancellable.run ct comp with
-                    | ValueOrCancelled.Value res -> ValueOrCancelled.Value(Choice1Of2 res)
-                    | ValueOrCancelled.Cancelled exn -> ValueOrCancelled.Cancelled exn
-                with err ->
-                    ValueOrCancelled.Value(Choice2Of2 err)
-
-            match compRes with
-            | ValueOrCancelled.Value res ->
-                compensation ()
-
-                match res with
-                | Choice1Of2 r -> ValueOrCancelled.Value r
-                | Choice2Of2 err -> raise err
-            | ValueOrCancelled.Cancelled err1 -> ValueOrCancelled.Cancelled err1)
+            try
+                Cancellable.run ct comp
+            finally
+                compensation ())
 
     member inline _.Return v =
         Cancellable(fun _ -> ValueOrCancelled.Value v)

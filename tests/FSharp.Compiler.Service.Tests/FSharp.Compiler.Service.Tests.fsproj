@@ -49,6 +49,7 @@
     <Compile Include="ProjectAnalysisTests.fs" />
     <Compile Include="MultiProjectAnalysisTests.fs" />
     <Compile Include="IncrementalBuilderRaceTests.fs" />
+    <Compile Include="CompileTests.fs" />
     <Compile Include="ReferenceStampProviderTests.fs" />
     <Compile Include="FrameworkVersionLookupTests.fs" />
     <Compile Include="PerfTests.fs" />
