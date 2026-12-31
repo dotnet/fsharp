@@ -235,11 +235,11 @@ type internal FSharpSignatureHelpProvider [<ImportingConstructor>] (serviceProvi
 
                             let isOmittableOut i (p: MethodGroupItemParameter) =
                                 p.IsOut
-                                && Seq.forall (fun j ->
-                                    let q = parameters[j]
-                                    q.IsOptional || q.IsOut || isNamed q || isParamArray j) {
-                                    i .. parameters.Length - 1
-                                }
+                                && Seq.forall
+                                    (fun j ->
+                                        let q = parameters[j]
+                                        q.IsOptional || q.IsOut || isNamed q || isParamArray j)
+                                    (seq { i .. parameters.Length - 1 })
 
                             let isOmittable i (p: MethodGroupItemParameter) =
                                 p.IsOptional || isParamArray i || isOmittableOut i p
