@@ -37,6 +37,7 @@
     <Compile Include="ModuleReaderCancellationTests.fs" />
     <Compile Include="ModuleReaderNamespaceTests.fs" />
     <Compile Include="ILBinaryReaderMemoryTests.fs" />
+    <Compile Include="ILAttributesStoredTests.fs" />
     <Compile Include="EditorTests.fs" />
     <Compile Include="InterpolatedStringsTests.fs" />
     <Compile Include="Symbols.fs" />

@@ -1313,6 +1313,17 @@ type WellKnownILAttributes =
     | EditorBrowsableAdvanced = (1u <<< 29)
     | NotComputed = (1u <<< 31)
 
+[<RequireQualifiedAccess; NoEquality; NoComparison>]
+type CachedNullableFlags =
+    | NotComputed
+    | NotFound
+    | Found of byte[]
+
+    static member OfComputed(computed: byte[] voption) =
+        match computed with
+        | ValueSome flags -> Found flags
+        | ValueNone -> NotFound
+
 [<Sealed; NoEquality; NoComparison>]
 type ILAttributesStored private (metadataIndex: int32, reader: int32 -> ILAttribute[], given: ILAttribute[] | null) =
 
@@ -1328,6 +1339,12 @@ type ILAttributesStored private (metadataIndex: int32, reader: int32 -> ILAttrib
 
     [<VolatileField>]
     let mutable wellKnownFlags = WellKnownILAttributes.NotComputed
+
+    [<VolatileField>]
+    let mutable nullableFlags = CachedNullableFlags.NotComputed
+
+    [<VolatileField>]
+    let mutable nullableContextFlags = CachedNullableFlags.NotComputed
 
     member _.MetadataIndex = metadataIndex
 
@@ -1351,6 +1368,24 @@ type ILAttributesStored private (metadataIndex: int32, reader: int32 -> ILAttrib
             let a = x.CustomAttrs
             let computed = compute a
             wellKnownFlags <- computed
+            computed
+
+    member internal x.GetOrComputeNullableFlags(compute: ILAttributes -> byte[] voption) : byte[] voption =
+        match nullableFlags with
+        | CachedNullableFlags.Found flags -> ValueSome flags
+        | CachedNullableFlags.NotFound -> ValueNone
+        | CachedNullableFlags.NotComputed ->
+            let computed = compute x.CustomAttrs
+            nullableFlags <- CachedNullableFlags.OfComputed computed
+            computed
+
+    member internal x.GetOrComputeNullableContextFlags(compute: ILAttributes -> byte[] voption) : byte[] voption =
+        match nullableContextFlags with
+        | CachedNullableFlags.Found flags -> ValueSome flags
+        | CachedNullableFlags.NotFound -> ValueNone
+        | CachedNullableFlags.NotComputed ->
+            let computed = compute x.CustomAttrs
+            nullableContextFlags <- CachedNullableFlags.OfComputed computed
             computed
 
     static member CreateReader(idx: int32, f: int32 -> ILAttribute[]) = ILAttributesStored(idx, f, null)

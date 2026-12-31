@@ -60,10 +60,7 @@ type ImportMap =
 module Nullness =
 
     [<Struct; NoEquality; NoComparison>]
-    type AttributesFromIL =
-        | AttributesFromIL of metadataIndex: int * attrs: ILAttributesStored
-
-        member Read: unit -> ILAttributes
+    type AttributesFromIL = AttributesFromIL of metadataIndex: int * attrs: ILAttributesStored
 
     [<Struct; NoEquality; NoComparison>]
     type NullableContextSource =
