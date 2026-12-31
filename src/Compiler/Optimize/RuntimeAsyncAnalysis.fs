@@ -158,7 +158,7 @@ let ReduceRuntimeAsyncReturnedClosureApplications (g: TcGlobals) (analyzer: Runt
         | Expr.LetRec(bindings, body, mLet, _), _ ->
             apply body (tyOfExpr g body) tyargs args m
             |> Option.map (mkLetRecBinds mLet bindings)
-        | Expr.Match(point, matchRange, tree, targets, mMatch, _), _ when List.forall effectFree args ->
+        | Expr.Match(point, matchRange, tree, targets, mMatch, _), _ ->
             // Each target after the first needs its own copy of any values bound by the arguments.
             TryMapRuntimeAsyncMatchTargets g (point, matchRange, tree, targets, mMatch) (fun i body ->
                 let args = if i = 0 then args else List.map (copyExpr g CloneAll) args

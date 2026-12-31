@@ -376,6 +376,59 @@ let main _ =
         |> shouldFail
         |> withErrorCode 3919
 
+    let private branchSelectedCallback optimize captured used =
+        FSharp $"""
+module BranchSelectedCallback
+
+open System
+open System.Threading.Tasks
+open System.Runtime.CompilerServices
+open Microsoft.FSharp.Core.CompilerServices
+
+let mutable log = ""
+let trace name value = log <- log + name; value
+
+let inline call x ([<InlineIfLambda>] f: int -> int) = f (trace "argument " x)
+
+let run (first: bool) (a: int[]) (t: Task<int>) : Task<int> =
+    StateMachineHelpers.__runtimeAsyncReturn (
+        %s{captured}
+        let n =
+            call a.[0] (
+                if trace "condition " first then
+                    (fun q -> trace "first " (AsyncHelpers.Await t) + q)
+                else
+                    (fun q -> trace "second " (AsyncHelpers.Await t) - q))
+        n + %s{used})
+
+[<EntryPoint>]
+let main _ =
+    let work () = Task.Run(fun () -> System.Threading.Thread.Sleep 5; 7)
+    let results = (run true [| 2 |] (work())).Result, (run false [| 2 |] (work())).Result
+    if results = (10, 6) && log = "condition argument first condition argument second " then 0
+    else failwith $"%%A{{results}} %%s{{log}}"
+"""
+        |> withLangVersionPreview
+        |> withFSharpCoreShippedNet
+        |> withOptimization optimize
+
+    [<Theory>]
+    [<InlineData(false)>]
+    [<InlineData(true)>]
+    let ``runtime async evaluates the argument of a branch-selected callback once`` (optimize: bool) =
+        branchSelectedCallback optimize "let length = a.Length" "length"
+        |> compileExeAndRun
+        |> shouldSucceed
+
+    [<Theory>]
+    [<InlineData(false)>]
+    [<InlineData(true)>]
+    let ``runtime async rejects a span used after a branch-selected callback that suspends`` (optimize: bool) =
+        branchSelectedCallback optimize "let span = ReadOnlySpan<int>(a)" "span.Length"
+        |> compile
+        |> shouldFail
+        |> withErrorCode 3919
+
     [<InlineData(false)>]
     [<InlineData(true)>]
     [<Theory>]
