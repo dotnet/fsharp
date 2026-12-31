@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<CodeSnippets xmlns="http://schemas.microsoft.com/VisualStudio/2005/CodeSnippet">
+  <CodeSnippet Format="1.0.0">
+    <Header>
+      <Title>nowarn</Title>
+      <Shortcut>nowarn</Shortcut>
+      <Description>Code snippet for #nowarn, closed by #warnon in F# 10 or later</Description>
+      <Author>Microsoft Corporation</Author>
+      <SnippetTypes>
+        <SnippetType>Expansion</SnippetType>
+        <SnippetType>SurroundsWith</SnippetType>
+      </SnippetTypes>
+    </Header>
+    <Snippet>
+      <Declarations>
+        <Literal>
+          <ID>code</ID>
+          <ToolTip>Warning number to suppress</ToolTip>
+          <Default>0040</Default>
+        </Literal>
+        <Literal Editable="false">
+          <ID>quote</ID>
+          <ToolTip>Quotes the number before F# 9</ToolTip>
+          <Function>WarningNumberQuote()</Function>
+          <Default>"</Default>
+        </Literal>
+        <Literal Editable="false">
+          <ID>warnon</ID>
+          <ToolTip>A comment before F# 10, where #nowarn holds to the end of the file</ToolTip>
+          <Function>WarnonDirective()</Function>
+          <Default>// #warnon</Default>
+        </Literal>
+      </Declarations>
+      <Code Language="FSharp"><![CDATA[#nowarn $quote$$code$$quote$
+$selected$$end$
+$warnon$ $quote$$code$$quote$]]></Code>
+    </Snippet>
+  </CodeSnippet>
+</CodeSnippets>
