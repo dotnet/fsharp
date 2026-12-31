@@ -127,12 +127,12 @@ module Internal =
         // Copies, so callers can enumerate them outside the lock and while mutating the graph.
         member this.GetDependenciesOf(identifier: 'Id) : 'Id seq =
             match dependencies.TryGetValue identifier with
-            | true, set -> Seq.toArray set
+            | true, set -> Seq.toArray set :> _ seq
             | false, _ -> Seq.empty
 
         member this.GetDependentsOf(identifier: 'Id) : 'Id seq =
             match dependents.TryGetValue identifier with
-            | true, set -> Seq.toArray set
+            | true, set -> Seq.toArray set :> _ seq
             | false, _ -> Seq.empty
 
         member this.AddDependency(node: 'Id, dependsOn: 'Id) =
