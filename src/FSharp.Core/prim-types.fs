@@ -1125,10 +1125,7 @@ namespace Microsoft.FSharp.Core
                            GenericComparisonObjArrayWithComparer comp arr1 arr2
                        // Fast path
                        | :? (byte array) as arr1, (:? (byte array) as arr2) ->
-                           // The CLR also casts sbyte[] (and sbyte-based enum arrays) to byte[]; flip the sign bit to compare them as signed.
-                           let isSByteArray (o: obj) = match Type.GetTypeCode(o.GetType().GetElementType()) with TypeCode.SByte -> true | _ -> false
-                           let signBit = if isSByteArray xobj && isSByteArray yobj then 0x80uy else 0uy
-                           GenericComparisonByteArray signBit arr1 arr2
+                           GenericComparisonByteArray arr1 arr2
                        | _, (:? Array as arr2) ->
                            GenericComparisonArbArrayWithComparer comp arr1 arr2
                        | _ ->
@@ -1258,17 +1255,21 @@ namespace Microsoft.FSharp.Core
                     res
 
             /// optimized case: Core implementation of structural comparison on arrays.
-            and GenericComparisonByteArray (signBit:byte) (x:byte array) (y:byte array) : int =
+            and GenericComparisonByteArray (x:byte array) (y:byte array) : int =
                 let lenx = x.Length
                 let leny = y.Length
                 let c = intOrder lenx leny
                 if c <> 0 then c
                 else
+                    // The CLR also casts sbyte[] (and sbyte-based enum arrays) to byte[]; those compare as signed.
+                    let isSByteArray (arr: byte array) = match Type.GetTypeCode(arr.GetType().GetElementType()) with TypeCode.SByte -> true | _ -> false
                     let mutable i = 0
                     let mutable res = 0
                     while i < lenx do
-                        let c = byteOrder (# "xor" (get x i) signBit : byte #) (# "xor" (get y i) signBit : byte #)
-                        if c <> 0 then (res <- c; i <- lenx)
+                        let c = byteOrder (get x i) (get y i)
+                        if c <> 0 then
+                            res <- if isSByteArray x && isSByteArray y then byteOrder (# "xor" (get x i) 0x80uy : byte #) (# "xor" (get y i) 0x80uy : byte #) else c
+                            i <- lenx
                         else i <- i + 1
                     res
 
