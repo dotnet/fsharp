@@ -94,8 +94,9 @@ let private entityComparer =
 let private declaringProjects (symbol: FSharpSymbol) (solution: Solution) =
     let inSolution =
         match symbol.ImplementationLocation |> Option.orElse symbol.DeclarationLocation with
+        | Some range when isPathMapped range -> solution.GetFSharpProjectsOf symbol.Assembly |> Seq.map _.Id |> Seq.toArray
         | Some range ->
-            solution.GetDocumentIdsWithFSharpFileName(range.FileName, symbol.Assembly.SimpleName)
+            solution.GetDocumentIdsWithFilePath range.FileName
             |> Seq.map _.ProjectId
             |> Seq.toArray
         | None -> [||]
@@ -319,9 +320,11 @@ let private findMemberImplementations
                 declaringEntity.ImplementationLocation
                 |> Option.defaultValue declaringEntity.DeclarationLocation
 
-            match solution.TryGetDocumentFromFSharpRange(declaration, declaringAssembly = declaringEntity.Assembly.SimpleName) with
-            | ValueSome document -> searches[document.FilePath] <- struct (document, ValueNone)
-            | ValueNone -> ()
+            let! declaration = solution.GetDeclarationRange(declaringEntity, declaration)
+
+            match solution.TryGetDocumentFromFSharpRange declaration with
+            | Some document -> searches[document.FilePath] <- struct (document, ValueNone)
+            | None -> ()
 
         for struct (document, site) in derived do
             match searches.TryGetValue document.FilePath with
@@ -397,9 +400,11 @@ let private slotsImplementedBy (overriding: FSharpMemberOrFunctionOrValue) (solu
         match overriding.ImplementationLocation with
         | None -> return []
         | Some range ->
-            match solution.TryGetDocumentFromFSharpRange(range, declaringAssembly = overriding.Assembly.SimpleName) with
-            | ValueNone -> return []
-            | ValueSome document ->
+            let! range = solution.GetDeclarationRange(overriding, range)
+
+            match solution.TryGetDocumentFromFSharpRange range with
+            | None -> return []
+            | Some document ->
                 match! tryCheckAsync document with
                 | ValueNone -> return []
                 | ValueSome checkResults ->

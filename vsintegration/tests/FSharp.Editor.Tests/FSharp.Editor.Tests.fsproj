@@ -44,6 +44,7 @@
     <Compile Include="XmlDocumentationTests.fs" />
     <Compile Include="TaskListServiceTests.fs" />
     <Compile Include="NavigateToSearchServiceTests.fs" />
+    <Compile Include="NavigateToSearchWhileLoadingTests.fs" />
     <Compile Include="CopilotContextProviderTests.fs" />
     <Compile Include="CrossLanguageSymbolNavigationTests.fs" />
     <Compile Include="FocusedCaretTests.fs" />

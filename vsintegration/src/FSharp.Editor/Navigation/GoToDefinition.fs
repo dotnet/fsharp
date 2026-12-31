@@ -174,14 +174,29 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
             && symbol1.DeclaringEntity.CompiledName = symbol2.DeclaringEntity.CompiledName
         | _ -> false
 
+    /// Use an origin document to provide the solution & workspace used to
+    /// find the corresponding textSpan and INavigableItem for the range
     let rangeToNavigableItem (range: range, document: Document) =
         cancellableTask {
-            let! cancellationToken = CancellableTask.getCancellationToken ()
-            let! sourceText = document.GetTextAsync(cancellationToken)
+            let fileName =
+                try
+                    System.IO.Path.GetFullPath range.FileName
+                with _ ->
+                    range.FileName
 
-            return
-                RoslynHelpers.TryFSharpRangeToTextSpan(sourceText, range)
-                |> ValueOption.map (fun textSpan -> FSharpGoToDefinitionNavigableItem(document, textSpan))
+            let refDocumentIds = document.Project.Solution.GetDocumentIdsWithFilePath fileName
+
+            if not refDocumentIds.IsEmpty then
+                let refDocumentId = refDocumentIds.First()
+                let refDocument = document.Project.Solution.GetDocument refDocumentId
+                let! cancellationToken = Async.CancellationToken
+                let! refSourceText = refDocument.GetTextAsync(cancellationToken) |> Async.AwaitTask
+
+                match RoslynHelpers.TryFSharpRangeToTextSpan(refSourceText, range) with
+                | ValueNone -> return None
+                | ValueSome refTextSpan -> return Some(FSharpGoToDefinitionNavigableItem(refDocument, refTextSpan))
+            else
+                return None
         }
 
     member _.TryGetExternalDeclarationAsync(targetSymbolUse: FSharpSymbolUse, metadataReferences: seq<MetadataReference>) =
@@ -260,7 +275,7 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
         let originTextSpan = RoslynHelpers.TryFSharpRangeToTextSpan(sourceText, originRange)
 
         match originTextSpan with
-        | ValueNone -> CancellableTask.singleton ValueNone
+        | ValueNone -> CancellableTask.singleton None
         | ValueSome originTextSpan ->
             cancellableTask {
                 let userOpName = "FindSymbolHelper"
@@ -269,7 +284,7 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
                 let! lexerSymbol = originDocument.TryFindFSharpLexerSymbolAsync(position, SymbolLookupKind.Greedy, false, false, userOpName)
 
                 match lexerSymbol with
-                | None -> return ValueNone
+                | None -> return None
                 | Some lexerSymbol ->
                     let textLinePos = sourceText.Lines.GetLinePosition position
                     let fcsTextLineNumber = Line.fromZ textLinePos.Line
@@ -284,7 +299,7 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
                         checkFileResults.GetSymbolUseAtLocation(fcsTextLineNumber, idRange.EndColumn, lineText, lexerSymbol.FullIsland)
 
                     match fsSymbolUse with
-                    | None -> return ValueNone
+                    | None -> return None
                     | Some fsSymbolUse ->
 
                         let symbol = fsSymbolUse.Symbol
@@ -295,12 +310,12 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
                             let fsfilePath = Path.ChangeExtension(originRange.FileName, "fs")
 
                             if not (File.Exists fsfilePath) then
-                                return ValueNone
+                                return None
                             else
                                 let implDoc = originDocument.Project.Solution.TryGetDocumentFromPath fsfilePath
 
                                 match implDoc with
-                                | ValueNone -> return ValueNone
+                                | ValueNone -> return None
                                 | ValueSome implDoc ->
                                     let! implSourceText = implDoc.GetTextAsync(ct)
 
@@ -312,22 +327,21 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
                                     let implSymbol = Array.tryHeadV symbolUses
 
                                     match implSymbol with
-                                    | ValueNone -> return ValueNone
+                                    | ValueNone -> return None
                                     | ValueSome implSymbol ->
                                         let implTextSpan =
                                             RoslynHelpers.TryFSharpRangeToTextSpan(implSourceText, implSymbol.Range)
 
                                         match implTextSpan with
-                                        | ValueNone -> return ValueNone
-                                        | ValueSome implTextSpan ->
-                                            return ValueSome(FSharpGoToDefinitionNavigableItem(implDoc, implTextSpan))
+                                        | ValueNone -> return None
+                                        | ValueSome implTextSpan -> return Some(FSharpGoToDefinitionNavigableItem(implDoc, implTextSpan))
                         else
                             let targetDocument =
                                 originDocument.Project.Solution.TryGetDocumentFromFSharpRange fsSymbolUse.Range
 
                             match targetDocument with
-                            | ValueNone -> return ValueNone
-                            | ValueSome targetDocument ->
+                            | None -> return None
+                            | Some targetDocument ->
                                 let! navItem = rangeToNavigableItem (fsSymbolUse.Range, targetDocument)
                                 return navItem
             }
@@ -339,21 +353,10 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
         asyncMaybe {
             let filePath = document.FilePath
             let! ct = Async.CancellationToken |> liftAsync
-            let symbol = targetSymbolUse.Symbol
 
-            let locationInDocument =
-                [|
-                    symbol.DeclarationLocation
-                    symbol.ImplementationLocation
-                    symbol.SignatureLocation
-                |]
-                |> Array.tryPickV (function
-                    | Some location when location.FileName |> isTheFileAt filePath -> ValueSome location
-                    | _ -> ValueNone)
-
-            match locationInDocument with
-            | ValueSome location -> return location
-            | ValueNone ->
+            match targetSymbolUse.Symbol.DeclarationLocation with
+            | Some decl when decl.FileName = filePath -> return decl
+            | _ ->
                 let! _, checkFileResults =
                     document.GetFSharpParseAndCheckResultsAsync("FindSymbolDeclarationInDocument")
                     |> CancellableTask.start ct
@@ -449,26 +452,12 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
                             return ValueSome(FSharpGoToDefinitionResult.ExternalAssembly(targetSymbolUse, metadataReferences), idRange)
 
                     | FindDeclResult.DeclFound targetRange ->
-                        let declaringAssembly = targetSymbolUse.Symbol.Assembly.SimpleName
-
-                        let declarationDocument (range: range) =
-                            originDocument.Project.Solution.TryGetDocumentFromFSharpRange(range, declaringAssembly = declaringAssembly)
-                            |> ValueOption.filter _.CanDeclare(range, lexerSymbol.Ident.idText, targetSymbolUse.Symbol)
-
-                        let targetDocument = declarationDocument targetRange
-
-                        let externalDeclaration =
-                            let metadataReferences = originDocument.Project.MetadataReferences
-                            ValueSome(FSharpGoToDefinitionResult.ExternalAssembly(targetSymbolUse, metadataReferences), idRange)
-
-                        let externalIfMapped =
-                            match targetRange.FileName with
-                            | MappedFileName -> externalDeclaration
-                            | RootedFileName -> ValueNone
+                        let! targetRange = originDocument.Project.Solution.GetDeclarationRange(targetSymbolUse.Symbol, targetRange)
 
                         // If the file is not associated with a document, it's considered external.
-                        if targetDocument.IsNone then
-                            return externalDeclaration
+                        if not (originDocument.Project.Solution.ContainsDocumentWithFilePath(targetRange.FileName)) then
+                            let metadataReferences = originDocument.Project.MetadataReferences
+                            return ValueSome(FSharpGoToDefinitionResult.ExternalAssembly(targetSymbolUse, metadataReferences), idRange)
                         else if lexerSymbol.Range = targetRange && not counterpartAtCaret then
                             return
                                 RoslynHelpers.TryFSharpRangeToTextSpan(sourceText, targetRange)
@@ -519,7 +508,8 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
 
                                 match declarations with
                                 | FindDeclResult.DeclFound targetRange ->
-                                    let sigDocument = declarationDocument targetRange
+                                    let sigDocument =
+                                        originDocument.Project.Solution.TryGetDocumentFromPath targetRange.FileName
 
                                     match sigDocument with
                                     | ValueNone -> return ValueNone
@@ -538,14 +528,17 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
                         // - gotoDefn origin = signature , gotoDefn destination = signature
                         // - gotoDefn origin = implementation, gotoDefn destination = implementation
                         else
-                            match targetDocument with
+                            let sigDocument =
+                                originDocument.Project.Solution.TryGetDocumentFromPath targetRange.FileName
+
+                            match sigDocument with
                             | ValueNone -> return ValueNone
                             | ValueSome sigDocument ->
                                 let! sigSourceText = sigDocument.GetTextAsync(cancellationToken)
                                 let sigTextSpan = RoslynHelpers.TryFSharpRangeToTextSpan(sigSourceText, targetRange)
 
                                 match sigTextSpan with
-                                | ValueNone -> return externalIfMapped
+                                | ValueNone -> return ValueNone
                                 | ValueSome sigTextSpan ->
                                     // if the gotodef call originated from a signature and the returned target is a signature, navigate there
                                     if isSignatureFile targetRange.FileName && preferSignature then
@@ -564,12 +557,24 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
                                             originDocument.Project.Solution.TryGetDocumentFromPath implFilePath
 
                                         match implDocument with
-                                        | ValueNone -> return externalIfMapped
+                                        | ValueNone -> return ValueNone
                                         | ValueSome implDocument ->
-                                            let! targetRange = this.FindSymbolDeclarationInDocument(targetSymbolUse, implDocument)
+                                            // The source has no use of an imported symbol to find its declaration by.
+                                            let! implRange =
+                                                if
+                                                    targetSymbolUse.Symbol.Assembly.FileName.IsSome
+                                                    && targetRange.FileName = implDocument.FilePath
+                                                then
+                                                    CancellableTask.singleton (Some targetRange)
+                                                else
+                                                    cancellableTask {
+                                                        return! this.FindSymbolDeclarationInDocument(targetSymbolUse, implDocument)
+                                                    }
 
-                                            match targetRange with
-                                            | None -> return externalIfMapped
+                                            match implRange with
+                                            | None ->
+                                                let navItem = FSharpGoToDefinitionNavigableItem(sigDocument, sigTextSpan)
+                                                return ValueSome(FSharpGoToDefinitionResult.NavigableItem(navItem), idRange)
                                             | Some targetRange ->
                                                 let! implSourceText = implDocument.GetTextAsync(cancellationToken)
 
@@ -577,7 +582,7 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
                                                     RoslynHelpers.TryFSharpRangeToTextSpan(implSourceText, targetRange)
 
                                                 match implTextSpan with
-                                                | ValueNone -> return externalIfMapped
+                                                | ValueNone -> return ValueNone
                                                 | ValueSome implTextSpan ->
                                                     let navItem = FSharpGoToDefinitionNavigableItem(implDocument, implTextSpan)
                                                     return ValueSome(FSharpGoToDefinitionResult.NavigableItem(navItem), idRange)
@@ -638,8 +643,8 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
             let! item = this.FindDeclarationOfSymbolAtRange(targetDocument, symbolRange, targetSourceText)
 
             match item with
-            | ValueNone -> return false
-            | ValueSome item ->
+            | None -> return false
+            | Some item ->
                 let! cancellationToken = CancellableTask.getCancellationToken ()
                 return this.NavigateToItem(item, cancellationToken)
         }
@@ -650,8 +655,8 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
             let! item = this.FindDefinitionOfSymbolAtRange(targetDocument, symbolRange, targetSourceText)
 
             match item with
-            | ValueNone -> return false
-            | ValueSome item ->
+            | None -> return false
+            | Some item ->
                 let! cancellationToken = CancellableTask.getCancellationToken ()
                 return this.NavigateToItem(item, cancellationToken)
         }
@@ -744,11 +749,11 @@ type internal FSharpNavigation(metadataAsSource: FSharpMetadataAsSourceService, 
     let workspace = initialDoc.Project.Solution.Workspace
     let solution = workspace.CurrentSolution
 
-    member _.IsTargetValid(range: range, name: string) =
+    member _.IsTargetValid(range: range) =
         range <> rangeStartup
         && range <> thisSymbolUseRange
-        && solution.TryGetDocumentFromFSharpRange(range, initialDoc.Project.Id)
-           |> ValueOption.exists _.CanDeclare(range, name)
+        && solution.TryGetDocumentIdFromFSharpRange(range, initialDoc.Project.Id)
+           |> Option.isSome
 
     member _.NavigateTo(range: range) =
         try
@@ -759,8 +764,8 @@ type internal FSharpNavigation(metadataAsSource: FSharpMetadataAsSourceService, 
                         let targetDoc = solution.TryGetDocumentFromFSharpRange(range, initialDoc.Project.Id)
 
                         match targetDoc with
-                        | ValueNone -> ()
-                        | ValueSome targetDoc ->
+                        | None -> ()
+                        | Some targetDoc ->
 
                             let! cancellationToken = CancellableTask.getCancellationToken ()
 

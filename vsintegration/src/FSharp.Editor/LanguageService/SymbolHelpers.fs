@@ -70,13 +70,11 @@ module internal SymbolHelpers =
             return symbolUses
         }
 
-    let getSymbolUsesInProjects (symbol: FSharpSymbol, projects: Project seq, onFound: Document -> range -> CancellableTask<unit>) =
-        // A C# project that reads the same binary has no F# snapshot to search.
-        let projects = projects |> Seq.filter _.IsFSharp |> Seq.toArray
-
-        match Array.tryHeadV projects with
-        | ValueNone -> CancellableTask.singleton ()
-        | ValueSome firstProject ->
+    let getSymbolUsesInProjects (symbol: FSharpSymbol, projects: Project list, onFound: Document -> range -> CancellableTask<unit>) =
+        // A C# project that reads the assembly has no F# snapshot to search.
+        match projects |> List.filter _.IsFSharp with
+        | [] -> CancellableTask.singleton ()
+        | firstProject :: _ as projects ->
             let isFastFindReferencesEnabled = firstProject.IsFastFindReferencesEnabled
 
             // TODO: this needs to use already boxed boolean instead of boxing it every time.
@@ -105,75 +103,31 @@ module internal SymbolHelpers =
                 TelemetryReporter.ReportSingleEvent(TelemetryEvents.GetSymbolUsesInProjectsFinished, props)
             }
 
-    /// The symbol `declaring` itself declares at `location`. An imported symbol matches its source by range, which a
-    /// path map leaves relative, so it finds nothing there.
-    let private sourceSymbolAt (declaring: Document) (location: range) (symbol: FSharpSymbol) =
-        cancellableTask {
-            match location.FileName with
-            | RootedFileName -> return symbol
-            | MappedFileName ->
-                let! cancellationToken = CancellableTask.getCancellationToken ()
-                let! sourceText = declaring.GetTextAsync cancellationToken
-                let! _, checkFileResults = declaring.GetFSharpParseAndCheckResultsAsync("findXmlDocUsesInDeclaringFiles")
-                let line = sourceText.Lines[location.StartLine - 1].ToString()
-
-                return
-                    checkFileResults.GetSymbolUseAtLocation(location.StartLine, location.EndColumn, line, [ symbol.DisplayName ])
-                    |> Option.map _.Symbol
-                    |> Option.defaultValue symbol
-        }
-
     let private findXmlDocUsesInDeclaringFiles
         (symbol: FSharpSymbol)
         (currentDocument: Document)
         (onFound: Document -> range -> CancellableTask<unit>)
         =
         cancellableTask {
-            let solution = currentDocument.Project.Solution
-
-            let declarations =
+            let declaringFiles =
                 [| symbol.DeclarationLocation; symbol.SignatureLocation |]
-                |> Array.chooseV (function
-                    | Some location ->
-                        solution.GetDocumentIdsWithFSharpFileName(location.FileName, symbol.Assembly.SimpleName)
-                        |> ImmutableArray.tryHeadV
-                        |> ValueOption.map solution.GetDocument
-                        |> ValueOption.filter _.CanDeclare(location, symbol.DisplayName)
-                        |> ValueOption.map (fun document -> struct (location, document))
-                    | None -> ValueNone)
+                |> Seq.choose (Option.map _.FileName)
+                |> Seq.distinct
 
-            match Array.tryHeadV declarations with
-            | ValueNone -> ()
-            | ValueSome(struct (location, declaring)) ->
-                let! declared = sourceSymbolAt declaring location symbol
-
-                let documents =
-                    seq {
-                        for struct (_, document) in declarations do
-                            document
-
-                            // An imported field keeps only its signature's range: search the implementation beside it.
-                            if isSignatureFile document.FilePath then
-                                match
-                                    solution.GetDocumentIdsWithFilePath(getOtherFile document.FilePath)
-                                    |> Seq.tryFindV (fun id -> id.ProjectId = document.Project.Id)
-                                with
-                                | ValueSome id -> solution.GetDocument id
-                                | ValueNone -> ()
-                    }
-                    |> Seq.distinctBy _.Id
-
-                for document in documents do
-                    let! _, checkFileResults = document.GetFSharpParseAndCheckResultsAsync("findXmlDocUsesInDeclaringFiles")
-                    let codeRanges = checkFileResults.GetUsesOfSymbolInFile(declared) |> Seq.map _.Range
+            for file in declaringFiles do
+                match currentDocument.Project.Solution.TryGetDocumentFromPath file with
+                | ValueSome doc ->
+                    let! _, checkFileResults = doc.GetFSharpParseAndCheckResultsAsync("findXmlDocUsesInDeclaringFiles")
+                    let codeRanges = checkFileResults.GetUsesOfSymbolInFile(symbol) |> Seq.map _.Range
 
                     let docRanges =
-                        checkFileResults.GetUsesOfSymbolInFile(declared, relatedSymbolKinds = RelatedSymbolUseKind.XmlDocParameter)
+                        checkFileResults.GetUsesOfSymbolInFile(symbol, relatedSymbolKinds = RelatedSymbolUseKind.XmlDocParameter)
                         |> Seq.map _.Range
                         |> Seq.except codeRanges
 
                     for docRange in docRanges do
-                        do! onFound document docRange
+                        do! onFound doc docRange
+                | ValueNone -> ()
         }
 
     let findSymbolUses
@@ -216,33 +170,33 @@ module internal SymbolHelpers =
                 do! symbolUses |> Seq.map ((<||) onFound) |> CancellableTask.whenAll
 
             | scope ->
-                let projectsHoldingTheAssembly () =
+                let projectsReadingTheAssembly =
                     match symbolUse.Symbol.Assembly.FileName with
                     | Some assemblyPath -> ProjectFiltering.getProjectsReferencingAssembly assemblyPath currentDocument.Project.Solution
                     | None -> []
 
-                let projectsToCheck: Project seq =
+                let projectsToCheck =
                     match scope with
                     | Some(SymbolScope.CurrentDocument)
                     | Some(SymbolScope.SignatureAndImplementation) ->
                         // For current document or signature/implementation, just search current project
                         [ currentDocument.Project ]
                     | Some(SymbolScope.Projects(scopeProjects, false)) ->
-                        seq {
+                        [
                             for scopeProject in scopeProjects do
                                 yield scopeProject
                                 yield! scopeProject.GetDependentProjects()
 
-                            yield! projectsHoldingTheAssembly ()
-                        }
-                        |> Seq.distinct
+                            yield! projectsReadingTheAssembly
+                        ]
+                        |> List.distinct
                     | Some(SymbolScope.Projects(scopeProjects, true)) -> scopeProjects
                     // The symbol is declared in .NET framework, an external assembly or in a C# project within the solution.
                     // Optimization: Only search projects that reference the specific assembly
                     | None ->
-                        match projectsHoldingTheAssembly () with
-                        | [] -> currentDocument.Project.Solution.Projects
-                        | referencingProjects -> referencingProjects
+                        match projectsReadingTheAssembly with
+                        | [] -> Seq.toList currentDocument.Project.Solution.Projects
+                        | projects -> projects
 
                 do! getSymbolUsesInProjects (symbolUse.Symbol, projectsToCheck, onFound)
 

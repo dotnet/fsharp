@@ -461,6 +461,12 @@ type Document with
                 return! checker.ParseDocument(this, parsingOptions, userOpName)
         }
 
+    /// Parses the given F# document with the parsing options its project has already produced, or with defaults when
+    /// it has none yet: the only parse available while the project system is still loading. The defines can be the
+    /// wrong ones, so the tree describes a compilation that may never happen.
+    member this.GetFSharpQuickParseResultsAsync(userOpName) =
+        this.GetFSharpChecker().ParseDocument(this, this.GetFSharpQuickParsingOptions(), userOpName)
+
     /// Parses and checks the given F# document.
     member this.GetFSharpParseAndCheckResultsAsync(userOpName) =
         cancellableTask {
@@ -548,14 +554,12 @@ type Project with
                 |> Option.defaultValue symbol.DeclarationLocation
 
             let declarationDocument =
-                match declarationLocation with
-                | Some location -> this.Solution.TryGetDocumentFromFSharpRange location
-                | None -> ValueNone
+                declarationLocation |> Option.bind this.Solution.TryGetDocumentFromFSharpRange
 
             // Can we skip documents, which are above current, since they can't contain symbols from current one.
             let! canSkipDocuments =
                 match declarationDocument with
-                | ValueSome document when this.IsFastFindReferencesEnabled && document.Project = this ->
+                | Some document when this.IsFastFindReferencesEnabled && document.Project = this ->
                     cancellableTask {
                         let! _, _, _, options = document.GetFSharpCompilationOptionsAsync(userOpName)
 
