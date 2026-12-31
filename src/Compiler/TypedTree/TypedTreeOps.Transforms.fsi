@@ -263,6 +263,9 @@ module internal ConstantEvaluation =
 
     val EvaledAttribExprEquality: TcGlobals -> Expr -> Expr -> bool
 
+    /// Same attribute type, constructor arguments and named arguments, in the same order.
+    val EvaledAttribEquality: TcGlobals -> Attrib -> Attrib -> bool
+
     [<return: Struct>]
     val (|Int32Expr|_|): Expr -> int32 voption
 

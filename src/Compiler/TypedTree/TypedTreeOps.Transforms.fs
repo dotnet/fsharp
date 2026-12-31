@@ -2653,8 +2653,25 @@ module internal ConstantEvaluation =
         match e1, e2 with
         | Expr.Const(c1, _, _), Expr.Const(c2, _, _) -> c1 = c2
         | TypeOfExpr g ty1, TypeOfExpr g ty2 -> typeEquiv g ty1 ty2
-        | TypeDefOfExpr g ty1, TypeDefOfExpr g ty2 -> typeEquiv g ty1 ty2
+        | TypeDefOfExpr g ty1, TypeDefOfExpr g ty2 ->
+            // The type arguments, such as the wildcard in 'typedefof<list<_>>', are not part of the value
+            match tryTcrefOfAppTy g ty1, tryTcrefOfAppTy g ty2 with
+            | ValueSome tcref1, ValueSome tcref2 -> tyconRefEq g tcref1 tcref2
+            | _ -> typeEquiv g ty1 ty2
+        | Expr.Op(TOp.Array, [ elemTy1 ], elems1, _), Expr.Op(TOp.Array, [ elemTy2 ], elems2, _) ->
+            typeEquiv g elemTy1 elemTy2
+            && List.lengthsEqAndForall2 (EvaledAttribExprEquality g) elems1 elems2
         | _ -> false
+
+    let EvaledAttribEquality g (Attrib(tcref1, _, args1, namedArgs1, _, _, _)) (Attrib(tcref2, _, args2, namedArgs2, _, _, _)) =
+        let argEq (AttribExpr(_, e1)) (AttribExpr(_, e2)) = EvaledAttribExprEquality g e1 e2
+
+        let namedArgEq (AttribNamedArg(name1, ty1, isProp1, arg1)) (AttribNamedArg(name2, ty2, isProp2, arg2)) =
+            name1 = name2 && typeEquiv g ty1 ty2 && isProp1 = isProp2 && argEq arg1 arg2
+
+        tyconRefEq g tcref1 tcref2
+        && List.lengthsEqAndForall2 argEq args1 args2
+        && List.lengthsEqAndForall2 namedArgEq namedArgs1 namedArgs2
 
     [<return: Struct>]
     let (|ConstToILFieldInit|_|) c =

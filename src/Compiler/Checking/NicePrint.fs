@@ -1938,7 +1938,7 @@ module TastDefinitionPrinting =
     let layoutExtensionMembers denv infoReader vs =
         aboveListL (List.map (layoutExtensionMember denv infoReader) vs)
 
-    let layoutRecdField prefix isClassDecl denv infoReader (enclosingTcref: TyconRef) (fld: RecdField) =
+    let layoutRecdFieldWith layoutFieldAttribs prefix isClassDecl denv infoReader (enclosingTcref: TyconRef) (fld: RecdField) =
         let lhs = ConvertLogicalNameToDisplayLayout (tagRecordField >> mkNav fld.DefinitionRange >> wordL) fld.DisplayNameCore
         let lhs = (if isClassDecl then layoutAccessibility denv fld.Accessibility lhs else lhs)
         let lhs = if fld.IsMutable then wordL (tagKeyword "mutable") --- lhs else lhs
@@ -1950,7 +1950,7 @@ module TastDefinitionPrinting =
 
             (lhs |> addColonL) --- rhs
         let fieldL = prefix fieldL
-        let fieldL = fieldL |> layoutAttribs denv None false TyparKind.Type (fld.FieldAttribs @ fld.PropertyAttribs)
+        let fieldL = layoutFieldAttribs fieldL
 
         // The enclosing TyconRef might be a union and we can only get fields from union cases, so we need ignore unions here.
         if not enclosingTcref.IsUnionTycon then
@@ -1958,11 +1958,22 @@ module TastDefinitionPrinting =
         else
             fieldL
 
+    let layoutRecdField prefix isClassDecl denv infoReader enclosingTcref (fld: RecdField) =
+        let layoutFieldAttribs = layoutAttribs denv None false TyparKind.Type (fld.FieldAttribs @ fld.PropertyAttribs)
+        layoutRecdFieldWith layoutFieldAttribs prefix isClassDecl denv infoReader enclosingTcref fld
+
     let layoutUnionOrExceptionField denv infoReader isGenerated enclosingTcref i (fld: RecdField) =
+        let layoutFieldAttribs fieldL =
+            if denv.showAttributes && not fld.PropertyAttribs.IsEmpty then
+                layoutAttribsOneline denv fld.PropertyAttribs ^^ fieldL
+            else
+                fieldL
+
         if isGenerated i fld then
             layoutTypeWithInfoAndPrec denv SimplifyTypes.typeSimplificationInfo0 2 fld.FormalType
+            |> layoutFieldAttribs
         else
-            layoutRecdField id false denv infoReader enclosingTcref fld
+            layoutRecdFieldWith layoutFieldAttribs id false denv infoReader enclosingTcref fld
 
     let isGeneratedUnionCaseField pos (f: RecdField) =
         if pos < 0 then f.LogicalName = "Item"
