@@ -107,6 +107,8 @@ and [<Sealed>] internal AsyncSeq2Enumerator<'T>(root: IAsyncEnumerator<AsyncSeq2
 
             try
                 while not (produced || completed) do
+                    // Outside the recipe, so that its handlers cannot catch the cancellation. Disposal runs its `finally` blocks.
+                    token.ThrowIfCancellationRequested()
                     let frame = top
                     let mutable ended = false
                     let mutable handoff = false

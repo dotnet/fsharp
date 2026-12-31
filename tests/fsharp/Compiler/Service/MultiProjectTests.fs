@@ -268,14 +268,17 @@ let test() =
         | FSharpCheckFileAnswer.Aborted -> failwith "check file aborted"
         | FSharpCheckFileAnswer.Succeeded checkResults -> Assert.shouldBeEmpty checkResults.Diagnostics
 
+    // Own checker: other tests evict or clear the shared one, which recreates the incremental builder.
+    let private isolatedChecker () =
+        FSharpChecker.Create(useTransparentCompiler = CompilerAssert.UseTransparentCompiler)
+
     [<Fact>]
     let ``Reusing a CSharp reference's stamp avoids re-emitting a recreated Compilation``() =
+        let checker = isolatedChecker ()
         let stamp = DateTime(2024, 1, 1)
         let csRefProj, emitCount = mkCountedCSharpPEReference stamp
         let recreatedRefProj, recreatedEmitCount = mkCountedCSharpPEReference stamp
 
-        // A private checker, so that tests sharing CompilerAssert.Checker cannot evict the cached build in between.
-        let checker = FSharpChecker.Create(useTransparentCompiler = CompilerAssertHelpers.UseTransparentCompiler)
         let fsOptions = projectReferencing csRefProj
         checkUsesCSharpClass checker fsOptions
         Assert.Equal(1, emitCount())
@@ -285,11 +288,12 @@ let test() =
 
     [<Fact>]
     let ``Changing a CSharp reference's stamp does re-emit the new Compilation``() =
+        let checker = isolatedChecker ()
         let csRefProj, _ = mkCountedCSharpPEReference (DateTime(2024, 1, 1))
         let changedRefProj, changedEmitCount = mkCountedCSharpPEReference (DateTime(2024, 1, 2))
 
         let fsOptions = projectReferencing csRefProj
-        checkUsesCSharpClass CompilerAssert.Checker fsOptions
+        checkUsesCSharpClass checker fsOptions
 
-        checkUsesCSharpClass CompilerAssert.Checker { fsOptions with ReferencedProjects = [|changedRefProj|] }
+        checkUsesCSharpClass checker { fsOptions with ReferencedProjects = [|changedRefProj|] }
         Assert.True(changedEmitCount() >= 1)
