@@ -36,6 +36,7 @@
     <Compile Include="FindReferencesFromCSharpTests.fs" />
     <Compile Include="GoToDefinitionServiceTests.fs" />
     <Compile Include="PathMapNavigationTests.fs" />
+    <Compile Include="PdbSourceDocumentTests.fs" />
     <Compile Include="PEReferenceVersionTests.fs" />
     <Compile Include="PEReferenceCacheTests.fs" />
     <Compile Include="HelpContextServiceTests.fs" />
