@@ -248,10 +248,6 @@ namespace CSharpTest
             OtherOptions = Array.append fsOptions.OtherOptions [|"""-r:Z:\csharp_test.dll"""|]
             ReferencedProjects = [|csRefProj|] }
 
-    // A checker of its own, so builders of tests running in parallel cannot evict this test's builder.
-    let private newChecker () =
-        FSharpChecker.Create(useTransparentCompiler = CompilerAssertHelpers.UseTransparentCompiler)
-
     let private checkUsesCSharpClass (checker: FSharpChecker) (options: FSharpProjectOptions) =
         let fsText =
             """
@@ -272,13 +268,17 @@ let test() =
         | FSharpCheckFileAnswer.Aborted -> failwith "check file aborted"
         | FSharpCheckFileAnswer.Succeeded checkResults -> Assert.shouldBeEmpty checkResults.Diagnostics
 
+    // Own checker: other tests evict or clear the shared one, which recreates the incremental builder.
+    let private isolatedChecker () =
+        FSharpChecker.Create(useTransparentCompiler = CompilerAssert.UseTransparentCompiler)
+
     [<Fact>]
     let ``Reusing a CSharp reference's stamp avoids re-emitting a recreated Compilation``() =
+        let checker = isolatedChecker ()
         let stamp = DateTime(2024, 1, 1)
         let csRefProj, emitCount = mkCountedCSharpPEReference stamp
         let recreatedRefProj, recreatedEmitCount = mkCountedCSharpPEReference stamp
 
-        let checker = newChecker ()
         let fsOptions = projectReferencing csRefProj
         checkUsesCSharpClass checker fsOptions
         Assert.Equal(1, emitCount())
@@ -288,10 +288,10 @@ let test() =
 
     [<Fact>]
     let ``Changing a CSharp reference's stamp does re-emit the new Compilation``() =
+        let checker = isolatedChecker ()
         let csRefProj, _ = mkCountedCSharpPEReference (DateTime(2024, 1, 1))
         let changedRefProj, changedEmitCount = mkCountedCSharpPEReference (DateTime(2024, 1, 2))
 
-        let checker = newChecker ()
         let fsOptions = projectReferencing csRefProj
         checkUsesCSharpClass checker fsOptions
 
