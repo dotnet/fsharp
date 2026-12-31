@@ -339,7 +339,9 @@ type FSharpChecker
 
         cancellable {
             let ctok = CompilationThreadToken()
-            return CompileHelpers.compileFromArgs (ctok, argv, legacyReferenceResolver, None, None)
+            let result = CompileHelpers.compileFromArgs (ctok, argv, legacyReferenceResolver, None, None)
+            Cancellable.CheckAndThrow()
+            return result
         }
         |> Cancellable.toAsync
 

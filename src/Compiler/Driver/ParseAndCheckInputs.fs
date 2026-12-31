@@ -1760,8 +1760,6 @@ let CheckMultipleInputsUsingGraphMode
             ParsedInput list
     )
     : FinalFileResult list * TcState =
-    use cts = CancellationTokenSource.CreateLinkedTokenSource Cancellable.AmbientToken
-
     let sourceFiles: FileInProject array =
         inputs
         |> List.toArray
@@ -1876,7 +1874,7 @@ let CheckMultipleInputsUsingGraphMode
         let state: State = tcState, priorErrors
 
         let partialResults, (tcState, _) =
-            TypeCheckingGraphProcessing.processTypeCheckingGraph nodeGraph processFile state cts.Token
+            TypeCheckingGraphProcessing.processTypeCheckingGraph nodeGraph processFile state Cancellable.AmbientToken
 
         let partialResults =
             partialResults

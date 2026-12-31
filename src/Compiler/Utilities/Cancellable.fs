@@ -72,15 +72,18 @@ type Cancellable<'T> = Cancellable of (CancellationToken -> ValueOrCancelled<'T>
 
 module Cancellable =
 
-    let inline run (ct: CancellationToken) (Cancellable oper) =
+    let inline runDelayed (ct: CancellationToken) ([<InlineIfLambda>] f: unit -> Cancellable<'T>) =
         if ct.IsCancellationRequested then
             ValueOrCancelled.Cancelled(OperationCanceledException ct)
         else
             try
+                let (Cancellable oper) = f ()
                 oper ct
             with
             | :? OperationCanceledException as e when ct.IsCancellationRequested -> ValueOrCancelled.Cancelled e
             | :? OperationCanceledException as e -> InvalidOperationException("Wrong cancellation token", e) |> raise
+
+    let inline run (ct: CancellationToken) comp = runDelayed ct (fun () -> comp)
 
     let fold f acc seq =
         Cancellable(fun ct ->
@@ -107,7 +110,9 @@ module Cancellable =
 
         match run ct comp with
         | ValueOrCancelled.Cancelled e -> raise e
-        | ValueOrCancelled.Value r -> r
+        | ValueOrCancelled.Value r ->
+            ct.ThrowIfCancellationRequested()
+            r
 
     let toAsync c =
         async {
@@ -137,7 +142,7 @@ type CancellableBuilder() =
             __debugPoint ""
 
             match Cancellable.run ct comp with
-            | ValueOrCancelled.Value v1 -> Cancellable.run ct (k v1)
+            | ValueOrCancelled.Value v1 -> Cancellable.runDelayed ct (fun () -> k v1)
             | ValueOrCancelled.Cancelled err1 -> ValueOrCancelled.Cancelled err1)
 
     member inline _.BindReturn(comp, [<InlineIfLambda>] k) =
@@ -175,7 +180,7 @@ type CancellableBuilder() =
             | ValueOrCancelled.Value res ->
                 match res with
                 | Choice1Of2 r -> ValueOrCancelled.Value r
-                | Choice2Of2 err -> Cancellable.run ct (handler err)
+                | Choice2Of2 err -> Cancellable.runDelayed ct (fun () -> handler err)
             | ValueOrCancelled.Cancelled err1 -> ValueOrCancelled.Cancelled err1)
 
     member inline _.Using(resource: (_ | null), [<InlineIfLambda>] comp) =
@@ -184,7 +189,7 @@ type CancellableBuilder() =
             __debugPoint ""
 
             try
-                Cancellable.run ct (comp (!!resource))
+                Cancellable.runDelayed ct (fun () -> comp (!!resource))
             finally
                 Microsoft.FSharp.Core.LanguagePrimitives.IntrinsicFunctions.Dispose resource)
 

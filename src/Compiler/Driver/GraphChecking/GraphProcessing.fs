@@ -1,6 +1,7 @@
 ﻿module internal FSharp.Compiler.GraphChecking.GraphProcessing
 
 open System.Threading
+open FSharp.Compiler
 open FSharp.Compiler.GraphChecking
 open System.Threading.Tasks
 open System
@@ -125,6 +126,8 @@ let processGraph<'Item, 'Result when 'Item: equality and 'Item: comparison>
                 async {
                     try
                         try
+                            use _ = Cancellable.UsingToken cts.Token
+
                             if not cts.IsCancellationRequested then
                                 processNode node
                         with ex ->

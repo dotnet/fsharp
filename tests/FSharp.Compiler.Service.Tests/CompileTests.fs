@@ -43,6 +43,53 @@ let ``Cancellable runs cleanup on cancellation`` () =
 
     Assert.True(disposed)
     Assert.True(finalized)
+
+[<Fact>]
+let ``Cancellable disposes a resource whose acquisition cancels`` () =
+    let disposed = Collections.Generic.List<string>()
+
+    let resource name =
+        { new IDisposable with
+            member _.Dispose() = disposed.Add name
+        }
+
+    let check (cancellation: CancellationTokenSource) computation =
+        disposed.Clear()
+
+        match Cancellable.run cancellation.Token computation with
+        | ValueOrCancelled.Cancelled _ -> ()
+        | ValueOrCancelled.Value _ -> Assert.Fail("The computation did not observe cancellation.")
+
+        Assert.Equal<string>([ "inner"; "outer" ], disposed)
+
+    use afterUse = new CancellationTokenSource()
+
+    check
+        afterUse
+        (cancellable {
+            use _ = resource "outer"
+
+            use _ =
+                afterUse.Cancel()
+                resource "inner"
+
+            return ()
+        })
+
+    use afterBind = new CancellationTokenSource()
+
+    check
+        afterBind
+        (cancellable {
+            use _ = resource "outer"
+            let! _ = Cancellable.token ()
+
+            use _ =
+                afterBind.Cancel()
+                resource "inner"
+
+            return ()
+        })
 #endif
 
 [<Theory>]
@@ -103,5 +150,62 @@ let ``Compile stops when cancelled during type checking`` mode =
         Assert.False(completedWhileChecking, "The compile call completed while type checking was still running.")
         Assert.Equal(TaskStatus.Canceled, compile.Status)
         Assert.False(File.Exists output)
+    finally
+        dir.Delete(true)
+
+[<Theory>]
+[<InlineData("--parallelcompilation-", true)>]
+[<InlineData("--parallelcompilation+", true)>]
+[<InlineData("--parallelcompilation-", false)>]
+[<InlineData("--parallelcompilation+", false)>]
+let ``Compile stops when cancelled after type checking`` mode atEndOfTypeChecking =
+    let dir = createTemporaryDirectory ()
+    let moduleName = $"Input{Guid.NewGuid():N}"
+    let source = Path.Combine(dir.FullName, $"{moduleName}.fs")
+    let output = Path.Combine(dir.FullName, "Project.dll")
+
+    try
+        File.WriteAllText(source, $"module {moduleName}\nlet value = 42")
+
+        let args =
+            [|
+                yield "fsc.exe"
+                yield mode
+                yield! mkProjectCommandLineArgsSilent (output, [| source |])
+            |]
+
+        use cancellation = new CancellationTokenSource()
+        use listener = new ActivityListener()
+
+        let tagIs name value (activity: Activity) =
+            String.Equals(activity.GetTagItem(name) :?> string, value, StringComparison.Ordinal)
+
+        let cancelOn (isTarget: Activity -> bool) =
+            Action<Activity>(fun activity -> if isTarget activity then cancellation.Cancel())
+
+        listener.ShouldListenTo <- Func<_, _>(fun activitySource -> activitySource.Name = "fsc")
+        listener.Sample <- SampleActivity<ActivityContext>(fun _ -> ActivitySamplingResult.AllData)
+
+        if atEndOfTypeChecking then
+            listener.ActivityStopped <-
+                cancelOn (fun activity ->
+                    activity.OperationName = "CheckDeclarations.CheckOneImplFile"
+                    && tagIs "fileName" source activity)
+        else
+            listener.ActivityStarted <- cancelOn (tagIs "QualifiedNameOfFile" moduleName)
+
+        ActivitySource.AddActivityListener listener
+
+        let compile = Async.StartAsTask(FSharpChecker.Create().Compile args, cancellationToken = cancellation.Token)
+
+        let completed =
+            Task.WhenAny(compile :> Task, Task.Delay(TimeSpan.FromSeconds 30.0)).GetAwaiter().GetResult()
+
+        Assert.Same(compile, completed)
+        Assert.True(cancellation.IsCancellationRequested, "The compilation did not reach the cancellation point.")
+        Assert.Equal(TaskStatus.Canceled, compile.Status)
+
+        if atEndOfTypeChecking then
+            Assert.False(File.Exists output)
     finally
         dir.Delete(true)
