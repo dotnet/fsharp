@@ -462,6 +462,85 @@ let main _ =
             Assert.Equal(warnings, result.Output.Diagnostics.Length)
             Assert.All(result.Output.Diagnostics, fun d -> Assert.Equal(11, d.Range.StartLine))
 
+    [<Theory>]
+    [<InlineData("--optimize+")>]
+    [<InlineData("--optimize-")>]
+    let ``Issue 20912 - callback dropped by its inline function does not warn for a surviving copy`` (exeOptimization: string) =
+        for realSig in [ false; true ] do
+            let result =
+                FSharp
+                    """
+module App
+
+type T =
+    static member Id(s: string) = s
+
+[<NoDynamicInvocation>]
+let inline skip ([<InlineIfLambda>] _f: unit -> string) = "skip"
+
+[<EntryPoint>]
+let main _ =
+    printfn "%s" (skip (fun () -> State.Srtp.readDirect<T> ()))
+    printfn "%s" (State.Srtp.readDirect<T> ())
+    0
+"""
+                |> withReferences [ issue20912Lib realSig ]
+                |> withOptions [ exeOptimization ]
+                |> withRealInternalSignature realSig
+                |> asExe
+                |> compile
+                |> shouldFail
+                |> withWarningCodes [ 3926 ]
+
+            Assert.Equal(1, result.Output.Diagnostics.Length)
+            Assert.Equal(13, result.Output.Diagnostics[0].Range.StartLine)
+
+
+
+    [<Theory>]
+    [<InlineData("Mid.read false", "no", false)>]
+    [<InlineData("Mid.read true", "srtp", true)>]
+    let ``Issue 20912 - inline body already holding another assembly's field address is inlined, not called``
+        (call: string, expected: string, warns: bool)
+        =
+        for realSig in [ false; true ] do
+            // Mid.read's exported body holds &State.Srtp.value, as an older compiler also produced.
+            let mid =
+                FSharp
+                    """
+module Mid
+
+type T =
+    static member Id(s: string) = s
+
+let inline read flag = if flag then State.Srtp.readDirect<T> () else "no"
+"""
+                |> withName "Mid"
+                |> withReferences [ issue20912Lib realSig ]
+                |> withOptions [ "--optimize+"; "--nowarn:3926" ]
+                |> withRealInternalSignature realSig
+                |> asLibrary
+
+            let result =
+                FSharp(issue20912App call)
+                |> withReferences [ issue20912Lib realSig; mid ]
+                |> withOptions [ "--optimize+" ]
+                |> withRealInternalSignature realSig
+                |> asExe
+                |> compile
+
+            if warns then
+                result |> shouldFail |> withWarningCodes [ 3926 ] |> ignore
+            else
+                result
+                |> shouldSucceed
+                |> withDiagnostics []
+                |> run
+                |> shouldSucceed
+                |> withStdOutContains expected
+                |> verifyILNotPresent [ "Mid::read" ]
+                |> ignore
+
     [<Fact>]
     let ``Issue 20912 - helper made internal only by signature is inlined into exported SRTP body`` () =
         for realSig in [ false; true ] do
