@@ -273,6 +273,8 @@ type private FSharpProjectOptionsReactor(checker: FSharpChecker, fileChangeWatch
 
     let scriptUpdatedEvent = Event<FSharpProjectOptions>()
 
+    let scriptRefreshedEvent = Event<FSharpProjectOptions>()
+
     let disposeSingleFileCacheEntry ({ Subscription = subscription }: SingleFileCacheEntry) =
         subscription |> ValueOption.iter _.Dispose()
 
@@ -425,7 +427,7 @@ type private FSharpProjectOptionsReactor(checker: FSharpChecker, fileChangeWatch
 
                 let focusedCaret =
                     if isScriptFile document.FilePath then
-                        FocusedCaret.TryGet sourceText
+                        FocusedCaret.TryGetOrCreate sourceText
                     else
                         ValueNone
 
@@ -483,6 +485,7 @@ type private FSharpProjectOptionsReactor(checker: FSharpChecker, fileChangeWatch
                                     getProjectOptionsFromScript (sourceText.Container.CurrentText.ToFSharpSourceText())
 
                                 do! checker.NotifyFileChanged(document.FilePath, scriptProjectOptions)
+                                scriptRefreshedEvent.Trigger scriptProjectOptions
                             }
                     )
 
@@ -850,6 +853,8 @@ type private FSharpProjectOptionsReactor(checker: FSharpChecker, fileChangeWatch
 
     member _.ScriptUpdated = scriptUpdatedEvent.Publish
 
+    member _.ScriptRefreshed = scriptRefreshedEvent.Publish
+
     member _.ReferenceStamps = referenceStamps
 
     interface IDisposable with
@@ -873,6 +878,19 @@ type internal FSharpProjectOptionsManager(checker: FSharpChecker, workspace: Wor
             | WorkspaceChangeKind.ProjectRemoved -> reactor.ClearOptionsByProjectId(args.ProjectId)
             | _ -> ())
 
+        // Options computed while a script was closed read its text from disk, with no buffer to follow the
+        // caret of: opening it may keep the text's version, so the cached entry would outlive the open.
+        workspace.DocumentOpened.Add(fun args ->
+            let doc = args.Document
+            let proj = doc.Project
+
+            if
+                proj.IsFSharp
+                && proj.IsFSharpMiscellaneousOrMetadata
+                && isScriptFile doc.FilePath
+            then
+                reactor.ClearSingleFileOptionsCache(doc.Id))
+
         workspace.DocumentClosed.Add(fun args ->
             let doc = args.Document
             let proj = doc.Project
@@ -881,6 +899,9 @@ type internal FSharpProjectOptionsManager(checker: FSharpChecker, workspace: Wor
                 reactor.ClearSingleFileOptionsCache(doc.Id))
 
     member _.ScriptUpdated = reactor.ScriptUpdated
+
+    /// Raised when the checker has been told of the options of a script whose caret left a line.
+    member _.ScriptRefreshed = reactor.ScriptRefreshed
 
     member _.SetLegacyProjectSite(projectId, projectSite) =
         reactor.SetLegacyProjectSite(projectId, projectSite)
