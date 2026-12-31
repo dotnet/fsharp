@@ -12039,40 +12039,33 @@ and ResolveAttributeType (cenv: cenv) (env: TcEnv) (mAttr: range) (tycon: Ident 
 
     ForceRaise ((try1 (tyId.idText + "Attribute")) |> otherwise (fun () -> (try1 tyId.idText)))
 
-and CheckAttributeUsage (g: TcGlobals) (mAttr: range) (tcref: TyconRef) (attrTgt: AttributeTargets) (targetIndicator: Ident option) (attrEx: AttributeTargets) =
-    // REVIEW: take notice of inherited?
-    let validOn, _inherited =
-        let validOnDefault = 0x7fff
-        let inheritedDefault = true
-        if tcref.IsILTycon then
-            let tdef = tcref.ILTyconRawMetadata
+// REVIEW: take notice of inherited?
+and TryGetAttributeUsageTargets (g: TcGlobals) (mAttr: range) (tcref: TyconRef) : AttributeTargets voption =
+    let validOnDefault = AttributeTargets.All
 
-            match tdef.CustomAttrs with
-            | ILAttribDecoded WellKnownILAttributes.AttributeUsageAttribute decoded ->
-                match decoded with
-                | ([ILAttribElem.Int32 validOn ], named) ->
-                    let inherited =
-                        match List.tryPick (function "Inherited", _, _, ILAttribElem.Bool res -> Some res | _ -> None) named with
-                        | None -> inheritedDefault
-                        | Some x -> x
-                    (validOn, inherited)
-                | ([ILAttribElem.Int32 validOn; ILAttribElem.Bool _allowMultiple; ILAttribElem.Bool inherited ], _) ->
-                    (validOn, inherited)
-                | _ ->
-                    (validOnDefault, inheritedDefault)
-            | _ ->
-                (validOnDefault, inheritedDefault)
-        else
-            match tcref.Attribs with
-                | EntityAttrib g WellKnownEntityAttributes.AttributeUsageAttribute (Attrib(unnamedArgs = [ AttribInt32Arg validOn ])) ->
-                    validOn, inheritedDefault
-                | EntityAttrib g WellKnownEntityAttributes.AttributeUsageAttribute (Attrib(unnamedArgs = [ AttribInt32Arg validOn; AttribBoolArg(_allowMultiple); AttribBoolArg inherited])) ->
-                    validOn, inherited
-                | EntityAttrib g WellKnownEntityAttributes.AttributeUsageAttribute _ ->
-                    warning(Error(FSComp.SR.tcUnexpectedConditionInImportedAssembly(), mAttr))
-                    validOnDefault, inheritedDefault
-                | _ ->
-                    validOnDefault, inheritedDefault
+    if tcref.IsILTycon then
+        match tcref.ILTyconRawMetadata.CustomAttrs with
+        | ILAttribDecoded WellKnownILAttributes.AttributeUsageAttribute decoded ->
+            match decoded with
+            | [ ILAttribElem.Int32 validOn ], _
+            | [ ILAttribElem.Int32 validOn; ILAttribElem.Bool _; ILAttribElem.Bool _ ], _ -> ValueSome(enum validOn)
+            | _ -> ValueSome validOnDefault
+        | _ -> ValueNone
+    else
+        match tcref.Attribs with
+        | EntityAttrib g WellKnownEntityAttributes.AttributeUsageAttribute (Attrib(unnamedArgs = [ AttribInt32Arg validOn ]))
+        | EntityAttrib g WellKnownEntityAttributes.AttributeUsageAttribute (Attrib(unnamedArgs = [ AttribInt32Arg validOn; AttribBoolArg _; AttribBoolArg _ ])) ->
+            ValueSome(enum validOn)
+        | EntityAttrib g WellKnownEntityAttributes.AttributeUsageAttribute _ ->
+            warning(Error(FSComp.SR.tcUnexpectedConditionInImportedAssembly(), mAttr))
+            ValueSome validOnDefault
+        | _ -> ValueNone
+
+and CheckAttributeUsage (g: TcGlobals) (mAttr: range) (tcref: TyconRef) (attrTgt: AttributeTargets) (targetIndicator: Ident option) (attrEx: AttributeTargets) =
+    let validOn =
+        TryGetAttributeUsageTargets g mAttr tcref
+        |> ValueOption.defaultValue AttributeTargets.All
+        |> int
 
     // Determine valid attribute targets
     let attributeTargets = enum validOn &&& attrTgt

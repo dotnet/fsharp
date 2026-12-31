@@ -431,6 +431,14 @@ module TcRecdUnionAndEnumDeclarations =
         let vis = CombineReprAccess parent vis
         Construct.NewRecdField isStatic konst id nameGenerated tyR isMutable vol attrsForProperty attrsForField xmldoc vis false
 
+    let rec private isAttributeValidOnProperty (cenv: cenv) m ty =
+        match TryGetAttributeUsageTargets cenv.g m (tcrefOfAppTy cenv.g ty) with
+        | ValueSome validOn -> validOn.HasFlag AttributeTargets.Property
+        | ValueNone ->
+            match GetSuperTypeOfType cenv.g cenv.amap m ty with
+            | Some superTy when isAppTy cenv.g superTy -> isAttributeValidOnProperty cenv m superTy
+            | _ -> true
+
     /// Check the attributes on a field of a union case or exception, which all go on the property of the field.
     let private TcCaseFieldAttributes (cenv: cenv) env addFixup (synAttrs: SynAttribute list) (setAttrs: Attribs -> unit) =
         let hasPermittedTarget (synAttr: SynAttribute) =
@@ -460,8 +468,8 @@ module TcRecdUnionAndEnumDeclarations =
             for synAttr in misdirected do
                 errorR(Error(FSComp.SR.tcCaseFieldAttributeTargetMustBeProperty(), synAttr.Range))
 
-            for targets, Attrib(tyconRef = tcref; range = m) in attrs do
-                if targets &&& AttributeTargets.Property = enum 0 then
+            for _, Attrib(tyconRef = tcref; range = m) in attrs do
+                if not (isAttributeValidOnProperty cenv m (generalizedTyconRef cenv.g tcref)) then
                     errorR(Error(FSComp.SR.tcCaseFieldAttributeNotValidOnProperty(richTextOfEntityRef tcref), m))
 
             attrs |> List.map snd |> setAttrs)
@@ -3697,7 +3705,7 @@ module EstablishTypeDefinitionCores =
                         addFixup (fun () ->
                             sameType
                             |> List.filter (allEqualToHead (fun field1 field2 ->
-                                List.lengthsEqAndForall2 (EvaledAttribEquality g) field1.PropertyAttribs field2.PropertyAttribs)
+                                List.lengthsEqAndForall2 (EvaledAttribIdentity g) field1.PropertyAttribs field2.PropertyAttribs)
                                 >> not)
                             |> List.iter (report (FSComp.SR.tcStructUnionMultiCaseFieldsSameAttributes())))
                     else

@@ -26,6 +26,18 @@ type AnyAttribute([<ParamArray>] values: obj[]) =
 type OnFieldAttribute() =
     inherit Attribute()
 
+type InheritsOnFieldAttribute() =
+    inherit OnFieldAttribute()
+
+type OverloadedAttribute(value: obj) =
+    inherit Attribute()
+    new(text: string) = OverloadedAttribute(box text)
+    member _.Value = value
+
+type FloatAttribute(value: float) =
+    inherit Attribute()
+    member _.Value = value
+
 type TypeArgAttribute(ty: Type) =
     inherit Attribute()
     member _.Type = ty
@@ -42,6 +54,9 @@ let check what expected actual = if expected <> actual then failwithf "%s: expec
     let private shouldRun code =
         preview code |> asExe |> withOptions [ "--nowarn:988" ] |> compileAndRun |> shouldSucceed |> ignore
 
+    let private withExactly (expected: ErrorType list) (result: CompilationResult) =
+        Assert.Equal<ErrorType list>(expected, result.Output.Diagnostics |> List.map _.Error)
+
     [<Fact>]
     let ``Attributes need the preview language version`` () =
         FSharp """
@@ -52,7 +67,7 @@ exception E of [<System.Obsolete>] x: int
         |> withLangVersion10
         |> typecheck
         |> shouldFail
-        |> withErrorCodes [ 3350; 3350 ]
+        |> withExactly [ Error 3350; Error 3350 ]
 
     [<Fact>]
     let ``Attributes are emitted on the property only`` () =
@@ -134,10 +149,12 @@ match A(original = 1) with
     [<InlineData("type U = A of [<property: OnField>] a: int", 3933)>]
     [<InlineData("type U = A of [<System.NonSerialized>] a: int", 3933)>]
     [<InlineData("exception E of [<OnField>] a: int", 3933)>]
+    [<InlineData("type U = A of [<InheritsOnField>] a: int", 3933)>]
+    [<InlineData("type U = A of [<Late>] a: int\nand LateAttribute() = inherit OnFieldAttribute()", 3933)>]
     [<InlineData("type U = A of [<Prop \"1\"; Prop \"2\">] a: int", 429)>]
     [<InlineData("type U = A of [<NoSuchName>] a: int", 39)>]
     let ``Invalid attribute gives one error`` (code: string, expectedCode: int) =
-        preview ("\n" + code) |> compile |> shouldFail |> withErrorCode expectedCode |> withErrorCodes [ expectedCode ]
+        preview ("\n" + code) |> compile |> shouldFail |> withExactly [ Error expectedCode ]
 
     [<Fact>]
     let ``Target errors are at the attribute`` () =
@@ -160,6 +177,14 @@ type S =
     | D of [<Any(1, "x")>] int
     | E of [<TypeArg(typedefof<list<_>>)>] ty: int
     | F of [<TypeArg(typedefof<list<_>>)>] ty: int
+    | G of [<TypeArg(typedefof<int * int>)>] tuple: int
+    | H of [<TypeArg(typedefof<string * string>)>] tuple: int
+    | I of [<TypeArg(typeof<int>)>] plain: int
+    | J of [<TypeArg(typedefof<int>)>] plain: int
+    | K of [<Float(Double.NaN)>] nan: int
+    | L of [<Float(Double.NaN)>] nan: int
+    | M of [<Any(DayOfWeek.Monday)>] day: int
+    | N of [<Any(DayOfWeek.Monday)>] day: int
 
 let count<'A when 'A :> Attribute> (name: string) =
     typeof<S>.GetProperty(name).GetCustomAttributes(typeof<'A>, false).Length
@@ -168,6 +193,10 @@ check "Prop" 1 (count<PropAttribute> "code")
 check "TypeArg" 1 (count<TypeArgAttribute> "code")
 check "Any" 1 (count<AnyAttribute> "Item")
 check "typedefof" 1 (count<TypeArgAttribute> "ty")
+check "tuple" 1 (count<TypeArgAttribute> "tuple")
+check "plain" 1 (count<TypeArgAttribute> "plain")
+check "nan" 1 (count<FloatAttribute> "nan")
+check "day" 1 (count<AnyAttribute> "day")
 """
 
     [<Theory>]
@@ -177,20 +206,24 @@ check "typedefof" 1 (count<TypeArgAttribute> "ty")
     [<InlineData("[<Any; Prop \"a\">]", "[<Prop \"a\"; Any>]")>]
     [<InlineData("[<Prop \"a\">]", "[<Prop(\"a\", Extra = 1)>]")>]
     [<InlineData("[<TypeArg(typeof<int>)>]", "[<TypeArg(typeof<string>)>]")>]
+    [<InlineData("[<TypeArg(typedefof<int * int>)>]", "[<TypeArg(typedefof<int * int * int>)>]")>]
+    [<InlineData("[<TypeArg(typeof<list<int>>)>]", "[<TypeArg(typedefof<list<int>>)>]")>]
+    [<InlineData("[<Overloaded \"x\">]", "[<Overloaded(\"x\" :> obj)>]")>]
+    [<InlineData("[<Overloaded(DayOfWeek.Monday)>]", "[<Overloaded 1>]")>]
+    [<InlineData("[<Any(DayOfWeek.Monday)>]", "[<Any(1)>]")>]
     let ``Struct union fields with different attributes cannot share a property`` (first: string, second: string) =
         for name in [ ""; "x: " ] do
             preview $"\n[<Struct>]\ntype S =\n    | A of {first} {name}int\n    | B of {second} {name}int"
             |> typecheck
             |> shouldFail
-            |> withErrorCodes [ 3934; 3934 ]
-            |> ignore
+            |> withExactly [ Error 3934; Error 3934 ]
 
     [<Fact>]
     let ``Struct union fields with different types give the type error only`` () =
         preview "\n[<Struct>]\ntype S =\n    | A of [<Any>] x: int\n    | B of x: string"
         |> typecheck
         |> shouldFail
-        |> withErrorCodes [ 3585; 3585 ]
+        |> withExactly [ Error 3585; Error 3585 ]
 
     [<Fact>]
     let ``Obsolete field gives a diagnostic where code names the field`` () =

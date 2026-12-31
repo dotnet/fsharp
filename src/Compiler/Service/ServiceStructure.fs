@@ -477,6 +477,13 @@ module Structure =
 
             parseExpr e
 
+        and parseCaseFieldAttributes caseType =
+            match caseType with
+            | SynUnionCaseKind.Fields fields ->
+                for SynField(attributes = attrs) in fields do
+                    parseAttributes attrs
+            | SynUnionCaseKind.FullType _ -> ()
+
         and parseAttributes (Attributes attrs) =
             let attrListRange () =
                 if not (List.isEmpty attrs) then
@@ -630,11 +637,7 @@ module Structure =
                     rcheck Scope.UnionCase Collapse.Below cr cr
                     parseAttributes attrs
 
-                    match caseType with
-                    | SynUnionCaseKind.Fields fields ->
-                        for SynField(attributes = attrs) in fields do
-                            parseAttributes attrs
-                    | SynUnionCaseKind.FullType _ -> ()
+                    parseCaseFieldAttributes caseType
 
             | _ -> ()
 
@@ -815,6 +818,9 @@ module Structure =
             | SynModuleDecl.Expr(e, _) -> parseExpr e
 
             | SynModuleDecl.Attributes(attrs, _) -> parseAttributes attrs
+
+            | SynModuleDecl.Exception(SynExceptionDefn(exnRepr = SynExceptionDefnRepr(caseName = SynUnionCase(caseType = caseType))), _) ->
+                parseCaseFieldAttributes caseType
 
             | _ -> ()
 
@@ -1065,6 +1071,9 @@ module Structure =
                 parseAttributes attrs
 
             | SynModuleSigDecl.Types(typeSigs, _) -> List.iter parseTypeDefnSig typeSigs
+
+            | SynModuleSigDecl.Exception(SynExceptionSig(exnRepr = SynExceptionDefnRepr(caseName = SynUnionCase(caseType = caseType))), _) ->
+                parseCaseFieldAttributes caseType
 
             // Fold the attributes above a module
             | SynModuleSigDecl.NestedModule(moduleInfo = moduleInfo; moduleDecls = decls; range = moduleRange) ->

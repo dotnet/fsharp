@@ -770,3 +770,11 @@ let ``Outlining ranges do not read the line slices once the call has returned``(
             match r.Scope with
             | Scope.Open | Scope.Comment | Scope.HashDirective -> yield r.Scope, r.Range.StartLine, r.Range.EndLine
             | _ -> () |])
+
+[<Theory>]
+[<InlineData "type U = A of">]
+[<InlineData "exception E of">]
+let ``attribute on a union case or exception field`` (declaration: string) =
+    let ranges = getOutliningRanges [||] (parseSourceCode (fileName, $"module M\n{declaration} [<Any(\n    1)>] x: int"))
+    let attributes = ranges |> Seq.filter (fun range -> range.Scope = Scope.Attribute) |> Seq.map _.Range
+    Assert.Equal<int * int>([ 2, 3 ], attributes |> Seq.map (fun range -> range.StartLine, range.EndLine))

@@ -2453,6 +2453,9 @@ module internal ConstantEvaluation =
         with :? OverflowException ->
             error (Error(FSComp.SR.tastConstantExpressionOverflow (), m))
 
+    let private compiledTypeDefinition g ty =
+        tryTcrefOfAppTy g (convertToTypeWithMetadataIfPossible g ty)
+
     // See also PostTypeCheckSemanticChecks.CheckAttribArgExpr, which must match this precisely
     let rec EvalAttribArgExpr (g: TcGlobals) (x: Expr) =
         let ignore (_x: 'a) = Unchecked.defaultof<'a>
@@ -2651,13 +2654,21 @@ module internal ConstantEvaluation =
 
     and EvaledAttribExprEquality g e1 e2 =
         match e1, e2 with
-        | Expr.Const(c1, _, _), Expr.Const(c2, _, _) -> c1 = c2
+        // Unlike '=', 'Equals' makes NaN equal to itself
+        | Expr.Const(c1, _, _), Expr.Const(c2, _, _) -> c1.Equals c2
         | TypeOfExpr g ty1, TypeOfExpr g ty2 -> typeEquiv g ty1 ty2
         | TypeDefOfExpr g ty1, TypeDefOfExpr g ty2 ->
             // The type arguments, such as the wildcard in 'typedefof<list<_>>', are not part of the value
-            match tryTcrefOfAppTy g ty1, tryTcrefOfAppTy g ty2 with
+            match compiledTypeDefinition g ty1, compiledTypeDefinition g ty2 with
             | ValueSome tcref1, ValueSome tcref2 -> tyconRefEq g tcref1 tcref2
             | _ -> typeEquiv g ty1 ty2
+        | TypeOfExpr g ty, TypeDefOfExpr g tyWithDefinition
+        | TypeDefOfExpr g tyWithDefinition, TypeOfExpr g ty ->
+            match
+                stripTyEqnsWrtErasure EraseAll g (convertToTypeWithMetadataIfPossible g ty), compiledTypeDefinition g tyWithDefinition
+            with
+            | TType_app(tcref1, [], _), ValueSome tcref2 -> tyconRefEq g tcref1 tcref2
+            | _ -> false
         | Expr.Op(TOp.Array, [ elemTy1 ], elems1, _), Expr.Op(TOp.Array, [ elemTy2 ], elems2, _) ->
             typeEquiv g elemTy1 elemTy2
             && List.lengthsEqAndForall2 (EvaledAttribExprEquality g) elems1 elems2
@@ -2672,6 +2683,32 @@ module internal ConstantEvaluation =
         tyconRefEq g tcref1 tcref2
         && List.lengthsEqAndForall2 argEq args1 args2
         && List.lengthsEqAndForall2 namedArgEq namedArgs1 namedArgs2
+
+    let EvaledAttribIdentity g attrib1 attrib2 =
+        let (Attrib(_, kind1, args1, namedArgs1, _, _, _)) = attrib1
+        let (Attrib(_, kind2, args2, namedArgs2, _, _, _)) = attrib2
+
+        let sameConstructor =
+            match kind1, kind2 with
+            | ILAttrib mref1, ILAttrib mref2 -> mref1 = mref2
+            | FSAttrib vref1, FSAttrib vref2 -> valRefEq g vref1 vref2
+            | _ -> false
+
+        let rec sameEnumTypes e1 e2 =
+            match e1, e2 with
+            | Expr.Const(_, _, ty1), Expr.Const(_, _, ty2) when isEnumTy g ty1 || isEnumTy g ty2 -> typeEquiv g ty1 ty2
+            | Expr.Op(TOp.Array, _, elems1, _), Expr.Op(TOp.Array, _, elems2, _) -> List.forall2 sameEnumTypes elems1 elems2
+            | _ -> true
+
+        let sameArgEnumTypes (AttribExpr(_, e1)) (AttribExpr(_, e2)) = sameEnumTypes e1 e2
+
+        EvaledAttribEquality g attrib1 attrib2
+        && sameConstructor
+        && List.forall2 sameArgEnumTypes args1 args2
+        && List.forall2
+            (fun (AttribNamedArg(_, _, _, arg1)) (AttribNamedArg(_, _, _, arg2)) -> sameArgEnumTypes arg1 arg2)
+            namedArgs1
+            namedArgs2
 
     [<return: Struct>]
     let (|ConstToILFieldInit|_|) c =

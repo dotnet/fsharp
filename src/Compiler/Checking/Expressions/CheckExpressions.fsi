@@ -617,6 +617,9 @@ val TcAttributesCanFail:
     synAttribs: SynAttribute list ->
         Attrib list * (unit -> Attribs) * bool
 
+/// The 'validOn' value of the 'AttributeUsage' on an attribute type itself, without looking at its base types
+val TryGetAttributeUsageTargets: g: TcGlobals -> mAttr: range -> tcref: TyconRef -> AttributeTargets voption
+
 /// Check a set of attributes which can only target specific elements
 val TcAttributesWithPossibleTargets:
     canFail: TcCanFail ->
