@@ -2,32 +2,37 @@
 module internal Microsoft.VisualStudio.FSharp.Editor.CodeAnalysisExtensions
 
 open Microsoft.CodeAnalysis
+open FSharp.Compiler.Symbols
 open FSharp.Compiler.Text
 open System
 open System.IO
+open CancellableTasks
 
-/// Whether the file name a compiler range carries is the file at this path. A build that maps its source
-/// paths (`DeterministicSourcePaths`) leaves that name relative to a root the assembly never records, so a
-/// relative one is matched by its tail rather than resolved against the process's current directory —
-/// which is not that root, and belongs to whatever last set it.
-let isTheFileAt (path: string) (fileName: string) =
-    // Paths, not identifiers: the file systems this runs on do not case them.
-    let comparison = StringComparison.OrdinalIgnoreCase
+/// Whether the build's path map (DeterministicSourcePaths sets one) left the file name of a range relative to a root
+/// that the assembly does not record.
+let isPathMapped (range: range) =
+    try
+        not (Path.IsPathRooted range.FileName)
+    with :? ArgumentException ->
+        true // .NET Framework, for a name written for another OS
 
-    match path, fileName with
-    | null, _
-    | _, null -> false
-    | path, rooted when Path.IsPathRooted rooted -> String.Equals(Path.GetFullPathSafe rooted, path, comparison)
-    | path, relative ->
-        let separator = string Path.DirectorySeparatorChar
+/// What a mapped file name leaves of the document's path, from a separator on.
+let pathMappedTail (fileName: string) =
+    // Any drive will do: GetFullPath resolves `.`, `..` and repeated separators under it.
+    (Path.GetFullPathSafe $@"C:\{fileName}").Substring 2
 
-        let fromTheRoot =
-            relative.Split([| '/'; '\\' |], StringSplitOptions.RemoveEmptyEntries)
-            |> Array.filter (fun segment -> segment <> ".")
-            |> String.concat separator
+/// Whether `text` is how the source names `symbol`, which can be used by another name: an abbreviation, `Is<Case>`.
+let private isDeclaredAs (text: string) (symbol: FSharpSymbol) =
+    let text = text.Replace("``", "")
 
-        // Anchored on a separator so that a name matches whole directories, never the tail of one.
-        path.EndsWith($"{separator}{fromTheRoot}", comparison)
+    match symbol with
+    | :? FSharpMemberOrFunctionOrValue as value when value.IsConstructor ->
+        text = "new"
+        || value.DeclaringEntity
+           |> Option.exists (fun entity -> entity.DisplayNameCore = text)
+    | :? FSharpMemberOrFunctionOrValue as value when value.IsUnionCaseTester -> value.DisplayNameCore = $"Is{text}"
+    | :? FSharpActivePatternCase as case -> text.Split '|' |> Array.contains case.Name
+    | _ -> symbol.DisplayNameCore = text
 
 type Project with
 
@@ -104,25 +109,51 @@ type Solution with
     member self.GetAllProjectsThisProjectDependsOn(projectId: ProjectId) =
         self.GetProjectIdsOfAllProjectReferences projectId |> Seq.map self.GetProject
 
-    /// The documents whose file is the one a compiler range names. A name a path map left relative
-    /// reaches no document through the workspace's index, which is keyed by the paths on disk, so it
-    /// is matched against those paths one by one instead.
-    member self.GetDocumentIdsWithFSharpFileName(fileName: string) =
-        match fileName with
-        | null -> []
-        | rooted when Path.IsPathRooted rooted -> self.GetDocumentIdsWithFilePath(Path.GetFullPathSafe rooted) |> List.ofSeq
-        | relative ->
-            [
-                for project in self.Projects do
-                    for document in project.Documents do
-                        if relative |> isTheFileAt document.FilePath then
-                            document.Id
-            ]
+    /// The F# projects that compile the assembly.
+    member self.GetFSharpProjectsOf(assembly: FSharpAssembly) =
+        self.Projects
+        |> Seq.filter (fun project ->
+            project.IsFSharp
+            && String.Equals(project.AssemblyName, assembly.SimpleName, StringComparison.OrdinalIgnoreCase))
+
+    /// Where `symbol` is declared, given the range the compiler has for it. A path-mapped range gets the path of the
+    /// document it is in; it stays as it is, which makes the symbol external, unless exactly one file of the assembly's
+    /// projects ends with its name and names the symbol there.
+    member self.GetDeclarationRange(symbol: FSharpSymbol, range: range) =
+        cancellableTask {
+            if not (isPathMapped range) then
+                return range
+            else
+                let tail = pathMappedTail range.FileName
+
+                let documents =
+                    self.GetFSharpProjectsOf symbol.Assembly
+                    |> Seq.collect _.Documents
+                    |> Seq.filter (fun document ->
+                        match document.FilePath with
+                        | null -> false
+                        | path -> path.EndsWith(tail, StringComparison.OrdinalIgnoreCase))
+                    |> Seq.distinctBy _.FilePath
+                    |> Seq.toArray
+
+                match documents with
+                | [| document |] ->
+                    let! cancellationToken = CancellableTask.getCancellationToken ()
+                    let! text = document.GetTextAsync cancellationToken
+
+                    match RoslynHelpers.TryFSharpRangeToTextSpan(text, range) with
+                    | ValueSome span when span.End <= text.Length && symbol |> isDeclaredAs (text.ToString span) ->
+                        return Range.mkRange document.FilePath range.Start range.End
+                    | _ -> return range
+                | _ -> return range
+        }
 
     /// Try to retrieve the corresponding DocumentId for the range's file in the solution
     /// and if a projectId is provided, only try to find the document within that project
     /// or a project referenced by that project
     member self.TryGetDocumentIdFromFSharpRange(range: range, ?projectId: ProjectId) =
+
+        let filePath = System.IO.Path.GetFullPathSafe range.FileName
 
         let checkProjectId (docId: DocumentId) =
             if projectId.IsSome then
@@ -144,7 +175,7 @@ type Solution with
                         matchingDoc tail
                 | None -> Some docId
 
-        self.GetDocumentIdsWithFSharpFileName range.FileName |> matchingDoc
+        self.GetDocumentIdsWithFilePath filePath |> List.ofSeq |> matchingDoc
 
     /// Try to retrieve the corresponding Document for the range's file in the solution
     /// and if a projectId is provided, only try to find the document within that project

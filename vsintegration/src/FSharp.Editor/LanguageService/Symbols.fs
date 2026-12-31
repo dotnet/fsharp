@@ -51,6 +51,14 @@ type FSharpSymbolUse with
                 | None -> this.Symbol.DeclarationLocation
 
             match declarationLocation with
+            | Some loc when isPathMapped loc ->
+                match
+                    currentDocument.Project.Solution.GetFSharpProjectsOf this.Symbol.Assembly
+                    |> Seq.toList
+                with
+                | [] -> None
+                // The symbol comes from the assembly's file, so it is used outside the project even when internal to it.
+                | projects -> Some(SymbolScope.Projects(projects, false))
             | Some loc ->
                 let filePath = Path.GetFullPathSafe loc.FileName
                 let isScript = isScriptFile filePath
@@ -64,7 +72,7 @@ type FSharpSymbolUse with
                     Some(SymbolScope.Projects([ currentDocument.Project ], isSymbolLocalForProject))
                 else
                     let projects =
-                        currentDocument.Project.Solution.GetDocumentIdsWithFSharpFileName loc.FileName
+                        currentDocument.Project.Solution.GetDocumentIdsWithFilePath(filePath)
                         |> Seq.map (fun x -> x.ProjectId)
                         |> Seq.distinct
                         |> Seq.map currentDocument.Project.Solution.GetProject
