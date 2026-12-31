@@ -42,6 +42,7 @@
     <Compile Include="XmlDocumentationTests.fs" />
     <Compile Include="TaskListServiceTests.fs" />
     <Compile Include="NavigateToSearchServiceTests.fs" />
+    <Compile Include="NavigateToSearchWhileLoadingTests.fs" />
     <Compile Include="CopilotContextProviderTests.fs" />
     <Compile Include="CrossLanguageSymbolNavigationTests.fs" />
     <Compile Include="FocusedCaretTests.fs" />
@@ -89,6 +90,7 @@
     <Compile Include="Refactors\RefactorTestFramework.fs" />
     <Compile Include="Refactors\AddReturnTypeTests.fs" />
     <Compile Include="Refactors\ExtractLetBindingTests.fs" />
+    <Compile Include="Refactors\ConvertActivePatternReturnTests.fs" />
     <Compile Include="Hints\HintTestFramework.fs" />
     <Compile Include="Hints\OptionParserTests.fs" />
     <Compile Include="Hints\InlayParameterNameHintTests.fs" />
