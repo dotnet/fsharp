@@ -35,6 +35,9 @@ type FSharpWorkspaceQuery internal (depGraph: IThreadSafeDependencyGraph<_, _>, 
     // in order to be able to clear previous diagnostics
     let getDiagnosticResultId () = Interlocked.Increment(&resultIdCounter)
 
+    let projectsContaining (file: Uri) =
+        depGraph.Transact(fun g -> g.GetProjectsContaining file.LocalPath |> Seq.toArray)
+
     member internal _.Checker = checker
 
     member _.GetProjectSnapshot projectIdentifier =
@@ -55,7 +58,7 @@ type FSharpWorkspaceQuery internal (depGraph: IThreadSafeDependencyGraph<_, _>, 
         use _ =
             Activity.start "GetProjectSnapshotForFile" [ Activity.Tags.fileName, file.LocalPath ]
 
-        let candidates = depGraph.GetProjectsContaining file.LocalPath
+        let candidates = projectsContaining file
 
         match context with
         | Some ctx ->
@@ -70,7 +73,7 @@ type FSharpWorkspaceQuery internal (depGraph: IThreadSafeDependencyGraph<_, _>, 
         use _ =
             Activity.start "GetProjectSnapshotsForFile" [ Activity.Tags.fileName, file.LocalPath ]
 
-        depGraph.GetProjectsContaining file.LocalPath |> Seq.toArray
+        projectsContaining file
 
     member this.GetParseAndCheckResultsForFile(file: Uri, ?context: ProjectSnapshot.FSharpProjectIdentifier) =
         async {

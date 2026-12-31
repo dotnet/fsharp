@@ -64,6 +64,7 @@
     <Compile Include="XmlDocTests - Units of Measure.fs" />
     <Compile Include="RangeTests.fs" />
     <Compile Include="CompilerGlobalStateTests.fs" />
+    <Compile Include="StackGuardTests.fs" />
     <Compile Include="ConstraintSolverTests.fs" />
     <Compile Include="TooltipTests.fs" />
     <Compile Include="XmlDocInheritanceTests.fs" />
