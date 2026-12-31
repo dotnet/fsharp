@@ -542,7 +542,7 @@ type MethodGroupItemParameter(name: string, canonicalTypeTextForSorting: string,
     /// Is the parameter optional
     member _.IsOptional = isOptional
 
-    /// Is the parameter an out parameter
+    /// Is the parameter a byref out parameter, which callers may omit and receive as part of the result
     member _.IsOut = isOut
 
 [<AutoOpen>]
@@ -594,7 +594,7 @@ module internal DescriptionListsImpl =
           canonicalTypeTextForSorting = printCanonicalizedTypeName g denv pty,
           display = display,
           isOptional=optArgInfo.IsOptional,
-          isOut=isOutArg)
+          isOut=(isOutArg && isByrefTy g pty))
 
     // TODO this code is similar to NicePrint.fs:formatParamDataToBuffer, refactor or figure out why different?
     let PrettyParamsOfParamDatas g denv typarInst (paramDatas:ParamData list) paramTy =
@@ -602,6 +602,7 @@ module internal DescriptionListsImpl =
             paramDatas
             |> List.map (fun (ParamData(isParamArrayArg, _isInArg, isOutArg, optArgInfo, _callerInfo, nmOpt, _reflArgInfo, pty)) ->
                 let isOptArg = optArgInfo.IsOptional
+                let isOutArg = isOutArg && isByrefTy g pty
                 match nmOpt, isOptArg, tryDestOptionTy denv.g pty with
                 // Layout an optional argument
                 | Some id, true, ptyOpt ->

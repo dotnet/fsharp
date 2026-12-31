@@ -86,7 +86,7 @@ module SignatureHelpProvider =
         use project = CreateProject xml
         GetCompletionTypeNamesFromCursorPosition project
 
-    let getSignatureHelpForMethodCalls (fileContents: string) (marker: string) =
+    let getSignatureHelpForMethodCallsWith references (fileContents: string) (marker: string) =
         let caretPosition =
             fileContents.IndexOf(marker, StringComparison.Ordinal) + marker.Length
 
@@ -103,6 +103,15 @@ module SignatureHelpProvider =
 
         let document =
             RoslynTestHelpers.CreateSolution(fileContents)
+            |> fun solution ->
+                let projectId = Seq.exactlyOne solution.ProjectIds
+
+                let updated =
+                    (solution, references)
+                    ||> Array.fold (fun solution path -> solution.AddMetadataReference(projectId, MetadataReference.CreateFromFile path))
+
+                Assert.True(solution.Workspace.TryApplyChanges updated)
+                solution.Workspace.CurrentSolution
             |> RoslynTestHelpers.GetSingleDocument
 
         let parseResults, checkFileResults =
@@ -128,6 +137,29 @@ module SignatureHelpProvider =
 
             checker.ClearLanguageServiceRootCachesAndCollectAndFinalizeAllTransients()
             triggered
+
+    let getSignatureHelpForMethodCalls = getSignatureHelpForMethodCallsWith [||]
+
+    let outParamLibrary =
+        lazy
+            let path =
+                System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"OutLib{Guid.NewGuid():N}.dll")
+
+            let source =
+                "public static class OutLib { public static void M(int a, [System.Runtime.InteropServices.Out] byte[] buffer) {} public static void M(int a, int b = 0, int c = 0) {} }"
+
+            let result =
+                Microsoft.CodeAnalysis.CSharp.CSharpCompilation
+                    .Create(
+                        System.IO.Path.GetFileNameWithoutExtension path,
+                        [ Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText source ],
+                        [ MetadataReference.CreateFromFile(typeof<obj>.Assembly.Location) ],
+                        Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                    )
+                    .Emit(path)
+
+            Assert.True(result.Success)
+            path
 
     let assertSignatureHelpForMethodCalls (fileContents: string) (marker: string) (expected: (string * int * int * string option) option) =
         let actual =
@@ -306,6 +338,9 @@ System.Console.WriteLine(format="Hello, {0}",arg0="World")
     [<InlineData("this.Zz( )", "this.Zz( ", "")>]
     [<InlineData("this.Zz 42", "this.Zz 4", "a")>]
     [<InlineData("this.Om(1)", "this.Om(", "a r s")>]
+    [<InlineData("this.On(1, b = 2)", "this.On(1, b", "a r b s")>]
+    [<InlineData("this.Op(1)", "this.Op(", "a r rest")>]
+    [<InlineData("OutLib.M(1)", "OutLib.M(", "a b c")>]
     let ``Selected overload matches argument shape`` (call: string, marker: string, expectedParameters: string) =
         let fileContents =
             $"""
@@ -326,12 +361,16 @@ type Foo() =
     member _.Zz() = ()
     member _.Om(a: int, b: int) = ()
     member _.Om(a: int, r: outref<int>, s: outref<int>) = r <- a; s <- a
+    member _.On(a: int, b: int, c: int) = ()
+    member _.On(a: int, r: outref<int>, b: int, ?s: int) = r <- a
+    member _.Op(a: int, b: int) = ()
+    member _.Op(a: int, r: outref<int>, [<System.ParamArray>] rest: int[]) = r <- a
     member this.Test() =
         {call}
 """
 
         let selectedParameters =
-            match getSignatureHelpForMethodCalls fileContents marker with
+            match getSignatureHelpForMethodCallsWith [| outParamLibrary.Value |] fileContents marker with
             | Some {
                        SignatureHelpItems = items
                        SelectedItemIndex = Some i

@@ -227,10 +227,22 @@ type internal FSharpSignatureHelpProvider [<ImportingConstructor>] (serviceProvi
                             (m.HasParamArrayArg || positionalArgCount <= parameters.Length)
                             && Array.forall namedArgFits namedArgs
                         then
+                            let isParamArray i =
+                                m.HasParamArrayArg && i = parameters.Length - 1
+
+                            let isNamed (p: MethodGroupItemParameter) =
+                                Array.contains p.ParameterName namedArgs
+
+                            let isOmittableOut i (p: MethodGroupItemParameter) =
+                                p.IsOut
+                                && Seq.forall (fun j ->
+                                    let q = parameters[j]
+                                    q.IsOptional || q.IsOut || isNamed q || isParamArray j) {
+                                    i .. parameters.Length - 1
+                                }
+
                             let isOmittable i (p: MethodGroupItemParameter) =
-                                p.IsOptional
-                                || (m.HasParamArrayArg && i = parameters.Length - 1)
-                                || (p.IsOut && parameters[i..] |> Array.forall (fun p -> p.IsOptional || p.IsOut))
+                                p.IsOptional || isParamArray i || isOmittableOut i p
 
                             let requiredParams =
                                 parameters
@@ -239,7 +251,7 @@ type internal FSharpSignatureHelpProvider [<ImportingConstructor>] (serviceProvi
 
                             let requiredCovered =
                                 requiredParams
-                                |> Array.forall (fun (i, p) -> i < positionalArgCount || Array.contains p.ParameterName namedArgs)
+                                |> Array.forall (fun (i, p) -> i < positionalArgCount || isNamed p)
 
                             Some(requiredCovered, positionalArgCount <= requiredParams.Length)
                         else
