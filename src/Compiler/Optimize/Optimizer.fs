@@ -1576,10 +1576,10 @@ let addressesOnlyFieldsOfCalleeAssembly cenv (vref: ValRef) body =
     foldAddressesOfStaticFields cenv.g cenv.exportingMustInline (fun ok field _ -> ok && isCalleeAssemblys field) true body
 
 /// Records the call site m where another assembly's inline function body, copied there, takes the address of a
-/// module-level mutable. Returns whether it does.
+/// module-level mutable.
 let registerInlinedFieldAddresses cenv (vref: ValRef) body (m: range) =
-    not vref.IsLocalRef
-    && (let record _ (field: ValRef) _ =
+    if not vref.IsLocalRef then
+        let record () (field: ValRef) _ =
             let takers =
                 match cenv.inlinedFieldAddressTakers.TryGetValue field.Deref.Stamp with
                 | true, takers -> takers
@@ -1589,9 +1589,8 @@ let registerInlinedFieldAddresses cenv (vref: ValRef) body (m: range) =
                     takers
 
             takers.Add(struct (m, vref.DisplayName))
-            true
 
-        foldAddressesOfStaticFields cenv.g false record false body)
+        foldAddressesOfStaticFields cenv.g false record () body
 
 /// Gives copied addresses of other assemblies' module-level mutables the call site's range m, so each copy is
 /// attributed to its own call site even where the copy keeps the inline body's ranges.
@@ -3731,13 +3730,12 @@ and TryOptimizeVal cenv env (vOpt: ValRef option, shouldInline, inlineIfLambda, 
         elif not shouldInline && takesAddressOfInaccessibleStaticField cenv expr then
             None
         else
-            let takesFieldAddress =
-                match vOpt with
-                | Some vref when shouldInline -> registerInlinedFieldAddresses cenv vref expr m
-                | _ -> false
+            match vOpt with
+            | Some vref when shouldInline -> registerInlinedFieldAddresses cenv vref expr m
+            | _ -> ()
 
             let exprCopy = CopyExprForInlining cenv inlineIfLambda expr m
-            Some(if takesFieldAddress && inlineIfLambda then remarkStaticFieldAddresses g m exprCopy else exprCopy)
+            Some exprCopy
 
     | TupleValue _ | UnionCaseValue _ | RecdValue _ when shouldInline ->
         failwith "tuple, union and record values cannot be marked 'inline'"
@@ -4187,7 +4185,7 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
 
         match lambdaInfo with
         | Some(CurriedLambdaValue(origLambdaId, _, _, origLambda, origLambdaTy)) ->
-            registerInlinedFieldAddresses cenv vref origLambda m |> ignore
+            registerInlinedFieldAddresses cenv vref origLambda m
             let f2R = CopyExprForInlining cenv true origLambda m
             let specLambda = MakeApplicationAndBetaReduce g (f2R, origLambdaTy, [tyargs], [], m)
             let specLambdaTy = tyOfExpr g specLambda
@@ -5444,13 +5442,14 @@ let ReportSurvivingInlinedFieldAddresses cenv implFile =
 
     let report (field: ValRef) m =
         match cenv.inlinedFieldAddressTakers.TryGetValue field.Deref.Stamp with
-        | true, takers when reported.Add(struct (field.Deref.Stamp, m)) ->
-            let struct (_, inlineName) =
-                takers
-                |> Seq.tryFind (fun struct (site, _) -> Range.equals site m)
-                |> Option.defaultValue takers[0]
+        | true, takers ->
+            if reported.Add(struct (field.Deref.Stamp, m)) then
+                let struct (_, inlineName) =
+                    takers
+                    |> Seq.tryFind (fun struct (site, _) -> Range.equals site m)
+                    |> Option.defaultValue takers[0]
 
-            warning(Error(FSComp.SR.optInlineTakesInaccessibleFieldAddress(inlineName, field.DisplayName), m))
+                warning(Error(FSComp.SR.optInlineTakesInaccessibleFieldAddress(inlineName, field.DisplayName), m))
         | _ -> ()
 
     let folder =

@@ -495,8 +495,6 @@ let main _ =
             Assert.Equal(1, result.Output.Diagnostics.Length)
             Assert.Equal(13, result.Output.Diagnostics[0].Range.StartLine)
 
-
-
     [<Theory>]
     [<InlineData("Mid.read false", "no", false)>]
     [<InlineData("Mid.read true", "srtp", true)>]
