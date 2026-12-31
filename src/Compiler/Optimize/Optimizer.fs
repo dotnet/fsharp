@@ -591,12 +591,6 @@ let UnknownValInfo = { ValExprInfo=UnknownValue; ValMakesNoCriticalTailcalls=fal
 
 let mkValInfo info (v: Val) = { ValExprInfo=info.Info; ValMakesNoCriticalTailcalls= v.MakesNoCriticalTailcalls }
 
-let rec private RestoreRuntimeAsyncPinningInValInfo = function
-    | CurriedLambdaValue (_, _, _, expr, _) -> RestoreRuntimeAsyncPinning expr
-    | ValValue (_, info)
-    | SizeValue (_, info) -> RestoreRuntimeAsyncPinningInValInfo info
-    | _ -> ()
-
 (* Bind a value *)
 let BindInternalLocalVal cenv (v: Val) vval env =
     let vval = if v.IsMutable then UnknownValInfo else vval
@@ -750,11 +744,6 @@ let TryGetInfoForNonLocalEntityRef env (nleref: NonLocalEntityRef) =
 
 let GetInfoForNonLocalVal cenv env (vref: ValRef) =
     let g = cenv.g
-    let restorePinning info =
-        if vref.ShouldInline || vref.InlineIfLambda then
-            RestoreRuntimeAsyncPinningInValInfo info.ValExprInfo
-        info
-
     if vref.IsDispatchSlot then
         UnknownValInfo
     // REVIEW: optionally turn x-module on/off on per-module basis or
@@ -762,13 +751,13 @@ let GetInfoForNonLocalVal cenv env (vref: ValRef) =
         match TryGetInfoForNonLocalEntityRef env vref.nlr.EnclosingEntity.nlr with
         | Some structInfo ->
             match structInfo.ValInfos.TryFind vref with
-            | Some ninfo -> restorePinning (snd ninfo)
+            | Some ninfo -> snd ninfo
             | None ->
                   //dprintn ("\n\n*** Optimization info for value "+n+" from module "+(full_name_of_nlpath smv)+" not found, module contains values: "+String.concat ", " (NameMap.domainL structInfo.ValInfos))
                   //System.Diagnostics.Debug.Assert(false, sprintf "Break for module %s, value %s" (full_name_of_nlpath smv) n)
                   if g.compilingFSharpCore then
                       match structInfo.ValInfos.TryFindForFslib (g, vref) with
-                      | true, ninfo -> restorePinning (snd ninfo)
+                      | true, ninfo -> snd ninfo
                       | _ -> UnknownValInfo
                   else
                       UnknownValInfo

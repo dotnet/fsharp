@@ -163,10 +163,7 @@ let private tryDefunctionalizeCallback (g: TcGlobals) (stackGuard: StackGuard) m
                 |> Zset.elements
                 |> List.filter (fun v -> not (valEq v parameter) && not (Zset.contains v constructionFree))
 
-            if
-                captured
-                |> List.exists (fun v -> v.IsPinning || isByrefTy g v.Type || isByrefLikeTy g m v.Type)
-            then
+            if List.exists (IsRuntimeAsyncNonPreservableVal g) captured then
                 None
             else
                 let assignments =
@@ -377,15 +374,11 @@ let private inlineCallback (g: TcGlobals) runtimeAsyncContext (expr: Expr) =
         | Some(argTy, resultTy, isDelegate) when canInline && not (isByrefLikeTy g m argTy || isByrefLikeTy g m resultTy) ->
             let freeVals = (freeInExpr freeVarOptions construction).FreeLocals
 
-            let canCapture =
-                freeVals
-                |> Zset.forall (fun v -> not v.IsPinning && not (isByrefTy g v.Type || isByrefLikeTy g m v.Type))
-
             let callbackUses =
-                if canCapture then
-                    tryAnalyzeCallbackUses g callback isDelegate continuation
-                else
+                if Zset.exists (IsRuntimeAsyncNonPreservableVal g) freeVals then
                     ValueNone
+                else
+                    tryAnalyzeCallbackUses g callback isDelegate continuation
 
             let delegateInvocation =
                 match callbackUses with
@@ -541,10 +534,14 @@ let TransformImplFile (g: TcGlobals) amap reportedRanges (implFile: CheckedImplF
         // Bodies inlined from an assembly compiled with the feature are still prepared.
         let implFile =
             if g.langVersion.SupportsFeature LanguageFeature.RuntimeAsync then
+                // A callback that captures a pinned pointer is not inlined.
+                MarkRuntimeAsyncPinningVals implFile
                 inlineCallbacks g implFile
             else
                 implFile
 
+        // The parameter of an inlined callback can be an alias of a pinned pointer.
+        MarkRuntimeAsyncPinningVals implFile
         prepareBodies g amap reportedRanges implFile
     else
         implFile

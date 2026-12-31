@@ -29,15 +29,11 @@ val ReduceRuntimeAsyncReturnedClosureApplications: g: TcGlobals -> analyzer: Run
 
 val PreserveRuntimeAsyncCallSiteDebugPoint: g: TcGlobals -> m: FSharp.Compiler.Text.range -> expr: Expr -> Expr
 
-/// A byref, byref-like or pinned value. The runtime clears it at a suspension.
-val IsRuntimeAsyncNonPreservableVal: g: TcGlobals -> v: Val -> bool
-
-/// The expression gives a byref or byref-like value, or is a use of a pinned value.
-val IsRuntimeAsyncNonPreservableExpr: g: TcGlobals -> expr: Expr -> bool
-
 val GetRuntimeAsyncNonPreservableUses: g: TcGlobals -> expr: Expr -> Val list
 
 /// The FS3919 error for a value that GetRuntimeAsyncNonPreservableUses returns.
 val RuntimeAsyncNonPreservableUseError: v: Val -> exn
 
-val RestoreRuntimeAsyncPinning: expr: Expr -> unit
+/// Sets IsPinning on each pointer from a 'use p = fixed expr' binding and on its aliases. This runs after inlining,
+/// so that a binding has the same rules in local code and in code inlined from another assembly.
+val MarkRuntimeAsyncPinningVals: implFile: CheckedImplFile -> unit

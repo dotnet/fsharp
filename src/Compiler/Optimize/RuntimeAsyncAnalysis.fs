@@ -9,6 +9,7 @@ open Internal.Utilities.Library
 open Internal.Utilities.Library.Extras
 
 open FSharp.Compiler
+open FSharp.Compiler.AbstractIL.IL
 open FSharp.Compiler.DiagnosticsLogger
 open FSharp.Compiler.RuntimeAsync
 open FSharp.Compiler.TcGlobals
@@ -249,21 +250,6 @@ let private removeRuntimeAsyncBoundVals vals (summary: RuntimeAsyncFlowSummary) 
 
 let private addRuntimeAsyncSuspension summary = { summary with MaySuspend = true }
 
-let IsRuntimeAsyncNonPreservableVal (g: TcGlobals) (v: Val) =
-    v.IsPinning || v.IsFixed || isByrefTy g v.Type || isByrefLikeTy g v.Range v.Type
-
-let IsRuntimeAsyncNonPreservableExpr (g: TcGlobals) expr =
-    match stripDebugPoints expr with
-    | Expr.Val(vref, _, _) -> IsRuntimeAsyncNonPreservableVal g vref.Deref
-    | expr ->
-        let ty = tyOfExpr g expr
-        isByrefTy g ty || isByrefLikeTy g expr.Range ty
-
-let private TryGetRuntimeAsyncNonPreservableAlias (g: TcGlobals) expr =
-    match stripExpr expr with
-    | Expr.Val(vref, _, _) when IsRuntimeAsyncNonPreservableVal g vref.Deref -> Some vref.Deref
-    | _ -> None
-
 let private analyzeRuntimeAsyncExpr (g: TcGlobals) expr =
     let cache = Dictionary<Expr, RuntimeAsyncFlowSummary>(HashIdentity.Reference)
     let stackGuard = StackGuard("AnalyzeRuntimeAsyncFlow")
@@ -295,18 +281,7 @@ let private analyzeRuntimeAsyncExpr (g: TcGlobals) expr =
         | Expr.Sequential(expr1, expr2, _, _) -> sequenceRuntimeAsyncFlowSummaries (analyzeExpr expr1) (analyzeExpr expr2)
 
         | Expr.Let(TBind(v, rhs, _), body, _, _) ->
-            let rhsSummary = analyzeExpr rhs
-            let bodySummary = removeRuntimeAsyncBoundVals [ v ] (analyzeExpr body)
-
-            let bodySummary =
-                match TryGetRuntimeAsyncNonPreservableAlias g rhs with
-                | Some source when Zset.contains v bodySummary.UsedAfterSuspend ->
-                    { bodySummary with
-                        UsedAfterSuspend = Zset.add source bodySummary.UsedAfterSuspend
-                    }
-                | _ -> bodySummary
-
-            sequenceRuntimeAsyncFlowSummaries rhsSummary bodySummary
+            sequenceRuntimeAsyncFlowSummaries (analyzeExpr rhs) (removeRuntimeAsyncBoundVals [ v ] (analyzeExpr body))
 
         | Expr.LetRec(bindings, body, _, _) ->
             let bindingSummary =
@@ -496,33 +471,32 @@ let RuntimeAsyncNonPreservableUseError (v: Val) =
     else
         Error(FSComp.SR.ilRuntimeAsyncLocalUsedAfterSuspension (RichText.mkText v.DisplayName), v.Range)
 
-let RestoreRuntimeAsyncPinning expr =
-    let containsFixedBinding (expr: Expr) =
-        ExistsExpr
-            (fun expr ->
-                match stripExpr expr with
-                | Expr.Let(TBind(v, _, _), _, _, _)
-                | Expr.LetRec([ TBind(v, _, _) ], _, _, _) -> v.IsFixed
-                | Expr.Val(vref, _, _) -> vref.Deref.IsFixed
-                | _ -> false)
-            expr
+let MarkRuntimeAsyncPinningVals implFile =
+    let rec isFixedVal expr =
+        match stripExpr expr with
+        | Expr.Val(vref, _, _) -> vref.Deref.IsFixed
+        | Expr.Op(TOp.ILAsm([ AI_conv _ ], _), _, [ arg ], _) -> isFixedVal arg
+        | _ -> false
 
-    let restoreBindingPinning (v: Val) (rhs: Expr) =
-        if containsFixedBinding rhs && not v.IsPinning then
-            v.SetIsPinning()
+    // The shapes in which 'fixed' converts the pinned value to a pointer, and an alias of such a pointer.
+    let rec isPinnedPointer expr =
+        match stripExpr expr with
+        | Expr.Val(vref, _, _) -> vref.Deref.IsFixed || vref.Deref.IsPinning
+        | Expr.Op(TOp.ILAsm([ AI_conv _ | AI_add ], _), _, arg :: _, _) -> isFixedVal arg
+        | Expr.Let(_, body, _, _)
+        | Expr.Sequential(_, body, NormalSeq, _) -> isPinnedPointer body
+        | Expr.Match(_, _, _, targets, _, _) -> targets |> Array.exists (fun (TTarget(_, body, _)) -> isPinnedPointer body)
+        | _ -> false
 
     let folder =
         { ExprFolder0 with
             exprIntercept =
                 fun _ noInterceptF () expr ->
-                    match stripExpr expr with
-                    | Expr.Let(TBind(v, rhs, _), _, _, _) -> restoreBindingPinning v rhs
-                    | Expr.LetRec(bindings, _, _, _) ->
-                        for TBind(v, rhs, _) in bindings do
-                            restoreBindingPinning v rhs
+                    match expr with
+                    | Expr.Let(TBind(v, rhs, _), _, _, _) when isPinnedPointer rhs -> v.SetIsPinning()
                     | _ -> ()
 
                     noInterceptF () expr
         }
 
-    FoldExpr folder () expr |> ignore
+    FoldImplFile folder () implFile

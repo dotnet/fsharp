@@ -303,6 +303,79 @@ let run (data: byte[]) (gate: Task<unit>) =
         |> shouldFail
         |> withErrorCode 3919
 
+    let private pinnedPointerFunctions = """
+open System.Threading.Tasks
+open System.Runtime.CompilerServices
+open Microsoft.FSharp.Core.CompilerServices
+open FSharp.NativeInterop
+
+let inline readBeforeAwait (a: int[]) (t: Task<int>) =
+    let first =
+        use p = fixed a
+        NativePtr.read p
+    AsyncHelpers.Await t + first
+
+let inline readAliasAfterAwait (a: int[]) (t: Task<int>) =
+    use p = fixed a
+    let q = p
+    let r = q
+    let n = AsyncHelpers.Await t
+    n + NativePtr.read r
+"""
+
+    let private pinnedPointerProgram imported optimize body =
+        let options cu =
+            cu
+            |> withLangVersionPreview
+            |> withFSharpCoreShippedNet
+            |> withOptimization optimize
+            |> withNoWarn 9
+
+        let program definitions =
+            FSharp $"""
+module PinnedPointerProgram
+%s{definitions}
+let f (a: int[]) (t: Task<int>) : Task<int> = StateMachineHelpers.__runtimeAsyncReturn (%s{body} a t)
+
+[<EntryPoint>]
+let main _ =
+    let work = Task.Run(fun () -> System.Threading.Thread.Sleep 5; 7)
+    if (f [| 2 |] work).Result = 9 then 0 else 1
+"""
+            |> options
+
+        if imported then
+            let library =
+                FSharp("module PinnedPointerLibrary" + pinnedPointerFunctions)
+                |> withName "PinnedPointerLibrary"
+                |> options
+
+            program "open System.Threading.Tasks\nopen Microsoft.FSharp.Core.CompilerServices\nopen PinnedPointerLibrary"
+            |> withReferences [ library ]
+        else
+            program pinnedPointerFunctions
+
+    [<Theory>]
+    [<InlineData(false, false)>]
+    [<InlineData(false, true)>]
+    [<InlineData(true, false)>]
+    [<InlineData(true, true)>]
+    let ``runtime async accepts a pinned pointer that is out of scope before the suspension`` (imported: bool, optimize: bool) =
+        pinnedPointerProgram imported optimize "readBeforeAwait"
+        |> compileExeAndRun
+        |> shouldSucceed
+
+    [<Theory>]
+    [<InlineData(false, false)>]
+    [<InlineData(false, true)>]
+    [<InlineData(true, false)>]
+    [<InlineData(true, true)>]
+    let ``runtime async rejects an alias of a pinned pointer after the suspension`` (imported: bool, optimize: bool) =
+        pinnedPointerProgram imported optimize "readAliasAfterAwait"
+        |> compile
+        |> shouldFail
+        |> withErrorCode 3919
+
     [<InlineData(false)>]
     [<InlineData(true)>]
     [<Theory>]

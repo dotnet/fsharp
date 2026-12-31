@@ -93,6 +93,14 @@ let IsRuntimeAsyncSuspensionExpr (g: TcGlobals) expr =
 let IsRuntimeAsyncBoundary (g: TcGlobals) expr =
     (TryGetRuntimeAsyncReturn g expr).IsSome || IsRuntimeAsyncSuspensionExpr g expr
 
+let IsRuntimeAsyncNonPreservableVal (g: TcGlobals) (v: Val) =
+    v.IsPinning || v.IsFixed || isByrefLikeTy g v.Range v.Type
+
+let IsRuntimeAsyncNonPreservableExpr (g: TcGlobals) expr =
+    match stripDebugPoints expr with
+    | Expr.Val(vref, _, _) -> IsRuntimeAsyncNonPreservableVal g vref.Deref
+    | expr -> isByrefLikeTy g expr.Range (tyOfExpr g expr)
+
 /// Returns true when any sub-expression matches the predicate, short-circuiting at the first match.
 let ExistsExpr (predicate: Expr -> bool) expr =
     let folder =

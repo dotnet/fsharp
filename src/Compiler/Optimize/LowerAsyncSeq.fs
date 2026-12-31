@@ -59,7 +59,7 @@ let private rewriteCancellationToken (g: TcGlobals) tokenExpr =
 
 let private prepareMethods (g: TcGlobals) amap m (stateVars: ValRef list) generateNext (unwind: RuntimeAsyncUnwind) =
     for value in stateVars do
-        if value.Deref.IsPinning || isByrefTy g value.Type || isByrefLikeTy g m value.Type then
+        if IsRuntimeAsyncNonPreservableVal g value.Deref then
             error (Error(FSComp.SR.ilRuntimeAsyncSequenceNotStaticallyKnown (), value.Range))
 
     let resultVar, resultExpr =

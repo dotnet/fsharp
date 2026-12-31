@@ -254,6 +254,10 @@ Rejected callbacks remain closures: IlxGen diagnoses a suspension in an
 unmarked closure or delegate `Invoke` with FS3918, even when its enclosing
 method is runtime-async.
 
+Before each step, `MarkRuntimeAsyncPinningVals` marks the pointers from `use p = fixed expr`
+and their aliases. The metadata of an assembly does not keep this mark. The pass
+sets it after inlining, so local and imported `inline` functions have the same rules.
+
 Second, every return-marker body is prepared once after callbacks are inlined,
 innermost first: suspending operands that follow a byref operand are moved in
 front of the operation (`RuntimeAsyncOperandRewrite.fs`), locals that cannot be

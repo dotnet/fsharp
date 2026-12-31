@@ -39,6 +39,12 @@ val IsRuntimeAsyncSuspensionExpr: g: TcGlobals -> expr: Expr -> bool
 
 val IsRuntimeAsyncBoundary: g: TcGlobals -> expr: Expr -> bool
 
+/// A byref, byref-like or pinned value. The runtime clears it at a suspension, and a closure cannot capture it.
+val IsRuntimeAsyncNonPreservableVal: g: TcGlobals -> v: Val -> bool
+
+/// The expression gives a byref or byref-like value, or is a use of a pinned value.
+val IsRuntimeAsyncNonPreservableExpr: g: TcGlobals -> expr: Expr -> bool
+
 val ExistsExpr: predicate: (Expr -> bool) -> expr: Expr -> bool
 
 /// A suspension that does not run inside the body or recipe of a marker in the same expression.
