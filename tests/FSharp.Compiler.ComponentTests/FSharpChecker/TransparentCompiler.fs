@@ -1,4 +1,4 @@
-﻿[<Xunit.Collection(nameof FSharp.Test.NotThreadSafeResourceCollection)>]
+[<Xunit.Collection(nameof FSharp.Test.NotThreadSafeResourceCollection)>]
 module FSharpChecker.TransparentCompiler
 
 open System.Collections.Concurrent
@@ -655,6 +655,39 @@ let ``Files that are not depended on don't invalidate cache part 2`` () =
 
     checkTcIntermediateEvents "FileE.fs" [Weakened; Requested; Started; Finished]
     // checkGraphConstructionEvents "FileE.fs" [Weakened; Requested; Started; Finished]
+
+[<Fact>]
+let ``The content of a file for the dependency graph is computed once`` () =
+    let project = SyntheticProject.Create(
+        sourceFile "A" [],
+        sourceFile "B" ["A"],
+        sourceFile "C" ["B"])
+
+    // The files whose content mkFileContent computed, of this project only: other tests run checks in parallel
+    let computed = ConcurrentQueue<string>()
+
+    use listener =
+        new System.Diagnostics.ActivityListener(
+            ShouldListenTo = (fun source -> source.Name = ActivityNames.FscSourceName),
+            Sample = (fun _ -> System.Diagnostics.ActivitySamplingResult.AllData),
+            ActivityStopped =
+                fun activity ->
+                    if activity.OperationName = "FileContentMapping.mkFileContent" then
+                        match activity.GetTagItem Activity.Tags.fileName with
+                        | :? string as file when file.StartsWith(project.ProjectDir, StringComparison.Ordinal) ->
+                            computed.Enqueue(Path.GetFileName file)
+                        | _ -> ())
+
+    System.Diagnostics.ActivitySource.AddActivityListener listener
+
+    ProjectWorkflowBuilder(project, useTransparentCompiler = true) {
+        checkFile "B" expectOk
+        checkFile "C" expectOk
+    } |> ignore
+
+    Assert.Equal<(string * int) list>(
+        [ fileName "B", 1; fileName "C", 1 ],
+        computed |> Seq.countBy id |> Seq.sort |> Seq.toList)
 
 [<Fact>]
 let ``Dependency graph of the same files is taken from the cache`` () =
