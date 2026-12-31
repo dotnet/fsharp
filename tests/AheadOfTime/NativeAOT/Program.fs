@@ -39,6 +39,9 @@ let runTupleReflectionChecks () =
     attempt "1,2,3,4,5,6,7,8,9,10,11,12,13,14,15" (fun () ->
         let read = FSharpValue.PreComputeTupleReader(typeof<struct (uint64 * uint64 * uint64 * uint64 * uint64 * uint64 * uint64 * uint64 * uint64 * uint64 * uint64 * uint64 * uint64 * uint64 * uint64)>)
         show (read (box (struct (1UL, 2UL, 3UL, 4UL, 5UL, 6UL, 7UL, 8UL, 9UL, 10UL, 11UL, 12UL, 13UL, 14UL, 15UL)))))
+    attempt "InvalidCastException" (fun () ->
+        let read = FSharpValue.PreComputeTupleReader(typeof<char * int16>)
+        show (read (box ('c', "a"))))
 
 [<EntryPoint>]
 let main argv =

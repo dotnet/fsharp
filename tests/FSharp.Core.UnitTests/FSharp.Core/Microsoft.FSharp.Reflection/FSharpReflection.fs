@@ -71,6 +71,14 @@ module FSharpModule =
         end
 
 
+// A tuple type whose properties and fields are hidden, as trimming can leave them; constructors and generic arguments stay.
+type MemberlessTupleType(typ: Type) =
+    inherit TypeDelegator(typ)
+    override _.IsGenericType = typ.IsGenericType
+    override _.GetGenericArguments() = typ.GetGenericArguments()
+    override _.GetProperties(_: BindingFlags) = [||]
+    override _.GetFields(_: BindingFlags) = [||]
+
 type FSharpValueTests() =
 
     // global variables
@@ -806,6 +814,20 @@ type FSharpValueTests() =
             Assert.Equal<obj array>(elements, FSharpValue.PreComputeTupleReader tupleType tuple)
             elements |> Array.iteri (fun i e -> Assert.Equal(e, FSharpValue.GetTupleField(tuple, i)))
             Assert.Throws<ArgumentException>(fun () -> FSharpValue.GetTupleField(tuple, length) |> ignore) |> ignore
+
+    [<Theory>]
+    [<InlineData(false)>]
+    [<InlineData(true)>]
+    member _.``Issue 21303 - tuple constructors need no property or field metadata``(isStruct: bool) =
+        let elementTypes = [| typeof<int>; typeof<string> |]
+        let tupleType =
+            if isStruct then FSharpType.MakeStructTupleType elementTypes else FSharpType.MakeTupleType elementTypes
+        let hidden = MemberlessTupleType tupleType
+        Assert.Empty(hidden.GetProperties())
+        Assert.Empty(hidden.GetFields())
+        let elements = [| box 1; box "a" |]
+        Assert.Equal<obj array>(elements, FSharpValue.GetTupleFields(FSharpValue.MakeTuple(elements, hidden)))
+        Assert.Equal<obj array>(elements, FSharpValue.GetTupleFields(FSharpValue.PreComputeTupleConstructor hidden elements))
 
     [<Fact>]
     member _.``Issue 21309 - tuple readers keep float bits and check the tuple type``() =

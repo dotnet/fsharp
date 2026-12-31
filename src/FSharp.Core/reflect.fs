@@ -1311,7 +1311,12 @@ type FSharpValue =
         if System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported then
             (compileTupleReader tupleEncField getTupleElementAccessors tupleType).Invoke
         else
-            getTupleReader tupleType
+            fun obj ->
+                // Match the compiled reader, which casts its input to tupleType.
+                if not (isNull obj || tupleType.IsInstanceOfType obj) then
+                    raise (InvalidCastException())
+
+                getTupleReader tupleType obj
 #endif
 
     static member PreComputeTuplePropertyInfo(tupleType: Type, index: int) =
