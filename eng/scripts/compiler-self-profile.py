@@ -27,8 +27,9 @@ def dotnet():
 def build_command(fsc):
     return [dotnet(), "build", str(PROJECT), "-c", "Release", "-f", "netstandard2.0",
             "--no-restore", "--no-dependencies", "--no-incremental", "-nodeReuse:false",
-            "-nologo", "-v:q", "-p:UseSharedCompilation=false",
-            f"-p:DotnetFscCompilerPath={fsc}", f"-p:Fsc_DotNET_DotnetFscCompilerPath={fsc}"]
+            "-nologo", "-v:q", "-p:UseSharedCompilation=false", "-p:BuildNoRealsig=true",
+            # Fsc appends DotnetFscCompilerPath verbatim, so keep it quoted as Microsoft.FSharp.NetSdk.props does.
+            f"-p:DotnetFscCompilerPath=%22{fsc}%22", f"-p:Fsc_DotNET_DotnetFscCompilerPath={fsc}"]
 
 
 def compile_once(fsc_dir):

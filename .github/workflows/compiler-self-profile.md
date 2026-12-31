@@ -56,6 +56,8 @@ safe-outputs:
 steps:
   - name: Build the Release compiler and keep a baseline copy
     run: |
+      mkdir -p artifacts
+      echo $(( $(date +%s) + 280 * 60 )) > artifacts/self-profile-deadline
       export DOTNET_INSTALL_DIR="$PWD/.dotnet"
       ./build.sh -c Release
       ./.dotnet/dotnet tool restore
@@ -114,13 +116,22 @@ below; otherwise the candidate is compiled with `--realsig+` and differs from th
    ```
 
 Both runs print each pair's candidate-vs-baseline difference and `noise`, the largest absolute
-one. Keep the change only if the tests pass and, for elapsed time or peak RSS, every A/B pair
-improves by more than the A/A noise. If the tests pass but the gain falls short, rerun both
-commands once with `--pairs 7` and apply the same rule; if it still falls short, reject the idea.
+one, for elapsed time and peak RSS. Keep the change only if the tests pass, every A/B pair
+improves the same metric (elapsed time or peak RSS) by more than that metric's A/A noise, and no
+A/B pair worsens the other metric by more than its A/A noise. If the tests pass but the gain falls
+short, rerun both commands once with `--pairs 7` and apply the same rule; if it still falls short,
+or the other metric regresses, reject the idea.
+
+`artifacts/self-profile-deadline` holds the Unix time, 280 minutes after preparation started
+(the 300-minute job limit covers preparation and post-agent steps too), by which step 4 must be
+finished; the
+remaining minutes are `$(( ($(cat artifacts/self-profile-deadline) - $(date +%s)) / 60 ))`. Each
+compile takes about 3 minutes, so start a new idea only if at least 180 minutes remain and the
+`--pairs 7` retry only if at least 110 minutes remain; otherwise reject the idea and go to step 4.
 
 After the first kept change, go to step 4. After a rejected idea, revert it completely (the tree
-must match the baseline) and record why in the notes; try another hot spot only if fewer than
-150 minutes have passed since you started, otherwise go to step 4.
+must match the baseline) and record why in the notes; then try another hot spot if the budget
+above allows, otherwise go to step 4.
 
 ## 4. Report
 
