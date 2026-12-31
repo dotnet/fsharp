@@ -62,7 +62,7 @@ module Commands =
 
     // Execute the process pathToExe passing the arguments: arguments with the working directory: workingDir timeout after timeout milliseconds -1 = wait forever
     // returns exit code, stdio and stderr as string arrays
-    let executeProcess pathToExe arguments workingDir =
+    let executeProcessWithStdIn pathToExe arguments workingDir (stdIn: string option) =
         let commandLine = ResizeArray()
 
         commandLine.Add $"cd {workingDir}"
@@ -83,6 +83,7 @@ module Commands =
         // Host can sometimes add this, and it can break things
         psi.EnvironmentVariables.Remove("MSBuildSDKsPath")
         psi.UseShellExecute <- false
+        psi.RedirectStandardInput <- stdIn.IsSome
 
         use p = new Process()
         p.StartInfo <- psi
@@ -92,9 +93,14 @@ module Commands =
         let readOutput = backgroundTask { return! p.StandardOutput.ReadToEndAsync() }
         let readErrors = backgroundTask { return! p.StandardError.ReadToEndAsync() }
 
+        stdIn |> Option.iter (fun text -> p.StandardInput.Write(text); p.StandardInput.Close())
+
         p.WaitForExit()
 
         p.ExitCode, readOutput.Result, readErrors.Result
+
+    let executeProcess pathToExe arguments workingDir =
+        executeProcessWithStdIn pathToExe arguments workingDir None
 
     let getfullpath workDir (path:string) =
         let rooted =
