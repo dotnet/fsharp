@@ -128,6 +128,27 @@ let rec IsILTypeByref inp =
     | ILType.Modified(_, _, nestedTy) -> IsILTypeByref nestedTy
     | _ -> false
 
+/// The locals that hold the address of a local, and the locals that each byref local points into
+type AddressHolders() =
+    member val Holders = HashSet<Stamp>()
+    member val Targets = Dictionary<Stamp, Stamp list>()
+
+    /// The locals that a byref-typed expression points into, as far as they are known
+    member holders.TargetsOf expr =
+        match stripDebugPoints expr with
+        | Expr.Op(TOp.LValueOp(LAddrOf _, vref), _, _, _) -> [ vref.Stamp ]
+        | Expr.Op((TOp.ValFieldGetAddr _ | TOp.ILAsm([ I_ldflda _ ], _)), _, [ objAddr ], _) -> holders.TargetsOf objAddr
+        | Expr.Val(vref, _, _) ->
+            match holders.Targets.TryGetValue vref.Stamp with
+            | true, targets -> targets
+            | _ -> []
+        | Expr.Match(_, _, _, targets, _, _) ->
+            List.ofArray targets
+            |> List.collect (fun (TTarget(_, body, _)) -> holders.TargetsOf body)
+            |> List.distinct
+        | Expr.Sequential(_, expr2, NormalSeq, _) -> holders.TargetsOf expr2
+        | _ -> []
+
 /// Does a call argument hold the address of a local or parameter of the method being generated, or of a field of one
 /// that is a struct: '&x', '&x.F', or a byref-like
 /// value that a constructor or method makes from '&x' given as an argument (not as its receiver), as in 'Span<int>(&x)'
@@ -135,18 +156,16 @@ let rec IsILTypeByref inp =
 /// A 'tail.' call permits the runtime to discard the frame that address points into, and a self call compiled as a
 /// branch reuses it. A made value counts even if its maker did not keep the address: the call site cannot tell.
 /// The 'holders' are the locals bound to such a value.
-let ArgHoldsAddressOfLocal g (holders: HashSet<Stamp>) (arg: Expr) =
+let ArgHoldsAddressOfLocal g (holders: AddressHolders) (arg: Expr) =
     let isAddressOfLocal expr =
         match stripDebugPoints expr with
         | Expr.Op(TOp.LValueOp(LAddrOf _, vref), _, _, _) -> not vref.IsCompiledAsTopLevel
-        | Expr.Val(vref, _, _) -> holders.Contains vref.Stamp
+        | Expr.Val(vref, _, _) -> holders.Holders.Contains vref.Stamp
         | _ -> false
 
-    // A member can return what its receiver holds, but is taken not to return the receiver's own address
-    let receiverValue receiver =
-        match stripDebugPoints receiver with
-        | Expr.Op(TOp.LValueOp(LAddrOf _, vref), _, _, m) -> [ exprForValRef m vref ]
-        | _ -> []
+    // Does the value that a byref points at hold such an address? The byref itself does not count.
+    let targetHoldsAddress byref =
+        holders.TargetsOf byref |> List.exists holders.Holders.Contains
 
     // The elements of a tuple are the arguments of an F# method that takes its arguments tupled
     let untupled args =
@@ -160,24 +179,28 @@ let ArgHoldsAddressOfLocal g (holders: HashSet<Stamp>) (arg: Expr) =
         isAddressOfLocal expr
         || match stripDebugPoints expr with
            | Expr.Op(TOp.ILCall(_, _, _, isCtor, _, _, _, ilMethRef, _, _, _), _, args, m) as e when isByrefLikeTy g m (tyOfExpr g e) ->
-               let args =
-                   match args with
-                   | receiver :: rest when ilMethRef.CallingConv.IsInstance && not isCtor -> receiverValue receiver @ rest
-                   | _ -> args
-
-               List.exists holdsAddressOfLocal args
+               // A member can return what its receiver holds, but is taken not to return the receiver's own address
+               match args with
+               | receiver :: rest when ilMethRef.CallingConv.IsInstance && not isCtor ->
+                   targetHoldsAddress receiver || List.exists holdsAddressOfLocal rest
+               | _ -> List.exists holdsAddressOfLocal args
            | Expr.App(f, _, _, args, m) as e when isByrefLikeTy g m (tyOfExpr g e) ->
-               let args =
-                   match stripDebugPoints f, args with
-                   | Expr.Val(vref, _, _), receiver :: rest when vref.IsInstanceMember -> receiverValue receiver @ rest
-                   | _ -> args
-
-               untupled args |> List.exists holdsAddressOfLocal
+               match stripDebugPoints f, args with
+               | Expr.Val(vref, _, _), receiver :: rest when vref.IsInstanceMember ->
+                   targetHoldsAddress receiver || untupled rest |> List.exists holdsAddressOfLocal
+               | _ -> untupled args |> List.exists holdsAddressOfLocal
            // The address of a field of a struct, given the address of the struct
            | Expr.Op((TOp.ValFieldGetAddr _ | TOp.ILAsm([ I_ldflda _ ], _)), _, [ objAddr ], _) -> holdsAddressOfLocal objAddr
            | Expr.Let(bind, body, m, _) as e when isByrefLikeTy g m (tyOfExpr g e) ->
                holdsAddressOfLocal bind.Expr || holdsAddressOfLocal body
            | Expr.Match(_, _, _, targets, _, _) -> targets |> Array.exists (fun (TTarget(_, body, _)) -> holdsAddressOfLocal body)
+           | Expr.Sequential(_, expr2, NormalSeq, _) -> holdsAddressOfLocal expr2
+           | Expr.Op(TOp.Recd _, _, fields, m) as e when isByrefLikeTy g m (tyOfExpr g e) -> List.exists holdsAddressOfLocal fields
+           // A byref-like field, given the address of the struct
+           | Expr.Op((TOp.ValFieldGet _ | TOp.ILAsm(I_ldfld _ :: _, _)), _, [ objAddr ], m) as e when isByrefLikeTy g m (tyOfExpr g e) ->
+               targetHoldsAddress objAddr
+           | Expr.Op(TOp.LValueOp(LByrefGet, vref), _, _, m) as e when isByrefLikeTy g m (tyOfExpr g e) ->
+               targetHoldsAddress (exprForValRef m vref)
            | _ -> false
 
     untupled [ arg ] |> List.exists holdsAddressOfLocal
@@ -3039,14 +3062,22 @@ type CodeGenBuffer(m: range, mgbuf: AssemblyBuilder, methodName, alreadyUsedArgs
 
     member _.HasStackAllocatedLocals() = hasStackAllocatedLocals
 
-    member val AddressHolders = HashSet<Stamp>()
+    member val AddressHolders = AddressHolders()
 
     member cgbuf.RecordAddressHolder(g, v: Val, e) =
-        if
-            isByrefLikeTy g v.Range v.Type
-            && ArgHoldsAddressOfLocal g cgbuf.AddressHolders e
-        then
-            cgbuf.AddressHolders.Add v.Stamp |> ignore
+        if isByrefLikeTy g v.Range v.Type then
+            if ArgHoldsAddressOfLocal g cgbuf.AddressHolders e then
+                cgbuf.AddressHolders.Holders.Add v.Stamp |> ignore
+
+            if isByrefTy g v.Type then
+                cgbuf.AddressHolders.Targets[v.Stamp] <- cgbuf.AddressHolders.TargetsOf e
+
+    /// A store of 'e' through a byref, or into a field of the struct that the byref points at
+    member cgbuf.RecordAddressStore(g, byref, e) =
+        let targets = cgbuf.AddressHolders.TargetsOf byref
+
+        if not targets.IsEmpty && ArgHoldsAddressOfLocal g cgbuf.AddressHolders e then
+            cgbuf.AddressHolders.Holders.UnionWith targets
 
     member _.Close() =
 
@@ -4492,6 +4523,7 @@ and GenGetRecdField cenv cgbuf eenv (e, f, tyargs, m) sequel =
     GenSequel cenv eenv.cloc cgbuf sequel
 
 and GenSetRecdField cenv cgbuf eenv (e1, f, tyargs, e2, m) sequel =
+    cgbuf.RecordAddressStore(cenv.g, e1, e2)
     GenExpr cenv cgbuf eenv e1 Continue
     GenStateMachineByrefThisDeref cenv cgbuf eenv (e1, f, tyargs, m)
     GenExpr cenv cgbuf eenv e2 Continue
@@ -5774,6 +5806,10 @@ and GenWhileLoop cenv cgbuf eenv (spWhile, condExpr, bodyExpr, m) sequel =
 and GenAsmCode cenv cgbuf eenv (il, tyargs, args, returnTys, m) sequel =
     let g = cenv.g
 
+    match il, args with
+    | [ I_stfld _ ], [ obj; value ] -> cgbuf.RecordAddressStore(g, obj, value)
+    | _ -> ()
+
     if
         eenv.inRuntimeAsyncMethod
         && not eenv.inInlineMethod
@@ -6304,6 +6340,7 @@ and GenGetByref cenv cgbuf eenv (v: ValRef, m) sequel =
     GenSequel cenv eenv.cloc cgbuf sequel
 
 and GenSetByref cenv cgbuf eenv (v: ValRef, e, m) sequel =
+    cgbuf.RecordAddressStore(cenv.g, exprForValRef m v, e)
     GenGetLocalVRef cenv cgbuf eenv m v None
     GenExpr cenv cgbuf eenv e Continue
     let ilTy = GenType cenv m eenv.tyenv (destByrefTy cenv.g v.Type)
