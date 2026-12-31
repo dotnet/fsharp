@@ -38,6 +38,11 @@ type FloatAttribute(value: float) =
     inherit Attribute()
     member _.Value = value
 
+type DayAttribute(day: DayOfWeek) =
+    inherit Attribute()
+    member _.Day = day
+    member val Other = DayOfWeek.Sunday with get, set
+
 type TypeArgAttribute(ty: Type) =
     inherit Attribute()
     member _.Type = ty
@@ -185,6 +190,8 @@ type S =
     | L of [<Float(Double.NaN)>] nan: int
     | M of [<Any(DayOfWeek.Monday)>] day: int
     | N of [<Any(DayOfWeek.Monday)>] day: int
+    | O of [<Day(DayOfWeek.Monday, Other = DayOfWeek.Friday)>] typedDay: int
+    | P of [<Day(enum<DayOfWeek> 1, Other = enum<DayOfWeek> 5)>] typedDay: int
 
 let count<'A when 'A :> Attribute> (name: string) =
     typeof<S>.GetProperty(name).GetCustomAttributes(typeof<'A>, false).Length
@@ -197,6 +204,7 @@ check "tuple" 1 (count<TypeArgAttribute> "tuple")
 check "plain" 1 (count<TypeArgAttribute> "plain")
 check "nan" 1 (count<FloatAttribute> "nan")
 check "day" 1 (count<AnyAttribute> "day")
+check "typedDay" 1 (count<DayAttribute> "typedDay")
 """
 
     [<Theory>]
@@ -211,6 +219,8 @@ check "day" 1 (count<AnyAttribute> "day")
     [<InlineData("[<Overloaded \"x\">]", "[<Overloaded(\"x\" :> obj)>]")>]
     [<InlineData("[<Overloaded(DayOfWeek.Monday)>]", "[<Overloaded 1>]")>]
     [<InlineData("[<Any(DayOfWeek.Monday)>]", "[<Any(1)>]")>]
+    [<InlineData("[<Overloaded(DayOfWeek.Monday)>]", "[<Overloaded(enum<DayOfWeek> 1)>]")>]
+    [<InlineData("[<Day(DayOfWeek.Monday)>]", "[<Day(DayOfWeek.Friday)>]")>]
     let ``Struct union fields with different attributes cannot share a property`` (first: string, second: string) =
         for name in [ ""; "x: " ] do
             preview $"\n[<Struct>]\ntype S =\n    | A of {first} {name}int\n    | B of {second} {name}int"

@@ -2694,13 +2694,16 @@ module internal ConstantEvaluation =
             | FSAttrib vref1, FSAttrib vref2 -> valRefEq g vref1 vref2
             | _ -> false
 
-        let rec sameEnumTypes e1 e2 =
+        // Metadata records the enum type of a value only where the parameter, property or array element is 'obj'
+        let rec sameEnumTypes targetTy e1 e2 =
             match e1, e2 with
-            | Expr.Const(_, _, ty1), Expr.Const(_, _, ty2) when isEnumTy g ty1 || isEnumTy g ty2 -> typeEquiv g ty1 ty2
-            | Expr.Op(TOp.Array, _, elems1, _), Expr.Op(TOp.Array, _, elems2, _) -> List.forall2 sameEnumTypes elems1 elems2
+            | Expr.Const(_, _, ty1), Expr.Const(_, _, ty2) when isObjTyAnyNullness g targetTy && (isEnumTy g ty1 || isEnumTy g ty2) ->
+                typeEquiv g ty1 ty2
+            | Expr.Op(TOp.Array, [ elemTy ], elems1, _), Expr.Op(TOp.Array, _, elems2, _) ->
+                List.forall2 (sameEnumTypes elemTy) elems1 elems2
             | _ -> true
 
-        let sameArgEnumTypes (AttribExpr(_, e1)) (AttribExpr(_, e2)) = sameEnumTypes e1 e2
+        let sameArgEnumTypes (AttribExpr(source, e1)) (AttribExpr(_, e2)) = sameEnumTypes (tyOfExpr g source) e1 e2
 
         EvaledAttribEquality g attrib1 attrib2
         && sameConstructor

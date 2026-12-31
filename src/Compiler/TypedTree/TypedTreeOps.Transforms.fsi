@@ -266,7 +266,7 @@ module internal ConstantEvaluation =
     /// Same attribute type, constructor arguments and named arguments, in the same order.
     val EvaledAttribEquality: TcGlobals -> Attrib -> Attrib -> bool
 
-    /// Stricter than 'EvaledAttribEquality': the constructor overload and the enum types of the arguments are also the same.
+    /// Stricter than 'EvaledAttribEquality': the constructor overload and the enum types of 'obj' arguments are also the same.
     val EvaledAttribIdentity: TcGlobals -> Attrib -> Attrib -> bool
 
     [<return: Struct>]
