@@ -2,7 +2,9 @@
 
 module Miscellaneous.XmlDoc
 
+open System
 open System.IO
+open System.Text.RegularExpressions
 open Xunit
 open FSharp.Compiler.Xml
 open FSharp.Compiler.Symbols
@@ -83,7 +85,9 @@ module XmlDocSigParserTests =
            [| "M:System.Linq.Enumerable.Select``1"; [ "System"; "Linq"; "Enumerable" ]; "Select"; 1; "Method" |]
            [| "P:System.String.Length"; [ "System"; "String" ]; "Length"; 0; "Property" |]
            [| "E:System.Windows.Forms.Control.Click"; [ "System"; "Windows"; "Forms"; "Control" ]; "Click"; 0; "Event" |]
-           [| "M:System.String.#ctor"; [ "System"; "String" ]; ".ctor"; 0; "Method" |] |]
+           [| "M:System.String.#ctor"; [ "System"; "String" ]; ".ctor"; 0; "Method" |]
+           [| "M:Docs.Money.op_Explicit(Docs.Money)~System.Collections.Generic.List{System.Int32}"; [ "Docs"; "Money" ]; "op_Explicit"; 0; "Method" |]
+           [| "M:Docs.Money.op_Explicit(Docs.Money)~System.Int32[0:, 0:]"; [ "Docs"; "Money" ]; "op_Explicit"; 0; "Method" |] |]
 
     [<Theory>]
     [<MemberData(nameof memberReferenceData)>]
@@ -167,3 +171,137 @@ type MyType() =
 
     let generated = File.ReadAllText xmlPath
     Assert.Contains("""<member name="M:FSharpProject.MyType.StaticOutParam(System.String,System.String@)">""", generated)
+
+
+let private generatedMethodDocIds (lib: CompilationUnit) =
+    let outDir = createTemporaryDirectory ()
+    let xmlPath = Path.Combine(outDir.FullName, "test.xml")
+
+    lib
+    |> asLibrary
+    |> withOutputDirectory (Some outDir)
+    |> withOptions [ $"--doc:{xmlPath}" ]
+    |> compile
+    |> shouldSucceed
+    |> ignore
+
+    Regex.Matches(File.ReadAllText xmlPath, "<member name=\"(M:[^\"]+)\">")
+    |> Seq.cast<Match>
+    |> Seq.map _.Groups[1].Value
+    |> Seq.sort
+    |> Seq.toList
+
+let private fcsMethodDocIds (lib: CompilationUnit) =
+    let rec entities (e: FSharpEntity) =
+        seq {
+            yield e
+            for n in e.NestedEntities do
+                yield! entities n
+        }
+
+    let results =
+        FSharp "module Consumer"
+        |> withReferences [ lib |> asLibrary |> withName "DocsLib" ]
+        |> typecheckResults
+
+    results.ProjectContext.GetReferencedAssemblies()
+    |> List.find (fun a -> a.SimpleName = "DocsLib")
+    |> _.Contents.Entities
+    |> Seq.collect entities
+    |> Seq.collect _.MembersFunctionsAndValues
+    |> Seq.filter (fun m -> not m.IsConstructor)
+    |> Seq.map _.XmlDocSig
+    |> Seq.filter (fun s -> s.StartsWith("M:", StringComparison.Ordinal))
+    |> Seq.sort
+    |> Seq.toList
+
+let returnTypeOverloadDocIdsData: obj array array =
+    [| [| """
+type Money() =
+    /// To int.
+    static member op_Explicit(m: Money) : int = 0
+    /// To double.
+    static member op_Explicit(m: Money) : float = 0.0
+    /// Implicit to int.
+    static member op_Implicit(m: Money) : int = 0
+    /// Checked to int.
+    static member op_CheckedExplicit(m: Money) : int = 0"""
+          [ "M:Docs.Money.op_CheckedExplicit(Docs.Money)~System.Int32"
+            "M:Docs.Money.op_Explicit(Docs.Money)~System.Double"
+            "M:Docs.Money.op_Explicit(Docs.Money)~System.Int32"
+            "M:Docs.Money.op_Implicit(Docs.Money)~System.Int32" ] |]
+       [| """
+type Parser =
+    /// Parses an int.
+    [<AllowOverloadOnReturnType>]
+    static member Parse(text: string) : int = int text
+    /// Parses a float.
+    [<AllowOverloadOnReturnType>]
+    static member Parse(text: string) : float = float text
+    /// Not overloaded.
+    [<AllowOverloadOnReturnType>]
+    static member Single(text: string) : int = 0"""
+          [ "M:Docs.Parser.Parse(System.String)~System.Double"
+            "M:Docs.Parser.Parse(System.String)~System.Int32"
+            "M:Docs.Parser.Single(System.String)" ] |]
+       [| """
+type Shapes() =
+    /// Instance.
+    member this.op_Explicit(m: string) : int = 0
+    /// Two args.
+    static member op_Implicit(m: Shapes, n: int) : int = 0
+    /// Generic.
+    static member op_Explicit<'T>(m: 'T) : int = 0
+type Renamed() =
+    /// Renamed conversion.
+    [<CompiledName("op_Explicit")>]
+    static member Convert(m: Renamed) : int = 0"""
+          [ "M:Docs.Renamed.op_Explicit(Docs.Renamed)~System.Int32"
+            "M:Docs.Shapes.op_Explicit(System.String)"
+            "M:Docs.Shapes.op_Explicit``1(``0)"
+            "M:Docs.Shapes.op_Implicit(Docs.Shapes,System.Int32)" ] |] |]
+
+// https://github.com/dotnet/fsharp/issues/21082
+[<Theory>]
+[<MemberData(nameof returnTypeOverloadDocIdsData)>]
+let ``Issue 21082 - return-type overloads get distinct XML doc IDs that FCS agrees with`` (decls: string, expectedIds: string list) =
+    let lib () = FSharp("namespace Docs\n" + decls)
+
+    Assert.Equal<string list>(expectedIds, generatedMethodDocIds (lib ()))
+    Assert.Equal<string list>(expectedIds, fcsMethodDocIds (lib ()))
+    Assert.Equal<string list>(expectedIds, fcsMethodDocIds (lib () |> withOptions [ "--nointerfacedata" ]))
+
+[<Fact>]
+let ``Issue 21082 - return-type overloads get distinct XML doc IDs when the attribute is only in the implementation`` () =
+    Fsi
+        """
+namespace Docs
+[<Sealed>]
+type Parser =
+    /// Parses an int.
+    static member Parse: text: string -> int
+    /// Parses a float.
+    static member Parse: text: string -> float"""
+    |> withAdditionalSourceFile (
+        FsSource
+            """
+namespace Docs
+[<Sealed>]
+type Parser =
+    [<AllowOverloadOnReturnType>]
+    static member Parse(text: string) : int = int text
+    [<AllowOverloadOnReturnType>]
+    static member Parse(text: string) : float = float text"""
+    )
+    |> generatedMethodDocIds
+    |> fun ids -> Assert.Equal<string list>([ "M:Docs.Parser.Parse(System.String)~System.Double"; "M:Docs.Parser.Parse(System.String)~System.Int32" ], ids)
+
+[<Fact>]
+let ``Issue 21082 - XmlDocSig of IL conversion operators includes the return type`` () =
+    let decimal =
+        (FSharp "module Consumer" |> typecheckResults).ProjectContext.GetReferencedAssemblies()
+        |> List.pick (fun a -> a.Contents.FindEntityByPath [ "System"; "Decimal" ])
+
+    let sigs = decimal.MembersFunctionsAndValues |> Seq.map _.XmlDocSig |> Set.ofSeq
+    Assert.Contains("M:System.Decimal.op_Explicit(System.Decimal)~System.Int32", sigs)
+    Assert.Contains("M:System.Decimal.Parse(System.String)", sigs)

@@ -1278,7 +1278,23 @@ let rec GetXmlDocSigOfMethInfo (infoReader: InfoReader)  m (minfo: MethInfo) =
             // qualified name of the String constructor would be "System.String.#ctor".
             let normalizedName = ilminfo.ILName.Replace(".", "#")
 
-            Some (ccuFileName, "M:"+actualTypeName+"."+normalizedName+genericArity+XmlDocArgsEnc g (formalTypars, fmtps) args)
+            // Must agree with XmlDocSigOfVal for F# assemblies compiled with --nointerfacedata.
+            let mdef = ilminfo.RawMetadata
+            let isConversionOp = IsConversionOpName mdef.Name && mdef.IsStatic && mdef.Parameters.Length = 1 && fmtps.IsEmpty
+            let isReturnTypeOverload () =
+                formalTypeInfo.RawMetadata.Methods.FindByName mdef.Name
+                |> List.exists (fun other ->
+                    other.ParameterTypes = mdef.ParameterTypes
+                    && other.GenericParams.Length = mdef.GenericParams.Length
+                    && other.Return.Type <> mdef.Return.Type)
+
+            let retTyEnc =
+                if isConversionOp || isReturnTypeOverload () then
+                    XmlDocRetTyEnc g (formalTypars, fmtps) (filminfo.GetCompiledReturnType(amap, m, minfo.FormalMethodInst))
+                else
+                    ""
+
+            Some (ccuFileName, "M:"+actualTypeName+"."+normalizedName+genericArity+XmlDocArgsEnc g (formalTypars, fmtps) args+retTyEnc)
 
     | MethInfoWithModifiedReturnType(mi,_) -> GetXmlDocSigOfMethInfo infoReader m mi
     | DefaultStructCtor(g, ty) ->
