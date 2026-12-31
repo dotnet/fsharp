@@ -11,6 +11,7 @@ open Internal.Utilities.Library
 #endif
 open FSharp.Compiler.CodeAnalysis
 open FSharp.Compiler.Service.Tests.Common
+open TestFramework
 open Xunit
 
 #if DEBUG
@@ -48,7 +49,7 @@ let ``Cancellable runs cleanup on cancellation`` () =
 [<InlineData("--parallelcompilation-")>]
 [<InlineData("--parallelcompilation+")>]
 let ``Compile stops when cancelled during type checking`` mode =
-    let dir = Directory.CreateTempSubdirectory("fcs-compile-")
+    let dir = createTemporaryDirectory ()
     let source = Path.Combine(dir.FullName, "Input.fs")
     let output = Path.Combine(dir.FullName, "Project.dll")
 
