@@ -351,6 +351,7 @@ let evaluateSession (argv: string[]) =
             ))
 
         console.SetCtrlCPressed(fun () -> fsiSession.CtrlCPressedAtPrompt)
+        fsiSession.CancelEntryOnCtrlC <- true
 
         match fsiSession.JsonRpcServerPipeName with
 #if FSI_JSONRPC_SERVER

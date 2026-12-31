@@ -3252,6 +3252,7 @@ type internal FsiInterruptController
     [<VolatileField>]
     let mutable stdinInterruptState = StdinNormal
 
+    let interruptMessageLock = obj ()
     let CTRL_C = 0
     let mutable interruptAllowed = InterruptIgnored
     let mutable killThreadRequest = NoRequest
@@ -3273,6 +3274,11 @@ type internal FsiInterruptController
         with get () = stdinInterruptState
         and set v = stdinInterruptState <- v
 
+    /// Once true, also waits until the interrupt message is written, so a fresh prompt follows it.
+    member _.CtrlCPressedAtPrompt =
+        stdinInterruptState = StdinEOFPermittedBecauseCtrlCRecentlyPressed
+        && lock interruptMessageLock (fun () -> true)
+
     member _.ClearInterruptRequest() = killThreadRequest <- NoRequest
 
     member _.InterruptAllowed
@@ -3293,9 +3299,11 @@ type internal FsiInterruptController
         // Fsi Interrupt handler
         let raiseCtrlC () =
             use _scope = SetCurrentUICultureForThread fsiOptions.FsiLCID
-            fprintf fsiConsoleOutput.Error "%s" (FSIstrings.SR.fsiInterrupt ())
 
-            stdinInterruptState <- StdinEOFPermittedBecauseCtrlCRecentlyPressed
+            // Publish before the write, which may block.
+            lock interruptMessageLock (fun () ->
+                stdinInterruptState <- StdinEOFPermittedBecauseCtrlCRecentlyPressed
+                fprintf fsiConsoleOutput.Error "%s" (FSIstrings.SR.fsiInterrupt ()))
 
             if interruptAllowed = InterruptCanRaiseException then
                 killThreadRequest <- ThreadAbortRequest
@@ -3640,6 +3648,9 @@ type FsiStdinLexerProvider
         lexResourceManager: LexResourceManager
     ) =
 
+    [<VolatileField>]
+    let mutable cancelEntryOnCtrlC = false
+
     let LexbufFromLineReader (fsiStdinSyphon: FsiStdinSyphon) (readF: unit -> string | null) =
         UnicodeLexing.FunctionAsLexbuf(
             true,
@@ -3720,7 +3731,7 @@ type FsiStdinLexerProvider
 
                         // Ctrl+C at the prompt, even one racing a returned line: abandon the unfinished interaction.
                         // The stdin loop then sees the end of this lexbuf and continues with a fresh lexer.
-                        if fsiInterruptController.FsiInterruptStdinState = StdinEOFPermittedBecauseCtrlCRecentlyPressed then
+                        if cancelEntryOnCtrlC && fsiInterruptController.CtrlCPressedAtPrompt then
                             lexbuf.IsPastEndOfStream <- true
                             raise StopProcessing
 
@@ -3746,10 +3757,14 @@ type FsiStdinLexerProvider
 
     member _.ConsoleInput = fsiConsoleInput
 
-    member _.UsesConsoleKeyReader =
-        fsiConsoleInput.TryGetConsole().IsSome
-        && fsiOptions.EnableConsoleKeyProcessing
-        && not fsiOptions.UseServerPrompt
+    /// Set by fsi's own key-reading console: Ctrl+C at the prompt then abandons the unfinished entry.
+    member _.CancelEntryOnCtrlC
+        with get () =
+            cancelEntryOnCtrlC
+            && fsiConsoleInput.TryGetConsole().IsSome
+            && fsiOptions.EnableConsoleKeyProcessing
+            && not fsiOptions.UseServerPrompt
+        and set v = cancelEntryOnCtrlC <- v
 
     member _.CreateBufferLexer(sourceFileName, lexbuf, diagnosticsLogger) =
         CreateLexerForLexBuffer(sourceFileName, lexbuf, diagnosticsLogger)
@@ -4330,10 +4345,10 @@ type FsiInteractionProcessor
                     |> runCodeOnMainThread (fun ctok istate ->
                         ExecuteParsedInteractionOnMainThread(ctok, diagnosticsLogger, action, istate, cancellationToken))
 
-                // At the key-reading console, a Ctrl+C that interrupted this evaluation must not cancel the next entry.
+                // When the prompt cancels entries, a Ctrl+C that interrupted this evaluation must not cancel the next one.
                 // One that cancelled this entry ended the lexbuf, and is acknowledged at its end.
                 if
-                    fsiStdinLexerProvider.UsesConsoleKeyReader
+                    fsiStdinLexerProvider.CancelEntryOnCtrlC
                     && not tokenizer.LexBuffer.IsPastEndOfStream
                 then
                     fsiInterruptController.FsiInterruptStdinState <- StdinNormal
@@ -5001,8 +5016,10 @@ type FsiEvaluationSession
     /// if interacting, start the background thread to read the standard input.
     member _.Interrupt() = fsiInterruptController.Interrupt()
 
-    member internal _.CtrlCPressedAtPrompt =
-        fsiInterruptController.FsiInterruptStdinState = StdinEOFPermittedBecauseCtrlCRecentlyPressed
+    member internal _.CtrlCPressedAtPrompt = fsiInterruptController.CtrlCPressedAtPrompt
+
+    member internal _.CancelEntryOnCtrlC
+        with set v = fsiStdinLexerProvider.CancelEntryOnCtrlC <- v
 
     /// A host calls this to get the completions for a long identifier, e.g. in the console
     member _.GetCompletions(longIdent) =

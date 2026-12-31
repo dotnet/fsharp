@@ -247,8 +247,6 @@ type internal ReadLineConsole() =
     [<VolatileField>]
     let mutable ctrlCPressed = fun () -> false
 
-    let mutable pendingKey: ConsoleKeyInfo voption = ValueNone
-
     member _.SetCompletionFunction f = complete <- f
 
     /// ReadLine discards the input and returns null once this returns true.
@@ -553,31 +551,27 @@ type internal ReadLineConsole() =
             anchor.PlaceAt(x.Inset, 0)
 
         let nextKey () =
-            match pendingKey with
-            | ValueSome _ as key ->
-                pendingKey <- ValueNone
-                key
-            | ValueNone ->
 #if NETFRAMEWORK
-                // KeyAvailable drops Alt-synthesized characters here (https://github.com/dotnet/runtime/issues/102425),
-                // so Ctrl+C is noticed on the next key instead.
-                ValueSome(Console.ReadKey true)
+            // KeyAvailable drops Alt-synthesized characters here (https://github.com/dotnet/runtime/issues/102425),
+            // so Ctrl+C is noticed on the next key instead.
+            ValueSome(Console.ReadKey true)
 #else
-                while not (Console.KeyAvailable || ctrlCPressed ()) do
-                    System.Threading.Thread.Sleep 20
+            while not (Console.KeyAvailable || ctrlCPressed ()) do
+                System.Threading.Thread.Sleep 20
 
-                if Console.KeyAvailable then
-                    ValueSome(Console.ReadKey true)
-                else
-                    ValueNone
+            if Console.KeyAvailable then
+                ValueSome(Console.ReadKey true)
+            else
+                ValueNone
 #endif
 
         let rec read () =
             let key = nextKey ()
 
             if ctrlCPressed () then
-                // The key may have been typed after Ctrl+C, so it belongs to the fresh prompt.
-                pendingKey <- key
+                // Keys typed before the fresh prompt shows belong to the cancelled entry.
+                while Console.KeyAvailable do
+                    Console.ReadKey true |> ignore
 
                 // The interrupt message goes to stderr, which may be redirected.
                 if Console.CursorLeft <> 0 then
