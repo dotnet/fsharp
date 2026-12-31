@@ -217,7 +217,7 @@ module internal Utilities =
 
         | None -> false, Array.empty, Array.empty
 
-    let buildProject dotnetHostPath projectPath binLogPath timeout =
+    let buildProject dotnetHostPath projectPath binLogPath timeout environment =
         let binLoggingArguments =
             match binLogPath with
             | Some(path) ->
@@ -239,7 +239,9 @@ module internal Utilities =
 
         let workingDir = Path.GetDirectoryName projectPath
         let args = arguments "msbuild -v:quiet"
-        let success, stdOut, stdErr = executeTool dotnetHostPath args workingDir [] timeout
+
+        let success, stdOut, stdErr =
+            executeTool dotnetHostPath args workingDir environment timeout
 
 #if DEBUG
         let diagnostics =

@@ -850,3 +850,36 @@ x |> Seq.iter(fun r ->
         Assert.Equal(foundCorrectError, true)
         Assert.Equal(foundWrongError, false)
         ()
+
+    static member ScriptFolderNuGetConfigs: obj[] seq =
+        let nugetOrg = """<add key="nuget.org" value="https://api.nuget.org/v3/index.json" />"""
+        let httpFeed optIn = $"""<add key="mine" value="http://localhost:5987/v3/index.json" allowInsecureConnections="{optIn}" />"""
+        let mapping source pattern =
+            $"""<packageSourceMapping><packageSource key="{source}"><package pattern="{pattern}" /></packageSource></packageSourceMapping>"""
+        [
+            [| "plain"; nugetOrg + httpFeed true + "</packageSources>" + mapping "nuget.org" "*"; false; true |]
+            [| "a & b%20c"; nugetOrg + httpFeed true + "</packageSources>" + mapping "nuget.org" "*"; false; true |]
+            [| "plain"; nugetOrg + httpFeed false + "</packageSources>"; false; false |]
+            [| "plain"; nugetOrg + httpFeed false + """</packageSources><disabledPackageSources><add key="mine" value="true" /></disabledPackageSources>"""; false; true |]
+            [| "plain"; nugetOrg + "</packageSources>" + mapping "nuget.org" "Newtonsoft.*"; false; true |]
+            [| "plain"; """<add key="other" value="FEED_DIR" /></packageSources>""" + mapping "other" "*"; true; true |]
+        ]
+
+    [<Theory>]
+    [<MemberData(nameof DependencyManagerInteractiveTests.ScriptFolderNuGetConfigs)>]
+    member _.``Issue 18424 - Script folder NuGet.config allows HTTP feeds with opt-in`` (folderName: string, sources: string, useInclude: bool, succeeds: bool) =
+        let root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))
+        try
+            let dir = Directory.CreateDirectory(Path.Combine(root, folderName)).FullName
+            File.WriteAllText(Path.Combine(dir, "NuGet.config"), "<configuration><packageSources><clear />" + sources.Replace("FEED_DIR", dir) + "</configuration>")
+            use dp = new DependencyProvider(NativeResolutionProbe(fun () -> Seq.empty), false)
+            let reportError = ResolvingErrorReport(fun _ code message -> printfn "%d : %s" code message)
+            let idm = dp.TryFindDependencyManagerByKey(Seq.empty, "", None, reportError, "nuget")
+            let lines = [| if useInclude then "i", "https://api.nuget.org/v3/index.json"
+                           "r", "Newtonsoft.Json, 13.0.3" |]
+            let result = dp.Resolve(idm, ".fsx", lines, reportError, TestFramework.productTfm, null, dir)
+            Assert.True((succeeds = result.Success), String.Join(Environment.NewLine, result.StdOut))
+            if not succeeds then
+                Assert.Contains(result.StdOut, fun line -> line.Contains("NU1302"))
+        finally
+            try Directory.Delete(root, true) with _ -> ()
