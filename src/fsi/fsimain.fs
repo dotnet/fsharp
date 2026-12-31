@@ -75,10 +75,6 @@ type internal DummyForm() =
     inherit Form()
     member x.DoCreateHandle() = x.CreateHandle()
 
-    /// Creating the dummy form object can crash on Mono Mac, and then prints a nasty background
-    /// error during finalization of the half-initialized object...
-    override x.Finalize() = ()
-
 /// This is the event loop implementation for winforms
 type WinFormsEventLoop() =
     let mainForm = new DummyForm()
@@ -101,36 +97,19 @@ type WinFormsEventLoop() =
             if not mainForm.InvokeRequired then
                 f ()
             else
-
-                // Workaround: Mono's Control.Invoke returns a null result.  Hence avoid the problem by
-                // transferring the resulting state using a mutable location.
-                let mutable mainFormInvokeResultHolder = None
-
-                // Actually, Mono's Control.Invoke isn't even blocking (or wasn't on 1.1.15)!  So use a signal to indicate completion.
-                // Indeed, we should probably do this anyway with a timeout so we can report progress from
-                // the GUI thread.
-                use doneSignal = new AutoResetEvent(false)
-
-                // BLOCKING: This blocks the stdin-reader thread until the
-                // form invocation has completed.  NOTE: does not block on Mono, or did not on 1.1.15
-                mainForm.Invoke(
-                    new MethodInvoker(fun () ->
-                        try
+                // BLOCKING: This blocks the stdin-reader thread until the form invocation has completed.
+                let res =
+                    mainForm.Invoke(
+                        Func<obj>(fun () ->
                             // When we get called back, someone may jack our culture
                             // So we must reset our UI culture every time
                             use _scope = SetCurrentUICultureForThread lcid
-                            mainFormInvokeResultHolder <- Some(f ())
-                        finally
-                            doneSignal.Set() |> ignore)
-                )
-                |> ignore
+                            box (f ()))
+                    )
 
-                //if !progress then fprintfn outWriter "RunCodeOnWinFormsMainThread: Waiting for completion signal...."
-                while not (doneSignal.WaitOne(new TimeSpan(0, 0, 1), true)) do
-                    () // if !progress then fprintf outWriter "." outWriter.Flush()
-
-                //if !progress then fprintfn outWriter "RunCodeOnWinFormsMainThread: Got completion signal, res = %b" (Option.isSome !mainFormInvokeResultHolder)
-                mainFormInvokeResultHolder |> Option.get
+                match res with
+                | null -> Unchecked.defaultof<'T>
+                | res -> unbox<'T> res
 
         member x.ScheduleRestart() =
             restart <- true
@@ -244,7 +223,7 @@ let evaluateSession (argv: string[]) =
                 with e ->
                     printfn "Your system doesn't seem to support WinForms correctly. You will"
                     printfn "need to set fsi.EventLoop use GUI windows from F# Interactive."
-                    printfn "You can set different event loops for MonoMac, Gtk#, WinForms and other"
+                    printfn "You can set different event loops for Gtk#, WinForms and other"
                     printfn "UI toolkits. Drop the --gui argument if no event loop is required."
                     None
 #endif
