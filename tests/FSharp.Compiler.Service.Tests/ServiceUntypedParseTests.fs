@@ -115,6 +115,19 @@ type T =
 """
         code |> assertCompletionContext (fun x -> match x with Some (CompletionContext.ParameterList _) -> true | _ -> false)
 
+module TrailingCommaCompletion =
+    [<Theory>]
+    [<InlineData("let v = f(1, (* marker *))", false)>]
+    [<InlineData("let v = System.Math.Max(1, (* marker *))", false)>]
+    [<InlineData("let v = R(x = 1, (* marker *))", true)>]
+    [<InlineData("let v = R(x = 1, (* marker *)", true)>]
+    let ``Parameter list only after a named argument`` (code: string, expectParameterList: bool) =
+        code |> assertCompletionContext (fun x ->
+            match x with
+            | Some (CompletionContext.ParameterList _) -> expectParameterList
+            | None -> not expectParameterList
+            | _ -> false)
+
 [<Fact>]
 let ``Attribute lists`` () =
     let source = """

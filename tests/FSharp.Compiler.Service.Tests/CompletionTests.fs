@@ -1320,6 +1320,70 @@ let _ = System.Uri(uriString = s.{caret}, kind = System.UriKind.Absolute)
     assertHasItemWithNames ["Length"; "Substring"] info
     assertHasNoItemsWithNames ["uriString"; "kind"] info
 
+let private completionNames (info: DeclarationListInfo) =
+    info.Items |> Array.map _.NameInList |> Array.sort
+
+// https://github.com/dotnet/fsharp/issues/4104, https://github.com/dotnet/fsharp/issues/10870
+[<Theory>]
+[<InlineData("open System", "DateTime")>]
+[<InlineData("", "System.Math")>]
+[<InlineData("type T private () = static member Value = 1", "T")>]
+[<InlineData("", "Option")>]
+[<InlineData("open System\ntype Action with static member Value = 1", "Action")>]
+[<InlineData("open System\nlet DateTime x = x", "DateTime")>]
+[<InlineData("open System\nmodule DateTime =\n    let custom = 1", "DateTime")>]
+[<InlineData("let xs = [ 1 ]", "xs")>]
+let ``Newline dot - same completions as same-line dot`` (prelude: string, qualifier: string) =
+    let sameLine = Checker.getCompletionInfo $"{prelude}\nlet value =\n    {qualifier}.{{caret}}\n"
+    let newLine = Checker.getCompletionInfo $"{prelude}\nlet value =\n    {qualifier}\n        .{{caret}}\n"
+    Assert.NotEmpty(sameLine.Items)
+    Assert.Equal<string array>(completionNames sameLine, completionNames newLine)
+
+[<Fact>]
+let ``Newline dot - static members before a call chain`` () =
+    let info = Checker.getCompletionInfo """
+open System
+let value =
+    DateTime
+        .{caret}Parse("2020-01-01")
+        .AddDays(1.0)
+"""
+    assertHasItemWithNames ["Now"; "Parse"] info
+
+let private shapeSource = """
+type Shape =
+    | Rectangle of width: float * length: float
+    | Circle of radius: float
+    | Point of float * float
+    | Named of ``given name``: int * other: int
+
+exception MyEx of code: int * reason: string
+exception MyExAbbrev = MyEx
+
+"""
+
+// https://github.com/dotnet/fsharp/issues/13682
+[<Theory>]
+[<InlineData("let c = Circle(r{caret})", "radius", "")>]
+[<InlineData("let c = Rectangle(width = 1.0, l{caret})", "length", "width")>]
+[<InlineData("let c = Rectangle(width = 1.0, {caret})", "length", "width")>]
+[<InlineData("let c = Rectangle(width = 1.0, {caret}", "length", "width")>]
+[<InlineData("let c = Rectangle(width = 1.0, l{caret}", "length", "width")>]
+[<InlineData("let n = Named(``given name`` = 1, {caret})", "other", "``given name``")>]
+[<InlineData("let e = MyEx(c{caret})", "code;reason", "")>]
+[<InlineData("let e = MyExAbbrev(c{caret})", "code;reason", "")>]
+[<InlineData("let p = Point({caret})", "", "")>]
+let ``Union case and exception named fields`` (call: string, expected: string, unexpected: string) =
+    let names (s: string) = s.Split([| ';' |], System.StringSplitOptions.RemoveEmptyEntries) |> List.ofArray
+    let info = Checker.getCompletionInfo (shapeSource + call)
+    assertHasItemWithNames (names expected) info
+    assertHasNoItemsWithNames (names unexpected @ [ "Item"; "Item1"; "Item2"; "Data0" ]) info
+
+[<Fact>]
+let ``Union case named fields - not offered after the closed call`` () =
+    let info = Checker.getCompletionInfo (shapeSource + "let c = Rectangle(width = 1.0, )\n{caret}")
+    assertHasNoItemsWithNames ["length"] info
+
 module RecordSpreads =
     [<Literal>]
     let private SupportedLangVersion = "preview"
