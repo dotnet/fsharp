@@ -452,9 +452,6 @@
     .field assembly int32 Data0@
     .method public specialname rtspecialname instance void  .ctor(int32 data0) cil managed
     {
-      .custom instance void System.Diagnostics.CodeAnalysis.DynamicDependencyAttribute::.ctor(string,
-                                                                                              class [runtime]System.Type) = ( 01 00 05 44 61 74 61 30 09 41 42 43 2B 4D 79 45   
-                                                                                                                               78 6E 00 00 )                                     
       
       .maxstack  8
       IL_0000:  ldarg.0
@@ -1157,9 +1154,6 @@
       .field assembly int32 Data0@
       .method public specialname rtspecialname instance void  .ctor(int32 data0) cil managed
       {
-        .custom instance void System.Diagnostics.CodeAnalysis.DynamicDependencyAttribute::.ctor(string,
-                                                                                                class [runtime]System.Type) = ( 01 00 05 44 61 74 61 30 0D 41 42 43 2B 41 42 43   
-                                                                                                                                 2B 4D 79 45 78 6E 00 00 )                         
         
         .maxstack  8
         IL_0000:  ldarg.0
@@ -1589,17 +1583,6 @@
     .maxstack  8
     IL_0000:  ldarg.0
     IL_0001:  ldfld      valuetype System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes System.Diagnostics.CodeAnalysis.DynamicDependencyAttribute::MemberType@
-    IL_0006:  ret
-  } 
-
-  .method public specialname rtspecialname instance void  .ctor(string memberSignature, class [runtime]System.Type 'type') cil managed
-  {
-    .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 
-    .custom instance void [runtime]System.Diagnostics.DebuggerNonUserCodeAttribute::.ctor() = ( 01 00 00 00 ) 
-    
-    .maxstack  8
-    IL_0000:  ldarg.0
-    IL_0001:  call       instance void [runtime]System.Attribute::.ctor()
     IL_0006:  ret
   } 
 

@@ -290,16 +290,17 @@ let GetDynamicallyAccessedMemberTypes (g: TcGlobals) =
 
     ILType.Value(mkILNonGenericTySpec tref)
 
-let private mkDynamicDependencyAttributeTypeDef (g: TcGlobals) (tref: ILTypeRef) =
-    let properties =
-        Some [ "MemberType", GetDynamicallyAccessedMemberTypes g; "Type", g.ilg.typ_Type ]
-
-    mkLocalPrivateAttributeWithPropertyConstructors (g, tref.Name, properties, EncapsulatedProperties)
-
 let private mkDynamicDependencyAttribute (g: TcGlobals, memberTypes: int32, ilType: ILType) =
     let tref = g.attrib_DynamicDependencyAttribute.TypeRef
 
-    g.TryEmbedILType(tref, (fun () -> mkDynamicDependencyAttributeTypeDef g tref))
+    g.TryEmbedILType(
+        tref,
+        (fun () ->
+            let properties =
+                Some [ "MemberType", GetDynamicallyAccessedMemberTypes g; "Type", g.ilg.typ_Type ]
+
+            mkLocalPrivateAttributeWithPropertyConstructors (g, tref.Name, properties, EncapsulatedProperties))
+    )
 
     let typIlMemberTypes =
         ILType.Value(mkILNonGenericTySpec g.enum_DynamicallyAccessedMemberTypes.TypeRef)
@@ -318,50 +319,22 @@ let GetDynamicDependencyAttributes (g: TcGlobals) memberTypes (ilType: ILType) =
         [ mkDynamicDependencyAttribute (g, memberTypes, ilType) ]
 
 let GetDynamicDependencyOnMemberAttributes (g: TcGlobals) (memberNames: string list) (ilType: ILType) =
-    // Trimmers parse the name as a documentation ID, which cannot express characters such as '.', '(' or '''.
-    let memberNames =
-        memberNames
-        |> List.filter (String.forall (fun c -> System.Char.IsLetterOrDigit c || c = '_'))
+    let tref = g.attrib_DynamicDependencyAttribute.TypeRef
 
-    if g.useReflectionFreeCodeGen || memberNames.IsEmpty then
+    // The embedded copy of the attribute has no (string, Type) constructor
+    if g.useReflectionFreeCodeGen || tref.Scope = ILScopeRef.Local then
         []
     else
-        let tref = g.attrib_DynamicDependencyAttribute.TypeRef
-        let ctorArgTys = [ g.ilg.typ_String; g.ilg.typ_Type ]
-
-        let withMemberSignatureCtor (tdef: ILTypeDef) =
-            if
-                tdef.Methods.FindByName ".ctor"
-                |> List.exists (fun md -> md.ParameterTypes = ctorArgTys)
-            then
-                tdef
-            else
-                let body =
-                    mkMethodBody (false, [], 1, nonBranchingInstrsToCode (mkCallBaseConstructor (g.ilg.typ_Attribute, [])), None, None)
-
-                let ctor =
-                    g.AddMethodGeneratedAttributes(
-                        mkILCtor (
-                            ILMemberAccess.Public,
-                            [
-                                mkILParamNamed ("memberSignature", g.ilg.typ_String)
-                                mkILParamNamed ("type", g.ilg.typ_Type)
-                            ],
-                            body
-                        )
-                    )
-
-                tdef.With(methods = mkILMethods (tdef.Methods.AsList() @ [ ctor ]))
-
-        g.EmbedOrUpdateILType(
-            tref,
-            ValueOption.defaultWith (fun () -> mkDynamicDependencyAttributeTypeDef g tref)
-            >> withMemberSignatureCtor
-        )
-
         [
-            for name in memberNames ->
-                mkILCustomAttribute (tref, ctorArgTys, [ ILAttribElem.String(Some name); ILAttribElem.TypeRef(Some ilType.TypeRef) ], [])
+            for name in memberNames do
+                // Trimmers parse the name as a documentation ID, which cannot express characters such as '.', '(' or '\''.
+                if name |> String.forall (fun c -> System.Char.IsLetterOrDigit c || c = '_') then
+                    mkILCustomAttribute (
+                        tref,
+                        [ g.ilg.typ_String; g.ilg.typ_Type ],
+                        [ ILAttribElem.String(Some name); ILAttribElem.TypeRef(Some ilType.TypeRef) ],
+                        []
+                    )
         ]
 
 /// Generates NullableContextAttribute[1], which has the meaning of:

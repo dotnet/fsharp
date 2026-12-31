@@ -213,12 +213,6 @@ type internal TcGlobals =
         mkEmbeddableType: (unit -> FSharp.Compiler.AbstractIL.IL.ILTypeDef) ->
             unit
 
-    /// Embeds the type, or rebuilds the one already embedded under the same name.
-    member EmbedOrUpdateILType:
-        tref: FSharp.Compiler.AbstractIL.IL.ILTypeRef *
-        mkEmbeddableType: (FSharp.Compiler.AbstractIL.IL.ILTypeDef voption -> FSharp.Compiler.AbstractIL.IL.ILTypeDef) ->
-            unit
-
     member TryFindSysAttrib: nm: string -> BuiltinAttribInfo option
 
     member TryFindSysILTypeRef: nm: string -> FSharp.Compiler.AbstractIL.IL.ILTypeRef option
