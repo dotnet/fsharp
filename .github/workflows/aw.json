@@ -1,0 +1,17 @@
+{
+  "maintenance": {
+    "action_failure_issue_expires": 168,
+    "disabled_jobs": [
+      "apply_safe_outputs",
+      "run_operation",
+      "update_pull_request_branches",
+      "validate_workflows",
+      "activity_report",
+      "forecast_report",
+      "close_agentic_workflows_issues",
+      "create_labels",
+      "cleanup-cache-memory",
+      "cleanup-stale-steering-issues"
+    ]
+  }
+}
