@@ -491,6 +491,58 @@ let test () =
         |> shouldSucceed
         |> ignore
 
+    [<Theory>]
+    [<InlineData("internal class id { }", "[ Some 1; None; Some 3 ] |> Seq.choose id |> Seq.toList", "[1; 3]")>]
+    [<InlineData("internal class id { private id() {} }", "[ Some 1; None; Some 3 ] |> Seq.choose id |> Seq.toList", "[1; 3]")>]
+    [<InlineData("internal class id { public id() {} }", "[ Some 1; None; Some 3 ] |> Seq.choose id |> Seq.toList", "[1; 3]")>]
+    [<InlineData("internal struct id { }", "[ Some 1; None; Some 3 ] |> Seq.choose id |> Seq.toList", "[1; 3]")>]
+    [<InlineData("internal enum id { A }", "[ Some 1; None; Some 3 ] |> Seq.choose id |> Seq.toList", "[1; 3]")>]
+    [<InlineData("internal delegate int id(int x);", "[ Some 1; None; Some 3 ] |> Seq.choose id |> Seq.toList", "[1; 3]")>]
+    [<InlineData("internal class id<T> { }", "[ Some 1; None; Some 3 ] |> Seq.choose id |> Seq.toList", "[1; 3]")>]
+    [<InlineData("internal class ignore { }", "ignore 1", "()")>]
+    [<InlineData("internal class fst { }", "fst (1, 2)", "1")>]
+    [<InlineData("public class Foo { }", "Foo().GetType().Name", "\"Foo\"")>]
+    let ``Issue20892 - inaccessible global C# type does not shadow F# value`` (csSource: string, fsExpr: string, expected: string) =
+        let csLib = CSharp csSource |> withName "csGlobalInternal"
+
+        FSharp $"module Prog\nprintfn \"result=%%A\" ({fsExpr})"
+        |> withReferences [csLib]
+        |> compileExeAndRun
+        |> shouldSucceed
+        |> withStdOutContains $"result={expected}"
+
+    [<Fact>]
+    let ``Issue20892 - inaccessible global F# type does not shadow F# value`` () =
+        let fsLib =
+            FSharp """
+namespace global
+type internal id() = class end
+"""
+            |> withName "fsGlobalInternal"
+            |> asLibrary
+
+        FSharp """
+module Prog
+printfn "result=%A" ([ Some 1; None; Some 3 ] |> Seq.choose id |> Seq.toList)
+"""
+        |> withReferences [fsLib]
+        |> compileExeAndRun
+        |> shouldSucceed
+        |> withStdOutContains "result=[1; 3]"
+
+    [<Theory>]
+    [<InlineData("public class id { public id() {} }", "[ Some 1; None; Some 3 ] |> Seq.choose id |> Seq.toList", 1)>]
+    [<InlineData("internal class Hidden { }", "Hidden()", 39)>]
+    let ``Issue20892 - global C# type resolution errors`` (csSource: string, fsExpr: string, errorCode: int) =
+        let csLib = CSharp csSource |> withName "csGlobal"
+
+        FSharp $"module Prog\nlet x = {fsExpr}"
+        |> withReferences [csLib]
+        |> compile
+        |> shouldFail
+        |> withErrorCode errorCode
+        |> ignore
+
     // ========================================
     // FamAndAssembly (private protected) Test
     // ========================================
