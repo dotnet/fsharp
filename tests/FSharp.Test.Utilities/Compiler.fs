@@ -2584,7 +2584,7 @@ $ code --diff {outFile} {expectedFile}
             arg
 
     /// Run an F# tool (FSI or FSC) as a subprocess. Shared helper for runFsiProcess / runFscProcess.
-    let private runToolProcess (toolPath: string) (stdIn: string option) (args: string list) : ProcessResult =
+    let private runToolProcess (toolPath: string) (workingDirectory: string) (stdIn: string option) (args: string list) : ProcessResult =
         let quotedArgs = args |> List.map quoteArg |> String.concat " "
 #if NETCOREAPP
         let exe = TestFramework.initialConfig.DotNetExe
@@ -2593,20 +2593,23 @@ $ code --diff {outFile} {expectedFile}
         let exe = toolPath
         let arguments = quotedArgs
 #endif
-        let exitCode, stdout, stderr = Commands.executeProcessWithStdIn exe arguments (Directory.GetCurrentDirectory()) stdIn
+        let exitCode, stdout, stderr = Commands.executeProcessWithStdIn exe arguments workingDirectory stdIn
         { ExitCode = exitCode; StdOut = stdout; StdErr = stderr }
 
     /// Run FSI as a subprocess with the given arguments. For CLI-level tests only (--help, exit codes, etc.).
     let runFsiProcess (args: string list) : ProcessResult =
-        runToolProcess TestFramework.initialConfig.FSI None args
+        runToolProcess TestFramework.initialConfig.FSI (Directory.GetCurrentDirectory()) None args
 
     /// Run FSI as a subprocess that reads its interactions from the given standard input text.
     let runFsiProcessWithStdIn (stdIn: string) (args: string list) : ProcessResult =
-        runToolProcess TestFramework.initialConfig.FSI (Some stdIn) args
+        runToolProcess TestFramework.initialConfig.FSI (Directory.GetCurrentDirectory()) (Some stdIn) args
+
+    let runFscProcessIn (workingDirectory: string) (args: string list) : ProcessResult =
+        runToolProcess TestFramework.initialConfig.FSC workingDirectory None args
 
     /// Run FSC as a subprocess with the given arguments. For CLI-level tests only (missing files, exit codes, etc.).
     let runFscProcess (args: string list) : ProcessResult =
-        runToolProcess TestFramework.initialConfig.FSC None args
+        runFscProcessIn (Directory.GetCurrentDirectory()) args
 
     /// Compile-and-run a compilation unit that depends on a FSharp.Core attribute
     /// which may not yet be shipped in the SDK's NuGet package.
