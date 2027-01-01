@@ -439,6 +439,8 @@ type Checker(g, amap, denv, remapInfo: SignatureRepackageInfo, checkingSig) =
                       FSComp.SR.ValueNotContainedMutabilityAritiesDiffer(x, y, z, name, RichText.mkText (string nSigArgInfos), name, name))
                 else
                   let implArgInfos = implArgInfos |> List.truncate nSigArgInfos
+                  let implGroupTruncated =
+                      (implArgInfos, sigArgInfos) ||> List.map2 (fun (implGroup: ArgReprInfo list) sigGroup -> implGroup.Length > sigGroup.Length)
                   // When impl has empty group [] (unit param like member M(())), synthesize
                   // ArgReprInfo from the sig so SetValReprInfo reflects the signature contract.
                   let implArgInfos =
@@ -456,11 +458,11 @@ type Checker(g, amap, denv, remapInfo: SignatureRepackageInfo, checkingSig) =
                   // This ensures that the compiled form of the value matches the signature rather than
                   // the implementation. This also propagates argument names from signature to implementation
                   let res =
-                      (implArgInfos, sigArgInfos) ||> List.forall2 (fun (implGroup: ArgReprInfo list) (sigGroup: ArgReprInfo list) ->
+                      (implArgInfos, sigArgInfos, implGroupTruncated) |||> List.zip3 |> List.forall (fun (implGroup: ArgReprInfo list, sigGroup: ArgReprInfo list, implGroupTruncated) ->
                           (implGroup, sigGroup) ||> List.forall2 (fun implArgInfo sigArgInfo ->
                           checkAttribs aenv (implArgInfo.Attribs.AsList()) (sigArgInfo.Attribs.AsList()) (fun attribs ->
                               match implArgInfo.Name, sigArgInfo.Name with
-                              | Some iname, Some sname when sname.idText <> iname.idText ->
+                              | Some iname, Some sname when sname.idText <> iname.idText && not implGroupTruncated ->
                                    warning(ArgumentsInSigAndImplMismatch(sname, iname))
                               | _ -> ()
 

@@ -1605,7 +1605,7 @@ let f (x: IFirst) = x.F()
         |> withDiagnostics [
             (Error 101, Line 9, Col 11, Line 9, Col 17, "This construct is deprecated. Use G instead")
             (Error 101, Line 13, Col 11, Line 13, Col 17, "This construct is deprecated. Use G instead")
-            (Error 72, Line 13, Col 21, Line 13, Col 24, "The type of this expression could not be inferred before accessing its members. Add a type annotation, e.g. (expr: SomeType), to constrain the type before this point.")
+            (Error 72, Line 13, Col 21, Line 13, Col 22, "The type of this expression could not be inferred before accessing its members. Add a type annotation, e.g. (expr: SomeType), to constrain the type before this point.")
         ]
 
     [<Fact>]

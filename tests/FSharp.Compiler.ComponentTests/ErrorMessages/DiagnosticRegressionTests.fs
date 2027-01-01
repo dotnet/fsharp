@@ -3,6 +3,9 @@ module ErrorMessages.DiagnosticRegressionTests
 open Xunit
 open FSharp.Test.Compiler
 
+let private indeterminateTypeMessage =
+    "The type of this expression could not be inferred before accessing its members. Add a type annotation, e.g. (expr: SomeType), to constrain the type before this point."
+
 // https://github.com/dotnet/fsharp/issues/6715
 [<Fact>]
 let ``Issue 6715 - land is a valid identifier after ML compat removal`` () =
@@ -127,3 +130,89 @@ let invert (dict: IDictionary<'k,#seq<'k>>): Map<'k,Set<'k>> =
         """
     |> typecheck
     |> shouldSucceed
+
+let private rangeFixSources =
+    dict
+        [ "11288-default",
+          ("""module Foo =
+    let inline (==) a b = a + b
+
+let o = obj()
+let _ = Foo.(==) o
+""",
+           [ (Error 71, Line 5, Col 9, Line 5, Col 17,
+              "Type constraint mismatch when applying the default type 'obj' for a type inference variable. The type 'obj' does not support the operator '+' Consider adding further type constraints") ])
+          "11288-mismatch",
+          ("""module Foo =
+    let inline (==) a b = a + b
+
+let _ = Foo.(==) 1 "a"
+""",
+           [ (Error 1, Line 4, Col 20, Line 4, Col 23, "The type 'string' does not match the type 'int'")
+             (Error 43, Line 4, Col 9, Line 4, Col 17, "The type 'string' does not match the type 'int'") ])
+          "17962-member",
+          ("""type MyType =
+    { MyField : string }
+    member this.Length = this.MyProperty.Length
+    member this.MyProperty = this.MyField
+""",
+           [ (Error 72, Line 3, Col 26, Line 3, Col 41, indeterminateTypeMessage) ])
+          "17962-let",
+          ("""let f x = x.Length
+let g x = (id x).Length
+""",
+           [ (Error 72, Line 1, Col 11, Line 1, Col 12, indeterminateTypeMessage)
+             (Error 72, Line 2, Col 11, Line 2, Col 17, indeterminateTypeMessage) ]) ]
+
+// https://github.com/dotnet/fsharp/issues/11288
+// https://github.com/dotnet/fsharp/issues/17962
+[<Theory>]
+[<InlineData "11288-default">]
+[<InlineData "11288-mismatch">]
+[<InlineData "17962-member">]
+[<InlineData "17962-let">]
+let ``Diagnostic ranges point at the offending expression`` (case: string) =
+    let source, expected = rangeFixSources[case]
+    FSharp source |> typecheck |> shouldFail |> withDiagnostics expected
+
+[<Fact>]
+let ``Unqualified parenthesized operator keeps its range`` () =
+    FSharp
+        """
+let inline (==) a b = a + b
+let o = obj()
+let _ = (==) o
+"""
+    |> typecheck
+    |> shouldFail
+    |> withDiagnostics
+        [ (Error 71, Line 4, Col 10, Line 4, Col 12,
+           "Type constraint mismatch when applying the default type 'obj' for a type inference variable. The type 'obj' does not support the operator '+' Consider adding further type constraints") ]
+
+let private tuplePatternImpl =
+    """module Module
+
+let g (a, b) = a + b |> ignore
+"""
+
+let private argNameMismatchRanges sigArgs useTransparentCompiler =
+    Fsi $"module Module\n\nval g: {sigArgs} -> unit\n"
+    |> withAdditionalSourceFile (FsSource tuplePatternImpl)
+    |> withOptions [ "--warnon:3218" ]
+    |> typecheckProject true useTransparentCompiler
+    |> _.Diagnostics
+    |> Array.filter (fun d -> d.ErrorNumber = 3218)
+    |> Array.map (fun d -> d.StartLine, d.StartColumn, d.EndLine, d.EndColumn)
+
+// https://github.com/dotnet/fsharp/issues/14018
+[<Theory>]
+[<InlineData true>]
+[<InlineData false>]
+let ``Issue 14018 - no FS3218 when a tuple pattern implements a named tuple argument`` useTransparentCompiler =
+    Assert.Empty(argNameMismatchRanges "c: (int * int)" useTransparentCompiler)
+
+[<Theory>]
+[<InlineData true>]
+[<InlineData false>]
+let ``FS3218 still reported for each named tupled argument`` useTransparentCompiler =
+    Assert.Equal<(int * int * int * int)[]>([| (3, 7, 3, 8); (3, 10, 3, 11) |], argNameMismatchRanges "c: int * d: int" useTransparentCompiler)

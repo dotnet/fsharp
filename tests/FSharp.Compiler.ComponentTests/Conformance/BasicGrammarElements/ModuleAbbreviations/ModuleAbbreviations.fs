@@ -31,7 +31,7 @@ module ModuleAbbreviations =
             (Error 39, Line 13, Col 15, Line 13, Col 17, "The value, namespace, type or module 'IO' is not defined.")
             (Error 965, Line 16, Col 1, Line 16, Col 43, "The path 'System.Text.RegularExpressions' is a namespace. A module abbreviation may not abbreviate a namespace.")
             (Error 39, Line 18, Col 19, Line 18, Col 21, "The namespace or module 'rx' is not defined.")
-            (Error 72, Line 21, Col 4, Line 21, Col 19, "The type of this expression could not be inferred before accessing its members. Add a type annotation, e.g. (expr: SomeType), to constrain the type before this point.")
+            (Error 72, Line 21, Col 4, Line 21, Col 11, "The type of this expression could not be inferred before accessing its members. Add a type annotation, e.g. (expr: SomeType), to constrain the type before this point.")
         ]
 
     // SOURCE=E_InvalidAbbrevName01.fs  SCFLAGS="--test:ErrorRanges"		# E_InvalidAbbrevName01.fs
