@@ -186,7 +186,8 @@ let ArgHoldsAddressOfLocal g (holders: AddressHolders) (arg: Expr) =
                | _ -> List.exists holdsAddressOfLocal args
            | Expr.App(f, _, _, args, m) as e when isByrefLikeTy g m (tyOfExpr g e) ->
                match stripDebugPoints f, args with
-               | Expr.Val(vref, _, _), receiver :: rest when vref.IsInstanceMember ->
+               // An extension member can get its receiver by value: then it is an argument like the others
+               | Expr.Val(vref, _, _), receiver :: rest when vref.IsInstanceMember && isByrefTy g (tyOfExpr g receiver) ->
                    targetHoldsAddress receiver || untupled rest |> List.exists holdsAddressOfLocal
                | _ -> untupled args |> List.exists holdsAddressOfLocal
            // The address of a field of a struct, given the address of the struct

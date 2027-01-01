@@ -666,6 +666,24 @@ let rec go (s: Span<int>) (n: int) : int =
     let r = &h.N
     if n = 0 then s.[0] else go s r
 let run () = go (Span<int>([| 9 |])) 1000000""")>]
+    [<InlineData("self call with a span from an extension member", "call", "7001", """
+type Span<'T> with
+    [<MethodImpl(MethodImplOptions.NoInlining)>]
+    member s.Me = s
+let rec go (s: Span<int>) (n: int) : int =
+    let mutable x = n + 7000
+    if n = 0 then s.[0]
+    else
+        let t = Span<int>(&x)
+        go t.Me (n - 1)
+let run () = go (Span<int>([| 9 |])) 3""")>]
+    [<InlineData("loop passing a span from an extension member", "loop", "9", """
+type Span<'T> with
+    [<MethodImpl(MethodImplOptions.NoInlining)>]
+    member s.Me = s
+let rec go (s: Span<int>) (n: int) : int =
+    if n = 0 then s.[0] else go s.Me (n - 1)
+let run () = go (Span<int>([| 9 |])) 1000000""")>]
     [<InlineData("loop with a side effect before the argument", "loop", "9", """
 let mutable count = 0
 let rec go (s: Span<int>) (n: int) : int =
