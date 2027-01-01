@@ -5,6 +5,8 @@ module internal FSharp.Compiler.XmlDocInheritance
 open System.Xml.Linq
 open System.Xml.XPath
 
+open Internal.Utilities.Library
+
 /// Bounds non-tail recursion on deep acyclic explicit-cref chains, which would otherwise raise an
 /// uncatchable StackOverflowException. Real inheritance chains are only a few levels deep.
 [<Literal>]
@@ -57,7 +59,7 @@ let private applyXPathFilter (xpath: string) (sourceXml: string) : string =
         // If the xpath starts with /, it's an absolute path that won't work with our wrapper
         // Adjust to search within the doc
         let adjustedXpath =
-            if xpath.StartsWith("/") && not (xpath.StartsWith("//")) then
+            if xpath.StartsWithOrdinal("/") && not (xpath.StartsWithOrdinal("//")) then
                 "/doc" + xpath
             else
                 xpath

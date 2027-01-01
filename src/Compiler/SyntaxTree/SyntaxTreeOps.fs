@@ -116,7 +116,7 @@ let rec pushUnaryArg expr arg =
 /// Also, keep in mind that it will only check last part of the assembly (with or without the `Attribute` suffix).
 let inline findSynAttribute (attrName: string) (synAttrs: SynAttributes) =
     let attributesToSearch =
-        if attrName.EndsWith("Attribute") then
+        if attrName.EndsWithOrdinal("Attribute") then
             set [ attrName; attrName.Substring(0, attrName.Length - 9) ]
         else
             set [ attrName; attrName + "Attribute" ]

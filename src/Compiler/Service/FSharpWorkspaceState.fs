@@ -407,7 +407,7 @@ type FSharpWorkspaceProjects internal (depGraph: IThreadSafeDependencyGraph<_, _
             && file[0] <> '-'
             && Set.exists (fun (ext: string) -> file.EndsWith(ext, StringComparison.Ordinal)) fsharpFileExtensions
 
-        let isReference: string -> bool = _.StartsWith("-r:")
+        let isReference: string -> bool = _.StartsWithOrdinal("-r:")
 
         let referencesOnDisk =
             compilerArgs |> Seq.filter isReference |> Seq.map _.Substring(3)

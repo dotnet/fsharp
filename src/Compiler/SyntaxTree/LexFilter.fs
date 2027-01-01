@@ -541,7 +541,7 @@ let (|StartsWith|_|) (s: string) (span: ReadOnlySpan<char>) =
 // Note: this is used in the 'service.fs' to do limited postprocessing
 [<return: Struct>]
 let (|TyparsCloseOp|_|) (txt: string) =
-    if not (txt.StartsWith ">") then
+    if not (txt.StartsWithOrdinal ">") then
         ValueNone
     else
         match txt.AsSpan().IndexOfAnyExcept '>' with
