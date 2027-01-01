@@ -117,6 +117,17 @@ let ``Dependents and dependencies can be enumerated while the graph changes`` ()
     Assert.Equal<int list>([ 12 ], graph.GetDependentsOf 1 |> Seq.toList)
     Assert.Empty(graph.GetDependenciesOf 2)
 
+[<Fact>]
+let ``Debug_GetNodes returns a snapshot of the graph`` () =
+    let graph = LockOperatedDependencyGraph<int, int>() :> IThreadSafeDependencyGraph<_, _>
+    graph.AddOrUpdateNode(1, 1)
+    graph.AddOrUpdateNode(2, 2)
+
+    let nodes = graph.Debug_GetNodes(fun _ -> true)
+    graph.AddOrUpdateNode(3, 3)
+
+    Assert.Equal<int list>([ 1; 2 ], nodes |> Seq.map _.Id |> Seq.sort |> Seq.toList)
+
 type MyDiscriminatedUnion =
     | CaseA of int
     | CaseB of string
