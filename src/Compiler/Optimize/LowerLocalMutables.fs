@@ -30,9 +30,8 @@ let isMutableLocal (v: Val) =
 
 /// Find all the mutable locals that escape a method, function or lambda expression
 let DecideEscapes cenv syntacticArgs body =
-    let passedIn v = ListSet.contains valEq v syntacticArgs
     let frees = freeInExpr cenv.freeVarOptions body
-    frees.FreeLocals |> Zset.filter (passedIn >> not)
+    (frees.FreeLocals, syntacticArgs) ||> List.fold (fun acc v -> Zset.remove v acc)
 
 /// Find all the mutable locals that escape a lambda expression, ignoring the arguments to the lambda
 let DecideLambda exprF cenv valReprInfo expr exprTy z =

@@ -835,12 +835,15 @@ printfn "%%A" (run ())"""
 
     // Each delayed suffix captures all the locals it yields, so the escape checks must not scan every capture.
     [<Theory>]
-    [<InlineData("[", "]")>]
-    [<InlineData("[|", "|]")>]
-    [<InlineData("seq {", "}")>]
-    let ``Long sequence of yield statements of distinct locals runs optimized`` (opening: string, closing: string) =
+    [<InlineData("let", "[", "]")>]
+    [<InlineData("let", "[|", "|]")>]
+    [<InlineData("let", "seq {", "}")>]
+    [<InlineData("let mutable", "[", "]")>]
+    [<InlineData("let mutable", "[|", "|]")>]
+    [<InlineData("let mutable", "seq {", "}")>]
+    let ``Long sequence of yield statements of distinct locals runs optimized`` (binding: string, opening: string, closing: string) =
         let count = 2000
-        let lets = String.concat "\n" [ for i in 0 .. count - 1 -> $"    let x{i} = a + {i}" ]
+        let lets = String.concat "\n" [ for i in 0 .. count - 1 -> $"    {binding} x{i} = a + {i}" ]
         let yields = String.concat "; " [ for i in 0 .. count - 1 -> $"yield x{i}" ]
         FSharp $"""
 let f (a: int) =
