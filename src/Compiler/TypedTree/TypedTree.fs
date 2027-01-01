@@ -3610,6 +3610,14 @@ type NonLocalValOrMemberRef =
     /// Get the name of the assembly referred to
     member x.AssemblyName = x.EnclosingEntity.nlr.AssemblyName
 
+    /// Find the value or member in the given dereferenced enclosing entity, or in a module or namespace shadowed by it.
+    member x.TryLinkVal(enclosing: Entity) =
+        match enclosing.ModuleOrNamespaceType.TryLinkVal(x.Ccu, x.ItemKey) with
+        | ValueNone when not enclosing.IsModuleOrNamespace ->
+            x.EnclosingEntity.nlr.TryDerefShadowedModuleOrNamespace()
+            |> ValueOption.bind (fun (e: Entity) -> e.ModuleOrNamespaceType.TryLinkVal(x.Ccu, x.ItemKey))
+        | result -> result
+
     /// For debugging
     [<DebuggerBrowsable(DebuggerBrowsableState.Never)>]
     member x.DebugText = x.ToString()
@@ -3638,12 +3646,42 @@ type NonLocalEntityRef =
         if i >= path.Length then ValueSome entity
         else
             match entity.ModuleOrNamespaceType.AllEntitiesByCompiledAndLogicalMangledNames.TryGetValue path[i] with
-            | true, res -> NonLocalEntityRef.TryDerefEntityPath(ccu, path, (i+1), res)
+            | true, res ->
+                match NonLocalEntityRef.TryDerefEntityPath(ccu, path, (i+1), res) with
+                | ValueNone when not res.IsModuleOrNamespace -> NonLocalEntityRef.TryDerefShadowedModuleOrNamespacePath(ccu, path, i, entity)
+                | result -> result
 #if !NO_TYPEPROVIDERS
             | _ -> NonLocalEntityRef.TryDerefEntityPathViaProvidedType(ccu, path, i, entity)
 #else
             | _ -> ValueNone
 #endif
+
+    /// A module or namespace that clashes with a type is kept after the type (see CombineCcuContentFragments),
+    /// so name lookup finds the type. Find the module or namespace at path[i] instead.
+    static member TryDerefShadowedModuleOrNamespacePath(ccu: CcuThunk, path: string[], i: int, entity: Entity) =
+        entity.ModuleOrNamespaceType.AllEntities
+        |> Seq.tryPick (fun e ->
+            if e.IsModuleOrNamespace && (e.LogicalName = path[i] || e.CompiledName = path[i]) then
+                NonLocalEntityRef.TryDerefEntityPath(ccu, path, (i+1), e) |> ValueOption.toOption
+            else None)
+        |> ValueOption.ofOption
+
+    /// Find the module or namespace at path[i..] below the given module or namespace, skipping types that shadow them.
+    static member TryDerefModuleOrNamespacePath(path: string[], i: int, entity: Entity) =
+        if i >= path.Length then ValueSome entity
+        else
+            entity.ModuleOrNamespaceType.AllEntities
+            |> Seq.tryPick (fun e ->
+                if e.IsModuleOrNamespace && (e.LogicalName = path[i] || e.CompiledName = path[i]) then
+                    NonLocalEntityRef.TryDerefModuleOrNamespacePath(path, (i+1), e) |> ValueOption.toOption
+                else None)
+            |> ValueOption.ofOption
+
+    /// Find the module or namespace at the given path when a type with the same path, or a type on the path, shadows it.
+    member nleref.TryDerefShadowedModuleOrNamespace() =
+        let (NonLocalEntityRef(ccu, path)) = nleref
+        if ccu.IsUnresolvedReference then ValueNone
+        else NonLocalEntityRef.TryDerefModuleOrNamespacePath(path, 0, ccu.Contents)
 
 #if !NO_TYPEPROVIDERS
     /// Try to find the entity corresponding to the given path, using type-providers to link the data
@@ -4217,7 +4255,7 @@ type ValRef =
             let res =
                 let nlr = x.nlr
                 let e = nlr.EnclosingEntity.Deref
-                let possible = e.ModuleOrNamespaceType.TryLinkVal(nlr.EnclosingEntity.nlr.Ccu, nlr.ItemKey)
+                let possible = nlr.TryLinkVal e
                 match possible with
                 | ValueNone -> error (InternalUndefinedItemRef (FSComp.SR.tastUndefinedItemRefVal, e.DisplayNameWithStaticParameters, nlr.AssemblyName, sprintf "%+A" nlr.ItemKey.PartialKey))
                 | ValueSome h -> h
@@ -4231,7 +4269,7 @@ type ValRef =
             let resOpt =
                 match x.nlr.EnclosingEntity.TryDeref with
                 | ValueNone -> ValueNone
-                | ValueSome e -> e.ModuleOrNamespaceType.TryLinkVal(x.nlr.EnclosingEntity.nlr.Ccu, x.nlr.ItemKey)
+                | ValueSome e -> x.nlr.TryLinkVal e
             match resOpt with
             | ValueNone -> ()
             | ValueSome res ->
