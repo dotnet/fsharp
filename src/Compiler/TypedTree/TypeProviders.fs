@@ -1305,7 +1305,10 @@ let TryApplyProvidedType(typeBeforeArguments: Tainted<ProvidedType>, optGenerate
                 let mangledName = ComputeMangledNameForApplyStaticParameters(nm, staticArgs, staticParams, m)
                 enc @ [ mangledName ]
 
-        match typeBeforeArguments.PApplyWithProvider((fun (typeBeforeArguments, provider) -> typeBeforeArguments.ApplyStaticArguments(provider, Array.ofList fullTypePathAfterArguments, staticArgs)), range=m) with
+        let applyStaticArguments () =
+            typeBeforeArguments.PApplyWithProvider((fun (typeBeforeArguments, provider) -> typeBeforeArguments.ApplyStaticArguments(provider, Array.ofList fullTypePathAfterArguments, staticArgs)), range=m)
+
+        match typeBeforeArguments.SerializeGenerativeDeclaration applyStaticArguments with
         | Tainted.Null -> None
         | Tainted.NonNull typeWithArguments ->
             let actualName = typeWithArguments.PUntaint((fun x -> x.Name), m)
