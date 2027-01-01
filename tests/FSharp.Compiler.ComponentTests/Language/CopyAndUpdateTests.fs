@@ -230,6 +230,68 @@ if actual2 <> expected2 then
     |> compileExeAndRun
     |> shouldSucceed
 
+// https://github.com/dotnet/fsharp/issues/7536
+[<Theory>]
+[<InlineData("""
+[<Struct>]
+type P = { Name: string; Age: int }
+         member x.WithAge age = { x with Age = age }
+let r = { Name = "a"; Age = 1 }.WithAge 2
+let result = $"{r.Name} {r.Age}"
+""", "a 2")>]
+[<InlineData("""
+[<Struct>]
+type P = { Name: string; Age: int }
+         member x.With(n, a) = { x with Name = n; Age = a }
+let r = { Name = "a"; Age = 1 }.With("b", 3)
+let result = $"{r.Name} {r.Age}"
+""", "b 3")>]
+[<InlineData("""
+[<Struct>]
+type I = { A: int; B: int }
+[<Struct>]
+type P = { Inner: I; N: int }
+         member x.W a = { x with Inner.A = a }
+let r = { Inner = { A = 1; B = 2 }; N = 0 }.W 5
+let result = $"{r.Inner.A} {r.Inner.B}"
+""", "5 2")>]
+[<InlineData("""
+type R = { Name: string; Age: int }
+[<Struct>]
+type P = { Ref: R; N: int }
+         member x.W a = { x with Ref.Age = a }
+let r = { Ref = { Name = "a"; Age = 1 }; N = 3 }.W 7
+let result = $"{r.Ref.Name} {r.Ref.Age} {r.N}"
+""", "a 7 3")>]
+[<InlineData("""
+[<Struct>]
+type P<'T> = { V: 'T; N: int }
+             member x.W() = { x with N = 1 }
+let r = { V = "v"; N = 0 }.W()
+let result = $"{r.V} {r.N}"
+""", "v 1")>]
+[<InlineData("""
+[<Struct; System.Runtime.CompilerServices.IsReadOnly>]
+type P = { Name: string; Age: int }
+         member x.W a = { x with Age = a }
+let r = { Name = "a"; Age = 1 }.W 2
+let result = $"{r.Name} {r.Age}"
+""", "a 2")>]
+[<InlineData("""
+[<Struct>]
+type P = { Name: string; mutable Age: int }
+         member x.W a = { x with Age = a }
+let mutable p = { Name = "a"; Age = 1 }
+let r = p.W 2
+let result = $"{p.Age} {r.Age}"
+""", "1 2")>]
+let ``Copy-and-update of struct record this in a member compiles and runs`` (source: string, expected: string) =
+    FSharp ("module Repro\n" + source + "\nprintf \"%s\" result")
+    |> withNoWarn 52
+    |> compileExeAndRun
+    |> shouldSucceed
+    |> withStdOutContains expected
+
 [<Fact>]
 let ``Qualified record field names are correctly recognized in nested copy-and-update``() =
     FSharp """
