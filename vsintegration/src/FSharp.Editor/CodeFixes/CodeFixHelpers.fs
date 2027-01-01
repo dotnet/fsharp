@@ -1,4 +1,4 @@
-﻿// Copyright (c) Microsoft Corporation.  All Rights Reserved.  See License.txt in the project root for license information.
+// Copyright (c) Microsoft Corporation.  All Rights Reserved.  See License.txt in the project root for license information.
 
 namespace Microsoft.VisualStudio.FSharp.Editor
 
@@ -168,7 +168,20 @@ module IFSharpCodeFixProviderExtensions =
                     |> CancellableTask.whenAll
 
                 let codeFixes = codeFixOpts |> Seq.map ValueOption.toOption |> Seq.choose id
-                let changes = codeFixes |> Seq.collect (fun codeFix -> codeFix.Changes)
+
+                let changes =
+                    let mutable lastEnd = -1
+
+                    [
+                        for c in
+                            codeFixes
+                            |> Seq.collect (fun fix -> fix.Changes)
+                            |> Seq.sortBy (fun c -> c.Span.Start, -c.Span.Length) do
+                            if c.Span.Start >= lastEnd then
+                                lastEnd <- max lastEnd c.Span.End
+                                yield c
+                    ]
+
                 let updatedDoc = doc.WithText(sourceText.WithChanges changes)
 
                 let name =

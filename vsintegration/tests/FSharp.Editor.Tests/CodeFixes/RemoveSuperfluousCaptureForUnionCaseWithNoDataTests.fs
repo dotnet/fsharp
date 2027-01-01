@@ -158,3 +158,96 @@ let f x =
     let actual = codeFix |> tryFix code Auto
 
     Assert.Equal(expected, actual)
+
+[<Fact>]
+let ``Fixes FS3191 - qualified enum pattern`` () =
+    let code =
+        """
+type E =
+    | A = 1
+    | B = 2
+
+let f x =
+    match x with
+    | E.A y -> ()
+    | _ -> ()
+"""
+
+    let expected =
+        Some
+            {
+                Message = "Remove unused binding"
+                FixedCode =
+                    """
+type E =
+    | A = 1
+    | B = 2
+
+let f x =
+    match x with
+    | E.A -> ()
+    | _ -> ()
+"""
+            }
+
+    let actual = codeFix |> tryFix code Auto
+
+    Assert.Equal(expected, actual)
+
+[<Fact>]
+let ``Fixes FS3191 - literal pattern`` () =
+    let code =
+        """
+let [<Literal>] A = 1
+
+let f x =
+    match x with
+    | A y -> ()
+    | _ -> ()
+"""
+
+    let expected =
+        Some
+            {
+                Message = "Remove unused binding"
+                FixedCode =
+                    """
+let [<Literal>] A = 1
+
+let f x =
+    match x with
+    | A -> ()
+    | _ -> ()
+"""
+            }
+
+    let actual = codeFix |> tryFix code Auto
+
+    Assert.Equal(expected, actual)
+
+[<Fact>]
+let ``Fixes FS3191 - qualified IL enum field`` () =
+    let code =
+        """
+let f x =
+    match x with
+    | System.DayOfWeek.Monday y -> ()
+    | _ -> ()
+"""
+
+    let expected =
+        Some
+            {
+                Message = "Remove unused binding"
+                FixedCode =
+                    """
+let f x =
+    match x with
+    | System.DayOfWeek.Monday -> ()
+    | _ -> ()
+"""
+            }
+
+    let actual = codeFix |> tryFix code Auto
+
+    Assert.Equal(expected, actual)
