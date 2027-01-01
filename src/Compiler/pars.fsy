@@ -4297,6 +4297,10 @@ declExpr:
         // Produce approximate expression during error recovery
         exprFromParseError $2 }
 
+  | MATCH recover %prec expr_match
+      { if not $2 then reportParseErrorAt (rhs parseState 1) (FSComp.SR.parsUnexpectedEndOfFileMatch())
+        arbExpr ("match", rhs parseState 1) }
+
   | MATCH_BANG typedSequentialExpr withClauses %prec expr_match
       { let mMatch = (rhs parseState 1)
         let mWith, (clauses, mLast) = $3
@@ -4308,6 +4312,10 @@ declExpr:
       { if not $3 then reportParseErrorAt (rhs parseState 1) (FSComp.SR.parsUnexpectedEndOfFileMatch())
         // Produce approximate expression during error recovery
         exprFromParseError $2 }
+
+  | MATCH_BANG recover %prec expr_match
+      { if not $2 then reportParseErrorAt (rhs parseState 1) (FSComp.SR.parsUnexpectedEndOfFileMatch())
+        arbExpr ("matchBang", rhs parseState 1) }
 
   | TRY typedSequentialExprBlockR withClauses %prec expr_try
       { let mTry = rhs parseState 1
@@ -5095,6 +5103,10 @@ withClauses:
   | OWITH recover
       { let mWith = rhs parseState 1
         if not $2 then reportParseErrorAt mWith (FSComp.SR.parsUnexpectedEndOfFileWith ())
+        mWith, ([], mWith.EndRange) }
+
+  | OWITH recover OEND
+      { let mWith = rhs parseState 1
         mWith, ([], mWith.EndRange) }
 
 withPatternClauses:

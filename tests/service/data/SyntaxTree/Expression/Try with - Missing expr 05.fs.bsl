@@ -11,12 +11,20 @@ ImplFile
                                                    TryToWithRange = (3,0--3,3)
                                                    WithKeyword = (3,3--3,3)
                                                    WithToEndRange = (3,3--3,3) }),
-              (3,0--3,3))],
+              (3,0--3,3));
+           NestedModule
+             (SynComponentInfo
+                ([], None, [],
+                 Some (LongIdent (SynLongIdent ([Nested], [], []))),
+                 PreXmlDoc ((5,0), FSharp.Compiler.Xml.XmlDocCollector), false,
+                 None, (5,0--5,13)), false,
+              [Expr (Const (Unit, (6,4--6,6)), (6,4--6,6))], false, (5,0--6,6),
+              { ModuleKeyword = Some (5,0--5,6)
+                EqualsRange = Some (5,14--5,15) })],
           PreXmlDoc ((1,0), FSharp.Compiler.Xml.XmlDocCollector), [], None,
-          (1,0--3,3), { LeadingKeyword = Module (1,0--1,6) })], (true, true),
+          (1,0--6,6), { LeadingKeyword = Module (1,0--1,6) })], (true, true),
       { ConditionalDirectives = []
         WarnDirectives = []
         CodeComments = [] }, set []))
 
 (5,0)-(5,6) parse error Expecting expression
-(5,0)-(5,6) parse error Unexpected keyword 'module' in definition. Expected incomplete structured construct at or before this point or other token.
