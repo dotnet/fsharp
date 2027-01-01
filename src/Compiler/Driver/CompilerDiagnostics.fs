@@ -1002,11 +1002,7 @@ type Exception with
             let nl = Environment.NewLine
 
             let formatOverloads (overloads: OverloadInformation list) =
-                overloads
-                |> List.map (overloadMethodInfo denv m)
-                |> List.sortBy (fun overload -> overload.Text)
-                |> List.map FSComp.SR.formatDashItem
-                |> RichText.concatWith (RichText.mkText nl)
+                overloads |> List.map (overloadMethodInfo denv m) |> formatCandidateList
 
             // assemble final message composing the parts
             let msg =

@@ -27,7 +27,15 @@ module MemberDefinitions_NamedArguments =
         |> verifyCompile
         |> shouldFail
         |> withDiagnostics [
-            (Error 508, Line 5, Col 9, Line 5, Col 89, "No accessible member or object constructor named 'ProcessStartInfo' takes 0 arguments. The named argument 'Argument' doesn't correspond to any argument or settable return property for any overload.")
+            (Error 508, Line 5, Col 9, Line 5, Col 89, "No accessible member or object constructor named 'ProcessStartInfo' takes 0 arguments. The named argument 'Argument' doesn't correspond to any argument or settable return property for any overload.
+Candidates:
+ - System.Diagnostics.ProcessStartInfo() : System.Diagnostics.ProcessStartInfo
+ - System.Diagnostics.ProcessStartInfo(fileName: string) : System.Diagnostics.ProcessStartInfo
+"
+#if NETCOREAPP
+             + " - System.Diagnostics.ProcessStartInfo(fileName: string, arguments: string seq) : System.Diagnostics.ProcessStartInfo\n"
+#endif
+             + " - System.Diagnostics.ProcessStartInfo(fileName: string, arguments: string) : System.Diagnostics.ProcessStartInfo")
         ]
 
     // SOURCE=E_MustBePrefix.fs		# E_MustBePrefix.fs

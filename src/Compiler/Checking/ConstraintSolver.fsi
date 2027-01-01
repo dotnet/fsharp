@@ -207,6 +207,9 @@ exception UnresolvedOverloading of
     failure: OverloadResolutionFailure *
     range: range
 
+/// Sorted " - signature" lines, as listed under "Candidates:" in overload errors.
+val formatCandidateList: signatures: RichText list -> RichText
+
 exception NonRigidTypar of displayEnv: DisplayEnv * string option * range * TType * TType * range
 
 exception ArgDoesNotMatchError of

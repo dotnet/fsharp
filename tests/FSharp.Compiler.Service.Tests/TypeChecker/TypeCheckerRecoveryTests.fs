@@ -190,7 +190,7 @@ module NamedArgs =
 
         dumpDiagnosticNumbers checkResults |> shouldEqual [
             "(1,11--1,12)", 691
-            "(1,0--1,13)", 505
+            "(1,0--1,13)", 508
         ]
 
         dumpSymbolUses 1 checkResults |> shouldEqual [
