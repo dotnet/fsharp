@@ -552,8 +552,8 @@ let add (col:IServiceCollection) =
         Assert.Empty(diag)
 
     [<FSharp.Test.TheorySkipOnSignedBuild>]
-    [<InlineData("""#r "nuget:envdte,usepackagetargets=true" """, true, "")>]
-    [<InlineData("""#r "nuget:envdte,usepackagetargets=false" """, true, "")>]
+    [<InlineData("""#r "nuget:envdte,17.14.40260,usepackagetargets=true" """, true, "")>]
+    [<InlineData("""#r "nuget:envdte,17.14.40260,usepackagetargets=false" """, true, "")>]
     [<InlineData("""#r "nuget:envdte,usepackagetargets=invalidvalue" """, false, "input.fsx (1,1)-(1,49) interactive error Invalid value for boolean 'usepackagetargets', valid values: true or false")>]
     [<InlineData("""#r "nuget:envdte,usepackagetargets=" """, false, "input.fsx (1,1)-(1,37) interactive error Invalid value for boolean 'usepackagetargets', valid values: true or false")>]
     member _.``Eval script with usepackagetargets options``(code, shouldSucceed, error) =
