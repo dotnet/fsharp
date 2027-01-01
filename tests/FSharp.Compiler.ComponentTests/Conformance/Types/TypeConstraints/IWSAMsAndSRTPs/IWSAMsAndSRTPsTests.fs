@@ -567,6 +567,83 @@ let main _ =
         |> compileExeAndRun
         |> shouldSucceed
 
+    // https://github.com/dotnet/fsharp/issues/16292
+    [<InlineData(true)>]
+    [<InlineData(false)>]
+    [<Theory>]
+    let ``Issue 16292 - Instance trait call mutates a mutable struct receiver`` (optimize) =
+        FSharp """
+module Test
+
+[<Struct>]
+type Counter =
+    val mutable N: int
+    member c.Add(k: int) = c.N <- c.N + k
+    member c.Add2(a: int, b: int) = c.N <- c.N + a + b
+
+let inline count<'C, 'I when 'C: (member GetEnumerator: unit -> 'I) and 'I: (member MoveNext: unit -> bool)> (c: 'C) =
+    let mutable it = c.GetEnumerator()
+    let mutable n = 0
+    while n < 5 && it.MoveNext() do n <- n + 1
+    n
+
+let inline countStruct<'C, 'I when 'C: (member GetEnumerator: unit -> 'I) and 'I: struct and 'I: (member MoveNext: unit -> bool)> (c: 'C) =
+    let mutable it = c.GetEnumerator()
+    let mutable n = 0
+    while n < 5 && it.MoveNext() do n <- n + 1
+    n
+
+let inline bump<'T when 'T: (member Add: int -> unit) and 'T: (member Add2: int * int -> unit)> (x: 'T) =
+    let mutable v = x
+    v.Add 10
+    v.Add2(100, 1000)
+    let args = 100, 1000
+    v.Add2 args
+    v
+
+let inline addToImmutable<'T when 'T: (member Add: int -> unit)> (x: 'T) =
+    x.Add 1
+    x
+
+let mutable computeCalls = 0
+let compute () =
+    computeCalls <- computeCalls + 1
+    Counter()
+
+let inline addToComputed<'T when 'T: (member Add: int -> unit)> (f: unit -> 'T) = (f ()).Add 3
+
+let inline addFirstClass<'T when 'T: (member Add: int -> unit)> (x: 'T) =
+    let mutable v = x
+    let add = v.Add
+    add 1
+    add 1
+    v
+
+type Named(name: string) =
+    member _.Show(k: int) = $"{name}{k}"
+
+let inline showBeforeReassign<'T when 'T: (member Show: int -> string)> (a: 'T) (b: 'T) =
+    let mutable r = a
+    r.Show((r <- b; 1))
+
+let check name expected actual =
+    if expected <> actual then failwith $"{name}: expected {expected}, got {actual}"
+
+check "count" 1 (count (System.Collections.Generic.List [1]))
+check "countStruct" 1 (countStruct (System.Collections.Generic.List [1]))
+check "bump" 2210 (bump (Counter())).N
+check "immutable" 0 (addToImmutable (Counter())).N
+addToComputed compute
+check "computeCalls" 1 computeCalls
+check "firstClass" 0 (addFirstClass (Counter())).N
+check "receiverFirst" "A1" (showBeforeReassign (Named "A") (Named "B"))
+"""
+        |> asExe
+        |> withOptimization optimize
+        |> withNoWarn 52
+        |> compileExeAndRun
+        |> shouldSucceed
+
     [<InlineData(true)>]        // RealSig
     [<InlineData(false)>]       // Regular
     [<Theory>]
