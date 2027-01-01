@@ -1394,3 +1394,190 @@ if x09 <> [Some ["1"]] then failwith $"Expected [Some [\"1\"]], got {x09}"
         |> withLangVersionPreview
         |> compileAndRun
         |> shouldSucceed
+
+    let private typeLevelNatLib = """
+namespace TL
+
+type BoolTypeError<'a>() =
+  static member inline IfThenElse (_, _, _) = Unchecked.defaultof<'a>
+
+and AggregatedBoolTypeError<'a>() =
+  inherit BoolTypeError<AggregatedBoolTypeError<'a>>()
+
+type True = True with
+  static member inline IfThenElse (True, x, _) = x
+
+and  False = False with
+  static member inline IfThenElse (False, _, y) = y
+
+module TypeBool =
+  let inline IfThenElse (cond: ^Bool) (a: 'a) (b: 'b) = (^Bool: (static member IfThenElse: _*_*_->'Result) cond,a,b)
+
+type NatTypeError<'a>() =
+  static member inline Pred _ = Unchecked.defaultof<'a>
+  static member inline IsZero = Unchecked.defaultof<AggregatedBoolTypeError<'a>>
+  static member inline ( -^ ) (_, _) = Unchecked.defaultof<'a>
+
+type OverflowError() =
+  inherit NatTypeError<OverflowError>()
+
+type S< 'n > = S of 'n with
+  static member inline Pred (S n) = n
+  static member inline IsZero = False
+  static member inline ( -^ ) (x: ^X, S y: S< ^Y >) =
+    (^Y: (static member ( -^ ):_*_->_) (^X: (static member Pred:_->_) x),y)
+  static member inline ( <=^ ) (S x: S< ^X >, y: ^Y) =
+    TypeBool.IfThenElse (^Y: (static member IsZero: _) ())
+      False
+      (^X: (static member (<=^):_*_->_)x,(^Y:(static member Pred:_->_)y))
+  static member inline ( /^ ) (x, y: S<_>) =
+    TypeBool.IfThenElse (y <=^ x) (
+      let x': ^X' = x -^ y
+      S (^X': (static member ( /^ ): _*_->_) x', y)
+    ) Z
+
+and  Z = Z with
+  static member inline Pred Z = Unchecked.defaultof<OverflowError>
+  static member inline IsZero = True
+  static member inline ( -^ ) (x, Z) = x
+  static member inline ( /^ ) (Z, S _) = Z
+  static member inline ( <=^ ) (Z, _) = True
+
+[<AutoOpen>]
+module NatOp =
+  let inline ( -^ ) (x: ^X) (y: ^Y) = (^Y: (static member ( -^ ):_*_->_) x,y)
+  let inline ( /^ ) (x: ^X) (y: ^Y) = (^Y: (static member ( /^ ):_*_->_) x,y)
+  let inline ( <=^ ) (x: ^X) (y: ^Y) = (^X: (static member ( <=^ ):_*_->_) x,y)
+"""
+
+    let private natTypeErrorMinus = "  static member inline ( -^ ) (_, _) = Unchecked.defaultof<'a>"
+
+    let private libAndApp crossAssembly libLangVersion libSource appSource =
+        if crossAssembly then
+            FSharp appSource
+            |> withReferences [ FSharp libSource |> withName "Lib" |> asLibrary |> withLangVersion libLangVersion ]
+        else
+            FSharpWithFileName "Lib.fs" libSource
+            |> withAdditionalSourceFile (FsSourceWithFileName "Program.fs" appSource)
+        |> asExe
+
+    // https://github.com/dotnet/fsharp/issues/21272
+    [<Theory>]
+    [<InlineData(true, "default", "default", "--optimize+", true)>]
+    [<InlineData(true, "default", "default", "--optimize-", true)>]
+    [<InlineData(true, "default", "preview", "--optimize+", true)>]
+    [<InlineData(true, "default", "preview", "--optimize-", true)>]
+    [<InlineData(true, "default", "default", "--optimize+", false)>]
+    [<InlineData(true, "default", "preview", "--optimize-", false)>]
+    [<InlineData(true, "default", "11.0", "--optimize+", true)>]
+    [<InlineData(true, "11.0", "default", "--optimize+", true)>]
+    [<InlineData(true, "11.0", "default", "--optimize-", false)>]
+    [<InlineData(true, "11.0", "preview", "--optimize+", false)>]
+    [<InlineData(true, "11.0", "preview", "--optimize-", true)>]
+    [<InlineData(false, "default", "default", "--optimize+", true)>]
+    [<InlineData(false, "default", "preview", "--optimize-", true)>]
+    let ``Issue 21272 - type-level SRTP arithmetic from a library resolves`` crossAssembly libLangVersion langVersion optimize withNatTypeErrorMinus =
+        let lib = if withNatTypeErrorMinus then typeLevelNatLib else typeLevelNatLib.Replace(natTypeErrorMinus, "")
+
+        libAndApp crossAssembly libLangVersion lib """
+module Repro
+open TL
+let check expected actual =
+    let actual = sprintf "%A" actual
+    if actual <> expected then failwith $"Expected {expected}, got {actual}"
+check "S (S Z)" (S (S Z) /^ S Z)
+check "S (S Z)" (S (S (S (S Z))) /^ S (S Z))
+        """
+        |> withLangVersion langVersion
+        |> withOptions [ optimize ]
+        |> compileAndRun
+        |> shouldSucceed
+
+    [<Fact>]
+    let ``Issue 21272 - ill-typed type-level SRTP arithmetic from a library reports a type error`` () =
+        libAndApp true "default" typeLevelNatLib """
+module Repro
+open TL
+let r = 1 /^ S Z
+        """
+        |> compile
+        |> shouldFail
+        |> withDiagnostics [
+            (Error 1, Line 4, Col 14, Line 4, Col 17, "'.op_DivideHat' does not support the type 'int', because the latter lacks the required (real or built-in) member 'Pred'")
+        ]
+
+    [<Theory>]
+    [<InlineData(true)>]
+    [<InlineData(false)>]
+    let ``SRTP solution with a unit of measure in the method instantiation resolves`` crossAssembly =
+        libAndApp crossAssembly "default" """
+module MeasureLib
+[<Measure>] type m
+[<Measure>] type s
+type Ops =
+    static member inline Twice<[<Measure>] 'u> (x: float<'u>) : float<'u> = x * 2.0
+let inline twice (x: ^T) = ((^T or Ops) : (static member Twice: ^T -> ^T) x)
+        """ """
+module Program
+open MeasureLib
+let r = twice (6.0<m> / 2.0<s>)
+if r <> 6.0<m/s> then failwith $"Expected 6.0, got {r}"
+        """
+        |> compileAndRun
+        |> shouldSucceed
+
+    let private nestedWitnessModule name scale = $"""
+module {name} =
+    type System.String with
+        static member Scale(s: string, n: int) = {scale}
+    let inline run (x: string) n = Dispatcher.Dispatch.Twice(x, n)
+    let runNow () = run "ha" 2
+"""
+
+    [<Theory>]
+    [<InlineData("--optimize+", "--optimize+")>]
+    [<InlineData("--optimize+", "--optimize-")>]
+    [<InlineData("--optimize-", "--optimize+")>]
+    [<InlineData("--optimize-", "--optimize-")>]
+    let ``Imported nested F# method solutions retain competing library-selected extension witnesses`` libraryOptimize optimize =
+        let dispatcher =
+            FSharp """
+module Dispatcher
+[<AbstractClass; Sealed>]
+type Dispatch =
+    static member inline Mul(x: ^T, n: int) = (^T : (static member Scale: ^T * int -> ^T) (x, n))
+    static member inline Twice(x: ^T, n: int) : ^T =
+        let y = ((^T or Dispatch) : (static member Mul: ^T * int -> ^T) (x, n))
+        ((^T or Dispatch) : (static member Mul: ^T * int -> ^T) (y, n))
+            """
+            |> withName "Dispatcher"
+            |> asLibrary
+            |> withLangVersionPreview
+            |> withOptions [ libraryOptimize ]
+
+        let library =
+            FSharp ("module Library" + nestedWitnessModule "A" "String.replicate n s" + nestedWitnessModule "B" "s + string n")
+            |> withName "Library"
+            |> asLibrary
+            |> withLangVersionPreview
+            |> withOptions [ libraryOptimize ]
+            |> withReferences [ dispatcher ]
+
+        FSharp """
+module Consumer
+let evaluate quote = FSharp.Linq.RuntimeHelpers.LeafExpressionConverter.EvaluateQuotation quote :?> string
+[<EntryPoint>]
+let main _ =
+    let results =
+        [ Library.A.run "ha" 2; Library.B.run "ha" 2
+          Library.A.runNow (); Library.B.runNow ()
+          evaluate <@ Library.A.run "ha" 2 @>; evaluate <@ Library.B.run "ha" 2 @> ]
+    if results <> [ "hahahaha"; "ha22"; "hahahaha"; "ha22"; "hahahaha"; "ha22" ] then
+        failwith $"Incorrect imported witnesses: {results}"
+    0
+        """
+        |> withLangVersionPreview
+        |> withOptions [ optimize ]
+        |> withReferences [ dispatcher; library ]
+        |> compileExeAndRun
+        |> shouldSucceed
