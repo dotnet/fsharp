@@ -51,6 +51,21 @@ exception DiagnosticWithText of number: int * message: RichText * range: range
 /// Creates a diagnostic exception whose text comes via SR.*
 val Error: (int * RichText) * range -> exn
 
+type AnalyzerFixEdit =
+    { Range: range
+      OldText: string
+      NewText: string
+      ContentHash: string
+      IsNewFile: bool
+      MergeLines: bool }
+
+/// A diagnostic reported by an analyzer, with content-checked source and additional-file edits.
+exception AnalyzerDiagnostic of
+    id: string *
+    message: RichText *
+    range: range *
+    finding: struct (FSharp.Analyzers.RuleDescriptor * (string * AnalyzerFixEdit list) list) voption
+
 exception InternalError of message: string * range: range
 
 exception InternalException of exn: Exception * msg: string * range: range
@@ -238,7 +253,14 @@ type CapturingDiagnosticsLogger =
 
     member Diagnostics: PhasedDiagnostic list
 
+    member GetDiagnostics: unit -> PhasedDiagnostic[]
+
     override ErrorCount: int
+
+/// Captures parser diagnostics before configuration and warning-scope filtering for a reusable parse cache.
+type UnfilteredParsingDiagnosticsLogger =
+    inherit CapturingDiagnosticsLogger
+    new: nm: string -> UnfilteredParsingDiagnosticsLogger
 
 /// Thread statics for the installed diagnostic logger
 [<Class>]

@@ -1,0 +1,13 @@
+Cases.fs(8,12-8,15): Warning FL0092: Rename variable or parameter so that it doesn't shadow another one with the same name.
+Cases.fs(14,12-14,15): Warning FL0092: Rename variable or parameter so that it doesn't shadow another one with the same name.
+Cases.fs(20,12-20,15): Warning FL0092: Rename variable or parameter so that it doesn't shadow another one with the same name.
+Cases.fs(26,16-26,19): Warning FL0092: Rename variable or parameter so that it doesn't shadow another one with the same name.
+Cases.fs(32,16-32,19): Warning FL0092: Rename variable or parameter so that it doesn't shadow another one with the same name.
+Cases.fs(38,13-38,16): Warning FL0092: Rename variable or parameter so that it doesn't shadow another one with the same name.
+Cases.fs(43,9-43,12): Warning FL0092: Rename variable or parameter so that it doesn't shadow another one with the same name.
+Cases.fs(48,12-48,15): Warning FL0092: Rename variable or parameter so that it doesn't shadow another one with the same name.
+Cases.fs(55,6-55,9): Warning FL0092: Rename variable or parameter so that it doesn't shadow another one with the same name.
+Cases.fs(61,16-61,19): Warning FL0092: Rename variable or parameter so that it doesn't shadow another one with the same name.
+Cases.fs(67,12-67,15): Warning FL0092: Rename variable or parameter so that it doesn't shadow another one with the same name.
+Cases.fs(73,12-73,15): Warning FL0092: Rename variable or parameter so that it doesn't shadow another one with the same name.
+Cases.fs(81,16-81,19): Warning FL0092: Rename variable or parameter so that it doesn't shadow another one with the same name.

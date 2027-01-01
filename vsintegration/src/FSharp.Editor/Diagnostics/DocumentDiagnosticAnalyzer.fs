@@ -2,6 +2,8 @@
 
 namespace Microsoft.VisualStudio.FSharp.Editor
 
+#nowarn "57" // FSharpDiagnostic.ExtendedData is experimental
+
 open System
 open System.ComponentModel.Composition
 open System.Collections.Immutable
@@ -24,7 +26,7 @@ type internal DiagnosticsType =
     | Semantic
 
 [<NoComparison; NoEquality>]
-type private CachedDiagnostics =
+type internal CachedDiagnostics =
     {
         /// Diagnostic locations embed it, so a rename that keeps the DocumentId must still invalidate.
         FilePath: string
@@ -32,6 +34,7 @@ type private CachedDiagnostics =
         ProjectVersion: VersionStamp
         IsRemoveParensEnabled: bool
         Diagnostics: ImmutableArray<Diagnostic>
+        AnalyzerFixes: AnalyzerFixIndex
     }
 
 [<Export(typeof<IFSharpDocumentDiagnosticAnalyzer>); PartCreationPolicy(CreationPolicy.Shared)>]
@@ -46,6 +49,7 @@ type internal FSharpDocumentDiagnosticAnalyzer [<ImportingConstructor>] () =
     // solution takes its cached diagnostics with it, so no eviction pass is needed on the request path.
     static let syntaxCache = ConditionalWeakTable<DocumentId, CachedDiagnostics>()
     static let semanticCache = ConditionalWeakTable<DocumentId, CachedDiagnostics>()
+    static let analyzerFixesChanged = Event<DocumentId>()
 
     static let diagnosticEqualityComparer =
         { new IEqualityComparer<FSharpDiagnostic> with
@@ -60,6 +64,7 @@ type internal FSharpDocumentDiagnosticAnalyzer [<ImportingConstructor>] () =
                 && x.Message = y.Message
                 && x.Subcategory = y.Subcategory
                 && x.ErrorNumber = y.ErrorNumber
+                && x.ErrorNumberPrefix = y.ErrorNumberPrefix
 
             member _.GetHashCode x =
                 let mutable hash = 17
@@ -71,10 +76,18 @@ type internal FSharpDocumentDiagnosticAnalyzer [<ImportingConstructor>] () =
                 hash <- hash * 23 + x.Message.GetHashCode()
                 hash <- hash * 23 + x.Subcategory.GetHashCode()
                 hash <- hash * 23 + x.ErrorNumber.GetHashCode()
+                hash <- hash * 23 + x.ErrorNumberPrefix.GetHashCode()
                 hash
         }
 
-    static member GetDiagnostics(document: Document, diagnosticType: DiagnosticsType) =
+    static member AnalyzerFixesChanged = analyzerFixesChanged.Publish
+
+    static member TryGetAnalyzerFixes(documentId: DocumentId) =
+        match semanticCache.TryGetValue documentId with
+        | true, entry when not entry.AnalyzerFixes.IsEmpty -> ValueSome entry
+        | _ -> ValueNone
+
+    static member private GetCachedDiagnostics(document: Document, diagnosticType: DiagnosticsType) =
         cancellableTask {
 
             let eventProps: (string * obj) array =
@@ -120,7 +133,7 @@ type internal FSharpDocumentDiagnosticAnalyzer [<ImportingConstructor>] () =
                     && cachedEntry.ProjectVersion = projectVersion
                     && cachedEntry.IsRemoveParensEnabled = isRemoveParensEnabled
                     ->
-                    ValueSome cachedEntry.Diagnostics
+                    ValueSome cachedEntry
                 | _ -> ValueNone
 
             match cached with
@@ -151,6 +164,8 @@ type internal FSharpDocumentDiagnosticAnalyzer [<ImportingConstructor>] () =
                     | DiagnosticsType.Syntax when isRemoveParensEnabled -> UnnecessaryParenthesesDiagnosticAnalyzer.GetDiagnostics document
                     | _ -> CancellableTask.singleton ImmutableArray.Empty
 
+                let mutable findings: ResizeArray<AnalyzerFixFinding> = null
+
                 let result =
                     if errors.Count = 0 && unnecessaryParentheses.IsEmpty then
                         ImmutableArray.Empty
@@ -159,25 +174,39 @@ type internal FSharpDocumentDiagnosticAnalyzer [<ImportingConstructor>] () =
 
                         for diagnostic in errors do
                             if diagnostic.StartLine <> 0 && diagnostic.EndLine <> 0 then
-                                let linePositionSpan =
-                                    LinePositionSpan(
-                                        LinePosition(diagnostic.StartLine - 1, diagnostic.StartColumn),
-                                        LinePosition(diagnostic.EndLine - 1, diagnostic.EndColumn)
-                                    )
+                                let location =
+                                    let location = RoslynHelpers.RangeToLocation(diagnostic.Range, sourceText, filePath)
+                                    let span = location.SourceSpan
 
-                                let textSpan = sourceText.Lines.GetTextSpan(linePositionSpan)
-
-                                // F# compiler report errors at end of file if parsing fails. It should be corrected to match Roslyn boundaries
-                                let correctedTextSpan =
-                                    if textSpan.End <= sourceText.Length then
-                                        textSpan
+                                    // Parser EOF diagnostics can extend past the source text.
+                                    if span.End <= sourceText.Length then
+                                        location
                                     else
-                                        let start = min textSpan.Start (sourceText.Length - 1) |> max 0
+                                        let start = min span.Start (sourceText.Length - 1) |> max 0
 
-                                        TextSpan.FromBounds(start, sourceText.Length)
+                                        Location.Create(
+                                            filePath,
+                                            TextSpan.FromBounds(start, sourceText.Length),
+                                            location.GetLineSpan().Span
+                                        )
 
-                                let location = Location.Create(filePath, correctedTextSpan, linePositionSpan)
-                                iab.Add(RoslynHelpers.ConvertError(diagnostic, location))
+                                let converted = RoslynHelpers.ConvertError(diagnostic, location)
+                                iab.Add converted
+
+                                match diagnostic.ExtendedData with
+                                | Some(:? ExtendedData.AnalyzerFixesExtendedData as data) ->
+                                    match data.Fixes |> List.filter (snd >> List.isEmpty >> not) with
+                                    | [] -> ()
+                                    | fixes ->
+                                        if isNull findings then
+                                            findings <- ResizeArray()
+
+                                        findings.Add
+                                            {
+                                                Diagnostic = converted
+                                                Fixes = fixes
+                                            }
+                                | _ -> ()
 
                         iab.AddRange unnecessaryParentheses
                         iab.ToImmutable()
@@ -189,14 +218,42 @@ type internal FSharpDocumentDiagnosticAnalyzer [<ImportingConstructor>] () =
                         ProjectVersion = projectVersion
                         IsRemoveParensEnabled = isRemoveParensEnabled
                         Diagnostics = result
+                        AnalyzerFixes =
+                            if isNull findings then
+                                AnalyzerFixIndex.Empty
+                            else
+                                AnalyzerFixIndex(findings.ToArray())
                     }
 
                 // net472 has no ConditionalWeakTable.AddOrUpdate, and Remove + Add races with a concurrent pass.
-                lock cache (fun () ->
-                    cache.Remove document.Id |> ignore
-                    cache.Add(document.Id, entry))
+                let notify =
+                    lock cache (fun () ->
+                        let hadFixes =
+                            match cache.TryGetValue document.Id with
+                            | true, previous -> not previous.AnalyzerFixes.IsEmpty
+                            | _ -> false
 
-                return result
+                        cache.Remove document.Id |> ignore
+                        cache.Add(document.Id, entry)
+                        hadFixes || not entry.AnalyzerFixes.IsEmpty)
+
+                match diagnosticType with
+                | DiagnosticsType.Semantic when notify -> analyzerFixesChanged.Trigger document.Id
+                | _ -> ()
+
+                return entry
+        }
+
+    static member GetDiagnostics(document: Document, diagnosticType: DiagnosticsType) =
+        cancellableTask {
+            let! entry = FSharpDocumentDiagnosticAnalyzer.GetCachedDiagnostics(document, diagnosticType)
+            return entry.Diagnostics
+        }
+
+    static member GetAnalyzerFixes(document: Document) =
+        cancellableTask {
+            let! entry = FSharpDocumentDiagnosticAnalyzer.GetCachedDiagnostics(document, DiagnosticsType.Semantic)
+            return entry.AnalyzerFixes
         }
 
     interface IFSharpDocumentDiagnosticAnalyzer with

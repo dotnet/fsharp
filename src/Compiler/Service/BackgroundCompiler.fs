@@ -1072,6 +1072,7 @@ type internal BackgroundCompiler
                         keepAssemblyContents,
                         Option.get latestCcuSigForFile,
                         Option.get latestOwnSigForFile,
+                        Option.get tcInfoExtras.latestDeclarationSignature,
                         tcState.Ccu,
                         tcProj.TcImports,
                         tcEnvAtEnd.AccessRights,

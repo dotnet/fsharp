@@ -568,6 +568,29 @@ module Impl =
         | Some (_, docsig) -> docsig
         | _ -> ""
 
+    let rec getParameterAttribInfos (cenv: SymbolEnv) (minfo: MethInfo) group index isReturn =
+        match minfo with
+        | ILMeth(g, metadata, _) ->
+            let attributes =
+                if isReturn then metadata.RawMetadata.Return.CustomAttrs
+                else metadata.ParamMetadata[index].CustomAttrs
+            AttribInfosOfIL g cenv.amap metadata.MetadataScope range0 attributes
+        | FSMeth(g, _, value, _) ->
+            let info =
+                if isReturn then
+                    match value.ValReprInfo with
+                    | Some(ValReprInfo(_, _, info)) -> info
+                    | None -> ValReprInfo.unnamedRetVal
+                else
+                    GetArgInfosOfMember minfo.IsCSharpStyleExtensionMember g value |> List.item group |> List.item index |> snd
+            info.Attribs.AsList() |> List.map (fun attribute -> AttribInfo.FSAttribInfo(g, attribute))
+        | MethInfoWithModifiedReturnType(original, _) -> getParameterAttribInfos cenv original group index isReturn
+        | DefaultStructCtor _
+        | RecdCtor _ -> []
+#if !NO_TYPEPROVIDERS
+        | ProvidedMeth _ -> []
+#endif
+
 type FSharpDisplayContext(denv: TcGlobals -> DisplayEnv) =
     member _.Contents g = denv g
 
@@ -1158,7 +1181,7 @@ type FSharpEntity(cenv: SymbolEnv, entity: EntityRef, tyargs: TType list) =
     member _.FSharpFields =
         if isUnresolved() then makeReadOnlyCollection [] else
 
-        if entity.IsILEnumTycon then
+        if entity.IsILTycon then
             let (TILObjectReprData(_scoref, _enc, tdef)) = entity.ILTyconInfo
             let formalTypars = entity.Typars
             let formalTypeInst = generalizeTypars formalTypars
@@ -1711,12 +1734,19 @@ type FSharpField(cenv: SymbolEnv, d: FSharpFieldData)  =
 
     override _.Accessibility: FSharpAccessibility =
         if isUnresolved() then FSharpAccessibility taccessPublic else
-        let access =
-            match d.TryRecdField with
-            | Choice1Of3 r -> r.Accessibility
-            | Choice2Of3 _ -> taccessPublic
-            | Choice3Of3 _ -> taccessPublic
-        FSharpAccessibility access
+        match d.TryRecdField with
+        | Choice1Of3 r -> FSharpAccessibility r.Accessibility
+        | Choice2Of3 (ILFieldInfo (_, definition) as field) ->
+            let access = getApproxFSharpAccessibilityOfMember field.DeclaringTyconRef definition.Access
+            let isProtected =
+                definition.Access = ILMemberAccess.Family
+                || definition.Access = ILMemberAccess.FamilyOrAssembly
+                || definition.Access = ILMemberAccess.FamilyAndAssembly
+            FSharpAccessibility(access, isProtected=isProtected)
+#if !NO_TYPEPROVIDERS
+        | Choice2Of3 (ProvidedField _) -> FSharpAccessibility taccessPublic
+#endif
+        | Choice3Of3 _ -> FSharpAccessibility taccessPublic
 
     override this.ObsoleteDiagnosticInfo =
         let infoOption =
@@ -2160,11 +2190,14 @@ type FSharpMemberOrFunctionOrValue(cenv, d:FSharpMemberOrValData, item) =
             | _ -> None
         | _ -> None
 
-    member x.DeclarationLocation =
+    member _.DeclarationLocation =
         checkIsResolved()
-        match x.DeclarationLocationOpt with
-        | Some v -> v
-        | None -> failwith "DeclarationLocation property not available"
+        match fsharpInfoValue with
+        | Some value -> value.Range
+        | None ->
+            match base.DeclarationLocation with
+            | Some location -> location
+            | None -> failwith "DeclarationLocation property not available"
 
     member _.DeclaringEntity: FSharpEntity option =
         match declaringEntity with
@@ -2623,40 +2656,27 @@ type FSharpMemberOrFunctionOrValue(cenv, d:FSharpMemberOrValData, item) =
             !!cached
 
     member private x.BuildCurriedParameterGroups() : IList<IList<FSharpParameter>> =
+        let parameters attribs parameterData =
+            [ for index, ParamData(isParamArrayArg, isInArg, isOutArg, optArgInfo, _, nmOpt, _, pty) in List.indexed parameterData do
+                  let argInfo: ArgReprInfo = { Name=nmOpt; Attribs=WellKnownValAttribs.Empty; OtherRange=None }
+                  let m =
+                      match nmOpt with
+                      | Some v -> v.idRange
+                      | None -> defaultArg x.DeclarationLocationOpt range0
+                  yield FSharpParameter(cenv, pty, argInfo, None, m, isParamArrayArg, isInArg, isOutArg, optArgInfo.IsOptional, false, Some(lazy attribs index)) ]
+            |> makeReadOnlyCollection
+
         match d with
         | P p ->
-            [ [ for ParamData(isParamArrayArg, isInArg, isOutArg, optArgInfo, _callerInfo, nmOpt, _reflArgInfo, pty) in p.GetParamDatas(cenv.amap, range0) do
-                    // INCOMPLETENESS: Attribs is empty here, so we can't look at attributes for
-                    // either .NET or F# parameters
-                    let argInfo: ArgReprInfo = { Name=nmOpt; Attribs=WellKnownValAttribs.Empty; OtherRange=None }
-                    let m =
-                        match nmOpt with
-                        | Some v -> v.idRange
-                        | None ->
-
-                        defaultArg x.DeclarationLocationOpt range0
-
-                    yield FSharpParameter(cenv, pty, argInfo, None, m, isParamArrayArg, isInArg, isOutArg, optArgInfo.IsOptional, false) ]
-              |> makeReadOnlyCollection  ]
-           |> makeReadOnlyCollection
+            [ parameters (fun index -> getParameterAttribInfos cenv (if p.HasGetter then p.GetterMethod else p.SetterMethod) 0 index false)
+                         (p.GetParamDatas(cenv.amap, range0)) ]
+            |> makeReadOnlyCollection
 
         | E _ ->  []  |> makeReadOnlyCollection
-        | M m | C m ->
-            [ for argTys in m.GetParamDatas(cenv.amap, range0, m.FormalMethodInst) do
-                 yield
-                   [ for ParamData(isParamArrayArg, isInArg, isOutArg, optArgInfo, _callerInfo, nmOpt, _reflArgInfo, pty) in argTys do
-                // INCOMPLETENESS: Attribs is empty here, so we can't look at attributes for
-                // either .NET or F# parameters
-                        let argInfo: ArgReprInfo = { Name=nmOpt; Attribs=WellKnownValAttribs.Empty; OtherRange=None }
-                        let m =
-                            match nmOpt with
-                            | Some v -> v.idRange
-                            | None ->
-
-                            defaultArg x.DeclarationLocationOpt range0
-                        yield FSharpParameter(cenv, pty, argInfo, None, m, isParamArrayArg, isInArg, isOutArg, optArgInfo.IsOptional, false) ]
-                   |> makeReadOnlyCollection ]
-             |> makeReadOnlyCollection
+        | M minfo | C minfo ->
+            [ for group, argTys in minfo.GetParamDatas(cenv.amap, range0, minfo.FormalMethodInst) |> List.indexed do
+                  yield parameters (fun index -> getParameterAttribInfos cenv minfo group index false) argTys ]
+            |> makeReadOnlyCollection
 
         | V v ->
         match tryGetArityOfValForDisplay v.Deref with
@@ -2709,16 +2729,17 @@ type FSharpMemberOrFunctionOrValue(cenv, d:FSharpMemberOrValData, item) =
             FSharpParameter(cenv, retTy, ValReprInfo.unnamedRetVal, m)
 
         | P pinfo ->
-            // INCOMPLETENESS: Attribs is empty here, so we can't look at return attributes for .NET or F# methods
             let m = defaultArg x.DeclarationLocationOpt range0
             let retTy = pinfo.GetPropertyType(cenv.amap, m)
-            FSharpParameter(cenv, retTy, ValReprInfo.unnamedRetVal, m)
+            let attributes =
+                if pinfo.HasGetter then Some(lazy (getParameterAttribInfos cenv pinfo.GetterMethod 0 0 true))
+                else None
+            FSharpParameter(cenv, retTy, ValReprInfo.unnamedRetVal, None, m, false, false, false, false, false, attributes)
 
         | M minfo | C minfo ->
-            // INCOMPLETENESS: Attribs is empty here, so we can't look at return attributes for .NET or F# methods
             let m = defaultArg x.DeclarationLocationOpt range0
             let retTy = minfo.GetFSharpReturnType(cenv.amap, m, minfo.FormalMethodInst)
-            FSharpParameter(cenv, retTy, ValReprInfo.unnamedRetVal, m)
+            FSharpParameter(cenv, retTy, ValReprInfo.unnamedRetVal, None, m, false, false, false, false, false, Some(lazy (getParameterAttribInfos cenv minfo 0 0 true)))
 
         | V v ->
         match v.ValReprInfo with
@@ -3146,6 +3167,20 @@ type FSharpType(cenv, ty:TType) =
         isResolved () &&
         protect <| fun () -> isBoolTy cenv.g ty
 
+    member internal _.IsCoreLibraryType =
+        match stripTyEqns cenv.g ty with
+        | AppTy cenv.g (tcref, _) ->
+            match tcref.CompiledRepresentation with
+            | CompiledTypeRepr.ILAsmNamed(tref, _, _) ->
+                match tref.Scope with
+                | ILScopeRef.PrimaryAssembly -> true
+                | scope ->
+                    match cenv.g.tryFindSysTypeCcuHelper [ "System" ] "Object" false with
+                    | Some coreLibrary -> scope = coreLibrary.ILScopeRef
+                    | None -> false
+            | CompiledTypeRepr.ILAsmOpen _ -> false
+        | _ -> false
+
     member _.TypeDefinition =
        protect <| fun () ->
         match stripTyparEqns ty with
@@ -3450,10 +3485,13 @@ type FSharpStaticParameter(cenv, sp: Tainted< TypeProviders.ProvidedParameterInf
         "static parameter " + x.Name
 #endif
 
-type FSharpParameter(cenv, paramTy: TType, topArgInfo: ArgReprInfo, ownerOpt, m: range, isParamArrayArg, isInArg, isOutArg, isOptionalArg, isWitnessArg) =
+type FSharpParameter(cenv, paramTy: TType, topArgInfo: ArgReprInfo, ownerOpt, m: range, isParamArrayArg, isInArg, isOutArg, isOptionalArg, isWitnessArg, attributeInfos: Lazy<AttribInfo list> option) =
     inherit FSharpSymbol(cenv,
                          (fun () -> Item.OtherName(topArgInfo.Name, paramTy, Some topArgInfo, ownerOpt, m)),
                          (fun _ _ _ -> true))
+
+    new(cenv, paramTy, topArgInfo, ownerOpt, m, isParamArrayArg, isInArg, isOutArg, isOptionalArg, isWitnessArg) =
+        FSharpParameter(cenv, paramTy, topArgInfo, ownerOpt, m, isParamArrayArg, isInArg, isOutArg, isOptionalArg, isWitnessArg, None)
 
     new (cenv, idOpt, ty, ownerOpt, m) =
         let argInfo: ArgReprInfo = { Name = idOpt; Attribs = WellKnownValAttribs.Empty; OtherRange = None }
@@ -3466,7 +3504,7 @@ type FSharpParameter(cenv, paramTy: TType, topArgInfo: ArgReprInfo, ownerOpt, m:
 
     member _.cenv: SymbolEnv = cenv
 
-    member _.AdjustType ty = FSharpParameter(cenv, ty, topArgInfo, ownerOpt, m, isParamArrayArg, isInArg, isOutArg, isOptionalArg, isWitnessArg)
+    member _.AdjustType ty = FSharpParameter(cenv, ty, topArgInfo, ownerOpt, m, isParamArrayArg, isInArg, isOutArg, isOptionalArg, isWitnessArg, attributeInfos)
 
     member _.Type: FSharpType = FSharpType(cenv, paramTy)
 
@@ -3480,7 +3518,11 @@ type FSharpParameter(cenv, paramTy: TType, topArgInfo: ArgReprInfo, ownerOpt, m:
         | _ -> None
 
     override _.Attributes =
-        topArgInfo.Attribs.AsList() |> List.map (fun a -> FSharpAttribute(cenv, AttribInfo.FSAttribInfo(cenv.g, a))) |> makeReadOnlyCollection
+        let attributes =
+            match attributeInfos with
+            | Some attributes -> attributes.Value
+            | None -> topArgInfo.Attribs.AsList() |> List.map (fun attribute -> AttribInfo.FSAttribInfo(cenv.g, attribute))
+        attributes |> List.map (fun attribute -> FSharpAttribute(cenv, attribute)) |> makeReadOnlyCollection
 
     member _.IsParamArrayArg = isParamArrayArg
 
@@ -3509,7 +3551,7 @@ type FSharpAssemblySignature (cenv, topAttribs: TopAttribs option, optViewedCcu:
 
     // Assembly signature for a referenced/linked assembly
     new (cenv: SymbolEnv, ccu: CcuThunk) =
-        let cenv = if ccu.IsUnresolvedReference then cenv else SymbolEnv(cenv.g, ccu, None, cenv.tcImports)
+        let cenv = if ccu.IsUnresolvedReference then cenv else SymbolEnv(cenv.g, ccu, None, cenv.tcImports, cenv.amap, cenv.infoReader)
         FSharpAssemblySignature(cenv, None, Some ccu, ccu.Contents.ModuleOrNamespaceType)
 
     // Assembly signature for an assembly produced via type-checking.
@@ -3597,6 +3639,11 @@ type FSharpAssembly internal (cenv, ccu: CcuThunk) =
 /// Represents open declaration in F# code.
 [<Sealed>]
 type FSharpOpenDeclaration(target: SynOpenDeclTarget, range: range option, modules: FSharpEntity list, types: FSharpType list, appliedScope: range, isOwnNamespace: bool) =
+
+    internal new(cenv: SymbolEnv, decl: OpenDeclaration) =
+        let modules = [ for m in decl.Modules -> FSharpEntity(cenv, m) ]
+        let types = [ for t in decl.Types -> FSharpType(cenv, t) ]
+        FSharpOpenDeclaration(decl.Target, decl.Range, modules, types, decl.AppliedScope, decl.IsOwnNamespace)
 
     member _.Target = target
 

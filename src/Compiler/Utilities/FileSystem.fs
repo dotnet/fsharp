@@ -531,6 +531,26 @@ type IFileSystem =
 // note: do not add members if you can put generic implementation under StreamExtensions below.
 
 type DefaultFileSystem() as this =
+    static let useExtendedWindowsPaths =
+        RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
+        && RuntimeInformation.FrameworkDescription.StartsWith(".NET Framework", StringComparison.Ordinal)
+
+    let pathForRead (path: string) =
+        if useExtendedWindowsPaths && not (String.IsNullOrEmpty path) && path.Length >= 260 then
+            let fullPath = Path.GetFullPath path
+
+            if
+                fullPath.StartsWith(@"\\?\", StringComparison.Ordinal)
+                || fullPath.StartsWith(@"\\.\", StringComparison.Ordinal)
+            then
+                fullPath
+            elif fullPath.StartsWith(@"\\", StringComparison.Ordinal) then
+                @"\\?\UNC\" + fullPath.Substring 2
+            else
+                @"\\?\" + fullPath
+        else
+            path
+
     abstract AssemblyLoader: IAssemblyLoader
     default _.AssemblyLoader = DefaultAssemblyLoader() :> IAssemblyLoader
 
@@ -542,7 +562,10 @@ type DefaultFileSystem() as this =
         let fileShare = FileShare.Delete ||| FileShare.ReadWrite
         let shouldShadowCopy = defaultArg shouldShadowCopy false
         let useMemoryMappedFile = defaultArg useMemoryMappedFile false
-        let fileStream = new FileStream(filePath, fileMode, fileAccess, fileShare)
+
+        let fileStream =
+            new FileStream(pathForRead filePath, fileMode, fileAccess, fileShare)
+
         let length = fileStream.Length
 
         // We want to use mmapped files only when:
@@ -684,7 +707,9 @@ type DefaultFileSystem() as this =
             | res -> if String.IsNullOrEmpty(res) then "." else res
 
     abstract GetLastWriteTimeShim: fileName: string -> DateTime
-    default _.GetLastWriteTimeShim(fileName: string) = File.GetLastWriteTimeUtc fileName
+
+    default _.GetLastWriteTimeShim(fileName: string) =
+        File.GetLastWriteTimeUtc(pathForRead fileName)
 
     abstract GetCreationTimeShim: path: string -> DateTime
     default _.GetCreationTimeShim(path: string) = File.GetCreationTimeUtc path

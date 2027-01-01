@@ -2601,8 +2601,53 @@ $ code --diff {outFile} {expectedFile}
         runToolProcess TestFramework.initialConfig.FSI args
 
     /// Run FSC as a subprocess with the given arguments. For CLI-level tests only (missing files, exit codes, etc.).
+    /// Long argument lists go through a response file, as the Windows command line is limited to 32767 characters.
     let runFscProcess (args: string list) : ProcessResult =
-        runToolProcess TestFramework.initialConfig.FSC args
+        if args |> List.sumBy (fun arg -> arg.Length + 3) > 16000 then
+            let responseFile = Path.Combine(Path.GetTempPath(), Path.ChangeExtension(Path.GetRandomFileName(), ".rsp"))
+            File.WriteAllLines(responseFile, args)
+
+            try
+                runToolProcess TestFramework.initialConfig.FSC [ "@" + responseFile ]
+            finally
+                File.Delete responseFile
+        else
+            runToolProcess TestFramework.initialConfig.FSC args
+
+    let compileLibrary name options source =
+        FSharp source
+        |> asLibrary
+        |> withName name
+        |> withOptions options
+        |> compile
+        |> shouldSucceed
+        |> fun result -> result.Output.OutputPath.Value
+
+    /// Compiles an analyzer library against FSharp.Analyzers.Contracts and returns its path.
+    let compileAnalyzerWithOptions name options source =
+        compileLibrary name ("-r:" + typeof<FSharp.Analyzers.AnalyzerExportAttribute>.Assembly.Location :: options) source
+
+    let compileAnalyzer name source = compileAnalyzerWithOptions name [] source
+
+    let compileAnalyzerModule name body =
+        compileAnalyzer name ($"module {name}\nopen FSharp.Analyzers\n" + body)
+
+    let compileCapturedMetadataAnalyzer nodeType fileExpression =
+        compileAnalyzerModule "CapturedMetadataAnalyzer" $"""
+[<AnalyzerExport>]
+let register () =
+    analyzer [ rule "CAP0001" {{
+        onTyped (fun (c: Context<{nodeType}>) ->
+            let file = {fileExpression}
+            if file.SymbolUses.IsEmpty || file.OpenDeclarations.IsEmpty then failwith "Missing captured metadata"
+            c.Report "Captured")
+    }} ]
+"""
+
+    let parseAndCheckFileWith (checker: FSharp.Compiler.CodeAnalysis.FSharpChecker) file version (text: ISourceText) options =
+        match checker.ParseAndCheckFileInProject(file, version, text, options) |> Async.RunSynchronouslyImmediate with
+        | parsed, FSharp.Compiler.CodeAnalysis.FSharpCheckFileAnswer.Succeeded result -> parsed, result
+        | _ -> failwith $"Check aborted for {file} at version {version}"
 
     /// Compile-and-run a compilation unit that depends on a FSharp.Core attribute
     /// which may not yet be shipped in the SDK's NuGet package.

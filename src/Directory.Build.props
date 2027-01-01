@@ -9,4 +9,13 @@
     <ShouldUnsetParentConfigurationAndPlatform>false</ShouldUnsetParentConfigurationAndPlatform>
   </PropertyGroup>
 
+  <PropertyGroup Condition="$(MSBuildProjectName.StartsWith('FSharp.Analyzers.'))">
+    <VersionPrefix>$(AnalyzerContractsVersionPrefix)</VersionPrefix>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+
+  <ItemGroup Condition="$(MSBuildProjectName.StartsWith('FSharp.Analyzers.'))">
+    <None Update="README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+
 </Project>

@@ -379,6 +379,7 @@ type FSharpEntity =
 
     /// Get the fields of a record, class, struct or enum from the perspective of the F# language.
     /// This includes static fields, the 'val' bindings in classes and structs, and the value definitions in enums.
+    /// Imported CLI classes and structs include their metadata fields.
     /// For classes, the list may include compiler generated fields implied by the use of primary constructors.
     member FSharpFields: IList<FSharpField>
 
@@ -452,7 +453,7 @@ type FSharpAbstractParameter =
     /// Indicate this is an optional argument
     member IsOptionalArg: bool
 
-    /// The declared attributes of the parameter
+    /// The declared attributes of the parameter, including imported IL parameter and return metadata.
     member Attributes: IList<FSharpAttribute>
 
 /// Represents the signature of an abstract slot of a class or interface
@@ -674,10 +675,10 @@ type FSharpStaticParameter =
 
     [<System.Obsolete("This member is no longer used, use IsOptional instead")>]
     member HasDefaultValue: bool
-#endif
 
     /// Get the range of the construct
     member Range: range
+#endif
 
 /// Represents further information about a member constraint on a generic type parameter
 [<Class; NoEquality; NoComparison>]
@@ -1240,6 +1241,7 @@ type FSharpType =
     member StripAbbreviations: unit -> FSharpType
 
     member internal Type: TType
+    member internal IsCoreLibraryType: bool
 
 /// Represents a custom attribute attached to F# source code or a compiler .NET component
 [<Class>]
@@ -1278,6 +1280,8 @@ type FSharpOpenDeclaration =
         appliedScope: range *
         isOwnNamespace: bool ->
             FSharpOpenDeclaration
+
+    internal new: cenv: SymbolEnv * decl: OpenDeclaration -> FSharpOpenDeclaration
 
     /// The syntactic target of the declaration
     member LongId: Ident list

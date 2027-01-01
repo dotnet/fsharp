@@ -77,6 +77,7 @@
     <Compile Include="Debugging\BreakpointResolutionService.fs" />
     <Compile Include="Debugging\LanguageDebugInfoService.fs" />
     <Compile Include="Diagnostics\UnnecessaryParenthesesDiagnosticAnalyzer.fs" />
+    <Compile Include="Diagnostics\AnalyzerFixIndex.fs" />
     <Compile Include="Diagnostics\DocumentDiagnosticAnalyzer.fs" />
     <Compile Include="Diagnostics\SimplifyNameDiagnosticAnalyzer.fs" />
     <Compile Include="Diagnostics\UnusedDeclarationsAnalyzer.fs" />
@@ -121,6 +122,8 @@
     <Compile Include="Refactor\ConvertActivePatternReturn.fs" />
     <Compile Include="CodeFixes\IFSharpCodeFix.fs" />
     <Compile Include="CodeFixes\CodeFixHelpers.fs" />
+    <Compile Include="CodeFixes\AnalyzerFixPlan.fs" />
+    <Compile Include="CodeFixes\AnalyzerSuggestedActions.fs" />
     <Compile Include="CodeFixes\ChangeEqualsInFieldTypeToColon.fs" />
     <Compile Include="CodeFixes\AddInstanceMemberParameter.fs" />
     <Compile Include="CodeFixes\AddTypeAnnotationToObjectOfIndeterminateType.fs" />
@@ -210,6 +213,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <AssemblyAttribute Include="Microsoft.VisualStudio.Shell.ProvideCodeBaseAttribute">
+      <AssemblyName>FSharp.Analyzers.Contracts</AssemblyName>
+      <Version>$(AnalyzerContractsAssemblyVersion)</Version>
+      <CodeBase>$PackageFolder$\FSharp.Analyzers.Contracts.dll</CodeBase>
+    </AssemblyAttribute>
     <AssemblyAttribute Include="Microsoft.VisualStudio.Shell.ProvideCodeBaseAttribute">
       <AssemblyName>FSharp.Editor</AssemblyName>
       <Version>$(VSAssemblyVersion)</Version>

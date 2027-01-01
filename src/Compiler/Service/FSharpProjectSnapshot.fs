@@ -410,7 +410,8 @@ and [<Experimental("This FCS API is experimental and subject to change.")>] Proj
         lazy
             (hashForParsing.Value
              |> Md5Hasher.addStrings (referencesOnDisk |> Seq.map (fun r -> r.Path))
-             |> Md5Hasher.addDateTimes (referencesOnDisk |> Seq.map (fun r -> r.LastModified)))
+             |> Md5Hasher.addDateTimes (referencesOnDisk |> Seq.map (fun r -> r.LastModified))
+             |> Md5Hasher.addDateTimes (FSharp.Compiler.AnalyzerLoader.optionStamps (!!Path.GetDirectoryName(projectFileName)) otherOptions))
 
     let commandLineOptions =
         lazy

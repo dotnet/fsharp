@@ -1,0 +1,16 @@
+Cases.fs(10,4-10,31): Warning IONIDE-003: A function is being ignored. Did you mean to execute this?
+Cases.fs(11,4-11,18): Warning IONIDE-003: A function is being ignored. Did you mean to execute this?
+Cases.fs(12,4-12,19): Warning IONIDE-003: A function is being ignored. Did you mean to execute this?
+Cases.fs(13,4-13,33): Warning IONIDE-003: A function is being ignored. Did you mean to execute this?
+Cases.fs(14,4-14,51): Warning IONIDE-003: A function is being ignored. Did you mean to execute this?
+Cases.fs(15,4-15,25): Warning IONIDE-003: A function is being ignored. Did you mean to execute this?
+Cases.fs(16,4-16,33): Warning IONIDE-003: A function is being ignored. Did you mean to execute this?
+Cases.fs(17,4-17,27): Warning IONIDE-003: A function is being ignored. Did you mean to execute this?
+Cases.fs(18,16-18,22): Warning IONIDE-003: A function is being ignored. Did you mean to execute this?
+Cases.fs(19,15-19,23): Warning IONIDE-003: A function is being ignored. Did you mean to execute this?
+Cases.fs(20,4-20,32): Warning IONIDE-003: A function is being ignored. Did you mean to execute this?
+Cases.fs(21,4-21,46): Warning IONIDE-003: A function is being ignored. Did you mean to execute this?
+Cases.fs(22,4-22,37): Warning IONIDE-003: A function is being ignored. Did you mean to execute this?
+Cases.fs(36,33-36,39): Warning IONIDE-003: A function is being ignored. Did you mean to execute this?
+Cases.fs(38,34-38,40): Warning IONIDE-003: A function is being ignored. Did you mean to execute this?
+Cases.fs(40,31-40,43): Warning IONIDE-003: A function is being ignored. Did you mean to execute this?

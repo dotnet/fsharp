@@ -1,0 +1,16 @@
+Cases.fs(6,13-6,21): Warning GRA-TYPE-ANNOTATE-001: Please annotate your type when using the `string` function.
+Cases.fs(7,16-7,26): Warning GRA-TYPE-ANNOTATE-001: Please annotate your type when using the `string` function.
+Cases.fs(8,11-8,51): Warning GRA-TYPE-ANNOTATE-001: Please annotate your type when using the `string` function.
+Cases.fs(9,17-9,23): Warning GRA-TYPE-ANNOTATE-001: Please annotate your type when using the `string` function.
+Cases.fs(10,25-10,33): Warning GRA-TYPE-ANNOTATE-001: Please annotate your type when using the `string` function.
+Cases.fs(11,13-11,33): Warning GRA-TYPE-ANNOTATE-001: Please annotate your type when using the `string` function.
+Cases.fs(12,20-12,35): Warning GRA-TYPE-ANNOTATE-001: Please annotate your type when using the `string` function.
+Cases.fs(13,20-13,34): Warning GRA-TYPE-ANNOTATE-001: Please annotate your type when using the `string` function.
+Cases.fs(14,32-14,40): Warning GRA-TYPE-ANNOTATE-001: Please annotate your type when using the `string` function.
+Cases.fs(17,12-17,50): Warning GRA-TYPE-ANNOTATE-001: Please annotate your type when using the `string` function.
+Cases.fs(19,40-19,46): Warning GRA-TYPE-ANNOTATE-001: Please annotate your type when using the `string` function.
+Cases.fs(20,17-20,23): Warning GRA-TYPE-ANNOTATE-001: Please annotate your type when using the `string` function.
+Cases.fs(21,25-21,31): Warning GRA-TYPE-ANNOTATE-001: Please annotate your type when using the `string` function.
+Cases.fs(32,30-32,36): Warning GRA-TYPE-ANNOTATE-001: Please annotate your type when using the `string` function.
+Cases.fs(33,22-33,28): Warning GRA-TYPE-ANNOTATE-001: Please annotate your type when using the `string` function.
+Cases.fs(35,30-35,42): Warning GRA-TYPE-ANNOTATE-001: Please annotate your type when using the `string` function.

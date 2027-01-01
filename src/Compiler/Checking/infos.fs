@@ -122,7 +122,7 @@ let private GetObjTypeOfInstanceExtensionMethod g (vref: ValRef) =
     curriedArgInfos.Head.Head |> fst
 
 /// Get the object type for a member value, which might be a C#-style extension method
-let private GetArgInfosOfMember isCSharpExt g (vref: ValRef) =
+let GetArgInfosOfMember isCSharpExt g (vref: ValRef) =
     if isCSharpExt then
         let numEnclosingTypars = CountEnclosingTyparsOfActualParentOfVal vref.Deref
         let _, _, curriedArgInfos, _, _ = GetValReprTypeInCompiledForm g vref.ValReprInfo.Value numEnclosingTypars vref.Type vref.Range

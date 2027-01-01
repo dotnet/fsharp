@@ -54,6 +54,8 @@ type PhasedDiagnostic with
     /// Get the number associated with a diagnostic
     member Number: int
 
+    member NumberParts: struct (string * int)
+
     /// Eagerly format a PhasedDiagnostic return as a new PhasedDiagnostic requiring no formatting of types.
     member EagerlyFormatCore: suggestNames: bool -> PhasedDiagnostic
 
@@ -63,8 +65,9 @@ type PhasedDiagnostic with
     /// Format the core of the diagnostic as a string. Doesn't include the range information.
     member FormatCore: flattenErrors: bool * suggestNames: bool -> string
 
-    /// Compute new severity according to the various diagnostics options
-    member AdjustSeverity: FSharpDiagnosticOptions -> FSharpDiagnosticSeverity
+    /// Compute new severity according to the various diagnostics options; none when the diagnostic is not reported.
+    /// As in Roslyn, an analyzer diagnostic may keep the Hidden severity, which IDEs show and builds do not.
+    member AdjustSeverity: FSharpDiagnosticOptions -> FSharpDiagnosticSeverity voption
 
     /// Output all of a diagnostic to a buffer, including range
     member Output: buf: StringBuilder * tcConfig: TcConfig * severity: FSharpDiagnosticSeverity -> unit

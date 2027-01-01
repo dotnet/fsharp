@@ -8,6 +8,10 @@
     <TestsToRun Include="tests\*.proj" />
     <TestsToRun Include="tests\WhichFSharpCompiler - Missing SDK Paths.proj" AdditionalProperties="MissingSdkPath=Root" />
     <TestsToRun Include="tests\WhichFSharpCompiler - Missing SDK Paths.proj" AdditionalProperties="MissingSdkPath=Version" />
+    <TestsToRun Include="tests\Analyzers - RunAnalyzers.proj" AdditionalProperties="RunAnalyzers=false;ExpectedAnalyzers=none" />
+    <TestsToRun Include="tests\Analyzers - RunAnalyzers.proj" AdditionalProperties="RunAnalyzersDuringBuild=false;ExpectedAnalyzers=none" />
+    <TestsToRun Include="tests\Analyzers - RunAnalyzers.proj" AdditionalProperties="RunAnalyzersDuringBuild=false;DesignTimeBuild=true" />
+    <TestsToRun Include="tests\Analyzers - RunAnalyzers.proj" AdditionalProperties="RunAnalyzersDuringLiveAnalysis=false;DesignTimeBuild=true;ExpectedAnalyzers=none" />
   </ItemGroup>
 
   <Target Name="Build">

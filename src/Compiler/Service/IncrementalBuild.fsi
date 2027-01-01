@@ -93,6 +93,9 @@ type internal TcInfoExtras =
         /// Inferred signature of the most recent file, before any signature file is applied
         latestOwnSigForFile: ModuleOrNamespaceType option
 
+        latestDeclarationSignature: ModuleOrNamespaceType option
+        latestGeneratedAttributes: range list
+
         /// If enabled, stores a linear list of ranges and strings that identify an Item(symbol) in a file. Used for background find all references.
         itemKeyStore: ItemKeyStore option
 

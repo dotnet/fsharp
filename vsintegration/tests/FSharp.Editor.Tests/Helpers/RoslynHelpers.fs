@@ -38,7 +38,13 @@ module MefHelpers =
                 "Microsoft.CodeAnalysis.CSharp.Workspaces.dll"
                 "Microsoft.CodeAnalysis.VisualBasic.Workspaces.dll"
                 "Microsoft.VisualStudio.Shell.15.0.dll"
+                "Microsoft.VisualStudio.CoreUtility.dll"
+                "Microsoft.VisualStudio.Language.Intellisense.dll"
+                "Microsoft.VisualStudio.Language.StandardClassification.dll"
                 "Microsoft.VisualStudio.Platform.VSEditor.dll"
+                "Microsoft.VisualStudio.Text.Logic.dll"
+                "Microsoft.VisualStudio.Text.UI.dll"
+                "Microsoft.VisualStudio.Text.UI.Wpf.dll"
                 "FSharp.Editor.dll"
             |]
 

@@ -284,6 +284,72 @@ this file.
         <Message Importance="low" Text="FSharpSourceCodeCompileOrder:Sources: '@(__Sources)'" />
     </Target>
 
+    <!-- Match the editorconfig discovery and generation targets in Roslyn's Microsoft.Managed.Core.targets. -->
+    <ItemGroup>
+        <_AllDirectoriesAbove Include="@(Compile->GetPathsOfAllDirectoriesAbove());@(CompileBefore->GetPathsOfAllDirectoriesAbove());@(CompileAfter->GetPathsOfAllDirectoriesAbove())"
+                              Condition="'$(DiscoverEditorConfigFiles)' != 'false' or '$(DiscoverGlobalAnalyzerConfigFiles)' != 'false'" />
+        <PotentialEditorConfigFiles Include="@(_AllDirectoriesAbove->'%(FullPath)'->Distinct()->Combine('.editorconfig'))" Condition="'$(DiscoverEditorConfigFiles)' != 'false'" />
+        <EditorConfigFiles Include="@(PotentialEditorConfigFiles->Exists())" Condition="'$(DiscoverEditorConfigFiles)' != 'false'" />
+        <GlobalAnalyzerConfigFiles Include="@(_AllDirectoriesAbove->'%(FullPath)'->Distinct()->Combine('.globalconfig'))" Condition="'$(DiscoverGlobalAnalyzerConfigFiles)' != 'false'" />
+        <EditorConfigFiles Include="@(GlobalAnalyzerConfigFiles->Exists())" Condition="'$(DiscoverGlobalAnalyzerConfigFiles)' != 'false'" />
+    </ItemGroup>
+
+    <PropertyGroup>
+        <_FSharpAnalyzerConfigTasksDirectory>$(MSBuildToolsPath)\Roslyn\</_FSharpAnalyzerConfigTasksDirectory>
+        <_FSharpAnalyzerConfigTasksDirectory Condition="'$(RoslynTargetsPath)' != ''">$(RoslynTargetsPath)\</_FSharpAnalyzerConfigTasksDirectory>
+        <_FSharpAnalyzerConfigTasksAssembly>$(_FSharpAnalyzerConfigTasksDirectory)Microsoft.Build.Tasks.CodeAnalysis.dll</_FSharpAnalyzerConfigTasksAssembly>
+        <_FSharpAnalyzerConfigTasksAssembly Condition="!Exists('$(_FSharpAnalyzerConfigTasksAssembly)')">$(_FSharpAnalyzerConfigTasksDirectory)Microsoft.Build.Tasks.CodeAnalysis.Sdk.dll</_FSharpAnalyzerConfigTasksAssembly>
+    </PropertyGroup>
+
+    <UsingTask TaskName="Microsoft.CodeAnalysis.BuildTasks.GenerateMSBuildEditorConfig" AssemblyFile="$(_FSharpAnalyzerConfigTasksAssembly)" />
+
+    <Target Name="GenerateMSBuildEditorConfigFile"
+            BeforeTargets="BeforeCompile;CoreCompile"
+            DependsOnTargets="PrepareForBuild;GenerateMSBuildEditorConfigFileShouldRun;GenerateMSBuildEditorConfigFileCore" />
+
+    <Target Name="GenerateMSBuildEditorConfigFileShouldRun">
+        <PropertyGroup>
+            <GeneratedMSBuildEditorConfigFile Condition="'$(GeneratedMSBuildEditorConfigFile)' == ''">$(IntermediateOutputPath)$(MSBuildProjectName).GeneratedMSBuildEditorConfig.editorconfig</GeneratedMSBuildEditorConfigFile>
+            <GenerateMSBuildEditorConfigFile Condition="'$(GenerateMSBuildEditorConfigFile)' == ''">true</GenerateMSBuildEditorConfigFile>
+            <_GeneratedEditorConfigHasItems Condition="'@(CompilerVisibleItemMetadata->Count())' != '0'">true</_GeneratedEditorConfigHasItems>
+            <_GeneratedEditorConfigShouldRun Condition="'$(GenerateMSBuildEditorConfigFile)' == 'true' and ('$(_GeneratedEditorConfigHasItems)' == 'true' or '@(CompilerVisibleProperty->Count())' != '0')">true</_GeneratedEditorConfigShouldRun>
+        </PropertyGroup>
+    </Target>
+
+    <Target Name="GenerateMSBuildEditorConfigFileCore"
+            Condition="'$(_GeneratedEditorConfigShouldRun)' == 'true'"
+            Outputs="$(GeneratedMSBuildEditorConfigFile)">
+        <ItemGroup>
+            <_GeneratedEditorConfigProperty Include="@(CompilerVisibleProperty)">
+                <Value>$(%(CompilerVisibleProperty.Identity))</Value>
+            </_GeneratedEditorConfigProperty>
+            <_GeneratedEditorConfigMetadata Include="@(%(CompilerVisibleItemMetadata.Identity))" Condition="'$(_GeneratedEditorConfigHasItems)' == 'true'">
+                <ItemType>%(Identity)</ItemType>
+                <MetadataName>%(CompilerVisibleItemMetadata.MetadataName)</MetadataName>
+            </_GeneratedEditorConfigMetadata>
+            <FileWrites Include="$(GeneratedMSBuildEditorConfigFile)" />
+            <EditorConfigFiles Include="$(GeneratedMSBuildEditorConfigFile)" />
+        </ItemGroup>
+        <GenerateMSBuildEditorConfig PropertyItems="@(_GeneratedEditorConfigProperty)"
+                                     MetadataItems="@(_GeneratedEditorConfigMetadata)"
+                                     FileName="$(GeneratedMSBuildEditorConfigFile)" />
+    </Target>
+
+    <!-- Analyzers are the Analyzer items, as for C#: the SDK resolves analyzers/dotnet/fs assets of packages for F# projects. -->
+    <Target Name="_ResolveFSharpAnalyzers" BeforeTargets="_GenerateCompileDependencyCache" DependsOnTargets="GenerateMSBuildEditorConfigFile">
+        <ItemGroup>
+            <_FSharpAnalyzer Remove="@(_FSharpAnalyzer)" />
+            <_FSharpAnalyzer Include="@(Analyzer->'%(FullPath)'->Distinct())"
+                             Condition="'$(RunAnalyzers)' != 'false' and
+                                        (('$(DesignTimeBuild)' == 'true' and '$(RunAnalyzersDuringLiveAnalysis)' != 'false') or
+                                         ('$(DesignTimeBuild)' != 'true' and '$(RunAnalyzersDuringBuild)' != 'false'))" />
+            <_FSharpAnalyzerAdditionalFile Remove="@(_FSharpAnalyzerAdditionalFile)" />
+            <_FSharpAnalyzerAdditionalFile Include="@(AdditionalFiles->'%(FullPath)'->Distinct())" Condition="'@(_FSharpAnalyzer)' != ''" />
+            <!-- Recompile when the analyzer or additional file set changes, not only when a file is newer. -->
+            <CoreCompileCache Include="@(_FSharpAnalyzer);@(_FSharpAnalyzerAdditionalFile);@(EditorConfigFiles)" />
+        </ItemGroup>
+    </Target>
+
     <Target
         Name="CoreCompile"
         Inputs="$(MSBuildAllProjects);
@@ -301,6 +367,9 @@ this file.
                 $(Win32Resource);
                 $(Win32Manifest);
                 @(CustomAdditionalCompileInputs);
+                @(_FSharpAnalyzer);
+                @(_FSharpAnalyzerAdditionalFile);
+                @(EditorConfigFiles);
                 $(VersionFile);
                 $(KeyOriginatorFile);
                 $(UseSource);
@@ -313,7 +382,7 @@ this file.
                  $(NonExistentFile);
                  @(CustomAdditionalCompileOutputs)"
         Returns="@(FscCommandLineArgs)"
-        DependsOnTargets="$(CoreCompileDependsOn);FSharpSourceCodeCompileOrder"
+        DependsOnTargets="$(CoreCompileDependsOn);FSharpSourceCodeCompileOrder;_ResolveFSharpAnalyzers"
     >
 
         <Error
@@ -360,6 +429,9 @@ this file.
         <!-- Condition is to filter out the _CoreCompileResourceInputs so that it doesn't pass in culture resources to the compiler -->
         <!-- NOTE: ManifestResourceWithNoCulture and ManifestNonResxWithNoCultureOnDisk are generated by Mono targets files -->
         <Fsc  Condition="'%(_CoreCompileResourceInputs.WithCulture)' != 'true'"
+              AdditionalFiles="@(_FSharpAnalyzerAdditionalFile)"
+              Analyzers="@(_FSharpAnalyzer)"
+              AnalyzerConfigFiles="@(EditorConfigFiles)"
               BaseAddress="$(BaseAddress)"
               ChecksumAlgorithm="$(PdbChecksumAlgorithm)"
               CodePage="$(CodePage)"

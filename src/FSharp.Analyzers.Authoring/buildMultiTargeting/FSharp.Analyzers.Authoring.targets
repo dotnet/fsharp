@@ -1,0 +1,4 @@
+<Project>
+  <!-- Registers the analyzer packing in the outer build of multi-targeting projects. -->
+  <Import Project="$(MSBuildThisFileDirectory)..\build\FSharp.Analyzers.Authoring.targets" />
+</Project>

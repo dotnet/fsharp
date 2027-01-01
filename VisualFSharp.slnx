@@ -10,6 +10,21 @@
     <Project Path="src/Compiler/FSharp.Compiler.Service.fsproj">
       <BuildType Solution="Proto|*" Project="Debug" />
     </Project>
+    <Project Path="src/FSharp.Analyzers.Contracts/FSharp.Analyzers.Contracts.fsproj">
+      <BuildType Solution="Proto|*" Project="Debug" />
+    </Project>
+    <Project Path="src/FSharp.Analyzers.Authoring/FSharp.Analyzers.Authoring.fsproj">
+      <BuildType Solution="Proto|*" Project="Debug" />
+    </Project>
+    <Project Path="src/FSharp.Analyzers.BannedApi/FSharp.Analyzers.BannedApi.fsproj">
+      <BuildType Solution="Proto|*" Project="Debug" />
+    </Project>
+    <Project Path="src/FSharp.Analyzers.PublicApi/FSharp.Analyzers.PublicApi.fsproj">
+      <BuildType Solution="Proto|*" Project="Debug" />
+    </Project>
+    <Project Path="src/FSharp.Analyzers.Testing/FSharp.Analyzers.Testing.fsproj">
+      <BuildType Solution="Proto|*" Project="Debug" />
+    </Project>
     <Project Path="src/FSharp.DependencyManager.Nuget/FSharp.DependencyManager.Nuget.fsproj">
       <BuildType Solution="Proto|*" Project="Debug" />
     </Project>
@@ -182,6 +197,9 @@
     </Project>
   </Folder>
   <Folder Name="/VisualFSharp/Tests/">
+    <Project Path="vsintegration/tests/FSharp.Editor.IntegrationTests.Analyzer/FSharp.Editor.IntegrationTests.Analyzer.fsproj">
+      <BuildType Solution="Proto|*" Project="Debug" />
+    </Project>
     <Project Path="vsintegration/tests/FSharp.Editor.IntegrationTests/FSharp.Editor.IntegrationTests.csproj">
       <BuildType Solution="Proto|*" Project="Debug" />
     </Project>

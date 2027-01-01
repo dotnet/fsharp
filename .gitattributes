@@ -13,6 +13,8 @@
 # when multiple PRs each add an entry under the same heading.
 docs/release-notes/**/*.md text merge=union
 
+*.Generated.fs linguist-generated=true
+
 # Standard to msysgit
 *.doc	 diff=astextplain
 *.DOC	 diff=astextplain

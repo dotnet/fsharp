@@ -21,15 +21,16 @@ module internal WarnScopes =
     // *************************************
 
     type private FileIndex = int
-    type private WarningNumber = int
+    /// A diagnostic ID, like FS0040 or an analyzer's APP0001.
+    type private WarningId = string
     type private LineNumber = int
 
     [<RequireQualifiedAccess>]
     type private WarnCmd =
-        | Nowarn of WarningNumber * range
-        | Warnon of WarningNumber * range
+        | Nowarn of WarningId * range
+        | Warnon of WarningId * range
 
-        member w.WarningNumber =
+        member w.WarningId =
             match w with
             | Nowarn(n, _)
             | Warnon(n, _) -> n
@@ -59,7 +60,7 @@ module internal WarnScopes =
     // Collect the warn scopes during lexing
     // *************************************
 
-    let private getNumber (langVersion: LanguageVersion) m (ns: string) =
+    let private getId (langVersion: LanguageVersion) m (ns: string) =
         let argFeature = LanguageFeature.ParsedHashDirectiveArgumentNonQuotes
 
         let removeQuotes (s: string) =
@@ -73,26 +74,24 @@ module internal WarnScopes =
             else
                 None
 
-        let removePrefix (s: string) =
-            match s.StartsWithOrdinal "FS", langVersion.SupportsFeature argFeature with
-            | true, true -> Some(s.Substring 2, s)
-            | true, false ->
+        ns
+        |> removeQuotes
+        |> Option.bind (fun s ->
+            if DiagnosticId.isCustom s then
+                Some s
+            elif s.StartsWithOrdinal "FS" && not (langVersion.SupportsFeature argFeature) then
                 warning (Error(FSComp.SR.buildInvalidWarningNumber s, m))
                 None
-            | false, _ -> Some(s, s)
+            else
+                match DiagnosticId.tryParseWarningNumber true s with
+                | Some number -> Some(DiagnosticId.format "FS" number)
+                | None ->
+                    if langVersion.SupportsFeature LanguageFeature.ScopedNowarn then
+                        errorR (Error(FSComp.SR.buildInvalidWarningNumber s, m))
+                    elif langVersion.SupportsFeature argFeature then
+                        warning (Error(FSComp.SR.buildInvalidWarningNumber s, m))
 
-        let parseInt (intString: string, argString: string) =
-            match System.Int32.TryParse intString with
-            | true, i -> Some i
-            | false, _ ->
-                if langVersion.SupportsFeature LanguageFeature.ScopedNowarn then
-                    errorR (Error(FSComp.SR.buildInvalidWarningNumber argString, m))
-                elif langVersion.SupportsFeature argFeature then
-                    warning (Error(FSComp.SR.buildInvalidWarningNumber argString, m))
-
-                None
-
-        ns |> removeQuotes |> Option.bind removePrefix |> Option.bind parseInt
+                    None)
 
     let private regex =
         // This regex is matching the following lexer pattern that brought us here:
@@ -136,7 +135,7 @@ module internal WarnScopes =
 
         let mkDirective ctor (c: Capture) =
             let m = mkRange c.Index c.Length
-            getNumber lexbuf.LanguageVersion m c.Value |> Option.map (fun n -> ctor (n, m))
+            getId lexbuf.LanguageVersion m c.Value |> Option.map (fun n -> ctor (n, m))
 
         let warnCmds =
             match dIdent with
@@ -170,12 +169,12 @@ module internal WarnScopes =
     type private WarnScopeData =
         {
             ScopedNowarnFeatureIsSupported: bool
-            ScriptNowarns: WarningNumber list // only needed to avoid breaking changes for previous language versions
-            WarnScopes: Map<FileIndex, Map<WarningNumber, WarnScope list>>
+            ScriptNowarns: WarningId list // only needed to avoid breaking changes for previous language versions
+            WarnScopes: Map<FileIndex, Map<WarningId, WarnScope list>>
         }
 
     let private getWarnScopeData (diagnosticOptions: FSharpDiagnosticOptions) =
-        match diagnosticOptions.WarnScopeData with
+        match diagnosticOptions.ScopeData with
         | None ->
             {
                 ScopedNowarnFeatureIsSupported = true
@@ -185,21 +184,21 @@ module internal WarnScopes =
         | Some data -> data :?> WarnScopeData
 
     let private setWarnScopeData (diagnosticOptions: FSharpDiagnosticOptions) data =
-        diagnosticOptions.WarnScopeData <- Some data
+        diagnosticOptions.ScopeData <- Some data
 
     type FileWarnScopes =
         private
             {
                 FileIndex: FileIndex
                 ScopedNowarnFeatureIsSupported: bool
-                ScriptNowarns: WarningNumber list
-                WarnScopes: Map<WarningNumber, WarnScope list>
+                ScriptNowarns: WarningId list
+                WarnScopes: Map<WarningId, WarnScope list>
             }
 
     let TryGetFileWarnScopes (diagnosticOptions: FSharpDiagnosticOptions) fileName =
         let fileIndex = FileIndex.fileIndexOfFile fileName
 
-        match diagnosticOptions.WarnScopeData with
+        match diagnosticOptions.ScopeData with
         | None -> None
         | Some data ->
             let data = data :?> WarnScopeData
@@ -265,15 +264,11 @@ module internal WarnScopes =
 
                 let nowarnCmds = List.collect _.WarnCmds topLevelNowarnDirectives
 
-                nowarnCmds,
-                if isScript then
-                    nowarnCmds |> List.map _.WarningNumber
-                else
-                    []
+                nowarnCmds, if isScript then nowarnCmds |> List.map _.WarningId else []
 
         let processWarnCmd warnScopeMap warnCmd =
-            let getScopes warningNumber warnScopes =
-                Map.tryFind warningNumber warnScopes |> Option.defaultValue []
+            let getScopes warningId warnScopes =
+                Map.tryFind warningId warnScopes |> Option.defaultValue []
 
             let mkScope (m1: range) (m2: range) =
                 assert (m1.FileIndex = m2.FileIndex)
@@ -323,9 +318,9 @@ module internal WarnScopes =
     // Apply the warn scopes after lexing
     // *************************************
 
-    let private getScopes fileIndex warningNumber warnScopes =
+    let private getScopes fileIndex warningId warnScopes =
         Map.tryFind fileIndex warnScopes
-        |> Option.bind (Map.tryFind warningNumber)
+        |> Option.bind (Map.tryFind warningId)
         |> Option.defaultValue []
 
     // true if m1 contains the *start* of m2
@@ -345,23 +340,45 @@ module internal WarnScopes =
         | WarnScope.OpenOff wm when m.StartLine > wm.StartLine -> true
         | _ -> false
 
-    let IsWarnon (diagnosticOptions: FSharpDiagnosticOptions) warningNumber (mo: range option) =
+    let IsWarnon (diagnosticOptions: FSharpDiagnosticOptions) warningId (mo: range option) =
         let data = getWarnScopeData diagnosticOptions
 
         match mo, data.ScopedNowarnFeatureIsSupported with
         | Some m, true ->
-            let scopes = getScopes m.FileIndex warningNumber data.WarnScopes // LineDirectives: n/a
+            let scopes = getScopes m.FileIndex warningId data.WarnScopes // LineDirectives: n/a
             List.exists (isEnclosingWarnonScope m) scopes
         | _ -> false
 
-    let IsNowarn (diagnosticOptions: FSharpDiagnosticOptions) warningNumber (mo: range option) =
+    let WarnonIdsForFile (diagnosticOptions: FSharpDiagnosticOptions) fileName =
         let data = getWarnScopeData diagnosticOptions
 
-        if List.contains warningNumber data.ScriptNowarns then // this happens only for legacy language versions
+        if not data.ScopedNowarnFeatureIsSupported then
+            Set.empty
+        else
+            data.WarnScopes.TryFind (rangeN fileName 1).FileIndex
+            |> Option.defaultValue Map.empty
+            |> Map.fold
+                (fun ids id scopes ->
+                    if
+                        scopes
+                        |> List.exists (function
+                            | WarnScope.On _
+                            | WarnScope.OpenOn _ -> true
+                            | _ -> false)
+                    then
+                        Set.add id ids
+                    else
+                        ids)
+                Set.empty
+
+    let IsNowarn (diagnosticOptions: FSharpDiagnosticOptions) warningId (mo: range option) =
+        let data = getWarnScopeData diagnosticOptions
+
+        if List.contains warningId data.ScriptNowarns then // this happens only for legacy language versions
             true
         else
             match mo with
             | Some m ->
-                let scopes = getScopes m.FileIndex warningNumber data.WarnScopes // LineDirectives: n/a
+                let scopes = getScopes m.FileIndex warningId data.WarnScopes // LineDirectives: n/a
                 List.exists (isEnclosingNowarnScope m) scopes
             | None -> false

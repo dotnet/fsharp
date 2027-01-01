@@ -36,6 +36,7 @@
         <file src="FSharp.Core\$configuration$\$fSharpCoreShippedNetTargetFramework$\FSharp.Core.dll"      target="lib\$fSharpNetCoreProductTargetFramework$" />
         <file src="FSharp.Core\$configuration$\$fSharpCoreShippedNetTargetFramework$\FSharp.Core.xml"      target="lib\$fSharpNetCoreProductTargetFramework$" />
         <file src="FSharp.Compiler.Service\$configuration$\netstandard2.0\FSharp.Compiler.Service.dll"     target="lib\$fSharpNetCoreProductTargetFramework$" />
+        <file src="FSharp.Analyzers.Contracts\$configuration$\netstandard2.0\FSharp.Analyzers.Contracts.dll" target="lib\$fSharpNetCoreProductTargetFramework$" />
         <file src="FSharp.Build\$configuration$\netstandard2.0\FSharp.Build.dll"                           target="lib\$fSharpNetCoreProductTargetFramework$" />
         <file src="FSharp.DependencyManager.Nuget\$configuration$\netstandard2.0\FSharp.DependencyManager.Nuget.dll"
                                                                                                              target="lib\$fSharpNetCoreProductTargetFramework$" />
@@ -70,6 +71,12 @@
         <file src="$artifactsPackagesDir$Dependency\Shipping\FSharp.Compiler.Service.$fSharpCompilerServicePreviewPackageVersion$*nupkg"    target="contentFiles\Shipping" />
         <file src="$artifactsPackagesDir$Dependency\Release\FSharp.Compiler.Service.$fSharpCompilerServicePackageVersion$*nupkg"            target="contentFiles\Release" />
         <file src="$artifactsPackagesDir$Dependency\PreRelease\FSharp.Compiler.Service.$fSharpCompilerServicePackageVersion$*nupkg"            target="contentFiles\PreRelease" />
+        <file src="$artifactsPackagesDir$Dependency\Shipping\FSharp.Analyzers.Contracts.$analyzerContractsPreviewVersion$*nupkg" target="contentFiles\Shipping" />
+        <file src="$artifactsPackagesDir$Dependency\Release\FSharp.Analyzers.Contracts.$analyzerContractsVersion$*nupkg" target="contentFiles\Release" />
+        <file src="$artifactsPackagesDir$Dependency\PreRelease\FSharp.Analyzers.Contracts.$analyzerContractsVersion$*nupkg" target="contentFiles\PreRelease" />
+        <file src="$artifactsPackagesDir$Dependency\Shipping\FSharp.Analyzers.Authoring.$analyzerContractsPreviewVersion$*nupkg" target="contentFiles\Shipping" />
+        <file src="$artifactsPackagesDir$Dependency\Release\FSharp.Analyzers.Authoring.$analyzerContractsVersion$*nupkg" target="contentFiles\Release" />
+        <file src="$artifactsPackagesDir$Dependency\PreRelease\FSharp.Analyzers.Authoring.$analyzerContractsVersion$*nupkg" target="contentFiles\PreRelease" />
 
         <file src="FSharp.Build\$configuration$\netstandard2.0\Shipping\Microsoft.FSharp.Core.NetSdk.props"                                         target="contentFiles\Shipping" />
         <file src="FSharp.Build\$configuration$\netstandard2.0\Release\Microsoft.FSharp.Core.NetSdk.props"                                          target="contentFiles\Release" />

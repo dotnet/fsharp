@@ -77,7 +77,7 @@ type DiagnosticsLoggerUpToMaxErrors(tcConfigB: TcConfigBuilder, exiter: Exiter, 
         let tcConfig = TcConfig.Create(tcConfigB, validate = false)
 
         match diagnostic.AdjustSeverity(tcConfig.diagnosticsOptions) with
-        | FSharpDiagnosticSeverity.Error ->
+        | ValueSome FSharpDiagnosticSeverity.Error ->
             if errors >= tcConfig.maxErrors then
                 x.HandleTooManyErrors(FSComp.SR.fscTooManyErrors ())
                 exiter.Exit 1
@@ -92,8 +92,10 @@ type DiagnosticsLoggerUpToMaxErrors(tcConfigB: TcConfigBuilder, exiter: Exiter, 
             | :? KeyNotFoundException, None -> Debug.Assert(false, sprintf "Lookup exception in compiler: %s" (diagnostic.ToString()))
             | _ -> ()
 
-        | FSharpDiagnosticSeverity.Hidden -> ()
-        | s -> x.HandleIssue(tcConfig, diagnostic, s)
+        // As in Roslyn, hidden diagnostics are for IDEs only.
+        | ValueNone
+        | ValueSome FSharpDiagnosticSeverity.Hidden -> ()
+        | ValueSome s -> x.HandleIssue(tcConfig, diagnostic, s)
 
 /// Create an error logger that counts and prints errors
 let ConsoleDiagnosticsLogger (tcConfigB: TcConfigBuilder, exiter: Exiter) =
@@ -136,8 +138,19 @@ let AbortOnError (diagnosticsLogger: DiagnosticsLogger, exiter: Exiter) =
         exiter.Exit 1
 
 let TypeCheck
-    (ctok, tcConfig, tcImports, tcGlobals, diagnosticsLogger: DiagnosticsLogger, assemblyName, tcEnv0, openDecls0, inputs, exiter: Exiter)
-    =
+    (
+        ctok,
+        tcConfig,
+        tcImports,
+        tcGlobals,
+        diagnosticsLogger: DiagnosticsLogger,
+        assemblyName,
+        tcEnv0,
+        openDecls0,
+        tcSinkOf,
+        inputs,
+        exiter: Exiter
+    ) =
     try
         if isNil inputs then
             error (Error(FSComp.SR.fscNoImplementationFiles (), rangeStartup))
@@ -156,6 +169,7 @@ let TypeCheck
             tcImports,
             tcGlobals,
             None,
+            tcSinkOf,
             tcInitialState,
             eagerFormat,
             inputs
@@ -676,8 +690,34 @@ let main1
     // Type check the inputs
     let inputs = inputs |> List.map fst
 
+    let analysis = AnalyzerHost.CompilationAnalysis(tcConfig, tcGlobals, inputs)
+
     let tcState, topAttrs, typedAssembly, _tcEnvAtEnd =
-        TypeCheck(ctok, tcConfig, tcImports, tcGlobals, diagnosticsLogger, assemblyName, tcEnv0, openDecls0, inputs, exiter)
+        TypeCheck(
+            ctok,
+            tcConfig,
+            tcImports,
+            tcGlobals,
+            diagnosticsLogger,
+            assemblyName,
+            tcEnv0,
+            openDecls0,
+            analysis.SinkOf,
+            inputs,
+            exiter
+        )
+
+    AnalyzerHost.validate tcConfig
+
+    analysis.Run(
+        tcImports,
+        tcState,
+        typedAssembly,
+        (if Cancellable.HasCancellationToken then
+             Cancellable.Token
+         else
+             CancellationToken.None)
+    )
 
     AbortOnError(diagnosticsLogger, exiter)
     ReportTime tcConfig "Typechecked"

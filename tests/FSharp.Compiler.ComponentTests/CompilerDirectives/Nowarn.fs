@@ -151,12 +151,24 @@ module Nowarn =
     let warnDirectiveArgRange() =
         FSharp """
 module A
-#nowarn xy "abx"
+#nowarn FS "F#2"
 let a = 1; #nowarn 20
 """
         |> compile
         |> withDiagnostics [
             Error 3874, Line 4, Col 11, Line 4, Col 22, "#nowarn/#warnon directives must appear as the first non-whitespace characters on a line"
-            Error 203, Line 3, Col 9, Line 3, Col 11, "Invalid warning number 'xy'"
-            Error 203, Line 3, Col 12, Line 3, Col 17, "Invalid warning number 'abx'"
+            Error 203, Line 3, Col 9, Line 3, Col 11, "Invalid warning number 'FS'"
+            Error 203, Line 3, Col 12, Line 3, Col 17, "Invalid warning number 'F#2'"
+        ]
+
+    [<Fact>]
+    let fsPrefixWithoutLetterIsCompilerWarningNumber() =
+        FSharp """
+module A
+#nowarn "FS0O40" "fs0O40" "FSAC0001"
+"""
+        |> compile
+        |> withDiagnostics [
+            Error 203, Line 3, Col 9, Line 3, Col 17, "Invalid warning number 'FS0O40'"
+            Error 203, Line 3, Col 18, Line 3, Col 26, "Invalid warning number 'fs0O40'"
         ]

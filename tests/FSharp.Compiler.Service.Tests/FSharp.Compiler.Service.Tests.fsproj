@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
@@ -49,11 +49,25 @@
     <Compile Include="ProjectAnalysisTests.fs" />
     <Compile Include="MultiProjectAnalysisTests.fs" />
     <Compile Include="IncrementalBuilderRaceTests.fs" />
+    <Compile Include="AnalyzerDiagnosticsTests.fs" />
+    <Compile Include="AnalyzerSyntaxTests.fs" />
+    <Compile Include="AnalyzerTypedTests.fs" />
+    <Compile Include="AnalyzerDeclaredSymbolTests.fs" />
+    <Compile Include="AnalyzerCaptureTests.fs" />
+    <Compile Include="AnalyzerArgumentTests.fs" />
+    <Compile Include="..\..\eng\analyzers\AnalyzerModel.fs" Link="AnalyzerGenerator\AnalyzerModel.fs" Condition="'$(TargetFrameworkIdentifier)' == '.NETCoreApp'" />
+    <Compile Include="..\..\eng\analyzers\AnalyzerContractsGenerator.fs" Link="AnalyzerGenerator\AnalyzerContractsGenerator.fs" Condition="'$(TargetFrameworkIdentifier)' == '.NETCoreApp'" />
+    <Compile Include="..\..\eng\analyzers\AnalyzerHostGenerator.fs" Link="AnalyzerGenerator\AnalyzerHostGenerator.fs" Condition="'$(TargetFrameworkIdentifier)' == '.NETCoreApp'" />
+    <Compile Include="..\..\eng\analyzers\AnalyzerGenerator.fs" Link="AnalyzerGenerator\AnalyzerGenerator.fs" Condition="'$(TargetFrameworkIdentifier)' == '.NETCoreApp'" />
+    <Compile Include="AnalyzerTypedApiTests.fs" />
+    <Compile Include="ShippedAnalyzerTests.fs" />
+    <Compile Include="AnalyzerTestingTests.fs" />
     <Compile Include="ReferenceStampProviderTests.fs" />
     <Compile Include="FrameworkVersionLookupTests.fs" />
     <Compile Include="PerfTests.fs" />
     <Compile Include="InteractiveCheckerTests.fs" />
     <Compile Include="ExprTests.fs" />
+    <Compile Include="AnalyzerPruningTests.fs" Condition="'$(TargetFrameworkIdentifier)' == '.NETCoreApp'" />
     <Compile Include="CSharpProjectAnalysis.fs" />
     <Compile Include="ServiceUntypedParseTests.fs" />
     <Compile Include="PatternMatchCompilationTests.fs" />
@@ -233,6 +247,9 @@
 		<SetTargetFramework>TargetFramework=netstandard2.1</SetTargetFramework>
 	</ProjectReference>
     <ProjectReference Include="..\..\tests\FSharp.Test.Utilities\FSharp.Test.Utilities.fsproj" />
+    <ProjectReference Include="..\..\src\FSharp.Analyzers.BannedApi\FSharp.Analyzers.BannedApi.fsproj" />
+    <ProjectReference Include="..\..\src\FSharp.Analyzers.PublicApi\FSharp.Analyzers.PublicApi.fsproj" />
+    <ProjectReference Include="..\..\src\FSharp.Analyzers.Testing\FSharp.Analyzers.Testing.fsproj" />
     <ProjectReference Include="..\service\data\CSharp_Analysis\CSharp_Analysis.csproj" />
   </ItemGroup>
 

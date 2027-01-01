@@ -50,9 +50,10 @@ namespace FSharp.Editor.Apex.IntegrationTests.TestFramework
         /// maps to the legacy .NET Framework F# templates (which produce Library1.fs/Script.fsx), whereas
         /// the source FSharp.Editor.IntegrationTests target the .NET SDK templates; using <c>dotnet new</c>
         /// makes the project (filenames and default source) match those. An empty solution is created
-        /// first because <c>AddProject</c> throws when no solution is open.
+        /// first because <c>AddProject</c> throws when no solution is open. <paramref name="projectXml"/>
+        /// is MSBuild XML added to the end of the project file before the project is loaded.
         /// </summary>
-        public ProjectTestExtension CreateFSharpProjectFromSdkTemplate(string sdkTemplateName, string projectName)
+        public ProjectTestExtension CreateFSharpProjectFromSdkTemplate(string sdkTemplateName, string projectName, string projectXml = null)
         {
             string projectDirectory = Path.Combine(
                 Path.GetTempPath(), "FSharpApexTemplates", Guid.NewGuid().ToString("N"), projectName);
@@ -61,6 +62,11 @@ namespace FSharp.Editor.Apex.IntegrationTests.TestFramework
             RunDotNet($"new {sdkTemplateName} --language \"F#\" --name \"{projectName}\" --output \"{projectDirectory}\"");
 
             string projectPath = Path.Combine(projectDirectory, projectName + ".fsproj");
+            if (projectXml != null)
+            {
+                File.WriteAllText(projectPath, File.ReadAllText(projectPath).Replace("</Project>", projectXml + "</Project>"));
+            }
+
             this.visualStudio.ObjectModel.Solution.CreateEmptySolution();
             return this.visualStudio.ObjectModel.Solution.AddProject(projectPath);
         }

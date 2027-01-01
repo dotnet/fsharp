@@ -980,6 +980,8 @@ try {
     # verify nupkgs have access to the source code
     $nupkgtestFailed = $false
     if ($testpack) {
+        & "$RepoRoot\eng\tests\AnalyzerShipping.Tests.ps1" -Configuration $configuration
+
         # Fetch soucelink test
         $dotnetPath = InitializeDotNetCli
         $dotnetExe = Join-Path $dotnetPath "dotnet.exe"
@@ -1024,6 +1026,8 @@ try {
             Write-Host -ForegroundColor Red "Modify the version number of FSharp.Compiler.Service to be published"
             $verifypackageshipstatusFailed = $True
         }
+        & "$RepoRoot\buildtools\checkpackages\check.ps1" -project analyzers
+
         if (-not $verifypackageshipstatusFailed)
         {
             Write-Host "================================================================================================================================"

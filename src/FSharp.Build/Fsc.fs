@@ -11,6 +11,63 @@ open Microsoft.Build.Framework
 open Microsoft.Build.Utilities
 open Internal.Utilities
 
+/// Compiler output lines whose diagnostic ID contains a space, e.g. "TON 618".
+/// MSBuild's canonical error parser reads codes only up to the first space.
+module internal SpacedDiagnosticId =
+    open System.Text.RegularExpressions
+
+    [<NoComparison; NoEquality>]
+    type Diagnostic =
+        {
+            File: string
+            Line: int
+            Column: int
+            EndLine: int
+            EndColumn: int
+            Subcategory: string | null
+            IsError: bool
+            Code: string
+            Message: string
+        }
+
+    let private pattern =
+        Regex(
+            @"\A(?:(?<file>.*?)\((?<line>\d+),(?<column>\d+)(?:,(?<endLine>\d+),(?<endColumn>\d+))?\): )?(?:(?<subcategory>[^\s:()]+) )??(?<kind>warning|error) (?<code>[A-Za-z][A-Za-z0-9_.-]*(?: [A-Za-z0-9_.-]+)+): (?<message>.*)\z"
+        )
+
+    let tryParse (line: string) =
+        let m = pattern.Match line
+
+        if m.Success then
+            let number (name: string) =
+                if m.Groups[name].Success then
+                    Int32.Parse(m.Groups[name].Value, CultureInfo.InvariantCulture)
+                else
+                    0
+
+            ValueSome
+                {
+                    File =
+                        (if m.Groups["file"].Success then
+                             m.Groups["file"].Value
+                         else
+                             "FSC")
+                    Line = number "line"
+                    Column = number "column"
+                    EndLine = number "endLine"
+                    EndColumn = number "endColumn"
+                    Subcategory =
+                        (if m.Groups["subcategory"].Success then
+                             m.Groups["subcategory"].Value
+                         else
+                             null)
+                    IsError = m.Groups["kind"].Value = "error"
+                    Code = m.Groups["code"].Value
+                    Message = m.Groups["message"].Value
+                }
+        else
+            ValueNone
+
 //There are a lot of flags on fsc.exe.
 //For now, not all of them are represented in the "Fsc class" object model.
 //The goal is to have the most common/important flags available via the Fsc class, and the
@@ -60,6 +117,9 @@ type public Fsc() as this =
     let mutable publicSign: bool = false
     let mutable provideCommandLineArgs: bool = false
     let mutable alwaysInline: bool option = None
+    let mutable analyzers: ITaskItem[] = [||]
+    let mutable additionalFiles: ITaskItem[] = [||]
+    let mutable analyzerConfigFiles: ITaskItem[] = [||]
     let mutable realsig: bool option = None
     let mutable references: ITaskItem[] = [||]
     let mutable referencePath: string | null = null
@@ -141,15 +201,13 @@ type public Fsc() as this =
         if embedAllSources then
             builder.AppendSwitch("--embed+")
 
-        for item in embeddedFiles do
-            builder.AppendSwitchIfNotNull("--embed:", item.ItemSpec)
+        builder.AppendTaskItems("--embed:", embeddedFiles)
 
         builder.AppendSwitchIfNotNull("--sourcelink:", sourceLink)
 
         builder.AppendSwitchIfNotNull("--langversion:", langVersion)
 
-        for item in disabledLanguageFeatures do
-            builder.AppendSwitchIfNotNull("--disableLanguageFeature:", item.ItemSpec)
+        builder.AppendTaskItems("--disableLanguageFeature:", disabledLanguageFeatures)
 
         // NoFramework
         if noFramework then
@@ -170,8 +228,7 @@ type public Fsc() as this =
         builder.AppendOptionalSwitch("--compressmetadata", compressmetadata)
 
         // DefineConstants
-        for item in defineConstants do
-            builder.AppendSwitchIfNotNull("--define:", item.ItemSpec)
+        builder.AppendTaskItems("--define:", defineConstants)
 
         // DocumentationFile
         builder.AppendSwitchIfNotNull("--doc:", documentationFile)
@@ -265,12 +322,10 @@ type public Fsc() as this =
         builder.AppendSwitchIfNotNull("--versionfile:", versionFile)
 
         // CompilerTools
-        for item in compilerTools do
-            builder.AppendSwitchIfNotNull("--compilertool:", item.ItemSpec)
+        builder.AppendTaskItems("--compilertool:", compilerTools)
 
         // References
-        for item in references do
-            builder.AppendSwitchIfNotNull("-r:", item.ItemSpec)
+        builder.AppendTaskItems("-r:", references)
 
         builder.AppendSwitchesIfNotNull("--lib:", referencePath |> splitAndWsTrim, ",")
 
@@ -354,6 +409,12 @@ type public Fsc() as this =
             builder.AppendSwitch("--deterministic+")
 
         builder.AppendOptionalSwitch("--parallelcompilation", parallelCompilation)
+
+        builder.AppendTaskItems("--analyzer:", analyzers)
+
+        builder.AppendTaskItems("--additionalfile:", additionalFiles)
+
+        builder.AppendTaskItems("--analyzerconfig:", analyzerConfigFiles)
 
         // OtherFlags - must be second-to-last
         builder.AppendSwitchUnquotedIfNotNull("", otherFlags)
@@ -507,6 +568,20 @@ type public Fsc() as this =
     member _.OtherFlags
         with get () = otherFlags
         and set (s) = otherFlags <- s
+
+    // --analyzer <string>: Analyzer assemblies to run on the compiled sources
+    member _.Analyzers
+        with get () = analyzers
+        and set (value) = analyzers <- value
+
+    // --additionalfile <string>: Text files passed to analyzers
+    member _.AdditionalFiles
+        with get () = additionalFiles
+        and set (value) = additionalFiles <- value
+
+    member _.AnalyzerConfigFiles
+        with get () = analyzerConfigFiles
+        and set (value) = analyzerConfigFiles <- value
 
     // -o <string>: Name the output file
     member _.OutputAssembly
@@ -731,6 +806,21 @@ type public Fsc() as this =
 
     override fsc.LogToolCommand(message: string) =
         fsc.Log.LogMessageFromText(message, MessageImportance.Normal) |> ignore
+
+    override fsc.LogEventsFromTextOutput(line, importance) =
+        match SpacedDiagnosticId.tryParse line with
+        | ValueSome d ->
+            let log: (string | null) * string * (string | null) * string * int * int * int * int * string * objnull[] -> unit =
+                if d.IsError then
+                    fsc.Log.LogError
+                else
+                    fsc.Log.LogWarning
+
+            log (d.Subcategory, d.Code, null, d.File, d.Line, d.Column, d.EndLine, d.EndColumn, d.Message, [||])
+        | ValueNone -> base.LogEventsFromTextOutput(line, importance)
+
+    member internal fsc.InternalLogEventsFromTextOutput(line) = // expose for unit testing
+        fsc.LogEventsFromTextOutput(line, MessageImportance.Normal)
 
     member internal fsc.InternalGenerateFullPathToTool() = fsc.GenerateFullPathToTool() // expose for unit testing
 

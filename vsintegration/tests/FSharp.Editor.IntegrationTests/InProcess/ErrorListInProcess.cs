@@ -95,6 +95,19 @@ namespace Microsoft.CodeAnalysis.Testing.InProcess
             return errorItems.Count(e => e.GetCategory() <= minimumSeverity);
         }
 
+        public async Task<ImmutableArray<string>> GetErrorCodesAsync(CancellationToken cancellationToken)
+        {
+            var errorItems = await GetErrorItemsAsync(cancellationToken);
+            return errorItems.Select(item => item.GetErrorCode() ?? "").ToImmutableArray();
+        }
+
+        public async Task NavigateToAsync(string code, CancellationToken cancellationToken)
+        {
+            var entry = (await GetErrorItemsAsync(cancellationToken)).First(item => item.GetErrorCode() == code);
+            await JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+            entry.NavigateTo(isPreview: false);
+        }
+
         private async Task<ImmutableArray<ITableEntryHandle>> GetErrorItemsAsync(CancellationToken cancellationToken)
         {
             await JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);

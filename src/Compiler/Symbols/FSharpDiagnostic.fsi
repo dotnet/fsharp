@@ -82,6 +82,31 @@ module ExtendedData =
         /// Represents the URL format of the diagnostic
         member UrlFormat: string option
 
+    /// An edit of an analyzer fix. Range.FileName identifies the source or declared additional file.
+    type AnalyzerTextEdit =
+        {
+            Range: range
+            OldText: string
+            NewText: string
+            /// SHA-256 of the UTF-8 encoded analyzed contents, independent of the file's disk encoding.
+            ContentHash: string
+            /// The additional input did not exist when analyzed; applying must not replace an existing disk file.
+            IsNewFile: bool
+            /// Coincident additional-file line insertions may be sorted and deduplicated by Fix All.
+            MergeLines: bool
+        }
+
+    /// Additional data for analyzer findings, including findings without a fix.
+    [<Class>]
+    type AnalyzerFixesExtendedData =
+        interface IFSharpDiagnosticExtendedData
+
+        /// Alternative fixes, each a title and the edits that apply it together.
+        member Fixes: (string * AnalyzerTextEdit list) list
+
+        /// The rule descriptor, if supplied.
+        member Descriptor: FSharp.Analyzers.RuleDescriptor option
+
     /// Additional data for type-mismatch-like (usually with ErrorNumber = 1) diagnostics
     [<Class>]
     type TypeMismatchDiagnosticExtendedData =
@@ -209,10 +234,11 @@ type FSharpDiagnostic =
     /// Gets the subcategory for the diagnostic
     member Subcategory: string
 
-    /// Gets the number for the diagnostic
+    /// Gets the number for the diagnostic, or -1 for an analyzer identity that has no number.
     member ErrorNumber: int
 
-    /// Gets the number prefix for the diagnostic, usually "FS" but may differ for analyzers
+    /// Gets the number prefix for the diagnostic, usually "FS" but may differ for analyzers.
+    /// When ErrorNumber is -1, this is the full identity.
     member ErrorNumberPrefix: string
 
     /// Gets the full error number text e.g "FS0031"
@@ -221,6 +247,9 @@ type FSharpDiagnostic =
     /// Gets the contextually relevant data to each particular diagnostic for things like code fixes
     [<Experimental("This FCS API is experimental and subject to change.")>]
     member ExtendedData: IFSharpDiagnosticExtendedData option
+
+    /// Presentation metadata of an analyzer rule, preserved when a diagnostic range is adjusted.
+    member AnalyzerDescriptor: FSharp.Analyzers.RuleDescriptor option
 
     /// Creates a diagnostic, e.g. for reporting from an analyzer
     static member Create:
@@ -270,17 +299,12 @@ type internal DiagnosticsScope =
 
     static member Protect<'T> : range -> (unit -> 'T) -> (string -> 'T) -> 'T
 
-/// An error logger that captures errors, filtering them according to warning levels etc.
 type internal CompilationDiagnosticLogger =
-    inherit DiagnosticsLogger
+    inherit CapturingDiagnosticsLogger
 
-    /// Create the diagnostics logger
     new:
         debugName: string * options: FSharpDiagnosticOptions * ?preprocess: (PhasedDiagnostic -> PhasedDiagnostic) ->
             CompilationDiagnosticLogger
-
-    /// Get the captured diagnostics
-    member GetDiagnostics: unit -> PhasedDiagnostic[]
 
 module internal DiagnosticHelpers =
 

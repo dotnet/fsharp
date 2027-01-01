@@ -35,6 +35,10 @@ type public FSharpImplementationFileContents =
     /// Get the declarations that make up this implementation file
     member Declarations: FSharpImplementationFileDeclaration list
 
+    member internal CheckedContents: ModuleOrNamespaceContents
+    member internal GetDeclaration: Binding -> FSharpImplementationFileDeclaration
+    member internal GetDeclaration: Expr -> FSharpImplementationFileDeclaration
+
     /// Indicates if the implementation file is a script
     member IsScript: bool
 
@@ -57,6 +61,74 @@ type public FSharpImplementationFileDeclaration =
     /// Represents the declaration of a static initialization action
     | InitAction of action: FSharpExpr
 
+type internal E =
+    | Value of FSharpMemberOrFunctionOrValue
+    | ThisValue of FSharpType
+    | BaseValue of FSharpType
+    | Application of FSharpExpr * FSharpType list * FSharpExpr list
+    | Lambda of FSharpMemberOrFunctionOrValue * FSharpExpr
+    | TypeLambda of FSharpGenericParameter list * FSharpExpr
+    | Quote of FSharpExpr
+    | IfThenElse of FSharpExpr * FSharpExpr * FSharpExpr
+    | DecisionTree of FSharpExpr * (FSharpMemberOrFunctionOrValue list * FSharpExpr) list
+    | DecisionTreeSuccess of int * FSharpExpr list
+    | Call of
+        FSharpExpr option *
+        FSharpMemberOrFunctionOrValue *
+        FSharpType list *
+        FSharpType list *
+        System.Lazy<FSharpExpr list> *
+        FSharpExpr list *
+        ValUseFlag
+    | NewObject of FSharpMemberOrFunctionOrValue * FSharpType list * FSharpExpr list * ValUseFlag
+    | LetRec of (FSharpMemberOrFunctionOrValue * FSharpExpr * DebugPointAtBinding) list * FSharpExpr
+    | Let of (FSharpMemberOrFunctionOrValue * FSharpExpr * DebugPointAtBinding) * FSharpExpr
+    | NewRecord of FSharpType * FSharpExpr list
+    | ObjectExpr of
+        FSharpType *
+        FSharpExpr *
+        FSharpObjectExprOverride list *
+        (FSharpType * FSharpObjectExprOverride list) list
+    | FSharpFieldGet of FSharpExpr option * FSharpType * FSharpField
+    | FSharpFieldSet of FSharpExpr option * FSharpType * FSharpField * FSharpExpr
+    | NewUnionCase of FSharpType * FSharpUnionCase * FSharpExpr list
+    | NewAnonRecord of FSharpType * FSharpExpr list
+    | AnonRecordGet of FSharpExpr * FSharpType * int
+    | UnionCaseGet of FSharpExpr * FSharpType * FSharpUnionCase * FSharpField
+    | UnionCaseSet of FSharpExpr * FSharpType * FSharpUnionCase * FSharpField * FSharpExpr
+    | UnionCaseTag of FSharpExpr * FSharpType
+    | UnionCaseTest of FSharpExpr * FSharpType * FSharpUnionCase
+    | TraitCall of FSharpType list * string * SynMemberFlags * FSharpType list * FSharpType list * FSharpExpr list
+    | NewTuple of FSharpType * FSharpExpr list
+    | TupleGet of FSharpType * int * FSharpExpr
+    | Coerce of FSharpType * FSharpExpr
+    | NewArray of FSharpType * FSharpExpr list
+    | TypeTest of FSharpType * FSharpExpr
+    | AddressSet of FSharpExpr * FSharpExpr
+    | ValueSet of FSharpMemberOrFunctionOrValue * FSharpExpr
+    | Unused
+    | DefaultValue of FSharpType
+    | Const of objnull * FSharpType
+    | AddressOf of FSharpExpr
+    | Sequential of FSharpExpr * FSharpExpr
+    | IntegerForLoop of FSharpExpr * FSharpExpr * FSharpExpr * bool * DebugPointAtFor * DebugPointAtInOrTo
+    | WhileLoop of FSharpExpr * FSharpExpr * DebugPointAtWhile
+    | TryFinally of FSharpExpr * FSharpExpr * DebugPointAtTry * DebugPointAtFinally
+    | TryWith of
+        FSharpExpr *
+        FSharpMemberOrFunctionOrValue *
+        FSharpExpr *
+        FSharpMemberOrFunctionOrValue *
+        FSharpExpr *
+        DebugPointAtTry *
+        DebugPointAtWith
+    | NewDelegate of FSharpType * FSharpExpr
+    | ILFieldGet of FSharpExpr option * FSharpType * string
+    | ILFieldSet of FSharpExpr option * FSharpType * string * FSharpExpr
+    | ILAsm of string * FSharpType list * FSharpExpr list
+    | WitnessArg of int
+    | DebugPoint of DebugPointAtLeafExpr * FSharpExpr
+
 /// Represents a checked and reduced expression, as seen by the F# language.  The active patterns
 /// in 'FSharp.Compiler.Symbols.FSharpExprPatterns' can be used to analyze information about the expression.
 ///
@@ -69,6 +141,9 @@ type public FSharpExpr =
 
     /// The type of the expression
     member Type: FSharpType
+    member internal E: E
+    member internal SourceExpression: Expr voption
+    member internal IsConstructorInitializer: bool
 
     /// The immediate sub-expressions of the expression.
     member ImmediateSubExpressions: FSharpExpr list

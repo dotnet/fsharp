@@ -4,6 +4,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using FSharp.Editor.IntegrationTests.Extensions;
@@ -90,5 +91,31 @@ internal partial class EditorInProcess
 
         var lightbulbs = await LightBulbHelper.WaitForItemsAsync(broker, view, cancellationToken);
         return lightbulbs;
+    }
+
+    public async Task ApplyCodeActionAsync(string title, CancellationToken cancellationToken)
+    {
+        var actionSets = await InvokeCodeActionListAsync(cancellationToken);
+        var action = actionSets.SelectMany(set => set.Actions).First(a => a.DisplayText == title);
+        await JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+        action.Invoke(cancellationToken);
+    }
+
+    public async Task UndoAsync(CancellationToken cancellationToken)
+    {
+        await JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+        var view = await GetActiveTextViewAsync(cancellationToken);
+        var registry = await GetComponentModelServiceAsync<Microsoft.VisualStudio.Text.Operations.ITextUndoHistoryRegistry>(cancellationToken);
+        registry.GetHistory(view.TextBuffer).Undo(1);
+    }
+
+    public async Task<bool> HasCodeFixAsync(CancellationToken cancellationToken)
+    {
+        await JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+        var view = await GetActiveTextViewAsync(cancellationToken);
+        var broker = (ILightBulbBroker2)await GetComponentModelServiceAsync<ILightBulbBroker>(cancellationToken);
+        var registry = await GetComponentModelServiceAsync<ISuggestedActionCategoryRegistryService>(cancellationToken);
+        var categories = await broker.GetSuggestedActionCategoriesAsync(registry.AllCodeFixes, view, cancellationToken);
+        return categories?.Contains(PredefinedSuggestedActionCategoryNames.CodeFix) == true;
     }
 }

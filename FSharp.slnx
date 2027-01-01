@@ -10,6 +10,18 @@
     <Project Path="src/Compiler/FSharp.Compiler.Service.fsproj">
       <BuildType Solution="Proto|*" Project="Debug" />
     </Project>
+    <Project Path="src/FSharp.Analyzers.Contracts/FSharp.Analyzers.Contracts.fsproj">
+      <BuildType Solution="Proto|*" Project="Release" />
+    </Project>
+    <Project Path="src/FSharp.Analyzers.Authoring/FSharp.Analyzers.Authoring.fsproj">
+      <BuildType Solution="Proto|*" Project="Release" />
+    </Project>
+    <Project Path="src/FSharp.Analyzers.Cli/FSharp.Analyzers.Cli.fsproj">
+      <BuildType Solution="Proto|*" Project="Debug" />
+    </Project>
+    <Project Path="src/FSharp.Analyzers.Testing/FSharp.Analyzers.Testing.fsproj">
+      <BuildType Solution="Proto|*" Project="Debug" />
+    </Project>
     <Project Path="src/FSharp.DependencyManager.Nuget/FSharp.DependencyManager.Nuget.fsproj">
       <BuildType Solution="Proto|*" Project="Release" />
     </Project>

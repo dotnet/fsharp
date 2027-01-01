@@ -1,0 +1,2 @@
+../_Shared/Logging/Reference.Microsoft.Extensions.Logging.Abstractions.fs
+../_Shared/Logging/ReferenceLoggerFactory.fs

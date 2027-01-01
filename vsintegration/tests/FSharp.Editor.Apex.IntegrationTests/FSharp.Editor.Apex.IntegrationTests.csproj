@@ -38,4 +38,6 @@
     <PackageReference Include="System.Diagnostics.DiagnosticSource" />
   </ItemGroup>
 
+  <Import Project="..\FSharp.Editor.IntegrationTests.Analyzer\TestAnalyzer.targets" />
+
 </Project>

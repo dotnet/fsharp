@@ -147,6 +147,7 @@ type ParamAttribs =
         reflArgInfo: ReflectedArgInfo
 
 val CrackParamAttribsInfo: TcGlobals -> ty: TType * argInfo: ArgReprInfo -> ParamAttribs
+val GetArgInfosOfMember: isCSharpExt: bool -> TcGlobals -> ValRef -> CurriedArgInfos
 
 /// Describes an F# use of an IL type, including the type instantiation associated with the type at a particular usage point.
 [<NoComparison; NoEquality>]

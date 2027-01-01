@@ -72,6 +72,10 @@ let testBuildConfiguration = "Debug"
 let testBuildConfiguration = "Release"
 #endif
 
+/// Debug codegen allocates closures that the optimizer removes.
+let requireOptimizedBuild () =
+    Assert.SkipWhen((testBuildConfiguration = "Debug"), "Allocation budgets apply to optimized builds.")
+
 let fsCoreDefaultReference() =
     PathRelativeToTestAssembly "FSharp.Core.dll"
 

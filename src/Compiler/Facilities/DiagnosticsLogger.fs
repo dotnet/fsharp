@@ -84,6 +84,22 @@ exception DiagnosticWithText of number: int * message: RichText * range: range w
         | DiagnosticWithText(_, msg, _) -> msg.Text
         | _ -> "impossible"
 
+type AnalyzerFixEdit =
+    {
+        Range: range
+        OldText: string
+        NewText: string
+        ContentHash: string
+        IsNewFile: bool
+        MergeLines: bool
+    }
+
+exception AnalyzerDiagnostic of
+    id: string *
+    message: RichText *
+    range: range *
+    finding: struct (FSharp.Analyzers.RuleDescriptor * (string * AnalyzerFixEdit list) list) voption
+
 exception InternalError of message: string * range: range with
     override this.Message =
         match this :> exn with
@@ -402,10 +418,15 @@ type CapturingDiagnosticsLogger(nm, ?eagerFormat) =
 
     member _.Diagnostics = diagnostics |> Seq.toList
 
+    member _.GetDiagnostics() = diagnostics.ToArray()
+
     member _.CommitDelayedDiagnostics(diagnosticsLogger: DiagnosticsLogger) =
         // A sink can report back into this logger while replaying, so iterate a snapshot.
         let snapshot = diagnostics.ToArray()
         snapshot |> Array.iter diagnosticsLogger.DiagnosticSink
+
+type UnfilteredParsingDiagnosticsLogger(nm) =
+    inherit CapturingDiagnosticsLogger(nm)
 
 let buildPhase = AsyncLocal<BuildPhase voption>()
 let diagnosticsLogger = AsyncLocal<DiagnosticsLogger voption>()

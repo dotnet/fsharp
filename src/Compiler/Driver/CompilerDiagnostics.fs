@@ -118,6 +118,7 @@ type Exception with
         | RecursiveUseCheckedAtRuntime(_, _, m)
         | LetRecEvaluatedOutOfOrder(_, _, _, m)
         | DiagnosticWithText(_, _, m)
+        | AnalyzerDiagnostic(_, _, m, _)
         | DiagnosticWithSuggestions(_, _, m, _, _)
         | SyntaxError(_, m)
         | InternalError(_, m)
@@ -337,6 +338,9 @@ type Exception with
         | :? TargetInvocationException as e when isNotNull e.InnerException -> (!!e.InnerException).DiagnosticNumber
         | WrappedError(e, _) -> e.DiagnosticNumber
         | DiagnosticWithText(n, _, _) -> n
+        | AnalyzerDiagnostic(id, _, _, _) ->
+            let struct (_, number) = DiagnosticId.parts id
+            number
         | DiagnosticWithSuggestions(n, _, _, _, _) -> n
         | IllegalFileNameChar(fileName, invalidChar) -> fst (FSComp.SR.buildUnexpectedFileNameCharacter (fileName, string invalidChar))
 #if !NO_TYPEPROVIDERS
@@ -357,6 +361,16 @@ type PhasedDiagnostic with
     member x.Range = x.Exception.DiagnosticRange
 
     member x.Number = x.Exception.DiagnosticNumber
+
+    member x.NumberParts =
+        match x.Exception with
+        | AnalyzerDiagnostic(id, _, _, _) -> DiagnosticId.parts id
+        | _ -> struct ("FS", x.Number)
+
+    member x.NumberText =
+        match x.Exception with
+        | AnalyzerDiagnostic(id, _, _, _) -> id
+        | _ -> DiagnosticId.format "FS" x.Number
 
     member x.WarningLevel =
         match x.Exception with
@@ -408,32 +422,123 @@ type PhasedDiagnostic with
             (severity = FSharpDiagnosticSeverity.Info && level > 0)
             || (severity = FSharpDiagnosticSeverity.Warning && level >= x.WarningLevel)
 
-    member x.AdjustSeverity(options) =
+    member x.AdjustSeverity(options: FSharpDiagnosticOptions) =
         let severity = x.Severity
-        let n = x.Number
 
-        let localWarnon () = WarnScopes.IsWarnon options n x.Range
+        let isCompilerDiagnostic =
+            match x.Exception with
+            | AnalyzerDiagnostic(id, _, _, _) ->
+                id.StartsWith("FS", StringComparison.Ordinal)
+                && (let struct (prefix, _) = x.NumberParts
+                    prefix = "FS")
+            | _ -> true
 
-        let localNowarn () = WarnScopes.IsNowarn options n x.Range
+        let customEnabled, customAsError =
+            if isCompilerDiagnostic then
+                None, None
+            else
+                options.CustomWarning x.NumberText
 
-        let warnOff () =
-            List.contains n options.WarnOff && not (localWarnon ()) || localNowarn ()
+        let configured =
+            match options.AnalyzerConfig with
+            | ValueSome config ->
+                config.Severity(
+                    x.Range
+                    |> Option.filter (fun m -> m.StartLine > 0)
+                    |> Option.map _.FileName
+                    |> Option.defaultValue "",
+                    x.NumberText,
+                    not isCompilerDiagnostic && customEnabled.IsNone && customAsError.IsNone,
+                    (match x.Exception with
+                     | AnalyzerDiagnostic(finding = ValueSome(struct (descriptor, _))) -> descriptor.Category
+                     | _ -> "")
+                )
+            | ValueNone -> ValueNone
 
-        match severity with
-        | FSharpDiagnosticSeverity.Error -> FSharpDiagnosticSeverity.Error
-        | FSharpDiagnosticSeverity.Warning when
-            x.IsEnabled(severity, options)
-            && ((options.GlobalWarnAsError && not (warnOff ()))
-                || List.contains n options.WarnAsError && not (localNowarn ()))
-            && not (List.contains n options.WarnAsWarn)
-            ->
-            FSharpDiagnosticSeverity.Error
-        | FSharpDiagnosticSeverity.Info when List.contains n options.WarnAsError && not (localNowarn ()) -> FSharpDiagnosticSeverity.Error
-        | FSharpDiagnosticSeverity.Warning when x.IsEnabled(severity, options) && not (warnOff ()) -> FSharpDiagnosticSeverity.Warning
-        | FSharpDiagnosticSeverity.Warning when localWarnon () -> FSharpDiagnosticSeverity.Warning
-        | FSharpDiagnosticSeverity.Info when List.contains n options.WarnOn && not (warnOff ()) -> FSharpDiagnosticSeverity.Warning
-        | FSharpDiagnosticSeverity.Info when x.IsEnabled(severity, options) && not (warnOff ()) -> FSharpDiagnosticSeverity.Info
-        | _ -> FSharpDiagnosticSeverity.Hidden
+        let inline localWarnon () = WarnScopes.IsWarnon options x.NumberText x.Range
+        let inline localNowarn () = WarnScopes.IsNowarn options x.NumberText x.Range
+
+        match configured with
+        | _ when isCompilerDiagnostic && severity = FSharpDiagnosticSeverity.Error -> ValueSome severity
+        | ValueNone when isCompilerDiagnostic ->
+            let n = x.Number
+
+            let inline warnOff () =
+                List.contains n options.WarnOff && not (localWarnon ()) || localNowarn ()
+
+            match severity with
+            | FSharpDiagnosticSeverity.Warning when
+                x.IsEnabled(severity, options)
+                && ((options.GlobalWarnAsError && not (warnOff ()))
+                    || List.contains n options.WarnAsError && not (localNowarn ()))
+                && not (List.contains n options.WarnAsWarn)
+                ->
+                ValueSome FSharpDiagnosticSeverity.Error
+            | FSharpDiagnosticSeverity.Info when List.contains n options.WarnAsError && not (localNowarn ()) ->
+                ValueSome FSharpDiagnosticSeverity.Error
+            | FSharpDiagnosticSeverity.Warning when x.IsEnabled(severity, options) && not (warnOff ()) ->
+                ValueSome FSharpDiagnosticSeverity.Warning
+            | FSharpDiagnosticSeverity.Warning when localWarnon () -> ValueSome FSharpDiagnosticSeverity.Warning
+            | FSharpDiagnosticSeverity.Info when List.contains n options.WarnOn && not (warnOff ()) ->
+                ValueSome FSharpDiagnosticSeverity.Warning
+            | FSharpDiagnosticSeverity.Info when x.IsEnabled(severity, options) && not (warnOff ()) ->
+                ValueSome FSharpDiagnosticSeverity.Info
+            | _ -> ValueNone
+        | configured ->
+            let enabled, asError =
+                if isCompilerDiagnostic then
+                    let n = x.Number
+
+                    let toggle off on =
+                        if List.contains n off then Some false
+                        elif List.contains n on then Some true
+                        else None
+
+                    toggle options.WarnOff options.WarnOn, toggle options.WarnAsWarn options.WarnAsError
+                else
+                    customEnabled, customAsError
+
+            let suppressed =
+                match configured with
+                | ValueNone ->
+                    not (
+                        defaultArg enabled (severity = FSharpDiagnosticSeverity.Error || options.WarnLevel > 0)
+                        || localWarnon ()
+                    )
+                    || localNowarn ()
+                | ValueSome _ ->
+                    let enabled = if localWarnon () then Some true else enabled
+
+                    enabled = Some false
+                    || localNowarn ()
+                    || (severity <> FSharpDiagnosticSeverity.Error
+                        && enabled <> Some true
+                        && options.WarnLevel < (if isCompilerDiagnostic && severity = FSharpDiagnosticSeverity.Warning then
+                                                    x.WarningLevel
+                                                else
+                                                    1))
+
+            if suppressed then
+                ValueNone
+            elif asError = Some true then
+                ValueSome FSharpDiagnosticSeverity.Error
+            else
+                let adjusted =
+                    match configured with
+                    | ValueNone
+                    | ValueSome AnalyzerConfig.Report.Default -> ValueSome severity
+                    | ValueSome AnalyzerConfig.Report.Error when asError = Some false && severity = FSharpDiagnosticSeverity.Warning ->
+                        ValueSome severity
+                    | ValueSome AnalyzerConfig.Report.Error -> ValueSome FSharpDiagnosticSeverity.Error
+                    | ValueSome AnalyzerConfig.Report.Warning -> ValueSome FSharpDiagnosticSeverity.Warning
+                    | ValueSome AnalyzerConfig.Report.Info -> ValueSome FSharpDiagnosticSeverity.Info
+                    | ValueSome AnalyzerConfig.Report.Hidden -> ValueSome FSharpDiagnosticSeverity.Hidden
+                    | ValueSome AnalyzerConfig.Report.Suppress -> ValueNone
+
+                match adjusted with
+                | ValueSome FSharpDiagnosticSeverity.Warning when options.GlobalWarnAsError && asError <> Some false ->
+                    ValueSome FSharpDiagnosticSeverity.Error
+                | _ -> adjusted
 
 [<AutoOpen>]
 module OldStyleMessages =
@@ -1860,7 +1965,8 @@ type Exception with
 
             os.Append(NonUniqueInferredAbstractSlot4E().Format)
 
-        | DiagnosticWithText(_, s, _) -> os.Append s
+        | DiagnosticWithText(_, s, _)
+        | AnalyzerDiagnostic(_, s, _, _) -> os.Append s
 
         | DiagnosticWithSuggestions(_, s, _, idText, suggestionF) ->
             os.Append s
@@ -2287,9 +2393,9 @@ let CollectFormattedDiagnostics (tcConfig: TcConfig, severity: FSharpDiagnosticS
                 | DiagnosticStyle.Emacs
                 | DiagnosticStyle.Gcc
                 | DiagnosticStyle.Default
-                | DiagnosticStyle.Test -> sprintf "%s FS%04d: " message errorNumber
-                | DiagnosticStyle.VisualStudio -> sprintf "%s %s FS%04d: " subcategory message errorNumber
-                | DiagnosticStyle.Rich -> sprintf "%s FS%04d: " message errorNumber
+                | DiagnosticStyle.Test
+                | DiagnosticStyle.Rich -> sprintf "%s %s: " message diagnostic.NumberText
+                | DiagnosticStyle.VisualStudio -> sprintf "%s %s %s: " subcategory message diagnostic.NumberText
 
             let canonical: FormattedDiagnosticCanonicalInformation =
                 {
@@ -2429,14 +2535,14 @@ type DiagnosticsLoggerFilteringByScopedNowarn(diagnosticOptions: FSharpDiagnosti
     let mutable realErrorPresent = false
 
     override _.DiagnosticSink(diagnostic: PhasedDiagnostic) =
+        match diagnostic.AdjustSeverity(diagnosticOptions) with
+        | ValueNone -> ()
+        | ValueSome s when s = diagnostic.Severity ->
+            if s = FSharpDiagnosticSeverity.Error then
+                realErrorPresent <- true
 
-        if diagnostic.Severity = FSharpDiagnosticSeverity.Error then
-            realErrorPresent <- true
             diagnosticsLogger.DiagnosticSink(diagnostic)
-        else
-            match diagnostic.AdjustSeverity(diagnosticOptions) with
-            | FSharpDiagnosticSeverity.Hidden -> ()
-            | s -> diagnosticsLogger.DiagnosticSink({ diagnostic with Severity = s })
+        | ValueSome s -> diagnosticsLogger.DiagnosticSink({ diagnostic with Severity = s })
 
     override _.ErrorCount = diagnosticsLogger.ErrorCount
 

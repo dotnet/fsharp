@@ -1,0 +1,17 @@
+Cases.fs(3,16-3,18): Error FANTOMAS-PIPEBACK-001: Do not use the backward pipe operator. Parenthesise the argument instead.
+Cases.fs(4,15-4,18): Error FANTOMAS-PIPEBACK-001: Do not use the backward pipe operator. Parenthesise the argument instead.
+Cases.fs(5,38-5,42): Error FANTOMAS-PIPEBACK-001: Do not use the backward pipe operator. Parenthesise the argument instead.
+Cases.fs(6,14-6,16): Error FANTOMAS-PIPEBACK-001: Do not use the backward pipe operator. Parenthesise the argument instead.
+Cases.fs(7,18-7,21): Error FANTOMAS-PIPEBACK-001: Do not use the backward pipe operator. Parenthesise the argument instead.
+Cases.fs(8,20-8,24): Error FANTOMAS-PIPEBACK-001: Do not use the backward pipe operator. Parenthesise the argument instead.
+Cases.fs(9,15-9,26): Error FANTOMAS-PIPEBACK-001: Do not use the backward pipe operator. Parenthesise the argument instead.
+Cases.fs(10,19-10,31): Error FANTOMAS-PIPEBACK-001: Do not use the backward pipe operator. Parenthesise the argument instead.
+Cases.fs(11,21-11,33): Error FANTOMAS-PIPEBACK-001: Do not use the backward pipe operator. Parenthesise the argument instead.
+Cases.fs(12,40-12,42): Error FANTOMAS-PIPEBACK-001: Do not use the backward pipe operator. Parenthesise the argument instead.
+Cases.fs(13,20-13,22): Error FANTOMAS-PIPEBACK-001: Do not use the backward pipe operator. Parenthesise the argument instead.
+Cases.fs(14,27-14,38): Error FANTOMAS-PIPEBACK-001: Do not use the backward pipe operator. Parenthesise the argument instead.
+Cases.fs(20,19-20,21): Error FANTOMAS-PIPEBACK-001: Do not use the backward pipe operator. Parenthesise the argument instead.
+Cases.fs(21,24-21,27): Error FANTOMAS-PIPEBACK-001: Do not use the backward pipe operator. Parenthesise the argument instead.
+Cases.fs(26,20-26,22): Error FANTOMAS-PIPEBACK-001: Do not use the backward pipe operator. Parenthesise the argument instead.
+Cases.fs(27,19-27,31): Error FANTOMAS-PIPEBACK-001: Do not use the backward pipe operator. Parenthesise the argument instead.
+Cases.fs(29,33-29,35): Error FANTOMAS-PIPEBACK-001: Do not use the backward pipe operator. Parenthesise the argument instead.

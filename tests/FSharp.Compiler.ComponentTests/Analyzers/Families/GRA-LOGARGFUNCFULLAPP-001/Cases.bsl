@@ -1,0 +1,8 @@
+CasesB.fs(13,12-13,76): Warning GRA-LOGARGFUNCFULLAPP-001: You have passed a function as one of the display arguments to ILogger.Log{Warning, Error, ...}. You have probably not applied this function fully.
+CasesB.fs(25,12-25,56): Warning GRA-LOGARGFUNCFULLAPP-001: You have passed a function as one of the display arguments to ILogger.Log{Warning, Error, ...}. You have probably not applied this function fully.
+CasesB.fs(37,12-37,53): Warning GRA-LOGARGFUNCFULLAPP-001: You have passed a function as one of the display arguments to ILogger.Log{Warning, Error, ...}. You have probably not applied this function fully.
+CasesB.fs(49,12-49,56): Warning GRA-LOGARGFUNCFULLAPP-001: You have passed a function as one of the display arguments to ILogger.Log{Warning, Error, ...}. You have probably not applied this function fully.
+CasesB.fs(61,12-61,62): Warning GRA-LOGARGFUNCFULLAPP-001: You have passed a function as one of the display arguments to ILogger.Log{Warning, Error, ...}. You have probably not applied this function fully.
+CasesB.fs(73,12-73,56): Warning GRA-LOGARGFUNCFULLAPP-001: You have passed a function as one of the display arguments to ILogger.Log{Warning, Error, ...}. You have probably not applied this function fully.
+CasesB.fs(85,12-85,58): Warning GRA-LOGARGFUNCFULLAPP-001: You have passed a function as one of the display arguments to ILogger.Log{Warning, Error, ...}. You have probably not applied this function fully.
+CasesB.fs(97,12-97,73): Warning GRA-LOGARGFUNCFULLAPP-001: You have passed a function as one of the display arguments to ILogger.Log{Warning, Error, ...}. You have probably not applied this function fully.

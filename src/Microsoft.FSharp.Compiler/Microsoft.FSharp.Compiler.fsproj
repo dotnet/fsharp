@@ -9,6 +9,7 @@
     <PackageDescription>.NET Core compatible version of the F# compiler fsc.exe.</PackageDescription>
     <PackageReleaseNotes>/blob/main/docs/release-notes/.Language/$(FSLanguageVersion).md</PackageReleaseNotes>
     <NoDefaultExcludes>true</NoDefaultExcludes>
+    <DependentPackagesDir>$([MSBuild]::NormalizeDirectory( '$(ArtifactsDir)', 'packages', '$(Configuration)', 'Dependency' ))</DependentPackagesDir>
   </PropertyGroup>
 
   <ItemGroup>
@@ -20,6 +21,8 @@
     <NuspecProperty Include="fSharpCorePackageVersion=$(FSCorePackageVersionValue)" />
     <NuspecProperty Include="fSharpCompilerServicePackagePreviewPackageVersion=$(FSharpCompilerServicePackageVersion)-$(VersionSuffix)" />
     <NuspecProperty Include="fSharpCompilerServicePackageVersion=$(FSharpCompilerServicePackageVersion)" />
+    <NuspecProperty Include="analyzerContractsVersion=$(AnalyzerContractsVersionPrefix)" />
+    <NuspecProperty Include="analyzerContractsPreviewVersion=$(AnalyzerContractsVersionPrefix)-$(VersionSuffix)" />
     <NuspecProperty Include="artifactsPackagesDir=$(ArtifactsPackagesDir)" />
     <NuspecProperty Include="fSharpNetCoreProductTargetFramework=$(FSharpNetCoreProductTargetFramework)" />
     <NuspecProperty Include="fSharpCoreShippedNetTargetFramework=$(FSharpCoreShippedNetTargetFramework)" />
@@ -45,9 +48,18 @@
   <ItemGroup>
     <ProjectReference Include="$(MSBuildThisFileDirectory)..\fsi\fsiProject\fsi.fsproj" />
     <ProjectReference Include="$(MSBuildThisFileDirectory)..\fsc\fscProject\fsc.fsproj" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\FSharp.Analyzers.Authoring\FSharp.Analyzers.Authoring.fsproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>
+    <AnalyzerPackageProjects Include="$(MSBuildThisFileDirectory)..\FSharp.Analyzers.Contracts\FSharp.Analyzers.Contracts.fsproj" />
+    <AnalyzerPackageProjects Include="$(MSBuildThisFileDirectory)..\FSharp.Analyzers.Authoring\FSharp.Analyzers.Authoring.fsproj" />
+    <AnalyzerPackageProjects Include="$(MSBuildThisFileDirectory)..\FSharp.Analyzers.Cli\FSharp.Analyzers.Cli.fsproj" />
+    <AnalyzerPackageProjects Include="$(MSBuildThisFileDirectory)..\FSharp.Analyzers.Testing\FSharp.Analyzers.Testing.fsproj" />
+    <AnalyzerPackageProjects Include="$(MSBuildThisFileDirectory)..\FSharp.Analyzers.BannedApi\FSharp.Analyzers.BannedApi.fsproj" />
+    <AnalyzerPackageProjects Include="$(MSBuildThisFileDirectory)..\FSharp.Analyzers.PublicApi\FSharp.Analyzers.PublicApi.fsproj" />
+    <ProjectReference Include="@(AnalyzerPackageProjects)" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <DependentProjects Include="@(AnalyzerPackageProjects)" />
     <DependentProjects Include="$(MSBuildThisFileDirectory)..\FSharp.Build\FSharp.Build.fsproj">
         <AdditionalProperties>TargetFrameworks=netstandard2.0</AdditionalProperties>
     </DependentProjects>
@@ -59,9 +71,6 @@
     </DependentProjects>
     <DependentProjects Include="$(MSBuildThisFileDirectory)..\FSharp.Core\FSharp.Core.fsproj">
         <AdditionalProperties>TargetFrameworks=netstandard2.1;netstandard2.0;$(FSharpCoreShippedNetTargetFramework)</AdditionalProperties>
-    </DependentProjects>
-    <DependentProjects Include="$(MSBuildThisFileDirectory)..\Compiler\FSharp.Compiler.Service.fsproj">
-        <AdditionalProperties>TargetFrameworks=netstandard2.0</AdditionalProperties>
     </DependentProjects>
     <DependentProjects Include="$(MSBuildThisFileDirectory)..\Compiler\FSharp.Compiler.Service.fsproj">
         <AdditionalProperties>TargetFrameworks=netstandard2.0</AdditionalProperties>
@@ -94,13 +103,14 @@
 
     <!-- Rewrite the version ranges of per-build pre-release packages (see https://github.com/NuGet/Home/issues/7213) -->
     <Microsoft.DotNet.Tools.UpdatePackageVersionTask Packages="@(_BuiltPackages)" OutputDirectory="$(DependentPackagesDir)Shipping" ExactVersions="true"/>
+
+    <!-- The task above skips tool packages, so pack the analyzer tool again with each final version. -->
+    <MSBuild Projects="$(MSBuildThisFileDirectory)..\FSharp.Analyzers.Cli\FSharp.Analyzers.Cli.fsproj" Targets="Pack" Properties="BUILD_PUBLICSIGN=$(BUILD_PUBLICSIGN);NoBuild=true;DotNetFinalVersionKind=release;PackageOutputPath=$(DependentPackagesDir)Release" />
+    <MSBuild Projects="$(MSBuildThisFileDirectory)..\FSharp.Analyzers.Cli\FSharp.Analyzers.Cli.fsproj" Targets="Pack" Properties="BUILD_PUBLICSIGN=$(BUILD_PUBLICSIGN);NoBuild=true;DotNetFinalVersionKind=prerelease;PackageOutputPath=$(DependentPackagesDir)PreRelease" />
   </Target>
 
   <Target Name="PackDependentProjectsCore">
-    <PropertyGroup>
-      <DependentPackagesDir>$([MSBuild]::NormalizeDirectory( '$(ArtifactsDir)', 'packages', '$(Configuration)', 'Dependency' ))</DependentPackagesDir>
-    </PropertyGroup>
-    <MSBuild Projects="@(DependentProjects)" Targets="Pack" Properties="Restore=true;BUILD_PUBLICSIGN=$(BUILD_PUBLICSIGN);ArtifactsPackagesDir=$(DependentPackagesDir)" />
+    <MSBuild Projects="@(DependentProjects)" Targets="Pack" Properties="BUILD_PUBLICSIGN=$(BUILD_PUBLICSIGN);ArtifactsPackagesDir=$(DependentPackagesDir)" />
   </Target>
 
   <Target Name="PackDependentProjects"

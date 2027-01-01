@@ -381,6 +381,7 @@ type internal TypeCheckInfo
         g: TcGlobals,
         ccuSigForFile: ModuleOrNamespaceType,
         ownSigForFile: ModuleOrNamespaceType,
+        declarationSignature: ModuleOrNamespaceType,
         thisCcu: CcuThunk,
         tcImports: TcImports,
         tcAccessRights: AccessorDomain,
@@ -2894,6 +2895,9 @@ type internal TypeCheckInfo
     member _.FileSignature =
         FSharpAssemblySignature(g, thisCcu, ownSigForFile, tcImports, None, ownSigForFile)
 
+    member _.OwnSignature = ownSigForFile
+    member _.DeclarationSignature = declarationSignature
+
     member _.AccessRights = tcAccessRights
 
     member _.ProjectOptions = projectOptions
@@ -3432,6 +3436,19 @@ module internal ParseAndCheckFile =
                                 parsedMainInput
                             )
 
+                        let! ct = Cancellable.token ()
+                        let (_, _, implFile, ccuSigForFile, ownSigForFile), tcState = result
+
+                        AnalyzerHost.runFile
+                            tcConfig
+                            (tcGlobals, tcImports, tcState.Ccu, ccuSigForFile)
+                            parsedMainInput
+                            sourceText
+                            implFile
+                            ownSigForFile
+                            sink
+                            ct
+
                         return result
                     with e ->
                         errorR e
@@ -3446,8 +3463,8 @@ module internal ParseAndCheckFile =
             do
                 for diagnostic in backgroundDiagnostics do
                     match diagnostic.AdjustSeverity(tcConfig.diagnosticsOptions) with
-                    | FSharpDiagnosticSeverity.Hidden -> ()
-                    | s -> diagnosticSink { diagnostic with Severity = s }
+                    | ValueNone -> ()
+                    | ValueSome s -> diagnosticSink { diagnostic with Severity = s }
 
             let (tcEnvAtEnd, _, implFileOpt, ccuSigForFile, ownSigForFile), tcState = resOpt
 
@@ -3460,6 +3477,7 @@ module internal ParseAndCheckFile =
                     tcGlobals,
                     ccuSigForFile,
                     ownSigForFile,
+                    (implFileOpt |> Option.map _.Signature |> Option.defaultValue ownSigForFile),
                     tcState.Ccu,
                     tcImports,
                     tcEnvAtEnd.AccessRights,
@@ -3797,11 +3815,44 @@ type FSharpCheckFileResults
             let cenv = scope.SymbolEnv
 
             scope.OpenDeclarations
-            |> Array.map (fun x ->
-                let modules = x.Modules |> List.map (fun x -> FSharpEntity(cenv, x))
-                let types = x.Types |> List.map (fun x -> FSharpType(cenv, x))
-                FSharpOpenDeclaration(x.Target, x.Range, modules, types, x.AppliedScope, x.IsOwnNamespace)))
+            |> Array.map (fun decl -> FSharpOpenDeclaration(cenv, decl)))
         |> Option.defaultValue [||]
+
+    member _.GetTypedView(parseResults: FSharpParseFileResults, sourceText: ISourceText) =
+        scopeOptX
+        |> Option.bind (fun scope ->
+            let input = parseResults.ParseTree
+            let source = AnalyzerTree.Source(input.FileName, lazy sourceText)
+
+            (AnalyzerHost.typed
+                (scope.TcGlobals, scope.TcImports, scope.ThisCcu, scope.CcuSigForFile)
+                input
+                (if keepAssemblyContents then
+                     scope.ImplementationFile
+                 else
+                     None)
+                (fun () -> Seq.concat scope.ScopeSymbolUses.AllUsesOfSymbols, scope.OpenDeclarations))
+                .Value
+            |> Option.map (fun typedFile ->
+                (AnalyzerGeneratedProjection.fileView typedFile source (lazy (AnalyzerGeneratedProjection.syntaxView input source).Root))
+                    .Root))
+
+    member _.GetDeclarationView(parseResults: FSharpParseFileResults, sourceText: ISourceText) =
+        scopeOptX
+        |> Option.bind (fun scope ->
+            let input = parseResults.ParseTree
+            let source = AnalyzerTree.Source(input.FileName, lazy sourceText)
+
+            (AnalyzerHost.declarations
+                (scope.TcGlobals, scope.TcImports, scope.ThisCcu, scope.CcuSigForFile)
+                input
+                (Some scope.DeclarationSignature)
+                (fun _ -> []))
+                .Value
+            |> Option.map (fun data ->
+                (AnalyzerGeneratedProjection.declarationView data source (lazy (AnalyzerGeneratedProjection.syntaxView input source).Root))
+                    .Root
+                :?> FSharp.Analyzers.IFSharpDeclarationFile))
 
     override _.ToString() =
         "FSharpCheckFileResults(" + fileName + ")"
@@ -3836,6 +3887,7 @@ type FSharpCheckFileResults
             keepAssemblyContents,
             ccuSigForFile,
             ownSigForFile,
+            declarationSignature,
             thisCcu,
             tcImports,
             tcAccessRights,
@@ -3853,6 +3905,7 @@ type FSharpCheckFileResults
                 tcGlobals,
                 ccuSigForFile,
                 ownSigForFile,
+                declarationSignature,
                 thisCcu,
                 tcImports,
                 tcAccessRights,

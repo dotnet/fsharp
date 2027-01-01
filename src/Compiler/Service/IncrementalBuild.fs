@@ -183,6 +183,19 @@ module IncrementalBuildSyntaxTree =
 
         member _.SourceRange = sourceRange
 
+        member _.GetAnalyzerSource() =
+            async {
+                use! text = source.GetTextContainer()
+
+                match text with
+                | TextContainer.SourceText text -> return lazy text
+                | TextContainer.Stream stream ->
+                    use reader = stream.GetReader(tcConfig.inputCodePage, false)
+                    let text = reader.ReadToEnd()
+                    return lazy (SourceText.ofString text)
+                | TextContainer.OnDisk -> return AnalyzerHost.readSource tcConfig fileName
+            }
+
 /// Accumulated results of type checking. The minimum amount of state in order to continue type-checking following files.
 [<NoEquality; NoComparison>]
 type TcInfo =
@@ -220,6 +233,8 @@ type TcInfoExtras =
       latestImplFile: CheckedImplFile option
 
       latestOwnSigForFile: ModuleOrNamespaceType option
+      latestDeclarationSignature: ModuleOrNamespaceType option
+      latestGeneratedAttributes: range list
 
       /// If enabled, stores a linear list of ranges and strings that identify an Item(symbol) in a file. Used for background find all references.
       itemKeyStore: ItemKeyStore option
@@ -326,7 +341,7 @@ type BoundModel private (
 
     let getTcInfoExtras (typeCheck: GraphNode<TypeCheck>) =
         async {
-            let! _ , sink, implFile, ownSigForFile, fileName, _ = typeCheck.GetOrComputeValue()
+            let! tcInfo , sink, implFile, ownSigForFile, fileName, _ = typeCheck.GetOrComputeValue()
             // Build symbol keys
             let itemKeyStore, semanticClassification =
                 if enableBackgroundItemKeyStoreAndSemanticClassification then
@@ -357,13 +372,21 @@ type BoundModel private (
                     res
                 else
                     None, None
+            let analyzeTyped = syntaxTreeOpt.IsSome && AnalyzerHost.needsTypedFiles tcConfig fileName
+            let! ct = Async.CancellationToken
             return
                 {
                     // Only keep the typed interface files when doing a "full" build for fsc.exe, otherwise just throw them away
-                    latestImplFile = if keepAssemblyContents then implFile else None
+                    latestImplFile = if keepAssemblyContents || analyzeTyped then implFile else None
                     latestOwnSigForFile = ownSigForFile
+                    latestDeclarationSignature = implFile |> Option.map _.Signature |> Option.orElse ownSigForFile
+                    latestGeneratedAttributes =
+                        if AnalyzerHost.needsGeneratedAttributes tcConfig then
+                            let environment = Symbols.SymbolEnv(tcGlobals, tcInfo.tcState.Ccu, Some tcInfo.tcState.CcuSig, tcImports)
+                            AnalyzerDeclaredSymbols.generatedAttributes environment ownSigForFile implFile ct
+                        else []
                     tcResolutions = (if keepAllBackgroundResolutions then sink.GetResolutions() else TcResolutions.Empty)
-                    tcSymbolUses = (if keepAllBackgroundSymbolUses then sink.GetSymbolUses() else TcSymbolUses.Empty)
+                    tcSymbolUses = (if keepAllBackgroundSymbolUses || analyzeTyped then sink.GetSymbolUses() else TcSymbolUses.Empty)
                     tcOpenDeclarations = sink.GetOpenDeclarations()
                     itemKeyStore = itemKeyStore
                     semanticClassificationKeyStore = semanticClassification
@@ -432,6 +455,41 @@ type BoundModel private (
         let! tcInfo = this.TcInfo.GetOrComputeValue()
         let! tcInfoExtras = this.TcInfoExtras.GetOrComputeValue()
         return tcInfo, tcInfoExtras
+    }
+
+    member this.GetAnalyzedFile() = async {
+        match syntaxTreeOpt with
+        | None -> return None
+        | Some syntaxTree ->
+            let! input, _, _, _ = syntaxTree.ParseNode.GetOrComputeValue()
+            let! source = syntaxTree.GetAnalyzerSource()
+            let! typed =
+                if AnalyzerHost.needsTypedFiles tcConfig input.FileName then async {
+                    let! tcInfo, tcInfoExtras = this.GetOrComputeTcInfoWithExtras()
+                    let ccuSig = defaultArg tcInfo.latestCcuSigForFile tcInfo.tcState.CcuSig
+                    return
+                        AnalyzerHost.typed (tcGlobals, tcImports, tcInfo.tcState.Ccu, ccuSig) input tcInfoExtras.latestImplFile
+                            (fun () -> Seq.concat tcInfoExtras.tcSymbolUses.AllUsesOfSymbols, tcInfoExtras.tcOpenDeclarations)
+                }
+                else async { return lazy None }
+
+            let! declarations =
+                if AnalyzerHost.needsDeclarations tcConfig input.FileName then async {
+                    let! tcInfo, extras = this.GetOrComputeTcInfoWithExtras()
+                    let ccuSig = defaultArg tcInfo.latestCcuSigForFile tcInfo.tcState.CcuSig
+                    return AnalyzerHost.declarations (tcGlobals, tcImports, tcInfo.tcState.Ccu, ccuSig) input
+                        extras.latestDeclarationSignature (fun _ -> extras.latestGeneratedAttributes)
+                }
+                else async { return lazy None }
+
+            return
+                Some
+                    {
+                        AnalyzerHost.Input = input
+                        AnalyzerHost.Source = source
+                        AnalyzerHost.Typed = typed
+                        AnalyzerHost.Declarations = declarations
+                    }
     }
 
     member this.Next(syntaxTree) = async {
@@ -895,6 +953,16 @@ module IncrementalBuilderHelpers =
             computedBoundModels
             |> Seq.map (fun m -> m.Diagnostics.GetOrComputeValue())
             |> MultipleDiagnosticsLoggers.Parallel
+
+        let tcConfig = finalizedBoundModel.TcConfig
+
+        // File checks analyze only their own file, so the files checked in the background are analyzed here.
+        if not tcConfig.analyzerPaths.IsEmpty then
+            let! files = computedBoundModels |> Seq.map (fun m -> m.GetAnalyzedFile()) |> MultipleDiagnosticsLoggers.Sequential
+            let files = files |> Seq.choose id |> List.ofSeq
+            let! ct = Async.CancellationToken
+            let tcState = tcInfo.tcState
+            AnalyzerHost.run tcConfig (finalizedBoundModel.TcGlobals, finalizedBoundModel.TcImports, tcState.Ccu, tcState.CcuSig) files ct
 
         // The first entry holds the diagnostics of finalizing the type check, the rest are per file.
         let finalizeDiagnostics = List.head tcInfo.tcDiagnosticsRev
@@ -1614,6 +1682,10 @@ type IncrementalBuilder(initialState: IncrementalBuilderInitialState, state: Inc
                     let fileName = r.resolvedPath
                     yield (Choice1Of2 fileName, stampReferencedAssembly fileName)
 
+                  // Analyzers and their additional files are not referenced, but a change invalidates the results like a changed reference.
+                  for file in Seq.concat [ Seq.collect AnalyzerLoader.dependencies tcConfig.analyzerPaths; tcConfig.analyzerAdditionalFiles; tcConfig.analyzerConfigPaths ] do
+                    yield (Choice1Of2 file, fun (cache: TimeStampCache) -> cache.GetFileTimeStamp file)
+
                   for pr in projectReferences  do
                     yield Choice2Of2 pr, (fun (cache: TimeStampCache) -> cache.GetProjectReferenceTimeStamp pr) ]
 
@@ -1719,6 +1791,10 @@ type IncrementalBuilder(initialState: IncrementalBuilderInitialState, state: Inc
                 )
 
             let builder = IncrementalBuilder(initialState, IncrementalBuilderState.Create(initialState))
+
+            // Analyzers load after the builder stamps them, so a later change to them invalidates the builder.
+            use _ = new CompilationGlobalsScope(delayedLogger, BuildPhase.Parameter)
+            AnalyzerHost.validate tcConfig
             return Some builder
           with exn ->
             errorRecoveryNoRange exn

@@ -65,8 +65,7 @@ module ExtendedData =
             | ContextInfo.NullnessCheckOfCapturedArg _ -> NoContext
             | ContextInfo.MemberAccessOnNullable _ -> NoContext
 
-    type IFSharpDiagnosticExtendedData =
-        interface end
+    type IFSharpDiagnosticExtendedData = interface end
 
     type ObsoleteDiagnosticExtendedData internal (diagnosticId: string option, urlFormat: string option) =
         interface IFSharpDiagnosticExtendedData
@@ -80,8 +79,40 @@ module ExtendedData =
         member this.DiagnosticId: string option = diagnosticId
         member this.UrlFormat: string option = urlFormat
 
-    type TypeMismatchDiagnosticExtendedData internal (symbolEnv: SymbolEnv, dispEnv: DisplayEnv, expectedType: TType, actualType: TType,
-            context: DiagnosticContextInfo) =
+    type AnalyzerTextEdit =
+        {
+            Range: range
+            OldText: string
+            NewText: string
+            ContentHash: string
+            IsNewFile: bool
+            MergeLines: bool
+        }
+
+    type AnalyzerFixesExtendedData internal (descriptor: FSharp.Analyzers.RuleDescriptor option, fixes: (string * AnalyzerFixEdit list) list) =
+        interface IFSharpDiagnosticExtendedData
+
+        member _.Fixes =
+            [
+                for title, edits in fixes ->
+                    title,
+                    [
+                        for edit in edits ->
+                            {
+                                Range = edit.Range
+                                OldText = edit.OldText
+                                NewText = edit.NewText
+                                ContentHash = edit.ContentHash
+                                IsNewFile = edit.IsNewFile
+                                MergeLines = edit.MergeLines
+                            }
+                    ]
+            ]
+
+        member _.Descriptor = descriptor
+
+    type TypeMismatchDiagnosticExtendedData
+        internal (symbolEnv: SymbolEnv, dispEnv: DisplayEnv, expectedType: TType, actualType: TType, context: DiagnosticContextInfo) =
         interface IFSharpDiagnosticExtendedData
 
         member x.ExpectedType = FSharpType(symbolEnv, expectedType)
@@ -100,11 +131,12 @@ module ExtendedData =
 
         member x.ActualType = FSharpType(symbolEnv, actualType)
 
-    type FieldNotContainedDiagnosticExtendedData internal (symbolEnv: SymbolEnv, implTycon: Tycon, sigTycon: Tycon,
-            signatureField: RecdField, implementationField: RecdField) =
+    type FieldNotContainedDiagnosticExtendedData
+        internal (symbolEnv: SymbolEnv, implTycon: Tycon, sigTycon: Tycon, signatureField: RecdField, implementationField: RecdField) =
         interface IFSharpDiagnosticExtendedData
 
-        member x.SignatureField = FSharpField(symbolEnv, RecdFieldRef.RecdFieldRef(mkLocalTyconRef sigTycon, signatureField.Id.idText))
+        member x.SignatureField =
+            FSharpField(symbolEnv, RecdFieldRef.RecdFieldRef(mkLocalTyconRef sigTycon, signatureField.Id.idText))
 
         member x.ImplementationField =
             FSharpField(symbolEnv, RecdFieldRef.RecdFieldRef(mkLocalTyconRef implTycon, implementationField.Id.idText))
@@ -112,8 +144,11 @@ module ExtendedData =
     type ValueNotContainedDiagnosticExtendedData internal (symbolEnv: SymbolEnv, signatureValue: Val, implValue: Val) =
         interface IFSharpDiagnosticExtendedData
 
-        member x.SignatureValue = FSharpMemberOrFunctionOrValue(symbolEnv, mkLocalValRef signatureValue)
-        member x.ImplementationValue = FSharpMemberOrFunctionOrValue(symbolEnv, mkLocalValRef implValue)
+        member x.SignatureValue =
+            FSharpMemberOrFunctionOrValue(symbolEnv, mkLocalValRef signatureValue)
+
+        member x.ImplementationValue =
+            FSharpMemberOrFunctionOrValue(symbolEnv, mkLocalValRef implValue)
 
     type ArgumentsInSigAndImplMismatchExtendedData internal (sigArg: Ident, implArg: Ident) =
         interface IFSharpDiagnosticExtendedData
@@ -131,7 +166,17 @@ module ExtendedData =
 
 open ExtendedData
 
-type FSharpDiagnostic(m: range, severity: FSharpDiagnosticSeverity, defaultSeverity: FSharpDiagnosticSeverity, message: RichText, subcategory: string, errorNum: int, numberPrefix: string, extendedData: IFSharpDiagnosticExtendedData option) =
+type FSharpDiagnostic
+    (
+        m: range,
+        severity: FSharpDiagnosticSeverity,
+        defaultSeverity: FSharpDiagnosticSeverity,
+        message: RichText,
+        subcategory: string,
+        errorNum: int,
+        numberPrefix: string,
+        extendedData: IFSharpDiagnosticExtendedData option
+    ) =
     member _.Range = m
     member _.Severity = severity
     member _.DefaultSeverity = defaultSeverity
@@ -140,7 +185,7 @@ type FSharpDiagnostic(m: range, severity: FSharpDiagnosticSeverity, defaultSever
     member _.Subcategory = subcategory
     member _.ErrorNumber = errorNum
     member _.ErrorNumberPrefix = numberPrefix
-    member _.ErrorNumberText = numberPrefix + errorNum.ToString("0000")
+    member _.ErrorNumberText = DiagnosticId.format numberPrefix errorNum
     member _.Start = m.Start
     member _.End = m.End
     member _.StartLine = m.Start.Line
@@ -150,6 +195,10 @@ type FSharpDiagnostic(m: range, severity: FSharpDiagnosticSeverity, defaultSever
     member _.FileName = m.FileName
 
     member _.ExtendedData = extendedData
+    member _.AnalyzerDescriptor =
+        match extendedData with
+        | Some(:? AnalyzerFixesExtendedData as data) -> data.Descriptor
+        | _ -> None
 
     member _.WithStart newStart =
         let m = mkFileIndexRange m.FileIndex newStart m.End
@@ -163,87 +212,115 @@ type FSharpDiagnostic(m: range, severity: FSharpDiagnosticSeverity, defaultSever
         let fileName = m.FileName
         let s = m.Start
         let e = m.End
+
         let severity =
             match severity with
             | FSharpDiagnosticSeverity.Warning -> "warning"
             | FSharpDiagnosticSeverity.Error -> "error"
             | FSharpDiagnosticSeverity.Info -> "info"
             | FSharpDiagnosticSeverity.Hidden -> "hidden"
+
         sprintf "%s (%d,%d)-(%d,%d) %s %s %s" fileName s.Line (s.Column + 1) e.Line (e.Column + 1) subcategory severity message.Text
 
     /// Decompose a warning or error into parts: position, severity, message, error number
     static member CreateFromException(diagnostic: PhasedDiagnostic, suggestNames: bool, flatErrors: bool, symbolEnv: SymbolEnv option) =
         let extendedData: IFSharpDiagnosticExtendedData option =
-            match symbolEnv with
-            | None -> None
-            | Some symbolEnv ->
+            match diagnostic.Exception, symbolEnv with
+            | AnalyzerDiagnostic(finding = ValueSome(struct (descriptor, fixes))), _ ->
+                Some(AnalyzerFixesExtendedData(Some descriptor, fixes))
+            | _, None -> None
+            | _, Some symbolEnv ->
 
-            match diagnostic.Exception with
-            | ErrorFromAddingConstraint(displayEnv, ConstraintSolverTypesNotInEqualityRelation(_, actualType, expectedType, _, _, contextInfo), _)
-            | ErrorFromAddingTypeEquation(_, displayEnv, expectedType, actualType, ConstraintSolverTupleDiffLengths(contextInfo = contextInfo), _)
-            | ErrorsFromAddingSubsumptionConstraint(_, displayEnv, expectedType, actualType, _, contextInfo, _) ->
-               let context = DiagnosticContextInfo.From(contextInfo)
-               Some(TypeMismatchDiagnosticExtendedData(symbolEnv, displayEnv, expectedType, actualType, context))
+                match diagnostic.Exception with
+                | ErrorFromAddingConstraint(displayEnv,
+                                            ConstraintSolverTypesNotInEqualityRelation(_, actualType, expectedType, _, _, contextInfo),
+                                            _)
+                | ErrorFromAddingTypeEquation(_,
+                                              displayEnv,
+                                              expectedType,
+                                              actualType,
+                                              ConstraintSolverTupleDiffLengths(contextInfo = contextInfo),
+                                              _)
+                | ErrorsFromAddingSubsumptionConstraint(_, displayEnv, expectedType, actualType, _, contextInfo, _) ->
+                    let context = DiagnosticContextInfo.From(contextInfo)
+                    Some(TypeMismatchDiagnosticExtendedData(symbolEnv, displayEnv, expectedType, actualType, context))
 
-            | ErrorFromAddingTypeEquation(g, displayEnv, ty1, ty2, ConstraintSolverTypesNotInEqualityRelation(_, ty1b, ty2b, _, _, contextInfo), _) ->
-               let expectedType, actualType =
-                   if typeEquiv g ty1 ty1b && typeEquiv g ty2 ty2b then
-                       ty1, ty2
-                   elif not (typeEquiv g ty1 ty2) then
-                       ty1, ty2
-                   elif typeEquiv g ty2 ty2b then
-                       ty1b, ty2b
-                   else ty2b, ty1b
+                | ErrorFromAddingTypeEquation(g,
+                                              displayEnv,
+                                              ty1,
+                                              ty2,
+                                              ConstraintSolverTypesNotInEqualityRelation(_, ty1b, ty2b, _, _, contextInfo),
+                                              _) ->
+                    let expectedType, actualType =
+                        if typeEquiv g ty1 ty1b && typeEquiv g ty2 ty2b then
+                            ty1, ty2
+                        elif not (typeEquiv g ty1 ty2) then
+                            ty1, ty2
+                        elif typeEquiv g ty2 ty2b then
+                            ty1b, ty2b
+                        else
+                            ty2b, ty1b
 
-               let context = DiagnosticContextInfo.From(contextInfo)
-               Some(TypeMismatchDiagnosticExtendedData(symbolEnv, displayEnv, expectedType, actualType, context))
+                    let context = DiagnosticContextInfo.From(contextInfo)
+                    Some(TypeMismatchDiagnosticExtendedData(symbolEnv, displayEnv, expectedType, actualType, context))
 
-            | ErrorFromAddingTypeEquation(_, displayEnv, expectedType, actualType, _, _)->
-               Some(TypeMismatchDiagnosticExtendedData(symbolEnv, displayEnv, expectedType, actualType, DiagnosticContextInfo.NoContext))
+                | ErrorFromAddingTypeEquation(_, displayEnv, expectedType, actualType, _, _) ->
+                    Some(
+                        TypeMismatchDiagnosticExtendedData(symbolEnv, displayEnv, expectedType, actualType, DiagnosticContextInfo.NoContext)
+                    )
 
-            | FunctionValueUnexpected(_, actualType, _) ->
-                Some(ExpressionIsAFunctionExtendedData(symbolEnv, actualType))
+                | FunctionValueUnexpected(_, actualType, _) -> Some(ExpressionIsAFunctionExtendedData(symbolEnv, actualType))
 
-            | FieldNotContained(_,_, _, implEntity, sigEntity, impl, sign, _) ->
-                Some(FieldNotContainedDiagnosticExtendedData(symbolEnv, implEntity, sigEntity, sign, impl))
+                | FieldNotContained(_, _, _, implEntity, sigEntity, impl, sign, _) ->
+                    Some(FieldNotContainedDiagnosticExtendedData(symbolEnv, implEntity, sigEntity, sign, impl))
 
-            | ValueNotContained(_,_, _, _, implValue, sigValue, _) ->
-                Some(ValueNotContainedDiagnosticExtendedData(symbolEnv, sigValue, implValue))
+                | ValueNotContained(_, _, _, _, implValue, sigValue, _) ->
+                    Some(ValueNotContainedDiagnosticExtendedData(symbolEnv, sigValue, implValue))
 
-            | ArgumentsInSigAndImplMismatch(sigArg, implArg) ->
-                Some(ArgumentsInSigAndImplMismatchExtendedData(sigArg, implArg))
+                | ArgumentsInSigAndImplMismatch(sigArg, implArg) -> Some(ArgumentsInSigAndImplMismatchExtendedData(sigArg, implArg))
 
-            | DefinitionsInSigAndImplNotCompatibleAbbreviationsDiffer(implTycon = implTycon; sigTycon = sigTycon) ->
-                Some(DefinitionsInSigAndImplNotCompatibleAbbreviationsDifferExtendedData(sigTycon, implTycon))
+                | DefinitionsInSigAndImplNotCompatibleAbbreviationsDiffer(implTycon = implTycon; sigTycon = sigTycon) ->
+                    Some(DefinitionsInSigAndImplNotCompatibleAbbreviationsDifferExtendedData(sigTycon, implTycon))
 
-            | ObsoleteDiagnostic(diagnosticId = diagnosticId; urlFormat = urlFormat) ->
-                Some(ObsoleteDiagnosticExtendedData(diagnosticId, urlFormat))
+                | ObsoleteDiagnostic(diagnosticId = diagnosticId; urlFormat = urlFormat) ->
+                    Some(ObsoleteDiagnosticExtendedData(diagnosticId, urlFormat))
 
-            | Experimental(diagnosticId = diagnosticId; urlFormat = urlFormat) ->
-                Some(ExperimentalExtendedData(diagnosticId, urlFormat))
+                | Experimental(diagnosticId = diagnosticId; urlFormat = urlFormat) ->
+                    Some(ExperimentalExtendedData(diagnosticId, urlFormat))
 
-            | NoConstructorsAvailableForType(ttype, displayEnv, _) ->
-                Some(TypeExtendedData(symbolEnv, displayEnv, ttype))
+                | NoConstructorsAvailableForType(ttype, displayEnv, _) -> Some(TypeExtendedData(symbolEnv, displayEnv, ttype))
 
-            | _ -> None
+                | _ -> None
 
         let msg =
-             match diagnostic.Exception.Data["CachedFormatCore"] with
-             | :? RichText as message -> message
-             | _ -> diagnostic.FormatRichCore(flatErrors, suggestNames)
+            match diagnostic.Exception.Data["CachedFormatCore"] with
+            | :? RichText as message -> message
+            | _ -> diagnostic.FormatRichCore(flatErrors, suggestNames)
 
-        let errorNum = diagnostic.Number
-        let m = match diagnostic.Range with Some m -> m.ApplyLineDirectives() | None -> range0
-        FSharpDiagnostic(m, diagnostic.Severity, diagnostic.DefaultSeverity, msg, diagnostic.Subcategory(), errorNum, "FS", extendedData)
+        let struct (numberPrefix, errorNum) = diagnostic.NumberParts
+
+        let m =
+            match diagnostic.Range with
+            | Some m -> m.ApplyLineDirectives()
+            | None -> range0
+
+        FSharpDiagnostic(
+            m,
+            diagnostic.Severity,
+            diagnostic.DefaultSeverity,
+            msg,
+            diagnostic.Subcategory(),
+            errorNum,
+            numberPrefix,
+            extendedData
+        )
 
     static member NewlineifyErrorString(message) = NewlineifyErrorString(message)
 
     static member NormalizeErrorString(text) = NormalizeErrorString(text)
 
     static member Create(severity, message: string, number, range, ?numberPrefix, ?subcategory) =
-        let subcategory = defaultArg subcategory BuildPhaseSubcategory.TypeCheck
-        let numberPrefix = defaultArg numberPrefix "FS"
-        FSharpDiagnostic(range, severity, severity, RichText.mkText message, subcategory, number, numberPrefix, None)
+        FSharpDiagnostic.Create(severity, RichText.mkText message, number, range, ?numberPrefix = numberPrefix, ?subcategory = subcategory)
 
     static member Create(severity, message: RichText, number, range, ?numberPrefix, ?subcategory) =
         let subcategory = defaultArg subcategory BuildPhaseSubcategory.TypeCheck
@@ -252,20 +329,26 @@ type FSharpDiagnostic(m: range, severity: FSharpDiagnosticSeverity, defaultSever
 
 /// Use to reset error and warning handlers
 [<Sealed>]
-type DiagnosticsScope(flatErrors: bool)  =
+type DiagnosticsScope(flatErrors: bool) =
     let mutable diags = []
     let unwindBP = UseBuildPhase BuildPhase.TypeCheck
+
     let unwindEL =
         UseDiagnosticsLogger
             { new DiagnosticsLogger("DiagnosticsScope") with
 
                 member _.DiagnosticSink(diagnostic) =
-                    let diagnostic = FSharpDiagnostic.CreateFromException(diagnostic, false, flatErrors, None)
+                    let diagnostic =
+                        FSharpDiagnostic.CreateFromException(diagnostic, false, flatErrors, None)
+
                     diags <- diagnostic :: diags
 
-                member _.ErrorCount = diags.Length }
+                member _.ErrorCount = diags.Length
+            }
 
-    member _.Errors = diags |> List.filter (fun error -> error.Severity = FSharpDiagnosticSeverity.Error)
+    member _.Errors =
+        diags
+        |> List.filter (fun error -> error.Severity = FSharpDiagnosticSeverity.Error)
 
     member _.Diagnostics = diags
 
@@ -288,18 +371,21 @@ type DiagnosticsScope(flatErrors: bool)  =
     /// if there is a "missing assembly" error while formatting the text of the description of an
     /// autocomplete, then the error message is shown in replacement of the text (rather than crashing Visual
     /// Studio, or swallowing the exception completely)
-    static member Protect<'a> (m: range) (f: unit->'a) (err: string->'a): 'a =
+    static member Protect<'a> (m: range) (f: unit -> 'a) (err: string -> 'a) : 'a =
         use diagnosticsScope = new DiagnosticsScope(false)
+
         let res =
             try
-                Some (f())
+                Some(f ())
             with e ->
                 // Here we only call errorRecovery to save the error message for later use by TryGetFirstErrorText.
                 try
                     errorRecovery e m
                 with RecoverableException _ ->
                     ()
+
                 None
+
         match res with
         | Some res -> res
         | None ->
@@ -307,13 +393,9 @@ type DiagnosticsScope(flatErrors: bool)  =
             | Some text -> err text
             | None -> err ""
 
-/// A diagnostics logger that capture diagnostics, filtering them according to warning levels etc.
-type internal CompilationDiagnosticLogger(debugName: string, options: FSharpDiagnosticOptions, ?preprocess:
-                                              PhasedDiagnostic -> PhasedDiagnostic) =
-    inherit DiagnosticsLogger("CompilationDiagnosticLogger("+debugName+")")
-
-    let mutable errorCount = 0
-    let diagnostics = ResizeArray<_>()
+type internal CompilationDiagnosticLogger
+    (debugName: string, options: FSharpDiagnosticOptions, ?preprocess: PhasedDiagnostic -> PhasedDiagnostic) =
+    inherit CapturingDiagnosticsLogger("CompilationDiagnosticLogger(" + debugName + ")")
 
     override _.DiagnosticSink(diagnostic) =
         let diagnostic =
@@ -322,32 +404,41 @@ type internal CompilationDiagnosticLogger(debugName: string, options: FSharpDiag
             | None -> diagnostic
 
         match diagnostic.AdjustSeverity(options) with
-        | FSharpDiagnosticSeverity.Error ->
-            diagnostics.Add({ diagnostic with Severity = FSharpDiagnosticSeverity.Error })
-            errorCount <- errorCount + 1
-        | FSharpDiagnosticSeverity.Hidden -> ()
-        | sev -> diagnostics.Add({ diagnostic with Severity = sev })
-
-    override _.ErrorCount = errorCount
-
-    member _.GetDiagnostics() = diagnostics.ToArray()
+        | ValueSome severity -> base.DiagnosticSink({ diagnostic with Severity = severity })
+        | ValueNone -> ()
 
 module DiagnosticHelpers =
 
-    let ReportDiagnostic (options: FSharpDiagnosticOptions, allErrors, mainInputFileName, diagnostic: PhasedDiagnostic, suggestNames, flatErrors, symbolEnv) =
+    let ReportDiagnostic
+        (options: FSharpDiagnosticOptions, allErrors, mainInputFileName, diagnostic: PhasedDiagnostic, suggestNames, flatErrors, symbolEnv)
+        =
         match diagnostic.AdjustSeverity(options) with
-        | FSharpDiagnosticSeverity.Hidden -> []
-        | adjustedSeverity ->
-            let diagnostic = { diagnostic with Severity = adjustedSeverity }
+        | ValueNone -> []
+        | ValueSome adjustedSeverity ->
+            let diagnostic =
+                { diagnostic with
+                    Severity = adjustedSeverity
+                }
+
             let fileName =
                 match diagnostic.Range with
                 | Some r -> r.FileName
                 | None -> TcGlobals.DummyFileNameForRangesWithoutASpecificLocation
-            let fDiagnostic = FSharpDiagnostic.CreateFromException (diagnostic, suggestNames, flatErrors, symbolEnv)
-            if allErrors || fileName = mainInputFileName || fileName = TcGlobals.DummyFileNameForRangesWithoutASpecificLocation then
-                [fDiagnostic]
-            else []
+
+            let fDiagnostic =
+                FSharpDiagnostic.CreateFromException(diagnostic, suggestNames, flatErrors, symbolEnv)
+
+            if
+                allErrors
+                || fileName = mainInputFileName
+                || fileName = TcGlobals.DummyFileNameForRangesWithoutASpecificLocation
+            then
+                [ fDiagnostic ]
+            else
+                []
 
     let CreateDiagnostics (options, allErrors, mainInputFileName, diagnostics, suggestNames, flatErrors, symbolEnv) =
-        [| for diagnostic in diagnostics do
-              yield! ReportDiagnostic (options, allErrors, mainInputFileName, diagnostic, suggestNames, flatErrors, symbolEnv) |]
+        [|
+            for diagnostic in diagnostics do
+                yield! ReportDiagnostic(options, allErrors, mainInputFileName, diagnostic, suggestNames, flatErrors, symbolEnv)
+        |]

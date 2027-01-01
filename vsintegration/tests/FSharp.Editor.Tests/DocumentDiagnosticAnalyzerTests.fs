@@ -14,6 +14,32 @@ type DocumentDiagnosticAnalyzerTests() =
     let startMarker = "(*start*)"
     let endMarker = "(*end*)"
 
+    [<Fact>]
+    member this.``Analyzer metadata reaches Roslyn diagnostic descriptors``() =
+        let analyzer =
+            FSharp.Test.Compiler.compileAnalyzer
+                "EditorDescriptorAnalyzer"
+                """
+module EditorDescriptorAnalyzer
+open FSharp.Analyzers
+[<AnalyzerExport>]
+let register () = analyzer [ rule "VSMD0001" {
+    title "Rule title"
+    category "Naming"
+    description "Rule description"
+    helpLink "https://example.test/VSMD0001"
+    onSyntax (fun (c: Context<ISynConstInt32>) -> c.Report "Rule message")
+} ]
+"""
+
+        let diagnostic: Diagnostic =
+            Assert.Single(this.getDiagnostics ("module M\nlet a = 1", additionalFlags = [| "--analyzer:" + analyzer |]))
+
+        Assert.Equal("Rule title", diagnostic.Descriptor.Title.ToString())
+        Assert.Equal("Naming", diagnostic.Descriptor.Category)
+        Assert.Equal("Rule description", diagnostic.Descriptor.Description.ToString())
+        Assert.Equal("https://example.test/VSMD0001", diagnostic.Descriptor.HelpLinkUri)
+
     member private _.getDiagnostics(fileContents: string, ?additionalFlags) =
         let task =
             cancellableTask {
@@ -538,3 +564,45 @@ printf "%d" x
             |> Array.distinctBy (fun (d: Diagnostic) -> d.Id, d.Location.SourceSpan)
 
         Assert.Equal(allWarnings.Length, uniqueWarnings.Length)
+
+    [<Fact>]
+    member this.``Analyzer findings appear with their own IDs and analyzer dependencies load``() =
+        let helper =
+            FSharp.Test.Compiler.FSharp "module EditorAnalyzerHelper\nlet message = \"From helper\""
+            |> FSharp.Test.Compiler.asLibrary
+            |> FSharp.Test.Compiler.withName "EditorAnalyzerHelper"
+            |> FSharp.Test.Compiler.compile
+            |> FSharp.Test.Compiler.Assertions.shouldSucceed
+            |> fun result -> result.Output.OutputPath.Value
+
+        let analyzer =
+            FSharp.Test.Compiler.FSharp
+                """
+module EditorAnalyzer
+
+open FSharp.Analyzers
+
+[<AnalyzerExport>]
+let register () =
+    analyzer
+        [ rule "EDT0001" { onSyntax (fun (c: Context<ISynConstString>) -> c.Report EditorAnalyzerHelper.message) }
+          rule "EDT0002" { onSyntax (fun (c: Context<ISynConstString>) -> c.Report EditorAnalyzerHelper.message) } ]
+"""
+            |> FSharp.Test.Compiler.asLibrary
+            |> FSharp.Test.Compiler.withName "EditorAnalyzer"
+            |> FSharp.Test.Compiler.withOptions
+                [
+                    "-r:" + typeof<FSharp.Analyzers.AnalyzerExportAttribute>.Assembly.Location
+                    "-r:" + helper
+                ]
+            |> FSharp.Test.Compiler.compile
+            |> FSharp.Test.Compiler.Assertions.shouldSucceed
+            |> fun result -> result.Output.OutputPath.Value
+
+        System.IO.File.Copy(helper, System.IO.Path.Combine(System.IO.Path.GetDirectoryName analyzer, System.IO.Path.GetFileName helper))
+
+        this.getDiagnostics ("let a = \"\"", [| "--analyzer:" + analyzer |])
+        |> Seq.map (fun d -> $"{d.Id} {d.Severity} {d.Location.SourceSpan} {d.GetMessage()}")
+        |> Seq.sort
+        |> String.concat "\n"
+        |> Assert.shouldBeEqualWith "EDT0001 Warning [8..10) From helper\nEDT0002 Warning [8..10) From helper" "Analyzer findings"

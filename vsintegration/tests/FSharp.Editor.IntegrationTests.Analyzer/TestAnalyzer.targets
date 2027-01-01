@@ -1,0 +1,13 @@
+<Project>
+  <!-- Copies the test analyzer next to a VS integration test assembly; tests pass it to F# projects as an Analyzer item. -->
+  <ItemGroup>
+    <ProjectReference Include="$(MSBuildThisFileDirectory)FSharp.Editor.IntegrationTests.Analyzer.fsproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <Target Name="CopyTestAnalyzer" AfterTargets="Build">
+    <MSBuild Projects="$(MSBuildThisFileDirectory)FSharp.Editor.IntegrationTests.Analyzer.fsproj" Targets="GetTargetPath">
+      <Output TaskParameter="TargetOutputs" ItemName="_TestAnalyzer" />
+    </MSBuild>
+    <Copy SourceFiles="@(_TestAnalyzer)" DestinationFolder="$(TargetDir)TestAnalyzer" SkipUnchangedFiles="true" />
+  </Target>
+</Project>
