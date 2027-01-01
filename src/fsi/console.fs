@@ -244,7 +244,17 @@ type internal ReadLineConsole() =
     let mutable complete: (string option * string -> seq<string>) =
         fun (_s1, _s2) -> Seq.empty
 
+    [<VolatileField>]
+    let mutable ctrlCPressed = fun () -> false
+
+#if NETFRAMEWORK
+    let mutable pendingKey: ConsoleKeyInfo voption = ValueNone
+#endif
+
     member _.SetCompletionFunction f = complete <- f
+
+    /// ReadLine discards the input and returns null once this returns true.
+    member _.SetCtrlCPressed f = ctrlCPressed <- f
 
     /// Inset all inputs by this amount
     member _.Prompt = "> "
@@ -544,9 +554,47 @@ type internal ReadLineConsole() =
             current <- 0
             anchor.PlaceAt(x.Inset, 0)
 
-        let rec read () =
-            let key = Console.ReadKey true
+        let nextKey () =
+#if NETFRAMEWORK
+            // KeyAvailable drops Alt-synthesized characters here (https://github.com/dotnet/runtime/issues/102425),
+            // so Ctrl+C is noticed on the next key instead.
+            match pendingKey with
+            | ValueSome _ as key ->
+                pendingKey <- ValueNone
+                key
+            | ValueNone -> ValueSome(Console.ReadKey true)
+#else
+            while not (Console.KeyAvailable || ctrlCPressed ()) do
+                System.Threading.Thread.Sleep 20
 
+            if Console.KeyAvailable then
+                ValueSome(Console.ReadKey true)
+            else
+                ValueNone
+#endif
+
+        let rec read () =
+            let key = nextKey ()
+
+            if ctrlCPressed () then
+#if NETFRAMEWORK
+                // ReadKey waits through Ctrl+C, so this key was typed for the fresh prompt.
+                pendingKey <- key
+#else
+                // Keys read before Ctrl+C was noticed belong to the cancelled entry.
+                while Console.KeyAvailable do
+                    Console.ReadKey true |> ignore
+#endif
+
+                // The interrupt message goes to stderr, which may be redirected.
+                if Console.CursorLeft <> 0 then
+                    Console.WriteLine()
+
+                null
+            else
+                readKey key.Value
+
+        and readKey (key: ConsoleKeyInfo) =
             match key.Key with
             | ConsoleKey.Backspace ->
                 backspace ()

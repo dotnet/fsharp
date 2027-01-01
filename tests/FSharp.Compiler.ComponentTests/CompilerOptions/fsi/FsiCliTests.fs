@@ -348,3 +348,137 @@ printfn "RESULT_MARKER_18086_DEFAULT"
         let result = runFsiScript ["--quiet"] script
         assertFsiExitCode 0 result
         assertStdOutContains "hello from quiet script" result
+
+    // Issue #20590: Ctrl+C at the prompt discards the typed input.
+    // Session.Run() ends the process, so a child fsi hosts the session with a console reader fed from `inputs`:
+    // "<Ctrl+C>" calls Interrupt() and returns null, like fsi's console does;
+    // "<Ctrl+C, then>" calls Interrupt() and returns the next line, like a console racing a queued Enter;
+    // "<Ctrl+C when evaluating>" calls Interrupt() once the evaluated code sets AppDomain data "evaluating";
+    // "<Ctrl+C blocked on stderr, then>" calls Interrupt() on another thread, whose write to stderr blocks for a second,
+    // and returns the next line meanwhile.
+    // `cancelEntryOnCtrlC` opts in to the prompt cancellation fsi's own console uses.
+    let private runHostedConsoleSession (cancelEntryOnCtrlC: bool) (inputs: string list) =
+        let fcsPath = Path.Combine(Path.GetDirectoryName(TestFramework.initialConfig.FSI), "FSharp.Compiler.Service.dll")
+        let quote (s: string) = "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\""
+        let inputList = inputs |> List.map quote |> String.concat "; "
+        runFsiScript [] $"""
+#r @"{fcsPath}"
+open System
+open System.Collections.Concurrent
+open System.IO
+open System.Threading
+open FSharp.Compiler.Interactive.Shell
+
+let inputs = ConcurrentQueue<string>([ {inputList} ])
+let ctrlCHandlerInstalled = new ManualResetEventSlim()
+let stderrBlocked = new ManualResetEventSlim()
+let mutable blockStderr = false
+let mutable session = Unchecked.defaultof<FsiEvaluationSession>
+
+let blockOnce () =
+    if blockStderr then
+        blockStderr <- false
+        stderrBlocked.Set()
+        Thread.Sleep 1000
+
+let stderr =
+    {{ new TextWriter() with
+        member _.Encoding = Console.Error.Encoding
+        member _.Write(c: char) = blockOnce (); Console.Error.Write c
+        member _.Write(s: string) = blockOnce (); Console.Error.Write s }}
+
+Thread((fun () -> Thread.Sleep 60000; eprintfn "TIMEOUT"; exit 2), IsBackground = true).Start()
+
+let readLine () : string =
+    ctrlCHandlerInstalled.Wait()
+    match inputs.TryDequeue() with
+    | true, "<Ctrl+C>" -> session.Interrupt(); null
+    | true, "<Ctrl+C, then>" -> session.Interrupt(); inputs.TryDequeue() |> snd
+    | true, "<Ctrl+C when evaluating>" ->
+        Thread((fun () ->
+            SpinWait.SpinUntil(fun () -> AppDomain.CurrentDomain.GetData "evaluating" <> null)
+            session.Interrupt()), IsBackground = true).Start()
+        inputs.TryDequeue() |> snd
+    | true, "<Ctrl+C blocked on stderr, then>" ->
+        blockStderr <- true
+        Thread((fun () -> session.Interrupt()), IsBackground = true).Start()
+        stderrBlocked.Wait()
+        inputs.TryDequeue() |> snd
+    | true, line -> line
+    | _ -> null
+
+let d = FsiEvaluationSession.GetDefaultConfiguration()
+let config =
+    {{ new FsiEvaluationSessionHostConfig() with
+        member _.FormatProvider = d.FormatProvider
+        member _.FloatingPointFormat = d.FloatingPointFormat
+        member _.AddedPrinters = d.AddedPrinters
+        member _.ShowDeclarationValues = d.ShowDeclarationValues
+        member _.ShowIEnumerable = d.ShowIEnumerable
+        member _.ShowProperties = d.ShowProperties
+        member _.PrintSize = d.PrintSize
+        member _.PrintDepth = d.PrintDepth
+        member _.PrintWidth = d.PrintWidth
+        member _.PrintLength = d.PrintLength
+        member _.ReportUserCommandLineArgs args = d.ReportUserCommandLineArgs args
+        member _.StartServer name = d.StartServer name
+        member _.EventLoopRun() = ctrlCHandlerInstalled.Set(); d.EventLoopRun()
+        member _.EventLoopInvoke f = d.EventLoopInvoke f
+        member _.EventLoopScheduleRestart() = d.EventLoopScheduleRestart()
+        member _.UseFsiAuxLib = d.UseFsiAuxLib
+        member _.GetOptionalConsoleReadLine _ = Some readLine }}
+
+let reader = {{ new StringReader("") with member _.Peek() = int ' ' }}
+session <- FsiEvaluationSession.Create(config, [| "fsi.exe"; "--nologo" |], reader, Console.Out, stderr)
+if {(if cancelEntryOnCtrlC then "true" else "false")} then
+    match typeof<FsiEvaluationSession>.GetProperty("CancelEntryOnCtrlC", Reflection.BindingFlags.NonPublic ||| Reflection.BindingFlags.Instance) with
+    | null -> ()
+    | p -> p.SetValue(session, true)
+session.Run()
+"""
+
+    [<TheoryForNETCOREAPP>]
+    [<InlineData(false)>]
+    [<InlineData(true)>]
+    let ``Issue 20590 - Ctrl+C at the prompt discards the unfinished entry`` (ctrlCRacesFirstLine: bool) =
+        let result =
+            runHostedConsoleSession true [
+                // The first line is read before the first interaction starts.
+                if ctrlCRacesFirstLine then
+                    "<Ctrl+C, then>"
+                    "printfn \"should not run\";;"
+                else
+                    "<Ctrl+C>"
+                "<Ctrl+C when evaluating>"
+                "System.AppDomain.CurrentDomain.SetData(\"evaluating\", true); while true do ();;"
+                "printfn \"ok after interrupted evaluation\";;"
+                "abcd"
+                "<Ctrl+C>"
+                "let x ="
+                "<Ctrl+C>"
+                "let = $\"{(" // syntax error: recovery reads on, inside an interpolation
+                "<Ctrl+C>"
+                "let = 0;; printfn \"ok after syntax error\";;"
+                "<Ctrl+C, then>"
+                "printfn \"should not run\";;"
+                "let y ="
+                "<Ctrl+C, then>"
+                "printfn \"should not run\";;"
+                "<Ctrl+C blocked on stderr, then>"
+                "printfn \"should not run\";;"
+                "1+1;;"
+            ]
+        // The input then ends, which still ends the session with exit code 1.
+        assertFsiExitCode 1 result
+        assertStdOutContains "ok after interrupted evaluation" result
+        assertStdOutContains "ok after syntax error" result
+        assertStdOutContains "val it: int = 2" result
+        Assert.DoesNotContain("FS0039", result.StdOut + result.StdErr)
+        Assert.DoesNotContain("FS0058", result.StdOut + result.StdErr)
+        Assert.DoesNotContain("should not run", result.StdOut)
+
+    [<FactForNETCOREAPP>]
+    let ``Issue 20590 - a host's line read across Interrupt() still runs`` () =
+        let result = runHostedConsoleSession false [ "<Ctrl+C, then>"; "printfn \"host line runs\";;" ]
+        assertFsiExitCode 1 result
+        assertStdOutContains "host line runs" result

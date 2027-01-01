@@ -163,6 +163,12 @@ type FsiEvaluationSession =
     /// A host calls this to request an interrupt on the evaluation thread.
     member Interrupt: unit -> unit
 
+    /// Set by Ctrl+C; cleared once the interrupt has been handled.
+    member internal CtrlCPressedAtPrompt: bool
+
+    /// Ctrl+C at the prompt abandons the unfinished entry; set by fsi's own key-reading console.
+    member internal CancelEntryOnCtrlC: bool with get, set
+
     /// A host calls this to get the completions for a long identifier, e.g. in the console
     ///
     /// Due to a current limitation, it is not fully thread-safe to run this operation concurrently with evaluation triggered

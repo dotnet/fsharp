@@ -3249,7 +3249,10 @@ type internal FsiInterruptControllerKillerThreadRequest =
 type internal FsiInterruptController
     (fsiOptions: FsiCommandLineOptions, controlledExecution: ControlledExecution, fsiConsoleOutput: FsiConsoleOutput) =
 
+    [<VolatileField>]
     let mutable stdinInterruptState = StdinNormal
+
+    let interruptMessageLock = obj ()
     let CTRL_C = 0
     let mutable interruptAllowed = InterruptIgnored
     let mutable killThreadRequest = NoRequest
@@ -3271,6 +3274,11 @@ type internal FsiInterruptController
         with get () = stdinInterruptState
         and set v = stdinInterruptState <- v
 
+    /// Once true, also waits until the interrupt message is written, so a fresh prompt follows it.
+    member _.CtrlCPressedAtPrompt =
+        stdinInterruptState = StdinEOFPermittedBecauseCtrlCRecentlyPressed
+        && lock interruptMessageLock (fun () -> true)
+
     member _.ClearInterruptRequest() = killThreadRequest <- NoRequest
 
     member _.InterruptAllowed
@@ -3291,9 +3299,11 @@ type internal FsiInterruptController
         // Fsi Interrupt handler
         let raiseCtrlC () =
             use _scope = SetCurrentUICultureForThread fsiOptions.FsiLCID
-            fprintf fsiConsoleOutput.Error "%s" (FSIstrings.SR.fsiInterrupt ())
 
-            stdinInterruptState <- StdinEOFPermittedBecauseCtrlCRecentlyPressed
+            // Publish before the write, which may block.
+            lock interruptMessageLock (fun () ->
+                stdinInterruptState <- StdinEOFPermittedBecauseCtrlCRecentlyPressed
+                fprintf fsiConsoleOutput.Error "%s" (FSIstrings.SR.fsiInterrupt ()))
 
             if interruptAllowed = InterruptCanRaiseException then
                 killThreadRequest <- ThreadAbortRequest
@@ -3634,8 +3644,12 @@ type FsiStdinLexerProvider
         fsiConsoleInput: FsiConsoleInput,
         fsiConsoleOutput: FsiConsoleOutput,
         fsiOptions: FsiCommandLineOptions,
+        fsiInterruptController: FsiInterruptController,
         lexResourceManager: LexResourceManager
     ) =
+
+    [<VolatileField>]
+    let mutable cancelEntryOnCtrlC = false
 
     let LexbufFromLineReader (fsiStdinSyphon: FsiStdinSyphon) (readF: unit -> string | null) =
         UnicodeLexing.FunctionAsLexbuf(
@@ -3708,10 +3722,22 @@ type FsiStdinLexerProvider
         let lexbuf =
             match fsiConsoleInput.TryGetConsole() with
             | Some console when fsiOptions.EnableConsoleKeyProcessing && not fsiOptions.UseServerPrompt ->
-                LexbufFromLineReader fsiStdinSyphon (fun () ->
-                    match fsiConsoleInput.TryGetFirstLine() with
-                    | Some firstLine -> firstLine
-                    | None -> console ())
+                let rec lexbuf: UnicodeLexing.Lexbuf =
+                    LexbufFromLineReader fsiStdinSyphon (fun () ->
+                        let line =
+                            match fsiConsoleInput.TryGetFirstLine() with
+                            | Some firstLine -> firstLine
+                            | None -> console ()
+
+                        // Ctrl+C at the prompt, even one racing a returned line: abandon the unfinished interaction.
+                        // The stdin loop then sees the end of this lexbuf and continues with a fresh lexer.
+                        if cancelEntryOnCtrlC && fsiInterruptController.CtrlCPressedAtPrompt then
+                            lexbuf.IsPastEndOfStream <- true
+                            raise StopProcessing
+
+                        line)
+
+                lexbuf
             | _ -> LexbufFromLineReader fsiStdinSyphon (fun () -> fsiConsoleInput.In.ReadLine() |> removeZeroCharsFromString)
 
         fsiStdinSyphon.Reset()
@@ -3730,6 +3756,15 @@ type FsiStdinLexerProvider
         CreateLexerForLexBuffer(sourceFileName, lexbuf, diagnosticsLogger)
 
     member _.ConsoleInput = fsiConsoleInput
+
+    /// Set by fsi's own key-reading console: Ctrl+C at the prompt then abandons the unfinished entry.
+    member _.CancelEntryOnCtrlC
+        with get () =
+            cancelEntryOnCtrlC
+            && fsiConsoleInput.TryGetConsole().IsSome
+            && fsiOptions.EnableConsoleKeyProcessing
+            && not fsiOptions.UseServerPrompt
+        and set v = cancelEntryOnCtrlC <- v
 
     member _.CreateBufferLexer(sourceFileName, lexbuf, diagnosticsLogger) =
         CreateLexerForLexBuffer(sourceFileName, lexbuf, diagnosticsLogger)
@@ -4289,7 +4324,6 @@ type FsiInteractionProcessor
             istate, stepStatus
 
         else
-
             fsiConsolePrompt.Print()
 
             istate
@@ -4310,6 +4344,14 @@ type FsiInteractionProcessor
                     istate
                     |> runCodeOnMainThread (fun ctok istate ->
                         ExecuteParsedInteractionOnMainThread(ctok, diagnosticsLogger, action, istate, cancellationToken))
+
+                // When the prompt cancels entries, a Ctrl+C that interrupted this evaluation must not cancel the next one.
+                // One that cancelled this entry ended the lexbuf, and is acknowledged at its end.
+                if
+                    fsiStdinLexerProvider.CancelEntryOnCtrlC
+                    && not tokenizer.LexBuffer.IsPastEndOfStream
+                then
+                    fsiInterruptController.FsiInterruptStdinState <- StdinNormal
 
                 if progress then
                     fprintfn fsiConsoleOutput.Out "Just called runCodeOnMainThread, res = %O..." res
@@ -4906,7 +4948,15 @@ type FsiEvaluationSession
     let initialInteractiveState = fsiDynamicCompiler.GetInitialInteractiveState()
 
     let fsiStdinLexerProvider =
-        FsiStdinLexerProvider(tcConfigB, fsiStdinSyphon, fsiConsoleInput, fsiConsoleOutput, fsiOptions, lexResourceManager)
+        FsiStdinLexerProvider(
+            tcConfigB,
+            fsiStdinSyphon,
+            fsiConsoleInput,
+            fsiConsoleOutput,
+            fsiOptions,
+            fsiInterruptController,
+            lexResourceManager
+        )
 
     let fsiInteractionProcessor =
         FsiInteractionProcessor(
@@ -4965,6 +5015,12 @@ type FsiEvaluationSession
     /// Load the dummy interaction, load the initial files, and,
     /// if interacting, start the background thread to read the standard input.
     member _.Interrupt() = fsiInterruptController.Interrupt()
+
+    member internal _.CtrlCPressedAtPrompt = fsiInterruptController.CtrlCPressedAtPrompt
+
+    member internal _.CancelEntryOnCtrlC
+        with get () = fsiStdinLexerProvider.CancelEntryOnCtrlC
+        and set v = fsiStdinLexerProvider.CancelEntryOnCtrlC <- v
 
     /// A host calls this to get the completions for a long identifier, e.g. in the console
     member _.GetCompletions(longIdent) =
