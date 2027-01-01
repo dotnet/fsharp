@@ -2,6 +2,8 @@
 
 open System
 open FSharp.Compiler.Interactive.Shell
+open FSharp.Compiler.Symbols
+open FSharp.Test.Compiler
 open FSharp.Test
 open Xunit
 
@@ -22,6 +24,49 @@ module FsiTests =
 
         let fsiConfig = FsiEvaluationSession.GetDefaultConfiguration()
         FsiEvaluationSession.Create(fsiConfig, allArgs, stdin, stdout, stderr, collectible = true)
+
+    [<Fact>]
+    let ``An existing FSharpType resolves after FSI references its assembly`` () =
+        let directory = TestFramework.createTemporaryDirectory()
+
+        let compileLibrary name source references =
+            let result =
+                FSharp source
+                |> asLibrary
+                |> withName name
+                |> withOutputDirectory (Some(directory.CreateSubdirectory(name)))
+                |> withOptions references
+                |> compile
+                |> shouldSucceed
+
+            result.OutputPath |> Option.defaultWith (fun () -> failwith $"No output for {name}")
+
+        let bPath = compileLibrary "FsiTypeResolutionB" "module B\ntype T = { X: int }" []
+
+        let aPath =
+            compileLibrary "FsiTypeResolutionA" "module A\nlet v: B.T = { X = 1 }" [ "-r:" + bPath ]
+
+        let reference path = "#r @\"" + path + "\""
+        use fsiSession = createFsiSession false
+
+        fsiSession.EvalInteraction(reference aPath)
+        let _, check, _ = fsiSession.ParseAndCheckInteraction "let w = A.v"
+
+        let value =
+            check.GetAllUsesOfAllSymbolsInFile()
+            |> Seq.pick (fun usage ->
+                match usage.Symbol with
+                | :? FSharpMemberOrFunctionOrValue as value when value.DisplayName = "v" -> Some value
+                | _ -> None)
+
+        let ty = value.FullType
+        Assert.True(ty.IsUnresolved)
+        Assert.False(ty.HasTypeDefinition)
+
+        fsiSession.EvalInteraction(reference bPath)
+        Assert.False(ty.IsUnresolved)
+        Assert.True(ty.HasTypeDefinition)
+        Assert.Equal("T", ty.TypeDefinition.DisplayName)
 
     [<Fact>]
     let ``No bound values at the start of FSI session`` () =
