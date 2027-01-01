@@ -491,7 +491,13 @@ type XmlDocumentationInfo private (tryGetXmlDocument: unit -> XmlDocument option
                 | _ -> None)
 
     member _.TryGetXmlDocBySig(xmlDocSig: string) =
-        tryGetSummaryNode xmlDocSig
+        let node =
+            match tryGetSummaryNode xmlDocSig, xmlDocSig.IndexOf '~' with
+            // Files written by older F# compilers lack the '~ReturnType' suffix.
+            | None, suffixStart when suffixStart > 0 -> tryGetSummaryNode (xmlDocSig.Substring(0, suffixStart))
+            | node, _ -> node
+
+        node
         |> Option.map (fun node ->
             let childNodes = node.ChildNodes
             let lines = Array.zeroCreate childNodes.Count

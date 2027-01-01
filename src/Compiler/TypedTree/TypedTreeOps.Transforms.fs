@@ -140,7 +140,26 @@ module internal XmlDocSignatures =
         else
             !!path + "." + name
 
-    let XmlDocSigOfVal g full path (v: Val) =
+    let IsConversionOpName name =
+        name = "op_Explicit" || name = "op_Implicit" || name = "op_CheckedExplicit"
+
+    let XmlDocRetTyEnc g (gtpsType, gtpsMethod) retTy =
+        match retTy with
+        | Some ty -> "~" + typeEnc g (gtpsType, gtpsMethod) ty
+        | None -> ""
+
+    [<Struct; NoEquality; NoComparison>]
+    type private XmlDocSigParts =
+        {
+            BaseSig: string
+            Prefix: string
+            Name: string
+            Typars: Typars * Typars
+            ParamCount: int
+            RetTy: TType option
+        }
+
+    let private xmlDocSigParts g full path (v: Val) =
         let parentTypars, methTypars, cxs, argInfos, retTy, prefix, path, name =
 
             // CLEANUP: this is one of several code paths that treat module values and members
@@ -198,11 +217,11 @@ module internal XmlDocSignatures =
                 [], tps, witnessInfos, argInfos, retTy, prefix, path, name
 
         let witnessArgTys = GenWitnessTys g cxs
-        let argTys = argInfos |> List.concat |> List.map fst
+        let paramTys = argInfos |> List.concat |> List.map fst
 
         let argTys =
             witnessArgTys
-            @ argTys
+            @ paramTys
             @ (match retTy with
                | Some t when full -> [ t ]
                | _ -> [])
@@ -210,7 +229,68 @@ module internal XmlDocSignatures =
         let args = XmlDocArgsEnc g (parentTypars, methTypars) argTys
         let arity = List.length methTypars
         let genArity = if arity = 0 then "" else sprintf "``%d" arity
-        prefix + prependPath path name + genArity + args
+
+        {
+            BaseSig = prefix + prependPath path name + genArity + args
+            Prefix = prefix
+            Name = name
+            Typars = (parentTypars, methTypars)
+            ParamCount = paramTys.Length
+            RetTy = retTy
+        }
+
+    /// Per declaring entity, the path-less method IDs shared by members with different return types.
+    let private returnTypeCollisions =
+        System.Runtime.CompilerServices.ConditionalWeakTable<Entity, HashSet<string>>()
+
+    // Computed once per entity: pairwise checks are quadratic, and types can have thousands of same-name overloads.
+    let private collidingSigsOf g (entity: Entity) =
+        let vals =
+            if entity.IsModuleOrNamespace then
+                entity.ModuleOrNamespaceType.AllValsAndMembers
+                |> Seq.filter (fun v -> not v.IsIntrinsicMember)
+            else
+                entity.MembersOfFSharpTyconSorted |> Seq.map _.Deref
+
+        let firstBySig = Dictionary<string, Val>(StringComparer.Ordinal)
+        let colliding = HashSet<string>(StringComparer.Ordinal)
+
+        let retTyEncOf v =
+            let p = xmlDocSigParts g false "" v
+            XmlDocRetTyEnc g p.Typars p.RetTy
+
+        for v in vals do
+            let p = xmlDocSigParts g false "" v
+
+            if p.Prefix = "M:" then
+                match firstBySig.TryGetValue p.BaseSig with
+                | true, first ->
+                    if not (colliding.Contains p.BaseSig) && retTyEncOf first <> retTyEncOf v then
+                        colliding.Add p.BaseSig |> ignore
+                | false, _ -> firstBySig[p.BaseSig] <- v
+
+        colliding
+
+    let private isReturnTypeOverload g (v: Val) =
+        match v.TryDeclaringEntity with
+        | Parent eref ->
+            returnTypeCollisions.GetValue(eref.Deref, fun entity -> collidingSigsOf g entity).Contains (xmlDocSigParts g false "" v).BaseSig
+        | ParentNone -> false
+
+    let XmlDocSigOfVal g full path (v: Val) =
+        let p = xmlDocSigParts g full path v
+
+        // Must agree with GetXmlDocSigOfMethInfo, which applies the C# conversion operator rule to IL methods.
+        let isConversionOp =
+            IsConversionOpName p.Name
+            && not v.IsInstanceMember
+            && (snd p.Typars).IsEmpty
+            && p.ParamCount = 1
+
+        if not full && p.Prefix = "M:" && (isConversionOp || isReturnTypeOverload g v) then
+            p.BaseSig + XmlDocRetTyEnc g p.Typars p.RetTy
+        else
+            p.BaseSig
 
     let BuildXmlDocSig prefix path = prefix + List.fold prependPath "" path
 
