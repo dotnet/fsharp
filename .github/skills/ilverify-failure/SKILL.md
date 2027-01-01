@@ -15,7 +15,6 @@ Changes that only shift IL byte offsets (`[offset 0x...]`) — for example addin
 ```bash
 TEST_UPDATE_BSL=1 pwsh tests/ILVerify/ilverify.ps1
 ```
-Or use the `/run ilverify` PR comment command to update baselines via CI.
 
 ## Baselines Location
 `tests/ILVerify/*.bsl`
