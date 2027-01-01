@@ -482,7 +482,7 @@ module Impl =
     /// Checking accessibility that arise from different compilations needs more care - this is a duplicate of the F# compiler code for this case
     let checkForCrossProjectAccessibility (ilg: ILGlobals) (thisCcu2:CcuThunk, ad2) (thisCcu1, taccess1) =
         match ad2 with
-        | AccessibleFrom(cpaths2, _) ->
+        | AccessibleFrom(cpaths2, _, _) ->
             let nameOfScoRef (thisCcu:CcuThunk) scoref =
                 match scoref with
                 | ILScopeRef.Local -> thisCcu.AssemblyName

@@ -9,15 +9,11 @@ if ($LASTEXITCODE -ne 0)
     Write-Error "${build_output}" -ErrorAction Stop
 }
 
-$process = Start-Process `
-    -FilePath $(Join-Path $PSScriptRoot bin\release\net9.0\win-x64\publish\Equality.exe) `
-    -Wait `
-    -NoNewWindow `
-    -PassThru `
-    -RedirectStandardOutput $(Join-Path $PSScriptRoot output.txt)
+# Invoke directly: Start-Process -Wait -PassThru intermittently throws "process has exited" on Windows PowerShell.
+$output = & $(Join-Path $PSScriptRoot bin\release\net9.0\win-x64\publish\Equality.exe)
+$output | Set-Content $(Join-Path $PSScriptRoot output.txt)
 
 # Checking that the test passed
-$output = Get-Content $(Join-Path $PSScriptRoot output.txt)
 $expected = "All tests passed"
 if ($LASTEXITCODE -ne 0)
 {
