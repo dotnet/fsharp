@@ -162,6 +162,18 @@ module MultiEmit =
             """if B.v <> 9.3 then failwith $"9: Failed {A.v} <> 9.3" """
         |] |> Seq.iter(fun item -> item |> scriptIt)
 
+    [<Theory>]
+    [<InlineData(true)>]
+    [<InlineData(false)>]
+    let ``Quotations naming constructors evaluate in script`` (useMultiEmit) =
+        let args : string array = [| if useMultiEmit then "--multiemit+" else "--multiemit-"|]
+        use session = new FSharpScript(additionalArgs=args)
+        let result, errors = session.Eval("<@ System.Text.StringBuilder() @>.ToString()")
+        Assert.Empty(errors)
+        match result with
+        | Ok _ -> ()
+        | r -> Assert.Fail($"%A{r}")
+
     // https://github.com/dotnet/fsharp/issues/12386
     // The bug manifests when the SRTP-constrained inline function is defined in one FSI submission
     // and called in a separate submission. Single-unit compilation works fine.

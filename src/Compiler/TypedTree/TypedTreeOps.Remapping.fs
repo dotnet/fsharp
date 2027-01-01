@@ -1931,9 +1931,26 @@ module internal ExprRemapping =
         let bodyTyR = remapType tmenv bodyTy
         Expr.Lambda(newUnique (), ctorThisValOptR, baseValOptR, vsR, bodyR, m, bodyTyR)
 
+    and remapQuotedMember (tmenv: Remap) quotedMember =
+        match quotedMember with
+        | QuotedMember.Val(vref, tyargs, hasWitnesses) -> QuotedMember.Val(remapValRef tmenv vref, remapTypes tmenv tyargs, hasWitnesses)
+        | QuotedMember.ILMethod(ilMethRef, isStruct, enclTypeInst, methInst) ->
+            QuotedMember.ILMethod(ilMethRef, isStruct, remapTypes tmenv enclTypeInst, remapTypes tmenv methInst)
+        | QuotedMember.ILField(fspec, enclTypeInst) -> QuotedMember.ILField(fspec, remapTypes tmenv enclTypeInst)
+        | QuotedMember.RecdField(rfref, tyargs, isSet) ->
+            QuotedMember.RecdField(remapRecdFieldRef tmenv.tyconRefRemap rfref, remapTypes tmenv tyargs, isSet)
+        | QuotedMember.Recd(tcref, tyargs) -> QuotedMember.Recd(remapTyconRef tmenv.tyconRefRemap tcref, remapTypes tmenv tyargs)
+        | QuotedMember.AnonRecd(anonInfo, tyargs) -> QuotedMember.AnonRecd(anonInfo, remapTypes tmenv tyargs)
+        | QuotedMember.UnionCase(ucref, tyargs) ->
+            QuotedMember.UnionCase(remapUnionCaseRef tmenv.tyconRefRemap ucref, remapTypes tmenv tyargs)
+        | QuotedMember.Exn tcref -> QuotedMember.Exn(remapTyconRef tmenv.tyconRefRemap tcref)
+
     and remapQuoteExpr (ctxt: RemapContext) (compgen: ValCopyFlag) (tmenv: Remap) (a, dataCell, isFromQueryExpression, m, ty) =
-        let doData (typeDefs, argTypes, argExprs, res) =
-            (typeDefs, remapTypesAux tmenv argTypes, remapExprs ctxt compgen tmenv argExprs, res)
+        let doData ((typeDefs, quotedMembers), argTypes, argExprs, res) =
+            ((typeDefs, List.map (remapQuotedMember tmenv) quotedMembers),
+             remapTypesAux tmenv argTypes,
+             remapExprs ctxt compgen tmenv argExprs,
+             res)
 
         let data' =
             match dataCell.Value with

@@ -9401,6 +9401,13 @@ let main _ =
     ClassWithEvents.testWithEventClass ()
     testLazySimple ()
     testSeqWithTryFinally ()
+#if STANDALONE
+    // The reflected definitions resource names FSharp.Core, which --standalone merges away
+    let excludedQuotations = [ "reflected definition"; "reflected static constructor" ]
+#else
+    let excludedQuotations = []
+#endif
+    for failure in QuotationTests.run excludedQuotations do report_failure failure
 
     match !failures with
     | [] ->

@@ -1,0 +1,7 @@
+<Project>
+  <!-- Stops the crawl so the SDK's own F# compiler builds this library, as it would a library built before the compiler under test.
+       This holds only while global.json pins an SDK whose compiler does not yet keep the Tags class through union constructor attributes. -->
+  <PropertyGroup>
+    <ImportDirectoryPackagesProps>false</ImportDirectoryPackagesProps>
+  </PropertyGroup>
+</Project>

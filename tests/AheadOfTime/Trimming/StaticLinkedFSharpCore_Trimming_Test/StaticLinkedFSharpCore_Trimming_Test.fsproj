@@ -8,6 +8,7 @@
     <NoWarn>3879</NoWarn>
     <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
     <OtherFlags>--standalone</OtherFlags>
+    <DefineConstants>$(DefineConstants);STANDALONE</DefineConstants>
   </PropertyGroup>
 
   <PropertyGroup>
@@ -26,7 +27,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\QuotationTests.fs" />
     <Compile Include="..\Program.fs" />
+    <ProjectReference Include="..\QuotationLibrary\QuotationLibrary.fsproj" />
+    <ProjectReference Include="..\OldCompilerQuotationLibrary\OldCompilerQuotationLibrary.fsproj" />
   </ItemGroup>
 
   <Import Project="$(MSBuildThisFileDirectory)../../../../eng/Versions.props" />

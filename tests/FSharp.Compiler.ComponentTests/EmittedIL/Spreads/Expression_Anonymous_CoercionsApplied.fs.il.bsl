@@ -49,7 +49,7 @@
     .method public specialname rtspecialname instance void  .ctor(int32 item) cil managed
     {
       .custom instance void [runtime]System.Diagnostics.CodeAnalysis.DynamicDependencyAttribute::.ctor(valuetype [runtime]System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes,
-                                                                                                              class [runtime]System.Type) = ( 01 00 60 06 00 00 27 45 78 70 72 65 73 73 69 6F   
+                                                                                                              class [runtime]System.Type) = ( 01 00 E0 07 00 00 27 45 78 70 72 65 73 73 69 6F   
                                                                                                                                                      6E 5F 41 6E 6F 6E 79 6D 6F 75 73 5F 43 6F 65 72   
                                                                                                                                                      63 69 6F 6E 73 41 70 70 6C 69 65 64 2B 54 00 00 ) 
       .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 
@@ -158,7 +158,7 @@
     .method public specialname rtspecialname instance void  .ctor(int32 item) cil managed
     {
       .custom instance void [runtime]System.Diagnostics.CodeAnalysis.DynamicDependencyAttribute::.ctor(valuetype [runtime]System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes,
-                                                                                                              class [runtime]System.Type) = ( 01 00 60 06 00 00 27 45 78 70 72 65 73 73 69 6F   
+                                                                                                              class [runtime]System.Type) = ( 01 00 E0 07 00 00 27 45 78 70 72 65 73 73 69 6F   
                                                                                                                                                      6E 5F 41 6E 6F 6E 79 6D 6F 75 73 5F 43 6F 65 72   
                                                                                                                                                      63 69 6F 6E 73 41 70 70 6C 69 65 64 2B 55 00 00 ) 
       .custom instance void [runtime]System.Runtime.CompilerServices.CompilerGeneratedAttribute::.ctor() = ( 01 00 00 00 ) 

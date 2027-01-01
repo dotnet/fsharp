@@ -1976,7 +1976,7 @@ module Patterns =
                 let args = List.map (fun e -> e env) args
 
                 let a =
-                    match a with
+                    match a () with
                     | Unique v -> v
                     | Ambiguous f ->
                         let argTys = List.map typeOf args
@@ -2030,9 +2030,7 @@ module Patterns =
         let case, i = u_tup2 u_UnionCaseInfo u_int st
         (fun tyargs -> getUnionCaseInfoField (case tyargs, i))
 
-    and u_ModuleDefn witnessInfo st =
-        let ty, nm, isProp = u_tup3 u_NamedType u_string u_bool st
-
+    and bindModuleDefn witnessInfo (ty, nm, isProp) =
         if isProp then
             Unique(StaticPropGetOp(bindModuleProperty (ty, nm)))
         else
@@ -2077,39 +2075,45 @@ module Patterns =
     and u_CtorInfoData st =
         u_tup2 u_NamedType u_dtypes st
 
-    and u_MethodBase st =
+    /// Reads a method and returns a function that binds it
+    and u_MethodBase st : unit -> MethodBase =
         let tag = u_byte_as_int st
 
         match tag with
         | 0 ->
-            match u_ModuleDefn None st with
-            | Unique(StaticMethodCallOp minfo) -> (minfo :> MethodBase)
-            | Unique(StaticPropGetOp pinfo) -> (pinfo.GetGetMethod true :> MethodBase)
-            | Ambiguous _ -> raise (AmbiguousMatchException())
-            | _ -> failwith "unreachable"
+            let data = u_tup3 u_NamedType u_string u_bool st
+
+            fun () ->
+                match bindModuleDefn None data with
+                | Unique(StaticMethodCallOp minfo) -> (minfo :> MethodBase)
+                | Unique(StaticPropGetOp pinfo) -> (pinfo.GetGetMethod true :> MethodBase)
+                | Ambiguous _ -> raise (AmbiguousMatchException())
+                | _ -> failwith "unreachable"
         | 1 ->
             let genericType, _, _, methName, _ as data = u_MethodInfoData st
 
-            if methName = ".cctor" then
-                let cinfo = bindGenericCctor genericType
-                (cinfo :> MethodBase)
-            else
-                let minfo = bindGenericMeth (ValueNone, data)
-                (minfo :> MethodBase)
+            fun () ->
+                if methName = ".cctor" then
+                    let cinfo = bindGenericCctor genericType
+                    (cinfo :> MethodBase)
+                else
+                    let minfo = bindGenericMeth (ValueNone, data)
+                    (minfo :> MethodBase)
         | 2 ->
             let data = u_CtorInfoData st
-            let cinfo = bindGenericCtor data
-            (cinfo :> MethodBase)
+            fun () -> (bindGenericCtor data :> MethodBase)
         | 3 ->
             let methNameW = u_string st
             let nWitnesses = u_int st
+            let data = u_tup3 u_NamedType u_string u_bool st
 
-            match u_ModuleDefn (Some(methNameW, nWitnesses)) st with
-            | Unique(StaticMethodCallOp(minfo)) -> (minfo :> MethodBase)
-            | Unique(StaticMethodCallWOp(_minfo, minfoW, _)) -> (minfoW :> MethodBase)
-            | Unique(StaticPropGetOp(pinfo)) -> (pinfo.GetGetMethod(true) :> MethodBase)
-            | Ambiguous _ -> raise (AmbiguousMatchException())
-            | _ -> failwith "unreachable"
+            fun () ->
+                match bindModuleDefn (Some(methNameW, nWitnesses)) data with
+                | Unique(StaticMethodCallOp(minfo)) -> (minfo :> MethodBase)
+                | Unique(StaticMethodCallWOp(_minfo, minfoW, _)) -> (minfoW :> MethodBase)
+                | Unique(StaticPropGetOp(pinfo)) -> (pinfo.GetGetMethod(true) :> MethodBase)
+                | Ambiguous _ -> raise (AmbiguousMatchException())
+                | _ -> failwith "unreachable"
         | _ -> failwith "u_MethodBase"
 
     and instModuleDefnOp r tyargs _ =
@@ -2120,20 +2124,29 @@ module Patterns =
         // OK to throw away the tyargs here since this only non-generic values in modules get represented by static properties
         | x -> x
 
+    /// Reads an operator and returns a function that binds it. Module functions bind when the expression is built,
+    /// so the unused reflected definitions in a resource need not bind.
     and u_constSpec st =
         let tag = u_byte_as_int st
 
-        if tag = 1 then
-            match u_ModuleDefn None st with
-            | Unique r -> Unique(instModuleDefnOp r)
-            | Ambiguous f -> Ambiguous(fun argTypes tyargs -> instModuleDefnOp (f argTypes tyargs) tyargs)
-        elif tag = 51 then
-            let nmW = u_string st
-            let nWitnesses = u_int st
+        if tag = 1 || tag = 51 then
+            let witnessInfo =
+                if tag = 51 then
+                    let nmW = u_string st
+                    let nWitnesses = u_int st
+                    Some(nmW, nWitnesses)
+                else
+                    None
 
-            match u_ModuleDefn (Some(nmW, nWitnesses)) st with
-            | Unique r -> Unique(instModuleDefnOp r)
-            | Ambiguous f -> Ambiguous(fun argTypes tyargs -> instModuleDefnOp (f argTypes tyargs) tyargs)
+            let data = u_tup3 u_NamedType u_string u_bool st
+
+            let result =
+                lazy
+                    (match bindModuleDefn witnessInfo data with
+                     | Unique r -> Unique(instModuleDefnOp r)
+                     | Ambiguous f -> Ambiguous(fun argTypes tyargs -> instModuleDefnOp (f argTypes tyargs) tyargs))
+
+            fun () -> result.Value
         else
             let constSpec =
                 match tag with
@@ -2248,11 +2261,18 @@ module Patterns =
                 // 51 taken above
                 | _ -> failwith ("u_constSpec, unrecognized tag " + string tag)
 
-            Unique constSpec
+            let result = Unique constSpec
+            fun () -> result
 
-    let u_ReflectedDefinition = u_tup2 u_MethodBase u_Expr
-
-    let u_ReflectedDefinitions = u_list u_ReflectedDefinition
+    let u_ReflectedDefinitions st =
+        u_list (u_tup2 u_MethodBase u_Expr) st
+        |> List.choose (fun (bindMethodBase, expr) ->
+            // Trimming removes the methods of unused reflected definitions, but not their entries
+            try
+                Some(bindMethodBase (), expr)
+            with
+            | :? InvalidOperationException
+            | :? ArgumentNullException -> None)
 
     let unpickleExpr (localType: Type) referencedTypes bytes =
         unpickleObj localType.Assembly referencedTypes u_Expr bytes
