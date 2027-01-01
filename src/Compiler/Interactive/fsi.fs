@@ -3698,10 +3698,15 @@ type FsiStdinLexerProvider
         let lexargs =
             mkLexargs (tcConfigB.conditionalDefines, lexResourceManager, [], diagnosticsLogger, PathMap.empty, applyLineDirectives)
 
-        let tokenizer =
-            LexFilter.LexFilter(tcConfigB.compilingFSharpCore, Lexer.token lexargs skip, lexbuf, tcConfigB.tokenize = TokenizeOption.Debug)
+        // ';;' ends an interaction: drop any interpolated-string nesting left open by an erroneous one.
+        let token lexbuf =
+            match Lexer.token lexargs skip lexbuf with
+            | Parser.SEMICOLON_SEMICOLON as tok ->
+                lexargs.stringNest <- []
+                tok
+            | tok -> tok
 
-        tokenizer
+        LexFilter.LexFilter(tcConfigB.compilingFSharpCore, token, lexbuf, tcConfigB.tokenize = TokenizeOption.Debug)
 
     // Create a new lexer to read stdin
     member _.CreateStdinLexer diagnosticsLogger =

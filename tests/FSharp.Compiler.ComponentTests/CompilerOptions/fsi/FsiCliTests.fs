@@ -348,3 +348,15 @@ printfn "RESULT_MARKER_18086_DEFAULT"
         let result = runFsiScript ["--quiet"] script
         assertFsiExitCode 0 result
         assertStdOutContains "hello from quiet script" result
+
+    // https://github.com/dotnet/fsharp/issues/14160
+    [<InlineData("$\"{\";;")>]
+    [<InlineData("$\"\"\"{1 ;;")>]
+    [<InlineData("$@\"{\";;")>]
+    [<InlineData("$\"{1}\";;")>]
+    [<InlineData("$\"\"\"a\n{1}\nb\"\"\";;")>]
+    [<Theory>]
+    let ``Issue 14160 - interactions after an interpolated string are lexed afresh`` (first: string) =
+        let result = runFsiProcessWithStdIn $"{first}\n\"\"\"\"\"\";;\n1+1;;\n#q;;\n" ["--nologo"]
+        assertStdOutContains "val it: string = \"\"" result
+        assertStdOutContains "val it: int = 2" result
