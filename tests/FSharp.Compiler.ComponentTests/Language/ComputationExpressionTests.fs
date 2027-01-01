@@ -3090,3 +3090,66 @@ Known types of arguments: float * ('a -> int)
 Available overloads:
  - member Builder.Bind: x: int * f: (int -> int) -> int // Argument 'x' doesn't match
  - member Builder.Bind: x: string * f: (string -> int) -> int // Argument 'x' doesn't match") ]
+
+    // https://github.com/dotnet/fsharp/issues/18540
+    [<Fact>]
+    let ``Issue 18540 - do! Bind overload error is reported at the bound expression`` () =
+        FSharp """
+module Test
+
+type Builder() =
+    member _.Bind(m: int, f: unit -> int) : int = f ()
+    member _.Bind(m: string, f: unit -> int) : int = f ()
+    member _.Zero() = 2
+
+let x =
+    Builder() {
+        do! ()
+    }
+"""
+        |> typecheck
+        |> shouldFail
+        |> withDiagnostics [
+            (Error 41, Line 11, Col 13, Line 11, Col 15, "No overloads match for method 'Bind'.
+
+Known types of arguments: unit * (unit -> int)
+
+Available overloads:
+ - member Builder.Bind: m: int * f: (unit -> int) -> int // Argument 'm' doesn't match
+ - member Builder.Bind: m: string * f: (unit -> int) -> int // Argument 'm' doesn't match")
+        ]
+
+    // https://github.com/dotnet/fsharp/issues/18540
+    [<Fact>]
+    let ``Issue 18540 - do! of a partial application in task and async is reported at the bound expression`` () =
+        FSharp """
+module Test
+
+let myfun x y = async { () }
+
+let testTask =
+    task {
+        do! myfun 1
+    }
+
+let testAsync =
+    async {
+        do! myfun 1
+    }
+"""
+        |> typecheck
+        |> shouldFail
+        |> withDiagnostics [
+            (Error 41, Line 8, Col 13, Line 8, Col 20, "No overloads match for method 'Bind'.
+
+Known types of arguments: ('a -> Async<unit>) * (unit -> TaskCode<'b,unit>)
+
+Available overloads:
+ - member TaskBuilderBase.Bind: computation: Async<'TResult1> * continuation: ('TResult1 -> TaskCode<'TOverall,'TResult2>) -> TaskCode<'TOverall,'TResult2> // Argument 'computation' doesn't match
+ - member TaskBuilderBase.Bind: task: System.Threading.Tasks.Task<'TResult1> * continuation: ('TResult1 -> TaskCode<'TOverall,'TResult2>) -> TaskCode<'TOverall,'TResult2> // Argument 'task' doesn't match
+ - member TaskBuilderBase.Bind<^TaskLike,'TResult1,'TResult2,^Awaiter,'TOverall when ^TaskLike: (member GetAwaiter: unit -> ^Awaiter) and ^Awaiter :> System.Runtime.CompilerServices.ICriticalNotifyCompletion and ^Awaiter: (member get_IsCompleted: unit -> bool) and ^Awaiter: (member GetResult: unit -> 'TResult1)> : task: ^TaskLike * continuation: ('TResult1 -> TaskCode<'TOverall,'TResult2>) -> TaskCode<'TOverall,'TResult2> // Argument 'task' doesn't match")
+            (Error 1, Line 13, Col 13, Line 13, Col 20, "This expression was expected to have type
+    'Async<'a>' 
+but here has type
+    ''b -> Async<unit>' ")
+        ]

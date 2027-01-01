@@ -1643,6 +1643,33 @@ let result = test(t)
         |> typecheck
         |> shouldSucceed
 
+    // https://github.com/dotnet/fsharp/issues/17139
+    [<FactForNETCOREAPP>]
+    let ``Issue 17139 - error when flexible IWSAM type parameter defaults to the interface`` () =
+        Fsx """
+type IFace =
+    static abstract P1 : int
+
+type T =
+    interface IFace with
+        static member P1 = 1
+
+let inline p1<'T & #IFace> = 'T.P1
+let a = p1
+
+let f<'T & #IFace> () = 'T.P1 + 'T.P1
+let b = f ()
+    """
+        |> withOptions [ "--nowarn:3536" ; "--nowarn:3535" ]
+        |> typecheck
+        |> shouldFail
+        |> withDiagnostics [
+            (Error 3868, Line 10, Col 9, Line 10, Col 11,
+             "The interface 'IFace' cannot be used as a type argument because the static abstract member 'P1' does not have a most specific implementation in the interface.")
+            (Error 3868, Line 13, Col 9, Line 13, Col 13,
+             "The interface 'IFace' cannot be used as a type argument because the static abstract member 'P1' does not have a most specific implementation in the interface.")
+        ]
+
     [<FactForNETCOREAPP>]
     let ``Error when interface with unimplemented static abstract in base interface is used as type argument`` () =
         Fsx """
