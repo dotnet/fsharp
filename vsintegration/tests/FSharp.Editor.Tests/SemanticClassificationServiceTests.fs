@@ -5,6 +5,7 @@ namespace FSharp.Editor.Tests
 open System
 open System.Collections.Generic
 open System.Threading
+open System.Threading.Tasks
 
 open Microsoft.CodeAnalysis
 open Microsoft.CodeAnalysis.Classification
@@ -98,6 +99,53 @@ type SemanticClassificationPolicyTests() =
             else
                 Assert.Empty(result)
                 Assert.Single(events) |> ignore
+        }
+
+    [<Theory>]
+    [<InlineData(false)>]
+    [<InlineData(true)>]
+    member _.``Issue 14840 - missing project options yield no classifications and caller cancellation propagates``(callerCancelled) =
+        task {
+            use workspace = new AdhocWorkspace(TestHostServices(), WorkspaceKind.Host)
+            let projectId = ProjectId.CreateNewId()
+            let source = "module Test\nlet x = 1"
+
+            let loader = HeldTextLoader source
+
+            let documentInfo =
+                DocumentInfo.Create(DocumentId.CreateNewId projectId, "C:\\test.fs", loader = loader, filePath = "C:\\test.fs")
+
+            workspace.AddProject(RoslynTestHelpers.CreateProjectInfo projectId "C:\\test.fsproj" [ documentInfo ])
+            |> ignore
+
+            let document = workspace.CurrentSolution.GetDocument documentInfo.Id
+            use options = new EditorOptions()
+
+            let service =
+                FSharpClassificationService("old", options, SemanticHighlightingTelemetry(ignore, isMicrosoftInternal = (fun () -> true)))
+                :> IFSharpClassificationService
+
+            let result = List<ClassifiedSpan>()
+            use cts = new CancellationTokenSource()
+
+            let classification =
+                service.AddSemanticClassificationsAsync(document, TextSpan(0, source.Length), result, cts.Token)
+
+            let! firstDone = Task.WhenAny(loader.Requested, Task.Delay(TimeSpan.FromSeconds 30.0))
+            Assert.Same(loader.Requested, firstDone)
+
+            if callerCancelled then
+                cts.Cancel()
+
+            loader.Release()
+
+            if callerCancelled then
+                let! _ = Assert.ThrowsAnyAsync<OperationCanceledException>(fun () -> classification)
+                ()
+            else
+                do! classification
+
+            Assert.Empty(result)
         }
 
 type SemanticClassificationServiceTests() =

@@ -279,6 +279,8 @@ let test() =
         let csRefProj, emitCount = mkCountedCSharpPEReference stamp
         let recreatedRefProj, recreatedEmitCount = mkCountedCSharpPEReference stamp
 
+        // A private checker, so that no test running in parallel evicts the cached build
+        let checker = FSharpChecker.Create(useTransparentCompiler = CompilerAssert.UseTransparentCompiler)
         let fsOptions = projectReferencing csRefProj
         checkUsesCSharpClass checker fsOptions
         Assert.Equal(1, emitCount())
@@ -292,6 +294,7 @@ let test() =
         let csRefProj, _ = mkCountedCSharpPEReference (DateTime(2024, 1, 1))
         let changedRefProj, changedEmitCount = mkCountedCSharpPEReference (DateTime(2024, 1, 2))
 
+        let checker = FSharpChecker.Create(useTransparentCompiler = CompilerAssert.UseTransparentCompiler)
         let fsOptions = projectReferencing csRefProj
         checkUsesCSharpClass checker fsOptions
 

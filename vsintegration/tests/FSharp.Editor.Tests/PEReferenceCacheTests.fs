@@ -43,28 +43,6 @@ let private referenceLibrary (fixture: Fixture) =
 
     Assert.True(workspace.TryApplyChanges solution)
 
-/// Gives the source only once the test releases it, so that the request which asks for it stays in flight.
-type private HeldTextLoader(source: string) =
-    inherit TextLoader()
-
-    let text = TextAndVersion.Create(SourceText.From source, VersionStamp.Create())
-
-    let requested =
-        TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
-
-    let released =
-        TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
-
-    member _.Requested = requested.Task :> Task
-    member _.Release() = released.TrySetResult true |> ignore
-
-    override _.LoadTextAndVersionAsync(_: LoadTextOptions, _: CancellationToken) : Task<TextAndVersion> =
-        task {
-            requested.TrySetResult true |> ignore
-            let! _ = released.Task
-            return text
-        }
-
 let private createFixtureLoading (loader: TextLoader) (analyzerReferences: AnalyzerReference list) =
     let solution = RoslynTestHelpers.CreateSolution("module Test")
     let workspace = solution.Workspace :?> AdhocWorkspace

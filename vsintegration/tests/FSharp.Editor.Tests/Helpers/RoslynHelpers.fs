@@ -211,6 +211,28 @@ type TestHostServices() =
     override this.CreateWorkspaceServices(workspace) =
         new TestHostWorkspaceServices(this, workspace)
 
+/// Gives the source only once the test releases it, so that the request which asks for it stays in flight.
+type HeldTextLoader(source: string) =
+    inherit TextLoader()
+
+    let text = TextAndVersion.Create(SourceText.From source, VersionStamp.Create())
+
+    let requested =
+        TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
+
+    let released =
+        TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
+
+    member _.Requested = requested.Task :> Task
+    member _.Release() = released.TrySetResult true |> ignore
+
+    override _.LoadTextAndVersionAsync(_: LoadTextOptions, _: CancellationToken) : Task<TextAndVersion> =
+        task {
+            requested.TrySetResult true |> ignore
+            let! _ = released.Task
+            return text
+        }
+
 /// One Roslyn project instance of a multi-targeted F# project: its extra defines and the
 /// synthetic files left out of it, as VS does per target framework.
 [<Struct>]
