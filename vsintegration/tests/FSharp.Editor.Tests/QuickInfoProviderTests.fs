@@ -130,7 +130,7 @@ System.Console.WriteLine(x + y)
                 mkNone "2"
                 mkDesc
                     "x +"
-                    """val (+) : x: 'T1 -> y: 'T2 -> 'T3 (requires member (+))
+                    """val (+) : x: 'T1 -> y: 'T2 -> 'T3 (requires ('T1 or 'T2) : (static member (+) : 'T1 * 'T2 -> 'T3))
 Full name: Microsoft.FSharp.Core.Operators.(+)
 'T1 is int
 'T2 is int
@@ -289,21 +289,21 @@ Full name: Microsoft.FSharp.Collections.List.fold
 'State is float"
                 mkDesc
                     "let res4 = (1.0,[1]) ||> List.fold (fun s x -> string s +"
-                    "val (+) : x: 'T1 -> y: 'T2 -> 'T3 (requires member (+))
+                    "val (+) : x: 'T1 -> y: 'T2 -> 'T3 (requires ('T1 or 'T2) : (static member (+) : 'T1 * 'T2 -> 'T3))
 Full name: Microsoft.FSharp.Core.Operators.(+)
 'T1 is string
 'T2 is string
 'T3 is float"
                 mkDesc
                     "let res5 = 1 +"
-                    "val (+) : x: 'T1 -> y: 'T2 -> 'T3 (requires member (+))
+                    "val (+) : x: 'T1 -> y: 'T2 -> 'T3 (requires ('T1 or 'T2) : (static member (+) : 'T1 * 'T2 -> 'T3))
 Full name: Microsoft.FSharp.Core.Operators.(+)
 'T1 is int
 'T2 is int
 'T3 is int"
                 mkDesc
                     "let res6 = System.DateTime.Now +"
-                    "val (+) : x: 'T1 -> y: 'T2 -> 'T3 (requires member (+))
+                    "val (+) : x: 'T1 -> y: 'T2 -> 'T3 (requires ('T1 or 'T2) : (static member (+) : 'T1 * 'T2 -> 'T3))
 Full name: Microsoft.FSharp.Core.Operators.(+)
 'T1 is System.DateTime
 'T2 is System.TimeSpan

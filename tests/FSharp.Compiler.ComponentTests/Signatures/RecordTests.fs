@@ -65,7 +65,6 @@ type SomeTypeName =
         """
 namespace MyApp.Types
 
-  [<Struct>]
   type SomeEnum =
     | ValueOne = 1
     | ValueTwo = 2
