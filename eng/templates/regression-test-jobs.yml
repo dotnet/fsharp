@@ -128,13 +128,13 @@ jobs:
         $d = "$(Pipeline.Workspace)/TestRepo/.dotnet"
         $u = "https://builds.dotnet.microsoft.com/dotnet/scripts/v1"
         if ($IsWindows) {
-          Invoke-WebRequest "$u/dotnet-install.ps1" -OutFile "$d/dotnet-install.ps1"
+          Invoke-WebRequest "$u/dotnet-install.ps1" -OutFile "$d/dotnet-install.ps1" -MaximumRetryCount 5 -RetryIntervalSec 10
           & "$d/dotnet-install.ps1" -Version $v -InstallDir $d -SkipNonVersionedFiles
           if ($LASTEXITCODE -ne 0) {
             & "$d/dotnet-install.ps1" -Version $v -InstallDir $d -SkipNonVersionedFiles -AzureFeed "https://ci.dot.net/public"
           }
         } else {
-          Invoke-WebRequest "$u/dotnet-install.sh" -OutFile "$d/dotnet-install.sh"
+          Invoke-WebRequest "$u/dotnet-install.sh" -OutFile "$d/dotnet-install.sh" -MaximumRetryCount 5 -RetryIntervalSec 10
           chmod +x "$d/dotnet-install.sh"
           bash "$d/dotnet-install.sh" --version $v --install-dir $d --skip-non-versioned-files ||
             bash "$d/dotnet-install.sh" --version $v --install-dir $d --skip-non-versioned-files --azure-feed "https://ci.dot.net/public"

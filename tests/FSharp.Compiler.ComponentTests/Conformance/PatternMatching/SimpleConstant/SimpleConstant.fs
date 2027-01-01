@@ -314,3 +314,78 @@ module SimpleConstant =
         |> typecheck
         |> shouldFail
         |> withSingleDiagnostic (Warning 26, Line 9, Col 7, Line 9, Col 8, "This rule will never be matched")
+
+    // https://github.com/dotnet/fsharp/issues/21177
+    [<Theory>]
+    [<InlineData("""
+let f (x: uint32) =
+    match x with
+    | 2147483647u -> 1
+    | 2147483648u -> 2
+    | _ -> 0
+let inputs = [ 0u; 2147483646u; 2147483647u; 2147483648u; 2147483649u; System.UInt32.MaxValue ]""", "[0; 0; 1; 2; 0; 0]")>]
+    [<InlineData("""
+let f (x: uint32) =
+    match x with
+    | 2147483648u -> 2
+    | 2147483647u -> 1
+    | _ -> 0
+let inputs = [ 0u; 2147483647u; 2147483648u ]""", "[0; 1; 2]")>]
+    [<InlineData("""
+let f (x: uint32) =
+    match x with
+    | 2147483647u | 2147483648u -> 1
+    | _ -> 0
+let inputs = [ 0u; 2147483646u; 2147483647u; 2147483648u; 2147483649u ]""", "[0; 0; 1; 1; 0]")>]
+    [<InlineData("""
+let f (x: uint32) =
+    match x with
+    | 0x7FFFFFFFu -> 1
+    | 0x80000000u -> 2
+    | _ -> 0
+let inputs = [ 0u; 0x7FFFFFFFu; 0x80000000u ]""", "[0; 1; 2]")>]
+    [<InlineData("""
+let f (x: uint32) =
+    match x with
+    | 2147483645u -> 1
+    | 2147483646u -> 2
+    | 2147483647u -> 3
+    | 2147483648u -> 4
+    | 2147483649u -> 5
+    | 2147483650u -> 6
+    | _ -> 0
+let inputs = [ 2147483644u .. 2147483651u ]""", "[0; 1; 2; 3; 4; 5; 6; 0]")>]
+    [<InlineData("""
+type E = A = 2147483647u | B = 2147483648u | C = 1u
+let f (x: E) = match x with E.A -> 1 | E.B -> 2 | _ -> 0
+let inputs = [ E.A; E.B; E.C ]""", "[1; 2; 0]")>]
+    [<InlineData("""
+let f (x: uint32) =
+    match x with
+    | 4294967294u -> 1
+    | 4294967295u -> 2
+    | 0u -> 3
+    | _ -> 0
+let inputs = [ 0u; 1u; 4294967294u; 4294967295u ]""", "[3; 0; 1; 2]")>]
+    [<InlineData("""
+let g (x: int32) =
+    match x with
+    | System.Int32.MaxValue -> 1
+    | System.Int32.MinValue -> 2
+    | _ -> 0
+let h (x: uint16) =
+    match x with
+    | 32767us -> 3
+    | 32768us -> 4
+    | _ -> 0
+let f (x: int) = g x + h (uint16 x)
+let inputs = [ 0; System.Int32.MaxValue; System.Int32.MinValue; 32767; 32768 ]""", "[0; 1; 2; 3; 4]")>]
+    let ``Issue 21177 - integer switch across signed boundary`` (source: string, expected: string) =
+        for optimize in [ "--optimize-"; "--optimize+" ] do
+            FSharp (source + "\nprintf \"%A\" (List.map f inputs)")
+            |> asExe
+            |> withOptions [ optimize ]
+            |> compileExeAndRun
+            |> shouldSucceed
+            |> withStdOutContains expected
+            |> ignore
