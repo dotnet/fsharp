@@ -790,6 +790,10 @@ type LexFilterImpl (
                 PositionWithColumn(limitCtxt.StartPos, limitCtxt.StartCol + 1)
 
             | _, CtxtSeqBlock _ :: rest when not strict -> undentationLimit strict rest
+            // '$"... {(' limited by minimum of the fill and the enclosing context
+            | _, (CtxtParen((INTERP_STRING_BEGIN_PART _ | INTERP_STRING_PART _), _) as ctxt1) :: rest when not strict ->
+                let p2 = undentationLimit false rest
+                if ctxt1.StartCol <= p2.Column then PositionWithColumn(ctxt1.StartPos, ctxt1.StartCol) else p2
             | _, CtxtParen _ :: rest when not strict -> undentationLimit strict rest
 
             // 'begin match' limited by minimum of two
