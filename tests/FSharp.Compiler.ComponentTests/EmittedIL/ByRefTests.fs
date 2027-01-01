@@ -115,6 +115,60 @@ let f5 () =
                 )
             |]
 
+    let baseByRefPickSource =
+        """
+module M
+type B() =
+    abstract Pick: byref<int> -> byref<int>
+    default _.Pick(x: byref<int>) : byref<int> = &x
+    abstract Item: byref<int> -> byref<int> with get
+    default _.Item with get (x: byref<int>) : byref<int> = &x
+"""
+
+    // https://github.com/dotnet/fsharp/issues/21333
+    [<Fact>]
+    let ``Issue 21333 - base call cannot return address of local`` () =
+        FSharp(
+            baseByRefPickSource
+            + """
+type D() =
+    inherit B()
+    member _.Bad() : byref<int> =
+        let mutable y = 7001
+        &base.Pick(&y)
+    member _.BadIndexer() : byref<int> =
+        let mutable y = 7001
+        &base.[&y]
+"""
+        )
+        |> typecheck
+        |> shouldFail
+        |> withDiagnostics
+            [ (Error 3228, Line 13, Col 10, Line 13, Col 23, "The address of a value returned from the expression cannot be used at this point. This is to ensure the address of the local value does not escape its scope.")
+              (Error 3228, Line 16, Col 10, Line 16, Col 19, "The address of a value returned from the expression cannot be used at this point. This is to ensure the address of the local value does not escape its scope.") ]
+
+    [<Fact>]
+    let ``Issue 21333 - base call may return address of byref parameter`` () =
+        FSharp(
+            baseByRefPickSource
+            + """
+type D() =
+    inherit B()
+    override _.Pick(x) = &base.Pick(&x)
+
+[<EntryPoint>]
+let main _ =
+    let mutable v = 42
+    let r = &D().Pick(&v)
+    r <- r + 1
+    if v <> 43 then failwith $"Expected 43, got {v}"
+    0
+"""
+        )
+        |> asExe
+        |> compileExeAndRun
+        |> shouldSucceed
+
 // TODO: A better way to test the ones below are to use a custom struct in C# code that contains explicit use of their "readonly" keyword.
 #if NETCOREAPP
     // NETCORE makes DateTime a readonly struct; therefore, it should not error.
