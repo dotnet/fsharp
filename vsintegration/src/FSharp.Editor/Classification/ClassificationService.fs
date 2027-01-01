@@ -4,6 +4,7 @@ namespace Microsoft.VisualStudio.FSharp.Editor
 
 open System
 open System.Composition
+open System.Collections.Concurrent
 open System.Collections.Generic
 open System.Collections.Immutable
 open System.Threading
@@ -11,6 +12,7 @@ open System.Threading.Tasks
 open System.Runtime.Caching
 open System.Diagnostics
 open System.Runtime.ExceptionServices
+open System.Runtime.CompilerServices
 
 open Microsoft.CodeAnalysis
 open Microsoft.CodeAnalysis.Classification
@@ -35,6 +37,68 @@ open Microsoft.VisualStudio.FSharp.Editor.Telemetry
 
 type SemanticClassificationData = SemanticClassificationView
 type SemanticClassificationLookup = IReadOnlyDictionary<int, ResizeArray<SemanticClassificationItem>>
+
+type internal OpenDocumentClassification =
+    {
+        Version: DocumentVersion
+        Text: SourceText
+        Lookup: SemanticClassificationLookup
+    }
+
+type internal ClassifyWholeFile = CancellationToken -> Task<OpenDocumentClassification voption>
+
+/// One classification shared by every request for its version, cancelled only when the last one leaves.
+[<Sealed>]
+type internal InFlightClassification(compute: ClassifyWholeFile) =
+    let cts = new CancellationTokenSource()
+    let job = lazy (compute cts.Token)
+    let gate = obj ()
+    let mutable waiters = 0
+    let mutable closed = false
+
+    member _.IsCancelled = lock gate (fun () -> closed)
+
+    member _.IsCompleted = job.IsValueCreated && job.Value.IsCompleted
+
+    /// ValueNone once the work is being cancelled: start a new one.
+    member _.TryJoin(cancellationToken: CancellationToken) : Task<OpenDocumentClassification voption> voption =
+        let joined =
+            lock gate (fun () ->
+                if not closed then
+                    waiters <- waiters + 1
+
+                not closed)
+
+        if not joined then
+            ValueNone
+        else
+            let job = job.Value
+            let left = ref 0
+
+            let leave () =
+                if Interlocked.Exchange(left, 1) = 0 then
+                    let cancel =
+                        lock gate (fun () ->
+                            waiters <- waiters - 1
+                            closed <- waiters = 0 && not job.IsCompleted
+                            closed)
+
+                    // Outside the lock: cancellation callbacks run synchronously.
+                    if cancel then
+                        cts.Cancel()
+
+            ValueSome(
+                task {
+                    use _ = cancellationToken.Register(fun () -> leave ())
+
+                    try
+                        let! _ = Task.WhenAny(job, Task.Delay(Timeout.Infinite, cancellationToken))
+                        cancellationToken.ThrowIfCancellationRequested()
+                        return! job
+                    finally
+                        leave ()
+                }
+            )
 
 [<Export(typeof<IFSharpClassificationService>)>]
 type internal FSharpClassificationService(provider: string, options: EditorOptions, telemetry: SemanticHighlightingTelemetry) =
@@ -157,8 +221,149 @@ type internal FSharpClassificationService(provider: string, options: EditorOptio
     static let unopenedDocumentsSemanticClassificationCache =
         new DocumentCache<SemanticClassificationLookup>("fsharp-unopened-documents-semantic-classification-cache", 5.)
 
-    static let openedDocumentsSemanticClassificationCache =
-        new DocumentCache<SemanticClassificationLookup>("fsharp-opened-documents-semantic-classification-cache", 2.)
+    // Roslyn replaces a span's tags with whatever comes back, so an unavailable checker must not answer "nothing".
+    static let openDocumentClassifications =
+        ConditionalWeakTable<DocumentId, OpenDocumentClassification>()
+
+    static let inFlightClassifications =
+        ConcurrentDictionary<struct (DocumentId * DocumentVersion), InFlightClassification>()
+
+    static let workspacesWatchedForClose = ConditionalWeakTable<Workspace, obj>()
+
+    static let forgetOnClose (workspace: Workspace) =
+        workspacesWatchedForClose.GetValue(
+            workspace,
+            ConditionalWeakTable<_, _>.CreateValueCallback(fun workspace ->
+                workspace.DocumentClosed.Add(fun args ->
+                    lock openDocumentClassifications (fun () -> openDocumentClassifications.Remove args.Document.Id |> ignore))
+
+                box workspace.Kind)
+        )
+        |> ignore
+
+    // Captured and forked snapshots are classified too, and can finish after the one on screen.
+    static let remember (document: Document) (classification: OpenDocumentClassification) =
+        task {
+            let! onScreen =
+                task {
+                    match document.Project.Solution.Workspace.CurrentSolution.GetDocument document.Id with
+                    | null -> return ValueNone
+                    | current ->
+                        // Not cancellable: the classification is computed, so it is kept even as its last waiter leaves.
+                        let! version = DocumentVersion.OfDocument(current, CancellationToken.None)
+                        return ValueSome version
+                }
+
+            let isOnScreen (candidate: OpenDocumentClassification) = onScreen = ValueSome candidate.Version
+
+            let isPreferred (kept: OpenDocumentClassification) =
+                if isOnScreen kept <> isOnScreen classification then
+                    isOnScreen kept
+                else
+                    let semanticVersion = kept.Version.SemanticVersion
+
+                    semanticVersion <> classification.Version.SemanticVersion
+                    && semanticVersion.GetNewerVersion classification.Version.SemanticVersion = semanticVersion
+
+            // net472 has no ConditionalWeakTable.AddOrUpdate.
+            lock openDocumentClassifications (fun () ->
+                match openDocumentClassifications.TryGetValue document.Id with
+                | true, kept when isPreferred kept -> ()
+                | _ ->
+                    openDocumentClassifications.Remove document.Id |> ignore
+                    openDocumentClassifications.Add(document.Id, classification))
+        }
+
+    static let tryGetRemembered (documentId: DocumentId) =
+        lock openDocumentClassifications (fun () ->
+            match openDocumentClassifications.TryGetValue documentId with
+            | true, kept -> ValueSome kept
+            | _ -> ValueNone)
+
+    static let addLastGood (document: Document) (targetSpan: TextSpan) (result: List<ClassifiedSpan>) =
+        match document.TryGetText(), tryGetRemembered document.Id with
+        | (true, sourceText), ValueSome classification when classification.Text.ContentEquals sourceText ->
+            addSemanticClassificationByLookup sourceText targetSpan classification.Lookup result
+        | _ -> ()
+
+    static let classifyWholeFile (document: Document) (version: DocumentVersion) (sourceText: SourceText) =
+        cancellableTask {
+            match! document.TryGetFSharpParseAndCheckResultsAsync(nameof (IFSharpClassificationService)) with
+            // An aborted check classifies to nothing; keeping that would pin the version to no colours.
+            | ValueSome(struct (_, checkResults)) when checkResults.HasFullTypeCheckInfo ->
+                let classificationData =
+                    checkResults.GetSemanticClassification(None, RelatedSymbolUseKind.AllInCode)
+
+                return
+                    ValueSome
+                        {
+                            Version = version
+                            Text = sourceText
+                            Lookup = itemToSemanticClassificationLookup classificationData
+                        }
+            | _ -> return ValueNone
+        }
+
+    static let classifyAndRemember
+        (document: Document)
+        (version: DocumentVersion)
+        (classifyWholeFile: ClassifyWholeFile)
+        : ClassifyWholeFile =
+        fun cancellationToken ->
+            task {
+                // A request can miss the remembered classification and get here after the flight that made it is gone.
+                match tryGetRemembered document.Id with
+                | ValueSome kept when kept.Version = version -> return ValueSome kept
+                | _ ->
+                    let! classification = classifyWholeFile cancellationToken
+
+                    match classification with
+                    | ValueSome computed -> do! remember document computed
+                    | ValueNone -> ()
+
+                    return classification
+            }
+
+    static let rec joinClassification key start cancellationToken =
+        let inFlight =
+            inFlightClassifications.AddOrUpdate(
+                key,
+                (fun _ -> start ()),
+                fun _ (running: InFlightClassification) -> if running.IsCancelled then start () else running
+            )
+
+        match inFlight.TryJoin cancellationToken with
+        | ValueSome work -> struct (inFlight, work)
+        | ValueNone -> joinClassification key start cancellationToken
+
+    static let classifyOpenDocument (document: Document) (version: DocumentVersion) (classifyWholeFile: ClassifyWholeFile) =
+        cancellableTask {
+            let! cancellationToken = CancellableTask.getCancellationToken ()
+
+            let key = struct (document.Id, version)
+
+            let start () =
+                InFlightClassification(classifyAndRemember document version classifyWholeFile)
+
+            let struct (inFlight, work) = joinClassification key start cancellationToken
+
+            try
+                return! work
+            finally
+                // A waiter that leaves early keeps the entry for those still waiting.
+                if inFlight.IsCompleted || inFlight.IsCancelled then
+                    (inFlightClassifications :> ICollection<KeyValuePair<_, _>>).Remove(KeyValuePair(key, inFlight))
+                    |> ignore
+        }
+
+    static member internal OpenDocumentClassifications = openDocumentClassifications
+
+    static member internal ClassifyOpenDocument(document, version, classifyWholeFile, cancellationToken) =
+        classifyOpenDocument document version classifyWholeFile
+        |> CancellableTask.start cancellationToken
+
+    static member internal UnopenedDocumentsSemanticClassificationCache =
+        unopenedDocumentsSemanticClassificationCache
 
     [<ImportingConstructor>]
     new(serviceProvider: SVsServiceProvider, options: EditorOptions) =
@@ -250,49 +455,52 @@ type internal FSharpClassificationService(provider: string, options: EditorOptio
                     let mutable outcome = "faulted"
                     let mutable cacheHit = false
                     let mutable documentLength = -1
+                    let mutable unavailable = false
 
                     try
                         try
                             let! sourceText = document.GetTextAsync(cancellationToken)
                             documentLength <- sourceText.Length
 
-                            let cache =
-                                if isOpenDocument then
-                                    openedDocumentsSemanticClassificationCache
-                                else
-                                    unopenedDocumentsSemanticClassificationCache
+                            if not isOpenDocument then
+                                let! cached = unopenedDocumentsSemanticClassificationCache.TryGetValueAsync document
+                                branchStopwatch.Start()
 
-                            let! cached = cache.TryGetValueAsync document
-                            branchStopwatch.Start()
+                                match cached with
+                                | ValueSome classificationDataLookup ->
+                                    cacheHit <- true
+                                    addSemanticClassificationByLookup sourceText textSpan classificationDataLookup result
+                                | ValueNone ->
+                                    match! document.TryGetFSharpSemanticClassificationAsync(nameof (FSharpClassificationService)) with
+                                    | ValueNone -> unavailable <- true
+                                    | ValueSome classificationData ->
+                                        let classificationDataLookup = toSemanticClassificationLookup classificationData
+                                        do! unopenedDocumentsSemanticClassificationCache.SetAsync(document, classificationDataLookup)
+                                        addSemanticClassificationByLookup sourceText textSpan classificationDataLookup result
+                            else
+                                forgetOnClose workspace
+                                let! version = DocumentVersion.OfDocument(document, cancellationToken)
+                                branchStopwatch.Start()
 
-                            match cached with
-                            | ValueSome classificationDataLookup ->
-                                cacheHit <- true
-                                addSemanticClassificationByLookup sourceText textSpan classificationDataLookup result
-                            | ValueNone when not isOpenDocument ->
-                                let! classificationData =
-                                    document.GetFSharpSemanticClassificationAsync(nameof (FSharpClassificationService))
+                                match tryGetRemembered document.Id with
+                                | ValueSome classification when classification.Version = version ->
+                                    cacheHit <- true
+                                    addSemanticClassificationByLookup sourceText textSpan classification.Lookup result
+                                | _ ->
+                                    match! classifyOpenDocument document version (classifyWholeFile document version sourceText) with
+                                    | ValueSome classification ->
+                                        addSemanticClassificationByLookup sourceText textSpan classification.Lookup result
+                                    | ValueNone ->
+                                        unavailable <- true
+                                        addLastGood document textSpan result
 
-                                let classificationDataLookup = toSemanticClassificationLookup classificationData
-                                do! unopenedDocumentsSemanticClassificationCache.SetAsync(document, classificationDataLookup)
-                                addSemanticClassificationByLookup sourceText textSpan classificationDataLookup result
-                            | ValueNone ->
-                                let! _, checkResults = document.GetFSharpParseAndCheckResultsAsync(nameof (IFSharpClassificationService))
-
-                                let targetRange =
-                                    RoslynHelpers.TextSpanToFSharpRange(document.FilePath, textSpan, sourceText)
-
-                                let classificationData =
-                                    checkResults.GetSemanticClassification(Some targetRange, RelatedSymbolUseKind.AllInCode)
-
-                                if classificationData.Length > 0 then
-                                    let classificationDataLookup = itemToSemanticClassificationLookup classificationData
-                                    do! unopenedDocumentsSemanticClassificationCache.SetAsync(document, classificationDataLookup)
-                                    addSemanticClassification sourceText textSpan classificationData result
-
-                            outcome <- "completed"
+                            outcome <- if unavailable then "unavailable" else "completed"
                         with :? OperationCanceledException as error ->
                             outcome <- "cancelled"
+
+                            if not cancellationToken.IsCancellationRequested then
+                                addLastGood document textSpan result
+
                             ExceptionDispatchInfo.Capture(error).Throw()
                     finally
                         telemetry.ReportDetails(
