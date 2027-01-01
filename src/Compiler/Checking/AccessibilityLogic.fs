@@ -244,7 +244,7 @@ let private isProtectedILFieldSpec (amap: ImportMap) m (fspec: ILFieldSpec) =
         |> List.exists (fun fdef -> fdef.Access = ILMemberAccess.Family || fdef.Access = ILMemberAccess.FamilyOrAssembly)
     | _ -> false
 
-let exprReferencesProtectedILField (amap: ImportMap) expr =
+let private exprReferencesProtectedIL (amap: ImportMap) includeCalls expr =
     let mutable found = false
 
     let folder =
@@ -261,12 +261,17 @@ let exprReferencesProtectedILField (amap: ImportMap) expr =
                         | Expr.Op(TOp.ILAsm(instrs, _), _, _, m) ->
                             if instrs |> List.exists (function ILFieldInstr fspec -> isProtectedILFieldSpec amap m fspec | _ -> false) then
                                 found <- true
+                        | Expr.Op(TOp.ILCall(_, true, _, _, _, _, _, _, _, _, _), _, _, _) when includeCalls -> found <- true
                         | _ -> ()
 
                         noInterceptF z e }
 
     FoldExpr folder () expr |> ignore
     found
+
+let exprReferencesProtectedILField amap expr = exprReferencesProtectedIL amap false expr
+
+let exprReferencesProtectedILMember amap expr = exprReferencesProtectedIL amap true expr
 
 let GetILAccessOfILEventInfo (ILEventInfo (tinfo, edef)) =
     (resolveILMethodRef tinfo.RawMetadata edef.AddMethod).Access
