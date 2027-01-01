@@ -99,3 +99,37 @@ let ``Test request for parse and check doesn't check whole project`` () =
     printfn "checking no extra background typechecks...., backgroundCheckCount.Value = %d" backgroundCheckCount.Value
     (backgroundCheckCount.Value <= 10) |> shouldEqual true // only two extra typechecks of files
     ()
+
+// https://github.com/dotnet/fsharp/issues/14848
+[<Fact>]
+let ``Issue 14848 - editing a file does not reparse unchanged files when checking a later file`` () =
+    let checker = FSharpChecker.Create()
+    let newFile () = Path.ChangeExtension(getTemporaryFileName (), ".fs")
+    let fA, fB, fC = newFile (), newFile (), newFile ()
+    File.WriteAllText(fA, "module A\nlet a = 1\n")
+    File.WriteAllText(fB, "module B\nlet b = A.a\n")
+    File.WriteAllText(fC, "module C\nlet c = B.b\n")
+    let baseName = getTemporaryFileName ()
+    let options =
+        checker.GetProjectOptionsFromCommandLineArgs(
+            Path.ChangeExtension(baseName, ".fsproj"),
+            mkProjectCommandLineArgs (Path.ChangeExtension(baseName, ".dll"), [ fA; fB; fC ]))
+    let parsed = ResizeArray<string>()
+    checker.FileParsed.Add(fun (f, _) -> lock parsed (fun () -> parsed.Add(Path.GetFileName f)))
+    let checkC version =
+        checker.ParseAndCheckFileInProject(fC, version, SourceText.ofString (File.ReadAllText fC), options)
+        |> Async.RunSynchronouslyImmediate
+        |> ignore
+        lock parsed (fun () ->
+            let files = parsed.ToArray()
+            parsed.Clear()
+            files)
+
+    let firstParsed = checkC 0
+    Assert.Contains(Path.GetFileName fB, firstParsed)
+
+    File.WriteAllText(fA, "module A\nlet a = 2\n")
+    File.SetLastWriteTimeUtc(fA, System.DateTime.UtcNow.AddSeconds 5.0)
+    let secondParsed = checkC 1
+    Assert.Contains(Path.GetFileName fA, secondParsed)
+    Assert.DoesNotContain(Path.GetFileName fB, secondParsed)

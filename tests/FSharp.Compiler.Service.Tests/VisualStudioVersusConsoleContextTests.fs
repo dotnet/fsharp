@@ -4,6 +4,7 @@ module FSharp.Compiler.Service.Tests.VisualStudioVersusConsoleContextTests
 
 open Xunit
 open FSharp.Compiler.CompilerOptions
+open FSharp.Compiler.Service.Tests.Common
 open TestDoubles
 
 // copypasted from the CompilerOptions code,
@@ -44,3 +45,11 @@ let ``Console-only options are filtered out for fsc in the VS context`` () =
         options
         |> List.exists (function
             | CompilerOption (name, _, _, _, _) -> name = "help"))
+
+// https://github.com/dotnet/fsharp/issues/12372
+[<Fact>]
+let ``Issue 12372 - langversion:? in the VS context reports FS0246 and does not exit`` () =
+    let _, options = mkTestFileAndOptions [| "--langversion:?" |]
+    let results = checker.ParseAndCheckProject(options) |> Async.RunSynchronously
+
+    Assert.Contains(results.Diagnostics, fun d -> d.ErrorNumber = 246)

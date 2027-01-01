@@ -89,6 +89,39 @@ module ``Interactive tests`` =
         AssertCanWeAccessTheOtherSession sessionOne "Test2.test2 19" "Test2" "\nTest1\nText"            // Session 1 can't access values from session 2
         AssertCanWeAccessTheOtherSession sessionTwo "Test1.test1 13" "Test1" "\nTest2\nText"            // Session 2 can't access values from session 1
 
+    // https://github.com/dotnet/fsharp/issues/3600
+    [<Fact>]
+    let ``Issue 3600 - #r of a dependency in a later submission fixes up an earlier #r`` () =
+        let libA =
+            FSharp "namespace LibA\ntype BoxA(x: int) =\n    member _.X = x"
+            |> asLibrary
+            |> withName "Issue3600A"
+
+        let compiledB =
+            FSharp "namespace LibB\nmodule Api =\n    let make x = LibA.BoxA(x)"
+            |> asLibrary
+            |> withName "Issue3600B"
+            |> withReferences [ libA ]
+            |> global.FSharp.Test.Compiler.compile
+            |> shouldSucceed
+
+        let compiledA = libA |> global.FSharp.Test.Compiler.compile |> shouldSucceed
+
+        // Separate directories, so FSI cannot find A.dll next to B.dll by probing.
+        let copyToOwnDir (path: string) =
+            let target = IO.Path.Combine(TestFramework.createTemporaryDirectory().FullName, IO.Path.GetFileName path)
+            IO.File.Copy(path, target)
+            target
+
+        let pathB = copyToOwnDir compiledB.OutputPath.Value
+        let pathA = copyToOwnDir compiledA.OutputPath.Value
+
+        use session = new FSharpScript()
+        session.Eval($"#r @\"{pathB}\"") |> ignoreValue
+        session.Eval($"#r @\"{pathA}\"") |> ignoreValue
+        let value = session.Eval("(LibB.Api.make 42).X") |> getValue
+        Assert.Equal(42, value.Value.ReflectionValue :?> int)
+
 module ``External FSI tests`` =
     [<Fact>]
     let ``Eval object value``() =

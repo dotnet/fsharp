@@ -21,6 +21,25 @@ let a =
     }
         """ "Invoke" [ (Line 6, Col 9, Line 6, Col 17) ]
 
+    // https://github.com/dotnet/fsharp/issues/19094
+    [<Fact>]
+    let ``Issue 19094 - unit in if-then branch in async CE has debug point`` () =
+        FSharp """
+module TestModule
+
+let c x =
+    async {
+        if x = "" then
+            ()
+    }
+        """
+        |> asLibrary
+        |> withPortablePdb
+        |> withNoOptimize
+        |> compile
+        |> shouldSucceed
+        |> verifyPdb [ VerifyMethodSequencePoints("Invoke", [ (Line 6, Col 9, Line 6, Col 23); (Line 7, Col 13, Line 7, Col 15); (Line 6, Col 9, Line 6, Col 23) ]) ]
+
     [<Fact>]
     let ``Yield in seq CE - debug point on yield value`` () =
         verifyMethodDebugPoints """

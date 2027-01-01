@@ -11,7 +11,37 @@ open Xunit
 
 open System.Collections.Generic
 
+#if NETCOREAPP
+[<Struct; CustomEquality; NoComparison>]
+type CustomHashStruct(a: int64, b: int64) =
+    member _.A = a
+    member _.B = b
+    override _.Equals(o: obj) =
+        match o with
+        | :? CustomHashStruct as r -> a = r.A && b = r.B
+        | _ -> false
+    override _.GetHashCode() = hash a + hash b
+#endif
+
 type HashIdentityModule() =
+
+#if NETCOREAPP
+    // https://github.com/dotnet/fsharp/issues/6052
+    [<Fact>]
+    member _.``Hashing a custom-equality struct does not box``() =
+        let allocatedBy (f: unit -> int) =
+            f () |> ignore
+            let before = GC.GetAllocatedBytesForCurrentThread()
+            let mutable acc = 0
+            for _ in 1..10000 do
+                acc <- acc ^^^ f ()
+            GC.GetAllocatedBytesForCurrentThread() - before
+        let r = CustomHashStruct(1L, 2L)
+        let cmp = HashIdentity.Structural<CustomHashStruct>
+        // Boxing allocates >= 24 B per call, i.e. >= 240000 B for 10000 calls
+        Assert.True(allocatedBy (fun () -> hash r) < 10000L)
+        Assert.True(allocatedBy (fun () -> cmp.GetHashCode r) < 10000L)
+#endif
 
     [<Fact>]
     member this.FromFunction() =

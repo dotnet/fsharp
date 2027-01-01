@@ -4999,6 +4999,18 @@ module Test =
 let main _ = 0
             """
 
+    // https://github.com/dotnet/fsharp/issues/9861
+    [<Fact>]
+    let LongConstantArithmeticChainDoesNotStackOverflow() =
+        let sum = List.replicate 3000 "1" |> String.concat " + "
+        CompilerAssert.CompileExe
+            $"""
+let sum = {sum}
+
+[<EntryPoint>]
+let main _ = 0
+"""
+
     [<Fact>]
     let LargeListExprDoesNotStackOverflow() =
         let source = """

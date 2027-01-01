@@ -595,6 +595,28 @@ let ``Implicit-yield seq body diagnostics are reported once`` (source: string) =
         |> Array.filter (fun (_, n) -> n > 1)
     Assert.Empty duplicated
 
+// https://github.com/dotnet/fsharp/issues/17036
+[<Fact>]
+let ``Issue 17036 - implicit-yield probe in seq does not report symbol uses of the wrong record type`` () =
+    let source = """
+type U1 = { Name: string }
+type U2 = { Age: int; Name: string }
+let test =
+    seq<U1 -> string> {
+        fun u -> u.Name
+    }
+"""
+    let _, checkResults = parseAndCheck source
+    checkResults.GetAllUsesOfAllSymbolsInFile()
+    |> Seq.filter (fun su -> su.Range.StartLine = 6)
+    |> Seq.choose (fun su ->
+        match su.Symbol with
+        | :? FSharpMemberOrFunctionOrValue as v -> Some $"{v.DisplayName}: {v.FullType.Format su.DisplayContext}"
+        | :? FSharpField as f -> Some $"{f.DeclaringEntity.Value.DisplayName}.{f.Name}"
+        | _ -> None)
+    |> Seq.toList
+    |> shouldEqual [ "u: U1"; "u: U1"; "U1.Name" ]
+
 [<Theory>]
 [<InlineData("$\"%b{true} %b{false}\"", 10, 12, 19, 21)>]
 [<InlineData("$@\"%b{true} %b{false}\"", 11, 13, 20, 22)>]

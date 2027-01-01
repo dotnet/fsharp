@@ -1394,3 +1394,87 @@ if x09 <> [Some ["1"]] then failwith $"Expected [Some [\"1\"]], got {x09}"
         |> withLangVersionPreview
         |> compileAndRun
         |> shouldSucceed
+
+    // https://github.com/dotnet/fsharp/issues/4924
+    [<Fact>]
+    let ``Issue 4924 - SRTP result type mismatch is a type error, not InvalidCastException`` () =
+        FSharp """
+module Test
+
+type Either<'l,'r> = Left of 'l | Right of 'r
+type Maybe<'a> = Either<unit,'a>
+
+let inline addfst x y = (x, y)
+
+module Either =
+
+    let rmap f : Either<'l,'a> -> Either<'l,'b> =
+        function Right x -> Right (f x) | Left e -> Left e
+
+type Multifunctor() =
+    static member inline mapB (f : ^b -> ^b0, (a : ^a, b : ^b)) : ^a * ^b0 = (a, f b)
+    static member inline mapB (f : ^b -> ^b0, x : Either< ^a,^b>) : Either< ^a,^b0> = Either.rmap f x
+
+let inline mapB_< ^mf, ^f, ^a, ^b when (^mf or ^a) : (static member mapB : ^f * ^a -> ^b)> (f : ^f, x : ^a) : ^b =
+    ((^mf or ^a) : (static member mapB : ^f * ^a -> ^b) (f, x))
+
+type Multitraverse() =
+    static member inline traverseBB (f : ^b -> ^b0, x : ^a * ^c * ^d) = fun a -> printfn "hi"; a
+    static member inline traverseBB (f : ^b -> ^b0, (a : ^a, b : ^b)) : ^b1
+        when (Multifunctor or ^b0) : (static member mapB : (^c -> (^a * ^c)) * ^b0 -> ^b1) =
+            mapB_<Multifunctor,_,_,_> (addfst a, (f b))
+
+let inline traverseBB_< ^mf, ^a, ^b, ^c, ^d when (^mf or ^a) : (static member traverseBB : (^a -> ^b) * ^c -> ^d)> (f : ^a -> ^b, x : ^c) : ^d =
+    ((^mf or ^a) : (static member traverseBB : (^a -> ^b) * ^c -> ^d) (f, x))
+
+let inline traverseBB (f : ^a -> ^b) (x : ^c) : ^d
+    when (Multitraverse or ^c) : (static member traverseBB : (^a -> ^b) * ^c -> ^d) =
+        traverseBB_<Multitraverse,^a,^b,^c,^d> (f, x)
+
+let maybeZero : int -> Maybe<int> =
+    function
+    | 0 -> Right 0
+    | _ -> Left ()
+
+let whatInTheWorld : list<string>*int -> Either<unit,list<string> * float> =
+    traverseBB maybeZero
+        """
+        |> asLibrary
+        |> compile
+        |> shouldFail
+        |> withErrorCode 1
+        |> withDiagnosticMessageMatches "float"
+
+    // https://github.com/dotnet/fsharp/issues/13537
+    [<Theory>]
+    [<InlineData(true)>]
+    [<InlineData(false)>]
+    let ``Issue 13537 - SRTP picks the most specific witness, not the CompilerMessage overload`` (optimize: bool) =
+        FSharp """
+module Test
+
+type Default2 = class end
+type Default1 = class inherit Default2 end
+
+type T =
+    inherit Default1
+
+    [<CompilerMessage("Message", 01234, IsError = true)>]
+    static member        M (_:           unit -> '``Monad<'T>``       , _: Default2) = invalidOp "this code is unreachable"
+
+    static member inline M (x: unit -> 'R                             , _: Default1) = (^R : (static member M : _->_) x) : 'R
+    static member inline M (_: unit -> ^t when ^t: null and ^t: struct, _: Default1) = id
+    static member        M (_: unit -> list<_>                        , _: T       ) = []
+
+    static member inline Invoke (source: unit ->'R) : 'R =
+        let inline call (mthd: 'M, input: unit -> 'I, _output: 'R) = ((^M or ^I) : (static member M : _*_ -> _) input, mthd)
+        call (Unchecked.defaultof<T>, source, Unchecked.defaultof<'R>)
+
+let f () = T.Invoke (fun () -> [1])
+if f () <> [] then failwith "wrong witness"
+        """
+        |> asExe
+        |> withOptimization optimize
+        |> compileAndRun
+        |> shouldSucceed
+        |> ignore

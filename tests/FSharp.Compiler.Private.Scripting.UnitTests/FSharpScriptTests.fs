@@ -551,6 +551,69 @@ let add (col:IServiceCollection) =
         let _value,diag = script.Eval(code)
         Assert.Empty(diag)
 
+#if NETCOREAPP
+    [<Fact>]
+    member _.``IAsyncEnumerable for loop with tuple union case in task is statically compiled``() =
+        // regression test for: https://github.com/dotnet/fsharp/issues/18853
+        let code = """
+open System.Collections.Generic
+open System.Threading
+open System.Threading.Channels
+
+// The task 'for' over IAsyncEnumerable that FSharp.Control.TaskSeq provides
+type TaskBuilder with
+    member inline this.For(source: IAsyncEnumerable<'T>, body) =
+        this.Using(source.GetAsyncEnumerator CancellationToken.None, fun e ->
+            let mutable go = true
+            this.While((fun () -> go), this.Bind(e.MoveNextAsync().AsTask(), fun more ->
+                if more then body e.Current else (go <- false; this.Zero()))))
+
+type Choices =
+    | C_Internal_Reply of string
+    | C_Demand_Source_Request of int * string
+
+let service () = task {
+    let ch_internal_rep = Channel.CreateUnbounded(UnboundedChannelOptions())
+    let ch_demand_source = Channel.CreateUnbounded(UnboundedChannelOptions())
+    let ch_merged = Channel.CreateUnbounded(UnboundedChannelOptions())
+    let l1 = task {
+        for x in ch_internal_rep.Reader.ReadAllAsync() do
+            do! ch_merged.Writer.WriteAsync(C_Internal_Reply x)
+    }
+    let l2 = task {
+        for x in ch_demand_source.Reader.ReadAllAsync() do
+            do! ch_merged.Writer.WriteAsync(C_Demand_Source_Request x)
+    }
+    let received = ResizeArray()
+    let merged = task {
+        for c in ch_merged.Reader.ReadAllAsync() do
+            received.Add c
+    }
+    do! ch_internal_rep.Writer.WriteAsync "reply"
+    let request = (1, "request")
+    do! ch_demand_source.Writer.WriteAsync request
+    ch_internal_rep.Writer.Complete()
+    ch_demand_source.Writer.Complete()
+    do! l1
+    do! l2
+    ch_merged.Writer.Complete()
+    do! merged
+    return List.ofSeq received
+}
+
+let result =
+    let t = service ()
+    if not (t.Wait(System.TimeSpan.FromSeconds 30.0)) then failwith "service() timed out"
+    t.Result
+"""
+        use script = new FSharpScript(additionalArgs = [| "--optimize+"; "--warnon:3511" |])
+        let result, diag = script.Eval(code + "\nList.sort result = [ C_Internal_Reply \"reply\"; C_Demand_Source_Request(1, \"request\") ]")
+        Assert.Empty(diag)
+        match result with
+        | Ok(Some value) -> Assert.Equal(box true, value.ReflectionValue)
+        | _ -> Assert.True(false, $"unexpected result: %A{result}")
+#endif
+
     [<FSharp.Test.TheorySkipOnSignedBuild>]
     [<InlineData("""#r "nuget:envdte,usepackagetargets=true" """, true, "")>]
     [<InlineData("""#r "nuget:envdte,usepackagetargets=false" """, true, "")>]
