@@ -50,7 +50,7 @@ Let's measure (`fsc --times`) the fresh compilation of large F# files. We'll use
 |Parse inputs                        |  0,3378|  0,0560|    108|      0|      0|      0|    372|     30|
 |Import non-system references        |  0,3932|  0,0476|    127|      0|      0|      0|    372|     30|
 |Typecheck                           |  0,9020|  0,5025|    164|      3|      2|      1|    456|     46|     <-- longest
-|Typechecked                         |  0,9087|  0,0002|    164|      0|      0|      0|    456|     46|
+|Check assembly attributes           |  0,9087|  0,0002|    164|      0|      0|      0|    456|     46|
 // main2
 |Write Interface File                |  0,9191|  0,0000|    164|      0|      0|      0|    456|     46|
 |Write XML doc signatures            |  0,9280|  0,0000|    164|      0|      0|      0|    456|     46|
@@ -58,7 +58,7 @@ Let's measure (`fsc --times`) the fresh compilation of large F# files. We'll use
 // main3
 |Encode Interface Data               |  0,9778|  0,0345|    164|      0|      0|      0|    456|     46|
 |Optimizations                       |  1,2312|  0,2463|    178|      2|      2|      1|    456|     46|     <-- long
-|Ending Optimizations                |  1,2386|  0,0000|    178|      0|      0|      0|    456|     46|
+|Check optimization errors           |  1,2386|  0,0000|    178|      0|      0|      0|    456|     46|
 |Encoding OptData                    |  1,2549|  0,0093|    178|      0|      0|      0|    456|     46|
 |TailCall Checks                     |  1,2687|  0,0054|    178|      0|      0|      0|    456|     46|
 // main4, main5
@@ -78,7 +78,7 @@ Let's measure (`fsc --times`) the fresh compilation of large F# files. We'll use
 |Parse inputs                        |  0,3673|  0,0292|    108|      0|      0|      0|    374|     30|
 |Import non-system references        |  0,4354|  0,0622|    128|      0|      0|      0|    374|     30|
 |Typecheck                           |  0,6464|  0,2045|    144|      1|      1|      1|    378|     30|     <-- long
-|Typechecked                         |  0,6522|  0,0004|    144|      0|      0|      0|    378|     30|
+|Check assembly attributes           |  0,6522|  0,0004|    144|      0|      0|      0|    378|     30|
 // main2
 |Write Interface File                |  0,6597|  0,0000|    144|      0|      0|      0|    378|     30|
 |Write XML doc signatures            |  0,6661|  0,0000|    144|      0|      0|      0|    378|     30|
@@ -86,7 +86,7 @@ Let's measure (`fsc --times`) the fresh compilation of large F# files. We'll use
 // main3
 |Encode Interface Data               |  0,7273|  0,0503|    154|      0|      0|      0|    378|     30|
 |Optimizations                       |  0,8757|  0,1425|    172|      1|      1|      0|    378|     30|     <-- long
-|Ending Optimizations                |  0,8815|  0,0000|    172|      0|      0|      0|    378|     30|
+|Check optimization errors           |  0,8815|  0,0000|    172|      0|      0|      0|    378|     30|
 |Encoding OptData                    |  0,8899|  0,0024|    173|      0|      0|      0|    378|     30|
 |TailCall Checks                     |  0,8990|  0,0025|    173|      0|      0|      0|    378|     30|
 // main4, main5
@@ -106,7 +106,7 @@ Let's measure (`fsc --times`) the fresh compilation of large F# files. We'll use
 |Parse inputs                        |  0,4635|  0,0445|    108|      0|      0|      0|    374|     30|
 |Import non-system references        |  0,5475|  0,0775|    128|      0|      0|      0|    374|     30|
 |Typecheck                           |  3,1157|  2,5612|    198|     18|     15|      3|    712|     45|     <-- long
-|Typechecked                         |  3,1219|  0,0002|    198|      0|      0|      0|    712|     45|
+|Check assembly attributes           |  3,1219|  0,0002|    198|      0|      0|      0|    712|     45|
 // main2
 |Write Interface File                |  3,1280|  0,0000|    198|      0|      0|      0|    712|     45|
 |Write XML doc signatures            |  3,1363|  0,0000|    198|      0|      0|      0|    712|     45|
@@ -114,7 +114,7 @@ Let's measure (`fsc --times`) the fresh compilation of large F# files. We'll use
 // main3
 |Encode Interface Data               |  3,1803|  0,0296|    198|      0|      0|      0|    712|     45|
 |Optimizations                       |  8,9949|  5,8049|    216|     43|     42|      2|    457|     45|     <-- longest
-|Ending Optimizations                |  9,0015|  0,0000|    216|      0|      0|      0|    457|     45|
+|Check optimization errors           |  9,0015|  0,0000|    216|      0|      0|      0|    457|     45|
 |Encoding OptData                    |  9,0090|  0,0010|    216|      0|      0|      0|    457|     45|
 |TailCall Checks                     |  9,0190|  0,0013|    216|      0|      0|      0|    457|     45|
 // main4, main5
