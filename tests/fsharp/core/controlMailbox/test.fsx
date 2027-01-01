@@ -554,7 +554,7 @@ module LotsOfMessages =
     
         printfn "filling queue with 200K messages..."
         
-        for i = 0 to 200000 do
+        for i = 1 to N do
             logger.Post("Message!")
 
         let mutable queueLength = logger.CurrentQueueLength 
