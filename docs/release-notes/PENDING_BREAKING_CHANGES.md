@@ -64,6 +64,24 @@ db.Customers.Where(fun c -> db.Orders.Any(fun o -> o.CustomerId = c.Id))
 // New: if (node.NodeType == ExpressionType.ArrayIndex)
 ```
 
+### Bitwise, shift and arithmetic operators on enums use the underlying type
+
+```fsharp
+db.Users.Where(fun u -> u.Access &&& Access.Write = Access.Write)
+// Was: And(u.Access, Access.Write), with the method BitwiseAndDynamic
+// Now: Convert(And(Convert(u.Access, Int32), Convert(Access.Write, Int32)), Access)
+```
+
+Quotations converted with `LeafExpressionConverter` change in the same way. `query { }` keeps the old node.
+
+**Migration:**
+```csharp
+// Old: if (node is BinaryExpression { Method.Name: "BitwiseAndDynamic" })
+// New: if (node is BinaryExpression { Method.Name: "BitwiseAndDynamic" } // query { }
+//          || (node is UnaryExpression { NodeType: ExpressionType.Convert, Type.IsEnum: true, Operand: BinaryExpression { NodeType: ExpressionType.And } op } convert
+//              && op.Type == Enum.GetUnderlyingType(convert.Type)))
+```
+
 ### Nullary union cases use their static property
 
 ```fsharp

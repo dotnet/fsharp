@@ -254,7 +254,7 @@ type QueryBuilder() =
     member _.RunQueryAsEnumerable (q: Quotations.Expr<QuerySource<'T, IEnumerable>>) : IEnumerable<'T> =
         let queryAfterEliminatingNestedQueries = ForwardDeclarations.Query.EliminateNestedQueries q
         let queryAfterCleanup = Adapters.CleanupLeaf queryAfterEliminatingNestedQueries
-        (LeafExpressionConverter.EvaluateQuotation queryAfterCleanup :?> QuerySource<'T, IEnumerable>).Source
+        (LeafExpressionConverter.EvaluateQueryQuotation queryAfterCleanup :?> QuerySource<'T, IEnumerable>).Source
 
     member _.RunQueryAsQueryable (q: Quotations.Expr<QuerySource<'T, IQueryable>>) : IQueryable<'T> =
         ForwardDeclarations.Query.Execute q
@@ -444,10 +444,10 @@ module Query =
 
     /// Project F# function expressions to Linq LambdaExpression nodes
     let FuncExprToLinqFunc2Expression (srcTy, targetTy, v, body) =
-        FuncExprToDelegateExpr(srcTy, targetTy, v, body) |> MakeImplicitExpressionConversion |> QuotationToExpression
+        FuncExprToDelegateExpr(srcTy, targetTy, v, body) |> MakeImplicitExpressionConversion |> QueryQuotationToExpression
 
     let FuncExprToLinqFunc2 (srcTy, targetTy, v, body) =
-        FuncExprToDelegateExpr(srcTy, targetTy, v, body) |> EvaluateQuotation
+        FuncExprToDelegateExpr(srcTy, targetTy, v, body) |> EvaluateQueryQuotation
 
     let MakersCallers F = CallGenericStaticMethod F, MakeGenericStaticMethod F
 
@@ -465,7 +465,7 @@ module Query =
                 ME ([srcItemTy], [src; key])
 
         let Call (isIQ, srcItemTy, src:objnull, key: Expr) =
-            let key = key |> EvaluateQuotation
+            let key = key |> EvaluateQueryQuotation
             let C = if isIQ then CQ else CE
             C ([srcItemTy], [src; box key])
         Make, Call
@@ -647,7 +647,7 @@ module Query =
                            raise exn.InnerException
 
                     // The F# implementation needs an FSharpFunc as a parameter.
-                    let selectorE = Expr.Lambda (v, res) |> EvaluateQuotation
+                    let selectorE = Expr.Lambda (v, res) |> EvaluateQueryQuotation
                     CE (qb, [srcItemTy; qTy; resTy], [srcE; selectorE])
         Make, Call
 
@@ -1850,7 +1850,7 @@ module Query =
 
         let result =
            try
-              EvaluateQuotation linqQueryAfterEliminatingNestedQueries
+              EvaluateQueryQuotation linqQueryAfterEliminatingNestedQueries
            with e ->
 //#if DEBUG
 //              debug()
@@ -1928,13 +1928,13 @@ module Query =
         else
             let mutSource, _, mutConsumingVar, mutConsumingExpr =
                 TransInnerApplicativeAndCommit true queryProducingSequence (immutConsumingVar, immutConsumingExpr)
-            EvaluateQuotation (EliminateNestedQueries mutSource), mutConsumingVar, mutConsumingExpr
+            EvaluateQueryQuotation (EliminateNestedQueries mutSource), mutConsumingVar, mutConsumingExpr
 
     /// Evaluate the inner core of a query whose elements are only counted, with the type of the elements as the
     /// query translation produces them.
     let EvalNonNestedInnerForCount (queryProducingSequence: Expr) (immutElemTy: Type) =
         let mutSource, conv = TransInnerAndCommit CanEliminate.Yes true queryProducingSequence
-        EvaluateQuotation (EliminateNestedQueries mutSource), ConvImmutableTypeToMutableType conv immutElemTy
+        EvaluateQueryQuotation (EliminateNestedQueries mutSource), ConvImmutableTypeToMutableType conv immutElemTy
 
     /// Evaluate the outer calls of a query until the inner core that actually produces a sequence of results is reached.
     let rec EvalNonNestedOuter canElim (tm: Expr) =

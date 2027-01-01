@@ -39,7 +39,10 @@ module LeafExpressionConverter =
             /// value: nothing is written between the place of the 'let' and the place of a read.
             substituteLets : bool
             /// The variables of the lets around, as opposed to the parameters of the lambdas around
-            letVariables : ParameterExpression list }
+            letVariables : ParameterExpression list
+            /// Operators on enums stay nodes on the enum type that name the F# operator. LINQ providers read
+            /// this shape in the trees of 'query'.
+            keepEnumOperators : bool }
     let asExpr x = (x :> Expression)
 
     let isNamedType(typ:Type) = not (typ.IsArray || typ.IsByRef || typ.IsPointer)
@@ -175,6 +178,15 @@ module LeafExpressionConverter =
         | TypeCode.SByte
         | TypeCode.Byte -> true
         | _ -> false
+
+    /// The F# operator to pass as the user-defined method, or null where LINQ Expressions have the operator built in
+    let operatorMethod isBuiltIn fallback (typeArgs: Type array) : MethodInfo =
+        if isBuiltIn then null
+        else (MethodInfo.GetMethodFromHandle fallback :?> MethodInfo).MakeGenericMethod typeArgs
+
+    /// LINQ Expressions' built-in operators reject enums, so, like C#, apply the operator to the underlying type and convert the result back.
+    let onUnderlyingType (enumType: Type) operator =
+        Expression.Convert(operator (Enum.GetUnderlyingType enumType), enumType) |> asExpr
 
     // https://github.com/dotnet/runtime/blob/7bd472498e690e9421df86d5a9d728faa939742c/src/libraries/System.Linq.Expressions/src/System/Dynamic/Utils/TypeUtils.cs#L47
     /// Can LINQ Expressions' BinaryExpression's comparison operations construct a (SimpleBinaryExpression/LogicalBinaryExpression) from the type in question? Otherwise, use the F# operator as the user-defined method.
@@ -1354,11 +1366,11 @@ module LeafExpressionConverter =
     and transUnaryOp linqExpressionsCondition inp env x (exprErasedConstructor: _ * _ -> _) fallback =
         let e = ConvExprToLinqInContext env x
         if linqExpressionsCondition e.Type then
-            exprErasedConstructor(e, null)
+            exprErasedConstructor(e, null) |> asExpr
+        elif e.Type.IsEnum && not env.keepEnumOperators then
+            onUnderlyingType e.Type (fun typ -> exprErasedConstructor(Expression.Convert(e, typ), operatorMethod (linqExpressionsCondition typ) fallback [| typ; typ |]) |> asExpr)
         else
-            let method = MethodInfo.GetMethodFromHandle fallback :?> MethodInfo
-            exprErasedConstructor(e, method.MakeGenericMethod [| getNonNullableType x.Type; getNonNullableType inp.Type |])
-        |> asExpr
+            exprErasedConstructor(e, operatorMethod false fallback [| getNonNullableType x.Type; getNonNullableType inp.Type |]) |> asExpr
 
     /// Translate a shift operator
     and transShiftOp inp env addConvertLeft x1 x2 addConvertRight (exprErasedConstructor: _ * _ * _ -> _) fallback =
@@ -1366,12 +1378,13 @@ module LeafExpressionConverter =
         let e2 = ConvExprToLinqInContext env x2
         let e1 = if addConvertLeft  then Expression.Convert(e1, typedefof<Nullable<int>>.MakeGenericType [| e1.Type |]) |> asExpr else e1
         let e2 = if addConvertRight then Expression.Convert(e2, typedefof<Nullable<int>>.MakeGenericType [| e2.Type |]) |> asExpr else e2
-        if e1.Type = e2.Type && isLinqExpressionsSimpleShift e1.Type e2.Type then
-            exprErasedConstructor(e1, e2, null)
+        let isBuiltIn typ = typ = e2.Type && isLinqExpressionsSimpleShift typ e2.Type
+        if isBuiltIn e1.Type then
+            exprErasedConstructor(e1, e2, null) |> asExpr
+        elif e1.Type.IsEnum && not env.keepEnumOperators then
+            onUnderlyingType e1.Type (fun typ -> exprErasedConstructor(Expression.Convert(e1, typ), e2, operatorMethod (isBuiltIn typ) fallback [| typ; e2.Type; typ |]) |> asExpr)
         else
-            let method = MethodInfo.GetMethodFromHandle fallback :?> MethodInfo
-            exprErasedConstructor(e1, e2, method.MakeGenericMethod [| getNonNullableType x1.Type; getNonNullableType x2.Type; getNonNullableType inp.Type |])
-        |> asExpr
+            exprErasedConstructor(e1, e2, operatorMethod false fallback [| getNonNullableType x1.Type; getNonNullableType x2.Type; getNonNullableType inp.Type |]) |> asExpr
 
     /// Translate a non-shift binary operator that does not return a boolean
     and transBinOp linqExpressionsCondition inp env addConvertLeft x1 x2 addConvertRight (exprErasedConstructor: _ * _ * _ -> _) fallback =
@@ -1380,11 +1393,11 @@ module LeafExpressionConverter =
         let e1 = if addConvertLeft  then Expression.Convert(e1, typedefof<Nullable<int>>.MakeGenericType [| e1.Type |]) |> asExpr else e1
         let e2 = if addConvertRight then Expression.Convert(e2, typedefof<Nullable<int>>.MakeGenericType [| e2.Type |]) |> asExpr else e2
         if e1.Type = e2.Type && linqExpressionsCondition e1.Type then
-            exprErasedConstructor(e1, e2, null)
+            exprErasedConstructor(e1, e2, null) |> asExpr
+        elif e1.Type = e2.Type && e1.Type.IsEnum && not env.keepEnumOperators then
+            onUnderlyingType e1.Type (fun typ -> exprErasedConstructor(Expression.Convert(e1, typ), Expression.Convert(e2, typ), operatorMethod (linqExpressionsCondition typ) fallback [| typ; typ; typ |]) |> asExpr)
         else
-            let method = MethodInfo.GetMethodFromHandle fallback :?> MethodInfo
-            exprErasedConstructor(e1, e2, method.MakeGenericMethod [| getNonNullableType x1.Type; getNonNullableType x2.Type; getNonNullableType inp.Type |])
-        |> asExpr
+            exprErasedConstructor(e1, e2, operatorMethod false fallback [| getNonNullableType x1.Type; getNonNullableType x2.Type; getNonNullableType inp.Type |]) |> asExpr
 
     // The F# boolean structural equality / comparison operators do not take witnesses and the referenced methods are callable directly
     /// Translate a non-shift binary operator without witnesses that does not return a boolean
@@ -1443,19 +1456,20 @@ module LeafExpressionConverter =
         //printf "** Expression .Parameter(%a, %a)\n" output_any ty output_any nm
         Expression.Parameter(v.Type, v.Name)
 
-    let ConvExprToLinq (e: Expr) =
-        ConvExprToLinqInContext { varEnv = Map.empty; inExpressionLambda = false; substituteLets = false; letVariables = [] } e
+    let ConvExprToLinq keepEnumOperators (e: Expr) =
+        ConvExprToLinqInContext { varEnv = Map.empty; inExpressionLambda = false; substituteLets = false; letVariables = []; keepEnumOperators = keepEnumOperators } e
 
-    let QuotationToExpression (e: Expr) = ConvExprToLinq e
+    let QuotationToExpression (e: Expr) = ConvExprToLinq false e
+    let QueryQuotationToExpression (e: Expr) = ConvExprToLinq true e
     let QuotationToLambdaExpression (e: Microsoft.FSharp.Quotations.Expr<'T>) =
         let substituteLets = replacesLets () && not (hasStatements e)
-        ConvExprToLinqInContext { varEnv = Map.empty; inExpressionLambda = true; substituteLets = substituteLets; letVariables = [] } e :?> Expression<'T>
+        ConvExprToLinqInContext { varEnv = Map.empty; inExpressionLambda = true; substituteLets = substituteLets; letVariables = []; keepEnumOperators = false } e :?> Expression<'T>
 
     // This contorted compilation is used because LINQ's "Compile" is only allowed on lambda expressions, and LINQ
     // provides no other way to evaluate the expression.
     //
     // REVIEW: It is possible it is just better to interpret the expression in many common cases, e.g. property-gets, values etc.
-    let EvaluateQuotation (e: Expr) : objnull =
+    let EvaluateWith (convert: Expr -> Expression) (e: Expr) : objnull =
 #if FX_NO_QUOTATIONS_COMPILE
        raise (new NotSupportedException())
 #else
@@ -1465,7 +1479,7 @@ module LeafExpressionConverter =
        let ty = e.Type
        // Helper to compile and invoke a delegate, re-raising inner exceptions
        let compileAndInvoke (delegateExpr: Expr) =
-           let linqExpr = ConvExprToLinq delegateExpr :?> LambdaExpression
+           let linqExpr = convert delegateExpr :?> LambdaExpression
            let d = linqExpr.Compile()
            try
                d.DynamicInvoke [| box () |]
@@ -1483,3 +1497,6 @@ module LeafExpressionConverter =
            let unitVar = new Var("unit", typeof<unit>)
            compileAndInvoke (Expr.NewDelegate(Expression.GetFuncType([|typeof<unit>; ty|]), [unitVar], e))
 #endif
+
+    let EvaluateQuotation (e: Expr) = EvaluateWith QuotationToExpression e
+    let EvaluateQueryQuotation (e: Expr) = EvaluateWith QueryQuotationToExpression e
