@@ -169,3 +169,47 @@ type provType = N1.T<Param1(*Marker7*)="hello", ParamIgnored(*Marker8*)=10>"""
     assertTooltipContains "value param" (markAtStartOfMarker source "(*Marker6*)")
     assertTooltipContainsWithProvider "Param1 of string" (markAtStartOfMarker source "(*Marker7*)")
     assertTooltipContainsWithProvider "Ignored" (markAtStartOfMarker source "(*Marker8*)")
+
+let private shadowedTypeMemberSource (treeAttribute: string) =
+    $"""module Repro
+
+module Dom =
+    type WindowDelimiter =
+        static member FromCs = ()
+    {treeAttribute}
+    type Tree =
+        | WindowDelimiter
+
+let a = Dom.WindowDelimiter.From{{caret}}Cs"""
+
+// https://github.com/dotnet/fsharp/issues/8875
+[<Fact>]
+let ``Tooltip on a type member shadowed by a union case does not show the member`` () =
+    assertTooltipDoesNotContain "WindowDelimiter.FromCs" (shadowedTypeMemberSource "")
+
+[<Fact>]
+let ``Symbol on a type member shadowed by a union case is not the member`` () =
+    Checker.getSymbolUses (shadowedTypeMemberSource "")
+    |> List.iter (fun symbolUse -> Assert.DoesNotContain("WindowDelimiter.FromCs", symbolUse.Symbol.FullName))
+
+[<Fact>]
+let ``Tooltip on a type member next to a RequireQualifiedAccess union case shows the member`` () =
+    assertTooltipContains "WindowDelimiter.FromCs" (shadowedTypeMemberSource "[<RequireQualifiedAccess>]")
+
+// https://github.com/dotnet/fsharp/issues/7948
+[<Fact>]
+let ``Tooltip on a type member shadowed by a value does not show the member`` () =
+    assertTooltipDoesNotContain
+        "X.Testing.create"
+        """module X =
+
+    type Testing =
+        | Testing of string
+        static member create x = Testing x
+
+    let Testing (_: 'a): 'a = failwith "wrong!"
+
+module Y =
+    let tryMe =
+        let y = X.Testing.cre{caret}ate "foo"
+        y"""

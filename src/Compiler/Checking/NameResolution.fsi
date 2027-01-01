@@ -991,9 +991,11 @@ val FakeInstantiationGenerator: range -> Typar list -> TType list
 val TryToResolveLongIdentAsType: NameResolver -> NameResolutionEnv -> range -> string list -> TType option
 
 /// Resolve a (possibly incomplete) long identifier to a set of possible resolutions.
+/// Module values and union cases shadow same-named types only when lookupKind is LookupKind.Expr.
 val ResolvePartialLongIdent:
     ncenv: NameResolver ->
     nenv: NameResolutionEnv ->
+    lookupKind: LookupKind ->
     isApplicableMeth: (MethInfo -> TType -> bool) ->
     m: range ->
     ad: AccessorDomain ->

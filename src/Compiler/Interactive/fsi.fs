@@ -4590,6 +4590,7 @@ type FsiInteractionProcessor
             ResolvePartialLongIdent
                 ncenv
                 nenv
+                (LookupKind.Expr LookupIsInstance.Ambivalent)
                 (ConstraintSolver.IsApplicableMethApprox istate.tcGlobals amap rangeStdin0)
                 rangeStdin0
                 ad
