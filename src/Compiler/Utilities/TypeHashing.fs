@@ -1,5 +1,7 @@
 module internal Internal.Utilities.TypeHashing
 
+open System
+
 open Internal.Utilities.Rational
 open FSharp.Compiler.AbstractIL.IL
 open FSharp.Compiler.Syntax
@@ -45,12 +47,20 @@ module internal HashingPrimitives =
 
         acc
 
+    /// MurmurHash3 fmix64 finalizer: spreads every input bit over the result (so items differing only in high bits
+    /// cannot cancel in a sum) and maps 0 to 0 (so hidden items still contribute nothing).
+    let mixHash (h: Hash) : Hash =
+        let mutable x = uint64 h
+        x <- (x ^^^ (x >>> 33)) * 0xff51afd7ed558ccdUL
+        x <- (x ^^^ (x >>> 33)) * 0xc4ceb9fe1a85ec53UL
+        int64 (x ^^^ (x >>> 33))
+
     let inline hashListOrderIndependent ([<InlineIfLambda>] func) (items: #seq<'T>) : Hash =
         let mutable acc = 0L
 
         for i in items do
             let valHash = func i
-            acc <- acc ^^^ valHash
+            acc <- acc + mixHash valHash
 
         acc
 
@@ -147,8 +157,73 @@ module rec HashTypes =
     /// Hash the flags of a member
     let hashMemberFlags (memFlags: SynMemberFlags) = int64 (hash memFlags)
 
-    /// Hash an attribute 'Type(arg1, ..., argN)'
-    let private hashAttrib (Attrib(tyconRef = tcref)) = hashTyconRefImpl tcref
+    /// Hash a constant by its full value, so that e.g. 0L and -1L, 0.0 and -0.0, or 1.0M and 1.00M differ
+    let hashConst (constVal: Const) : Hash =
+        match constVal with
+        | Const.Bool b -> if b then 1L else 0L
+        | Const.SByte x -> int64 x
+        | Const.Byte x -> int64 x
+        | Const.Int16 x -> int64 x
+        | Const.UInt16 x -> int64 x
+        | Const.Int32 x -> int64 x
+        | Const.UInt32 x -> int64 x
+        | Const.Int64 x -> x
+        | Const.UInt64 x -> int64 x
+        | Const.IntPtr x -> x
+        | Const.UIntPtr x -> int64 x
+        | Const.Single x -> BitConverter.DoubleToInt64Bits(float x)
+        | Const.Double x -> BitConverter.DoubleToInt64Bits x
+        | Const.Char x -> int64 x
+        | Const.String x -> hashText x
+        | Const.Decimal x -> Decimal.GetBits x |> Array.fold (fun acc bits -> acc @@ int64 bits) 0L
+        | Const.Unit
+        | Const.Zero -> 0L
+
+    // Assembly attributes are hashed without TcGlobals, so attribute arguments cannot use hashTType.
+    let rec private hashTypeInAttribArg ty =
+        match stripTyparEqns ty with
+        | TType_app(tcref, tys, _) when tcref.IsTypeAbbrev -> hashTypeInAttribArg (reduceTyconRefAbbrev tcref tys)
+        | TType_app(tcref, tys, _) ->
+            tys
+            |> hashListOrderMatters hashTypeInAttribArg
+            |> pipeToHash (hashTyconRef tcref)
+        | TType_tuple(_, tys) -> tys |> hashListOrderMatters hashTypeInAttribArg
+        | TType_fun(domainTy, rangeTy, _) -> hashTypeInAttribArg domainTy @@ hashTypeInAttribArg rangeTy
+        | TType_anon _
+        | TType_forall _
+        | TType_ucase _
+        | TType_var _
+        | TType_measure _ -> 0L
+
+    let rec private hashAttribArgExpr expr =
+        match stripDebugPoints expr with
+        | Expr.Const(c, _, ty) -> hashConst c @@ hashTypeInAttribArg ty
+        | Expr.Op(TOp.Array, [ elemTy ], args, _) ->
+            args
+            |> hashListOrderMatters hashAttribArgExpr
+            |> pipeToHash (hashTypeInAttribArg elemTy)
+        | Expr.Op(TOp.Coerce, _, [ arg ], _) -> hashAttribArgExpr arg
+        // typeof<_> and typedefof<_>
+        | Expr.App(Expr.Val(vref, _, _), _, tys, [], _) ->
+            tys
+            |> hashListOrderMatters hashTypeInAttribArg
+            |> pipeToHash (hashText vref.LogicalName)
+        | _ -> 0L
+
+    /// Hash an attribute 'Type(arg1, ..., argN, Name = value)'
+    let hashAttrib (Attrib(tyconRef = tcref; unnamedArgs = args; propVal = namedArgs)) =
+        let namedArgsHash =
+            namedArgs
+            |> hashListOrderIndependent (fun (AttribNamedArg(name, ty, isField, AttribExpr(_, value))) ->
+                hashText name
+                @@ hashTypeInAttribArg ty
+                @@ (if isField then 1L else 2L)
+                @@ hashAttribArgExpr value)
+
+        args
+        |> hashListOrderMatters (fun (AttribExpr(_, value)) -> hashAttribArgExpr value)
+        |> pipeToHash namedArgsHash
+        |> pipeToHash (hashTyconRef tcref)
 
     let hashAttributeList attrs =
         attrs |> hashListOrderIndependent hashAttrib
@@ -218,12 +293,26 @@ module rec HashTypes =
 
         varHash @@ conHash
 
+    // Nullable metadata is only emitted with --checknulls+; otherwise inferred nullness depends on method bodies
+    let private hashNullness (g: TcGlobals) (nullness: Nullness) =
+        if not (g.langFeatureNullness && g.checkNullness) then
+            0L
+        else
+            match nullness.Evaluate() with
+            | NullnessInfo.WithNull -> 1L
+            | NullnessInfo.WithoutNull -> 2L
+            | NullnessInfo.AmbivalentToNull -> 3L
+
     /// Hash a type, taking precedence into account to insert brackets where needed
     let hashTType (g: TcGlobals) ty =
 
         match stripTyparEqns ty |> (stripTyEqns g) with
-        | TType_ucase(UnionCaseRef(tc, _), args)
-        | TType_app(tc, args, _) -> args |> hashListOrderMatters (hashTType g) |> pipeToHash (hashTyconRef tc)
+        | TType_ucase(UnionCaseRef(tc, _), args) -> args |> hashListOrderMatters (hashTType g) |> pipeToHash (hashTyconRef tc)
+        | TType_app(tc, args, nullness) ->
+            args
+            |> hashListOrderMatters (hashTType g)
+            |> pipeToHash (hashTyconRef tc)
+            |> pipeToHash (hashNullness g nullness)
         | TType_anon(anonInfo, tys) ->
             tys
             |> hashListOrderMatters (hashTType g)
@@ -235,10 +324,14 @@ module rec HashTypes =
             |> addFullStructuralHash (evalTupInfoIsStruct tupInfo)
         // Hash a first-class generic type.
         | TType_forall(tps, tau) -> tps |> hashListOrderMatters hashTyparRef |> pipeToHash (hashTType g tau)
-        | TType_fun _ ->
+        | TType_fun(_, _, nullness) ->
             let argTys, retTy = stripFunTy g ty
-            argTys |> hashListOrderMatters (hashTType g) |> pipeToHash (hashTType g retTy)
-        | TType_var(r, _) -> hashTyparRefWithInfo r
+
+            argTys
+            |> hashListOrderMatters (hashTType g)
+            |> pipeToHash (hashTType g retTy)
+            |> pipeToHash (hashNullness g nullness)
+        | TType_var(r, nullness) -> hashTyparRefWithInfo r |> pipeToHash (hashNullness g nullness)
         | TType_measure unt -> hashMeasure g unt
 
     // Hash a single argument, including its name and type
@@ -300,6 +393,10 @@ module rec HashTypes =
 module HashTastMemberOrVals =
     open HashTypes
 
+    // Seeding the value slot keeps an attribute moved to the return value from hashing the same
+    let private hashValAndReturnAttribs attribs retAttribs =
+        (hashAttributeList attribs @@ 1L) @@ hashAttributeList retAttribs
+
     let private hashMember (g: TcGlobals, observer) typarInst (v: Val) =
         let vref = mkLocalValRef v
 
@@ -307,14 +404,15 @@ module HashTastMemberOrVals =
             0L
         else
             let membInfo = Option.get vref.MemberInfo
-            let _tps, argInfos, retTy, _ = GetTypeOfMemberInFSharpForm g vref
+            let _tps, argInfos, retTy, retInfo = GetTypeOfMemberInFSharpForm g vref
 
             let memberFlagsHash = hashMemberFlags membInfo.MemberFlags
             let parentTypeHash = hashTyconRef membInfo.ApparentEnclosingEntity
             let memberTypeHash = hashMemberType g vref typarInst argInfos retTy
             let flagsHash = int64 (hash v.val_flags.PickledBits)
             let nameHash = hashText v.DisplayNameCoreMangled
-            let attribsHash = hashAttributeList v.Attribs
+
+            let attribsHash = hashValAndReturnAttribs v.Attribs (retInfo.Attribs.AsList())
 
             let combinedHash =
                 memberFlagsHash
@@ -326,39 +424,18 @@ module HashTastMemberOrVals =
 
             combinedHash
 
-    /// Hash a constant value with exhaustive pattern matching over all Const cases
-    let private hashConst (constVal: Const) : Hash =
-        match constVal with
-        | Const.Bool b -> int64 (hash b)
-        | Const.SByte x -> int64 (hash x)
-        | Const.Byte x -> int64 (hash x)
-        | Const.Int16 x -> int64 (hash x)
-        | Const.UInt16 x -> int64 (hash x)
-        | Const.Int32 x -> int64 (hash x)
-        | Const.UInt32 x -> int64 (hash x)
-        | Const.Int64 x -> int64 (hash x)
-        | Const.UInt64 x -> int64 (hash x)
-        | Const.IntPtr x -> int64 (hash x)
-        | Const.UIntPtr x -> int64 (hash x)
-        | Const.Single x -> int64 (hash x)
-        | Const.Double x -> int64 (hash x)
-        | Const.Char x -> int64 (hash x)
-        | Const.String x -> hashText x
-        | Const.Decimal x -> int64 (hash x)
-        | Const.Unit -> 0L
-        | Const.Zero -> 0L
-
     let private hashNonMemberVal (g: TcGlobals, observer) (tps, v: Val, tau, cxs) =
         if HashAccessibility.isHiddenToObserver v.Accessibility observer then
             0L
         else
-            let valReprInfo = arityOfValForDisplay v
+            let (ValReprInfo(_, _, retInfo) as valReprInfo) = arityOfValForDisplay v
             let nameHash = hashText v.DisplayNameCoreMangled
             let typarHash = hashTyparDecls g tps
             let argInfos, retTy = GetTopTauTypeInFSharpForm g valReprInfo.ArgInfos tau v.Range
             let typeHash = hashTopType g argInfos retTy cxs
             let flagsHash = int64 (hash v.val_flags.PickledBits)
-            let attribsHash = hashAttributeList v.Attribs
+
+            let attribsHash = hashValAndReturnAttribs v.Attribs (retInfo.Attribs.AsList())
 
             let combinedHash = nameHash @@ typarHash @@ typeHash @@ flagsHash @@ attribsHash
 
