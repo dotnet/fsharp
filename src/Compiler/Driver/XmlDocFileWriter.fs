@@ -77,6 +77,39 @@ module XmlDocWriter =
 
         doModuleSig None generatedCcu.Contents
 
+    let ClearXmlDocSigs (generatedCcu: CcuThunk) =
+        let clear (current: string) (set: string -> unit) =
+            if not (System.String.IsNullOrEmpty current) then
+                set ""
+
+        let doVal (v: Val) =
+            clear v.XmlDocSig (fun s -> v.XmlDocSig <- s)
+
+        let doTycon (tc: Tycon) =
+            clear tc.XmlDocSig (fun s -> tc.XmlDocSig <- s)
+
+            for vref in tc.MembersOfFSharpTyconSorted do
+                doVal vref.Deref
+
+            for uc in tc.UnionCasesArray do
+                clear uc.XmlDocSig (fun s -> uc.XmlDocSig <- s)
+
+                for field in uc.RecdFieldsArray do
+                    clear field.XmlDocSig (fun s -> field.XmlDocSig <- s)
+
+            for rf in tc.AllFieldsArray do
+                clear rf.XmlDocSig (fun s -> rf.XmlDocSig <- s)
+
+        let rec doModule (m: ModuleOrNamespace) =
+            clear m.XmlDocSig (fun s -> m.XmlDocSig <- s)
+            let mtype = m.ModuleOrNamespaceType
+            mtype.ModuleAndNamespaceDefinitions |> List.iter doModule
+            mtype.ExceptionDefinitions |> List.iter doTycon
+            mtype.AllValsAndMembers |> Seq.iter doVal
+            mtype.TypeDefinitions |> List.iter doTycon
+
+        doModule generatedCcu.Contents
+
     let WriteXmlDocFile (g, assemblyName, generatedCcu: CcuThunk, xmlFile) =
         if not (FileSystemUtils.checkSuffix xmlFile "xml") then
             error (Error(FSComp.SR.docfileNoXmlSuffix (), Range.rangeStartup))

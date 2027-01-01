@@ -41,6 +41,20 @@ type DiagnosticsLoggerUpToMaxErrors =
 
     override DiagnosticSink: diagnostic: PhasedDiagnostic -> unit
 
+/// Observes the type check of one compilation. OnTypeChecked runs after type checking, before optimization and code generation.
+/// The typed tree it receives is also used by the later phases, so a host must only read it.
+type TypeCheckObserver =
+    { NewFileSink: TcGlobals -> FSharp.Compiler.NameResolution.TcResultsSink
+      OnTypeChecked:
+          TcConfig *
+          TcGlobals *
+          TcImports *
+          FSharp.Compiler.ParseAndCheckInputs.TcState *
+          FSharp.Compiler.CheckDeclarations.TopAttribs *
+          FSharp.Compiler.TypedTree.CheckedImplFile list *
+          string
+              -> unit }
+
 /// The main (non-incremental) compilation entry point used by fsc.exe
 val CompileFromCommandLineArguments:
     ctok: CompilationThreadToken *
@@ -52,7 +66,8 @@ val CompileFromCommandLineArguments:
     exiter: Exiter *
     loggerProvider: IDiagnosticsLoggerProvider *
     tcImportsCapture: (TcImports -> unit) option *
-    dynamicAssemblyCreator: (TcConfig * TcGlobals * string * ILModuleDef -> unit) option ->
+    dynamicAssemblyCreator: (TcConfig * TcGlobals * string * ILModuleDef -> unit) option *
+    typeCheckObserver: TypeCheckObserver option ->
         unit
 
 /// Read the parallelReferenceResolution flag from environment variables

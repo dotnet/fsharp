@@ -239,6 +239,7 @@ val CheckClosedInputSet:
     tcImports: TcImports *
     tcGlobals: TcGlobals *
     prefixPathOpt: LongIdent option *
+    newFileSink: (TcGlobals -> TcResultsSink) *
     tcState: TcState *
     eagerFormat: (PhasedDiagnostic -> PhasedDiagnostic) *
     inputs: ParsedInput list ->
