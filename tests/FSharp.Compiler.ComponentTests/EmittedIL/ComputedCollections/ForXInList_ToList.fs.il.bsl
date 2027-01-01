@@ -289,8 +289,7 @@
              class [FSharp.Core]Microsoft.FSharp.Collections.FSharpList`1<int32> V_1,
              class [FSharp.Core]Microsoft.FSharp.Collections.FSharpList`1<int32> V_2,
              int32 V_3,
-             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_4,
-             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_5)
+             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_4)
     IL_0000:  nop
     IL_0001:  ldarg.0
     IL_0002:  stloc.1
@@ -305,8 +304,8 @@
     IL_0013:  ldloca.s   V_0
     IL_0015:  stloc.s    V_4
     IL_0017:  ldloc.s    V_4
-    IL_0019:  stloc.s    V_5
-    IL_001b:  ldloc.s    V_5
+    IL_0019:  stloc.s    V_4
+    IL_001b:  ldloc.s    V_4
     IL_001d:  ldloc.3
     IL_001e:  call       instance void valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>::Add(!0)
     IL_0023:  nop
@@ -331,8 +330,7 @@
              class [FSharp.Core]Microsoft.FSharp.Collections.FSharpList`1<int32> V_1,
              class [FSharp.Core]Microsoft.FSharp.Collections.FSharpList`1<int32> V_2,
              int32 V_3,
-             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_4,
-             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_5)
+             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_4)
     IL_0000:  nop
     IL_0001:  ldarg.0
     IL_0002:  stloc.1
@@ -347,8 +345,8 @@
     IL_0013:  ldloca.s   V_0
     IL_0015:  stloc.s    V_4
     IL_0017:  ldloc.s    V_4
-    IL_0019:  stloc.s    V_5
-    IL_001b:  ldloc.s    V_5
+    IL_0019:  stloc.s    V_4
+    IL_001b:  ldloc.s    V_4
     IL_001d:  ldloc.3
     IL_001e:  call       instance void valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>::Add(!0)
     IL_0023:  nop
@@ -380,8 +378,7 @@
              int32 V_3,
              int32 V_4,
              int32 V_5,
-             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_6,
-             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_7)
+             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_6)
     IL_0000:  nop
     IL_0001:  ldarg.0
     IL_0002:  stloc.1
@@ -404,8 +401,8 @@
     IL_001f:  ldarg.2
     IL_0020:  add
     IL_0021:  stloc.s    V_5
-    IL_0023:  stloc.s    V_7
-    IL_0025:  ldloc.s    V_7
+    IL_0023:  stloc.s    V_6
+    IL_0025:  ldloc.s    V_6
     IL_0027:  ldloc.3
     IL_0028:  ldloc.s    V_4
     IL_002a:  add
@@ -441,8 +438,7 @@
              int32 V_3,
              int32 V_4,
              int32 V_5,
-             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_6,
-             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_7)
+             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_6)
     IL_0000:  nop
     IL_0001:  ldarg.0
     IL_0002:  stloc.1
@@ -465,8 +461,8 @@
     IL_001f:  ldarg.2
     IL_0020:  add
     IL_0021:  stloc.s    V_5
-    IL_0023:  stloc.s    V_7
-    IL_0025:  ldloc.s    V_7
+    IL_0023:  stloc.s    V_6
+    IL_0025:  ldloc.s    V_6
     IL_0027:  ldloc.3
     IL_0028:  ldloc.s    V_4
     IL_002a:  add
@@ -503,10 +499,7 @@
              int32 V_3,
              valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_4,
              int32 V_5,
-             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_6,
-             int32 V_7,
-             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_8,
-             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_9)
+             int32 V_6)
     IL_0000:  nop
     IL_0001:  ldarg.0
     IL_0002:  stloc.1
@@ -525,24 +518,24 @@
     IL_001a:  ldnull
     IL_001b:  callvirt   instance !1 class [FSharp.Core]Microsoft.FSharp.Core.FSharpFunc`2<class [FSharp.Core]Microsoft.FSharp.Core.Unit,class [FSharp.Core]Microsoft.FSharp.Core.Unit>::Invoke(!0)
     IL_0020:  pop
-    IL_0021:  stloc.s    V_6
-    IL_0023:  ldloc.s    V_6
+    IL_0021:  stloc.s    V_4
+    IL_0023:  ldloc.s    V_4
     IL_0025:  ldloc.3
     IL_0026:  ldarg.2
     IL_0027:  add
     IL_0028:  stloc.s    V_5
-    IL_002a:  stloc.s    V_8
-    IL_002c:  ldloc.s    V_8
+    IL_002a:  stloc.s    V_4
+    IL_002c:  ldloc.s    V_4
     IL_002e:  ldloc.3
     IL_002f:  ldarg.3
     IL_0030:  add
-    IL_0031:  stloc.s    V_7
-    IL_0033:  stloc.s    V_9
-    IL_0035:  ldloc.s    V_9
+    IL_0031:  stloc.s    V_6
+    IL_0033:  stloc.s    V_4
+    IL_0035:  ldloc.s    V_4
     IL_0037:  ldloc.3
     IL_0038:  ldloc.s    V_5
     IL_003a:  add
-    IL_003b:  ldloc.s    V_7
+    IL_003b:  ldloc.s    V_6
     IL_003d:  add
     IL_003e:  call       instance void valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>::Add(!0)
     IL_0043:  nop
@@ -575,9 +568,7 @@
              int32 V_3,
              int32 V_4,
              valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_5,
-             int32 V_6,
-             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_7,
-             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_8)
+             int32 V_6)
     IL_0000:  nop
     IL_0001:  ldarg.0
     IL_0002:  stloc.1
@@ -600,14 +591,14 @@
     IL_001f:  ldnull
     IL_0020:  callvirt   instance !1 class [FSharp.Core]Microsoft.FSharp.Core.FSharpFunc`2<class [FSharp.Core]Microsoft.FSharp.Core.Unit,class [FSharp.Core]Microsoft.FSharp.Core.Unit>::Invoke(!0)
     IL_0025:  pop
-    IL_0026:  stloc.s    V_7
-    IL_0028:  ldloc.s    V_7
+    IL_0026:  stloc.s    V_5
+    IL_0028:  ldloc.s    V_5
     IL_002a:  ldloc.3
     IL_002b:  ldarg.3
     IL_002c:  add
     IL_002d:  stloc.s    V_6
-    IL_002f:  stloc.s    V_8
-    IL_0031:  ldloc.s    V_8
+    IL_002f:  stloc.s    V_5
+    IL_0031:  ldloc.s    V_5
     IL_0033:  ldloc.3
     IL_0034:  ldloc.s    V_4
     IL_0036:  add
@@ -644,9 +635,7 @@
              int32 V_3,
              int32 V_4,
              int32 V_5,
-             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_6,
-             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_7,
-             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_8)
+             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_6)
     IL_0000:  nop
     IL_0001:  ldarg.0
     IL_0002:  stloc.1
@@ -669,14 +658,14 @@
     IL_001f:  ldarg.3
     IL_0020:  add
     IL_0021:  stloc.s    V_5
-    IL_0023:  stloc.s    V_7
-    IL_0025:  ldloc.s    V_7
+    IL_0023:  stloc.s    V_6
+    IL_0025:  ldloc.s    V_6
     IL_0027:  ldarg.1
     IL_0028:  ldnull
     IL_0029:  callvirt   instance !1 class [FSharp.Core]Microsoft.FSharp.Core.FSharpFunc`2<class [FSharp.Core]Microsoft.FSharp.Core.Unit,class [FSharp.Core]Microsoft.FSharp.Core.Unit>::Invoke(!0)
     IL_002e:  pop
-    IL_002f:  stloc.s    V_8
-    IL_0031:  ldloc.s    V_8
+    IL_002f:  stloc.s    V_6
+    IL_0031:  ldloc.s    V_6
     IL_0033:  ldloc.3
     IL_0034:  ldloc.s    V_4
     IL_0036:  add
@@ -713,8 +702,7 @@
              int32 V_3,
              int32 V_4,
              valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_5,
-             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_6,
-             class [runtime]System.IDisposable V_7)
+             class [runtime]System.IDisposable V_6)
     IL_0000:  nop
     IL_0001:  ldarg.0
     IL_0002:  callvirt   instance class [runtime]System.Collections.Generic.IEnumerator`1<!0> class [runtime]System.Collections.Generic.IEnumerable`1<int32>::GetEnumerator()
@@ -743,8 +731,8 @@
       IL_0027:  call       instance void valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>::Add(!0)
       IL_002c:  nop
       IL_002d:  ldloca.s   V_0
-      IL_002f:  stloc.s    V_6
-      IL_0031:  ldloc.s    V_6
+      IL_002f:  stloc.s    V_5
+      IL_0031:  ldloc.s    V_5
       IL_0033:  ldloc.2
       IL_0034:  ldloc.3
       IL_0035:  add
@@ -763,11 +751,11 @@
     {
       IL_0049:  ldloc.1
       IL_004a:  isinst     [runtime]System.IDisposable
-      IL_004f:  stloc.s    V_7
-      IL_0051:  ldloc.s    V_7
+      IL_004f:  stloc.s    V_6
+      IL_0051:  ldloc.s    V_6
       IL_0053:  brfalse.s  IL_005d
 
-      IL_0055:  ldloc.s    V_7
+      IL_0055:  ldloc.s    V_6
       IL_0057:  callvirt   instance void [runtime]System.IDisposable::Dispose()
       IL_005c:  endfinally
       IL_005d:  endfinally
@@ -867,8 +855,7 @@
              class [FSharp.Core]Microsoft.FSharp.Collections.FSharpList`1<int32> V_1,
              class [FSharp.Core]Microsoft.FSharp.Collections.FSharpList`1<int32> V_2,
              int32 V_3,
-             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_4,
-             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_5)
+             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_4)
     IL_0000:  nop
     IL_0001:  ldarg.1
     IL_0002:  stloc.1
@@ -887,8 +874,8 @@
     IL_001a:  ldnull
     IL_001b:  callvirt   instance !1 class [FSharp.Core]Microsoft.FSharp.Core.FSharpFunc`2<class [FSharp.Core]Microsoft.FSharp.Core.Unit,class [FSharp.Core]Microsoft.FSharp.Core.Unit>::Invoke(!0)
     IL_0020:  pop
-    IL_0021:  stloc.s    V_5
-    IL_0023:  ldloc.s    V_5
+    IL_0021:  stloc.s    V_4
+    IL_0023:  ldloc.s    V_4
     IL_0025:  ldloc.3
     IL_0026:  call       instance void valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>::Add(!0)
     IL_002b:  nop
@@ -918,9 +905,7 @@
              class [FSharp.Core]Microsoft.FSharp.Collections.FSharpList`1<int32> V_1,
              class [FSharp.Core]Microsoft.FSharp.Collections.FSharpList`1<int32> V_2,
              int32 V_3,
-             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_4,
-             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_5,
-             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_6)
+             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_4)
     IL_0000:  nop
     IL_0001:  ldarg.2
     IL_0002:  stloc.1
@@ -939,14 +924,14 @@
     IL_001a:  ldnull
     IL_001b:  callvirt   instance !1 class [FSharp.Core]Microsoft.FSharp.Core.FSharpFunc`2<class [FSharp.Core]Microsoft.FSharp.Core.Unit,class [FSharp.Core]Microsoft.FSharp.Core.Unit>::Invoke(!0)
     IL_0020:  pop
-    IL_0021:  stloc.s    V_5
-    IL_0023:  ldloc.s    V_5
+    IL_0021:  stloc.s    V_4
+    IL_0023:  ldloc.s    V_4
     IL_0025:  ldarg.1
     IL_0026:  ldnull
     IL_0027:  callvirt   instance !1 class [FSharp.Core]Microsoft.FSharp.Core.FSharpFunc`2<class [FSharp.Core]Microsoft.FSharp.Core.Unit,class [FSharp.Core]Microsoft.FSharp.Core.Unit>::Invoke(!0)
     IL_002c:  pop
-    IL_002d:  stloc.s    V_6
-    IL_002f:  ldloc.s    V_6
+    IL_002d:  stloc.s    V_4
+    IL_002f:  ldloc.s    V_4
     IL_0031:  ldloc.3
     IL_0032:  call       instance void valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>::Add(!0)
     IL_0037:  nop
@@ -1011,8 +996,7 @@
              class [FSharp.Core]Microsoft.FSharp.Collections.FSharpList`1<int32> V_1,
              class [FSharp.Core]Microsoft.FSharp.Collections.FSharpList`1<int32> V_2,
              int32 V_3,
-             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_4,
-             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_5)
+             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_4)
     IL_0000:  nop
     IL_0001:  ldarg.1
     IL_0002:  stloc.1
@@ -1031,8 +1015,8 @@
     IL_001a:  ldnull
     IL_001b:  callvirt   instance !1 class [FSharp.Core]Microsoft.FSharp.Core.FSharpFunc`2<class [FSharp.Core]Microsoft.FSharp.Core.Unit,class [FSharp.Core]Microsoft.FSharp.Core.Unit>::Invoke(!0)
     IL_0020:  pop
-    IL_0021:  stloc.s    V_5
-    IL_0023:  ldloc.s    V_5
+    IL_0021:  stloc.s    V_4
+    IL_0023:  ldloc.s    V_4
     IL_0025:  ldloc.3
     IL_0026:  call       instance void valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>::Add(!0)
     IL_002b:  nop
@@ -1062,9 +1046,7 @@
              class [FSharp.Core]Microsoft.FSharp.Collections.FSharpList`1<int32> V_1,
              class [FSharp.Core]Microsoft.FSharp.Collections.FSharpList`1<int32> V_2,
              int32 V_3,
-             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_4,
-             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_5,
-             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_6)
+             valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>& V_4)
     IL_0000:  nop
     IL_0001:  ldarg.2
     IL_0002:  stloc.1
@@ -1083,14 +1065,14 @@
     IL_001a:  ldnull
     IL_001b:  callvirt   instance !1 class [FSharp.Core]Microsoft.FSharp.Core.FSharpFunc`2<class [FSharp.Core]Microsoft.FSharp.Core.Unit,class [FSharp.Core]Microsoft.FSharp.Core.Unit>::Invoke(!0)
     IL_0020:  pop
-    IL_0021:  stloc.s    V_5
-    IL_0023:  ldloc.s    V_5
+    IL_0021:  stloc.s    V_4
+    IL_0023:  ldloc.s    V_4
     IL_0025:  ldarg.1
     IL_0026:  ldnull
     IL_0027:  callvirt   instance !1 class [FSharp.Core]Microsoft.FSharp.Core.FSharpFunc`2<class [FSharp.Core]Microsoft.FSharp.Core.Unit,class [FSharp.Core]Microsoft.FSharp.Core.Unit>::Invoke(!0)
     IL_002c:  pop
-    IL_002d:  stloc.s    V_6
-    IL_002f:  ldloc.s    V_6
+    IL_002d:  stloc.s    V_4
+    IL_002f:  ldloc.s    V_4
     IL_0031:  ldloc.3
     IL_0032:  call       instance void valuetype [FSharp.Core]Microsoft.FSharp.Core.CompilerServices.ListCollector`1<int32>::Add(!0)
     IL_0037:  nop
