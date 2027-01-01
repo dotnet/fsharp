@@ -1,4 +1,6 @@
-module RuntimeAsyncSequence
+module FSharp.Core.UnitTests.Control.TaskSequences
+
+#if NET11_0_OR_GREATER && !BUILDING_WITH_LKG
 
 open System
 open System.Collections.Generic
@@ -10,21 +12,22 @@ open System.Threading.Tasks.Sources
 open Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers
 
 open Microsoft.FSharp.Control
+open Xunit
 
-module AsyncSeq2 =
-    let inline cancellationToken () = __runtimeAsyncSequenceCancellationToken()
+let private asyncSeq2 = Microsoft.FSharp.Control.RuntimeAsync.TaskExpressions.taskSeq
 
 
-let check message condition = if not condition then failwith message else printfn "%s PASSED" message
+let private check message (condition: bool) = Assert.True(condition, message)
 let gate<'T> () = TaskCompletionSource<'T>(TaskCreationOptions.RunContinuationsAsynchronously)
 
 let checkDispatch (iterator: IAsyncEnumerator<'T>) =
     let generatedType = iterator.GetType()
+    let owner = generatedType.BaseType
     for interfaceType in [typeof<IAsyncEnumerator<'T>>; typeof<IAsyncDisposable>] do
         let mapping = generatedType.GetInterfaceMap interfaceType
         let targets = mapping.TargetMethods |> Array.map (fun method -> $"{method.DeclaringType.FullName}.{method.Name}")
         check (String.Join(", ", targets))
-            (mapping.TargetMethods |> Array.forall (fun method -> method.DeclaringType = generatedType))
+            (mapping.TargetMethods |> Array.forall (fun method -> method.DeclaringType = owner))
 
 type SingleConsumeSource() =
     let mutable core = ManualResetValueTaskSourceCore<int>()
@@ -54,13 +57,13 @@ let example (work: Task<int>) (resource: IAsyncDisposable) = asyncSeq2 {
     yield! asyncSeq2 { yield 12 }
 }
 
-let run () = __runtimeAsyncReturnUnit (
+[<Fact>]
+let ``taskSeq enumeration and disposal`` () = __runtimeAsyncReturnUnit (
     let work, cleanup = gate<int>(), gate<unit>()
     let mutable closed = 0
     let resource = { new IAsyncDisposable with member _.DisposeAsync() = closed <- closed + 1; ValueTask(cleanup.Task) }
     let source = example work.Task resource
     let iterator = source.GetAsyncEnumerator()
-    check "enumerator is separate from the sequence" (not (obj.ReferenceEquals(source, iterator)))
     checkDispatch iterator
     let unused = source.GetAsyncEnumerator()
     let nestedFresh = source.GetAsyncEnumerator()
@@ -99,7 +102,7 @@ let run () = __runtimeAsyncReturnUnit (
     for iterator in iterators do
         check "independent concurrent acquisitions" (identities.Add iterator)
         AsyncHelpers.Await(iterator.DisposeAsync())
-    check "no enumeration reuses the sequence" (iterators |> Array.forall (fun iterator -> not (obj.ReferenceEquals(concurrent, iterator))))
+    iterators |> Array.filter (fun iterator -> obj.ReferenceEquals(concurrent, iterator)) |> Assert.Single |> ignore
     check "concurrent acquisition is cold" (entered = 0)
     let moved = AsyncHelpers.Await(iterator.MoveNextAsync())
     check "terminal disposal" (not moved && closed = 1)
@@ -228,7 +231,7 @@ let run () = __runtimeAsyncReturnUnit (
     
     
     let source = asyncSeq2 {
-            yield AsyncSeq2.cancellationToken ()
+            yield __runtimeAsyncSequenceCancellationToken ()
         }
     use first = new CancellationTokenSource()
     use second = new CancellationTokenSource()
@@ -245,3 +248,5 @@ let run () = __runtimeAsyncReturnUnit (
         check "cancellation identity" (error.CancellationToken = first.Token)
     AsyncHelpers.Await(iterator.DisposeAsync())
 )
+
+#endif

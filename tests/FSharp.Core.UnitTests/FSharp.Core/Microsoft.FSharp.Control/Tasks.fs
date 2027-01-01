@@ -22,7 +22,6 @@ open System.Collections.Generic
 open System.Diagnostics
 open System.Threading
 open System.Threading.Tasks
-open Microsoft.FSharp.Control
 open Xunit
 
 type ITaskThing =
@@ -1612,3 +1611,125 @@ module Issue12184f =
             let! result = t
             return result
         }
+
+#if NETCOREAPP
+module BuilderParity =
+    let private resultOf (t: Task<'T>) = t.GetAwaiter().GetResult()
+
+    type CustomAwaitable(result: int) =
+        member _.GetAwaiter() = (Task.FromResult result).GetAwaiter()
+
+    type private DualDisposable(syncDispose: unit -> unit, asyncDispose: unit -> ValueTask) =
+        interface IDisposable with member _.Dispose() = syncDispose ()
+        interface IAsyncDisposable with member _.DisposeAsync() = asyncDispose ()
+
+    [<Struct>]
+    type MutatingAwaiter =
+        val mutable Value: int
+        member this.IsCompleted = this.Value <- 42; true
+        member this.GetResult() = this.Value
+        interface System.Runtime.CompilerServices.ICriticalNotifyCompletion with
+            member _.OnCompleted(_: Action) = failwith "unexpected suspension"
+            member _.UnsafeOnCompleted(_: Action) = failwith "unexpected suspension"
+
+    type MutatingAwaitable() =
+        member _.GetAwaiter() = MutatingAwaiter()
+
+    type private SyncAndAsyncValues() =
+        interface IEnumerable<int> with
+            member _.GetEnumerator() : IEnumerator<int> = (Seq.ofList [ 1; 2 ]).GetEnumerator()
+            member _.GetEnumerator() : IEnumerator = (Seq.ofList [ 1; 2 ] :> IEnumerable).GetEnumerator()
+        interface IAsyncEnumerable<int> with
+            member _.GetAsyncEnumerator _ = failwith "task enumerates synchronously"
+
+    [<Fact>]
+    let ``task follows the runtime-async switch`` () =
+#if RUNTIME_ASYNC_TASKS
+        Assert.Equal("Microsoft.FSharp.Control.RuntimeAsync.TaskBuilder", task.GetType().FullName)
+#else
+        Assert.Equal("Microsoft.FSharp.Control.TaskBuilder", task.GetType().FullName)
+#endif
+
+    [<Fact>]
+    let ``custom awaitables bind, return and merge`` () =
+        Assert.Equal(42, resultOf (task { let! x = CustomAwaitable 42 in return x }))
+        Assert.Equal(42, resultOf (task { return! CustomAwaitable 42 }))
+        let merged =
+            task {
+                let! x = CustomAwaitable 20
+                and! y = CustomAwaitable 22
+                return x + y
+            }
+        Assert.Equal(42, resultOf merged)
+
+    [<Fact>]
+    let ``cancellation keeps its token`` () =
+        use cancellation = new CancellationTokenSource()
+        let input = TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously)
+        let output = task { let! value = input.Task in return value }
+        cancellation.Cancel()
+        input.SetCanceled(cancellation.Token)
+        let error = Assert.ThrowsAny<OperationCanceledException>(fun () -> resultOf output |> ignore)
+        Assert.Equal(cancellation.Token, error.CancellationToken)
+        Assert.True output.IsCanceled
+
+    [<Fact>]
+    let ``use prefers async disposal`` () =
+        let cleanup = TaskCompletionSource<unit>(TaskCreationOptions.RunContinuationsAsynchronously)
+        let mutable synchronous = 0
+        let mutable asynchronous = 0
+        let resource =
+            new DualDisposable((fun () -> synchronous <- synchronous + 1), (fun () -> asynchronous <- asynchronous + 1; ValueTask(cleanup.Task)))
+        let output = task { use _ = resource in return 42 }
+        Assert.False output.IsCompleted
+        cleanup.SetResult()
+        Assert.Equal((42, 1, 0), (resultOf output, asynchronous, synchronous))
+
+    [<Fact>]
+    let ``struct awaiter mutations are kept`` () =
+        Assert.Equal(42, resultOf (task { let! value = MutatingAwaitable() in return value }))
+
+    [<Fact>]
+    let ``unannotated sources infer Task`` () =
+        let infer bind forwarded (left, right) mixed afterUnit besideYield (first, second, third) =
+            task {
+                let! a = bind
+                let! b = task { return! forwarded }
+                let! c = left
+                and! d = right
+                let! e = mixed
+                and! f = ValueTask<int>(1)
+                let! () = Task.CompletedTask
+                and! g = afterUnit
+                let! h = besideYield
+                and! () = Task.Yield()
+                let! i = first
+                and! j = second
+                and! k = third
+                return [ a; b; c; d; e; f; g; h; i; j; k ]
+            }
+
+        let one = Task.FromResult 1
+        let values = infer one one (one, one) one one one (one, one, one) |> resultOf
+        Assert.Equal<int>(List.replicate 11 1, values)
+
+    [<Fact>]
+    let ``task enumerates dual sources synchronously`` () =
+        let sum =
+            task {
+                let mutable sum = 0
+                for x in SyncAndAsyncValues() do
+                    sum <- sum + x
+                return sum
+            }
+        Assert.Equal(3, resultOf sum)
+
+    [<Fact>]
+    let ``FSharp.Core has no runtime-async methods, so runtimes without runtime async can load it`` () =
+        let flags = System.Reflection.BindingFlags.Public ||| System.Reflection.BindingFlags.NonPublic ||| System.Reflection.BindingFlags.Instance ||| System.Reflection.BindingFlags.Static ||| System.Reflection.BindingFlags.DeclaredOnly
+        let asyncMethods =
+            [ for t in typeof<list<int>>.Assembly.GetTypes() do
+                for m in t.GetMethods flags do
+                    if int m.MethodImplementationFlags &&& 0x2000 <> 0 then $"{t.FullName}.{m.Name}" ]
+        Assert.Empty asyncMethods
+#endif

@@ -79,9 +79,10 @@ let private runtimeAsyncSuspensionMethodNames =
     [ "Await"; "AwaitAwaiter"; "UnsafeAwaitAwaiter" ]
 
 let IsRuntimeAsyncSuspensionMethod (g: TcGlobals) (ilMethRef: ILMethodRef) =
-    let (TILObjectReprData(coreLibScope, _, _)) = g.system_Object_tcref.ILTyconInfo
-
-    ilMethRef.DeclaringTypeRef.Scope = coreLibScope
+    (match ilMethRef.DeclaringTypeRef.Scope with
+     | ILScopeRef.Assembly assembly -> g.ilg.IsPossiblePrimaryAssemblyRef assembly
+     | ILScopeRef.PrimaryAssembly -> true
+     | _ -> false)
     && ilMethRef.DeclaringTypeRef.FullName = runtimeAsyncHelpersTypeName
     && List.contains ilMethRef.Name runtimeAsyncSuspensionMethodNames
 
@@ -106,22 +107,25 @@ let ExistsExpr (predicate: Expr -> bool) expr =
 
     FoldExpr folder false expr
 
-let ContainsSuspensionOutsideMarkers (g: TcGlobals) expr =
+let rec ContainsUnloweredSuspension (g: TcGlobals) inMarker expr =
     let folder =
         { ExprFolder0 with
             exprIntercept =
                 fun _ noInterceptF acc expr ->
-                    if acc then
-                        true
-                    elif
-                        (TryGetRuntimeAsyncReturn g expr).IsSome
-                        || (TryGetRuntimeAsyncSequence g expr).IsSome
-                    then
-                        false
-                    else
-                        match expr with
-                        | Expr.Quote _ -> false
-                        | _ -> IsRuntimeAsyncSuspensionExpr g expr || noInterceptF acc expr
+                    acc
+                    || match TryGetRuntimeAsyncReturn g expr, expr with
+                       | Some info, _ -> ContainsUnloweredSuspension g true info.Body
+                       | _ when (TryGetRuntimeAsyncSequence g expr).IsSome -> false
+                       | _, Expr.Quote(_, dataCell, _, _, _) ->
+                           dataCell.Value
+                           |> Option.exists (fun ((_, _, splices, _), _) -> List.exists (ContainsUnloweredSuspension g inMarker) splices)
+                       | _, Expr.Op((TOp.While _ | TOp.TryFinally _ | TOp.TryWith _ | TOp.IntegerForLoop _), _, args, _) when inMarker ->
+                           args
+                           |> List.exists (function
+                               | Expr.Lambda(_, _, _, _, body, _, _) -> ContainsUnloweredSuspension g true body
+                               | arg -> ContainsUnloweredSuspension g true arg)
+                       | _, (Expr.Lambda _ | Expr.TyLambda _ | Expr.Obj _) when inMarker -> ContainsUnloweredSuspension g false expr
+                       | _ -> (not inMarker && IsRuntimeAsyncSuspensionExpr g expr) || noInterceptF acc expr
         }
 
     FoldExpr folder false expr

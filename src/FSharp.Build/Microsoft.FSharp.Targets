@@ -220,6 +220,7 @@ this file.
 
     <ItemGroup>
         <DocFileItem Include="$(DocumentationFile)" Condition="'$(DocumentationFile)'!=''"/>
+        <CoreCompileCache Include="$([MSBuild]::Escape('$(Features) $(OtherFlags)'))" />
     </ItemGroup>
 
     <ItemGroup Condition="'$(_DebugSymbolsProduced)' == 'true' and '$(PdbFile)' != ''">
@@ -380,6 +381,7 @@ this file.
               KeyFile="$(KeyOriginatorFile)"
               LangVersion="$(LangVersion)"
               DisabledLanguageFeatures="@(DisabledLanguageFeatures)"
+              Features="$(Features)"
               LCID="$(LCID)"
               NoFramework="true"
               NoInterfaceData="$(NoInterfaceData)"
