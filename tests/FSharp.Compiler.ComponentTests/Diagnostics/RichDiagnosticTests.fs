@@ -93,7 +93,13 @@ let _: int = f
               TextTag.Punctuation, "->"
               TextTag.Space, " "
               TextTag.Struct, "int"
-              TextTag.Text, "'    " ]
+              TextTag.Text, "'    " + System.Environment.NewLine + "The type '"
+              TextTag.Struct, "int"
+              TextTag.Space, " "
+              TextTag.Punctuation, "->"
+              TextTag.Space, " "
+              TextTag.Struct, "int"
+              TextTag.Text, "' is a function type. A function call may be missing arguments." ]
 
     [<Fact>]
     let ``Type of a sealed coercion source is classified`` () =
