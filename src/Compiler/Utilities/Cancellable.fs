@@ -123,6 +123,7 @@ module Cancellable =
             return!
                 Async.FromContinuations(fun (cont, _econt, ccont) ->
                     match run ct c with
+                    | ValueOrCancelled.Value _ when ct.IsCancellationRequested -> ccont (OperationCanceledException ct)
                     | ValueOrCancelled.Value v -> cont v
                     | ValueOrCancelled.Cancelled ce -> ccont ce)
         }
@@ -189,7 +190,7 @@ type CancellableBuilder() =
             __debugPoint ""
 
             try
-                Cancellable.runDelayed ct (fun () -> comp (!!resource))
+                Cancellable.runDelayed ct (fun () -> comp (Unchecked.nonNull resource))
             finally
                 Microsoft.FSharp.Core.LanguagePrimitives.IntrinsicFunctions.Dispose resource)
 

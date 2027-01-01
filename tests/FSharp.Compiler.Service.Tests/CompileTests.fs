@@ -6,91 +6,10 @@ open System.Diagnostics
 open System.IO
 open System.Threading
 open System.Threading.Tasks
-#if DEBUG
-open Internal.Utilities.Library
-#endif
 open FSharp.Compiler.CodeAnalysis
 open FSharp.Compiler.Service.Tests.Common
 open TestFramework
 open Xunit
-
-#if DEBUG
-// The Release service does not export the internal builder's inline bodies.
-[<Fact>]
-let ``Cancellable runs cleanup on cancellation`` () =
-    use cancellation = new CancellationTokenSource()
-    let mutable disposed = false
-    let mutable finalized = false
-
-    let computation =
-        cancellable {
-            try
-                use _ =
-                    { new IDisposable with
-                        member _.Dispose() = disposed <- true
-                    }
-
-                cancellation.Cancel()
-                let! _ = Cancellable.token ()
-                return ()
-            finally
-                finalized <- true
-        }
-
-    match Cancellable.run cancellation.Token computation with
-    | ValueOrCancelled.Cancelled _ -> ()
-    | ValueOrCancelled.Value _ -> Assert.Fail("The computation did not observe cancellation.")
-
-    Assert.True(disposed)
-    Assert.True(finalized)
-
-[<Fact>]
-let ``Cancellable disposes a resource whose acquisition cancels`` () =
-    let disposed = Collections.Generic.List<string>()
-
-    let resource name =
-        { new IDisposable with
-            member _.Dispose() = disposed.Add name
-        }
-
-    let check (cancellation: CancellationTokenSource) computation =
-        disposed.Clear()
-
-        match Cancellable.run cancellation.Token computation with
-        | ValueOrCancelled.Cancelled _ -> ()
-        | ValueOrCancelled.Value _ -> Assert.Fail("The computation did not observe cancellation.")
-
-        Assert.Equal<string>([ "inner"; "outer" ], disposed)
-
-    use afterUse = new CancellationTokenSource()
-
-    check
-        afterUse
-        (cancellable {
-            use _ = resource "outer"
-
-            use _ =
-                afterUse.Cancel()
-                resource "inner"
-
-            return ()
-        })
-
-    use afterBind = new CancellationTokenSource()
-
-    check
-        afterBind
-        (cancellable {
-            use _ = resource "outer"
-            let! _ = Cancellable.token ()
-
-            use _ =
-                afterBind.Cancel()
-                resource "inner"
-
-            return ()
-        })
-#endif
 
 [<Theory>]
 [<InlineData("--parallelcompilation-")>]
@@ -116,10 +35,13 @@ let ``Compile stops when cancelled during type checking`` mode =
         use resume = new ManualResetEventSlim()
         use stopped = new ManualResetEventSlim()
         use listener = new ActivityListener()
+        let mutable postChecksStarted = false
+
+        let isSource (activity: Activity) =
+            String.Equals(activity.GetTagItem("fileName") :?> string, source, StringComparison.Ordinal)
 
         let isInputCheck (activity: Activity) =
-            activity.OperationName = "CheckDeclarations.CheckOneImplFile"
-            && String.Equals(activity.GetTagItem("fileName") :?> string, source, StringComparison.Ordinal)
+            activity.OperationName = "CheckDeclarations.CheckOneImplFile" && isSource activity
 
         listener.ShouldListenTo <- Func<_, _>(fun activitySource -> activitySource.Name = "fsc")
         listener.Sample <- SampleActivity<ActivityContext>(fun _ -> ActivitySamplingResult.AllData)
@@ -128,7 +50,9 @@ let ``Compile stops when cancelled during type checking`` mode =
             Action<_>(fun activity ->
                 if isInputCheck activity then
                     started.Set()
-                    resume.Wait timeout |> ignore)
+                    resume.Wait timeout |> ignore
+                elif activity.OperationName = "PostTypeCheckSemanticChecks.CheckImplFile" && isSource activity then
+                    postChecksStarted <- true)
 
         listener.ActivityStopped <- Action<_>(fun activity -> if isInputCheck activity then stopped.Set())
         ActivitySource.AddActivityListener listener
@@ -148,6 +72,7 @@ let ``Compile stops when cancelled during type checking`` mode =
         Assert.Same(compile, completed)
         Assert.True(stopped.Wait timeout, "Type checking did not stop.")
         Assert.False(completedWhileChecking, "The compile call completed while type checking was still running.")
+        Assert.False(postChecksStarted, "The cancelled file reached post-type-check semantic checks.")
         Assert.Equal(TaskStatus.Canceled, compile.Status)
         Assert.False(File.Exists output)
     finally

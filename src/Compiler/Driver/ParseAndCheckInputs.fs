@@ -1703,9 +1703,11 @@ module private TypeCheckingGraphProcessing =
                  | NodeToTypeCheck.ArtificialImplFile _ -> None
                  | NodeToTypeCheck.PhysicalFile file -> Some(file, res)))
             ||> Array.fold (fun (fileResults, state) (item, (_, Finisher(finisher = finisher))) ->
+                ct.ThrowIfCancellationRequested()
                 let fileResult, state = finisher state
                 (item, fileResult) :: fileResults, state)
 
+        ct.ThrowIfCancellationRequested()
         finalFileResults, state
 
 let TransformDependencyGraph (graph: Graph<FileIndex>, filePairs: FilePairMap) =

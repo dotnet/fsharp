@@ -7,6 +7,7 @@
     <!-- xUnit3 requires test projects to be executable -->
     <OutputType>Exe</OutputType>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <NoWarn>$(NoWarn);1204</NoWarn> <!-- The linked Cancellable builder calls the FSharp.Core disposal intrinsic. -->
     <TolerateUnusedBindings>true</TolerateUnusedBindings>
     <DisableImplicitFSharpCoreReference>true</DisableImplicitFSharpCoreReference>
   </PropertyGroup>
@@ -214,6 +215,9 @@
     <Compile Include="DeltaMetadata\MetadataDeltaTestHelpers.fs" />
     <Compile Include="DeltaMetadata\SrmReaderParityTests.fs" />
     <Compile Include="DeltaMetadata\FSharpDeltaMetadataWriterTests.fs" />
+    <Compile Include="..\..\src\Compiler\Utilities\Cancellable.fsi" Link="Cancellable.fsi" />
+    <Compile Include="..\..\src\Compiler\Utilities\Cancellable.fs" Link="Cancellable.fs" />
+    <Compile Include="CancellableTests.fs" />
   </ItemGroup>
 
 	<ItemGroup>

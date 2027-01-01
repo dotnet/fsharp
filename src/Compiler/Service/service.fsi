@@ -421,6 +421,8 @@ type public FSharpChecker =
     /// The output file must be given by a -o flag.
     /// The first argument is ignored and can just be "fsc.exe".
     /// The method returns the collected diagnostics, and (possibly) a terminating exception.
+    /// If the operation observes cancellation, the async computation ends without returning diagnostics.
+    /// Cancellation does not remove output files the compiler has already written.
     /// </summary>
     ///
     /// <param name="argv">The command line arguments for the project build.</param>
