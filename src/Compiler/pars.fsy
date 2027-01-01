@@ -263,6 +263,7 @@ let parse_error_rich = Some(fun (ctxt: ParseErrorContext<_>) ->
 /* Lower than "if a then b" */
 %left prec_then_before
 %nonassoc prec_then_if
+%nonassoc prec_atomtyp_null /* lower than BAR, so 'null | T' in a type shifts the BAR */
 %nonassoc BAR_JUST_BEFORE_NULL
 %left BAR
 
@@ -833,6 +834,13 @@ tyconSpfn:
         fun leadingKeyword ->
             let trivia: SynTypeDefnSigTrivia = { LeadingKeyword = leadingKeyword; EqualsRange = None; WithKeyword = mWithKwd }
             SynTypeDefnSig($1, SynTypeDefnSigRepr.Simple(SynTypeDefnSimpleRepr.None m, m), members, m, trivia) }
+
+  | typeNameInfo barAndgrabXmlDoc attrUnionCaseDecls
+      { reportParseErrorAt (rhs parseState 2) (FSComp.SR.parsMissingEqualsInTypeDefinition ())
+        let repr = mkSynUnionOrEnumRepr (rhs2 parseState 2 3) None ($3 $2)
+        fun leadingKeyword ->
+            let trivia: SynTypeDefnSigTrivia = { LeadingKeyword = leadingKeyword; EqualsRange = None; WithKeyword = None }
+            SynTypeDefnSig($1, SynTypeDefnSigRepr.Simple(repr, repr.Range), [], unionRanges $1.Range repr.Range, trivia) }
 
 
 /* The right-hand-side of a type definition in a signature */
@@ -1717,6 +1725,13 @@ tyconDefn:
            let trivia = { SynTypeDefnTrivia.Zero with LeadingKeyword = leadingKeyword }
            SynTypeDefn($1, SynTypeDefnRepr.Simple(SynTypeDefnSimpleRepr.None(mName), mName), members, None, mWhole, trivia) }
 
+  | typeNameInfo barAndgrabXmlDoc attrUnionCaseDecls
+     { reportParseErrorAt (rhs parseState 2) (FSComp.SR.parsMissingEqualsInTypeDefinition ())
+       let repr = mkSynUnionOrEnumRepr (rhs2 parseState 2 3) None ($3 $2)
+       fun leadingKeyword ->
+           let trivia = { SynTypeDefnTrivia.Zero with LeadingKeyword = leadingKeyword }
+           SynTypeDefn($1, SynTypeDefnRepr.Simple(repr, repr.Range), [], None, unionRanges $1.Range repr.Range, trivia) }
+
 /* The right-hand-side of a type definition */
 tyconDefnRhsBlock:
   /* This rule allows members to be given for record and union types in the #light syntax */
@@ -2463,20 +2478,7 @@ tyconDefnOrSpfnSimpleRepr:
   /* A union type definition */
   | opt_attributes opt_access unionTypeRepr
      { if not (isNil $1) then errorR(Error(FSComp.SR.parsAttributesIllegalHere(), rhs parseState 1))
-       let rangesOf3 = $3 |> List.map (function Choice1Of2 ec -> ec.Range | Choice2Of2 uc -> uc.Range)
-       let mWhole = (rhs2 parseState 1 2, rangesOf3) ||> List.fold unionRanges
-       if $3 |> List.exists (function Choice1Of2 _ -> true | _ -> false) then (
-           if Option.isSome $2 then errorR(Error(FSComp.SR.parsEnumTypesCannotHaveVisibilityDeclarations(), rhs parseState 2))
-           SynTypeDefnSimpleRepr.Enum($3 |> List.choose (function
-                                              | Choice1Of2 data ->
-                                                Some(data)
-                                              | Choice2Of2(SynUnionCase(range=m)) ->
-                                                errorR(Error(FSComp.SR.parsAllEnumFieldsRequireValues(), m)); None),
-                           mWhole)
-       ) else
-           SynTypeDefnSimpleRepr.Union($2,
-                            $3 |> List.choose (function Choice2Of2 data -> Some(data) | Choice1Of2 _ -> failwith "huh?"),
-                            mWhole) }
+       mkSynUnionOrEnumRepr (rhs2 parseState 1 2) $2 $3 }
 
   /* A record type definition */
   | opt_attributes opt_access braceFieldDeclList
@@ -4484,11 +4486,18 @@ declExpr:
         let bodyExpr = arbExpr ("forLoopBody1", mForLoopBodyArb)
         SynExpr.ForEach(spFor, spIn, SeqExprOnly false, true, pat, expr, bodyExpr, unionRanges mFor mForLoopBodyArb) }
 
-  | FOR forLoopBinder opt_OBLOCKSEP arrowThenExprR %prec expr_let
+  | FOR forLoopBinder arrowThenExprR %prec expr_let
      { let mFor = rhs parseState 1
        let spFor = DebugPointAtFor.Yes mFor
        let (pat, expr, _, spIn) = $2
-       SynExpr.ForEach(spFor, spIn, SeqExprOnly true, true, pat, expr, $4, unionRanges mFor $4.Range) }
+       SynExpr.ForEach(spFor, spIn, SeqExprOnly true, true, pat, expr, $3, unionRanges mFor $3.Range) }
+
+  | FOR forLoopBinder OBLOCKSEP sequentialExpr
+     { let mFor = rhs parseState 1
+       reportParseErrorAt mFor (FSComp.SR.parsForDoExpected ())
+       let spFor = DebugPointAtFor.Yes mFor
+       let (pat, expr, _, spIn) = $2
+       SynExpr.ForEach(spFor, spIn, SeqExprOnly false, true, pat, expr, $4, unionRanges mFor $4.Range) }
 
   | FOR forLoopRange doToken typedSequentialExprBlock doneDeclEnd
       { let mFor = rhs parseState 1
@@ -6582,6 +6591,10 @@ appTypeCanBeNullable:
   | appTypeWithoutNull BAR_JUST_BEFORE_NULL NULL
     { SynType.WithNull($1, false, lhs parseState, { BarRange = rhs parseState 2 }) }
 
+  | NULL BAR appTypeCanBeNullable
+    { reportParseErrorAt (rhs parseState 1) (FSComp.SR.parsNullBeforeType ())
+      SynType.WithNull($3, false, lhs parseState, { BarRange = rhs parseState 2 }) }
+
   | appTypeWithoutNull
     { $1 }
 
@@ -6799,7 +6812,7 @@ atomType:
   | rawConstant
      { SynType.StaticConstant($1, rhs parseState 1) }
 
-  | NULL
+  | NULL %prec prec_atomtyp_null
      { let m = rhs parseState 1
        SynType.StaticConstantNull(m) }
 

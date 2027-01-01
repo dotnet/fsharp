@@ -1017,6 +1017,36 @@ let mkSynUnionCase attributes (access: SynAccess option) id kind mOf mDecl (xmlD
     let mDecl = unionRangeWithXmlDoc xmlDoc mDecl
     SynUnionCase(attributes, id, kind, xmlDoc, None, mDecl, trivia)
 
+let mkSynUnionOrEnumRepr mStart (access: SynAccess option) (cases: Choice<SynEnumCase, SynUnionCase> list) =
+    let enumCases =
+        cases
+        |> List.choose (function
+            | Choice1Of2 enumCase -> Some enumCase
+            | _ -> None)
+
+    let unionCases =
+        cases
+        |> List.choose (function
+            | Choice2Of2 unionCase -> Some unionCase
+            | _ -> None)
+
+    let mWhole =
+        (mStart, cases)
+        ||> unionRangeWithListBy (function
+            | Choice1Of2 enumCase -> enumCase.Range
+            | Choice2Of2 unionCase -> unionCase.Range)
+
+    if enumCases.IsEmpty then
+        SynTypeDefnSimpleRepr.Union(access, unionCases, mWhole)
+    else
+        access
+        |> Option.iter (fun access -> errorR (Error(FSComp.SR.parsEnumTypesCannotHaveVisibilityDeclarations (), access.Range)))
+
+        for unionCase in unionCases do
+            errorR (Error(FSComp.SR.parsAllEnumFieldsRequireValues (), unionCase.Range))
+
+        SynTypeDefnSimpleRepr.Enum(enumCases, mWhole)
+
 let mkAutoPropDefn mVal access ident typ mEquals (expr: SynExpr) accessors xmlDoc attribs flags rangeStart =
     let mWith, (getSet, getSetOpt, getterAccess, setterAccess) = accessors
     let access = SynValSigAccess.GetSet(access, getterAccess, setterAccess)

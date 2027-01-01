@@ -318,6 +318,9 @@ let rec isForLoopContinuator token =
     //                          ...
     //                       done
     | DONE -> true
+    //                      [ for ... in ...
+    //                        -> ... ]
+    | RARROW -> true
     | ORIGHT_BLOCK_END _ | OBLOCKEND _ | ODECLEND (_, _) -> true// The following arise during reprocessing of the inserted tokens when we hit a DONE
     | ODUMMY token -> isForLoopContinuator token
     | _ -> false
@@ -2231,6 +2234,13 @@ type LexFilterImpl (
             if debug then dprintf "CtxType: EQUALS, pushing CtxtSeqBlock\n"
             replaceCtxtIgnoreIndent tokenTup (CtxtTypeDefns(p, Some tokenTup.EndPos))
             pushCtxtSeqBlock tokenTup AddBlockEnd
+            returnToken tokenLexbufState token
+
+        //  'type X | A = 1' ~~> the '=' is missing: the '=' of a case is not the '=' of the type
+        | BAR, CtxtTypeDefns(p, None) :: _ ->
+            if debug then dprintf "CtxType: BAR before EQUALS, pushing CtxtSeqBlock\n"
+            replaceCtxtIgnoreIndent tokenTup (CtxtTypeDefns(p, Some tokenTup.StartPos))
+            pushCtxtSeqBlockAt true true tokenTup tokenTup NoAddBlockEnd
             returnToken tokenLexbufState token
 
         | (LAZY | ASSERT), _ ->

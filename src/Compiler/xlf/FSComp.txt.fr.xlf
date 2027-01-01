@@ -717,6 +717,11 @@
         <target state="new">#elif has no matching #if</target>
         <note />
       </trans-unit>
+      <trans-unit id="lexIntegerLiteralMemberAccess">
+        <source>'{0}' is read as the numeric literal '{1}.' followed by '{2}'. To access a member of an integer literal, put it in parentheses: '({3}).{4}'.</source>
+        <target state="new">'{0}' is read as the numeric literal '{1}.' followed by '{2}'. To access a member of an integer literal, put it in parentheses: '({3}).{4}'.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="lexInvalidAsciiByteLiteral">
         <source>This is not a valid byte character literal. The value must be less than or equal to '\127'B.</source>
         <target state="new">This is not a valid byte character literal. The value must be less than or equal to '\127'B.</target>
@@ -1057,6 +1062,11 @@
         <target state="translated">Expression d’opérateur incomplète (exemple a^b) ou appel de type qualifié (exemple : ^T.Name)</target>
         <note />
       </trans-unit>
+      <trans-unit id="parsMissingEqualsInTypeDefinition">
+        <source>Missing '=' in type definition.</source>
+        <target state="new">Missing '=' in type definition.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="parsMissingKeyword">
         <source>Missing keyword '{0}'</source>
         <target state="translated">Mot clé manquant '{0}'</target>
@@ -1085,6 +1095,11 @@
       <trans-unit id="parsNewExprMemberAccess">
         <source>This member access is ambiguous. Please use parentheses around the object creation, e.g. '(new SomeType(args)).MemberName'</source>
         <target state="translated">L’accès à ce membre est ambigu. Utilisez des parenthèses autour de la création de l’objet, par exemple' (New SomeType (args)). MemberName</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="parsNullBeforeType">
+        <source>'null' must come after the type in a nullable reference type, as in 'string | null'.</source>
+        <target state="new">'null' must come after the type in a nullable reference type, as in 'string | null'.</target>
         <note />
       </trans-unit>
       <trans-unit id="parsOnlySimplePatternsAreAllowedInConstructors">
