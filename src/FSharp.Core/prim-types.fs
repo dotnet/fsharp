@@ -1261,11 +1261,15 @@ namespace Microsoft.FSharp.Core
                 let c = intOrder lenx leny
                 if c <> 0 then c
                 else
+                    // The CLR also casts sbyte[] (and sbyte-based enum arrays) to byte[]; those compare as signed.
+                    let isSByteArray (arr: byte array) = match Type.GetTypeCode(arr.GetType().GetElementType()) with TypeCode.SByte -> true | _ -> false
                     let mutable i = 0
                     let mutable res = 0
                     while i < lenx do
                         let c = byteOrder (get x i) (get y i)
-                        if c <> 0 then (res <- c; i <- lenx)
+                        if c <> 0 then
+                            res <- if isSByteArray x && isSByteArray y then byteOrder (# "xor" (get x i) 0x80uy : byte #) (# "xor" (get y i) 0x80uy : byte #) else c
+                            i <- lenx
                         else i <- i + 1
                     res
 
