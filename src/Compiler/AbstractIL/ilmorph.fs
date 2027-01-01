@@ -448,8 +448,6 @@ let morphILTypeRefsInILModuleMemoized isInKnownSet f modul =
     let fTy = Tables.memoize (morphILTypeRefsInILType f)
     morphILTypeInILModule isInKnownSet (fun _ _ _ ty -> fTy ty) modul
 
-/// Attribute data names a nested type 'A+B' without enclosing types, and an enum type without an assembly name in
-/// the primary assembly, unlike a type reference to the same type in this module.
 let localILTypeRefOfAttribData (tref: ILTypeRef) =
     let scope =
         match tref.Scope with

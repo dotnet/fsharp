@@ -107,6 +107,11 @@ type BasicGenerativeProvider (config : TypeProviderConfig) as this =
         inner.AddMember innerCtor
         inner.AddMember(ProvidedProperty("InnerProperty", typeof<string>, getterCode = fun _ -> <@@ "inner" @@>))
         t.AddMember inner
+        t.AddCustomAttribute
+            { new CustomAttributeData() with
+                member _.Constructor = typeof<System.Diagnostics.DebuggerTypeProxyAttribute>.GetConstructor [| typeof<System.Type> |]
+                member _.ConstructorArguments = upcast [| CustomAttributeTypedArgument(typeof<System.Type>, inner) |]
+                member _.NamedArguments = upcast [||] }
         let makeInner = ProvidedMethod("MakeInner", [], inner, invokeCode = fun _ -> Expr.NewObject(innerCtor, []))
         t.AddMember makeInner
         inner.AddMember(ProvidedMethod("MakeSibling", [], typeof<obj>, invokeCode = fun _ -> Expr.Coerce(Expr.Call(Expr.NewObject(ctor, []), makeInner, []), typeof<obj>)))

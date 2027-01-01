@@ -91,6 +91,14 @@ let ``Duplicated generative types keep using the types they share`` () =
         Assert.NotNull(call "MakeHelper")
 
 [<Fact>]
+let ``typeof attribute values of duplicated generative types name the nested type of their copy`` () =
+    for t in duplicatedRoots do
+        let proxy =
+            t.GetCustomAttributesData()
+            |> Seq.find (fun a -> a.AttributeType = typeof<System.Diagnostics.DebuggerTypeProxyAttribute>)
+        Assert.Equal(t.GetNestedType "Inner", proxy.ConstructorArguments[0].Value :?> System.Type)
+
+[<Fact>]
 let ``Nested types of duplicated generative types construct their enclosing copy`` () =
     Assert.IsType<Duplicated1.Inner>(Duplicated1.Inner().MakeSibling()) |> ignore
     Assert.IsType<Duplicated2.Inner>(Duplicated2.Inner().MakeSibling()) |> ignore

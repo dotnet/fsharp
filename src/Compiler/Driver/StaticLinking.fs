@@ -622,7 +622,10 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                                     printfn "rewriting type ref %A to %A" tref.QualifiedName v.QualifiedName
 
                                 v
-                            | _ -> tref)
+                            | _ ->
+                                match ilAssemStaticLinkMap.TryGetValue(Morphs.localILTypeRefOfAttribData tref) with
+                                | true, v -> v
+                                | _ -> tref)
 
                     (ccu, ilOrigScopeRef, ilModule))
 
