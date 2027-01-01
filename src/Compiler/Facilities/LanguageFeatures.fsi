@@ -56,6 +56,7 @@ type LanguageFeature =
     | ErrorOnBitwiseOpsOnNonIntegralEnums
     | OptimizeClosureIfNotInlined
     | ReraiseInComputationExpressions
+    | CaptureStructFieldReadsInQuotations
     | ConstantInterpolatedStrings
 
 /// LanguageVersion management

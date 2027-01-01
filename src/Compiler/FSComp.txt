@@ -1806,4 +1806,5 @@ featureTypeArgumentDependencyOrdering,"ordering explicit type arguments by their
 3930,chkByrefLikeInheritedObjectMember,"The member '%s' is inherited from 'System.Object' and cannot be called on a value of the byref-like type '%s', because the call would box the value. Byref-like values cannot be boxed."
 3931,chkByrefLikeObjectMemberNotInSignature,"No override of '%s' is declared in the signature file of the byref-like type '%s'. If the type does not override it, this call requires boxing the value and will fail at run time. If the type does override it, declare the override in the signature file."
 featureReraiseInComputationExpressions,"calls to 'reraise' in a computation expression handler"
+featureCaptureStructFieldReadsInQuotations,"reading fields of a captured struct local in a quotation"
 featureConstantInterpolatedStrings,"interpolated strings in constant expressions"
