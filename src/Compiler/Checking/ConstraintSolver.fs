@@ -4294,6 +4294,17 @@ let AddCxTypeMustSubsumeTypeUndoIfFailed denv css m ty1 ty2 =
         let csenv = { csenv with ErrorOnFailedMemberConstraintResolution = true }
         SolveTypeSubsumesTypeKeepAbbrevs csenv 0 m (WithTrace trace) None ty1 ty2)
 
+let AddCxTypeMustSubsumeTypeWithTrace denv css m trace ty1 ty2 =
+    let csenv = MakeConstraintSolverEnv ContextInfo.NoContext css m denv
+    let csenv = { csenv with ErrorOnFailedMemberConstraintResolution = true }
+    try
+        SolveTypeSubsumesTypeKeepAbbrevs csenv 0 m (WithTrace trace) None ty1 ty2
+        |> CheckNoErrorsAndGetWarnings
+        |> Option.map fst
+    with
+    | :? System.OperationCanceledException -> reraise ()
+    | _ -> None
+
 let AddCxTypeMustSubsumeTypeMatchingOnlyUndoIfFailed denv css m extraRigidTypars ty1 ty2 =
     UndoIfFailed (fun trace ->
         let csenv = MakeConstraintSolverEnv ContextInfo.NoContext css m denv
