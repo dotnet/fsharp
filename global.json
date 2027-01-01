@@ -1,6 +1,6 @@
 {
   "sdk": {
-    "version": "11.0.100",
+    "version": "11.0.200-preview.26619.101",
     "allowPrerelease": true,
     "rollForward": "latestMinor",
     "paths": [
@@ -13,7 +13,7 @@
     "runner": "Microsoft.Testing.Platform"
   },
   "tools": {
-    "dotnet": "11.0.100",
+    "dotnet": "11.0.200-preview.26619.101",
     "vs": {
       "version": "18.0",
       "components": [

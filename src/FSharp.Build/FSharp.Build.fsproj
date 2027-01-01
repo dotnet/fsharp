@@ -88,10 +88,18 @@
     <PackageReference Include="FSharp.Core" />
   </ItemGroup>
 
-  <ItemGroup>
+  <ItemGroup Condition="'$(Configuration)' != 'Proto' or '$(BootstrapMSBuildVersion)' == ''">
     <PackageReference Include="Microsoft.Build.Framework" />
     <PackageReference Include="Microsoft.Build.Tasks.Core" />
     <PackageReference Include="Microsoft.Build.Utilities.Core" />
+  </ItemGroup>
+
+  <!-- The bootstrap FSharp.Build runs inside the MSBuild that builds the product. eng/build-utils.ps1 sets
+       BootstrapMSBuildVersion when that is Visual Studio's MSBuild, which can be older than the flowed packages. -->
+  <ItemGroup Condition="'$(Configuration)' == 'Proto' and '$(BootstrapMSBuildVersion)' != ''">
+    <PackageReference Include="Microsoft.Build.Framework" VersionOverride="$(BootstrapMSBuildVersion)" />
+    <PackageReference Include="Microsoft.Build.Tasks.Core" VersionOverride="$(BootstrapMSBuildVersion)" />
+    <PackageReference Include="Microsoft.Build.Utilities.Core" VersionOverride="$(BootstrapMSBuildVersion)" />
   </ItemGroup>
 
 </Project>

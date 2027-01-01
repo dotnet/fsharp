@@ -251,6 +251,14 @@ function Make-BootstrapBuild([bool]$msbuildMultiThreaded = $true) {
     if ($msbuildMultiThreaded) {
         $args += " -mt"
     }
+    # Visual Studio's MSBuild hosts the bootstrap FSharp.Build in the product build and can be older than the
+    # flowed Microsoft.Build packages, so compile the bootstrap against that MSBuild's own version.
+    $buildTool = InitializeBuildTool
+    if ($buildTool.Command -eq "") {
+        $hostMSBuild = Join-Path (Split-Path $buildTool.Path) "Microsoft.Build.Utilities.Core.dll"
+        $hostMSBuildVersion = ([System.Diagnostics.FileVersionInfo]::GetVersionInfo($hostMSBuild).ProductVersion -split '\+')[0]
+        $args += " /p:BootstrapMSBuildVersion=$hostMSBuildVersion"
+    }
     if ($binaryLog) {
         $logFilePath = Join-Path $LogDir "bootstrap.binlog"
         $args += " /bl:`"$logFilePath`""
