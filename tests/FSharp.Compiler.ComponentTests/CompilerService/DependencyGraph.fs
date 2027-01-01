@@ -1,5 +1,7 @@
 module CompilerService.DependencyGraph
 
+open System.Threading
+open System.Threading.Tasks
 open Xunit
 open Internal.Utilities.DependencyGraph.Internal
 open Internal.Utilities.DependencyGraph
@@ -101,6 +103,83 @@ let ``Can remove a node and update dependents`` () =
     Assert.Equal(1, graph.GetValue(2))
     Assert.Equal(2, graph.GetValue(3))
     Assert.Equal(3, graph.GetValue(4))
+
+[<Theory>]
+[<InlineData true>]
+[<InlineData false>]
+let ``Locked graph returns a snapshot of dependency sets`` (getDependents: bool) =
+    let graph =
+        LockOperatedDependencyGraph<int, int>() :> IThreadSafeDependencyGraph<_, _>
+
+    graph.AddOrUpdateNode(1, 1)
+    graph.AddOrUpdateNode(2, [ 1 ], Seq.sum)
+    graph.AddOrUpdateNode(3, 3)
+
+    let snapshot, expected =
+        if getDependents then
+            graph.GetDependentsOf 1, [ 2 ]
+        else
+            graph.GetDependenciesOf 2, [ 1 ]
+
+    graph.AddDependency(3, 1)
+    graph.AddDependency(2, 3)
+
+    Assert.Equal<int list>(expected, Seq.toList snapshot)
+
+[<Fact>]
+let ``Locked graph returns a snapshot of filtered nodes`` () =
+    let graph =
+        LockOperatedDependencyGraph<int, int>() :> IThreadSafeDependencyGraph<_, _>
+
+    graph.AddOrUpdateNode(1, 1)
+    graph.AddOrUpdateNode(2, 2)
+
+    let snapshot = graph.Debug_GetNodes(fun id -> id % 2 = 0)
+
+    graph.AddOrUpdateNode(4, 4)
+
+    Assert.Equal<int list>([ 2 ], snapshot |> Seq.map _.Id |> Seq.toList)
+
+[<Theory>]
+[<InlineData "dependents">]
+[<InlineData "dependencies">]
+[<InlineData "nodes">]
+let ``Locked graph snapshots are taken under the lock while writers run`` (getter: string) =
+    let graph =
+        LockOperatedDependencyGraph<int, int>() :> IThreadSafeDependencyGraph<_, _>
+
+    let hub, sink, extra = 0, -1, -2
+    let spokes = [ 1..1000 ]
+
+    graph.AddOrUpdateNode(hub, 0)
+
+    for spoke in spokes do
+        graph.AddOrUpdateNode(spoke, [ hub ], Seq.sum)
+
+    graph.AddOrUpdateNode(sink, spokes, Seq.sum)
+
+    let read () : int seq =
+        match getter with
+        | "dependents" -> graph.GetDependentsOf hub
+        | "dependencies" -> graph.GetDependenciesOf sink
+        | _ -> graph.Debug_GetNodes(fun _ -> true) |> Seq.map _.Id
+
+    use stopWriter = new CancellationTokenSource()
+
+    let writer =
+        Task.Run(fun () ->
+            while not stopWriter.IsCancellationRequested do
+                graph.AddOrUpdateNode(extra, 0)
+                graph.AddDependency(extra, hub)
+                graph.AddDependency(sink, extra)
+                graph.RemoveNode extra)
+
+    try
+        for _ in 1..500 do
+            read () |> Seq.iter ignore
+    finally
+        stopWriter.Cancel()
+        writer.Wait()
 
 type MyDiscriminatedUnion =
     | CaseA of int
