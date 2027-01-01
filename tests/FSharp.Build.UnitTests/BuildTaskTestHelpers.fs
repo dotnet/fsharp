@@ -3,11 +3,14 @@
 namespace FSharp.Build.UnitTests
 
 open System
+open System.IO
 open System.Threading
 open System.Threading.Tasks
 open Microsoft.Build.Framework
 open Xunit
 open FSharp.Test.ReflectionHelper
+open Scripting
+open TestFramework
 
 #nowarn "1182"
 
@@ -53,6 +56,30 @@ type MockEngine() =
         member _.Reacquire() = ()
 
 module BuildTaskTestHelpers =
+
+    /// A temporary directory whose SDK-style F# projects build with the FSharp.Build and targets under test.
+    let createSdkProjectDirectory () =
+        let output = createTemporaryDirectory().FullName
+        let buildDirectory = Path.GetDirectoryName(initialConfig.FSharpBuild)
+        File.WriteAllText(
+            output ++ "Directory.Build.props",
+            $"""<Project>
+  <PropertyGroup>
+    <ImportDirectoryPackagesProps>false</ImportDirectoryPackagesProps>
+    <TargetFramework>{productTfm}</TargetFramework>
+    <FSharpTargetsShim>{buildDirectory ++ "Microsoft.FSharp.NetSdk.targets"}</FSharpTargetsShim>
+    <FSharpBuildAssemblyFile>{initialConfig.FSharpBuild}</FSharpBuildAssemblyFile>
+    <DotnetFscCompilerPath>"{initialConfig.DOTNETFSCCOMPILERPATH}"</DotnetFscCompilerPath>
+    <DisableImplicitFSharpCoreReference>true</DisableImplicitFSharpCoreReference>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="FSharp.Core" HintPath="{typeof<unit>.Assembly.Location}" />
+  </ItemGroup>
+</Project>"""
+        )
+        File.WriteAllText(output ++ "Directory.Build.targets", "<Project />")
+        output
 
     let createTaskEnvironmentInTemporaryDirectory () =
         let directory = TestFramework.createTemporaryDirectory ()

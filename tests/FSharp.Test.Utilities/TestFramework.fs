@@ -60,9 +60,9 @@ let rec copyDirectory (sourceDir: string) (destinationDir: string) (recursive: b
 [<RequireQualifiedAccess>]
 module Commands =
 
-    // Execute the process pathToExe passing the arguments: arguments with the working directory: workingDir timeout after timeout milliseconds -1 = wait forever
-    // returns exit code, stdio and stderr as string arrays
-    let executeProcess pathToExe arguments workingDir =
+    // Runs pathToExe in workingDir; returns exit code, stdout, stderr.
+    // environment: (name, value) overrides; an empty value removes the variable.
+    let executeProcessWithEnvironment (environment: (string * string) list) pathToExe arguments workingDir =
         let commandLine = ResizeArray()
 
         commandLine.Add $"cd {workingDir}"
@@ -82,6 +82,13 @@ module Commands =
 
         // Host can sometimes add this, and it can break things
         psi.EnvironmentVariables.Remove("MSBuildSDKsPath")
+
+        for name, value in environment do
+            if value = "" then
+                psi.EnvironmentVariables.Remove(name)
+            else
+                psi.EnvironmentVariables[name] <- value
+
         psi.UseShellExecute <- false
 
         use p = new Process()
@@ -95,6 +102,9 @@ module Commands =
         p.WaitForExit()
 
         p.ExitCode, readOutput.Result, readErrors.Result
+
+    let executeProcess pathToExe arguments workingDir =
+        executeProcessWithEnvironment [] pathToExe arguments workingDir
 
     let getfullpath workDir (path:string) =
         let rooted =
