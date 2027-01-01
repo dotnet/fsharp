@@ -5,6 +5,8 @@ open System
 open System.IO
 open System.Collections.Concurrent
 open FSharp.Compiler.CodeAnalysis
+open FSharp.Compiler.Diagnostics
+open FSharp.Compiler.Syntax
 open FSharp.Compiler.Text
 open FSharp.Compiler.Service.Tests.Common
 open FSharp.Test.Assert
@@ -72,3 +74,70 @@ let ``Parse results the caller retains are served from the cache after a collect
 
     Object.ReferenceEquals(retained[0], parse fileNames[0]) |> shouldBeTrue
     GC.KeepAlive retained
+
+#nowarn "57" // NotifyFileChanged is experimental
+
+[<Theory>]
+[<InlineData(false, false)>]
+[<InlineData(true, false)>]
+[<InlineData(true, true)>]
+let ``Background check results pair the parse tree and the check of the same file version`` hasSignature partialChecking =
+    let checker =
+        FSharpChecker.Create(
+            useTransparentCompiler = false,
+            enablePartialTypeChecking = partialChecking,
+            keepAllBackgroundSymbolUses = true
+        )
+
+    let options =
+        createProjectOptionsFromNamedSources
+            [
+                if hasSignature then
+                    "M.fsi", "module M"
+                "M.fs", "module M\nlet a = 1"
+            ]
+            []
+
+    let file = Array.last options.SourceFiles
+
+    let diagnosticKeys (diagnostics: FSharpDiagnostic[]) =
+        diagnostics
+        |> Array.map (fun d -> d.ErrorNumber, d.StartLine, d.StartColumn, d.EndLine, d.EndColumn)
+
+    let checkVersion name expectedDiagnostics =
+        let parseResults, checkResults =
+            checker.GetBackgroundCheckResultsForFileInProject(file, options) |> Async.RunSynchronouslyImmediate
+
+        diagnosticKeys parseResults.Diagnostics |> shouldEqual expectedDiagnostics
+        diagnosticKeys checkResults.Diagnostics |> shouldEqual expectedDiagnostics
+
+        match parseResults.ParseTree with
+        | ParsedInput.ImplFile(ParsedImplFileInput(contents = [ SynModuleOrNamespace(decls = SynModuleDecl.Let(bindings = [ SynBinding(headPat = SynPat.Named(ident = SynIdent(id, _))) ]) :: _) ])) ->
+            id.idText |> shouldEqual name
+        | tree -> failwith $"Expected a binding for {name}: %A{tree}"
+
+        checkResults.GetAllUsesOfAllSymbolsInFile()
+        |> Seq.filter (fun symbolUse -> symbolUse.IsFromDefinition && symbolUse.Range.StartLine = 2)
+        |> Seq.map (fun symbolUse -> symbolUse.Symbol.DisplayName)
+        |> Seq.toList
+        |> shouldEqual [ name ]
+
+    // The file changes while the request is checking it; the request must not pair the new parse tree with the old check.
+    let mutable edited = false
+
+    checker.FileChecked.Add(fun (checkedFile, _) ->
+        if checkedFile = file && not edited then
+            edited <- true
+            let source = if hasSignature then "module M\nlet b = 1" else "module M\nlet b = 1\n)"
+            File.WriteAllText(file, source)
+            File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddSeconds 2.0)
+            checker.NotifyFileChanged(file, options) |> Async.RunSynchronouslyImmediate)
+
+    checkVersion "a" [||]
+    edited |> shouldBeTrue
+    checkVersion "b" (if hasSignature then [||] else [| 10, 3, 0, 3, 1 |])
+
+    // The file changes on disk without a notification; the next request must not pair the old parse tree with the new check.
+    File.WriteAllText(file, "module M\nlet c = 1")
+    File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddSeconds 4.0)
+    checkVersion "c" [||]

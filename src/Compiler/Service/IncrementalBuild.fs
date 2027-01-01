@@ -419,6 +419,16 @@ type BoundModel private (
 
     member this.TryPeekTcInfo() = this.TcInfo.TryPeekValue() |> ValueOption.toOption
 
+    /// The parse results of the file this model checks.
+    member _.TryGetParseResults() =
+        async {
+            match syntaxTreeOpt with
+            | Some syntaxTree ->
+                let! parseResults = syntaxTree.ParseNode.GetOrComputeValue()
+                return Some parseResults
+            | None -> return None
+        }
+
     member this.TryPeekTcInfoWithExtras() =
         (this.TcInfo.TryPeekValue(), this.TcInfoExtras.TryPeekValue())
         ||> ValueOption.map2 (fun a b -> a, b)
@@ -587,6 +597,8 @@ type PartialCheckResults (boundModel: BoundModel, timeStamp: DateTime, projectTi
     member _.ProjectTimeStamp = projectTimeStamp
 
     member _.TryPeekTcInfo() = boundModel.TryPeekTcInfo()
+
+    member _.TryGetParseResults() = boundModel.TryGetParseResults()
 
     member _.TryPeekTcInfoWithExtras() = boundModel.TryPeekTcInfoWithExtras()
 
