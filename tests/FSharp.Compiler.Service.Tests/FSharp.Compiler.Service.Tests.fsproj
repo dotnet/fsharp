@@ -215,6 +215,7 @@
     <Compile Include="DeltaMetadata\MetadataDeltaTestHelpers.fs" />
     <Compile Include="DeltaMetadata\SrmReaderParityTests.fs" />
     <Compile Include="DeltaMetadata\FSharpDeltaMetadataWriterTests.fs" />
+    <!-- Release FCS does not expose the internal Cancellable builder's inline bodies (FS1116, FS1118), so the tests compile its source. -->
     <Compile Include="..\..\src\Compiler\Utilities\Cancellable.fsi" Link="Cancellable.fsi" />
     <Compile Include="..\..\src\Compiler\Utilities\Cancellable.fs" Link="Cancellable.fs" />
     <Compile Include="CancellableTests.fs" />
