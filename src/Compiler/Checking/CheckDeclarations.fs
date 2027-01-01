@@ -5187,22 +5187,18 @@ module TcDeclarations =
                 let envForTycon = AddDeclaredTypars CheckForDuplicateTypars declaredTyconTypars envForDecls
                 let envForTycon = MakeInnerEnvForTyconRef envForTycon tcref (declKind = ExtrinsicExtensionBinding)
 
-                let vals, env = TcTyconMemberSpecs cenv envForTycon (TyconContainerInfo(innerParent, tcref, declaredTyconTypars, NoSafeInitInfo)) declKind tpenv members
-                let extensionAttributeOnVals =
-                    vals
-                    |> List.tryPick (fun v -> tryFindExtensionAttribute g v.Attribs)
+                let vals, _ = TcTyconMemberSpecs cenv envForTycon (TyconContainerInfo(innerParent, tcref, declaredTyconTypars, NoSafeInitInfo)) declKind tpenv members
 
-                let typeEntity =
-                    envForTycon.eModuleOrNamespaceTypeAccumulator.Value.AllEntitiesByLogicalMangledName.TryFind(tcref.LogicalName)
+                // Deferred: fixupFinalAttrs rebuilds the type's attributes after this phase.
+                let addExtensionAttribute () =
+                    tryAddExtensionAttributeIfNotAlreadyPresentForType
+                        g
+                        (fun tryFindExtensionAttribute -> vals |> List.tryPick (fun v -> tryFindExtensionAttribute v.Attribs))
+                        envForTycon.eModuleOrNamespaceTypeAccumulator
+                        tcref.Deref
+                    |> ignore
 
-                match extensionAttributeOnVals, typeEntity with
-                | Some extensionAttribute, Some typeEntity ->
-                    if Option.isNone (tryFindExtensionAttribute g typeEntity.Attribs) then
-                        typeEntity.entity_attribs <- typeEntity.EntityAttribs.Add(extensionAttribute, WellKnownEntityAttributes.ExtensionAttribute)
-                | _ -> ()
-
-                vals, env
-
+                addExtensionAttribute
             )
             // Do this for each 'val' declaration in a module
             (fun envForDecls (containerInfo, valSpec) ->
@@ -5255,6 +5251,7 @@ module TcDeclarations =
         // Now the sibling types and their constructors are established, re-resolve any attributes
         // that referred to them (mirrors the implementation path in TcMutRecDefns_Phase2_Bindings).
         mutRecDefnsAfterCore |> MutRecShapes.iterTycons (fun (_, _, fixupFinalAttrs, _, _) -> fixupFinalAttrs())
+        mutRecDefnsAfterVals |> MutRecShapes.iterTycons (fun addExtensionAttribute -> addExtensionAttribute ())
 
         // Updates the types of the modules to contain the contents so far, which now includes values and members
         MutRecBindingChecking.TcMutRecDefns_UpdateModuleContents mutRecNSInfo mutRecDefnsAfterVals

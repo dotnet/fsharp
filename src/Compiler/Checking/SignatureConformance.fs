@@ -115,13 +115,14 @@ module private AttributeConformance =
 
     let inline private checkEnforced
         (emit: exn -> unit)
+        (requiredFlagsOn: 'Subject -> 'F)
         (enforcedFlagsOn: 'Subject -> 'F)
         (policy: 'F list)
         (attribsOf: 'Subject -> Attrib list)
         (classify: Attrib -> 'F)
         (displayNameOf: 'Subject -> string)
         (impl: 'Subject) (sig': 'Subject) (fallback: range) =
-        let presentOnImplAndRequiredFromSig = enforcedFlagsOn impl
+        let presentOnImplAndRequiredFromSig = requiredFlagsOn impl
         if not (Flags.isEmpty presentOnImplAndRequiredFromSig) then
             let actuallyPresentInSig = enforcedFlagsOn sig'
             if not (presentOnImplAndRequiredFromSig |> Flags.isSubsetOf actuallyPresentInSig) then
@@ -142,7 +143,7 @@ module private AttributeConformance =
         let enforcedFlagsOnVal (v: Val) =
             ValHasWellKnownAttribute g enforcedValsMask v |> ignore // forceload
             v.ValAttribs.Flags |> Flags.intersect enforcedValsMask
-        checkEnforced (emitter g) enforcedFlagsOnVal enforcedVals
+        checkEnforced (emitter g) enforcedFlagsOnVal enforcedFlagsOnVal enforcedVals
             (fun (v: Val)    -> v.Attribs)
             (classifyValAttrib g)
             (fun (v: Val)    -> v.DisplayName)
@@ -151,10 +152,23 @@ module private AttributeConformance =
     let checkEntity (g: TcGlobals) (implEntity: Entity) (sigEntity: Entity) (fallback: range) =
         // Opaque type in .fsi can't carry structural-equality / NoEquality. Modules pass: IsHiddenReprTycon=true but accept RQA.
         if sigEntity.IsModuleOrNamespace || not sigEntity.IsHiddenReprTycon then
+            // An Extension attribute the compiler copied from the entity's own [<Extension>] member or value is checked on that member or value.
+            let hasExtensionCopiedFromMember (e: Entity) =
+                match tryFindExtensionAttribute g e.Attribs with
+                | Some attrib ->
+                    let vals: Val seq = if e.IsModuleOrNamespace then e.ModuleOrNamespaceType.AllValsAndMembers else e.MembersOfFSharpTyconSorted |> Seq.map _.Deref
+                    vals |> Seq.exists (fun v -> v.Attribs |> List.exists (fun a -> Range.equals a.Range attrib.Range))
+                | None -> false
             let enforcedFlagsOnEntity (e: Entity) =
                 EntityHasWellKnownAttribute g enforcedEntitiesMask e |> ignore // forceload
                 e.EntityAttribs.Flags |> Flags.intersect enforcedEntitiesMask
-            checkEnforced (emitter g) enforcedFlagsOnEntity enforcedEntities
+            let requiredFlagsOnImplEntity (e: Entity) =
+                let flags = enforcedFlagsOnEntity e
+                if flags |> Flags.intersects E.ExtensionAttribute && hasExtensionCopiedFromMember e then
+                    flags |> Flags.except E.ExtensionAttribute
+                else
+                    flags
+            checkEnforced (emitter g) requiredFlagsOnImplEntity enforcedFlagsOnEntity enforcedEntities
                 (fun (e: Entity) -> e.Attribs)
                 (classifyEntityAttrib g)
                 (fun (e: Entity) -> e.DisplayName)
