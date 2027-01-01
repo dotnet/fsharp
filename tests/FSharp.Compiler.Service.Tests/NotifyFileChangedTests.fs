@@ -1,4 +1,7 @@
 // Copyright (c) Microsoft Corporation.  All Rights Reserved.  See License.txt in the project root for license information.
+
+// One of the tests replaces the FileSystem, which is a global shared resource.
+[<Xunit.Collection(nameof FSharp.Test.NotThreadSafeResourceCollection)>]
 module FSharp.Compiler.Service.Tests.NotifyFileChangedTests
 
 open System
@@ -8,6 +11,7 @@ open System.IO
 open System.Threading.Tasks
 open FSharp.Compiler.CodeAnalysis
 open FSharp.Compiler.Diagnostics
+open FSharp.Compiler.IO
 open FSharp.Compiler.Text
 open FSharp.Compiler.Service.Tests.Common
 open FSharp.Test.Assert
@@ -233,6 +237,15 @@ let ``A notification for a file outside the project of the builder is ignored`` 
         do! workspace.Checker.NotifyFileChanged(workspace.Path "NotThere.fs", options)
     }
 
+/// A references B and uses its only value
+let private pair (workspace: Workspace) =
+    // An assembly reference gives B the same stamp every time it is built, unless the change shows in it
+    let b =
+        workspace.Project("B", "module B\nlet fromB = 1\n", assemblies = [ PathRelativeToTestAssembly "CSharp_Analysis.dll" ])
+
+    let a = workspace.Project("A", "module A\nlet fromA = B.fromB\n", [ b ])
+    a, b
+
 /// The build of B is dropped before or after the notification, and may be made again before A is asked
 [<Theory>]
 [<InlineData(true, false)>]
@@ -243,12 +256,7 @@ let ``A change in a referenced project reaches the project referencing it``
     =
     async {
         use workspace = new Workspace()
-
-        // An assembly reference gives B the same stamp every time it is built, unless the change shows in it
-        let b =
-            workspace.Project("B", "module B\nlet fromB = 1\n", assemblies = [ PathRelativeToTestAssembly "CSharp_Analysis.dll" ])
-
-        let a = workspace.Project("A", "module A\nlet fromA = B.fromB\n", [ b ])
+        let a, b = pair workspace
         let! _, errors = check workspace.Checker a
         errors |> shouldEqual []
 
@@ -265,6 +273,57 @@ let ``A change in a referenced project reaches the project referencing it``
             let! values, _ = check workspace.Checker b
             values |> shouldEqual [ "renamed" ]
 
+        let! _, errors = check workspace.Checker a
+        errors |> List.length |> shouldEqual 1
+    }
+
+[<Fact>]
+let ``A change notified with another form of the path reaches the project referencing it`` () =
+    async {
+        use workspace = new Workspace()
+        let a, b = pair workspace
+        let! _, errors = check workspace.Checker a
+        errors |> shouldEqual []
+
+        workspace.Checker.ClearCache [ b ]
+        workspace.Write("B.fs", "module B\nlet renamed = 1\n")
+        do! workspace.Checker.NotifyFileChanged(workspace.Path(Path.Combine(".", "B.fs")), b)
+
+        let! _ = check workspace.Checker b
+        let! _, errors = check workspace.Checker a
+        errors |> List.length |> shouldEqual 1
+    }
+
+[<Fact>]
+let ``A check in the middle of a notification does not hide the change from the referencing project`` () =
+    async {
+        use workspace = new Workspace()
+        let a, b = pair workspace
+        let! _, errors = check workspace.Checker a
+        errors |> shouldEqual []
+
+        // Not the path in SourceFiles, so every step of the notification asks the file system for the full one
+        let notified = workspace.Path(Path.Combine(".", "B.fs"))
+        let checks = ref 0
+        let originalFileSystem = FileSystem
+
+        FileSystem <-
+            { new DefaultFileSystem() with
+                override _.GetFullPathShim path =
+                    if path = notified then
+                        check workspace.Checker a |> Async.RunSynchronously |> ignore
+                        checks.Value <- checks.Value + 1
+
+                    Path.GetFullPath path
+            }
+
+        try
+            workspace.Write("B.fs", "module B\nlet renamed = 1\n")
+            do! workspace.Checker.NotifyFileChanged(notified, b)
+        finally
+            FileSystem <- originalFileSystem
+
+        Assert.NotEqual(0, checks.Value)
         let! _, errors = check workspace.Checker a
         errors |> List.length |> shouldEqual 1
     }

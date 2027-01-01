@@ -20,6 +20,7 @@ open FSharp.Compiler.CompilerImports
 open FSharp.Compiler.CompilerOptions
 open FSharp.Compiler.DependencyManager
 open FSharp.Compiler.Diagnostics
+open FSharp.Compiler.IO
 open FSharp.Compiler.ParseAndCheckInputs
 open FSharp.Compiler.ScriptClosure
 open FSharp.Compiler.Symbols
@@ -978,9 +979,6 @@ type internal BackgroundCompiler
 
             let changeTime = DateTime.UtcNow
 
-            if useChangeNotifications then
-                notifiedFileChanges[fileName] <- changeTime
-
             // Never create a builder here: hosts notify of every change of every file, and creating a builder checks all the
             // projects the project references. A builder still being created reads the sources later. The one found may be
             // of another version of the options, which getSimilarOrCreateBuilder can serve, and which may not have the file.
@@ -990,6 +988,12 @@ type internal BackgroundCompiler
                 | ValueSome(Some builder, _) when builder.ContainsFile fileName -> do! builder.NotifyFileChanged(fileName, changeTime)
                 | _ -> ()
             | None -> ()
+
+            // Only once the builder has the change: a referencing project checked before that would take the new time together
+            // with the old contents, and never look again. Notifications may end in another order than they came.
+            if useChangeNotifications then
+                notifiedFileChanges.AddOrUpdate(FileSystem.GetFullPathShim fileName, changeTime, (fun _ last -> max last changeTime))
+                |> ignore
         }
 
     /// Fetch the check information from the background compiler (which checks w.r.t. the FileSystem API)
@@ -1294,10 +1298,11 @@ type internal BackgroundCompiler
                 let mutable stamp = builder.GetLogicalTimeStampForProject(cache)
 
                 // A builder created after a notification does not have that change in its stamp
-                for sourceFile in options.SourceFiles do
-                    match notifiedFileChanges.TryGetValue sourceFile with
-                    | true, changeTime -> stamp <- max stamp changeTime
-                    | _ -> ()
+                if useChangeNotifications then
+                    for sourceFile in options.SourceFiles do
+                        match notifiedFileChanges.TryGetValue(FileSystem.GetFullPathShim sourceFile) with
+                        | true, changeTime -> stamp <- max stamp changeTime
+                        | _ -> ()
 
                 Some stamp
             | _ -> None
