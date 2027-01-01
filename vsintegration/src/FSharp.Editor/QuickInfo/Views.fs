@@ -6,6 +6,7 @@ open System.Threading
 open FSharp.Compiler.Text
 open Microsoft.CodeAnalysis.Classification
 open Microsoft.VisualStudio.Core.Imaging
+open Microsoft.VisualStudio.Shell
 open Microsoft.VisualStudio.Text.Adornments
 
 open Microsoft.VisualStudio.FSharp.Editor
@@ -82,6 +83,13 @@ module internal QuickInfoViewProvider =
 
                     let run =
                         ClassifiedTextRun(classificationTag, item.Text, action, getTooltip item.Range.FileName)
+
+                    loop rest (run :: runs) stack
+                | :? ExternalLinkTaggedText as item :: rest ->
+                    let url = item.Uri.AbsoluteUri
+
+                    let run =
+                        ClassifiedTextRun(ClassificationTypeNames.Text, item.Text, (fun () -> VsShellUtilities.OpenSystemBrowser url), url)
 
                     loop rest (run :: runs) stack
                 | item :: rest ->
