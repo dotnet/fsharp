@@ -149,7 +149,7 @@ __TAIL__
     // Compile and run `src` under the feature (--langversion:preview, --realsig- so a surviving closure is
     // placed by L2 rather than left in the module), tuning the pipeline with `tune` (e.g. optimization level).
     let private runsTuned tune src =
-        FSharp src |> withReferences [baseClassLib] |> withLangVersionPreview |> withRealInternalSignatureOff |> tune |> asExe |> compileAndRun |> shouldSucceed
+        FSharp src |> withReferences [baseClassLib] |> withLangVersionPreview |> withRealInternalSignatureOff |> tune |> asExe |> compileAndRun |> shouldSucceed |> withExitCode 0
 
     let private runsPreview src = runsTuned withOptimize src
 
@@ -302,7 +302,6 @@ type G() =
 let main _ = if G().Run() = "{expected}" then 0 else 1
 """
         |> runsTuned (withReferences [ grainLib ])
-        |> withExitCode 0
 
     // Regression for the object-expression soundness hole: an object expression deriving from BaseClass can
     // read its own protected base field directly, but reading it from a surviving closure (here `lazy`) must
