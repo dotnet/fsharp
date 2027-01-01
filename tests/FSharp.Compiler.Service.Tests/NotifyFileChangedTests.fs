@@ -73,9 +73,9 @@ type private Workspace(useTransparentCompiler: bool) =
     member this.Write(name: string, text: string) = sources[this.Path name] <- text
 
     /// A project of one file, Name.fs, referencing other projects and assemblies
-    member this.Project(name: string, text: string, ?references: FSharpProjectOptions list, ?assemblies: string list) =
-        let references = defaultArg references []
-        let assemblies = defaultArg assemblies []
+    member this.Project(name: string, text: string, ?references: FSharpProjectOptions array, ?assemblies: string array) =
+        let references = defaultArg references [||]
+        let assemblies = defaultArg assemblies [||]
         let fileName = this.Path $"{name}.fs"
         sources[fileName] <- text
 
@@ -84,7 +84,7 @@ type private Workspace(useTransparentCompiler: bool) =
 
         let args =
             [|
-                yield! mkProjectCommandLineArgsSilent (this.Path $"{name}.dll", [])
+                yield! mkProjectCommandLineArgsSilent (this.Path $"{name}.dll", [||])
                 for reference in references -> $"-r:{outputOf reference}"
                 for assembly in assemblies -> $"-r:{assembly}"
             |]
@@ -111,16 +111,16 @@ let private check (checker: FSharpChecker) (options: FSharpProjectOptions) =
         let! results = checker.ParseAndCheckProject options
 
         let values =
-            [
+            [|
                 for entity in results.AssemblySignature.Entities do
                     for value in entity.MembersFunctionsAndValues -> value.DisplayName
-            ]
+            |]
 
         let errors =
             results.Diagnostics
             |> Seq.filter (fun d -> d.Severity = FSharpDiagnosticSeverity.Error)
             |> Seq.map _.Message
-            |> Seq.toList
+            |> Seq.toArray
 
         return values, errors
     }
@@ -128,8 +128,8 @@ let private check (checker: FSharpChecker) (options: FSharpProjectOptions) =
 /// A references B, which references C
 let private chain (workspace: Workspace) =
     let c = workspace.Project("C", "module C\nlet fromC = 1\n")
-    let b = workspace.Project("B", "module B\nlet fromB = C.fromC\n", [ c ])
-    let a = workspace.Project("A", "module A\nlet fromA = B.fromB\n", [ b ])
+    let b = workspace.Project("B", "module B\nlet fromB = C.fromC\n", [| c |])
+    let a = workspace.Project("A", "module A\nlet fromA = B.fromB\n", [| b |])
     a, b, c
 
 [<Theory>]
@@ -141,11 +141,11 @@ let ``Concurrent notifications for versions of options without a build create no
         let a, b, c = chain workspace
 
         do!
-            [
+            [|
                 for stamp in 1L .. 10L do
-                    for options in [ a; b; c ] do
+                    for options in [| a; b; c |] do
                         workspace.Checker.NotifyFileChanged(options.SourceFiles[0], { options with Stamp = Some stamp })
-            ]
+            |]
             |> Async.Parallel
             |> Async.Ignore
 
@@ -158,13 +158,13 @@ let ``The next check sees the text of a notified file`` () =
         use workspace = new Workspace()
         let options = workspace.Project("A", "module A\nlet before = 1\n")
         let! values, _ = check workspace.Checker options
-        values |> shouldEqual [ "before" ]
+        values |> shouldEqual [| "before" |]
 
         workspace.Write("A.fs", "module A\nlet after = 1\n")
         do! workspace.Checker.NotifyFileChanged(workspace.Path "A.fs", options)
 
         let! values, _ = check workspace.Checker options
-        values |> shouldEqual [ "after" ]
+        values |> shouldEqual [| "after" |]
     }
 
 [<Fact>]
@@ -185,9 +185,9 @@ let ``A notification for another version of the options reaches the builder of t
         workspace.BuildersCreated |> shouldEqual 1
 
         let! values, _ = check workspace.Checker first
-        values |> shouldEqual [ "after" ]
+        values |> shouldEqual [| "after" |]
         let! values, _ = check workspace.Checker second
-        values |> shouldEqual [ "after" ]
+        values |> shouldEqual [| "after" |]
     }
 
 [<Fact>]
@@ -195,7 +195,7 @@ let ``A notification that arrives while the builder is being created is not lost
     task {
         use workspace = new Workspace()
         let b = workspace.Project("B", "module B\nlet fromB = 1\n")
-        let a = workspace.Project("A", "module A\nlet before = B.fromB\n", [ b ])
+        let a = workspace.Project("A", "module A\nlet before = B.fromB\n", [| b |])
 
         // Creating the builder of A checks B, so holding the text of B back holds the creation
         let reading = TaskCompletionSource<unit>()
@@ -224,7 +224,7 @@ let ``A notification that arrives while the builder is being created is not lost
             release.TrySetResult() |> ignore
 
         let! values, _ = checking
-        values |> shouldEqual [ "after" ]
+        values |> shouldEqual [| "after" |]
     }
 
 [<Fact>]
@@ -241,9 +241,9 @@ let ``A notification for a file outside the project of the builder is ignored`` 
 let private pair (workspace: Workspace) =
     // An assembly reference gives B the same stamp every time it is built, unless the change shows in it
     let b =
-        workspace.Project("B", "module B\nlet fromB = 1\n", assemblies = [ PathRelativeToTestAssembly "CSharp_Analysis.dll" ])
+        workspace.Project("B", "module B\nlet fromB = 1\n", assemblies = [| PathRelativeToTestAssembly "CSharp_Analysis.dll" |])
 
-    let a = workspace.Project("A", "module A\nlet fromA = B.fromB\n", [ b ])
+    let a = workspace.Project("A", "module A\nlet fromA = B.fromB\n", [| b |])
     a, b
 
 /// The build of B is dropped before or after the notification, and may be made again before A is asked
@@ -258,23 +258,23 @@ let ``A change in a referenced project reaches the project referencing it``
         use workspace = new Workspace()
         let a, b = pair workspace
         let! _, errors = check workspace.Checker a
-        errors |> shouldEqual []
+        errors |> shouldBeEmpty
 
         if droppedBeforeNotification then
-            workspace.Checker.ClearCache [ b ]
+            workspace.Checker.ClearCache [| b |]
 
         workspace.Write("B.fs", "module B\nlet renamed = 1\n")
         do! workspace.Checker.NotifyFileChanged(workspace.Path "B.fs", b)
 
         if not droppedBeforeNotification then
-            workspace.Checker.ClearCache [ b ]
+            workspace.Checker.ClearCache [| b |]
 
         if checkReferencedFirst then
             let! values, _ = check workspace.Checker b
-            values |> shouldEqual [ "renamed" ]
+            values |> shouldEqual [| "renamed" |]
 
         let! _, errors = check workspace.Checker a
-        errors |> List.length |> shouldEqual 1
+        Assert.Single errors |> ignore
     }
 
 [<Fact>]
@@ -283,15 +283,15 @@ let ``A change notified with another form of the path reaches the project refere
         use workspace = new Workspace()
         let a, b = pair workspace
         let! _, errors = check workspace.Checker a
-        errors |> shouldEqual []
+        errors |> shouldBeEmpty
 
-        workspace.Checker.ClearCache [ b ]
+        workspace.Checker.ClearCache [| b |]
         workspace.Write("B.fs", "module B\nlet renamed = 1\n")
         do! workspace.Checker.NotifyFileChanged(workspace.Path(Path.Combine(".", "B.fs")), b)
 
         let! _ = check workspace.Checker b
         let! _, errors = check workspace.Checker a
-        errors |> List.length |> shouldEqual 1
+        Assert.Single errors |> ignore
     }
 
 [<Fact>]
@@ -300,7 +300,7 @@ let ``A check in the middle of a notification does not hide the change from the 
         use workspace = new Workspace()
         let a, b = pair workspace
         let! _, errors = check workspace.Checker a
-        errors |> shouldEqual []
+        errors |> shouldBeEmpty
 
         // Not the path in SourceFiles, so every step of the notification asks the file system for the full one
         let notified = workspace.Path(Path.Combine(".", "B.fs"))
@@ -325,5 +325,5 @@ let ``A check in the middle of a notification does not hide the change from the 
 
         Assert.NotEqual(0, checks.Value)
         let! _, errors = check workspace.Checker a
-        errors |> List.length |> shouldEqual 1
+        Assert.Single errors |> ignore
     }
