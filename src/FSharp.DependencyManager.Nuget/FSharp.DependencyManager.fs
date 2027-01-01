@@ -437,7 +437,18 @@ type FSharpDependencyManager(outputDirectory: string option, useResultsCache: bo
 
             writeFile projectPath generateProjectFile
             writeFile nugetPath generateProjectNugetConfigFile
-            buildProject dotnetHostPath projectPath binLogPath timeout
+            let result = buildProject dotnetHostPath projectPath binLogPath timeout []
+
+            // The generated NuGet.config loses allowInsecureConnections, so retry with the script folder's own configuration
+            if not result.success && result.stdOut |> Array.exists _.Contains("NU1302") then
+                File.Delete nugetPath
+
+                let scriptFolderFullPath =
+                    Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, scriptDirectory))
+
+                buildProject dotnetHostPath projectPath binLogPath timeout [ "RestoreSolutionDirectory", scriptFolderFullPath ]
+            else
+                result
 
         generateAndBuildProjectArtifacts
 
