@@ -361,14 +361,15 @@ this file.
              (https://github.com/dotnet/fsharp/issues/20802). Skip variables the user already set in the environment or
              in FscEnvironmentVariables: ToolTask applies the last value, so a default would override them. Query the
              process environment rather than MSBuild properties, and match names with the runtime's case sensitivity,
-             which ignores case on Windows only. -->
+             which ignores case on Windows only, independently of the build culture. -->
         <PropertyGroup>
             <_FscEnvironmentVariables>$(FscEnvironmentVariables)</_FscEnvironmentVariables>
-            <_FscEnvironmentVariableNameOptions Condition="$([MSBuild]::IsOSPlatform('Windows'))">(?i)</_FscEnvironmentVariableNameOptions>
+            <_FscEnvironmentVariableNameOptions>RegexOptions.CultureInvariant</_FscEnvironmentVariableNameOptions>
+            <_FscEnvironmentVariableNameOptions Condition="$([MSBuild]::IsOSPlatform('Windows'))">RegexOptions.IgnoreCase|RegexOptions.CultureInvariant</_FscEnvironmentVariableNameOptions>
         </PropertyGroup>
         <PropertyGroup Condition="'$(FscRuntimeTuning)' != 'false'">
-            <_FscEnvironmentVariables Condition="'$([System.Environment]::GetEnvironmentVariable(`DOTNET_TieredPGO`))$([System.Environment]::GetEnvironmentVariable(`COMPlus_TieredPGO`))' == '' and !$([System.Text.RegularExpressions.Regex]::IsMatch(';$(FscEnvironmentVariables)', '$(_FscEnvironmentVariableNameOptions);\s*(DOTNET|COMPlus)_TieredPGO='))">$(_FscEnvironmentVariables);DOTNET_TieredPGO=0</_FscEnvironmentVariables>
-            <_FscEnvironmentVariables Condition="'$([System.Environment]::GetEnvironmentVariable(`DOTNET_TC_CallCountingDelayMs`))$([System.Environment]::GetEnvironmentVariable(`COMPlus_TC_CallCountingDelayMs`))' == '' and !$([System.Text.RegularExpressions.Regex]::IsMatch(';$(FscEnvironmentVariables)', '$(_FscEnvironmentVariableNameOptions);\s*(DOTNET|COMPlus)_TC_CallCountingDelayMs='))">$(_FscEnvironmentVariables);DOTNET_TC_CallCountingDelayMs=0</_FscEnvironmentVariables>
+            <_FscEnvironmentVariables Condition="'$([System.Environment]::GetEnvironmentVariable(`DOTNET_TieredPGO`))$([System.Environment]::GetEnvironmentVariable(`COMPlus_TieredPGO`))' == '' and !$([System.Text.RegularExpressions.Regex]::IsMatch(';$(FscEnvironmentVariables)', ';\s*(DOTNET|COMPlus)_TieredPGO=', '$(_FscEnvironmentVariableNameOptions)'))">$(_FscEnvironmentVariables);DOTNET_TieredPGO=0</_FscEnvironmentVariables>
+            <_FscEnvironmentVariables Condition="'$([System.Environment]::GetEnvironmentVariable(`DOTNET_TC_CallCountingDelayMs`))$([System.Environment]::GetEnvironmentVariable(`COMPlus_TC_CallCountingDelayMs`))' == '' and !$([System.Text.RegularExpressions.Regex]::IsMatch(';$(FscEnvironmentVariables)', ';\s*(DOTNET|COMPlus)_TC_CallCountingDelayMs=', '$(_FscEnvironmentVariableNameOptions)'))">$(_FscEnvironmentVariables);DOTNET_TC_CallCountingDelayMs=0</_FscEnvironmentVariables>
         </PropertyGroup>
 
         <!-- Condition is to filter out the _CoreCompileResourceInputs so that it doesn't pass in culture resources to the compiler -->

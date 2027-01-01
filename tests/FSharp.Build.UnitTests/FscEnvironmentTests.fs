@@ -80,6 +80,34 @@ let ``Runtime tuning variable names match with the platform's case sensitivity``
     let expected = if RuntimeInformation.IsOSPlatform(OSPlatform.Windows) then windowsExpected else unixExpected
     Assert.Equal<string list>(expected.Split([| ';' |], StringSplitOptions.RemoveEmptyEntries) |> Array.toList, fscToolEnvironment log)
 
+/// A startup hook that runs dotnet build, its nodes and fsc under tr-TR, where ignore-case treats I and i as different letters.
+let private turkishCultureHook =
+    lazy
+        let directory = createTemporaryDirectory().FullName
+        File.WriteAllText(directory ++ "Directory.Build.props", "<Project><PropertyGroup><ImportDirectoryPackagesProps>false</ImportDirectoryPackagesProps></PropertyGroup></Project>")
+        File.WriteAllText(directory ++ "Directory.Build.targets", "<Project />")
+        File.WriteAllText(
+            directory ++ "TurkishCulture.csproj",
+            $"""<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>{productTfm}</TargetFramework><NuGetAudit>false</NuGetAudit></PropertyGroup></Project>"""
+        )
+        File.WriteAllText(
+            directory ++ "StartupHook.cs",
+            """internal class StartupHook { public static void Initialize() => System.Globalization.CultureInfo.DefaultThreadCurrentCulture = System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("tr-TR"); }"""
+        )
+        build [] "" directory |> ignore
+        directory ++ "bin" ++ "Debug" ++ productTfm ++ "TurkishCulture.dll"
+
+[<Fact>]
+let ``Runtime tuning variable names match independently of the build culture`` () =
+    let userVariables = "DOTNET_TIEREDPGO=1;COMPLUS_TC_CALLCOUNTINGDELAYMS=100"
+    let log =
+        createLibrary $"<FscEnvironmentVariables>{userVariables}</FscEnvironmentVariables>"
+        |> build [ "DOTNET_STARTUP_HOOKS", turkishCultureHook.Value ] ""
+    let expected =
+        if RuntimeInformation.IsOSPlatform(OSPlatform.Windows) then userVariables
+        else $"{userVariables};DOTNET_TieredPGO=0;DOTNET_TC_CallCountingDelayMs=0"
+    Assert.Equal<string list>(expected.Split([| ';' |], StringSplitOptions.RemoveEmptyEntries) |> Array.toList, fscToolEnvironment log)
+
 [<Fact>]
 let ``Runtime tuning does not change compiler output`` () =
     let directory = createLibrary ""
