@@ -1229,15 +1229,19 @@ module SyntaxNode =
                 attributes @ attributes'
             | SynBinding(attributes = attributes) -> attributes
 
-        let typeRepr =
+        let simpleRepr =
             function
-            | SynTypeDefnRepr.Simple(SynTypeDefnSimpleRepr.Record(recordFieldsAndSpreads = All fieldOrSpread attributes), _)
-            | SynTypeDefnRepr.Simple(SynTypeDefnSimpleRepr.Union(unionCases = All unionCase attributes), _)
-            | SynTypeDefnRepr.Simple(SynTypeDefnSimpleRepr.Enum(cases = All enumCase attributes), _) -> attributes
+            | SynTypeDefnSimpleRepr.Record(recordFieldsAndSpreads = All fieldOrSpread attributes)
+            | SynTypeDefnSimpleRepr.Union(unionCases = All unionCase attributes)
+            | SynTypeDefnSimpleRepr.Enum(cases = All enumCase attributes) -> attributes
             | _ -> []
 
         match node with
-        | SyntaxNode.SynTypeDefn(SynTypeDefn(typeInfo = SynComponentInfo attributes; typeRepr = repr)) -> attributes @ typeRepr repr
+        | SyntaxNode.SynTypeDefn(SynTypeDefn(typeInfo = SynComponentInfo attributes; typeRepr = SynTypeDefnRepr.Simple(repr, _)))
+        | SyntaxNode.SynTypeDefnSig(SynTypeDefnSig(typeInfo = SynComponentInfo attributes; typeRepr = SynTypeDefnSigRepr.Simple(repr, _))) ->
+            attributes @ simpleRepr repr
+        | SyntaxNode.SynTypeDefn(SynTypeDefn(typeInfo = SynComponentInfo attributes))
+        | SyntaxNode.SynTypeDefnSig(SynTypeDefnSig(typeInfo = SynComponentInfo attributes))
         | SyntaxNode.SynModuleOrNamespace(SynModuleOrNamespace(attribs = attributes))
         | SyntaxNode.SynModuleOrNamespaceSig(SynModuleOrNamespaceSig(attribs = attributes))
         | SyntaxNode.SynModule(SynModuleDecl.Attributes(attributes = attributes))

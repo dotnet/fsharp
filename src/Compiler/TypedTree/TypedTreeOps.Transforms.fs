@@ -2454,7 +2454,7 @@ module internal ConstantEvaluation =
             error (Error(FSComp.SR.tastConstantExpressionOverflow (), m))
 
     let private compiledTypeDefinition g ty =
-        tryTcrefOfAppTy g (convertToTypeWithMetadataIfPossible g ty)
+        tryTcrefOfAppTy g (stripTyEqnsWrtErasure EraseAll g ty)
 
     /// Metadata records the enum type of a value only where the parameter, property or array element is 'obj'
     let private sameBoxedEnumType g targetTy e1 e2 =
@@ -2663,21 +2663,19 @@ module internal ConstantEvaluation =
         match e1, e2 with
         // Unlike '=', 'Equals' makes NaN equal to itself
         | Expr.Const(c1, _, _), Expr.Const(c2, _, _) -> c1.Equals c2
-        | TypeOfExpr g ty1, TypeOfExpr g ty2 -> typeEquiv g ty1 ty2
+        | TypeOfExpr g ty1, TypeOfExpr g ty2 -> typeEquivAux EraseAll g ty1 ty2
         | TypeDefOfExpr g ty1, TypeDefOfExpr g ty2 ->
             // The type arguments, such as the wildcard in 'typedefof<list<_>>', are not part of the value
             match compiledTypeDefinition g ty1, compiledTypeDefinition g ty2 with
             | ValueSome tcref1, ValueSome tcref2 -> tyconRefEq g tcref1 tcref2
-            | _ -> typeEquiv g ty1 ty2
+            | _ -> typeEquivAux EraseAll g ty1 ty2
         | TypeOfExpr g ty, TypeDefOfExpr g tyWithDefinition
         | TypeDefOfExpr g tyWithDefinition, TypeOfExpr g ty ->
-            match
-                stripTyEqnsWrtErasure EraseAll g (convertToTypeWithMetadataIfPossible g ty), compiledTypeDefinition g tyWithDefinition
-            with
+            match stripTyEqnsWrtErasure EraseAll g ty, compiledTypeDefinition g tyWithDefinition with
             | TType_app(tcref1, [], _), ValueSome tcref2 -> tyconRefEq g tcref1 tcref2
             | _ -> false
         | Expr.Op(TOp.Array, [ elemTy1 ], elems1, _), Expr.Op(TOp.Array, [ elemTy2 ], elems2, _) ->
-            typeEquiv g elemTy1 elemTy2
+            typeEquivAux EraseAll g elemTy1 elemTy2
             && List.lengthsEqAndForall2 (EvaledAttribExprEquality g) elems1 elems2
             && List.forall2 (sameBoxedEnumType g elemTy1) elems1 elems2
         | _ -> false
