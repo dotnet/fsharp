@@ -4,6 +4,8 @@ module FSharp.Compiler.Service.Tests.AnalyzerPruningTests
 open System
 open System.Collections
 open System.Collections.Generic
+open System.IO
+open System.IO.Enumeration
 open System.Reflection
 open FSharp.Analyzers
 open FSharp.Compiler
@@ -325,6 +327,59 @@ let ``Internal union operations retain their canonical typed kinds`` () =
         view.Visit(wanted, (fun _ -> hits <- hits + 1), pruneTyped = false)
         Assert.Equal(1, hits)
         compareView view
+
+let private familyRoot = Path.Combine(__SOURCE_DIRECTORY__, "..", "FSharp.Compiler.ComponentTests", "Analyzers", "Families")
+
+let families: obj[] seq =
+    seq {
+        for family in Directory.GetDirectories familyRoot do
+            if not (Path.GetFileName(family).StartsWith("_", StringComparison.Ordinal)) then
+                yield [| box (Path.GetFileName family) |]
+                for variant in Directory.GetDirectories family do
+                    yield [| box (Path.Combine(Path.GetFileName family, Path.GetFileName variant)) |]
+    }
+
+[<Theory; MemberData(nameof families)>]
+let ``Selective typed traversal agrees with analyzer family sources`` (name: string) =
+    let directory = Path.Combine(familyRoot, name)
+    let family = Path.Combine(familyRoot, name.Split(Path.DirectorySeparatorChar)[0])
+    let files (directory: string) (pattern: string) =
+        [|
+            yield! Directory.GetFiles(directory, pattern)
+            let includes = Path.Combine(directory, "Inputs.txt")
+            if File.Exists includes then
+                for relative in File.ReadAllLines includes do
+                    let included = Path.GetFullPath(Path.Combine(directory, relative))
+                    if FileSystemName.MatchesSimpleExpression(pattern.AsSpan(), (Path.GetFileName included).AsSpan()) then
+                        yield included
+        |]
+        |> Array.sortBy Path.GetFileName
+    let inputs pattern =
+        match files directory pattern with
+        | [||] -> files family pattern
+        | files -> files
+    let references =
+        ([], inputs "Reference*.fs")
+        ||> Array.fold (fun previous file ->
+            let resource = Path.ChangeExtension(file, ".pure.json")
+            let options =
+                [
+                    yield! previous
+                    if File.Exists resource then yield $"--resource:{resource},{Path.GetFileName resource}"
+                ]
+            let library = compileLibrary (Path.GetFileNameWithoutExtension(file).Replace("Reference.", "", StringComparison.Ordinal) + ".dll") options (File.ReadAllText file)
+            [ yield! previous; yield "-r:" + library ])
+    let flags =
+        [
+            yield! references
+            for path in inputs "Options.txt" do
+                yield! File.ReadAllLines path |> Array.filter (String.IsNullOrWhiteSpace >> not)
+        ]
+    let defaults = createProjectOptions [ "module Placeholder" ] flags
+    let sources =
+        inputs "Cases*.fs*"
+        |> Array.sortBy (fun file -> Path.ChangeExtension(Path.GetFileName file, null), file.EndsWith(".fs", StringComparison.Ordinal))
+    compareProject { defaults with SourceFiles = sources }
 
 [<Fact>]
 let ``Selective expression nodes retain complete canonical navigation`` () =

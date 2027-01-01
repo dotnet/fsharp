@@ -1,0 +1,9 @@
+Cases.fs(13,8-13,28): Error FABLE_001: Writing to the standard output from this location should absolutely be avoided. Replace `Write` with an ILogger call.
+Cases.fs(14,8-14,32): Error FABLE_001: Writing to the standard output from this location should absolutely be avoided. Replace `WriteLine` with an ILogger call.
+Cases.fs(15,8-15,22): Error FABLE_001: Writing to the standard output from this location should absolutely be avoided. Replace `printf` with an ILogger call.
+Cases.fs(16,8-16,20): Error FABLE_001: Writing to the standard output from this location should absolutely be avoided. Replace `printfn` with an ILogger call.
+Cases.fs(18,8-18,32): Error FABLE_001: Writing to the standard output from this location should absolutely be avoided. Replace `WriteLine` with an ILogger call.
+Cases.fs(21,36-21,49): Error FABLE_001: Writing to the standard output from this location should absolutely be avoided. Replace `Write` with an ILogger call.
+Cases.fs(22,36-22,48): Error FABLE_001: Writing to the standard output from this location should absolutely be avoided. Replace `printfn` with an ILogger call.
+Cases.fs(54,8-54,35): Error FABLE_001: Writing to the standard output from this location should absolutely be avoided. Replace `WriteAsync` with an ILogger call.
+Cases.fs(55,8-55,39): Error FABLE_001: Writing to the standard output from this location should absolutely be avoided. Replace `WriteLineAsync` with an ILogger call.

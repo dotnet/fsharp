@@ -1,0 +1,16 @@
+Cases.fs(7,14-7,17): Info IONIDE-004: Field inside union case is not named!
+Cases.fs(7,20-7,26): Info IONIDE-004: Field inside union case is not named!
+Cases.fs(8,30-8,33): Info IONIDE-004: Field inside union case is not named!
+Cases.fs(11,23-11,37): Info IONIDE-004: Field inside union case is not named!
+Cases.fs(11,40-11,44): Info IONIDE-004: Field inside union case is not named!
+Cases.fs(12,26-12,41): Info IONIDE-004: Field inside union case is not named!
+Cases.fs(12,44-12,47): Info IONIDE-004: Field inside union case is not named!
+Cases.fs(13,17-13,40): Info IONIDE-004: Field inside union case is not named!
+Cases.fs(13,43-13,54): Info IONIDE-004: Field inside union case is not named!
+Cases.fs(16,32-16,35): Info IONIDE-004: Field inside union case is not named!
+Cases.fs(16,38-16,44): Info IONIDE-004: Field inside union case is not named!
+Cases.fs(20,25-20,27): Info IONIDE-004: Field inside union case is not named!
+Cases.fs(20,30-20,42): Info IONIDE-004: Field inside union case is not named!
+Cases.fs(26,27-26,30): Info IONIDE-004: Field inside union case is not named!
+Cases.fs(26,33-26,39): Info IONIDE-004: Field inside union case is not named!
+Cases.fs(27,28-27,31): Info IONIDE-004: Field inside union case is not named!

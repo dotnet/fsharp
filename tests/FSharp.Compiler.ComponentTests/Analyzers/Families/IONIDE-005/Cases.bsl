@@ -1,0 +1,10 @@
+Cases.fs(9,8-9,14): Warning IONIDE-005: Test for empty strings should use the String.Length property or the String.IsNullOrEmpty method.
+Cases.fs(10,8-10,14): Warning IONIDE-005: Test for empty strings should use the String.Length property or the String.IsNullOrEmpty method.
+Cases.fs(22,8-22,17): Warning IONIDE-005: Test for empty strings should use the String.Length property or the String.IsNullOrEmpty method.
+Cases.fs(23,8-23,17): Warning IONIDE-005: Test for empty strings should use the String.Length property or the String.IsNullOrEmpty method.
+Cases.fs(25,8-25,16): Warning IONIDE-005: Test for empty strings should use the String.Length property or the String.IsNullOrEmpty method.
+Cases.fs(26,8-26,26): Warning IONIDE-005: Test for empty strings should use the String.Length property or the String.IsNullOrEmpty method.
+Cases.fs(33,13-33,19): Warning IONIDE-005: Test for empty strings should use the String.Length property or the String.IsNullOrEmpty method.
+Cases.fs(35,8-35,15): Warning IONIDE-005: Test for empty strings should use the String.Length property or the String.IsNullOrEmpty method.
+Cases.fs(36,8-36,24): Warning IONIDE-005: Test for empty strings should use the String.Length property or the String.IsNullOrEmpty method.
+Cases.fs(40,8-40,44): Warning IONIDE-005: Test for empty strings should use the String.Length property or the String.IsNullOrEmpty method.

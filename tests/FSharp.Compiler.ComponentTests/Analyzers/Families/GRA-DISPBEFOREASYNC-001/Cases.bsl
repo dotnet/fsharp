@@ -1,0 +1,16 @@
+Cases.fs(14,12-14,20): Warning GRA-DISPBEFOREASYNC-001: Object is disposed before returned async is run
+Cases.fs(35,16-35,20): Warning GRA-DISPBEFOREASYNC-001: Object is disposed before returned async is run
+Cases.fs(49,12-49,14): Warning GRA-DISPBEFOREASYNC-001: Object is disposed before returned async is run
+Cases.fs(51,12-51,14): Warning GRA-DISPBEFOREASYNC-001: Object is disposed before returned async is run
+Cases.fs(66,12-66,13): Warning GRA-DISPBEFOREASYNC-001: Object is disposed before returned async is run
+Cases.fs(79,16-79,18): Warning GRA-DISPBEFOREASYNC-001: Object is disposed before returned async is run
+Cases.fs(81,16-81,18): Warning GRA-DISPBEFOREASYNC-001: Object is disposed before returned async is run
+Cases.fs(98,16-98,18): Warning GRA-DISPBEFOREASYNC-001: Object is disposed before returned async is run
+Cases.fs(100,16-100,18): Warning GRA-DISPBEFOREASYNC-001: Object is disposed before returned async is run
+Cases.fs(120,16-120,17): Warning GRA-DISPBEFOREASYNC-001: Object is disposed before returned async is run
+Cases.fs(130,12-130,16): Warning GRA-DISPBEFOREASYNC-001: Object is disposed before returned async is run
+Cases.fs(139,12-139,16): Warning GRA-DISPBEFOREASYNC-001: Object is disposed before returned async is run
+Cases.fs(156,12-156,13): Warning GRA-DISPBEFOREASYNC-001: Object is disposed before returned task is run
+Cases.fs(166,12-166,16): Warning GRA-DISPBEFOREASYNC-001: Object is disposed before returned task is run
+Cases.fs(176,12-176,16): Warning GRA-DISPBEFOREASYNC-001: Object is disposed before returned task is run
+Cases.fs(191,12-191,13): Warning GRA-DISPBEFOREASYNC-001: Object is disposed before returned async is run

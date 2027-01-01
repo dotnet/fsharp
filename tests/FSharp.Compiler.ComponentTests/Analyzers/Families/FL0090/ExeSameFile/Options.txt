@@ -1,0 +1,2 @@
+-o:Corpus.dll
+--target:exe

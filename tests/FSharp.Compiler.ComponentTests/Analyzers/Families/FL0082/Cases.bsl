@@ -1,0 +1,13 @@
+Cases.fs(9,21-9,31): Warning FL0082: Avoid using underscore-prefixed elements for the elements that are being used in the code.
+Cases.fs(10,43-10,49): Warning FL0082: Avoid using underscore-prefixed elements for the elements that are being used in the code.
+Cases.fs(14,21-14,27): Warning FL0082: Avoid using underscore-prefixed elements for the elements that are being used in the code.
+Cases.fs(14,30-14,32): Warning FL0082: Avoid using underscore-prefixed elements for the elements that are being used in the code.
+Cases.fs(17,8-17,16): Warning FL0082: Avoid using underscore-prefixed elements for the elements that are being used in the code.
+Cases.fs(17,20-17,26): Warning FL0082: Avoid using underscore-prefixed elements for the elements that are being used in the code.
+Cases.fs(18,8-18,22): Warning FL0082: Avoid using underscore-prefixed elements for the elements that are being used in the code.
+Cases.fs(18,23-18,31): Warning FL0082: Avoid using underscore-prefixed elements for the elements that are being used in the code.
+Cases.fs(18,34-18,40): Warning FL0082: Avoid using underscore-prefixed elements for the elements that are being used in the code.
+Cases.fs(22,15-22,21): Warning FL0082: Avoid using underscore-prefixed elements for the elements that are being used in the code.
+Cases.fs(30,28-30,35): Warning FL0082: Avoid using underscore-prefixed elements for the elements that are being used in the code.
+Cases.fs(50,23-50,28): Warning FL0082: Avoid using underscore-prefixed elements for the elements that are being used in the code.
+Cases.fs(50,31-50,44): Warning FL0082: Avoid using underscore-prefixed elements for the elements that are being used in the code.

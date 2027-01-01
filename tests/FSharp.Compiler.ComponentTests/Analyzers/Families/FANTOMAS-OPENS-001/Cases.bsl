@@ -1,0 +1,4 @@
+Cases.fs(5,9-5,15): Warning FANTOMAS-OPENS-001: Remove this `open` declaration. Nothing in the file resolves through it, so it is a name the reader has to hold and a dependency the file does not have.
+Cases.fs(17,9-17,15): Warning FANTOMAS-OPENS-001: Remove this `open` declaration. Nothing in the file resolves through it, so it is a name the reader has to hold and a dependency the file does not have.
+Cases.fs(31,9-31,15): Warning FANTOMAS-OPENS-001: Remove this `open` declaration. Nothing in the file resolves through it, so it is a name the reader has to hold and a dependency the file does not have.
+CasesB.fsi(5,9-5,15): Warning FANTOMAS-OPENS-001: Remove this `open` declaration. Nothing in the file resolves through it, so it is a name the reader has to hold and a dependency the file does not have.

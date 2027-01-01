@@ -530,6 +530,7 @@
     <Compile Include="Analyzers\AnalyzerConfigConformanceTests.fs" />
     <Compile Include="Analyzers\TypedContractTests.fs" />
     <Compile Include="Analyzers\ShippedAnalyzerTests.fs" />
+    <Compile Include="Analyzers\FamilyTests.fs" />
     <Compile Include="Analyzers\CliTests.fs" Condition="'$(TargetFramework)' != 'net472'" />
     <Compile Include="Globalization\GlobalizationTestCases.fs" />
     <Compile Include="Miscellaneous\ListLiterals.fs" />

@@ -1,0 +1,11 @@
+Cases.fs(8,18-8,48): Warning BDH0001: MD5 shouldn't be used.  Consider changing to SHA256 or SHA512.
+Cases.fs(9,8-9,11): Warning BDH0001: MD5 shouldn't be used.  Consider changing to SHA256 or SHA512.
+Cases.fs(8,12-8,15): Warning BDH0001: MD5 shouldn't be used.  Consider changing to SHA256 or SHA512.
+Cases.fs(8,12-8,15): Warning BDH0001: MD5 shouldn't be used.  Consider changing to SHA256 or SHA512.
+Cases.fs(16,18-16,30): Warning BDH0001: MD5 shouldn't be used.  Consider changing to SHA256 or SHA512.
+Cases.fs(24,19-24,50): Warning BDH0002: SHA1 shouldn't be used.  Consider changing to SHA256 or SHA512.
+Cases.fs(25,8-25,12): Warning BDH0002: SHA1 shouldn't be used.  Consider changing to SHA256 or SHA512.
+Cases.fs(24,12-24,16): Warning BDH0002: SHA1 shouldn't be used.  Consider changing to SHA256 or SHA512.
+Cases.fs(24,12-24,16): Warning BDH0002: SHA1 shouldn't be used.  Consider changing to SHA256 or SHA512.
+Cases.fs(32,9-32,40): Warning BDH0002: SHA1 shouldn't be used.  Consider changing to SHA256 or SHA512.
+Cases.fs(39,19-39,32): Warning BDH0002: SHA1 shouldn't be used.  Consider changing to SHA256 or SHA512.

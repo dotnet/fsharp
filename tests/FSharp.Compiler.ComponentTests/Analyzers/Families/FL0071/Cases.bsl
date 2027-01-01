@@ -1,0 +1,17 @@
+Cases.fs(13,8-19,25): Warning FL0071: The cyclomatic complexity of this section is 6, which exceeds the maximum suggested complexity of 5.
+Cases.fs(30,8-36,28): Warning FL0071: The cyclomatic complexity of this section is 6, which exceeds the maximum suggested complexity of 5.
+Cases.fs(47,8-53,25): Warning FL0071: The cyclomatic complexity of this section is 6, which exceeds the maximum suggested complexity of 5.
+Cases.fs(64,8-70,25): Warning FL0071: The cyclomatic complexity of this section is 6, which exceeds the maximum suggested complexity of 5.
+Cases.fs(82,8-89,17): Warning FL0071: The cyclomatic complexity of this section is 6, which exceeds the maximum suggested complexity of 5.
+Cases.fs(101,8-108,17): Warning FL0071: The cyclomatic complexity of this section is 6, which exceeds the maximum suggested complexity of 5.
+Cases.fs(121,8-128,17): Warning FL0071: The cyclomatic complexity of this section is 6, which exceeds the maximum suggested complexity of 5.
+Cases.fs(143,8-152,9): Warning FL0071: The cyclomatic complexity of this section is 6, which exceeds the maximum suggested complexity of 5.
+Cases.fs(159,8-160,63): Warning FL0071: The cyclomatic complexity of this section is 6, which exceeds the maximum suggested complexity of 5.
+Cases.fs(167,8-168,63): Warning FL0071: The cyclomatic complexity of this section is 6, which exceeds the maximum suggested complexity of 5.
+Cases.fs(175,8-176,64): Warning FL0071: The cyclomatic complexity of this section is 6, which exceeds the maximum suggested complexity of 5.
+Cases.fs(179,8-186,17): Warning FL0071: The cyclomatic complexity of this section is 7, which exceeds the maximum suggested complexity of 5.
+Cases.fs(189,8-192,17): Warning FL0071: The cyclomatic complexity of this section is 7, which exceeds the maximum suggested complexity of 5.
+Cases.fs(210,8-217,17): Warning FL0071: The cyclomatic complexity of this section is 6, which exceeds the maximum suggested complexity of 5.
+Cases.fs(270,8-311,23): Warning FL0071: The cyclomatic complexity of this section is 30, which exceeds the maximum suggested complexity of 5.
+Cases.fs(246,12-253,21): Warning FL0071: The cyclomatic complexity of this section is 6, which exceeds the maximum suggested complexity of 5.
+Cases.fs(254,12-260,21): Warning FL0071: The cyclomatic complexity of this section is 11, which exceeds the maximum suggested complexity of 5.

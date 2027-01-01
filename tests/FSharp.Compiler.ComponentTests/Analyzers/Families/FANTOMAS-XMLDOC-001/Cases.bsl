@@ -1,0 +1,4 @@
+CasesB.fs(5,4-5,19): Warning FANTOMAS-XMLDOC-001: Move this documentation comment to the signature file. Keeping a copy in both is a second one to keep in step, and the signature is the one readers and tooling see.
+CasesB.fs(15,4-15,23): Warning FANTOMAS-XMLDOC-001: Move this documentation comment to the signature file. Keeping a copy in both is a second one to keep in step, and the signature is the one readers and tooling see.
+CasesB.fs(17,8-17,23): Warning FANTOMAS-XMLDOC-001: Move this documentation comment to the signature file. Keeping a copy in both is a second one to keep in step, and the signature is the one readers and tooling see.
+CasesB.fs(34,4-34,19): Warning FANTOMAS-XMLDOC-001: Move this documentation comment to the signature file. Keeping a copy in both is a second one to keep in step, and the signature is the one readers and tooling see.

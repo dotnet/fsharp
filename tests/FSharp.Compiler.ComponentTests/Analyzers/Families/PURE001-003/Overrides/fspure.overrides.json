@@ -1,0 +1,1 @@
+{"SchemaVersion":" 1.0 ","UseFoundational":true,"Add":[" Fspure.Phase2.PureLib.Api.libraryImpureLog ",null,""],"Remove":["Fspure.Phase2.PureLib.Api.libraryPureAdd"," Microsoft.FSharp.Collections.ListModule.Map "]}

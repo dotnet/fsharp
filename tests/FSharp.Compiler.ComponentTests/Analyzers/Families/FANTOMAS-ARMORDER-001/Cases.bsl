@@ -1,0 +1,5 @@
+Cases.fs(10,10-10,19): Warning FANTOMAS-ARMORDER-001: Put the shorter arm first. `None` is a one liner and the arm above it is not, and the two cannot both match, so swapping them changes nothing but the reading.
+Cases.fs(35,10-35,19): Warning FANTOMAS-ARMORDER-001: Put the shorter arm first. `[]` is a one liner and the arm above it is not, and the two cannot both match, so swapping them changes nothing but the reading.
+Cases.fs(133,10-133,19): Warning FANTOMAS-ARMORDER-001: Put the shorter arm first. `None` is a one liner and the arm above it is not, and the two cannot both match, so swapping them changes nothing but the reading.
+Cases.fs(155,10-155,26): Warning FANTOMAS-ARMORDER-001: Put the shorter arm first. `None` is a one liner and the arm above it is not, and the two cannot both match, so swapping them changes nothing but the reading.
+Cases.fs(164,10-164,19): Warning FANTOMAS-ARMORDER-001: Put the shorter arm first. `None` is a one liner and the arm above it is not, and the two cannot both match, so swapping them changes nothing but the reading.
