@@ -1003,8 +1003,9 @@ type internal BackgroundCompiler
                 let! parseResults = tcProj.TryGetParseResults()
 
                 let parseTree, _, _, parseDiagnostics =
-                    parseResults
-                    |> Option.defaultWith (fun () -> builder.GetParseResultsForFile fileName)
+                    match parseResults with
+                    | Some results -> results
+                    | None -> failwith $"Missing parse results for checked file '{fileName}'."
 
                 let! tcInfo, tcInfoExtras = tcProj.GetOrComputeTcInfoWithExtras()
 
