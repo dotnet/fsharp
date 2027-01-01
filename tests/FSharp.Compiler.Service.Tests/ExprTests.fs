@@ -4301,3 +4301,52 @@ let ``Compiler-generated values bound to a mutable value keep their binding`` ()
           "let partialOfImmutable(unitVar0) = let x: Microsoft.FSharp.Core.int = 1 in let g: Microsoft.FSharp.Core.int -> Microsoft.FSharp.Core.int -> Microsoft.FSharp.Core.int = fun b -> fun c -> M.add3 (x,b,c) in g 2 0 @ (25,8--25,9)" ]
 
     actual |> shouldEqual expected
+
+#if NETCOREAPP
+module internal ProjectForRuntimeAsyncNamedCaptures =
+
+    let source = """
+module M
+
+open System.Threading.Tasks
+open System.Runtime.CompilerServices
+open Microsoft.FSharp.Core.CompilerServices
+
+let inline twice ([<InlineIfLambda>] f: int -> int) = f 1 + f 2
+
+let run (gate: Task<int>) (choice: int option) =
+    StateMachineHelpers.__runtimeAsyncReturn (
+        twice (
+            match choice with
+            | Some offset ->
+                let scaled = offset * 10
+                fun x -> AsyncHelpers.Await gate + scaled + x
+            | None -> fun x -> x))
+"""
+
+    // Only the .NETCoreApp FSharp.Core has the runtime-async intrinsics.
+    let createOptions optimize =
+        let options = createProjectOptions [ source ] [ if optimize then "--optimize+" else "--optimize-" ]
+        let isReference (arg: string) = arg.StartsWith("-r:", StringComparison.Ordinal)
+
+        { options with
+            OtherOptions =
+                [| yield! options.OtherOptions |> Array.filter (isReference >> not)
+                   for reference in Utilities.TargetFrameworkUtil.getFileReferences Utilities.TargetFramework.FSharpCoreShippedNet do
+                       $"-r:{reference}" |] }
+
+[<Theory>]
+[<InlineData(false)>]
+[<InlineData(true)>]
+let ``Optimized runtime-async callbacks with named captures convert to FSharpExpr`` (optimize: bool) =
+    let options = ProjectForRuntimeAsyncNamedCaptures.createOptions optimize
+    let exprChecker = FSharpChecker.Create(keepAssemblyContents=true, useTransparentCompiler=CompilerAssertHelpers.UseTransparentCompiler)
+    let wholeProjectResults = exprChecker.ParseAndCheckProject(options) |> Async.RunSynchronouslyImmediate
+    wholeProjectResults.Diagnostics |> shouldBeEmpty
+
+    let run =
+        printDeclarations None (List.ofSeq (wholeProjectResults.GetOptimizedAssemblyContents().ImplementationFiles[0].Declarations))
+        |> Seq.last
+
+    Assert.Contains("AsyncHelpers.Await<Microsoft.FSharp.Core.int> (gate),scaled)", run)
+#endif

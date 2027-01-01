@@ -6,6 +6,10 @@ One of the easiest ways to contribute is to participate in discussions on GitHub
 
 Start a [discussion](https://github.com/dotnet/fsharp/discussions) on the [repository issue tracker](https://github.com/dotnet/fsharp/issues).
 
+## Using AI tools
+
+You are welcome to use AI tools to help you write issues and PRs. If an AI agent prepares the issue or PR for you, ask it to follow the [contribution guide for agents](.github/skills/contribution-bar/SKILL.md). The guide asks the agent to state what you asked it to do and why, so that maintainers understand the purpose of the change.
+
 ## Bugs and feature requests?
 
 ❗ **IMPORTANT: If you want to report a security-related issue, please see the `Reporting security issues and bugs` section below.**
@@ -20,13 +24,13 @@ If you can't find an existing issue, log a new issue in this GitHub repository.
 - **DO** specify a detailed description of the issue or requested feature.
 - **DO** provide the following for bug reports
   - Describe the expected behavior and the actual behavior. If it is not self-evident such as in the case of a crash, provide an explanation for why the expected behavior is expected.
-  - Provide an example with source code / projects that reproduce the issue.
+  - Provide a small example that reproduces the issue, as text in the issue. Attach a zip file only as a last resort.
   - Specify any relevant exception messages and stack traces.
 - **DO** subscribe to notifications for the created issue in case there are any follow up questions.
 
 ## Reporting security issues and bugs
 
-Security issues and bugs should be reported privately, via email, to the Microsoft Security Response Center (MSRC)  secure@microsoft.com. You should receive a response within 24 hours. If for some reason you do not, please follow up via email to ensure we received your original message. Further information, including the MSRC PGP key, can be found in the [Security TechCenter](https://technet.microsoft.com/security/ff852094.aspx).
+[Report security issues privately to the Microsoft Security Response Center (MSRC)](SECURITY.md). SECURITY.md also describes which inputs the F# tools treat as trusted.
 
 ## Writing Code
 
@@ -123,4 +127,4 @@ When your pull request has had the feedback addressed, and it has been signed of
 
 ## Code of conduct
 
-See [CODE-OF-CONDUCT.md](./CODE-OF-CONDUCT.md)
+See [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md)

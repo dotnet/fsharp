@@ -2596,12 +2596,12 @@ $ code --diff {outFile} {expectedFile}
         let exitCode, stdout, stderr = Commands.executeProcessWithStdin stdin exe arguments workDir
         { ExitCode = exitCode; StdOut = stdout; StdErr = stderr }
 
-    let private runToolProcess toolPath args =
-        runToolProcessIn (Directory.GetCurrentDirectory()) None toolPath args
-
     /// Run FSI as a subprocess with the given arguments. For CLI-level tests only (--help, exit codes, etc.).
     let runFsiProcess (args: string list) : ProcessResult =
-        runToolProcess TestFramework.initialConfig.FSI args
+        runToolProcessIn (Directory.GetCurrentDirectory()) None TestFramework.initialConfig.FSI args
+
+    let runFscProcessIn (workingDirectory: string) (args: string list) : ProcessResult =
+        runToolProcessIn workingDirectory None TestFramework.initialConfig.FSC args
 
     /// Run FSI as a subprocess in `workDir`; `Some stdin` is written to its standard input, which is then closed.
     let runFsiProcessIn (workDir: string) (stdin: string option) (args: string list) : ProcessResult =
@@ -2609,7 +2609,7 @@ $ code --diff {outFile} {expectedFile}
 
     /// Run FSC as a subprocess with the given arguments. For CLI-level tests only (missing files, exit codes, etc.).
     let runFscProcess (args: string list) : ProcessResult =
-        runToolProcess TestFramework.initialConfig.FSC args
+        runFscProcessIn (Directory.GetCurrentDirectory()) args
 
     /// Compile-and-run a compilation unit that depends on a FSharp.Core attribute
     /// which may not yet be shipped in the SDK's NuGet package.
