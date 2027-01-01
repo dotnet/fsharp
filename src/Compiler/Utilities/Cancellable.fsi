@@ -7,8 +7,14 @@ open System.Threading
 type Cancellable =
     static member internal UseToken: unit -> Async<IDisposable>
 
+    /// Sets the ambient cancellation token until disposed.
+    static member internal UsingToken: ct: CancellationToken -> IDisposable
+
     static member HasCancellationToken: bool
     static member Token: CancellationToken
+
+    /// The token of the enclosing computation, or CancellationToken.None.
+    static member internal AmbientToken: CancellationToken
 
     static member CheckAndThrow: unit -> unit
     static member TryCheckAndThrow: unit -> unit
@@ -35,11 +41,18 @@ module internal Cancellable =
     /// Run a cancellable computation using the given cancellation token
     val inline run: ct: CancellationToken -> Cancellable<'T> -> ValueOrCancelled<'T>
 
+    /// Run a cancellable computation built after the cancellation check, so a resource it acquires enters its cleanup scope.
+    val inline runDelayed:
+        ct: CancellationToken -> [<InlineIfLambda>] f: (unit -> Cancellable<'T>) -> ValueOrCancelled<'T>
+
     val fold: f: ('State -> 'T -> Cancellable<'State>) -> acc: 'State -> seq: seq<'T> -> Cancellable<'State>
 
     /// Run the computation in a mode where it may not be cancelled. The computation never results in a
     /// ValueOrCancelled.Cancelled.
     val runWithoutCancellation: comp: Cancellable<'T> -> 'T
+
+    /// Run the computation with the token of the enclosing computation, if any; raises OperationCanceledException when it is cancelled.
+    val runWithAmbientToken: comp: Cancellable<'T> -> 'T
 
     /// Bind the cancellation token associated with the computation
     val token: unit -> Cancellable<CancellationToken>

@@ -1,6 +1,7 @@
 ﻿module internal FSharp.Compiler.GraphChecking.GraphProcessing
 
 open System.Threading
+open FSharp.Compiler
 open FSharp.Compiler.GraphChecking
 open System.Threading.Tasks
 open System
@@ -45,7 +46,7 @@ let processGraph<'Item, 'Result when 'Item: equality and 'Item: comparison>
     : ('Item * 'Result)[] =
     let transitiveDeps = graph |> Graph.transitive
     let dependents = graph |> Graph.reverse
-    // Cancellation source used to signal either an exception in one of the items or end of processing.
+    // Stop taking new work if any node fails.
     use localCts = new CancellationTokenSource()
     use cts = CancellationTokenSource.CreateLinkedTokenSource(parentCt, localCts.Token)
 
@@ -91,7 +92,14 @@ let processGraph<'Item, 'Result when 'Item: equality and 'Item: comparison>
                 |> Option.defaultWith (fun () -> failwith $"Results for item '{node.Info.Item}' are not yet available")
         }
 
-    let processedCount = IncrementableInt(0)
+    let completed =
+        TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+
+    let mutable pending = 1
+
+    let finishWork () =
+        if Interlocked.Decrement(&pending) = 0 then
+            completed.SetResult()
 
     /// Create a setter and getter for an exception raised in one of the work items.
     /// Only the first exception encountered is stored - this can cause non-deterministic errors if more than one item fails.
@@ -110,21 +118,25 @@ let processGraph<'Item, 'Result when 'Item: equality and 'Item: comparison>
         let getExn () = exn
         setExn, getExn
 
-    let incrementProcessedNodesCount () =
-        if processedCount.Increment() = nodes.Count then
-            localCts.Cancel()
-
     let rec queueNode node =
-        Async.Start(
-            async {
-                let! res = async { processNode node } |> Async.Catch
+        if not cts.IsCancellationRequested then
+            Interlocked.Increment(&pending) |> ignore
 
-                match res with
-                | Choice1Of2() -> ()
-                | Choice2Of2 ex -> raiseExn (Some(node.Info.Item, ex))
-            },
-            cts.Token
-        )
+            Async.Start(
+                async {
+                    try
+                        try
+                            use _ = Cancellable.UsingToken cts.Token
+
+                            if not cts.IsCancellationRequested then
+                                processNode node
+                        with ex ->
+                            raiseExn (Some(node.Info.Item, ex))
+                    finally
+                        finishWork ()
+                },
+                CancellationToken.None
+            )
 
     and processNode (node: GraphNode<'Item, 'Result>) : unit =
 
@@ -144,12 +156,12 @@ let processGraph<'Item, 'Result when 'Item: equality and 'Item: comparison>
                 pdc = dependent.Info.Deps.Length)
 
         unblockedDependents |> Array.iter queueNode
-        incrementProcessedNodesCount ()
 
     leaves |> Array.iter queueNode
+    finishWork ()
 
-    // Wait for end of processing, an exception, or an external cancellation request.
-    cts.Token.WaitHandle.WaitOne() |> ignore
+    // Cancellation must not release compiler state while a worker is still using it.
+    completed.Task.GetAwaiter().GetResult()
     // If we stopped early due to external cancellation, throw.
     parentCt.ThrowIfCancellationRequested()
 

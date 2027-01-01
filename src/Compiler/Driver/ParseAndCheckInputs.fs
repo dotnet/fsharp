@@ -1368,7 +1368,7 @@ let CheckOneInputEntry (ctok, checkForErrors, tcConfig: TcConfig, tcImports, tcG
 
         return! CheckOneInput(checkForErrors, tcConfig, tcImports, tcGlobals, prefixPathOpt, TcResultsSink.NoSink, tcState, input)
     }
-    |> Cancellable.runWithoutCancellation
+    |> Cancellable.runWithAmbientToken
 
 /// Finish checking multiple files (or one interactive entry into F# Interactive)
 let CheckMultipleInputsFinish (results, tcState: TcState) =
@@ -1703,9 +1703,11 @@ module private TypeCheckingGraphProcessing =
                  | NodeToTypeCheck.ArtificialImplFile _ -> None
                  | NodeToTypeCheck.PhysicalFile file -> Some(file, res)))
             ||> Array.fold (fun (fileResults, state) (item, (_, Finisher(finisher = finisher))) ->
+                ct.ThrowIfCancellationRequested()
                 let fileResult, state = finisher state
                 (item, fileResult) :: fileResults, state)
 
+        ct.ThrowIfCancellationRequested()
         finalFileResults, state
 
 let TransformDependencyGraph (graph: Graph<FileIndex>, filePairs: FilePairMap) =
@@ -1760,8 +1762,6 @@ let CheckMultipleInputsUsingGraphMode
             ParsedInput list
     )
     : FinalFileResult list * TcState =
-    use cts = new CancellationTokenSource()
-
     let sourceFiles: FileInProject array =
         inputs
         |> List.toArray
@@ -1842,7 +1842,7 @@ let CheckMultipleInputsUsingGraphMode
                         node
                         (checkForErrors2, tcConfig, tcImports, tcGlobals, prefixPathOpt, tcSink, currentTcState, input, false)
             }
-            |> Cancellable.runWithoutCancellation
+            |> Cancellable.runWithAmbientToken
 
         Finisher(
             node,
@@ -1876,7 +1876,7 @@ let CheckMultipleInputsUsingGraphMode
         let state: State = tcState, priorErrors
 
         let partialResults, (tcState, _) =
-            TypeCheckingGraphProcessing.processTypeCheckingGraph nodeGraph processFile state cts.Token
+            TypeCheckingGraphProcessing.processTypeCheckingGraph nodeGraph processFile state Cancellable.AmbientToken
 
         let partialResults =
             partialResults
