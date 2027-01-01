@@ -532,16 +532,16 @@ module List =
     [<CompiledName("Empty")>]
     val empty<'T> : 'T list
 
-    /// <summary>Returns a new list with the distinct elements of the input list which do not appear in the itemsToExclude sequence,
-    /// using generic hash and equality comparisons to compare values.</summary>
+    /// <summary>Returns the set difference: the distinct elements of <paramref name="list"/> that do not
+    /// appear in <paramref name="itemsToExclude"/>, using generic hash and equality comparisons to compare values.
+    /// Duplicate elements of <paramref name="list"/> are removed too.</summary>
     ///
-    /// <param name="itemsToExclude">A sequence whose elements that also occur in the input list will cause those elements to be
-    /// removed from the result.</param>
-    /// <param name="list">A list whose elements that are not also in itemsToExclude will be returned.</param>
+    /// <param name="itemsToExclude">A sequence whose elements are removed from the result.</param>
+    /// <param name="list">The input list. Its distinct elements that are not in <paramref name="itemsToExclude"/> are returned.</param>
     ///
-    /// <returns>A list that contains the distinct elements of <c>list</c> that do not appear in <c>itemsToExclude</c>.</returns>
+    /// <returns>A list that contains the distinct elements of <paramref name="list"/> that do not appear in <paramref name="itemsToExclude"/>.</returns>
     ///
-    /// <exception cref="T:System.ArgumentNullException">Thrown when itemsToExclude is null.</exception>
+    /// <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="itemsToExclude"/> is null.</exception>
     ///
     /// <example id="except-1">
     /// <code lang="fsharp">
@@ -561,6 +561,12 @@ module List =
     /// <example id="except-3">
     /// <code lang="fsharp">
     /// [1..5] |> List.except [0..10]  // evaluates []
+    /// </code>
+    /// </example>
+    ///
+    /// <example id="except-4">
+    /// <code lang="fsharp">
+    /// [1; 2; 2; 3; 1] |> List.except [2]  // evaluates [1; 3]
     /// </code>
     /// </example>
     ///
