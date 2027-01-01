@@ -1807,3 +1807,4 @@ featureTypeArgumentDependencyOrdering,"ordering explicit type arguments by their
 3931,chkByrefLikeObjectMemberNotInSignature,"No override of '%s' is declared in the signature file of the byref-like type '%s'. If the type does not override it, this call requires boxing the value and will fail at run time. If the type does override it, declare the override in the signature file."
 featureReraiseInComputationExpressions,"calls to 'reraise' in a computation expression handler"
 featureConstantInterpolatedStrings,"interpolated strings in constant expressions"
+featureByrefLikeMeasureAnnotatedAbbreviations,"byref-like checks for measure-annotated abbreviations of byref-like types"

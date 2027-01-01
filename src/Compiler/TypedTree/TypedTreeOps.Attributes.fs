@@ -1443,17 +1443,28 @@ module internal ByrefAndSpanHelpers =
     // See RFC FS-1053.md
     // Must use name-based matching (not type-identity) because user code can define
     // its own IsByRefLikeAttribute per RFC FS-1053.
-    let isByrefLikeTyconRef (g: TcGlobals) m (tcref: TyconRef) =
+    let rec isByrefLikeTyconRef (g: TcGlobals) m (tcref: TyconRef) =
         tcref.CanDeref
         && match tcref.TryIsByRefLike with
            | ValueSome res -> res
            | _ ->
                let res =
-                   isByrefTyconRef g tcref
-                   || (isStructTyconRef tcref
-                       && TyconRefHasAttributeByName m tname_IsByRefLikeAttribute tcref)
+                   match tcref.TypeReprInfo with
+                   | TMeasureableRepr reprTy when g.langVersion.SupportsFeature LanguageFeature.ByrefLikeMeasureAnnotatedAbbreviations ->
+                       match stripTyEqns g reprTy with
+                       | TType_app(reprTcref, _, _) -> isByrefLikeTyconRef g m reprTcref
+                       | _ -> false
+                   | _ ->
+                       isByrefTyconRef g tcref
+                       || (isStructTyconRef tcref
+                           && TyconRefHasAttributeByName m tname_IsByRefLikeAttribute tcref)
 
-               tcref.SetIsByRefLike res
+               // Within a recursive group, a type or the abbreviations it refers to may not have their representation yet.
+               match tcref.TypeReprInfo with
+               | TNoRepr
+               | TMeasureableRepr _ -> ()
+               | _ -> tcref.SetIsByRefLike res
+
                res
 
     let isSpanLikeTyconRef g m tcref =
