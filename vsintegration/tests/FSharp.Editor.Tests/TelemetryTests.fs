@@ -6,6 +6,7 @@ open System.Threading
 open System.Threading.Tasks
 
 open Microsoft.VisualStudio.FSharp.Editor
+open Microsoft.VisualStudio.FSharp.Editor.Telemetry
 open Microsoft.VisualStudio.Telemetry
 open Microsoft.VisualStudio.Threading
 open StreamJsonRpc
@@ -474,3 +475,25 @@ type TelemetryTests() =
 
             Assert.True(sent)
         }
+
+[<Collection(nameof FSharp.Test.NotThreadSafeResourceCollection)>]
+type TelemetryReporterFaultTests() =
+    [<Theory>]
+    [<InlineData(TelemetryEvents.GoToDefinition)>]
+    [<InlineData(TelemetryEvents.GoToDefinitionGetSymbol)>]
+    [<InlineData(TelemetryEvents.AnalysisSaveFileHandler)>]
+    member _.``Fault event names pass VS telemetry validation``(name: string) =
+        let sendAdditionalTelemetry = TelemetryReporter.SendAdditionalTelemetry
+        let postFault = TelemetryReporter.PostFault
+        let posted = ConcurrentQueue<string>()
+
+        try
+            TelemetryReporter.SendAdditionalTelemetry <- lazy true
+            TelemetryReporter.PostFault <- fun faultName _ _ _ -> posted.Enqueue faultName
+            TelemetryReporter.ReportFault(name, FaultSeverity.General, exn "test")
+            let faultName = Assert.Single(posted)
+            Assert.Equal("dotnet/fsharp/" + name + "/fault", faultName)
+            FaultEvent(faultName, name) |> ignore
+        finally
+            TelemetryReporter.SendAdditionalTelemetry <- sendAdditionalTelemetry
+            TelemetryReporter.PostFault <- postFault

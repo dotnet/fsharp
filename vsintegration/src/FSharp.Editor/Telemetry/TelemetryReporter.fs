@@ -99,7 +99,7 @@ module TelemetryReporter =
 [<Struct; NoComparison; NoEquality>]
 type TelemetryReporter private (name: string, props: (string * obj) array, stopwatch: Stopwatch) =
 
-    static member val private SendAdditionalTelemetry =
+    static member val internal SendAdditionalTelemetry =
         lazy
             (let componentModel =
                 Package.GetGlobalService(typeof<ComponentModelHost.SComponentModel>) :?> ComponentModelHost.IComponentModel
@@ -112,18 +112,21 @@ type TelemetryReporter private (name: string, props: (string * obj) array, stopw
 
                  TelemetryService.DefaultSession.IsUserMicrosoftInternal
                  || options.Advanced.SendAdditionalTelemetry
-                 || options.Advanced.UseTransparentCompiler)
+                 || options.Advanced.UseTransparentCompiler) with get, set
 
-    static member ReportFault(name, ?severity: FaultSeverity, ?e: exn) =
-        if TelemetryReporter.SendAdditionalTelemetry.Value then
-            let faultName = String.Concat(TelemetryReporter.eventPrefix, name, "/fault")
-
+    static member val internal PostFault: string -> string -> FaultSeverity option -> exn option -> unit =
+        fun faultName name severity e ->
             match severity, e with
             | Some s, Some e -> TelemetryService.DefaultSession.PostFault(faultName, name, s, e)
             | None, Some e -> TelemetryService.DefaultSession.PostFault(faultName, name, e)
             | Some s, None -> TelemetryService.DefaultSession.PostFault(faultName, name, s)
             | None, None -> TelemetryService.DefaultSession.PostFault(faultName, name)
-            |> ignore
+            |> ignore with get, set
+
+    static member ReportFault(name, ?severity: FaultSeverity, ?e: exn) =
+        if TelemetryReporter.SendAdditionalTelemetry.Value then
+            let faultName = String.Concat(TelemetryReporter.eventPrefix, name, "/fault")
+            TelemetryReporter.PostFault faultName name severity e
 
     static member ReportCustomFailure(name, ?props) =
         if TelemetryReporter.SendAdditionalTelemetry.Value then
