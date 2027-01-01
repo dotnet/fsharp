@@ -2,6 +2,8 @@ module FSharp.Compiler.Service.Tests.XmlDocInheritanceTests
 
 open System.Text.RegularExpressions
 open FSharp.Compiler.Symbols
+open FSharp.Compiler.Text
+open FSharp.Compiler.Tokenization
 open FSharp.Compiler.Xml
 open FSharp.Compiler.XmlDocInheritance
 open Xunit
@@ -198,6 +200,101 @@ type Thin{caret}g() =
 
     Assert.Contains("Interface summary text", xmlText xml)
     Assert.DoesNotContain("<inheritdoc", xmlText xml)
+
+let private getTooltipSource markedSource =
+    let context, checkResults = Checker.getCheckedResolveContext markedSource
+
+    let tooltip, sources =
+        checkResults.GetToolTipParts(context.Pos.Line, context.Pos.Column, context.LineText, context.Names, FSharpTokenTag.Identifier)
+
+    tooltip, sources |> List.choose id |> List.exactlyOne
+
+[<Fact>]
+let ``tooltip parts recompose newer inherited docs using source XML comment IDs`` () =
+    let tooltip, source =
+        getTooltipSource
+            """
+module Test
+/// Old base summary
+type Base() = class end
+/// <inheritdoc/>
+type Derived() = inherit Base()
+let take (value: Deriv{caret}ed) = value
+"""
+
+    let _, originalXml, _ = assertAndExtractTooltip tooltip
+    Assert.Equal(FSharpXmlDoc.None, originalXml)
+
+    let own = List.exactlyOne source.Owners
+    let inherited = List.exactlyOne source.InheritOwners
+    Assert.Equal("T:Test.Derived", own.Path)
+    Assert.Equal("T:Test.Base", inherited.Path)
+    Assert.False(System.String.IsNullOrWhiteSpace own.FileName)
+    Assert.Equal(own.FileName, inherited.FileName)
+    Assert.Contains("Old base summary", source.Compose(fun _ -> ValueNone) |> xmlText)
+
+    let replacement owner =
+        if owner = own then
+            ValueSome(XmlDoc([| "<inheritdoc/>" |], Range.range0))
+        elif owner = inherited then
+            ValueSome(XmlDoc([| "Updated base summary" |], Range.range0))
+        else
+            ValueNone
+
+    let updated = source.Compose replacement |> xmlText
+    Assert.Contains("Updated base summary", updated)
+    Assert.DoesNotContain("Old base summary", updated)
+    Assert.DoesNotContain("<inheritdoc", updated)
+
+[<Fact>]
+let ``tooltip parts use the standard XML comment ID for a selected overload`` () =
+    let _, source =
+        getTooltipSource
+            """
+module Test
+type Lib() =
+    /// Int overload
+    static member Convert(x: int) = x
+    /// String overload
+    static member Convert(x: string) = x.Length
+let x = Lib.Conve{caret}rt(1)
+"""
+
+    Assert.Equal("M:Test.Lib.Convert(System.Int32)", (List.exactlyOne source.Owners).Path)
+    Assert.Contains("Int overload", source.Compose(fun _ -> ValueNone) |> xmlText)
+
+[<Fact>]
+let ``tooltip parts do not expose an owner for a local value`` () =
+    let context, checkResults =
+        Checker.getCheckedResolveContext
+            """
+module Test
+let f () =
+    let local = 42
+    lo{caret}cal
+"""
+
+    let _, sources =
+        checkResults.GetToolTipParts(context.Pos.Line, context.Pos.Column, context.LineText, context.Names, FSharpTokenTag.Identifier)
+
+    Assert.Empty(sources |> List.choose id |> List.collect _.Owners)
+
+[<Fact>]
+let ``tooltip parts do not expose a fabricated owner for a compiled interface`` () =
+    let _, source =
+        getTooltipSource
+            """
+module Test
+/// Documented record
+type Foo =
+    { X: int }
+    interface System.IDisposable with
+        member _.Dispose() = ()
+let take (value: Fo{caret}o) = value
+"""
+
+    Assert.Equal("T:Test.Foo", (List.exactlyOne source.Owners).Path)
+    Assert.Empty(source.InheritOwners)
 
 [<Fact>]
 let ``tooltip expands implicit inheritdoc on overriding method`` () =
