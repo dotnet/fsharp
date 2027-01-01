@@ -61,6 +61,7 @@ type SuggestionBuffer(idText: string) =
     let mutable tail = maxSuggestions - 1
     let uppercaseText = idText.ToUpperInvariant()
     let dotIdText = "." + idText
+    let dotQuotedIdText = ".``" + idText + "``"
     let mutable disableSuggestions = idText.Length < minStringLengthForSuggestion
 
     let insert (k, v) =
@@ -100,6 +101,7 @@ type SuggestionBuffer(idText: string) =
                 if
                     similarity >= highConfidenceThreshold
                     || suggestion.EndsWithOrdinal dotIdText
+                    || suggestion.EndsWithOrdinal dotQuotedIdText
                     || (similarity >= minThresholdForSuggestions
                         && IsInEditDistanceProximity uppercaseText suggestedText)
                 then
