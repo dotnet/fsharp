@@ -65,14 +65,19 @@ let LowerComputedListOrArraySeqExpr tcVal g amap m collectorTy overallSeqExpr =
     let collVal, collExpr = mkMutableCompGenLocal m "@collector" collectorTy
     // The seq<'T> element type that AddMany/AddManyAndClose expect for their argument.
     let collectorSeqTy = mkSeqTy g (List.head (argsOfAppTy g collectorTy))
+    let freeVarOptions = CollectLocalsWithStackGuardAndExprCache()
+    let stackGuard = StackGuard("LowerComputedListOrArraySeqExpr")
     //let collExpr = mkValAddr m false (mkLocalValRef collVal)
     let rec ConvertSeqExprCode isUninteresting isTailcall expr =
+        stackGuard.Guard(fun () -> ConvertSeqExprCodeUnguarded isUninteresting isTailcall expr)
+
+    and ConvertSeqExprCodeUnguarded isUninteresting isTailcall expr =
         match expr with
         | SeqYield g (e, m) ->
             let exprR = mkCallCollectorAdd tcVal g infoReader m collExpr e
             Result.Ok (false, exprR)
 
-        | SeqDelay g (delayedExpr, _elemTy) ->
+        | SeqDelay g freeVarOptions (delayedExpr, _elemTy) ->
             ConvertSeqExprCode isUninteresting isTailcall delayedExpr
 
         | SeqAppend g (e1, e2, m) ->
