@@ -197,6 +197,9 @@
     </Project>
   </Folder>
   <Folder Name="/VisualFSharp/Tests/">
+    <Project Path="vsintegration/tests/FSharp.Editor.IntegrationTests.Analyzer/FSharp.Editor.IntegrationTests.Analyzer.fsproj">
+      <BuildType Solution="Proto|*" Project="Debug" />
+    </Project>
     <Project Path="vsintegration/tests/FSharp.Editor.IntegrationTests/FSharp.Editor.IntegrationTests.csproj">
       <BuildType Solution="Proto|*" Project="Debug" />
     </Project>

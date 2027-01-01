@@ -25,24 +25,9 @@ internal partial class SolutionExplorerInProcess
 
     public async Task CreateSingleProjectSolutionAsync(string name, string template, CancellationToken cancellationToken)
     {
-        await JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
-
         if (string.Equals(template, ExistingProjectTemplate, StringComparison.Ordinal))
         {
-            await CreateSolutionAsync(name, cancellationToken);
-
-            var solutionDirectory = await GetDirectoryNameAsync(cancellationToken);
-            var projectDirectory = Path.Combine(solutionDirectory, name);
-            Directory.CreateDirectory(projectDirectory);
-
-            var projectFilePath = Path.Combine(projectDirectory, $"{name}.fsproj");
-            var programFilePath = Path.Combine(projectDirectory, "Program.fs");
-            File.WriteAllText(projectFilePath, CreateStandaloneProjectFile());
-            File.WriteAllText(programFilePath, "printfn \"placeholder\"");
-
-            var dte = await GetRequiredGlobalServiceAsync<SDTE, EnvDTE.DTE>(cancellationToken);
-            var solution = (EnvDTE80.Solution2)dte.Solution;
-            _ = solution.AddFromFile(projectFilePath, false);
+            await CreateStandaloneProjectSolutionAsync(name, "net8.0", "", cancellationToken);
             return;
         }
 
@@ -50,11 +35,30 @@ internal partial class SolutionExplorerInProcess
         await AddProjectAsync(name, template, cancellationToken);
     }
 
+    public async Task CreateStandaloneProjectSolutionAsync(string name, string targetFramework, string extraItems, CancellationToken cancellationToken)
+    {
+        await JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+        await CreateSolutionAsync(name, cancellationToken);
+
+        var solutionDirectory = await GetDirectoryNameAsync(cancellationToken);
+        var projectDirectory = Path.Combine(solutionDirectory, name);
+        Directory.CreateDirectory(projectDirectory);
+
+        var projectFilePath = Path.Combine(projectDirectory, $"{name}.fsproj");
+        var programFilePath = Path.Combine(projectDirectory, "Program.fs");
+        File.WriteAllText(projectFilePath, CreateStandaloneProjectFile(targetFramework, extraItems));
+        File.WriteAllText(programFilePath, "printfn \"placeholder\"");
+
+        var dte = await GetRequiredGlobalServiceAsync<SDTE, EnvDTE.DTE>(cancellationToken);
+        var solution = (EnvDTE80.Solution2)dte.Solution;
+        _ = solution.AddFromFile(projectFilePath, false);
+    }
+
     // Repo root from compile-time source path — no runtime resolution needed.
-    private static readonly string RepoRoot = Path.GetFullPath(Path.Combine(
+    internal static readonly string RepoRoot = Path.GetFullPath(Path.Combine(
         Path.GetDirectoryName(GetSourceFilePath())!, "..", "..", "..", ".."));
 
-    private static string CreateStandaloneProjectFile()
+    private static string CreateStandaloneProjectFile(string targetFramework, string extraItems)
     {
         var propsPath = Path.Combine(RepoRoot, "UseLocalCompiler.Directory.Build.props");
 
@@ -67,10 +71,11 @@ internal partial class SolutionExplorerInProcess
   <Import Project=""{propsPath}"" />
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>{targetFramework}</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include=""Program.fs"" />
+    {extraItems}
   </ItemGroup>
 </Project>";
     }
@@ -100,7 +105,7 @@ internal partial class SolutionExplorerInProcess
         ErrorHandler.ThrowOnFailure(solution.SaveSolutionElement((uint)__VSSLNSAVEOPTIONS.SLNSAVEOPT_ForceSave, null, 0));
     }
 
-    private async Task<string> GetDirectoryNameAsync(CancellationToken cancellationToken)
+    internal async Task<string> GetDirectoryNameAsync(CancellationToken cancellationToken)
     {
         await JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
 

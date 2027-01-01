@@ -2,6 +2,8 @@
 
 namespace Microsoft.VisualStudio.FSharp.Editor
 
+#nowarn "57" // FSharpDiagnostic.ExtendedData is experimental
+
 open System
 open System.Collections.Generic
 open System.Collections.Immutable
@@ -207,7 +209,31 @@ module internal RoslynHelpers =
             | _ -> null
 
         let descriptor =
-            new DiagnosticDescriptor(id, emptyString, description, error.Subcategory, severity, true, emptyString, String.Empty, customTags)
+            match error.AnalyzerDescriptor with
+            | Some metadata ->
+                new DiagnosticDescriptor(
+                    id,
+                    LocalizableString.op_Implicit metadata.Title,
+                    description,
+                    metadata.Category,
+                    severity,
+                    true,
+                    LocalizableString.op_Implicit metadata.Description,
+                    metadata.HelpLink,
+                    customTags
+                )
+            | None ->
+                new DiagnosticDescriptor(
+                    id,
+                    emptyString,
+                    description,
+                    error.Subcategory,
+                    severity,
+                    true,
+                    emptyString,
+                    String.Empty,
+                    customTags
+                )
 
         Diagnostic.Create(descriptor, location)
 
