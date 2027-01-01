@@ -447,7 +447,9 @@ type cenv =
 
       realsig: bool
 
-      specializedInlineVals: HashMultiMap<Stamp, TType list * Expr>
+      /// Specialized bodies of inline functions, keyed by type arguments and whether their debug helpers were
+      /// inlined in place for a member of a generic type.
+      specializedInlineVals: HashMultiMap<Stamp, TType list * bool * Expr>
 
       forcedInlineVals: Dictionary<Stamp, bool>
 
@@ -509,6 +511,8 @@ type IncrementalOptimizationEnv =
       /// functions that nested calls inline are new code, so they are always searched.
       noRuntimeAsyncCode: bool
 
+      /// The expression being optimized belongs to a member of a type that is generic in IL.
+      inGenericTypeMember: bool
     }
 
     static member Empty =
@@ -525,7 +529,8 @@ type IncrementalOptimizationEnv =
           referencedCcus = []
           earlierImplFileSignatures = []
           runtimeAsyncContext = false
-          noRuntimeAsyncCode = false }
+          noRuntimeAsyncCode = false
+          inGenericTypeMember = false }
 
     override x.ToString() = "<IncrementalOptimizationEnv>"
 
@@ -1527,6 +1532,32 @@ let AbstractOptimizationInfoToEssentials =
 let usesMethodLocalConstructsOrProtectedField cenv (fvs: FreeVars) expr =
     fvs.UsesMethodLocalConstructs
     || (fvs.ContainsILFieldAccess && AccessibilityLogic.exprReferencesProtectedILField cenv.amap expr)
+
+/// Under realsig+ debug helpers stay in the type of their member, which cannot hold them when it is generic.
+let debugHelpersInGenericType (cenv: cenv) (env: IncrementalOptimizationEnv) =
+    cenv.realsig && env.inGenericTypeMember
+
+/// Beta-reduce the debug helpers of a prepared inline body in place.
+let inlineDebugHelpersInPlace g expr =
+    RewriteExpr
+        { PreIntercept = None
+          PostTransform =
+            (fun e ->
+                match e with
+                | Expr.Let(TBind(v, rhs, _), Expr.Val(vref, _, _), _, _) when
+                    v.InlineInfo = ValInline.InlinedDefinition && valEq v vref.Deref
+                    ->
+                    Some rhs
+                | Expr.Let(TBind(v, rhs, _), Expr.App(Expr.Val(vref, _, _), _, tyargs, args, m), _, _) when
+                    v.InlineInfo = ValInline.InlinedDefinition && valEq v vref.Deref
+                    ->
+                    let tyargs = if List.isEmpty tyargs then [] else [ tyargs ]
+                    Some(MakeApplicationAndBetaReduce g (rhs, v.Type, tyargs, args, m))
+                | _ -> None)
+          PreInterceptBinding = None
+          RewriteQuotations = false
+          StackGuard = StackGuard("InlineDebugHelpersInPlaceStackGuard") }
+        expr
 
 /// Hide information because of a "let ... in ..." or "let rec ... in ... "
 let AbstractExprInfoByVars (cenv: cenv) (boundVars: Val list, boundTyVars) ivalue =
@@ -3625,7 +3656,7 @@ and TryOptimizeVal cenv env (vOpt: ValRef option, shouldInline, inlineIfLambda, 
             None
         else
             let exprCopy = CopyExprForInlining cenv inlineIfLambda expr m
-            Some exprCopy
+            Some(if debugHelpersInGenericType cenv env then inlineDebugHelpersInPlace g exprCopy else exprCopy)
 
     | TupleValue _ | UnionCaseValue _ | RecdValue _ when shouldInline ->
         failwith "tuple, union and record values cannot be marked 'inline'"
@@ -4117,15 +4148,21 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
                 let env =
                     { argEnv with
                         dontInline = Map.add origLambdaId insts argEnv.dontInline }
+                let specLambda =
+                    if debugHelpersInGenericType cenv env then inlineDebugHelpersInPlace g specLambda else specLambda
                 OptimizeExpr cenv env specLambda |> fst
 
             let specLambdaR =
                 if allTyargsAreConcrete then
-                    match cenv.specializedInlineVals.FindAll(origLambdaId) |> List.tryFind (fun (inst, _) -> specializationKeyEquiv g inst tyargs) with
-                    | Some (_, body) -> copyExpr g CloneAll body
+                    let helpersInPlace = debugHelpersInGenericType cenv env
+                    match
+                        cenv.specializedInlineVals.FindAll(origLambdaId)
+                        |> List.tryFind (fun (inst, inPlace, _) -> inPlace = helpersInPlace && specializationKeyEquiv g inst tyargs)
+                    with
+                    | Some (_, _, body) -> copyExpr g CloneAll body
                     | None ->
                     let specLambdaR = specialize ()
-                    cenv.specializedInlineVals.Add(origLambdaId, (tyargs, specLambdaR))
+                    cenv.specializedInlineVals.Add(origLambdaId, (tyargs, helpersInPlace, specLambdaR))
                     specLambdaR
                 else
                     specialize ()
@@ -4159,12 +4196,18 @@ and TryInlineApplication cenv env finfo (valExpr: Expr) (tyargs: TType list, arg
 
             // Captured values are passed by value, so writes to a mutable local would be lost -
             // LowerLocalMutables promotes those to reference cells only after this loop. 'base' calls and
-            // protected fields cannot leave their member at all.
+            // protected fields cannot leave their member at all. A helper in a generic type would need the
+            // type instantiation, which it is not given; under realsig- helpers go to the module instead,
+            // which protected fields cannot be accessed from.
+            let usesMemberLocalConstructs = usesMethodLocalConstructsOrProtectedField cenv specLambdaRFvs specLambdaR
+
             let cannotLiftCapturedVals =
-                usesMethodLocalConstructsOrProtectedField cenv specLambdaRFvs specLambdaR
+                usesMemberLocalConstructs
                 || capturedVals |> List.exists (fun v -> v.IsMutable)
 
-            if not (List.isEmpty capturedVals) && cannotLiftCapturedVals then
+            if debugHelpersInGenericType cenv env
+               || (env.inGenericTypeMember && usesMemberLocalConstructs)
+               || (not (List.isEmpty capturedVals) && cannotLiftCapturedVals) then
                 reduceRuntimeAsyncApplication specLambdaR specLambdaTy
             else
 
@@ -4994,6 +5037,11 @@ and OptimizeBinding cenv isRec env (TBind(vref, expr, spBind)) =
         
         let exprOptimized, einfo =
             let env = if vref.IsCompilerGenerated && Option.isSome env.latestBoundId then env else {env with latestBoundId=Some vref.Id} 
+            let env =
+                match vref.TryDeclaringEntity with
+                | Parent eref when not eref.IsModuleOrNamespace ->
+                    { env with inGenericTypeMember = eref.Typars |> List.exists (fun tp -> tp.Kind = TyparKind.Type) }
+                | _ -> env
             // Bodies of inline bindings are prepared for export (optimized later, at the expansion
             // site), which is why diagnostics depending on a complete environment are suppressed.
             let cenv = if vref.InlineInfo.ShouldInline then { cenv with optimizing=false} else cenv

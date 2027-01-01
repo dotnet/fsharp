@@ -1759,6 +1759,307 @@ let main _ =
         |> compileAndRun
         |> verifySequencePoints
 
+    let private genericClassSources =
+        [ // Secondary constructor
+          """
+type K<'T>(n: int) =
+    new () = K([1; 2] |> List.sum)
+    member _.N = n
+
+printfn "%d" (K<int>().N)
+""", "3";
+          // Primary constructor let, instance and static member
+          """
+type K<'T>() =
+    let x = [1; 2] |> List.sum
+    member _.X = x
+    member _.M() = [3; 4] |> List.sum
+    static member S() = [5; 6] |> List.sum
+
+let k = K<string>()
+printfn "%d %d %d" k.X (k.M()) (K<string>.S())
+""", "3 7 11";
+          // Inlined body uses the class type parameter
+          """
+let inline len (x: ^a) = (^a : (member Length: int) x)
+
+type K<'T>() =
+    member _.L(xs: 'T list) = len xs
+
+printfn "%d" (K<int>().L [1; 2; 3])
+""", "3";
+          """
+type K<'T, 'U>() =
+    member _.M() = [1; 2] |> List.sum
+
+printfn "%d" (K<int, string>().M())
+""", "3";
+          """
+module Outer
+
+module Inner =
+    type K<'T>() =
+        member _.M() = [1; 2] |> List.sum
+
+printfn "%d" (Inner.K<int>().M())
+""", "3";
+          """
+namespace N
+
+type K<'T>() =
+    member _.M() = [1; 2] |> List.sum
+
+module Program =
+    [<EntryPoint>]
+    let main _ =
+        printfn "%d" (K<int>().M())
+        0
+""", "3";
+          """
+type K<'T>() =
+    static let mutable p = 3
+    static member private Zero() = 0
+    static member inline private P() = p + K<'T>.Zero()
+    member inline private this.Q() = K<'T>.P()
+    member this.R() = this.Q()
+
+printfn "%d" (K<int>().R())
+""", "3";
+          // Byref-like parameters and byref return with a private callee
+          """
+type K<'T>() =
+    static member private Zero() = 0
+    static member inline private P (x: byref<int>, y: ^U) = x <- x + int y; x + K<'T>.Zero()
+    member _.R() =
+        let mutable v = 2
+        K<'T>.P(&v, 1)
+
+printfn "%d" (K<int>().R())
+""", "3";
+#if NETCOREAPP
+          """
+type K<'T>() =
+    static member private Zero() = 0
+    static member inline private P (s: System.Span<int>, y: ^U) = s[0] + int y + K<'T>.Zero()
+    member _.R() = K<'T>.P(System.Span<int>([| 3 |]), 1)
+
+printfn "%d" (K<int>().R())
+""", "4";
+#endif
+          """
+type K<'T>() =
+    static let arr = [| 5 |]
+    static member private Zero() = 0
+    static member inline private P (y: ^U) : byref<int> = &arr[K<'T>.Zero() + int y]
+    member _.R() = K<'T>.P 0
+
+printfn "%d" (K<int>().R())
+""", "5";
+          // Inline function returning an inline function value, plain and forced
+          """
+let inline getSum () : int list -> int = List.sum
+
+type K<'T>() =
+    member _.M() = (getSum ()) [1; 2]
+
+printfn "%d" (K<int>().M())
+""", "3";
+          """
+[<NoDynamicInvocation>]
+let inline getSum () : int list -> int = List.sum
+
+type K<'T>() =
+    member _.M() = (getSum ()) [1; 2]
+
+printfn "%d" (K<int>().M())
+""", "3";
+          // Forced inline
+          """
+[<NoDynamicInvocation>]
+let inline f () = [1; 2] |> List.sum
+
+type K<'T>() =
+    member _.M() = f ()
+
+printfn "%d" (K<int>().M())
+""", "3" ]
+        // The prepared body of an inline function, reused in members of both kinds in either order
+        @ [ for first, second in [ "N", "K<'T>"; "K<'T>", "N" ] do
+                ($"""
+let inline f (x: ^a) = [x; x + x] |> List.sum
+let inline g (x: ^a) = ([1; 2] |> List.sum) + int x
+
+type {first}() =
+    member _.M() = f 1 + g 0
+
+type {second}() =
+    member _.M() = f 1 + g 0
+
+printfn "%%d %%d" (N().M()) (K<int>().M())
+""", "6 6") ]
+        // Protected and private protected members of an IL base class
+        @ [ for memberAccess, expected in [ "ProtF", "11"; "ProtM()", "12"; "PrivProtF", "13"; "PrivProtM()", "14" ] do
+                ($"""
+type D<'U>() =
+    inherit ProtectedBase.B()
+    static member inline private P (x: ^T) = ProtectedBase.B.{memberAccess} + int x
+    member _.R() = D<'U>.P 10
+
+printfn "%%d" (D<int>().R())
+""", expected) ]
+
+    let private protectedBase =
+        CSharp """
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("GenericClassTest")]
+namespace ProtectedBase {
+    public class B {
+        protected static int ProtF = 1;
+        protected static int ProtM() => 2;
+        private protected static int PrivProtF = 3;
+        private protected static int PrivProtM() => 4;
+    }
+}"""
+        |> withName "ProtectedBase"
+
+    let genericClassCases: obj[] seq =
+        seq {
+            for realsig in [ true; false ] do
+                for i in 0 .. genericClassSources.Length - 1 do
+                    // Under realsig- the debug helper goes to the module, which cannot call private protected
+                    // methods; non-generic classes share this limitation.
+                    if realsig || (fst genericClassSources[i]).IndexOf("PrivProtM", System.StringComparison.Ordinal) < 0 then
+                        yield [| box realsig; box i |]
+        }
+
+    // https://github.com/dotnet/fsharp/issues/21048
+    [<Theory; MemberData(nameof genericClassCases)>]
+    let ``Inline call in generic class member runs`` (realsig: bool) (case: int) =
+        let source, expected = genericClassSources[case]
+        FSharp source
+        |> withName "GenericClassTest"
+        |> withDebug
+        |> withNoOptimize
+        |> withRealInternalSignature realsig
+        |> withReferences [ protectedBase ]
+        |> asExe
+        |> compileAndRun
+        |> shouldSucceed
+        |> withStdOutContains expected
+
+    [<Theory; InlineData(true); InlineData(false)>]
+    let ``Local function calling a private protected member compiles`` (realsig: bool) =
+        FSharp """
+module GenericClassTest
+
+type D<'U>() =
+    inherit ProtectedBase.B()
+    member _.R() =
+        let f () = ProtectedBase.B.PrivProtM()
+        f () + 10
+"""
+        |> withName "GenericClassTest"
+        |> withDebug
+        |> withNoOptimize
+        |> withRealInternalSignature realsig
+        |> withReferences [ protectedBase ]
+        |> asLibrary
+        |> compile
+        |> shouldSucceed
+
+    [<Theory; InlineData(true); InlineData(false)>]
+    let ``Inline call to member made private by signature runs`` (realsig: bool) =
+        let impl =
+            FsSource """
+module Lib
+
+type C<'T>() =
+    member _.Secret() = 1
+    member this.R() =
+        let inline f y = this.Secret() + int y
+        f 2
+
+printfn "%d" (C<int>().R())
+"""
+        Fsi """
+module Lib
+
+type C<'T> =
+    new: unit -> C<'T>
+    member private Secret: unit -> int
+    member R: unit -> int
+"""
+        |> withAdditionalSourceFile impl
+        |> withDebug
+        |> withNoOptimize
+        |> withRealInternalSignature realsig
+        |> asExe
+        |> compileAndRun
+        |> shouldSucceed
+        |> withStdOutContains "3"
+
+    [<Theory; InlineData(true); InlineData(false)>]
+    let ``Inline call in class member does not run file initialization`` (realsig: bool) =
+        let lib =
+            FSharp """
+module Lib
+
+let boom : int = failwith "boom"
+
+let inline f (x: ^a) = [x; x + x] |> List.sum
+
+type K<'T>() =
+    member _.M() = f 1
+    member _.L() = [1; 2] |> List.sum
+
+type N() =
+    member _.M() = f 1
+    member _.L() = [1; 2] |> List.sum
+
+type U<[<Measure>] 'u>() =
+    member _.M() = [1; 2] |> List.sum
+"""
+            |> withName "InitLib"
+            |> withDebug
+            |> withNoOptimize
+            |> withRealInternalSignature realsig
+            |> asLibrary
+
+        FSharp """printfn "R %d %d %d %d %d" (Lib.N().M()) (Lib.N().L()) (Lib.K<int>().M()) (Lib.K<int>().L()) (Lib.U<1>().M())"""
+        |> withDebug
+        |> withNoOptimize
+        |> withRealInternalSignature realsig
+        |> withReferences [ lib ]
+        |> asExe
+        |> compileAndRun
+        |> shouldSucceed
+        |> withStdOutContains "R 3 3 3 3 3"
+
+    let private genericMemberCallingSrtp realsig =
+        FSharp """
+let inline twice (x: ^T) = x + x
+
+type K<'T>() =
+    member _.M() = twice 3
+
+[<EntryPoint>]
+let main _ =
+    let i = K<int>().M()
+    if i = 6 then 0 else 1
+"""
+        |> withDebug
+        |> withNoOptimize
+        |> withRealInternalSignature realsig
+        |> asExe
+        |> compileAndRun
+
+    [<Fact>]
+    let ``Member 04 - Generic type - realsig+`` () =
+        genericMemberCallingSrtp true |> verifySequencePoints
+
+    [<Fact>]
+    let ``Member 05 - Generic type - realsig-`` () =
+        genericMemberCallingSrtp false |> verifySequencePoints
+
     [<Fact>]
     let ``Resumable 01`` () =
         FSharp """
