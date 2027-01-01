@@ -8,7 +8,7 @@ open Microsoft.CodeAnalysis
 open CancellableTasks
 
 [<Sealed; NoComparison; NoEquality>]
-type DocumentCache<'Value when 'Value: not struct>(name: string, ?cacheItemPolicy: CacheItemPolicy) =
+type DocumentCache<'Value when 'Value: not struct>(name: string, [<Struct>] ?cacheItemPolicy: CacheItemPolicy) =
 
     [<Literal>]
     let defaultSlidingExpiration = 2.
@@ -16,19 +16,43 @@ type DocumentCache<'Value when 'Value: not struct>(name: string, ?cacheItemPolic
     let cache = new MemoryCache(name)
 
     let policy =
-        defaultArg cacheItemPolicy (CacheItemPolicy(SlidingExpiration = (TimeSpan.FromSeconds defaultSlidingExpiration)))
+        defaultValueArg cacheItemPolicy (CacheItemPolicy(SlidingExpiration = (TimeSpan.FromSeconds defaultSlidingExpiration)))
+
+    // Renaming a file, here or in a referenced F# project, changes its module name but moves neither version.
+    static let filesStamp (project: Project) =
+        let referenced =
+            project.Solution.GetProjectDependencyGraph().GetProjectsThatThisProjectTransitivelyDependsOn project.Id
+            |> Seq.map project.Solution.GetProject
+            |> Seq.filter (fun referenced -> referenced.Language = LanguageNames.FSharp)
+
+        (0,
+         seq {
+             yield project
+             yield! referenced
+         })
+        ||> Seq.fold (fun stamp project ->
+            (stamp, project.Documents)
+            // The case of a file name is part of the module name.
+            ||> Seq.fold (fun stamp document -> stamp * 31 + StringComparer.Ordinal.GetHashCode document.FilePath))
+
+    static let currentVersion (doc: Document) (ct: CancellationToken) =
+        task {
+            let! textVersion = doc.GetTextVersionAsync ct
+            let! semanticVersion = doc.Project.GetDependentSemanticVersionAsync ct
+            return struct (textVersion, semanticVersion, filesStamp doc.Project)
+        }
 
     static let tryGetCachedValueAsync (doc: Document, cache: MemoryCache, ct: CancellationToken) =
         if ct.IsCancellationRequested then
             Task.FromCanceled<'Value voption>(ct)
         else
             task {
-                let! currentVersion = doc.GetTextVersionAsync ct
+                let! version = currentVersion doc ct
 
                 match cache.Get(doc.Id.ToString()) with
                 | null -> return ValueNone
-                | :? (VersionStamp * 'Value) as value ->
-                    if fst value = currentVersion then
+                | :? (struct (VersionStamp * VersionStamp * int) * 'Value) as value ->
+                    if fst value = version then
                         return ValueSome(snd value)
                     else
                         return ValueNone
@@ -40,8 +64,8 @@ type DocumentCache<'Value when 'Value: not struct>(name: string, ?cacheItemPolic
             Task.FromCanceled<unit>(ct)
         else
             task {
-                let! currentVersion = doc.GetTextVersionAsync ct
-                do cache.Set(doc.Id.ToString(), (currentVersion, value), policy)
+                let! version = currentVersion doc ct
+                do cache.Set(doc.Id.ToString(), (version, value), policy)
             }
 
     new(name: string, slidingExpirationSeconds: float) =

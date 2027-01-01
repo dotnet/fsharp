@@ -154,8 +154,6 @@ open CancellableTasks
 [<Export(typeof<IFSharpBlockStructureService>)>]
 type internal FSharpBlockStructureService [<ImportingConstructor>] () =
 
-    let emptyValue = FSharpBlockStructure ImmutableArray.empty
-
     interface IFSharpBlockStructureService with
 
         member _.GetBlockStructureAsync(document, cancellationToken) : Task<FSharpBlockStructure> =
@@ -164,12 +162,30 @@ type internal FSharpBlockStructureService [<ImportingConstructor>] () =
 
                 let! sourceText = document.GetTextAsync(cancellationToken)
 
-                let! parseResults = document.GetFSharpParseResultsAsync(nameof (FSharpBlockStructureService))
+                let! parseResults =
+                    cancellableTask {
+                        // The checker relabels its own cancellations with the caller's token, so they fall back too.
+                        let! parseResults =
+                            document.TryGetFSharpParseResultsAsync(nameof (FSharpBlockStructureService))
+                            |> CancellableTask.ifCanceledReturn ValueNone
+
+                        match parseResults with
+                        | ValueSome parseResults -> return parseResults
+                        | ValueNone ->
+                            return!
+                                document
+                                    .GetFSharpChecker()
+                                    .ParseFile(
+                                        document.FilePath,
+                                        sourceText.ToFSharpSourceText(),
+                                        document.GetFSharpQuickParsingOptions(),
+                                        userOpName = nameof (FSharpBlockStructureService)
+                                    )
+                    }
 
                 return
                     createBlockSpans document.Project.IsFSharpBlockStructureEnabled sourceText parseResults.ParseTree
                     |> Seq.toImmutableArray
                     |> FSharpBlockStructure
             }
-            |> CancellableTask.ifCanceledReturn emptyValue
             |> CancellableTask.start cancellationToken

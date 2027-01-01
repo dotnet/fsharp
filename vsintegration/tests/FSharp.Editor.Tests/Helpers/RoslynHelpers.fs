@@ -436,6 +436,21 @@ type RoslynTestHelpers private () =
         let document = project.Documents |> Seq.exactlyOne
         document
 
+    static member OpenDocument(solution: Solution) =
+        let documentId = (RoslynTestHelpers.GetSingleDocument solution).Id
+        solution.Workspace.OpenDocument documentId
+        solution.Workspace.CurrentSolution.GetDocument documentId
+
+    static member OpenDocumentWithoutProjectOptions(source: string) =
+        let projectId = ProjectId.CreateNewId()
+        let documentInfo = RoslynTestHelpers.CreateDocumentInfo projectId "test.fs" source
+
+        let projectInfo =
+            RoslynTestHelpers.CreateProjectInfo projectId "test.fsproj" [ documentInfo ]
+
+        RoslynTestHelpers.CreateSolution [ projectInfo ]
+        |> RoslynTestHelpers.OpenDocument
+
     static member GetLastDocument(solution: Solution) =
         let project = solution.Projects |> Seq.exactlyOne
         let document = project.Documents |> Seq.last
