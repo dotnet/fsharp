@@ -79,11 +79,15 @@ module UnusedOpens =
         }
 
         static member Create(modul: FSharpEntity) =
+            let isAutoOpened (ent: FSharpEntity) =
+                (ent.IsFSharpModule || ent.IsFSharp && ent.GenericParameters.Count = 0)
+                && ent.HasAttribute<AutoOpenAttribute>()
+
             let rec getModuleAndItsAutoOpens (isNestedAutoOpen: bool) (modul: FSharpEntity) =
                 [|
                     yield OpenedModule(modul, isNestedAutoOpen)
                     for ent in modul.NestedEntities do
-                        if ent.IsFSharpModule && ent.HasAttribute<AutoOpenAttribute>() then
+                        if isAutoOpened ent then
                             yield! getModuleAndItsAutoOpens true ent
                 |]
 
@@ -127,6 +131,12 @@ module UnusedOpens =
                             }
                 | _ -> None)
 
+    let isUnqualified (getSourceLineStr: int -> string) (su: FSharpSymbolUse) =
+        let partialName =
+            QuickParse.GetPartialLongNameEx(getSourceLineStr su.Range.StartLine, su.Range.EndColumn - 1)
+
+        List.isEmpty partialName.QualifyingIdents
+
     /// Only consider symbol uses which are the first part of a long ident, i.e. with no qualifying identifiers
     let filterSymbolUses (getSourceLineStr: int -> string) (symbolUses: seq<FSharpSymbolUse>) =
         symbolUses
@@ -160,10 +170,7 @@ module UnusedOpens =
                 // For the rest of symbols we pick only those which are the first part of a long ident, because it's they which are
                 // contained in opened namespaces / modules. For example, we pick `IO` from long ident `IO.File.OpenWrite` because
                 // it's `open System` which really brings it into scope.
-                let partialName =
-                    QuickParse.GetPartialLongNameEx(getSourceLineStr su.Range.StartLine, su.Range.EndColumn - 1)
-
-                List.isEmpty partialName.QualifyingIdents)
+                isUnqualified getSourceLineStr su)
         |> Array.ofSeq
 
     /// Split symbol uses into cases that are easy to handle (via DeclaringEntity) and those that don't have a good DeclaringEntity
@@ -279,7 +286,7 @@ module UnusedOpens =
 
     /// Filter out the open statements whose contents are referred to somewhere in the symbol uses.
     /// Async to allow cancellation.
-    let filterOpenStatements (symbolUses1: FSharpSymbolUse[], symbolUses2: FSharpSymbolUse[]) openStatements =
+    let filterOpenStatements getSourceLineStr (symbolUses1: FSharpSymbolUse[], symbolUses2: FSharpSymbolUse[]) openStatements =
         async {
             // the key is a namespace or module, the value is a list of FSharpSymbolUse range of symbols defined in the
             // namespace or module. So, it's just symbol uses ranges grouped by namespace or module where they are _defined_.
@@ -304,6 +311,18 @@ module UnusedOpens =
                 match declaringEntity with
                 | Some entity when entity.IsNamespace || entity.IsFSharpModule || importedByOpenType ->
                     symbolUsesRangesByDeclaringEntity.BagAdd(entity, symbolUse.Range)
+                | _ -> ()
+
+                // `open type T` also brings static extension members of `T` into scope
+                match symbolUse.Symbol with
+                | :? FSharpMemberOrFunctionOrValue as f when
+                    f.IsExtensionMember
+                    && not f.IsInstanceMember
+                    && not symbolUse.IsFromDefinition
+                    && isUnqualified getSourceLineStr symbolUse
+                    ->
+                    f.ApparentEnclosingEntity
+                    |> Option.iter (fun entity -> symbolUsesRangesByDeclaringEntity.BagAdd(entity, symbolUse.Range))
                 | _ -> ()
 
             for symbolUse in symbolUses1 do
@@ -341,7 +360,7 @@ module UnusedOpens =
                 if openStatements.Length = 0 then
                     return []
                 else
-                    return! filterOpenStatements symbolUses openStatements
+                    return! filterOpenStatements getSourceLineStr symbolUses openStatements
         }
 
 module SimplifyNames =
