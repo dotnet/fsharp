@@ -190,6 +190,9 @@ type public MethodGroupItemParameter =
     /// Is the parameter optional
     member IsOptional: bool
 
+    /// Is the parameter a byref out parameter, which callers may omit and receive as part of the result
+    member IsOut: bool
+
 /// Represents one method (or other item) in a method group. The item may represent either a method or
 /// a single, non-overloaded item such as union case or a named function value.
 [<Sealed; NoEquality; NoComparison>]
