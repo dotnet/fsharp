@@ -107,6 +107,7 @@
     <Compile Include="Interop\CSharpCollectionExpressions.fs" />
     <Compile Include="StructTuples.fs" />
     <Compile Include="SurfaceArea.fs" />
+    <Compile Include="FSharp.Core\Microsoft.FSharp.Reflection\ForeignTupleType.fs" />
   </ItemGroup>
 
   <ItemGroup>

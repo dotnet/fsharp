@@ -71,6 +71,14 @@ module FSharpModule =
         end
 
 
+// A tuple type whose properties and fields are hidden, as trimming can leave them; constructors and generic arguments stay.
+type MemberlessTupleType(typ: Type) =
+    inherit TypeDelegator(typ)
+    override _.IsGenericType = typ.IsGenericType
+    override _.GetGenericArguments() = typ.GetGenericArguments()
+    override _.GetProperties(_: BindingFlags) = [||]
+    override _.GetFields(_: BindingFlags) = [||]
+
 type FSharpValueTests() =
 
     // global variables
@@ -784,6 +792,64 @@ type FSharpValueTests() =
 
         // invalid value
         CheckThrowsArgumentException(fun () -> FSharpValue.PreComputeTupleReader(typeof<StructRecordType>) |> ignore)
+
+    [<Theory>]
+    [<InlineData(1, false)>]
+    [<InlineData(7, false)>]
+    [<InlineData(8, false)>]
+    [<InlineData(15, false)>]
+    [<InlineData(1, true)>]
+    [<InlineData(7, true)>]
+    [<InlineData(8, true)>]
+    [<InlineData(15, true)>]
+    member _.``Issue 21309 - tuple readers and constructors round trip``(length: int, isStruct: bool) =
+        let elements = Array.init length (fun i -> if i = length - 1 then null else box (i + 1))
+        let elementTypes = Array.init length (fun i -> if i = length - 1 then typeof<string> else typeof<int>)
+        let tupleType =
+            if isStruct then FSharpType.MakeStructTupleType elementTypes else FSharpType.MakeTupleType elementTypes
+
+        for tuple in [ FSharpValue.MakeTuple(elements, tupleType); FSharpValue.PreComputeTupleConstructor tupleType elements ] do
+            Assert.Equal(tupleType, tuple.GetType())
+            Assert.Equal<obj array>(elements, FSharpValue.GetTupleFields tuple)
+            Assert.Equal<obj array>(elements, FSharpValue.PreComputeTupleReader tupleType tuple)
+            elements |> Array.iteri (fun i e -> Assert.Equal(e, FSharpValue.GetTupleField(tuple, i)))
+            Assert.Throws<ArgumentException>(fun () -> FSharpValue.GetTupleField(tuple, length) |> ignore) |> ignore
+
+    [<Theory>]
+    [<InlineData(false)>]
+    [<InlineData(true)>]
+    member _.``Issue 21303 - tuple constructors need no property or field metadata``(isStruct: bool) =
+        let elementTypes = [| typeof<int>; typeof<string> |]
+        let tupleType =
+            if isStruct then FSharpType.MakeStructTupleType elementTypes else FSharpType.MakeTupleType elementTypes
+        let hidden = MemberlessTupleType tupleType
+        Assert.Empty(hidden.GetProperties())
+        Assert.Empty(hidden.GetFields())
+        let elements = [| box 1; box "a" |]
+        Assert.Equal<obj array>(elements, FSharpValue.GetTupleFields(FSharpValue.MakeTuple(elements, hidden)))
+        Assert.Equal<obj array>(elements, FSharpValue.GetTupleFields(FSharpValue.PreComputeTupleConstructor hidden elements))
+
+    [<Fact>]
+    member _.``Issue 21309 - tuple types without ITuple are still read through reflection``() =
+        let tupleType = FSharpType.MakeTupleType(typeof<FSharpValueTests>.Assembly, [| typeof<int>; typeof<string> |])
+        Assert.Equal(typeof<FSharpValueTests>.Assembly, tupleType.Assembly)
+        let tuple = FSharpValue.MakeTuple([| box 1; box "a" |], tupleType)
+        Assert.Equal<obj array>([| box 1; box "a" |], FSharpValue.GetTupleFields tuple)
+        Assert.Equal(box "a", FSharpValue.GetTupleField(tuple, 1))
+        Assert.Equal<obj array>([| box 1; box "a" |], FSharpValue.PreComputeTupleReader tupleType tuple)
+        Assert.Equal("(1, \"a\")", sprintf "%A" tuple)
+        Assert.Throws<InvalidCastException>(fun () -> FSharpValue.PreComputeTupleReader tupleType (box (1, "a")) |> ignore) |> ignore
+
+    [<Fact>]
+    member _.``Issue 21309 - tuple readers keep float bits and check the tuple type``() =
+        let tuple = box (nan, -0.0, Single.NaN, infinity)
+        let bits (values: obj array) =
+            values |> Array.collect (function :? float32 as f -> BitConverter.GetBytes f | v -> BitConverter.GetBytes(unbox<float> v))
+        let expected = bits [| box nan; box -0.0; box Single.NaN; box infinity |]
+        Assert.Equal<byte array>(expected, bits (FSharpValue.GetTupleFields tuple))
+        Assert.Equal<byte array>(expected, bits (FSharpValue.PreComputeTupleReader (tuple.GetType()) tuple))
+        Assert.Equal("(1, 2.0)", sprintf "%A" (1, 2.0))
+        Assert.Throws<InvalidCastException>(fun () -> FSharpValue.PreComputeTupleReader typeof<int * int> (box (1, "a")) |> ignore) |> ignore
 
     [<Fact>]
     member _.PreComputeUnionConstructor() =

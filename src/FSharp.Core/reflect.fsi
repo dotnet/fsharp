@@ -435,7 +435,10 @@ type FSharpValue =
     /// <returns>An instance of the tuple type with the given elements.</returns>
     ///
     /// <example-tbd></example-tbd>
-    static member MakeTuple: tupleElements: objnull array * tupleType: Type -> obj
+    static member MakeTuple:
+        tupleElements: objnull array *
+        [<DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)>] tupleType: Type ->
+            obj
 
     /// <summary>Reads a field from a tuple value.</summary>
     ///
@@ -765,10 +768,7 @@ module FSharpReflectionExtensions =
         /// <returns>The array of fields from the record.</returns>
         ///
         /// <example-tbd></example-tbd>
-        static member GetRecordFields:
-            [<DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)>] record: obj *
-            ?allowAccessToPrivateRepresentation: bool ->
-                objnull array
+        static member GetRecordFields: record: obj * ?allowAccessToPrivateRepresentation: bool -> objnull array
 
         /// <summary>Precompute a function for reading all the fields from a record. The fields are returned in the
         /// same order as the fields reported by a call to Microsoft.FSharp.Reflection.Type.GetInfo for
