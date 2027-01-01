@@ -637,9 +637,20 @@ let rec convIlxClosureDef cenv encl (td: ILTypeDef) clo =
                     let existingNames = nowFields |> Array.map (fun fv -> fv.fvName) |> Set.ofArray
                     mkILFreeVar (ChooseUniqueName baseName existingNames, true, nowCloSpec.ILType)
 
+                let argFreeVars, _ =
+                    let takenNames =
+                        nowFields |> Array.map _.fvName |> Set.ofArray |> Set.add selfFreeVar.fvName
+
+                    nowParams
+                    |> List.mapFold
+                        (fun taken p ->
+                            let fv = mkILFreeVarForParam p
+                            let name = ChooseUniqueName fv.fvName taken
+                            { fv with fvName = name }, Set.add name taken)
+                        takenNames
+
                 let argToFreeVarMap =
-                    (0, selfFreeVar)
-                    :: (nowParams |> List.mapi (fun i p -> i + 1, mkILFreeVarForParam p))
+                    (0, selfFreeVar) :: (argFreeVars |> List.mapi (fun i fv -> i + 1, fv))
 
                 let laterFreeVars = argToFreeVarMap |> List.map snd |> List.toArray
                 let laterFields = Array.append nowFields laterFreeVars

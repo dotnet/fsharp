@@ -424,3 +424,97 @@ let runAll (fArr: (int -> int) array) x =
         ]
         |> ignore
 
+    let private issue6379Sources =
+        dict [
+            "Primary",
+            """
+module Test
+let error =
+    let f _ _ _ (stateA, resultA) (stateB, resultB) _ =
+        if stateA && stateB then resultA else resultB
+    f () () () (true, ()) (true, ()) ()
+printfn "%A" error
+"""
+            "ThreeTuples",
+            """
+module Test
+let run () =
+    let f _ _ (a, b) (c, d) (e, g) _ = a + b + c + d + e + g
+    f () () (1, 2) (3, 4) (5, 6) ()
+let r = run ()
+if r <> 21 then failwithf "Expected 21, got %d" r
+"""
+            "MixedTypes",
+            """
+module Test
+let run () =
+    let f _ _ _ (a, b) (c, d) _ = a + 1, b + "y", c * 2.0, not d
+    f () () () (1, "x") (2.5, true) ()
+let r = run ()
+if r <> (2, "xy", 5.0, false) then failwithf "Unexpected %A" r
+"""
+            "Generic",
+            """
+module Test
+let run () =
+    let f _ _ _ (a: 'T, b: 'T) (c: 'T, d: 'T) _ = [ a; b; c; d ]
+    f () () () ("a", "b") ("c", "d") ()
+let r = run ()
+if r <> [ "a"; "b"; "c"; "d" ] then failwithf "Unexpected %A" r
+"""
+            "CapturedValue",
+            """
+module Test
+let run (x: int) =
+    let offset = x * 1000
+    let f _ _ _ (a, b) (c, d) _ x = offset + (a + b + c + d) * 10 + x
+    f () () () (1, 2) (3, 4) () 5 + x
+let r = run 7
+if r <> 7112 then failwithf "Expected 7112, got %d" r
+"""
+            "PartialApplication",
+            """
+module Test
+let run () =
+    let f _ _ _ (a, b) (c, d) _ = a + b + c + d
+    let g = f () () ()
+    g (1, 2) (3, 4) ()
+let r = run ()
+if r <> 10 then failwithf "Expected 10, got %d" r
+"""
+            "Workaround",
+            """
+module Test
+let error =
+    let f _ _ _ ((stateA, resultA)) (stateB, resultB) _ =
+        if stateA && stateB then resultA else resultB
+    f () () () (true, 1) (true, 2) ()
+if error <> 1 then failwithf "Expected 1, got %d" error
+"""
+        ]
+
+    // https://github.com/dotnet/fsharp/issues/6379
+    [<Theory>]
+    [<InlineData("Primary", false)>]
+    [<InlineData("Primary", true)>]
+    [<InlineData("ThreeTuples", false)>]
+    [<InlineData("ThreeTuples", true)>]
+    [<InlineData("MixedTypes", false)>]
+    [<InlineData("MixedTypes", true)>]
+    [<InlineData("Generic", false)>]
+    [<InlineData("Generic", true)>]
+    [<InlineData("CapturedValue", false)>]
+    [<InlineData("CapturedValue", true)>]
+    [<InlineData("PartialApplication", false)>]
+    [<InlineData("PartialApplication", true)>]
+    [<InlineData("Workaround", false)>]
+    [<InlineData("Workaround", true)>]
+    let ``Issue_6379_DuplicateTupledArgFieldsInSplitClosure`` (case: string, optimize: bool) =
+        FSharp issue6379Sources[case]
+        |> asExe
+        |> (if optimize then withOptimize else withNoOptimize)
+        |> compile
+        |> shouldSucceed
+        |> run
+        |> shouldSucceed
+        |> ignore
