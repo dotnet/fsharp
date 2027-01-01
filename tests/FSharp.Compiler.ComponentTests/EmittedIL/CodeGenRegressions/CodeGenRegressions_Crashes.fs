@@ -459,3 +459,55 @@ let main _ =
         |> shouldSucceed
         |> ignore
 
+    [<Theory>]
+    [<InlineData("In", 0)>]
+    [<InlineData("Ref", 1)>]
+    [<InlineData("Unknown", 2)>]
+    [<InlineData("Dispatch", 3)>]
+    [<InlineData("UnknownConstant", 4)>]
+    let ``Omitted optional in and ref arguments get their default value at each call`` (method: string, expected: int) =
+        let lib =
+            CSharp """
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+
+public struct Pair { public long A, B; }
+
+public static class Lib
+{
+    public static long In([Optional] in Pair p) => p.A + p.B;
+    public static long Ref([Optional] ref Pair p) { p.A++; return p.A + p.B; }
+    public static long Unknown([Optional, MarshalAs(UnmanagedType.IUnknown)] in object o) => o is null ? 2 : -1;
+    public static long Dispatch([Optional, IDispatchConstant] in object o) => o is DispatchWrapper ? 3 : -1;
+    public static long UnknownConstant([Optional, IUnknownConstant] in object o) => o is UnknownWrapper ? 4 : -1;
+}
+"""
+            |> withName "OptionalByrefLib"
+
+        FSharp $"""
+module Test
+open System.Runtime.CompilerServices
+
+// On its own, so that the hidden local of the argument is not one that another call has used.
+[<MethodImpl(MethodImplOptions.NoInlining)>]
+let lastInLoop () =
+    let mutable result = -1L
+    for _ in 1 .. 2 do
+        result <- Lib.{method}()
+    result
+
+[<EntryPoint>]
+let main _ =
+    let first = Lib.{method}()
+    let second = Lib.{method}()
+    if first <> {expected}L || second <> {expected}L then failwithf "first = %%d, second = %%d" first second
+    let last = lastInLoop ()
+    if last <> {expected}L then failwithf "last in loop = %%d" last
+    0
+"""
+        |> withOptimize
+        |> asExe
+        |> withReferences [lib]
+        |> compileAndRun
+        |> shouldSucceed
+        |> ignore
