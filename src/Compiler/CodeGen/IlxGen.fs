@@ -13344,8 +13344,14 @@ and GenExnDef cenv mgbuf eenv m (exnc: Tycon) : ILTypeRef option =
             ]
             |> List.unzip4
 
+        // The member-kind form would also root Exception.TargetSite, which requires unreferenced code.
+        let fieldDependencyAttrs =
+            mkILCustomAttrs (
+                GetDynamicDependencyOnMemberAttributes g (fieldNamesAndTypes |> List.map (fun (name, _, _, _) -> name)) ilThisTy
+            )
+
         let ilCtorDef =
-            mkILSimpleStorageCtorWithParamNames (
+            (mkILSimpleStorageCtorWithParamNames (
                 Some g.iltyp_Exception.TypeSpec,
                 ilThisTy,
                 [],
@@ -13353,14 +13359,16 @@ and GenExnDef cenv mgbuf eenv m (exnc: Tycon) : ILTypeRef option =
                 reprAccess,
                 None,
                 eenv.imports
-            )
+            ))
+                .With(customAttrs = fieldDependencyAttrs)
 
         // In compiled code, all exception types get a parameterless constructor for use with XML serialization
         // This does default-initialization of all fields
         let ilCtorDefNoArgs =
             if not (isNil fieldNamesAndTypes) then
                 [
-                    mkILSimpleStorageCtor (Some g.iltyp_Exception.TypeSpec, ilThisTy, [], [], reprAccess, None, eenv.imports)
+                    (mkILSimpleStorageCtor (Some g.iltyp_Exception.TypeSpec, ilThisTy, [], [], reprAccess, None, eenv.imports))
+                        .With(customAttrs = fieldDependencyAttrs)
                 ]
             else
                 []

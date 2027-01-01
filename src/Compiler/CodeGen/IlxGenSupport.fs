@@ -318,6 +318,25 @@ let GetDynamicDependencyAttributes (g: TcGlobals) memberTypes (ilType: ILType) =
     else
         [ mkDynamicDependencyAttribute (g, memberTypes, ilType) ]
 
+let GetDynamicDependencyOnMemberAttributes (g: TcGlobals) (memberNames: string list) (ilType: ILType) =
+    let tref = g.attrib_DynamicDependencyAttribute.TypeRef
+
+    // The embedded copy of the attribute has no (string, Type) constructor
+    if g.useReflectionFreeCodeGen || tref.Scope = ILScopeRef.Local then
+        []
+    else
+        [
+            for name in memberNames do
+                // Trimmers parse the name as a documentation ID, which cannot express characters such as '.', '(' or '\''.
+                if name |> String.forall (fun c -> System.Char.IsLetterOrDigit c || c = '_') then
+                    mkILCustomAttribute (
+                        tref,
+                        [ g.ilg.typ_String; g.ilg.typ_Type ],
+                        [ ILAttribElem.String(Some name); ILAttribElem.TypeRef(Some ilType.TypeRef) ],
+                        []
+                    )
+        ]
+
 /// Generates NullableContextAttribute[1], which has the meaning of:
 /// Nested items not being annotated with Nullable attribute themselves are interpreted as being withoutnull
 /// Doing it that way is a heuristical decision supporting limited usage of (| null) annotations and not allowing nulls in >50% of F# code

@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Formatting.fs" />
+    <Compile Include="Exceptions.fs" />
     <Compile Include="Program.fs" />
     <ProjectReference Include="Library\PrintfInterpolationLibrary.fsproj" />
   </ItemGroup>

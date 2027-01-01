@@ -452,6 +452,9 @@
     .field assembly int32 Data0@
     .method public specialname rtspecialname instance void  .ctor(int32 data0) cil managed
     {
+      .custom instance void [runtime]System.Diagnostics.CodeAnalysis.DynamicDependencyAttribute::.ctor(string,
+                                                                                                              class [runtime]System.Type) = ( 01 00 05 44 61 74 61 30 09 41 42 43 2B 4D 79 45   
+                                                                                                                                                     78 6E 00 00 )                                     
       
       .maxstack  8
       IL_0000:  ldarg.0
@@ -464,6 +467,9 @@
 
     .method public specialname rtspecialname instance void  .ctor() cil managed
     {
+      .custom instance void [runtime]System.Diagnostics.CodeAnalysis.DynamicDependencyAttribute::.ctor(string,
+                                                                                                              class [runtime]System.Type) = ( 01 00 05 44 61 74 61 30 09 41 42 43 2B 4D 79 45   
+                                                                                                                                                     78 6E 00 00 )                                     
       
       .maxstack  8
       IL_0000:  ldarg.0
@@ -1154,6 +1160,9 @@
       .field assembly int32 Data0@
       .method public specialname rtspecialname instance void  .ctor(int32 data0) cil managed
       {
+        .custom instance void [runtime]System.Diagnostics.CodeAnalysis.DynamicDependencyAttribute::.ctor(string,
+                                                                                                                class [runtime]System.Type) = ( 01 00 05 44 61 74 61 30 0D 41 42 43 2B 41 42 43   
+                                                                                                                                                       2B 4D 79 45 78 6E 00 00 )                         
         
         .maxstack  8
         IL_0000:  ldarg.0
@@ -1166,6 +1175,9 @@
 
       .method public specialname rtspecialname instance void  .ctor() cil managed
       {
+        .custom instance void [runtime]System.Diagnostics.CodeAnalysis.DynamicDependencyAttribute::.ctor(string,
+                                                                                                                class [runtime]System.Type) = ( 01 00 05 44 61 74 61 30 0D 41 42 43 2B 41 42 43   
+                                                                                                                                                       2B 4D 79 45 78 6E 00 00 )                         
         
         .maxstack  8
         IL_0000:  ldarg.0

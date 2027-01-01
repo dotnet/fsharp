@@ -116,6 +116,18 @@ x
         Assert.Equal(5, downcast value.ReflectionValue)
 
     [<Fact>]
+    member _.``Exception declared after a record in a later submission has readable constructor attributes``() =
+        use script = new FSharpScript()
+        script.Eval("type R = { X: int }") |> ignoreValue
+        script.Eval("exception E of int") |> ignoreValue
+        let opt =
+            script.Eval("typeof<E>.GetConstructors() |> Array.sumBy (fun c -> c.GetCustomAttributes(false) |> Array.filter (fun a -> a.GetType().Name = \"DynamicDependencyAttribute\") |> Array.length)")
+            |> getValue
+        let expected =
+            if isNull (Type.GetType "System.Diagnostics.CodeAnalysis.DynamicDependencyAttribute") then 0 else 2
+        Assert.Equal(expected, downcast opt.Value.ReflectionValue)
+
+    [<Fact>]
     member _.``Assembly reference event successful``() =
         use script = new FSharpScript()
         let testCode = """
