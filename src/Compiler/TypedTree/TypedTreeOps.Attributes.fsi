@@ -264,9 +264,9 @@ module internal AttributeHelpers =
 
     val IsSignatureDataVersionAttr: ILAttribute -> bool
 
-    val TryFindAutoOpenAttr: ILAttribute -> string option
+    val TryFindAutoOpenAttr: ILAttribute -> string voption
 
-    val TryFindInternalsVisibleToAttr: ILAttribute -> string option
+    val TryFindInternalsVisibleToAttr: ILAttribute -> string voption
 
     val IsMatchingSignatureDataVersionAttr: ILVersionInfo -> ILAttribute -> bool
 
