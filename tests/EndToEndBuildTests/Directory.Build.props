@@ -7,7 +7,7 @@
     <RollForward>LatestMajor</RollForward>
     <!-- xUnit3 package versions for EndToEndBuildTests - these must be defined before importing parent props -->
     <XunitVersion Condition="'$(XunitVersion)' == ''">3.2.2</XunitVersion>
-    <MicrosoftTestingExtensionsHangDumpVersion Condition="'$(MicrosoftTestingExtensionsHangDumpVersion)' == ''">2.0.2</MicrosoftTestingExtensionsHangDumpVersion>
+    <MicrosoftTestingExtensionsHangDumpVersion Condition="'$(MicrosoftTestingExtensionsHangDumpVersion)' == ''">2.1.0</MicrosoftTestingExtensionsHangDumpVersion>
     <XunitXmlTestLoggerVersion Condition="'$(XunitXmlTestLoggerVersion)' == ''">8.0.0</XunitXmlTestLoggerVersion>
     <MicrosoftTestPlatformVersion Condition="'$(MicrosoftTestPlatformVersion)' == ''">18.0.1</MicrosoftTestPlatformVersion>
   </PropertyGroup>
