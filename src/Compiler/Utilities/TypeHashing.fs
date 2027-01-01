@@ -47,12 +47,20 @@ module internal HashingPrimitives =
 
         acc
 
+    /// MurmurHash3 fmix64 finalizer: spreads every input bit over the result (so items differing only in high bits
+    /// cannot cancel in a sum) and maps 0 to 0 (so hidden items still contribute nothing).
+    let mixHash (h: Hash) : Hash =
+        let mutable x = uint64 h
+        x <- (x ^^^ (x >>> 33)) * 0xff51afd7ed558ccdUL
+        x <- (x ^^^ (x >>> 33)) * 0xc4ceb9fe1a85ec53UL
+        int64 (x ^^^ (x >>> 33))
+
     let inline hashListOrderIndependent ([<InlineIfLambda>] func) (items: #seq<'T>) : Hash =
         let mutable acc = 0L
 
         for i in items do
             let valHash = func i
-            acc <- acc + valHash
+            acc <- acc + mixHash valHash
 
         acc
 
@@ -206,7 +214,11 @@ module rec HashTypes =
     let hashAttrib (Attrib(tyconRef = tcref; unnamedArgs = args; propVal = namedArgs)) =
         let namedArgsHash =
             namedArgs
-            |> hashListOrderIndependent (fun (AttribNamedArg(name, _, _, AttribExpr(_, value))) -> hashText name @@ hashAttribArgExpr value)
+            |> hashListOrderIndependent (fun (AttribNamedArg(name, ty, isField, AttribExpr(_, value))) ->
+                hashText name
+                @@ hashTypeInAttribArg ty
+                @@ (if isField then 1L else 2L)
+                @@ hashAttribArgExpr value)
 
         args
         |> hashListOrderMatters (fun (AttribExpr(_, value)) -> hashAttribArgExpr value)

@@ -624,6 +624,46 @@ module M =
 module M =
     let x = 1""")>]
 
+[<InlineDataAttribute("TwoInt64LiteralsChangedToMinValue",
+(*BEFORE*)"""module MyTest
+[<Literal>]
+let A = 0L
+[<Literal>]
+let B = 0L"""
+(*AFTER*),"""module MyTest
+[<Literal>]
+let A = -9223372036854775808L
+[<Literal>]
+let B = -9223372036854775808L""")>]
+
+[<InlineDataAttribute("AttributeNamedArgChangedFromPropertyToField",
+(*BEFORE*)"""module MyTest
+type private AAttribute() =
+    inherit System.Attribute()
+    member val Value = 0 with get, set
+[<A(Value = 1)>]
+let f () = 1"""
+(*AFTER*),"""module MyTest
+type private AAttribute() =
+    inherit System.Attribute()
+    [<DefaultValue>] val mutable Value: int
+[<A(Value = 1)>]
+let f () = 1""")>]
+
+[<InlineDataAttribute("AttributeNamedArgDeclaredTypeChanged",
+(*BEFORE*)"""module MyTest
+type private AAttribute() =
+    inherit System.Attribute()
+    member val Value = 0 with get, set
+[<A(Value = 1)>]
+let f () = 1"""
+(*AFTER*),"""module MyTest
+type private AAttribute() =
+    inherit System.Attribute()
+    member val Value: obj = null with get, set
+[<A(Value = 1)>]
+let f () = 1""")>]
+
 //TODO add a lot more negative tests - in which cases should hash in fact change
 
 [<Theory>]

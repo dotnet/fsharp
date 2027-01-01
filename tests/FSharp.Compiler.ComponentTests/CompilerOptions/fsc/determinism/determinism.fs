@@ -337,6 +337,7 @@ module Determinism
     [<InlineData("type E =\n    | A = 1\n    | B = 2", "type E =\n    | A = 2\n    | B = 1", "", true)>]
     [<InlineData("[<System.Obsolete(\"m\", false)>]\nlet g () = 1", "[<System.Obsolete(\"m\", true)>]\nlet g () = 1", "", true)>]
     [<InlineData("[<Literal>]\nlet L = 0L", "[<Literal>]\nlet L = -1L", "", true)>]
+    [<InlineData("[<Literal>]\nlet A = 0L\n[<Literal>]\nlet B = 0L", "[<Literal>]\nlet A = -9223372036854775808L\n[<Literal>]\nlet B = -9223372036854775808L", "", true)>]
     [<TheoryForNETCOREAPP>]
     let ``Reference assembly MVID follows public metadata changes`` (before: string, after: string, option: string, shouldChange: bool) =
         let tempRoot =
