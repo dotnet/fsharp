@@ -186,3 +186,61 @@ module Checked =
         |> asExe
         |> compile
         |> shouldSucceed
+
+    [<Theory>]
+    [<InlineData("1 + 2", "3")>]
+    [<InlineData("5 - 2", "3")>]
+    [<InlineData("2 * 3", "6")>]
+    [<InlineData("-(1 + 2)", "-3")>]
+    [<InlineData("\"a\" + \"b\"", "\"ab\"")>]
+    let ``Issue 11398 - attribute argument arithmetic with --checked+`` (expr: string) (expected: string) =
+        FSharp $"""
+type A(v: obj) =
+    inherit System.Attribute()
+    member _.V = v
+
+[<A({expr})>]
+type T() = class end
+
+if (typeof<T>.GetCustomAttributes(false).[0] :?> A).V <> box {expected} then failwith "wrong value"
+"""
+        |> withOptions ["--checked+"]
+        |> asExe
+        |> compileAndRun
+        |> shouldSucceed
+
+    [<Fact>]
+    let ``Issue 11398 - attribute argument arithmetic with open Checked`` () =
+        FSharp """
+module M
+open Checked
+
+[<Literal>]
+let S = "a" + "b"
+
+[<Literal>]
+let N = -(2 * 3 - 1)
+
+[<System.ComponentModel.Description(S + "c")>]
+type T() = class end
+
+[<System.ComponentModel.DefaultValue(-N)>]
+type U() = class end
+"""
+        |> typecheck
+        |> shouldSucceed
+
+    [<Fact>]
+    let ``Issue 11398 - attribute argument overflow with --checked+`` () =
+        FSharp """
+module M
+type A(v: int) =
+    inherit System.Attribute()
+
+[<A(System.Int32.MaxValue + 1)>]
+type T() = class end
+"""
+        |> withOptions ["--checked+"]
+        |> typecheck
+        |> shouldFail
+        |> withSingleDiagnostic (Error 3177, Line 6, Col 5, Line 6, Col 30, "This literal expression or attribute argument results in an arithmetic overflow.")

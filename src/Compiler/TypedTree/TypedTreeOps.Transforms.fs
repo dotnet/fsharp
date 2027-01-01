@@ -2502,7 +2502,8 @@ module internal ConstantEvaluation =
             | _ ->
                 errorR (Error(FSComp.SR.tastNotAConstantExpression (), x.Range))
                 x
-        | SpecificBinopExpr g g.unchecked_addition_vref (arg1, arg2) ->
+        | SpecificBinopExpr g g.unchecked_addition_vref (arg1, arg2)
+        | SpecificBinopExpr g g.checked_addition_vref (arg1, arg2) ->
             let v1, v2 = EvalAttribArgExpr g arg1, EvalAttribArgExpr g arg2
 
             match v1, v2 with
@@ -2523,7 +2524,8 @@ module internal ConstantEvaluation =
                      Checked.(+))
                     v1
                     v2
-        | SpecificBinopExpr g g.unchecked_subtraction_vref (arg1, arg2) ->
+        | SpecificBinopExpr g g.unchecked_subtraction_vref (arg1, arg2)
+        | SpecificBinopExpr g g.checked_subtraction_vref (arg1, arg2) ->
             let v1, v2 = EvalAttribArgExpr g arg1, EvalAttribArgExpr g arg2
 
             match v1, v2 with
@@ -2543,7 +2545,8 @@ module internal ConstantEvaluation =
                      Checked.(-))
                     v1
                     v2
-        | SpecificBinopExpr g g.unchecked_multiply_vref (arg1, arg2) ->
+        | SpecificBinopExpr g g.unchecked_multiply_vref (arg1, arg2)
+        | SpecificBinopExpr g g.checked_multiply_vref (arg1, arg2) ->
             EvalArithBinOp
                 (Checked.(*),
                  Checked.(*),
@@ -2611,7 +2614,8 @@ module internal ConstantEvaluation =
             | _ ->
                 errorR (Error(FSComp.SR.tastNotAConstantExpression (), x.Range))
                 x
-        | SpecificUnopExpr g g.unchecked_unary_minus_vref arg1 ->
+        | SpecificUnopExpr g g.unchecked_unary_minus_vref arg1
+        | SpecificUnopExpr g g.checked_unary_minus_vref arg1 ->
             let v1 = EvalAttribArgExpr g arg1
 
             match v1 with
