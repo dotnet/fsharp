@@ -1338,6 +1338,42 @@ let main _ =
         |> verifySequencePoints
 
     [<Fact>]
+    let ``SRTP 42 - Same-line calls from inline functions in different files`` () =
+        // https://github.com/dotnet/fsharp/issues/21110
+        // A.f and B.g both call 'twice' on the same line of their own file. Both debug copies of 'twice' are
+        // emitted into Program, so they must not get the same name (FS2014 duplicate entry in method table).
+        FSharpWithFileName "Lib.fs" """
+module Lib
+
+let inline twice x = x + x
+"""
+        |> withAdditionalSourceFiles [
+            FsSourceWithFileName "A.fs" """
+module A
+
+let inline f x =
+  Lib.twice x
+"""
+            FsSourceWithFileName "B.fs" """
+module B
+
+let inline g x =
+  Lib.twice x
+"""
+            FsSourceWithFileName "Program.fs" """
+[<EntryPoint>]
+let main _ =
+  if A.f 1 + B.g 2 = 6 then 0 else 1
+"""
+        ]
+        |> withDebug
+        |> withNoOptimize
+        |> asExe
+        |> compileAndRun
+        |> shouldSucceed
+        |> withExitCode 0
+
+    [<Fact>]
     let ``Member 01 - Non-generic`` () =
         FSharp """
 type T() =
