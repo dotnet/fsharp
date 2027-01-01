@@ -1578,6 +1578,306 @@ let main _ =
         |> compileExeAndRun
         |> shouldSucceed
 
+    /// The runtime-async methods, each as the generated type without its line suffix, and the method without its interface.
+    let private runtimeAsyncMethodNames (md: MetadataReader) =
+        [ for typeHandle in md.TypeDefinitions do
+            let typeDef = md.GetTypeDefinition typeHandle
+            for methodHandle in typeDef.GetMethods() do
+                let method = md.GetMethodDefinition methodHandle
+                if int method.ImplAttributes &&& 0x2000 <> 0 then
+                    let typeName = (md.GetString typeDef.Name).Split('@')[0]
+                    let methodName = (md.GetString method.Name).Split('.') |> Array.last
+                    $"{typeName}.{methodName}" ]
+        |> List.sort
+
+    [<InlineData(false)>]
+    [<InlineData(true)>]
+    [<Theory>]
+    let ``runtime async object expression methods are runtime-async`` (optimize: bool) =
+        let result =
+            FSharp """
+module RuntimeAsyncObjectExpressionTest
+
+open System
+open System.Collections.Generic
+open System.Runtime.CompilerServices
+open System.Threading.Tasks
+open Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers
+
+let inline pause () = AsyncHelpers.UnsafeAwaitAwaiter(Task.Yield().GetAwaiter())
+let run (work: Task<'T>) = work.WaitAsync(TimeSpan.FromSeconds 30.).GetAwaiter().GetResult()
+let check name actual expected = if actual <> expected then failwith $"{name}: {actual} <> {expected}"
+
+type ICarriers =
+    abstract TaskValue: int -> Task<int>
+    abstract ValueTaskValue: int -> ValueTask<int>
+    abstract TaskUnit: List<int> -> Task
+    abstract ValueTaskUnit: List<int> -> ValueTask
+    abstract TaskOfUnit: List<int> -> Task<unit>
+    abstract NoArgs: unit -> Task<int>
+    abstract Property: Task<int>
+
+let carriers () =
+    { new ICarriers with
+        member _.TaskValue x = __runtimeAsyncReturn (pause (); x + 1)
+        member _.ValueTaskValue x = __runtimeAsyncReturnValueTask (pause (); x + 2)
+        member _.TaskUnit log = __runtimeAsyncReturnUnit (pause (); log.Add 1)
+        member _.ValueTaskUnit log = __runtimeAsyncReturnValueTaskUnit (pause (); log.Add 2)
+        member _.TaskOfUnit log = __runtimeAsyncReturn (pause (); log.Add 3)
+        member _.NoArgs() = __runtimeAsyncReturn (pause (); 4)
+        member _.Property = __runtimeAsyncReturn (pause (); 5) }
+
+type IGeneric<'T> =
+    abstract Convert<'U> : 'T * 'U * ('T -> 'U -> string) -> Task<string>
+
+let generic<'T> (captured: 'T) =
+    { new IGeneric<'T> with
+        member _.Convert<'U>(t: 'T, u: 'U, f) =
+            __runtimeAsyncReturn (pause (); f t u + f captured u + typeof<'U>.Name) }
+
+// The slot returns a type parameter, so the slot itself is not task-returning.
+type IOpen<'R> =
+    abstract Get: int -> 'R
+
+let openSlot<'T> (value: 'T) =
+    { new IOpen<Task<'T>> with
+        member _.Get _ = __runtimeAsyncReturn (pause (); value) }
+
+[<AbstractClass>]
+type Base(tag: string) =
+    member _.Tag = tag
+    abstract Greet: string -> Task<string>
+    default _.Greet s = Task.FromResult(tag + s)
+    abstract Self: unit -> Task<string>
+
+let derived (log: List<string>) =
+    { new Base("tag") with
+        member this.Greet s =
+            __runtimeAsyncReturn (
+                let greeting = AsyncHelpers.Await(base.Greet s)
+                pause ()
+                log.Add this.Tag
+                greeting + "!")
+        member this.Self() = __runtimeAsyncReturn (pause (); AsyncHelpers.Await(this.Greet "self"))
+      interface IOpen<Task<int>> with
+        member _.Get x = __runtimeAsyncReturn (pause (); x + log.Count) }
+
+[<AbstractClass>]
+type Virt<'T>() =
+    abstract Run: int -> Task<'T>
+
+let mutableCapture () =
+    let mutable count = 0
+    let counter =
+        { new Virt<int>() with
+            member _.Run step =
+                __runtimeAsyncReturn (
+                    count <- count + step
+                    pause ()
+                    count <- count + step
+                    count) }
+    count <- 10
+    let result = run (counter.Run 1)
+    count <- count + 1
+    result, count
+
+let handlers (log: List<string>) =
+    { new Virt<int>() with
+        member _.Run i =
+            __runtimeAsyncReturn (
+                try
+                    try
+                        pause ()
+                        if i = 1 then failwith "boom"
+                        i
+                    with e ->
+                        pause ()
+                        log.Add e.Message
+                        -1
+                finally
+                    pause ()
+                    log.Add "finally") }
+
+let awaitOpen (slot: IOpen<Task<'T>>) : Task<'T> = __runtimeAsyncReturn (AsyncHelpers.Await(slot.Get 0))
+
+[<EntryPoint>]
+let main _ =
+    let c = carriers ()
+    let log = List()
+    check "TaskValue" (run (c.TaskValue 1)) 2
+    check "ValueTaskValue" (run ((c.ValueTaskValue 1).AsTask())) 3
+    (c.TaskUnit log).Wait()
+    (c.ValueTaskUnit log).AsTask().Wait()
+    run (c.TaskOfUnit log)
+    check "unit carriers" (List.ofSeq log) [ 1; 2; 3 ]
+    check "NoArgs" (run (c.NoArgs())) 4
+    check "Property" (run c.Property) 5
+    check "generic, value type" (run ((generic "a").Convert("b", 1, fun a b -> a + string b))) "b1a1Int32"
+    check "generic, reference type" (run ((generic 1).Convert(2, "x", fun a b -> string a + b))) "2x1xString"
+    check "open slot, value type" (run (awaitOpen (openSlot 7))) 7
+    check "open slot, reference type" (run (awaitOpen (openSlot "s"))) "s"
+    let greetings = List()
+    let d = derived greetings
+    check "base and this" (run (d.Self())) "tagself!"
+    check "extra interface" (run ((box d :?> IOpen<Task<int>>).Get 1)) 2
+    check "mutable capture" (mutableCapture ()) (12, 13)
+    let events = List()
+    let h = handlers events
+    check "caught" (run (h.Run 1)) -1
+    check "not caught" (run (h.Run 2)) 2
+    check "handler order" (List.ofSeq events) [ "boom"; "finally"; "finally" ]
+    0
+"""
+            |> withLangVersionPreview
+            |> withFSharpCoreShippedNet
+            |> withOptimization optimize
+            |> compileExeAndRun
+            |> shouldSucceed
+
+        // No closure holds a body.
+        result |> withMetadataReader (fun md ->
+            Assert.Equal<string list>(
+                List.sort [
+                    "carriers.TaskValue"; "carriers.ValueTaskValue"; "carriers.TaskUnit"; "carriers.ValueTaskUnit"
+                    "carriers.TaskOfUnit"; "carriers.NoArgs"; "carriers.get_Property"
+                    "generic.Convert"; "openSlot.Get"
+                    "derived.Greet"; "derived.Self"; "derived.Get"
+                    "counter.Run"; "handlers.Run"
+                    "RuntimeAsyncObjectExpressionTest.awaitOpen"
+                ],
+                runtimeAsyncMethodNames md))
+
+    [<InlineData(false)>]
+    [<InlineData(true)>]
+    [<Theory>]
+    let ``runtime async object expressions in imported inline functions are runtime-async`` (optimize: bool) =
+        let configure = withLangVersionPreview >> withFSharpCoreShippedNet >> withOptimization optimize
+        let library =
+            FSharp """
+module RuntimeAsyncObjectExpressionLibrary
+
+open System.Runtime.CompilerServices
+open System.Threading.Tasks
+open Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers
+
+[<AbstractClass>]
+type Computation<'T>() =
+    abstract Run: int -> Task<'T>
+
+let inline delay ([<InlineIfLambda>] body: int -> 'T) =
+    { new Computation<'T>() with
+        member _.Run i = __runtimeAsyncReturn (body i) }
+
+let inline map (work: Task<'T>) ([<InlineIfLambda>] mapping: 'T -> 'U) =
+    { new Computation<'U>() with
+        member _.Run _ = __runtimeAsyncReturn (mapping (AsyncHelpers.Await work)) }
+"""
+            |> asLibrary
+            |> withName "RuntimeAsyncObjectExpressionLibrary"
+            |> configure
+
+        let result =
+            FSharp """
+module RuntimeAsyncObjectExpressionConsumer
+
+open System.Runtime.CompilerServices
+open System.Threading.Tasks
+open RuntimeAsyncObjectExpressionLibrary
+
+let delayed offset =
+    delay (fun i ->
+        AsyncHelpers.Await(Task.Delay 1)
+        i + offset)
+
+let mapped work offset =
+    map work (fun x ->
+        AsyncHelpers.Await(Task.Delay 1)
+        x + offset)
+
+[<EntryPoint>]
+let main _ =
+    if ((delayed 1).Run 2).GetAwaiter().GetResult() <> 3 then failwith "delayed"
+    if ((mapped (Task.FromResult 3) 4).Run 0).GetAwaiter().GetResult() <> 7 then failwith "mapped"
+    0
+"""
+            |> withReferences [ library ]
+            |> configure
+            |> compileExeAndRun
+            |> shouldSucceed
+
+        result |> withMetadataReader (fun md ->
+            Assert.Equal<string list>([ "delayed.Run"; "mapped.Run" ], runtimeAsyncMethodNames md))
+
+    [<InlineData(false)>]
+    [<InlineData(true)>]
+    [<Theory>]
+    let ``runtime async marker nested in an object expression method starts a task`` (optimize: bool) =
+        let result =
+            FSharp """
+module RuntimeAsyncNestedObjectMarkerTest
+
+open System.Runtime.CompilerServices
+open System.Threading.Tasks
+open Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers
+
+type IRun =
+    abstract Run: int -> Task<int>
+
+let branch () =
+    { new IRun with
+        member _.Run i =
+            if i = 0 then
+                Task.FromResult 7
+            else
+                __runtimeAsyncReturn (AsyncHelpers.Await(Task.Delay 1); i) }
+
+[<EntryPoint>]
+let main _ =
+    let b = branch ()
+    if (b.Run 0).Result <> 7 || (b.Run 3).Result <> 3 then failwith "branch"
+    0
+"""
+            |> withLangVersionPreview
+            |> withFSharpCoreShippedNet
+            |> withOptimization optimize
+            |> compileExeAndRun
+            |> shouldSucceed
+
+        result |> withMetadataReader (fun md -> Assert.Equal<string list>([ "branch.Invoke" ], runtimeAsyncMethodNames md))
+
+    [<Theory>]
+    [<InlineData(406, "let f () = { new IByref with member _.M x = __runtimeAsyncReturn (x + 1) }")>]
+    [<InlineData(3919, "let f () = { new IByref with member _.M x = __runtimeAsyncReturn (AsyncHelpers.Await(Task.Delay 1); x) }")>]
+    [<InlineData(406, "let f () = { new ISpan with member _.M x = __runtimeAsyncReturn x.Length }")>]
+    [<InlineData(3919, "let f () = { new ISpan with member _.M x = __runtimeAsyncReturn (AsyncHelpers.Await(Task.Delay 1); x.Length) }")>]
+    [<InlineData(406, "let f (b: byref<int>) = { new IInt with member _.M x = __runtimeAsyncReturn (x + b) }")>]
+    [<InlineData(406, "let f (s: Span<int>) = { new IInt with member _.M x = __runtimeAsyncReturn (x + s.Length) }")>]
+    [<InlineData(3919, "let f () = { new IInt with member _.M x = __runtimeAsyncReturn (let s = Span<int>([| x |]) in AsyncHelpers.Await(Task.Delay 1); s.Length) }")>]
+    [<InlineData(3920, "let f () = { new IInt with member _.M x = __runtimeAsyncReturn (let p = NativePtr.stackalloc<int> 1 in NativePtr.write p x; NativePtr.read p) }")>]
+    [<InlineData(3918, "let f (t: Task<int>) = { new IInt with member _.M x = let v = AsyncHelpers.Await t in __runtimeAsyncReturn (x + v) }")>]
+    let ``runtime async restrictions apply to object expression methods`` (errorCode: int, declaration: string) =
+        FSharp $"""
+module RuntimeAsyncObjectRestrictionsTest
+
+open System
+open System.Runtime.CompilerServices
+open System.Threading.Tasks
+open Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers
+open Microsoft.FSharp.NativeInterop
+
+type IByref = abstract M: byref<int> -> Task<int>
+type ISpan = abstract M: Span<int> -> Task<int>
+type IInt = abstract M: int -> Task<int>
+
+{declaration}
+"""
+        |> withLangVersionPreview
+        |> withFSharpCoreShippedNet
+        |> withNoWarn 9
+        |> compile
+        |> shouldFail
+        |> withErrorCode errorCode
+
     [<InlineData(false)>]
     [<InlineData(true)>]
     [<Theory>]
