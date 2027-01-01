@@ -391,6 +391,15 @@ type S = { mutable F: int }
 type Buf(a: int[]) =
     [<MethodImpl(MethodImplOptions.NoInlining)>]
     member _.AsSpan() = Span<int>(a)
+[<Struct; IsByRefLike>]
+type Holder =
+    val mutable Sp: Span<int>
+    val mutable N: int
+    new(s) = { Sp = s; N = 0 }
+    [<MethodImpl(MethodImplOptions.NoInlining)>]
+    member h.Get() : Span<int> = h.Sp
+[<Struct; IsByRefLike; NoEquality; NoComparison>]
+type Rec = { R: Span<int>; Tag: int }
 """
 
     // 'tail.' lets the runtime discard the caller's frame, and a self call compiled as a loop reuses it, so neither may
@@ -518,6 +527,202 @@ let rec go (s: Span<int>) (b: Buf) (n: int) : int =
     let mutable c = b
     if n = 0 then s.[0] else go (c.AsSpan()) b (n - 1)
 let run () = go (Span<int>([| 9 |])) (Buf [| 5 |]) 1000000""")>]
+    [<InlineData("self call with a span bound by let", "call", "7101", """
+let rec go (s: Span<int>) (n: int) : int =
+    let mutable x = n + 7000
+    if n = 0 then s.[0]
+    else
+        let t = Span<int>(&x)
+        t.[0] <- t.[0] + 100
+        go t (n - 1)
+let run () = go (Span<int>([| 9 |])) 3""")>]
+    [<InlineData("self call with a slice of a span over a local", "call", "7001", """
+let rec go (s: Span<int>) (n: int) : int =
+    let mutable x = n + 7000
+    if n = 0 then s.[0] else go (Span<int>(&x).Slice 0) (n - 1)
+let run () = go (Span<int>([| 9 |])) 3""")>]
+    [<InlineData("self call with a span chosen by if", "call", "7001", """
+let rec go (s: Span<int>) (n: int) : int =
+    let mutable x = n + 7000
+    if n = 0 then s.[0] else go (if n > 100 then s else Span<int>(&x)) (n - 1)
+let run () = go (Span<int>([| 9 |])) 3""")>]
+    [<InlineData("self call with a span chosen by match", "call", "7001", """
+let rec go (s: Span<int>) (n: int) : int =
+    let mutable x = n + 7000
+    if n = 0 then s.[0] else go (match n with 100 -> s | _ -> Span<int>(&x)) (n - 1)
+let run () = go (Span<int>([| 9 |])) 3""")>]
+    [<InlineData("self call with a span assigned to a local", "call", "7001", """
+let rec go (s: Span<int>) (n: int) : int =
+    let mutable x = n + 7000
+    let mutable t = s
+    if n = 0 then s.[0]
+    else
+        t <- Span<int>(&x)
+        go t (n - 1)
+let run () = go (Span<int>([| 9 |])) 3""")>]
+    [<InlineData("self call with a span after a side effect", "call", "7001", """
+let mutable count = 0
+let rec go (s: Span<int>) (n: int) : int =
+    let mutable x = n + 7000
+    if n = 0 then s.[0] else go (count <- count + 1; Span<int>(&x)) (n - 1)
+let run () = go (Span<int>([| 9 |])) 3""")>]
+    [<InlineData("self call with a span read from a struct's field", "call", "7001", """
+let rec go (s: Span<int>) (n: int) : int =
+    let mutable x = n + 7000
+    if n = 0 then s.[0]
+    else
+        let h = Holder(Span<int>(&x))
+        go h.Sp (n - 1)
+let run () = go (Span<int>([| 9 |])) 3""")>]
+    [<InlineData("self call with a slice of a span bound by let", "call", "7001", """
+let rec go (s: Span<int>) (n: int) : int =
+    let mutable x = n + 7000
+    if n = 0 then s.[0]
+    else
+        let t = Span<int>(&x)
+        go (t.Slice 0) (n - 1)
+let run () = go (Span<int>([| 9 |])) 3""")>]
+    [<InlineData("self call with a span from a member of a struct", "call", "7001", """
+let rec go (s: Span<int>) (n: int) : int =
+    let mutable x = n + 7000
+    if n = 0 then s.[0]
+    else
+        let mutable h = Holder(Span<int>(&x))
+        go (h.Get()) (n - 1)
+let run () = go (Span<int>([| 9 |])) 3""")>]
+    [<InlineData("self call with a span read from a record", "call", "7001", """
+let rec go (s: Span<int>) (n: int) : int =
+    let mutable x = n + 7000
+    if n = 0 then s.[0]
+    else
+        let h = { R = Span<int>(&x); Tag = n }
+        go h.R (n - 1)
+let run () = go (Span<int>([| 9 |])) 3""")>]
+    [<InlineData("self call with a span stored in a struct's field", "call", "7001", """
+let rec go (s: Span<int>) (n: int) : int =
+    let mutable x = n + 7000
+    let mutable h = Holder(s)
+    if n = 0 then s.[0]
+    else
+        h.Sp <- Span<int>(&x)
+        go h.Sp (n - 1)
+let run () = go (Span<int>([| 9 |])) 3""")>]
+    [<InlineData("self call with a span stored through a byref to a field", "call", "7001", """
+let rec go (s: Span<int>) (n: int) : int =
+    let mutable x = n + 7000
+    let mutable h = Holder(s)
+    if n = 0 then s.[0]
+    else
+        let r = &h.Sp
+        r <- Span<int>(&x)
+        go h.Sp (n - 1)
+let run () = go (Span<int>([| 9 |])) 3""")>]
+    [<InlineData("self call with a span stored through a byref", "call", "7001", """
+let rec go (s: Span<int>) (n: int) : int =
+    let mutable x = n + 7000
+    let mutable t = s
+    if n = 0 then s.[0]
+    else
+        let r = &t
+        r <- Span<int>(&x)
+        go t (n - 1)
+let run () = go (Span<int>([| 9 |])) 3""")>]
+    [<InlineData("self call with a span read through a byref", "call", "7001", """
+let rec go (s: Span<int>) (n: int) : int =
+    let mutable x = n + 7000
+    if n = 0 then s.[0]
+    else
+        let mutable t = Span<int>(&x)
+        let r = &t
+        go r (n - 1)
+let run () = go (Span<int>([| 9 |])) 3""")>]
+    [<InlineData("self call with a span stored through a byref chosen by if", "call", "7001", """
+let rec go (s: Span<int>) (n: int) : int =
+    let mutable x = n + 7000
+    let mutable t = s
+    let mutable u = s
+    if n = 0 then s.[0]
+    else
+        let r = if n > 0 then &t else &u
+        r <- Span<int>(&x)
+        go t (n - 1)
+let run () = go (Span<int>([| 9 |])) 3""")>]
+    [<InlineData("self call with a span stored through a byref after a side effect", "call", "7001", """
+let mutable count = 0
+let rec go (s: Span<int>) (n: int) : int =
+    let mutable x = n + 7000
+    let mutable t = s
+    if n = 0 then s.[0]
+    else
+        let r = (count <- count + 1; &t)
+        r <- Span<int>(&x)
+        go t (n - 1)
+let run () = go (Span<int>([| 9 |])) 3""")>]
+    [<InlineData("loop passing an int read through a byref to a field", "loop", "9", """
+let rec go (s: Span<int>) (n: int) : int =
+    let mutable x = n
+    let mutable h = Holder(Span<int>(&x))
+    h.N <- n - 1
+    let r = &h.N
+    if n = 0 then s.[0] else go s r
+let run () = go (Span<int>([| 9 |])) 1000000""")>]
+    [<InlineData("self call with a span from an extension member", "call", "7001", """
+type Span<'T> with
+    [<MethodImpl(MethodImplOptions.NoInlining)>]
+    member s.Me = s
+let rec go (s: Span<int>) (n: int) : int =
+    let mutable x = n + 7000
+    if n = 0 then s.[0]
+    else
+        let t = Span<int>(&x)
+        go t.Me (n - 1)
+let run () = go (Span<int>([| 9 |])) 3""")>]
+    [<InlineData("loop passing a span from an extension member", "loop", "9", """
+type Span<'T> with
+    [<MethodImpl(MethodImplOptions.NoInlining)>]
+    member s.Me = s
+let rec go (s: Span<int>) (n: int) : int =
+    if n = 0 then s.[0] else go s.Me (n - 1)
+let run () = go (Span<int>([| 9 |])) 1000000""")>]
+    [<InlineData("loop with a side effect before the argument", "loop", "9", """
+let mutable count = 0
+let rec go (s: Span<int>) (n: int) : int =
+    if n = 0 then s.[0] else go (count <- count + 1; s.Slice 0) (n - 1)
+let run () = go (Span<int>([| 9 |])) 1000000""")>]
+    [<InlineData("loop passing a struct's field", "loop", "9", """
+let rec go (s: Span<int>) (n: int) : int =
+    let mutable h = Holder(s)
+    h.Sp <- s.Slice 0
+    if n = 0 then s.[0] else go h.Sp (n - 1)
+let run () = go (Span<int>([| 9 |])) 1000000""")>]
+    [<InlineData("loop passing a record's field", "loop", "9", """
+let rec go (s: Span<int>) (n: int) : int =
+    let h = { R = s; Tag = n }
+    if n = 0 then s.[0] else go h.R (n - 1)
+let run () = go (Span<int>([| 9 |])) 1000000""")>]
+    [<InlineData("loop storing through a byref", "loop", "9", """
+let rec go (s: Span<int>) (n: int) : int =
+    let mutable t = s
+    let r = &t
+    r <- s.Slice 0
+    if n = 0 then s.[0] else go r (n - 1)
+let run () = go (Span<int>([| 9 |])) 1000000""")>]
+    [<InlineData("self call with the address of a span", "call", "1", """
+let rec go (r: byref<Span<int>>) (n: int) : int =
+    let mutable t = Span<int>([| n |])
+    if n = 0 then r.[0] else go &t (n - 1)
+let run () =
+    let mutable s = Span<int>([| 9 |])
+    go &s 3""")>]
+    [<InlineData("loop slicing a span next to a span over a local", "loop", "1000000", """
+let bump (s: Span<int>) : unit = s.[0] <- s.[0] + 1
+let rec go (s: Span<int>) (acc: int) : int =
+    if s.IsEmpty then acc
+    else
+        let mutable x = s.[0]
+        bump (Span<int>(&x))
+        go (s.Slice 1) (acc + x)
+let run () = go (Span<int>(Array.zeroCreate<int> 1000000)) 0""")>]
     [<InlineData("loop passing a bool an IL method made from &d", "loop", "1", """
 let rec go (n: int) (ok: bool) : int =
     let mutable d = 0
@@ -558,3 +763,39 @@ let run () = even (String('a', 1000000).AsSpan())""")>]
         | _ -> result |> verifyILPresent [ "tail." ]
 
         result |> run |> shouldSucceed |> verifyOutput (expected + "\n") |> ignore
+
+    // The fields of a C# struct are read and written by IL instructions in the typed tree
+    [<TheoryForNETCOREAPP>]
+    [<InlineData("read", "let h = CsHolder(Span<int>(&x))\n        go h.S (n - 1)")>]
+    [<InlineData("read of a readonly field", "let h = CsHolder(Span<int>(&x))\n        go h.R (n - 1)")>]
+    [<InlineData("write through a byref", "let mutable h = CsHolder(s)\n        let r = &h.S\n        r <- Span<int>(&x)\n        go h.S (n - 1)")>]
+    [<InlineData("write", "let mutable h = CsHolder(s)\n        h.S <- Span<int>(&x)\n        go h.S (n - 1)")>]
+    let ``No loop with a span over a local in a field of a C# struct`` (_case: string) (body: string) =
+        let csLib =
+            CSharp """
+using System;
+public ref struct CsHolder { public Span<int> S; public readonly Span<int> R; public CsHolder(Span<int> s) { S = s; R = s; } }"""
+            |> withCSharpLanguageVersion CSharpLanguageVersion.Preview
+            |> withName "CsLib"
+
+        FSharp $"""
+module TailCallCSharpField
+open System
+let rec go (s: Span<int>) (n: int) : int =
+    let mutable x = n + 7000
+    if n = 0 then s.[0]
+    else
+        {body}
+[<EntryPoint>]
+let main _ =
+    printfn "%%d" (go (Span<int>([| 9 |])) 3)
+    0
+"""
+        |> withReferences [ csLib ]
+        |> asExe
+        |> ignoreWarnings
+        |> withOptions [ "--optimize+"; "--tailcalls+" ]
+        |> compileExeAndRun
+        |> shouldSucceed
+        |> verifyOutput "7001\n"
+        |> ignore

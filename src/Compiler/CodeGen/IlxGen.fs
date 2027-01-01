@@ -128,17 +128,44 @@ let rec IsILTypeByref inp =
     | ILType.Modified(_, _, nestedTy) -> IsILTypeByref nestedTy
     | _ -> false
 
+/// The locals that hold the address of a local, and the locals that each byref local points into
+type AddressHolders() =
+    member val Holders = HashSet<Stamp>()
+    member val Targets = Dictionary<Stamp, Stamp list>()
+
+    /// The locals that a byref-typed expression points into, as far as they are known
+    member holders.TargetsOf expr =
+        match stripDebugPoints expr with
+        | Expr.Op(TOp.LValueOp(LAddrOf _, vref), _, _, _) -> [ vref.Stamp ]
+        | Expr.Op((TOp.ValFieldGetAddr _ | TOp.ILAsm([ I_ldflda _ ], _)), _, [ objAddr ], _) -> holders.TargetsOf objAddr
+        | Expr.Val(vref, _, _) ->
+            match holders.Targets.TryGetValue vref.Stamp with
+            | true, targets -> targets
+            | _ -> []
+        | Expr.Match(_, _, _, targets, _, _) ->
+            List.ofArray targets
+            |> List.collect (fun (TTarget(_, body, _)) -> holders.TargetsOf body)
+            |> List.distinct
+        | Expr.Sequential(_, expr2, NormalSeq, _) -> holders.TargetsOf expr2
+        | _ -> []
+
 /// Does a call argument hold the address of a local or parameter of the method being generated, or of a field of one
 /// that is a struct: '&x', '&x.F', or a byref-like
 /// value that a constructor or method makes from '&x' given as an argument (not as its receiver), as in 'Span<int>(&x)'
 /// or its conversion to a ReadOnlySpan?
 /// A 'tail.' call permits the runtime to discard the frame that address points into, and a self call compiled as a
 /// branch reuses it. A made value counts even if its maker did not keep the address: the call site cannot tell.
-let ArgHoldsAddressOfLocal g (arg: Expr) =
+/// The 'holders' are the locals bound to such a value.
+let ArgHoldsAddressOfLocal g (holders: AddressHolders) (arg: Expr) =
     let isAddressOfLocal expr =
         match stripDebugPoints expr with
         | Expr.Op(TOp.LValueOp(LAddrOf _, vref), _, _, _) -> not vref.IsCompiledAsTopLevel
+        | Expr.Val(vref, _, _) -> holders.Holders.Contains vref.Stamp
         | _ -> false
+
+    // Does the value that a byref points at hold such an address? The byref itself does not count.
+    let targetHoldsAddress byref =
+        holders.TargetsOf byref |> List.exists holders.Holders.Contains
 
     // The elements of a tuple are the arguments of an F# method that takes its arguments tupled
     let untupled args =
@@ -152,21 +179,29 @@ let ArgHoldsAddressOfLocal g (arg: Expr) =
         isAddressOfLocal expr
         || match stripDebugPoints expr with
            | Expr.Op(TOp.ILCall(_, _, _, isCtor, _, _, _, ilMethRef, _, _, _), _, args, m) as e when isByrefLikeTy g m (tyOfExpr g e) ->
-               let args =
-                   match args with
-                   | _receiver :: rest when ilMethRef.CallingConv.IsInstance && not isCtor -> rest
-                   | _ -> args
-
-               List.exists holdsAddressOfLocal args
+               // A member can return what its receiver holds, but is taken not to return the receiver's own address
+               match args with
+               | receiver :: rest when ilMethRef.CallingConv.IsInstance && not isCtor ->
+                   targetHoldsAddress receiver || List.exists holdsAddressOfLocal rest
+               | _ -> List.exists holdsAddressOfLocal args
            | Expr.App(f, _, _, args, m) as e when isByrefLikeTy g m (tyOfExpr g e) ->
-               let args =
-                   match stripDebugPoints f, args with
-                   | Expr.Val(vref, _, _), _receiver :: rest when vref.IsInstanceMember -> rest
-                   | _ -> args
-
-               untupled args |> List.exists holdsAddressOfLocal
+               match stripDebugPoints f, args with
+               // An extension member can get its receiver by value: then it is an argument like the others
+               | Expr.Val(vref, _, _), receiver :: rest when vref.IsInstanceMember && isByrefTy g (tyOfExpr g receiver) ->
+                   targetHoldsAddress receiver || untupled rest |> List.exists holdsAddressOfLocal
+               | _ -> untupled args |> List.exists holdsAddressOfLocal
            // The address of a field of a struct, given the address of the struct
            | Expr.Op((TOp.ValFieldGetAddr _ | TOp.ILAsm([ I_ldflda _ ], _)), _, [ objAddr ], _) -> holdsAddressOfLocal objAddr
+           | Expr.Let(bind, body, m, _) as e when isByrefLikeTy g m (tyOfExpr g e) ->
+               holdsAddressOfLocal bind.Expr || holdsAddressOfLocal body
+           | Expr.Match(_, _, _, targets, _, _) -> targets |> Array.exists (fun (TTarget(_, body, _)) -> holdsAddressOfLocal body)
+           | Expr.Sequential(_, expr2, NormalSeq, _) -> holdsAddressOfLocal expr2
+           | Expr.Op(TOp.Recd _, _, fields, m) as e when isByrefLikeTy g m (tyOfExpr g e) -> List.exists holdsAddressOfLocal fields
+           // A byref-like field, given the address of the struct
+           | Expr.Op((TOp.ValFieldGet _ | TOp.ILAsm(I_ldfld _ :: _, _)), _, [ objAddr ], m) as e when isByrefLikeTy g m (tyOfExpr g e) ->
+               targetHoldsAddress objAddr
+           | Expr.Op(TOp.LValueOp(LByrefGet, vref), _, _, m) as e when isByrefLikeTy g m (tyOfExpr g e) ->
+               targetHoldsAddress (exprForValRef m vref)
            | _ -> false
 
     untupled [ arg ] |> List.exists holdsAddressOfLocal
@@ -3028,6 +3063,23 @@ type CodeGenBuffer(m: range, mgbuf: AssemblyBuilder, methodName, alreadyUsedArgs
 
     member _.HasStackAllocatedLocals() = hasStackAllocatedLocals
 
+    member val AddressHolders = AddressHolders()
+
+    member cgbuf.RecordAddressHolder(g, v: Val, e) =
+        if isByrefLikeTy g v.Range v.Type then
+            if ArgHoldsAddressOfLocal g cgbuf.AddressHolders e then
+                cgbuf.AddressHolders.Holders.Add v.Stamp |> ignore
+
+            if isByrefTy g v.Type then
+                cgbuf.AddressHolders.Targets[v.Stamp] <- cgbuf.AddressHolders.TargetsOf e
+
+    /// A store of 'e' through a byref, or into a field of the struct that the byref points at
+    member cgbuf.RecordAddressStore(g, byref, e) =
+        let targets = cgbuf.AddressHolders.TargetsOf byref
+
+        if not targets.IsEmpty && ArgHoldsAddressOfLocal g cgbuf.AddressHolders e then
+            cgbuf.AddressHolders.Holders.UnionWith targets
+
     member _.Close() =
 
         let instrs = codebuf.ToArray()
@@ -4464,6 +4516,7 @@ and GenGetRecdField cenv cgbuf eenv (e, f, tyargs, m) sequel =
     GenSequel cenv eenv.cloc cgbuf sequel
 
 and GenSetRecdField cenv cgbuf eenv (e1, f, tyargs, e2, m) sequel =
+    cgbuf.RecordAddressStore(cenv.g, e1, e2)
     GenExpr cenv cgbuf eenv e1 Continue
     GenStateMachineByrefThisDeref cenv cgbuf eenv (e1, f, tyargs, m)
     GenExpr cenv cgbuf eenv e2 Continue
@@ -4649,7 +4702,7 @@ and GenWitnessArgs cenv cgbuf eenv m tps tyargs =
             | Choice1Of2 traitInfo -> GenWitnessArgFromTraitInfo cenv cgbuf eenv m traitInfo
             | Choice2Of2 arg -> GenExpr cenv cgbuf eenv arg Continue
 
-and IsBranchTailcall (cenv: cenv) eenv (v: ValRef, tyargs, curriedArgs: _ list) sequel =
+and IsBranchTailcall (cenv: cenv) (cgbuf: CodeGenBuffer) eenv (v: ValRef, tyargs, curriedArgs: _ list) sequel =
     let g = cenv.g
 
     match ListAssoc.tryFind g.valRefEq v eenv.innerVals with
@@ -4670,7 +4723,7 @@ and IsBranchTailcall (cenv: cenv) eenv (v: ValRef, tyargs, curriedArgs: _ list) 
          arityInfo.Length = curriedArgs.Length)
         &&
         // a branch reuses this frame, so no argument may hold the address of one of its locals
-        not (curriedArgs |> List.exists (ArgHoldsAddressOfLocal g))
+        not (curriedArgs |> List.exists (ArgHoldsAddressOfLocal g cgbuf.AddressHolders))
         &&
         // no tailcall out of exception handler, etc.
         (match sequelIgnoringEndScopesAndDiscard sequel with
@@ -4686,7 +4739,7 @@ and GenApp (cenv: cenv) cgbuf eenv (f, fty, tyargs, curriedArgs, m) sequel =
     // Look for tailcall to turn into branch
     | Expr.Val(v, _, _), _, _ when
         cenv.options.localOptimizationsEnabled
-        && IsBranchTailcall cenv eenv (v, tyargs, curriedArgs) sequel
+        && IsBranchTailcall cenv cgbuf eenv (v, tyargs, curriedArgs) sequel
         ->
         let kind, mark = ListAssoc.find g.valRefEq v eenv.innerVals // already checked above in when guard
 
@@ -4886,11 +4939,11 @@ and GenApp (cenv: cenv) cgbuf eenv (f, fty, tyargs, curriedArgs, m) sequel =
 
                     let hasByrefArg =
                         mspec.FormalArgTypes |> List.exists IsILTypeByref
-                        || nowArgs |> List.exists (ArgHoldsAddressOfLocal g)
+                        || nowArgs |> List.exists (ArgHoldsAddressOfLocal g cgbuf.AddressHolders)
 
                     let makesNoCriticalTailcalls =
                         vref.MakesNoCriticalTailcalls
-                        && not (IsBranchTailcall cenv eenv (vref, tyargs, curriedArgs) sequel)
+                        && not (IsBranchTailcall cenv cgbuf eenv (vref, tyargs, curriedArgs) sequel)
 
                     let hasStructObjArg = (boxity = AsValue) && takesInstanceArg
 
@@ -5746,6 +5799,10 @@ and GenWhileLoop cenv cgbuf eenv (spWhile, condExpr, bodyExpr, m) sequel =
 and GenAsmCode cenv cgbuf eenv (il, tyargs, args, returnTys, m) sequel =
     let g = cenv.g
 
+    match il, args with
+    | [ I_stfld _ ], [ obj; value ] -> cgbuf.RecordAddressStore(g, obj, value)
+    | _ -> ()
+
     if
         eenv.inRuntimeAsyncMethod
         && not eenv.inInlineMethod
@@ -6031,7 +6088,7 @@ and GenILCall
     =
     let hasByrefArg =
         ilMethRef.ArgTypes |> List.exists IsILTypeByref
-        || argExprs |> List.exists (ArgHoldsAddressOfLocal cenv.g)
+        || argExprs |> List.exists (ArgHoldsAddressOfLocal cenv.g cgbuf.AddressHolders)
 
     let isSuperInit =
         match valUseFlags with
@@ -6276,6 +6333,7 @@ and GenGetByref cenv cgbuf eenv (v: ValRef, m) sequel =
     GenSequel cenv eenv.cloc cgbuf sequel
 
 and GenSetByref cenv cgbuf eenv (v: ValRef, e, m) sequel =
+    cgbuf.RecordAddressStore(cenv.g, exprForValRef m v, e)
     GenGetLocalVRef cenv cgbuf eenv m v None
     GenExpr cenv cgbuf eenv e Continue
     let ilTy = GenType cenv m eenv.tyenv (destByrefTy cenv.g v.Type)
@@ -9583,6 +9641,7 @@ and ComputeMethodAccessRestrictedBySig eenv vspec =
 and GenBindingAfterDebugPoint cenv cgbuf eenv bind isStateVar startMarkOpt =
     let g = cenv.g
     let (TBind(vspec, rhsExpr, _)) = bind
+    cgbuf.RecordAddressHolder(g, vspec, rhsExpr)
 
     // Record the closed reflection definition if publishing
     // There is no real reason we're doing this so late in the day
@@ -10964,6 +11023,7 @@ and GenBindings cenv cgbuf eenv binds stateVarFlagsOpt =
 
 and GenSetVal cenv cgbuf eenv (vref, e, m) sequel =
     let storage = StorageForValRef m vref eenv
+    cgbuf.RecordAddressHolder(cenv.g, vref.Deref, e)
     GetStoreValCtxt cgbuf eenv vref.Deref
     GenExpr cenv cgbuf eenv e Continue
     GenSetStorage vref.Range cgbuf storage
