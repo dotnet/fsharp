@@ -306,3 +306,11 @@ module internal IncrementalBuild =
 
     /// Used for unit testing. Causes all steps of underlying incremental graph evaluation to cancel
     val LocallyInjectCancellationFault: unit -> IDisposable
+
+    /// Runs the computation while holding the lock that enter takes.
+    /// The lock is released even when cancellation lands right after enter has taken it.
+    val withLock:
+        enter: (Threading.CancellationToken -> Threading.Tasks.Task) ->
+        release: (unit -> unit) ->
+        computation: Async<'T> ->
+            Async<'T>
