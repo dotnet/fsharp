@@ -114,12 +114,18 @@ type NavigableContainer =
     member Name: string
 
 type NavigableItem =
-    { Name: string
-      NeedsBackticks: bool
-      Range: range
-      IsSignature: bool
-      Kind: NavigableItemKind
-      Container: NavigableContainer }
+    {
+        Name: string
+        NeedsBackticks: bool
+        Range: range
+        IsSignature: bool
+        Kind: NavigableItemKind
+        Container: NavigableContainer
+        /// Curried and tupled arguments of the compiled method, without the instance and without a solitary unit
+        /// argument: what C# and VB count to order equally good Navigate To matches.
+        ParameterCount: int
+        TypeParameterCount: int
+    }
 
 [<RequireQualifiedAccess>]
 module public NavigateTo =
