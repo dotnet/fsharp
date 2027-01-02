@@ -8165,12 +8165,24 @@ and GenDelegateExpr cenv cgbuf eenvouter expr (TObjExprMethod(slotsig, _attribs,
         | [ _ ], [] -> true
         | _ -> false
 
+    let struct (isRuntimeAsync, isRuntimeAsyncUnit, body) =
+        GetRuntimeAsyncMethodBody g body
+
+    if isRuntimeAsync then
+        checkLanguageFeatureError g.langVersion LanguageFeature.RuntimeAsync m
+        // The parameters are free in the body, so this also rejects a byref parameter.
+        CheckRuntimeAsyncFreeLocals g body
+
+    // This can wrap the body in a binding, so the marker must be unwrapped first.
     let tmvs, body = BindUnitVars g (tmvs, invokeParamInfos, body)
 
     // Point the delegate directly at a recognized transparent-forwarding target instead of generating an
     // intermediate closure; anything unmatched falls back to the closure path below.
     let directDelegateTarget =
-        if not (g.langVersion.SupportsFeature LanguageFeature.DirectDelegateConstruction) then
+        // The unwrapped body of a runtime-async method returns the result and not the task.
+        if isRuntimeAsync then
+            None
+        elif not (g.langVersion.SupportsFeature LanguageFeature.DirectDelegateConstruction) then
             None
         elif
             not cenv.options.localOptimizationsEnabled
@@ -8350,14 +8362,14 @@ and GenDelegateExpr cenv cgbuf eenvouter expr (TObjExprMethod(slotsig, _attribs,
             CodeGenMethodForExpr
                 cenv
                 cgbuf.mgbuf
-                false
+                isRuntimeAsync
                 ([],
                  delegeeMethName,
                  envForDelegeeMeth,
                  1,
                  None,
                  body,
-                 (if slotSigHasVoidReturnTy slotsig then
+                 (if isRuntimeAsyncUnit || slotSigHasVoidReturnTy slotsig then
                       discardAndReturnVoid
                   else
                       Return))
@@ -8373,6 +8385,7 @@ and GenDelegateExpr cenv cgbuf eenvouter expr (TObjExprMethod(slotsig, _attribs,
                 ilDelegeeRet,
                 MethodBody.IL(InterruptibleLazy.FromValue ilMethodBody)
             )
+            |> _.WithAsync(isRuntimeAsync)
 
         let delegeeCtorMeth =
             mkILSimpleStorageCtor (

@@ -1845,6 +1845,79 @@ let main _ =
 
         result |> withMetadataReader (fun md -> Assert.Equal<string list>([ "branch.Invoke" ], runtimeAsyncMethodNames md))
 
+    [<InlineData(false)>]
+    [<InlineData(true)>]
+    [<Theory>]
+    let ``runtime async delegate methods are runtime-async`` (optimize: bool) =
+        let result =
+            FSharp """
+module RuntimeAsyncDelegateMethodTest
+
+open System
+open System.Runtime.CompilerServices
+open System.Threading.Tasks
+open Microsoft.FSharp.Core.CompilerServices.StateMachineHelpers
+
+let inline pause () = AsyncHelpers.UnsafeAwaitAwaiter(Task.Yield().GetAwaiter())
+let run (work: Task<'T>) = work.WaitAsync(TimeSpan.FromSeconds 30.).GetAwaiter().GetResult()
+let check name actual expected = if actual <> expected then failwith $"{name}: {actual} <> {expected}"
+
+let taskValue () = Func<int, Task<int>>(fun x -> __runtimeAsyncReturn (pause (); x + 1))
+let valueTaskValue () = Func<int, int, ValueTask<int>>(fun x y -> __runtimeAsyncReturnValueTask (pause (); x * y))
+let taskUnit () = Func<int ref, Task>(fun r -> __runtimeAsyncReturnUnit (pause (); r.Value <- 3))
+let valueTaskUnit () = Func<int ref, ValueTask>(fun r -> __runtimeAsyncReturnValueTaskUnit (pause (); r.Value <- 4))
+let noArgs () = Func<Task<int>>(fun () -> __runtimeAsyncReturn (pause (); 5))
+let generic (value: 'T) = Func<'U, Task<struct ('T * 'U)>>(fun other -> __runtimeAsyncReturn (pause (); struct (value, other)))
+
+// A delegate can point directly to Math.Abs only if it returns an int.
+let call () = Func<int, Task<int>>(fun x -> __runtimeAsyncReturn (Math.Abs x))
+
+let mutableCapture () =
+    let mutable count = 0
+    let step = Func<int, Task<int>>(fun x -> __runtimeAsyncReturn (count <- count + x; pause (); count <- count + x; count))
+    count <- 10
+    let result = run (step.Invoke 1)
+    count <- count + 1
+    result, count
+
+// The marker is only a part of the body, so a closure holds it.
+let branch () = Func<int, Task<int>>(fun x -> if x = 0 then Task.FromResult 7 else __runtimeAsyncReturn (pause (); x))
+
+[<EntryPoint>]
+let main _ =
+    let cell = ref 0
+    check "taskValue" (run (taskValue().Invoke 1)) 2
+    check "valueTaskValue" (run (valueTaskValue().Invoke(2, 3).AsTask())) 6
+    taskUnit().Invoke(cell).Wait()
+    check "taskUnit" cell.Value 3
+    valueTaskUnit().Invoke(cell).AsTask().Wait()
+    check "valueTaskUnit" cell.Value 4
+    check "noArgs" (run (noArgs().Invoke())) 5
+    check "generic" (run ((generic "a").Invoke 1)) (struct ("a", 1))
+    check "call" (run (call().Invoke -8)) 8
+    check "mutableCapture" (mutableCapture ()) (12, 13)
+    check "branch" (run (branch().Invoke 0), run (branch().Invoke 9)) (7, 9)
+    0
+"""
+            |> withLangVersionPreview
+            |> withFSharpCoreShippedNet
+            |> withOptimization optimize
+            |> compileExeAndRun
+            |> shouldSucceed
+
+        result |> withMetadataReader (fun md ->
+            let invokeMethods =
+                [ for handle in md.MethodDefinitions do
+                    let method = md.GetMethodDefinition handle
+                    if md.GetString method.Name = "Invoke" then
+                        let typeName = md.GetString (md.GetTypeDefinition(method.GetDeclaringType()).Name)
+                        typeName.Split('@')[0], int method.ImplAttributes &&& 0x2000 <> 0 ]
+
+            Assert.Equal<(string * bool) list>(
+                [ "branch", false; "branch", true; "call", true; "generic", true; "noArgs", true; "step", true
+                  "taskUnit", true; "taskValue", true; "valueTaskUnit", true; "valueTaskValue", true ],
+                List.sort invokeMethods))
+
     [<Theory>]
     [<InlineData(406, "let f () = { new IByref with member _.M x = __runtimeAsyncReturn (x + 1) }")>]
     [<InlineData(3919, "let f () = { new IByref with member _.M x = __runtimeAsyncReturn (AsyncHelpers.Await(Task.Delay 1); x) }")>]
@@ -1855,7 +1928,9 @@ let main _ =
     [<InlineData(3919, "let f () = { new IInt with member _.M x = __runtimeAsyncReturn (let s = Span<int>([| x |]) in AsyncHelpers.Await(Task.Delay 1); s.Length) }")>]
     [<InlineData(3920, "let f () = { new IInt with member _.M x = __runtimeAsyncReturn (let p = NativePtr.stackalloc<int> 1 in NativePtr.write p x; NativePtr.read p) }")>]
     [<InlineData(3918, "let f (t: Task<int>) = { new IInt with member _.M x = let v = AsyncHelpers.Await t in __runtimeAsyncReturn (x + v) }")>]
-    let ``runtime async restrictions apply to object expression methods`` (errorCode: int, declaration: string) =
+    [<InlineData(406, "let f () = ByrefDelegate(fun x -> __runtimeAsyncReturn (x + 1))")>]
+    [<InlineData(3920, "let f () = Func<int, Task<int>>(fun x -> __runtimeAsyncReturn (let p = NativePtr.stackalloc<int> 1 in NativePtr.write p x; NativePtr.read p))")>]
+    let ``runtime async restrictions apply to object expression and delegate methods`` (errorCode: int, declaration: string) =
         FSharp $"""
 module RuntimeAsyncObjectRestrictionsTest
 
@@ -1868,6 +1943,7 @@ open Microsoft.FSharp.NativeInterop
 type IByref = abstract M: byref<int> -> Task<int>
 type ISpan = abstract M: Span<int> -> Task<int>
 type IInt = abstract M: int -> Task<int>
+type ByrefDelegate = delegate of byref<int> -> Task<int>
 
 {declaration}
 """

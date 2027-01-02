@@ -285,7 +285,7 @@ Callback capture analysis uses the guarded free-variable collector.
 
 ## Code generation
 
-`IlxGen.fs` recognises the return-marker family in four placements through the
+`IlxGen.fs` recognises the return-marker family in five placements through the
 shared runtime-async boundary contract, which strips `DebugPoint` wrappers:
 
 1. **Method body** (`GenMethodForBinding`): the marker is unwrapped from the
@@ -304,7 +304,11 @@ shared runtime-async boundary contract, which strips `DebugPoint` wrappers:
    override. A captured byref or byref-like value, and a byref or byref-like
    parameter that the body uses, give FS0406. A class override permits such a
    parameter before the first suspension.
-4. **Any other expression position** (`GenRuntimeAsyncReturnAsStartedTask`), e.g.
+4. **Delegate body** (`GenDelegateExpr`): the generated `Invoke` method is the
+   runtime-async method. The rules for byref and byref-like values are the same
+   as for an object-expression method. Such a delegate never points directly to
+   a method that the body calls.
+5. **Any other expression position** (`GenRuntimeAsyncReturnAsStartedTask`), e.g.
    a `let`-bound value initializer: the marker application is wrapped in a
    fresh `fun () -> ...` lambda that is immediately applied to `unit` and
    regenerated. The lambda flows through the closure path (2), producing a
@@ -313,13 +317,13 @@ shared runtime-async boundary contract, which strips `DebugPoint` wrappers:
    emits a closure plus an indirect call); see the comment at
    `GenRuntimeAsyncReturnAsStartedTask`.
 
-Named methods, closures, object-expression methods, and sequence methods share
+Named methods, closures, object-expression methods, delegates, and sequence methods share
 marker unwrapping and unit-return classification. Both closure emission paths also share captured
 value validation, runtime-async environment setup, and IL-body marking.
 
 A marker that ends up wrapped in anything other than `DebugPoint` at the top
 of a method or closure body is not detected there, but still reaches the
-catch-all case (4), so compilation stays correct — the cost is an extra
+catch-all case (5), so compilation stays correct — the cost is an extra
 nested runtime-async helper method rather than marking the enclosing method
 directly.
 
@@ -345,7 +349,7 @@ logical frames after a continuation cannot be repaired by inventing F# state
 machine metadata; such cases must be validated against the target runtime and
 tracked with the runtime/debugger implementation.
 
-Case (4) re-homes the marker argument into a compiler-synthesized closure
+Case (5) re-homes the marker argument into a compiler-synthesized closure
 during code generation, *after* `LowerLocalMutables` has run. Without special
 handling, mutable locals used both in that body and in the enclosing scope
 would be copied into the closure by value, silently disconnecting the two
