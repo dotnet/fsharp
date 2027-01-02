@@ -96,9 +96,9 @@ and IProjectReference =
     /// The project is not actually built, nor are any assemblies read, but the timestamps for each dependent file
     /// are read via the FileSystem.  If the files don't exist, then a default timestamp is used.
     ///
-    /// The operation returns None only if it is not possible to create an IncrementalBuilder for the project at all, e.g. if there
+    /// The operation returns ValueNone only if it is not possible to create an IncrementalBuilder for the project at all, e.g. if there
     /// are fatal errors in the options for the project.
-    abstract TryGetLogicalTimeStamp: cache: TimeStampCache -> DateTime option
+    abstract TryGetLogicalTimeStamp: cache: TimeStampCache -> DateTime voption
 
 type AssemblyReference =
     | AssemblyReference of range: range * text: string * projectReference: IProjectReference option

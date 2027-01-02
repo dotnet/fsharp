@@ -841,7 +841,7 @@ type internal TransparentCompiler
 
                             member x.TryGetLogicalTimeStamp(cache) =
                                 // TODO:
-                                None
+                                ValueNone
 
                             member x.FileName = nm
                         }
@@ -863,7 +863,7 @@ type internal TransparentCompiler
                             }
                             |> Cancellable.toAsync
 
-                        member x.TryGetLogicalTimeStamp _ = getStamp () |> Some
+                        member x.TryGetLogicalTimeStamp _ = getStamp () |> ValueSome
                         member x.FileName = delayedReader.OutputFile
                     }
 
@@ -878,7 +878,7 @@ type internal TransparentCompiler
                             }
                             |> Cancellable.toAsync
 
-                        member x.TryGetLogicalTimeStamp _ = getStamp () |> Some
+                        member x.TryGetLogicalTimeStamp _ = getStamp () |> ValueSome
                         member x.FileName = nm
                     }
         ]

@@ -19,12 +19,14 @@ open Xunit
 
 #nowarn "57"
 
-/// Projects whose sources live in memory and reach a private checker through DocumentSource.Custom, so that a change is
-/// seen only after NotifyFileChanged. Counts the builders created for these projects and for no others.
-type private Workspace(?useTransparentCompiler: bool, ?projectCacheSize: int) =
+/// Projects whose changes a private checker sees only after NotifyFileChanged: the sources live in memory and reach it
+/// through DocumentSource.Custom, or are files that always have the same time. Counts the builders created for these
+/// projects and for no others.
+type private Workspace([<Struct>] ?useTransparentCompiler: bool, [<Struct>] ?projectCacheSize: int, [<Struct>] ?onDisk: bool) =
     // Unique, so the project names are too: tests running in parallel share the process and the activity source
     let directory = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName())
     let sources = ConcurrentDictionary<string, string>(StringComparer.Ordinal)
+    let onDisk = defaultValueArg onDisk false
     let created = ConcurrentQueue<string>()
 
     let listener =
@@ -43,17 +45,20 @@ type private Workspace(?useTransparentCompiler: bool, ?projectCacheSize: int) =
 
     let checker =
         FSharpChecker.Create(
-            ?useTransparentCompiler = useTransparentCompiler,
-            ?projectCacheSize = projectCacheSize,
+            ?useTransparentCompiler = ValueOption.toOption useTransparentCompiler,
+            ?projectCacheSize = ValueOption.toOption projectCacheSize,
             documentSource =
-                DocumentSource.Custom(fun path ->
-                    async {
-                        do! beforeRead path
+                if onDisk then
+                    DocumentSource.FileSystem
+                else
+                    DocumentSource.Custom(fun path ->
+                        async {
+                            do! beforeRead path
 
-                        match sources.TryGetValue path with
-                        | true, text -> return Some(SourceText.ofString text)
-                        | _ -> return None
-                    })
+                            match sources.TryGetValue path with
+                            | true, text -> return Some(SourceText.ofString text)
+                            | _ -> return None
+                        })
         )
 
     do
@@ -69,14 +74,21 @@ type private Workspace(?useTransparentCompiler: bool, ?projectCacheSize: int) =
 
     member _.Path(name: string) = Path.Combine(directory, name)
 
-    member this.Write(name: string, text: string) = sources[this.Path name] <- text
+    member this.Write(name: string, text: string) =
+        let path = this.Path name
+
+        if onDisk then
+            File.WriteAllText(path, text)
+            File.SetLastWriteTimeUtc(path, DateTime(2020, 1, 1))
+        else
+            sources[path] <- text
 
     /// A project of one file, Name.fs, referencing other projects and assemblies
-    member this.Project(name: string, text: string, ?references: FSharpProjectOptions array, ?assemblies: string array) =
-        let references = defaultArg references [||]
-        let assemblies = defaultArg assemblies [||]
+    member this.Project(name: string, text: string, [<Struct>] ?references: FSharpProjectOptions array, [<Struct>] ?assemblies: string array) =
+        let references = defaultValueArg references [||]
+        let assemblies = defaultValueArg assemblies [||]
         let fileName = this.Path $"{name}.fs"
-        sources[fileName] <- text
+        this.Write($"{name}.fs", text)
 
         let outputOf (options: FSharpProjectOptions) =
             Path.ChangeExtension(options.ProjectFileName, ".dll")
@@ -171,7 +183,7 @@ let ``The next check sees the text of a notified file`` () =
     }
 
 [<Fact>]
-let ``The background parse sees the text of a notified file`` () =
+let ``The background parse reads a notified file once`` () =
     async {
         use workspace = new Workspace()
         let options = workspace.Project("A", "module A\nlet x = 1\n")
@@ -180,8 +192,30 @@ let ``The background parse sees the text of a notified file`` () =
         workspace.Write("A.fs", "module A\nlet x = (\n")
         do! workspace.Checker.NotifyFileChanged(workspace.Path "A.fs", options)
 
-        let! results = workspace.Checker.GetBackgroundParseResultsForFileInProject(workspace.Path "A.fs", options)
-        errorsOf results.Diagnostics |> shouldNotBeEmpty
+        let reads = ConcurrentQueue<string>()
+        workspace.BeforeRead <- fun path -> async { reads.Enqueue path }
+
+        for _ in 1..2 do
+            let! results = workspace.Checker.GetBackgroundParseResultsForFileInProject(workspace.Path "A.fs", options)
+            errorsOf results.Diagnostics |> shouldNotBeEmpty
+
+        let! _ = workspace.Checker.GetBackgroundCheckResultsForFileInProject(workspace.Path "A.fs", options)
+        Assert.Single reads |> shouldEqual (workspace.Path "A.fs")
+    }
+
+[<Fact>]
+let ``The next check sees the text of a notified file on disk whose time is the same`` () =
+    async {
+        use workspace = new Workspace(onDisk = true)
+        let options = workspace.Project("A", "module A\nlet before = 1\n")
+        let! values, _ = check workspace.Checker options
+        values |> shouldEqual [| "before" |]
+
+        workspace.Write("A.fs", "module A\nlet after = 1\n")
+        do! workspace.Checker.NotifyFileChanged(workspace.Path "A.fs", options)
+
+        let! values, _ = check workspace.Checker options
+        values |> shouldEqual [| "after" |]
     }
 
 [<Fact>]
@@ -349,20 +383,23 @@ let ``A check in the middle of a notification does not hide the change from the 
         errors |> shouldBeOnlyAbout "fromB"
     }
 
+/// A references B, whose sources are only in its arguments, as GetProjectOptionsFromCommandLineArgs leaves them
+let private pairFromArguments (workspace: Workspace) =
+    let _, b = pair workspace
+
+    let b =
+        { b with
+            SourceFiles = [||]
+            OtherOptions = [| yield! b.OtherOptions; yield! b.SourceFiles |]
+        }
+
+    workspace.Project("A", "module A\nlet fromA = B.fromB\n", [| b |]), b
+
 [<Fact>]
 let ``A change reaches the project referencing one whose sources are only in its arguments`` () =
     async {
         use workspace = new Workspace()
-        let _, b = pair workspace
-
-        // As GetProjectOptionsFromCommandLineArgs leaves them
-        let b =
-            { b with
-                SourceFiles = [||]
-                OtherOptions = [| yield! b.OtherOptions; yield! b.SourceFiles |]
-            }
-
-        let a = workspace.Project("A", "module A\nlet fromA = B.fromB\n", [| b |])
+        let a, b = pairFromArguments workspace
         let! _, errors = check workspace.Checker a
         errors |> shouldBeEmpty
 
@@ -375,13 +412,9 @@ let ``A change reaches the project referencing one whose sources are only in its
         errors |> shouldBeOnlyAbout "fromB"
     }
 
-[<Fact>]
-let ``A change reaches a project that took the contents of a build dropped in the meantime`` () =
+/// Checks A and drops B while A imports it, so A finds no build of B to take the time from
+let private checkDroppingB (workspace: Workspace) a (b: FSharpProjectOptions) =
     async {
-        use workspace = new Workspace()
-        let a, b = pair workspace
-
-        // B is dropped while A imports it, so A finds no build to take the time from
         workspace.BeforeRead <-
             fun path ->
                 async {
@@ -392,12 +425,91 @@ let ``A change reaches a project that took the contents of a build dropped in th
         let! _, errors = check workspace.Checker a
         errors |> shouldBeEmpty
         workspace.BeforeRead <- fun _ -> async.Return()
+    }
 
+[<Theory>]
+[<InlineData(false)>]
+[<InlineData(true)>]
+let ``A change reaches a project that took the contents of a build dropped in the meantime`` (sourcesInArguments: bool) =
+    async {
+        use workspace = new Workspace()
+
+        let a, b =
+            if sourcesInArguments then
+                pairFromArguments workspace
+            else
+                pair workspace
+
+        do! checkDroppingB workspace a b
         workspace.Write("B.fs", "module B\nlet renamed = 1\n")
         do! workspace.Checker.NotifyFileChanged(workspace.Path "B.fs", b)
 
         let! _, errors = check workspace.Checker a
         errors |> shouldBeOnlyAbout "fromB"
+    }
+
+[<Fact>]
+let ``A change reaches a project through one that has no build`` () =
+    async {
+        use workspace = new Workspace()
+        let c = workspace.Project("C", "module C\nlet value = 1\n")
+        let b = workspace.Project("B", "module B\nlet fromB = C.value\n", [| c |])
+        let a = workspace.Project("A", "module A\nlet fromA: int = B.fromB\n", [| b |])
+
+        do! workspace.Checker.NotifyFileChanged(workspace.Path "B.fs", b)
+        do! checkDroppingB workspace a b
+
+        workspace.Write("C.fs", "module C\nlet value = \"text\"\n")
+        do! workspace.Checker.NotifyFileChanged(workspace.Path "C.fs", c)
+
+        let! _, errors = check workspace.Checker a
+        errors |> shouldBeOnlyAbout "string"
+    }
+
+[<Fact>]
+let ``A change reaches a project while the build of the one it references is being created`` () : Task =
+    task {
+        use workspace = new Workspace()
+        let a, b, c = chain workspace
+        do! checkDroppingB workspace a b
+
+        // Creating the builder of B checks C, so holding the text of C back holds the creation
+        workspace.Checker.ClearCache [| c |]
+        let reading = TaskCompletionSource<unit>()
+        let release = TaskCompletionSource<unit>()
+
+        workspace.BeforeRead <-
+            fun path ->
+                async {
+                    if path = workspace.Path "C.fs" then
+                        reading.TrySetResult() |> ignore
+                        do! Async.AwaitTask release.Task
+                }
+
+        let checkingB = check workspace.Checker b |> Async.StartAsTask
+
+        let checkingA =
+            task {
+                try
+                    let! first = Task.WhenAny(reading.Task, checkingB, Task.Delay(TimeSpan.FromSeconds 30.))
+                    Assert.True(obj.ReferenceEquals(reading.Task, first), "the creation of the builder did not read C")
+
+                    workspace.Write("B.fs", "module B\nlet renamed = C.fromC\n")
+                    do! workspace.Checker.NotifyFileChanged(workspace.Path "B.fs", b)
+
+                    // A stale answer needs no build of B, so it comes before the release
+                    let checkingA = check workspace.Checker a |> Async.StartAsTask
+                    let! _ = Task.WhenAny(checkingA, Task.Delay(TimeSpan.FromSeconds 0.5))
+                    return checkingA
+                finally
+                    release.TrySetResult() |> ignore
+            }
+
+        let! checkingA = checkingA
+        let! _, errors = checkingA
+        errors |> shouldBeOnlyAbout "fromB"
+        let! _ = checkingB
+        ()
     }
 
 [<Fact>]
@@ -421,31 +533,40 @@ let ``A change of a linked file reaches every project that has it`` () =
         errors |> shouldBeOnlyAbout "fromB"
     }
 
+let private textOfSecond = "module Second\nlet y = First.before\n"
+
+/// A project of First.fs and Second.fs, which uses the only value of the first
+let private twoFiles (workspace: Workspace) =
+    let first =
+        workspace.Project("First", "module First\nlet before = 1\n", assemblies = anAssembly)
+
+    workspace.Write("Second.fs", textOfSecond)
+
+    { first with
+        SourceFiles = [| yield! first.SourceFiles; workspace.Path "Second.fs" |]
+    }
+
+let private errorsOfCheck answer =
+    match answer with
+    | FSharpCheckFileAnswer.Succeeded(results: FSharpCheckFileResults) -> errorsOf results.Diagnostics
+    | FSharpCheckFileAnswer.Aborted -> failwith "the check was aborted"
+
+let private checkSecond (workspace: Workspace) options =
+    async {
+        let! _, answer =
+            workspace.Checker.ParseAndCheckFileInProject(workspace.Path "Second.fs", 0, SourceText.ofString textOfSecond, options)
+
+        return errorsOfCheck answer
+    }
+
 [<Fact>]
 let ``A change of an earlier file reaches the check of a later one after the build was dropped`` () =
     async {
         // One build at a time: checking another project drops the build, but not the checks of its files
         use workspace = new Workspace(projectCacheSize = 1)
-        let first =
-            workspace.Project("First", "module First\nlet before = 1\n", assemblies = anAssembly)
+        let options = twoFiles workspace
 
-        let second = workspace.Path "Second.fs"
-        let text = "module Second\nlet y = First.before\n"
-        workspace.Write("Second.fs", text)
-
-        let options =
-            { first with
-                SourceFiles = [| yield! first.SourceFiles; second |]
-            }
-
-        let checkSecond () =
-            async {
-                match! workspace.Checker.ParseAndCheckFileInProject(second, 0, SourceText.ofString text, options) with
-                | _, FSharpCheckFileAnswer.Succeeded results -> return errorsOf results.Diagnostics
-                | _, FSharpCheckFileAnswer.Aborted -> return failwith "the check was aborted"
-            }
-
-        let! errors = checkSecond ()
+        let! errors = checkSecond workspace options
         errors |> shouldBeEmpty
         let! _ = check workspace.Checker (workspace.Project("Other", "module Other\nlet x = 1\n"))
 
@@ -453,6 +574,28 @@ let ``A change of an earlier file reaches the check of a later one after the bui
         do! workspace.Checker.NotifyFileChanged(workspace.Path "First.fs", options)
 
         let! _ = check workspace.Checker options
-        let! errors = checkSecond ()
+        let! errors = checkSecond workspace options
+        errors |> shouldBeOnlyAbout "before"
+    }
+
+[<Fact>]
+let ``A change of an earlier file reaches the check of a later one after a stale check of it`` () =
+    async {
+        use workspace = new Workspace()
+        let options = twoFiles workspace
+        let! _ = check workspace.Checker options
+        let second = workspace.Path "Second.fs"
+        let! parsed = workspace.Checker.GetBackgroundParseResultsForFileInProject(second, options)
+
+        workspace.Write("First.fs", "module First\nlet after = 1\n")
+        do! workspace.Checker.NotifyFileChanged(workspace.Path "First.fs", options)
+
+#nowarn "44"
+        let! stale = workspace.Checker.CheckFileInProjectAllowingStaleCachedResults(parsed, second, 0, textOfSecond, options)
+#warnon "44"
+        stale |> Option.map errorsOfCheck |> shouldEqual (Some [||])
+
+        let! _ = check workspace.Checker options
+        let! errors = checkSecond workspace options
         errors |> shouldBeOnlyAbout "before"
     }

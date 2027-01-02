@@ -269,7 +269,7 @@ type internal IncrementalBuilder =
     /// Await the untyped parse results for a particular slot in the vector of parse results.
     ///
     /// This may be a marginally long-running operation (parses are relatively quick, only one file needs to be parsed)
-    member GetParseResultsForFile: fileName: string -> ParsedInput * range * string * PhasedDiagnostic[]
+    member GetParseResultsForFile: fileName: string -> Async<ParsedInput * range * string * PhasedDiagnostic[]>
 
     /// Create the incremental builder
     static member TryCreateIncrementalBuilderForProjectOptions:
@@ -295,7 +295,8 @@ type internal IncrementalBuilder =
         shareImportedAssemblies: bool *
         captureIdentifiersWhenParsing: bool *
         getSource: (string -> Async<ISourceText option>) option *
-        getChangeTime: (string -> DateTime) voption *
+        useChangeNotifications: bool *
+        getChangeTime: (string -> DateTime) *
         getReferenceStamp: (string -> DateTime) voption ->
             Async<IncrementalBuilder option * FSharpDiagnostic[]>
 

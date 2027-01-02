@@ -5,6 +5,7 @@ open FSharp.Compiler.BuildGraph
 
 open System
 open System.Collections.Concurrent
+open System.Collections.Generic
 open System.Diagnostics
 open System.IO
 open System.Runtime.CompilerServices
@@ -337,7 +338,7 @@ type internal BackgroundCompiler
                             }
                             |> Cancellable.toAsync
 
-                        member x.TryGetLogicalTimeStamp _ = getStamp () |> Some
+                        member x.TryGetLogicalTimeStamp _ = getStamp () |> ValueSome
                         member x.FileName = delayedReader.OutputFile
                     }
 
@@ -352,20 +353,43 @@ type internal BackgroundCompiler
                             }
                             |> Cancellable.toAsync
 
-                        member x.TryGetLogicalTimeStamp _ = getStamp () |> Some
+                        member x.TryGetLogicalTimeStamp _ = getStamp () |> ValueSome
                         member x.FileName = nm
                     }
         ]
 
-    /// When the host last notified of a change to each file, by full path. The builders ask for it at every check, as they would
-    /// ask the file system, so a notification needs no builder and one created later has the change too.
+    /// When the host last notified of a change to each file, by full path, and in each project, by project file. The builders ask
+    /// for it at every check, as they ask the file system, so a notification needs no builder and one created later has the
+    /// change too.
     let changeTimes =
         ConcurrentDictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase)
 
-    let getChangeTime fullPath =
-        match changeTimes.TryGetValue fullPath with
+    let getChangeTime changed =
+        match changeTimes.TryGetValue changed with
         | true, changeTime -> changeTime
         | _ -> DateTime.MinValue
+
+    /// The time of the last change the host notified of in a project without a builder, or in the projects it references
+    let tryGetLastChange options =
+        let visited = HashSet<struct (string * string option)>(HashIdentity.Structural)
+
+        let rec visit last (options: FSharpProjectOptions) =
+            if visited.Add(struct (options.ProjectFileName, options.ProjectId)) then
+                (max last (getChangeTime options.ProjectFileName), options.ReferencedProjects)
+                ||> Array.fold (fun last reference ->
+                    match reference with
+                    | FSharpReferencedProject.FSharpReference(_, options) -> visit last options
+                    | _ -> last)
+            else
+                last
+
+        if changeTimes.IsEmpty then
+            ValueNone
+        else
+            match visit DateTime.MinValue options with
+            | lastChange when lastChange = DateTime.MinValue -> ValueNone
+            // Never the stamp a builder gives: what was taken from a builder is not known to be current without it
+            | lastChange -> ValueSome(lastChange.AddTicks 1L)
 
     /// CreateOneIncrementalBuilder (for background type checking). Note that fsc.fs also
     /// creates an incremental builder used by the command line compiler.
@@ -409,10 +433,8 @@ type internal BackgroundCompiler
                     shareImportedAssemblies,
                     captureIdentifiersWhenParsing,
                     getSource,
-                    (if useChangeNotifications then
-                         ValueSome getChangeTime
-                     else
-                         ValueNone),
+                    useChangeNotifications,
+                    getChangeTime,
                     referenceStampProvider |> ValueOption.ofOption
                 )
 
@@ -682,7 +704,7 @@ type internal BackgroundCompiler
                 let parseTree = EmptyParsedInput(fileName, (false, false))
                 return FSharpParseFileResults(creationDiags, parseTree, true, [||])
             | Some builder ->
-                let parseTree, _, _, parseDiagnostics = builder.GetParseResultsForFile fileName
+                let! parseTree, _, _, parseDiagnostics = builder.GetParseResultsForFile fileName
 
                 let parseDiagnostics =
                     DiagnosticHelpers.CreateDiagnostics(
@@ -988,11 +1010,11 @@ type internal BackgroundCompiler
 
             // Never create a builder here: hosts notify of every change of every file, and creating a builder checks all the
             // projects the project references.
-            if useChangeNotifications then
-                let now = DateTime.UtcNow
+            let now = DateTime.UtcNow
 
+            for changed in [| FileSystem.GetFullPathShim fileName; options.ProjectFileName |] do
                 // Two changes within one tick of the clock are still two changes
-                changeTimes.AddOrUpdate(FileSystem.GetFullPathShim fileName, now, (fun _ last -> max now (last.AddTicks 1L)))
+                changeTimes.AddOrUpdate(changed, now, (fun _ last -> max now (last.AddTicks 1L)))
                 |> ignore
         }
 
@@ -1017,7 +1039,7 @@ type internal BackgroundCompiler
                 let typedResults = FSharpCheckFileResults.MakeEmpty(fileName, creationDiags, true)
                 return (parseResults, typedResults)
             | Some builder ->
-                let parseTree, _, _, parseDiagnostics = builder.GetParseResultsForFile fileName
+                let! parseTree, _, _, parseDiagnostics = builder.GetParseResultsForFile fileName
                 let! tcProj = builder.GetFullCheckResultsAfterFileInProject fileName
 
                 let! tcInfo, tcInfoExtras = tcProj.GetOrComputeTcInfoWithExtras()
@@ -1291,21 +1313,11 @@ type internal BackgroundCompiler
 
     /// Get the timestamp that would be on the output if fully built immediately
     member private _.TryGetLogicalTimeStampForProject(cache, options) =
-        match tryGetBuilderNode options with
-        | Some lazyWork ->
-            match lazyWork.TryPeekValue() with
-            | ValueSome(Some builder, _) -> Some(builder.GetLogicalTimeStampForProject(cache))
-            | _ -> None
-        | _ ->
-            // A referencing project may hold the contents of a builder dropped since, and has to see the changes after that
-            let lastChange =
-                (DateTime.MinValue, options.SourceFiles)
-                ||> Array.fold (fun last sourceFile -> max last (getChangeTime (FileSystem.GetFullPathShim sourceFile)))
-
-            if lastChange > DateTime.MinValue then
-                Some lastChange
-            else
-                None
+        match tryGetBuilderNode options |> Option.map _.TryPeekValue() with
+        | Some(ValueSome(Some builder, _)) -> ValueSome(builder.GetLogicalTimeStampForProject(cache))
+        | Some(ValueSome(None, _)) -> ValueNone
+        // A referencing project may have the contents of a builder dropped since, and has to see the changes after that
+        | _ -> tryGetLastChange options
 
     /// Parse and typecheck the whole project.
     member bc.ParseAndCheckProject(options, userOpName) =
