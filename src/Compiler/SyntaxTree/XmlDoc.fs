@@ -515,8 +515,8 @@ type XmlDocumentationInfo private (tryGetXmlDocument: unit -> XmlDocument option
                     let cacheKey = (xmlFileName, lastWriteTime)
 
                     match cache.TryGet((), cacheKey) with
-                    | Some doc -> Some doc
-                    | _ ->
+                    | ValueSome doc -> Some doc
+                    | ValueNone ->
                         let doc = XmlDocument()
                         use xmlStream = FileSystem.OpenFileForReadShim(xmlFileName)
                         doc.Load(xmlStream)

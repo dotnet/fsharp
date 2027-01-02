@@ -277,8 +277,8 @@ type FSharpChecker
 
         async {
             match braceMatchCache.TryGet(AnyCallerThread, (fileName, hash, options)) with
-            | Some res -> return res
-            | None ->
+            | ValueSome res -> return res
+            | ValueNone ->
                 let! ct = Async.CancellationToken
 
                 let res =

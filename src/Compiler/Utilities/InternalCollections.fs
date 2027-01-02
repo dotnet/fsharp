@@ -4,16 +4,14 @@ namespace Internal.Utilities.Collections
 
 open System
 
-[<StructuralEquality; NoComparison>]
+[<Struct; NoEquality; NoComparison>]
 type internal ValueStrength<'T when 'T: not struct> =
-    | Strong of 'T
-    | Weak of WeakReference<'T>
+    | Strong of strong: 'T
+    | Weak of weak: WeakReference<'T>
 
 type internal AgedLookup<'Token, 'Key, 'Value when 'Value: not struct>(keepStrongly: int, areSimilar, ?requiredToKeep, ?keepMax: int) =
-    /// The list of items stored. Youngest is at the end of the list.
-    /// The choice of order is somewhat arbitrary. If the other way then adding
-    /// items would be O(1) and removing O(N).
-    let mutable refs: ('Key * ValueStrength<'Value>) list = []
+    /// The items stored, the youngest last. Some caches are read without a lock, so an update replaces the array and never changes it.
+    let mutable refs: struct ('Key * ValueStrength<'Value>)[] = [||]
 
     let mutable keepStrongly = keepStrongly
 
@@ -24,129 +22,117 @@ type internal AgedLookup<'Token, 'Key, 'Value when 'Value: not struct>(keepStron
     let mutable keepMax = max keepStrongly keepMax
     let requiredToKeep = defaultArg requiredToKeep (fun _ -> false)
 
-    /// Look up the given key, return <c>None</c> if not found.
-    let TryPeekKeyValueImpl (data, key) =
-        let rec Lookup key =
-            function
-            // Treat a list of key-value pairs as a lookup collection.
-            // This function returns true if two keys are the same according to the predicate
-            // function passed in.
-            | [] -> None
-            | (similarKey, value) :: t ->
-                if areSimilar (key, similarKey) then
-                    Some(similarKey, value)
-                else
-                    Lookup key t
+    /// The value, unless it has been collected.
+    let tryGetValue strength =
+        match strength with
+        | Strong value -> ValueSome value
+        | Weak weakReference ->
+            match weakReference.TryGetTarget() with
+            | true, value -> ValueSome value
+            | _ -> ValueNone
 
-        Lookup key data
+    /// Look up the given key among the first <c>count</c> items, starting with the youngest.
+    let rec TryPeekKeyValueImpl (refs: struct ('Key * ValueStrength<'Value>)[], count, key) =
+        if count = 0 then
+            ValueNone
+        else
+            let index = count - 1
+            let struct (similarKey, strength) = refs[index]
 
-    /// Determines whether a particular key exists.
-    let Exists (data, key) = TryPeekKeyValueImpl(data, key).IsSome
+            match tryGetValue strength with
+            | ValueSome value when areSimilar (key, similarKey) -> ValueSome(struct (index, similarKey, value))
+            | _ -> TryPeekKeyValueImpl(refs, index, key)
 
-    /// Set a particular key's value.
-    let Add (data, key, value) = data @ [ key, value ]
+    /// Leave out the item at the given index and the weak ones that have been collected. The result holds the others.
+    let FilterAndHold (refs: struct ('Key * ValueStrength<'Value>)[], excludedIndex) =
+        let data = ResizeArray(refs.Length + 1)
 
-    /// Promote a particular key value.
-    let Promote (data, key, value) =
-        (data |> List.filter (fun (similarKey, _) -> not (areSimilar (key, similarKey))))
-        @ [ (key, value) ]
+        for index in 0 .. refs.Length - 1 do
+            if index <> excludedIndex then
+                let struct (key, strength) = refs[index]
 
-    /// Remove a particular key value.
-    let RemoveImpl (data, key) =
-        let keep =
-            data |> List.filter (fun (similarKey, _) -> not (areSimilar (key, similarKey)))
+                match tryGetValue strength with
+                | ValueSome value -> data.Add(struct (key, value))
+                | ValueNone -> ()
 
-        keep
+        data
 
-    let TryGetKeyValueImpl (data, key) =
-        match TryPeekKeyValueImpl(data, key) with
-        | Some(similarKey, value) as result ->
-            // If the result existed, move it to the end of the list (more likely to keep it)
-            result, Promote(data, similarKey, value)
-        | None -> None, data
-
-    /// Remove weak entries from the list that have been collected.
-    let FilterAndHold (tok: 'Token) =
+    /// Hold all the items but those similar to the key.
+    let RemoveImpl (tok: 'Token, key) =
         ignore tok // reading 'refs' requires a token
+        let data = FilterAndHold(refs, -1)
 
-        [
-            for key, value in refs do
-                match value with
-                | Strong(value) -> yield (key, value)
-                | Weak(weakReference) ->
-                    match weakReference.TryGetTarget() with
-                    | false, _ -> ()
-                    | true, value -> yield key, value
-        ]
+        data.RemoveAll(fun (struct (similarKey, _)) -> areSimilar (key, similarKey))
+        |> ignore
 
-    let AssignWithStrength (tok, newData) =
-        let actualLength = List.length newData
-        let tossThreshold = max 0 (actualLength - keepMax) // Delete everything less than this threshold
-        let weakThreshold = max 0 (actualLength - keepStrongly) // Weaken everything less than this threshold
+        data
 
-        let newData = newData |> List.mapi (fun n kv -> n, kv) // Place the index.
+    let AssignWithStrength (tok: 'Token, data: ResizeArray<struct ('Key * 'Value)>) =
+        for index in data.Count - keepMax - 1 .. -1 .. 0 do // Delete the oldest items above the limit
+            let struct (_, value) = data[index]
 
-        let newData =
-            newData
-            |> List.filter (fun (n: int, v) -> n >= tossThreshold || requiredToKeep (snd v))
+            if not (requiredToKeep value) then
+                data.RemoveAt index
 
-        let newData =
-            newData
-            |> List.map (fun (n: int, (k, v)) ->
-                let handle =
-                    if n < weakThreshold && not (requiredToKeep v) then
-                        Weak(WeakReference<_>(v))
-                    else
-                        Strong(v)
-
-                k, handle)
+        let weakThreshold = data.Count - keepStrongly // Weaken everything less than this threshold
 
         ignore tok // Updating refs requires tok
-        refs <- newData
 
-    member al.TryPeekKeyValue(tok, key) =
+        refs <-
+            Array.init data.Count (fun index ->
+                let struct (key, value) = data[index]
+
+                if index < weakThreshold && not (requiredToKeep value) then
+                    struct (key, Weak(WeakReference<_>(value)))
+                else
+                    struct (key, Strong value))
+
+    member al.TryPeekKeyValue(tok: 'Token, key) =
+        ignore tok // reading 'refs' requires a token
+        let refs = refs
+
         // Returns the original key value as well since it may be different depending on equality test.
-        let data = FilterAndHold(tok)
-        TryPeekKeyValueImpl(data, key)
+        match TryPeekKeyValueImpl(refs, refs.Length, key) with
+        | ValueSome(struct (_, similarKey, value)) -> ValueSome(struct (similarKey, value))
+        | ValueNone -> ValueNone
 
-    member al.TryGetKeyValue(tok, key) =
-        let data = FilterAndHold(tok)
-        let result, newData = TryGetKeyValueImpl(data, key)
-        AssignWithStrength(tok, newData)
-        result
+    member al.TryGetKeyValue(tok: 'Token, key) =
+        ignore tok // reading 'refs' requires a token
+        let refs = refs
+
+        match TryPeekKeyValueImpl(refs, refs.Length, key) with
+        | ValueSome(struct (index, similarKey, value)) ->
+            // If the result existed, move it to the end of the list (more likely to keep it)
+            if index < refs.Length - 1 then
+                let data = FilterAndHold(refs, index)
+                data.Add(struct (similarKey, value))
+                AssignWithStrength(tok, data)
+
+            ValueSome(struct (similarKey, value))
+        | ValueNone -> ValueNone
 
     member al.TryGet(tok, key) =
-        let data = FilterAndHold(tok)
-        let result, newData = TryGetKeyValueImpl(data, key)
-        AssignWithStrength(tok, newData)
-
-        match result with
-        | Some(_, value) -> Some(value)
-        | None -> None
+        match al.TryGetKeyValue(tok, key) with
+        | ValueSome(struct (_, value)) -> ValueSome value
+        | ValueNone -> ValueNone
 
     member al.Put(tok, key, value) =
-        let data = FilterAndHold(tok)
-
-        let data = if Exists(data, key) then RemoveImpl(data, key) else data
-
-        let data = Add(data, key, value)
+        let data = RemoveImpl(tok, key)
+        data.Add(struct (key, value))
         AssignWithStrength(tok, data) // This will remove extras
 
     member al.Remove(tok, key) =
-        let data = FilterAndHold(tok)
-        let newData = RemoveImpl(data, key)
-        AssignWithStrength(tok, newData)
+        AssignWithStrength(tok, RemoveImpl(tok, key))
 
-    member al.Clear(tok) =
-        let _discards = FilterAndHold(tok)
-        AssignWithStrength(tok, [])
+    member al.Clear(tok: 'Token) =
+        ignore tok // Updating refs requires tok
+        refs <- [||]
 
     member al.Resize(tok, newKeepStrongly, ?newKeepMax) =
         let newKeepMax = defaultArg newKeepMax 75
         keepStrongly <- newKeepStrongly
         keepMax <- max newKeepStrongly newKeepMax
-        let keep = FilterAndHold(tok)
-        AssignWithStrength(tok, keep)
+        AssignWithStrength(tok, FilterAndHold(refs, -1))
 
 type internal MruCache<'Token, 'Key, 'Value when 'Value: not struct>
     (keepStrongly, areSame, ?isStillValid: 'Key * 'Value -> bool, ?areSimilar, ?requiredToKeep, ?keepMax) =
@@ -154,9 +140,6 @@ type internal MruCache<'Token, 'Key, 'Value when 'Value: not struct>
     /// Default behavior of <c>areSimilar</c> function is areSame.
     let areSimilar = defaultArg areSimilar areSame
 
-    /// The list of items in the cache. Youngest is at the end of the list.
-    /// The choice of order is somewhat arbitrary. If the other way then adding
-    /// items would be O(1) and removing O(N).
     let cache =
         AgedLookup<'Token, 'Key, 'Value>(
             keepStrongly = keepStrongly,
@@ -168,34 +151,24 @@ type internal MruCache<'Token, 'Key, 'Value when 'Value: not struct>
     /// Whether or not this result value is still valid.
     let isStillValid = defaultArg isStillValid (fun _ -> true)
 
-    member bc.ContainsSimilarKey(tok, key) =
-        match cache.TryPeekKeyValue(tok, key) with
-        | Some(_similarKey, _value) -> true
-        | None -> false
+    member bc.ContainsSimilarKey(tok, key) = cache.TryPeekKeyValue(tok, key).IsSome
 
     member bc.TryGetAny(tok, key) =
         match cache.TryPeekKeyValue(tok, key) with
-        | Some(similarKey, value) -> if areSame (similarKey, key) then Some(value) else None
-        | None -> None
+        | ValueSome(struct (similarKey, value)) when areSame (similarKey, key) -> ValueSome value
+        | _ -> ValueNone
 
     member bc.TryGet(tok, key) =
         match cache.TryGetKeyValue(tok, key) with
-        | Some(similarKey, value) ->
-            if areSame (similarKey, key) && isStillValid (key, value) then
-                Some value
-            else
-                None
-        | None -> None
+        | ValueSome(struct (similarKey, value)) when areSame (similarKey, key) && isStillValid (key, value) -> ValueSome value
+        | _ -> ValueNone
 
-    member bc.TryGetSimilarAny(tok, key) =
-        match cache.TryGetKeyValue(tok, key) with
-        | Some(_, value) -> Some value
-        | None -> None
+    member bc.TryGetSimilarAny(tok, key) = cache.TryGet(tok, key)
 
     member bc.TryGetSimilar(tok, key) =
-        match cache.TryGetKeyValue(tok, key) with
-        | Some(_, value) -> if isStillValid (key, value) then Some value else None
-        | None -> None
+        match cache.TryGet(tok, key) with
+        | ValueSome value when isStillValid (key, value) -> ValueSome value
+        | _ -> ValueNone
 
     member bc.Set(tok, key: 'Key, value: 'Value) = cache.Put(tok, key, value)
 

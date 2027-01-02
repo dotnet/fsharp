@@ -2545,8 +2545,8 @@ type internal TypeCheckInfo
         let key = line, colAtEndOfNames, lineStr, width, options
 
         match getToolTipTextCache.TryGet(AnyCallerThread, key) with
-        | Some res -> res
-        | None ->
+        | ValueSome res -> res
+        | ValueNone ->
             let res = Compute()
             getToolTipTextCache.Put(AnyCallerThread, key, res)
             res
