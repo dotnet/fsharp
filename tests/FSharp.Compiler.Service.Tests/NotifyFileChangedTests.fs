@@ -592,6 +592,35 @@ let ``A change notified for the project that links the file reaches one that too
     }
 
 [<Fact>]
+let ``A change of a source that only an earlier version of a project has reaches the one that references that version`` () =
+    async {
+        use workspace = new Workspace()
+        let a, b = pair workspace
+
+        let linking =
+            { workspace.Project("C", "") with
+                SourceFiles = b.SourceFiles
+            }
+
+        do! checkDropping workspace b a
+        workspace.Write("D.fs", "module D\nlet fromD = 1\n")
+
+        let! _, errors =
+            check
+                workspace.Checker
+                { b with
+                    SourceFiles = [| workspace.Path "D.fs" |]
+                }
+
+        errors |> shouldBeEmpty
+        workspace.Write("B.fs", "module B\nlet renamed = 1\n")
+        do! workspace.Checker.NotifyFileChanged(workspace.Path "B.fs", linking)
+
+        let! _, errors = check workspace.Checker a
+        errors |> shouldBeOnlyAbout "fromB"
+    }
+
+[<Fact>]
 let ``A project sees that the build it took the contents from was dropped, whatever that build references`` () =
     async {
         use workspace = new Workspace()

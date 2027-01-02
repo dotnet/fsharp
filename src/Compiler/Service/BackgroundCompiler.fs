@@ -373,9 +373,9 @@ type internal BackgroundCompiler
     let mutable changes =
         ImmutableDictionary.Create<string, int64>(StringComparer.OrdinalIgnoreCase)
 
-    /// The full paths of the sources that the last builder of each project had. The options may have them in a response file.
-    let builtSources =
-        ConcurrentDictionary<struct (string * string option), HashSet<string>>(HashIdentity.Structural)
+    /// The project files whose builders had a source, by its full path. The options may have the sources in a response file.
+    let builtProjects =
+        ConcurrentDictionary<string, ImmutableHashSet<string>>(StringComparer.OrdinalIgnoreCase)
 
     let recordChange fullPath projectFileName =
         lock changesLock (fun () ->
@@ -385,9 +385,11 @@ type internal BackgroundCompiler
             builder[projectFileName] <- lastChange
 
             // The host may name only one of the projects that have the file
-            for KeyValue(struct (projectFileName, _), sources) in builtSources do
-                if sources.Contains fullPath then
+            match builtProjects.TryGetValue fullPath with
+            | true, projectFileNames ->
+                for projectFileName in projectFileNames do
                     builder[projectFileName] <- lastChange
+            | _ -> ()
 
             changes <- builder.ToImmutable())
 
@@ -461,8 +463,17 @@ type internal BackgroundCompiler
             match builderOpt with
             | None -> ()
             | Some builder ->
-                builtSources[struct (options.ProjectFileName, options.ProjectId)] <-
-                    HashSet(builder.SourceFiles |> Seq.map FileSystem.GetFullPathShim, StringComparer.OrdinalIgnoreCase)
+                let projectFileNames =
+                    ImmutableHashSet.Create(StringComparer.OrdinalIgnoreCase, options.ProjectFileName)
+
+                // Sources that only an earlier version of the project had stay: a referencing project may still have that version
+                for source in builder.SourceFiles do
+                    builtProjects.AddOrUpdate(
+                        FileSystem.GetFullPathShim source,
+                        projectFileNames,
+                        fun _ known -> known.Add options.ProjectFileName
+                    )
+                    |> ignore
 
 #if !NO_TYPEPROVIDERS
                 // Register the behaviour that responds to CCUs being invalidated because of type
@@ -1525,7 +1536,7 @@ type internal BackgroundCompiler
             incrementalBuildersCache.Clear(AnyCallerThread)
 
             lock changesLock (fun () -> changes <- changes.Clear())
-            builtSources.Clear()
+            builtProjects.Clear()
 
             frameworkTcImportsCache.Clear())
 
