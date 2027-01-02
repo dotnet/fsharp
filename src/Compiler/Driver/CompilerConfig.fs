@@ -262,7 +262,10 @@ type LogicalTimeStamp =
     }
 
     static member OfTime time =
-        { Time = ValueSome time; LastChange = 0L }
+        {
+            Time = ValueSome time
+            LastChange = 0L
+        }
 
     static member Latest (first: LogicalTimeStamp) (second: LogicalTimeStamp) =
         {
