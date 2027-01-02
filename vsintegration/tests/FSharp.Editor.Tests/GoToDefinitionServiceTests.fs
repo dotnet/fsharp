@@ -149,3 +149,33 @@ let f_IWSAM_flex_StaticProperty(x: #IStaticProperty<'T>) =
         let expected = Some(3, 3, 20, 34)
 
         GoToDefinitionTest(fileContents, caretMarker, expected)
+
+    [<Theory>]
+    [<InlineData("(int -> int) -> int")>]
+    [<InlineData("struct (int * int) -> int")>]
+    let ``goto definition tells overloads with an unnamed function or tuple parameter apart`` (signature: string) =
+        let document =
+            RoslynTestHelpers.CreateSolution(
+                $"""
+[<AbstractClass>]
+type Mapper() =
+    abstract Map: {signature}
+    abstract Map: string -> int
+"""
+            )
+            |> RoslynTestHelpers.GetSingleDocument
+
+        let _, checkFileResults =
+            document.GetFSharpParseAndCheckResultsAsync(nameof (userOpName))
+            |> CancellableTask.runSynchronouslyWithoutCancellation
+
+        let declarations =
+            checkFileResults.GetAllUsesOfAllSymbolsInFile()
+            |> Seq.filter (fun symbolUse -> symbolUse.IsFromDefinition && symbolUse.Symbol.DisplayName = "Map")
+            |> Seq.toArray
+
+        Assert.Equal(2, declarations.Length)
+
+        for target in declarations do
+            let found = declarations |> Array.filter (tryFindExternalSymbolUse target)
+            Assert.Equal(target.Range, (Assert.Single found).Range)

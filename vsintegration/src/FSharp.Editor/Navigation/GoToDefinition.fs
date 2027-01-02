@@ -118,9 +118,10 @@ type internal FSharpGoToDefinitionResult =
     | NavigableItem of FSharpNavigableItem
     | ExternalAssembly of FSharpSymbolUse * MetadataReference seq
 
-type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
+[<AutoOpen>]
+module internal ExternalSymbolUse =
 
-    let rec areTypesEqual (ty1: FSharpType) (ty2: FSharpType) =
+    let rec private areTypesEqual (ty1: FSharpType) (ty2: FSharpType) =
         let ty1 = ty1.StripAbbreviations()
         let ty2 = ty2.StripAbbreviations()
 
@@ -129,12 +130,19 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
             || (ty1.GenericArguments.Count = ty2.GenericArguments.Count
                 && (ty1.GenericArguments, ty2.GenericArguments) ||> Seq.forall2 areTypesEqual)
 
+        // A function or a tuple has no type definition to compare.
         if generic then
             true
+        elif not (ty1.HasTypeDefinition && ty2.HasTypeDefinition) then
+            false
         else
             let namesEqual = ty1.TypeDefinition.DisplayName = ty2.TypeDefinition.DisplayName
             let accessPathsEqual = ty1.TypeDefinition.AccessPath = ty2.TypeDefinition.AccessPath
             namesEqual && accessPathsEqual
+
+    let private isUnit (ty: FSharpType) =
+        let ty = ty.StripAbbreviations()
+        ty.HasTypeDefinition && ty.TypeDefinition.DisplayName = "Unit"
 
     let tryFindExternalSymbolUse (targetSymbolUse: FSharpSymbolUse) (x: FSharpSymbolUse) =
         match x.Symbol, targetSymbolUse.Symbol with
@@ -152,11 +160,7 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
                     let pg1, pg2 = pg1.ToArray(), pg2.ToArray()
                     // We filter out/fixup first "unit" parameter in the group, since it just represents the `()` call notation, for example `"string".Clone()` will have one curried group with one parameter which type is unit.
                     let pg1 = // If parameter has no name and it's unit type, filter it out
-                        if
-                            pg1.Length > 0
-                            && Option.isNone pg1[0].Name
-                            && pg1[0].Type.StripAbbreviations().TypeDefinition.DisplayName = "Unit"
-                        then
+                        if pg1.Length > 0 && Option.isNone pg1[0].Name && isUnit pg1[0].Type then
                             pg1[1..]
                         else
                             pg1
@@ -173,6 +177,8 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
             symbol1.DisplayName = symbol2.DisplayName
             && symbol1.DeclaringEntity.CompiledName = symbol2.DeclaringEntity.CompiledName
         | _ -> false
+
+type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
 
     /// Use an origin document to provide the solution & workspace used to
     /// find the corresponding textSpan and INavigableItem for the range
