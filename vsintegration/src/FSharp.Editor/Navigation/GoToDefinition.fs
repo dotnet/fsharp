@@ -199,7 +199,30 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
                 return None
         }
 
-    member _.TryGetExternalDeclarationAsync(targetSymbolUse: FSharpSymbolUse, metadataReferences: seq<MetadataReference>) =
+    let addTemporaryDocument (symbol: FSharpSymbol) fileName text metadataReferences =
+        let projectInfo, documentInfo =
+            MetadataAsSource.generateTemporaryDocument (AssemblyIdentity(symbol.Assembly.QualifiedName), fileName, metadataReferences)
+
+        metadataAsSource.AddDocument(projectInfo, documentInfo.FilePath, text)
+
+    let temporaryItem (document: Document) span =
+        metadataAsSource.SetTarget(document.FilePath, span)
+        FSharpGoToDefinitionNavigableItem(document, span) :> FSharpNavigableItem
+
+    member private _.TryGetSourceAsync(symbol: FSharpSymbol, source: PdbSourceDocument.PdbSource, metadataReferences) =
+        foregroundCancellableTask {
+            let! cancellationToken = CancellableTask.getCancellationToken ()
+            do! ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken)
+
+            return
+                addTemporaryDocument symbol source.FileName source.Text metadataReferences
+                |> ValueOption.map (fun document ->
+                    RoslynHelpers.TryFSharpRangeToTextSpan(source.Text, source.Range)
+                    |> ValueOption.defaultValue TextSpan.empty
+                    |> temporaryItem document)
+        }
+
+    member private _.TryGetSignatureAsync(targetSymbolUse: FSharpSymbolUse, metadataReferences: seq<MetadataReference>) =
         let textOpt =
             match targetSymbolUse.Symbol with
             | :? FSharpEntity as symbol -> symbol.TryGetMetadataText() |> Option.map (fun text -> text, symbol.DisplayName)
@@ -222,24 +245,17 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
             | _ -> None
 
         match textOpt with
-        | None -> CancellableTask.singleton None
+        | None -> CancellableTask.singleton ValueNone
         | Some(text, fileName) ->
             foregroundCancellableTask {
                 let! cancellationToken = CancellableTask.getCancellationToken ()
                 do! ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken)
 
-                let tmpProjInfo, tmpDocInfo =
-                    MetadataAsSource.generateTemporaryDocument (
-                        AssemblyIdentity(targetSymbolUse.Symbol.Assembly.QualifiedName),
-                        fileName,
-                        metadataReferences
-                    )
-
                 let tmpShownDocOpt =
-                    metadataAsSource.ShowDocument(tmpProjInfo, tmpDocInfo.FilePath, SourceText.From(text.ToString()))
+                    addTemporaryDocument targetSymbolUse.Symbol $"{fileName}.fsi" (SourceText.From(text.ToString())) metadataReferences
 
                 match tmpShownDocOpt with
-                | ValueNone -> return None
+                | ValueNone -> return ValueNone
                 | ValueSome tmpShownDoc ->
                     let! _, checkResults = tmpShownDoc.GetFSharpParseAndCheckResultsAsync("NavigateToExternalDeclaration")
 
@@ -267,8 +283,15 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
                                 | _ -> return TextSpan.empty
                         }
 
-                    return Some(FSharpGoToDefinitionNavigableItem(tmpShownDoc, span) :> FSharpNavigableItem)
+                    return ValueSome(temporaryItem tmpShownDoc span)
             }
+
+    member this.TryGetExternalDeclarationAsync(targetSymbolUse: FSharpSymbolUse, metadataReferences: seq<MetadataReference>) =
+        cancellableTask {
+            match! metadataAsSource.TryFindSourceAsync targetSymbolUse.Symbol with
+            | ValueSome source -> return! this.TryGetSourceAsync(targetSymbolUse.Symbol, source, metadataReferences)
+            | ValueNone -> return! this.TryGetSignatureAsync(targetSymbolUse, metadataReferences)
+        }
 
     /// Helper function that is used to determine the navigation strategy to apply, can be tuned towards signatures or implementation files.
     member private _.FindSymbolHelper(originDocument: Document, originRange: range, sourceText: SourceText, preferSignature: bool) =
@@ -642,83 +665,23 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
             let! cancellationToken = CancellableTask.getCancellationToken ()
 
             match! this.TryGetExternalDeclarationAsync(targetSymbolUse, metadataReferences) with
-            | Some navItem -> return this.NavigateToItem(navItem, cancellationToken)
-            | None -> return false
+            | ValueSome navItem -> return this.NavigateToItem(navItem, cancellationToken)
+            | ValueNone -> return false
         }
 
-    member this.NavigateToExternalDeclaration
-        (targetSymbolUse: FSharpSymbolUse, metadataReferences: seq<MetadataReference>, cancellationToken: CancellationToken)
-        =
-
-        let textOpt =
-            match targetSymbolUse.Symbol with
-            | :? FSharpEntity as symbol -> symbol.TryGetMetadataText() |> Option.map (fun text -> text, symbol.DisplayName)
-            | :? FSharpMemberOrFunctionOrValue as symbol ->
-                symbol.ApparentEnclosingEntity
-                |> Option.bind (fun entity -> entity.TryGetMetadataText() |> Option.map (fun text -> text, entity.DisplayName))
-            | :? FSharpField as symbol ->
-                match symbol.DeclaringEntity with
-                | Some entity ->
-                    let text = entity.TryGetMetadataText()
-
-                    match text with
-                    | Some text -> Some(text, entity.DisplayName)
-                    | None -> None
-                | None -> None
-            | :? FSharpUnionCase as symbol ->
-                symbol.DeclaringEntity.TryGetMetadataText()
-                |> Option.map (fun text -> text, symbol.DisplayName)
-            | _ -> None
-
-        match textOpt with
-        | Some(text, fileName) ->
-            let tmpProjInfo, tmpDocInfo =
-                MetadataAsSource.generateTemporaryDocument (
-                    AssemblyIdentity(targetSymbolUse.Symbol.Assembly.QualifiedName),
-                    fileName,
-                    metadataReferences
-                )
-
-            let tmpShownDocOpt =
-                metadataAsSource.ShowDocument(tmpProjInfo, tmpDocInfo.FilePath, SourceText.From(text.ToString()))
-
-            match tmpShownDocOpt with
-            | ValueSome tmpShownDoc ->
-                let goToAsync =
-                    cancellableTask {
-
-                        let! cancellationToken = CancellableTask.getCancellationToken ()
-
-                        let! _, checkResults = tmpShownDoc.GetFSharpParseAndCheckResultsAsync("NavigateToExternalDeclaration")
-
-                        let r =
-                            // This tries to find the best possible location of the target symbol's location in the metadata source.
-                            // We really should rely on symbol equality within FCS instead of doing it here,
-                            //     but the generated metadata as source isn't perfect for symbol equality.
-                            let symbols = checkResults.GetAllUsesOfAllSymbolsInFile(cancellationToken)
-
-                            symbols
-                            |> Seq.tryFindV (tryFindExternalSymbolUse targetSymbolUse)
-                            |> ValueOption.map (fun x -> x.Range)
-                            |> ValueOption.toOption
-
-                        match r with
-                        | None -> return TextSpan.empty
-                        | Some r ->
-                            let! text = tmpShownDoc.GetTextAsync(cancellationToken)
-
-                            match RoslynHelpers.TryFSharpRangeToTextSpan(text, r) with
-                            | ValueSome span -> return span
-                            | _ -> return TextSpan.empty
-
-                    }
-
-                let span = CancellableTask.runSynchronously cancellationToken goToAsync
-
-                let navItem = FSharpGoToDefinitionNavigableItem(tmpShownDoc, span)
-                this.NavigateToItem(navItem, cancellationToken)
-            | _ -> false
-        | _ -> false
+    /// The editor handles a click on the main thread, and the dialog keeps that thread pumping while a source file is downloaded.
+    member this.NavigateToExternalDeclaration(targetSymbolUse: FSharpSymbolUse, metadataReferences: seq<MetadataReference>) =
+        try
+            ThreadHelper.JoinableTaskFactory.Run(
+                SR.NavigatingTo(),
+                (fun _progress cancellationToken ->
+                    this.NavigateToExternalDeclarationAsync(targetSymbolUse, metadataReferences)
+                    |> CancellableTask.start cancellationToken),
+                TimeSpan.FromSeconds 1
+            )
+            |> ignore
+        with :? OperationCanceledException ->
+            ()
 
 type internal FSharpNavigation(metadataAsSource: FSharpMetadataAsSourceService, initialDoc: Document, thisSymbolUseRange: range) =
 
@@ -788,8 +751,8 @@ type internal FSharpNavigation(metadataAsSource: FSharpMetadataAsSourceService, 
             | ValueSome(FSharpGoToDefinitionResult.NavigableItem(navItem), _) -> return ImmutableArray.create navItem
             | ValueSome(FSharpGoToDefinitionResult.ExternalAssembly(targetSymbolUse, metadataReferences), _) ->
                 match! gtd.TryGetExternalDeclarationAsync(targetSymbolUse, metadataReferences) with
-                | Some navItem -> return ImmutableArray.Create navItem
-                | _ -> return ImmutableArray.empty
+                | ValueSome navItem -> return ImmutableArray.Create navItem
+                | ValueNone -> return ImmutableArray.empty
             | _ -> return ImmutableArray.empty
         }
 
@@ -831,9 +794,7 @@ type internal FSharpNavigation(metadataAsSource: FSharpMetadataAsSourceService, 
                             gtd.NavigateToItem(navItem, linked.Token) |> ignore
                             navigated.Value <- true
                         | ValueSome(FSharpGoToDefinitionResult.ExternalAssembly(targetSymbolUse, metadataReferences), _) ->
-                            gtd.NavigateToExternalDeclaration(targetSymbolUse, metadataReferences, linked.Token)
-                            |> ignore
-
+                            let! _ = gtd.NavigateToExternalDeclarationAsync(targetSymbolUse, metadataReferences)
                             navigated.Value <- true
                         | _ -> ()
                     }
