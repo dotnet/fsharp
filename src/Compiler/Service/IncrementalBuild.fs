@@ -929,7 +929,8 @@ type IncrementalBuilderInitialState =
         allDependencies: string []
         defaultTimeStamp: DateTime
         mutable isImportsInvalidated: bool
-        useChangeNotifications: bool
+        /// The time of the last change of a file, by full path, when the host notifies of changes
+        getChangeTime: (string -> DateTime) voption
     }
 
     static member Create
@@ -951,7 +952,7 @@ type IncrementalBuilderInitialState =
 #endif
             allDependencies,
             defaultTimeStamp: DateTime,
-            useChangeNotifications: bool
+            getChangeTime: (string -> DateTime) voption
         ) =
 
         let initialState =
@@ -976,7 +977,7 @@ type IncrementalBuilderInitialState =
                 allDependencies = allDependencies
                 defaultTimeStamp = defaultTimeStamp
                 isImportsInvalidated = false
-                useChangeNotifications = useChangeNotifications
+                getChangeTime = getChangeTime
             }
 #if !NO_TYPEPROVIDERS
         importsInvalidatedByTypeProvider.Publish.Add(fun () -> initialState.isImportsInvalidated <- true)
@@ -988,6 +989,7 @@ type IncrementalBuilderInitialState =
 // LogicalStamp represent the stamp of the file that is used to calculate the project's logical timestamp.
 type Slot =
     {
+        FullPath: string
         HasSignature: bool
         Stamp: DateTime
         LogicalStamp: DateTime
@@ -1046,12 +1048,14 @@ module IncrementalBuilderStateHelpers =
             return (ilAssemRef, tcAssemblyDataOpt, tcAssemblyExprOpt, fullyCheckedBoundModel), timestamp
         })
 
+    /// Notifies the slot if the time of its file is not the one it has
+    let stampSlot (initialState: IncrementalBuilderInitialState) (cache: TimeStampCache) (slot: Slot) =
+        match initialState.getChangeTime with
+        | ValueSome getChangeTime -> getChangeTime slot.FullPath |> slot.Notify
+        | ValueNone -> cache.GetFileTimeStamp slot.SyntaxTree.FileName |> slot.Notify
+
     let computeStampedFileNames (initialState: IncrementalBuilderInitialState) (state: IncrementalBuilderState) (cache: TimeStampCache) =
-        let slots =
-            if initialState.useChangeNotifications then
-                state.slots
-            else
-               [ for slot in state.slots -> cache.GetFileTimeStamp slot.SyntaxTree.FileName |> slot.Notify ]
+        let slots = state.slots |> List.map (stampSlot initialState cache)
 
         let slots =
             [ for slot in slots do
@@ -1151,6 +1155,7 @@ type IncrementalBuilderState with
             [
                 for model, syntaxTree, hasSignature in Seq.zip3 (boundModels |> Seq.skip 1) syntaxTrees hasSignature do
                     {
+                        FullPath = FileSystem.GetFullPathShim syntaxTree.FileName
                         HasSignature = hasSignature
                         Stamp = DateTime.MinValue
                         LogicalStamp = DateTime.MinValue
@@ -1236,20 +1241,18 @@ type IncrementalBuilder(initialState: IncrementalBuilderInitialState, state: Inc
 
     let mutable currentState = state
 
-    let updateCurrentState (update: IncrementalBuilderState -> IncrementalBuilderState) cache =
+    let checkFileTimeStamps (cache: TimeStampCache) =
         async {
             let! ct = Async.CancellationToken
             do! semaphore.WaitAsync(ct) |> Async.AwaitTask
             try
                 ct.ThrowIfCancellationRequested()
                 // Read the state only under the lock: concurrent updates starting from the same stale snapshot
-                // would each build a fresh chain of bound models and lose each other's notifications.
-                currentState <- computeStampedFileNames initialState (update currentState) cache
+                // would each build a fresh chain of bound models.
+                currentState <- computeStampedFileNames initialState currentState cache
             finally
                 semaphore.Release() |> ignore
         }
-
-    let checkFileTimeStamps (cache: TimeStampCache) = updateCurrentState id cache
 
     do IncrementalBuilderEventTesting.MRU.Add(IncrementalBuilderEventTesting.IBECreated)
 
@@ -1424,18 +1427,11 @@ type IncrementalBuilder(initialState: IncrementalBuilderInitialState, state: Inc
 
     member builder.GetParseResultsForFile fileName =
         let slotOfFile = builder.GetSlotOfFileName fileName
-        let syntaxTree = currentState.slots[slotOfFile].SyntaxTree
+        // The file may have changed since the last check
+        let slot = currentState.slots[slotOfFile] |> stampSlot initialState (TimeStampCache defaultTimeStamp)
+        let syntaxTree = if slot.Notified then slot.SyntaxTree.Invalidate() else slot.SyntaxTree
         syntaxTree.ParseNode.GetOrComputeValue()
         |> Async.RunSynchronously
-
-    member builder.NotifyFileChanged(fileName, timeStamp) =
-        async {
-            let slotOfFile = builder.GetSlotOfFileName fileName
-            let cache = TimeStampCache defaultTimeStamp
-            do! updateCurrentState
-                    (fun state -> { state with slots = state.slots |> List.updateAt slotOfFile (state.slots[slotOfFile].Notify timeStamp) })
-                    cache
-        }
 
     member _.SourceFiles = fileNames |> Seq.map (fun f -> f.Source.FilePath) |> List.ofSeq
 
@@ -1465,7 +1461,7 @@ type IncrementalBuilder(initialState: IncrementalBuilderInitialState, state: Inc
             shareImportedAssemblies,
             captureIdentifiersWhenParsing,
             getSource,
-            useChangeNotifications,
+            getChangeTime,
             getReferenceStamp: (string -> DateTime) voption
         ) =
 
@@ -1715,7 +1711,7 @@ type IncrementalBuilder(initialState: IncrementalBuilderInitialState, state: Inc
 #endif
                     allDependencies,
                     defaultTimeStamp,
-                    useChangeNotifications
+                    getChangeTime
                 )
 
             let builder = IncrementalBuilder(initialState, IncrementalBuilderState.Create(initialState))

@@ -271,8 +271,6 @@ type internal IncrementalBuilder =
     /// This may be a marginally long-running operation (parses are relatively quick, only one file needs to be parsed)
     member GetParseResultsForFile: fileName: string -> ParsedInput * range * string * PhasedDiagnostic[]
 
-    member NotifyFileChanged: fileName: string * timeStamp: DateTime -> Async<unit>
-
     /// Create the incremental builder
     static member TryCreateIncrementalBuilderForProjectOptions:
         legacyReferenceResolver: LegacyReferenceResolver *
@@ -297,7 +295,7 @@ type internal IncrementalBuilder =
         shareImportedAssemblies: bool *
         captureIdentifiersWhenParsing: bool *
         getSource: (string -> Async<ISourceText option>) option *
-        useChangeNotifications: bool *
+        getChangeTime: (string -> DateTime) voption *
         getReferenceStamp: (string -> DateTime) voption ->
             Async<IncrementalBuilder option * FSharpDiagnostic[]>
 
