@@ -841,7 +841,7 @@ type internal TransparentCompiler
 
                             member x.TryGetLogicalTimeStamp(cache) =
                                 // TODO:
-                                None
+                                ValueNone
 
                             member x.FileName = nm
                         }
@@ -863,7 +863,9 @@ type internal TransparentCompiler
                             }
                             |> Cancellable.toAsync
 
-                        member x.TryGetLogicalTimeStamp _ = getStamp () |> Some
+                        member x.TryGetLogicalTimeStamp _ =
+                            getStamp () |> LogicalTimeStamp.OfTime |> ValueSome
+
                         member x.FileName = delayedReader.OutputFile
                     }
 
@@ -878,7 +880,9 @@ type internal TransparentCompiler
                             }
                             |> Cancellable.toAsync
 
-                        member x.TryGetLogicalTimeStamp _ = getStamp () |> Some
+                        member x.TryGetLogicalTimeStamp _ =
+                            getStamp () |> LogicalTimeStamp.OfTime |> ValueSome
+
                         member x.FileName = nm
                     }
         ]
@@ -2825,8 +2829,9 @@ type internal TransparentCompiler
         member this.InvalidateConfiguration(projectSnapshot: FSharpProjectSnapshot, _userOpName: string) : unit =
             this.Caches.Clear(Set.singleton projectSnapshot.Identifier)
 
-        member this.NotifyFileChanged(fileName: string, options: FSharpProjectOptions, userOpName: string) : Async<unit> =
-            backgroundCompiler.NotifyFileChanged(fileName, options, userOpName)
+        member this.NotifyFileChanged(_fileName: string, _options: FSharpProjectOptions, _userOpName: string) : Async<unit> =
+            // A snapshot has the version of each source, so there is nothing to keep
+            async.Return()
 
         member this.NotifyProjectCleaned(options: FSharpProjectOptions, userOpName: string) : Async<unit> =
             backgroundCompiler.NotifyProjectCleaned(options, userOpName)

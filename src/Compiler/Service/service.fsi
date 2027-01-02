@@ -482,6 +482,7 @@ type public FSharpChecker =
     member ClearLanguageServiceRootCachesAndCollectAndFinalizeAllTransients: unit -> unit
 
     /// Notify the checker that given file has changed. This needs to be used when checker is created with documentSource = Custom.
+    /// It does not start a build of the project: a later check of the project reads the changed file.
     [<Experimental "This FCS API is experimental and likely to be removed in the future.">]
     member NotifyFileChanged: fileName: string * options: FSharpProjectOptions * ?userOpName: string -> Async<unit>
 

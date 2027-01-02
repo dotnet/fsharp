@@ -3,6 +3,7 @@
 namespace FSharp.Compiler.CodeAnalysis
 
 open System
+open System.Collections.Immutable
 open FSharp.Compiler.AbstractIL
 open FSharp.Compiler.CheckBasics
 open FSharp.Compiler.CheckDeclarations
@@ -114,7 +115,7 @@ type internal PartialCheckResults =
 
     member TimeStamp: DateTime
 
-    member ProjectTimeStamp: DateTime
+    member ProjectTimeStamp: LogicalTimeStamp
 
     member TryPeekTcInfo: unit -> TcInfo option
 
@@ -261,7 +262,7 @@ type internal IncrementalBuilder =
         unit -> Async<PartialCheckResults * IL.ILAssemblyRef * ProjectAssemblyDataResult * CheckedImplFile list option>
 
     /// Get the logical time stamp that is associated with the output of the project if it were fully built immediately
-    member GetLogicalTimeStampForProject: TimeStampCache -> DateTime
+    member GetLogicalTimeStampForProject: TimeStampCache -> LogicalTimeStamp
 
     /// Does the given file exist in the builder's pipeline?
     member ContainsFile: fileName: string -> bool
@@ -269,9 +270,7 @@ type internal IncrementalBuilder =
     /// Await the untyped parse results for a particular slot in the vector of parse results.
     ///
     /// This may be a marginally long-running operation (parses are relatively quick, only one file needs to be parsed)
-    member GetParseResultsForFile: fileName: string -> ParsedInput * range * string * PhasedDiagnostic[]
-
-    member NotifyFileChanged: fileName: string * timeStamp: DateTime -> Async<unit>
+    member GetParseResultsForFile: fileName: string -> Async<ParsedInput * range * string * PhasedDiagnostic[]>
 
     /// Create the incremental builder
     static member TryCreateIncrementalBuilderForProjectOptions:
@@ -298,6 +297,7 @@ type internal IncrementalBuilder =
         captureIdentifiersWhenParsing: bool *
         getSource: (string -> Async<ISourceText option>) option *
         useChangeNotifications: bool *
+        getChanges: (unit -> ImmutableDictionary<string, int64>) *
         getReferenceStamp: (string -> DateTime) voption ->
             Async<IncrementalBuilder option * FSharpDiagnostic[]>
 

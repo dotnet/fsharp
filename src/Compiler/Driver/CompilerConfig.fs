@@ -5,6 +5,7 @@ module internal FSharp.Compiler.CompilerConfig
 
 open System
 open System.Collections.Concurrent
+open System.Collections.Immutable
 open System.Runtime.InteropServices
 open System.IO
 open FSharp.Compiler.Optimizer
@@ -253,12 +254,31 @@ type IRawFSharpAssemblyData =
     /// Indicates if the assembly has an F# signature data attribute suitable for use with this version of F# tooling
     abstract HasMatchingFSharpSignatureDataAttribute: bool
 
+[<Struct>]
+type LogicalTimeStamp =
+    {
+        Time: DateTime voption
+        LastChange: int64
+    }
+
+    static member OfTime time =
+        {
+            Time = ValueSome time
+            LastChange = 0L
+        }
+
+    static member Latest (first: LogicalTimeStamp) (second: LogicalTimeStamp) =
+        {
+            Time = max first.Time second.Time
+            LastChange = max first.LastChange second.LastChange
+        }
+
 /// Cache of time stamps as we traverse a project description
-type TimeStampCache(defaultTimeStamp: DateTime) =
+type TimeStampCache(defaultTimeStamp: DateTime, changes: ImmutableDictionary<string, int64>) =
     let files = ConcurrentDictionary<string, DateTime>()
 
     let projects =
-        ConcurrentDictionary<IProjectReference, DateTime>(HashIdentity.Reference)
+        ConcurrentDictionary<IProjectReference, LogicalTimeStamp>(HashIdentity.Reference)
 
     member _.GetFileTimeStamp fileName =
         let ok, v = files.TryGetValue fileName
@@ -270,13 +290,21 @@ type TimeStampCache(defaultTimeStamp: DateTime) =
             files[fileName] <- v
             v
 
+    member _.GetLastChange changed =
+        match changes.TryGetValue changed with
+        | true, lastChange -> lastChange
+        | _ -> 0L
+
     member cache.GetProjectReferenceTimeStamp(projectReference: IProjectReference) =
         let ok, v = projects.TryGetValue projectReference
 
         if ok then
             v
         else
-            let v = defaultArg (projectReference.TryGetLogicalTimeStamp cache) defaultTimeStamp
+            let v =
+                projectReference.TryGetLogicalTimeStamp cache
+                |> ValueOption.defaultValue (LogicalTimeStamp.OfTime defaultTimeStamp)
+
             projects[projectReference] <- v
             v
 
@@ -297,9 +325,9 @@ and IProjectReference =
     /// The project is not actually built, nor are any assemblies read, but the timestamps for each dependent file
     /// are read via the FileSystem. If the files don't exist, then a default timestamp is used.
     ///
-    /// The operation returns None only if it is not possible to create an IncrementalBuilder for the project at all, e.g. if there
+    /// The operation returns ValueNone only if it is not possible to create an IncrementalBuilder for the project at all, e.g. if there
     /// are fatal errors in the options for the project.
-    abstract TryGetLogicalTimeStamp: cache: TimeStampCache -> DateTime option
+    abstract TryGetLogicalTimeStamp: cache: TimeStampCache -> LogicalTimeStamp voption
 
 type AssemblyReference =
     | AssemblyReference of range: range * text: string * projectReference: IProjectReference option
