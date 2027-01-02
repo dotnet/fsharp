@@ -115,7 +115,7 @@ type internal PartialCheckResults =
 
     member TimeStamp: DateTime
 
-    member ProjectTimeStamp: DateTime
+    member ProjectTimeStamp: LogicalTimeStamp
 
     member TryPeekTcInfo: unit -> TcInfo option
 
@@ -262,7 +262,7 @@ type internal IncrementalBuilder =
         unit -> Async<PartialCheckResults * IL.ILAssemblyRef * ProjectAssemblyDataResult * CheckedImplFile list option>
 
     /// Get the logical time stamp that is associated with the output of the project if it were fully built immediately
-    member GetLogicalTimeStampForProject: TimeStampCache -> DateTime
+    member GetLogicalTimeStampForProject: TimeStampCache -> LogicalTimeStamp
 
     /// Does the given file exist in the builder's pipeline?
     member ContainsFile: fileName: string -> bool
@@ -297,7 +297,7 @@ type internal IncrementalBuilder =
         captureIdentifiersWhenParsing: bool *
         getSource: (string -> Async<ISourceText option>) option *
         useChangeNotifications: bool *
-        getChangeTimes: (unit -> ImmutableDictionary<string, DateTime>) *
+        getChanges: (unit -> ImmutableDictionary<string, int64>) *
         getReferenceStamp: (string -> DateTime) voption ->
             Async<IncrementalBuilder option * FSharpDiagnostic[]>
 

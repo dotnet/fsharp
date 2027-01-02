@@ -4,6 +4,7 @@ open FSharp.Compiler.Text
 open FSharp.Compiler.BuildGraph
 
 open System
+open System.Collections.Concurrent
 open System.Collections.Generic
 open System.Collections.Immutable
 open System.Diagnostics
@@ -185,7 +186,7 @@ type internal ParseCacheLockToken() =
     interface LockToken
 
 type CheckFileCacheKey = FileName * SourceTextHash * FSharpProjectOptions
-type CheckFileCacheValue = FSharpParseFileResults * FSharpCheckFileResults * SourceTextHash * DateTime
+type CheckFileCacheValue = FSharpParseFileResults * FSharpCheckFileResults * SourceTextHash * LogicalTimeStamp
 
 [<AutoOpen>]
 module internal EnvMisc =
@@ -315,7 +316,7 @@ type internal BackgroundCompiler
                                 }
 
                             member x.TryGetLogicalTimeStamp(cache) =
-                                self.TryGetLogicalTimeStampForProject(cache, opts)
+                                self.GetLogicalTimeStampForProject(cache, opts) |> ValueSome
 
                             member x.FileName = nm
                         }
@@ -338,7 +339,9 @@ type internal BackgroundCompiler
                             }
                             |> Cancellable.toAsync
 
-                        member x.TryGetLogicalTimeStamp _ = getStamp () |> ValueSome
+                        member x.TryGetLogicalTimeStamp _ =
+                            getStamp () |> LogicalTimeStamp.OfTime |> ValueSome
+
                         member x.FileName = delayedReader.OutputFile
                     }
 
@@ -353,74 +356,49 @@ type internal BackgroundCompiler
                             }
                             |> Cancellable.toAsync
 
-                        member x.TryGetLogicalTimeStamp _ = getStamp () |> ValueSome
+                        member x.TryGetLogicalTimeStamp _ =
+                            getStamp () |> LogicalTimeStamp.OfTime |> ValueSome
+
                         member x.FileName = nm
                     }
         ]
 
     let changesLock = obj ()
-    let mutable lastChange = DateTime.MinValue
+    let mutable lastChange = 0L
 
-    /// The time of the last change of each file that the host notified of, by full path. The builders ask for it at every check,
-    /// as they ask the file system, so a notification needs no builder and one created later has the change too.
+    /// The number of the last change that the host notified of, for the full path of each file and for each project file. The
+    /// builders ask for it at every check, as they ask the file system for the times, so a notification needs no builder and one
+    /// created later has the change too. A check takes all the numbers at once: the last one hides the others in a project stamp.
     [<VolatileField>]
-    let mutable changeTimes =
-        ImmutableDictionary.Create<string, DateTime>(StringComparer.OrdinalIgnoreCase)
+    let mutable changes =
+        ImmutableDictionary.Create<string, int64>(StringComparer.OrdinalIgnoreCase)
 
-    /// The time that each of these files had on disk then, when the builders read it from there
-    [<VolatileField>]
-    let mutable changedFileTimes =
-        ImmutableDictionary.Create<string, DateTime>(StringComparer.OrdinalIgnoreCase)
+    /// The full paths of the sources that the last builder of each project had. The options may have them in a response file.
+    let builtSources =
+        ConcurrentDictionary<struct (string * string option), HashSet<string>>(HashIdentity.Structural)
 
-    /// The stamp of a project is its latest time, so a change gets a later one than all the changes before it, whatever the clock
-    /// says: it would be hidden otherwise. tryGetLastChange uses the ticks in between.
-    let recordChange fullPath =
-        let fileTime =
-            if useChangeNotifications then
-                ValueNone
-            else
-                ValueSome(FileSystem.GetLastWriteTimeShim fullPath)
-
+    let recordChange fullPath projectFileName =
         lock changesLock (fun () ->
-            lastChange <- max DateTime.UtcNow (lastChange.AddTicks 1000L)
-            changeTimes <- changeTimes.SetItem(fullPath, lastChange)
+            lastChange <- lastChange + 1L
+            let builder = changes.ToBuilder()
+            builder[fullPath] <- lastChange
+            builder[projectFileName] <- lastChange
 
-            fileTime
-            |> ValueOption.iter (fun fileTime -> changedFileTimes <- changedFileTimes.SetItem(fullPath, fileTime)))
+            // The host may name only one of the projects that have the file
+            for KeyValue(struct (projectFileName, _), sources) in builtSources do
+                if sources.Contains fullPath then
+                    builder[projectFileName] <- lastChange
 
-    /// All the changes so far. A check has to take them at once: a later change must not come without an earlier one.
-    let getChangeTimes () =
-        for KeyValue(fullPath, fileTime) in changedFileTimes do
-            // The time of the last notification would hide this change
-            if FileSystem.GetLastWriteTimeShim fullPath <> fileTime then
-                recordChange fullPath
+            changes <- builder.ToImmutable())
 
-        changeTimes
-
-    /// The time of the last change of the sources of a project. Kept as long as there is no other change: a check asks for it for
-    /// every project without a builder that is referenced, directly or not.
-    let getLastChangeOfSources =
-        let isSource (arg: string) =
-            not (FileSystem.IsInvalidPathShim arg) && arg[0] <> '-' && not (isSlashOpt arg)
-
-        WeakMap.getOrCreate (fun (changeTimes: ImmutableDictionary<string, DateTime>) ->
-            WeakMap.getOrCreate (fun (options: FSharpProjectOptions) ->
-                lazy
-                    (seq {
-                        yield! options.SourceFiles
-                        yield! options.OtherOptions |> Seq.filter isSource
-                     }
-                     |> Seq.fold
-                         (fun last source -> max last (changeTimes.GetValueOrDefault(FileSystem.GetFullPathShim source)))
-                         DateTime.MinValue)))
-
-    /// The time of the last change the host notified of in a project without a builder, or in the projects it references
-    let tryGetLastChange (changeTimes: ImmutableDictionary<string, DateTime>) options =
+    /// The last change in a project without a builder, or in the projects it references. Never equal to the stamp of a builder:
+    /// what was taken from a builder is not known to be current without it.
+    let getLogicalTimeStampWithoutBuilder (cache: TimeStampCache) options =
         let visited = HashSet<struct (string * string option)>(HashIdentity.Structural)
 
         let rec visit last (options: FSharpProjectOptions) =
             if visited.Add(struct (options.ProjectFileName, options.ProjectId)) then
-                (max last (getLastChangeOfSources changeTimes options).Value, options.ReferencedProjects)
+                (max last (cache.GetLastChange options.ProjectFileName), options.ReferencedProjects)
                 ||> Array.fold (fun last reference ->
                     match reference with
                     | FSharpReferencedProject.FSharpReference(_, options) -> visit last options
@@ -428,14 +406,10 @@ type internal BackgroundCompiler
             else
                 last
 
-        if changeTimes.IsEmpty then
-            ValueNone
-        else
-            match visit DateTime.MinValue options with
-            | lastChange when lastChange = DateTime.MinValue -> ValueNone
-            // Never the stamp of a builder, which may have the same last change or the stamp of a referenced project without one:
-            // what was taken from a builder is not known to be current without it
-            | lastChange -> ValueSome(lastChange.AddTicks(int64 visited.Count))
+        {
+            Time = ValueNone
+            LastChange = visit 0L options
+        }
 
     /// CreateOneIncrementalBuilder (for background type checking). Note that fsc.fs also
     /// creates an incremental builder used by the command line compiler.
@@ -480,13 +454,15 @@ type internal BackgroundCompiler
                     captureIdentifiersWhenParsing,
                     getSource,
                     useChangeNotifications,
-                    getChangeTimes,
+                    (fun () -> changes),
                     referenceStampProvider |> ValueOption.ofOption
                 )
 
             match builderOpt with
             | None -> ()
             | Some builder ->
+                builtSources[struct (options.ProjectFileName, options.ProjectId)] <-
+                    HashSet(builder.SourceFiles |> Seq.map FileSystem.GetFullPathShim, StringComparer.OrdinalIgnoreCase)
 
 #if !NO_TYPEPROVIDERS
                 // Register the behaviour that responds to CCUs being invalidated because of type
@@ -1056,7 +1032,7 @@ type internal BackgroundCompiler
 
             // Never create a builder here: hosts notify of every change of every file, and creating a builder checks all the
             // projects the project references.
-            recordChange (FileSystem.GetFullPathShim fileName)
+            recordChange (FileSystem.GetFullPathShim fileName) options.ProjectFileName
         }
 
     /// Fetch the check information from the background compiler (which checks w.r.t. the FileSystem API)
@@ -1353,12 +1329,11 @@ type internal BackgroundCompiler
         }
 
     /// Get the timestamp that would be on the output if fully built immediately
-    member private _.TryGetLogicalTimeStampForProject(cache, options) =
+    member private _.GetLogicalTimeStampForProject(cache, options) =
         match tryGetBuilderNode options |> Option.map _.TryPeekValue() with
-        | Some(ValueSome(Some builder, _)) -> ValueSome(builder.GetLogicalTimeStampForProject(cache))
-        | Some(ValueSome(None, _)) -> ValueNone
+        | Some(ValueSome(Some builder, _)) -> builder.GetLogicalTimeStampForProject(cache)
         // A referencing project may have the contents of a builder dropped since, and has to see the changes after that
-        | _ -> tryGetLastChange cache.ChangeTimes options
+        | _ -> getLogicalTimeStampWithoutBuilder cache options
 
     /// Parse and typecheck the whole project.
     member bc.ParseAndCheckProject(options, userOpName) =
@@ -1549,9 +1524,8 @@ type internal BackgroundCompiler
 
             incrementalBuildersCache.Clear(AnyCallerThread)
 
-            lock changesLock (fun () ->
-                changeTimes <- changeTimes.Clear()
-                changedFileTimes <- changedFileTimes.Clear())
+            lock changesLock (fun () -> changes <- changes.Clear())
+            builtSources.Clear()
 
             frameworkTcImportsCache.Clear())
 

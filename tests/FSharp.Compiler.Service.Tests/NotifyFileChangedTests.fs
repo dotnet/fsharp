@@ -403,23 +403,34 @@ let ``A check in the middle of a notification does not hide the change from the 
         errors |> shouldBeOnlyAbout "fromB"
     }
 
-/// A references B, whose sources are only in its arguments, as GetProjectOptionsFromCommandLineArgs leaves them
-let private pairFromArguments (workspace: Workspace) =
-    let _, b = pair workspace
+/// A references B, whose sources may be only in its arguments, as GetProjectOptionsFromCommandLineArgs leaves them
+let private pairWithSourcesIn place (workspace: Workspace) =
+    let a, b = pair workspace
 
-    let b =
-        { b with
-            SourceFiles = [||]
-            OtherOptions = [| yield! b.OtherOptions; yield! b.SourceFiles |]
-        }
+    let withArguments arguments =
+        let b =
+            { b with
+                SourceFiles = [||]
+                OtherOptions = [| yield! b.OtherOptions; yield! arguments |]
+            }
 
-    workspace.Project("A", "module A\nlet fromA = B.fromB\n", [| b |]), b
+        workspace.Project("A", "module A\nlet fromA = B.fromB\n", [| b |]), b
 
-[<Fact>]
-let ``A change reaches the project referencing one whose sources are only in its arguments`` () =
+    match place with
+    | "arguments" -> withArguments b.SourceFiles
+    | "response file" ->
+        let responseFile = workspace.Path "B.rsp"
+        File.WriteAllLines(responseFile, b.SourceFiles)
+        withArguments [| $"@{responseFile}" |]
+    | _ -> a, b
+
+[<Theory>]
+[<InlineData("arguments")>]
+[<InlineData("response file")>]
+let ``A change reaches the project referencing one whose sources are only in its arguments`` (place: string) =
     async {
         use workspace = new Workspace()
-        let a, b = pairFromArguments workspace
+        let a, b = pairWithSourcesIn place workspace
         let! _, errors = check workspace.Checker a
         errors |> shouldBeEmpty
 
@@ -449,18 +460,13 @@ let private checkDropping (workspace: Workspace) dropped options =
     }
 
 [<Theory>]
-[<InlineData(false)>]
-[<InlineData(true)>]
-let ``A change reaches a project that took the contents of a build dropped in the meantime`` (sourcesInArguments: bool) =
+[<InlineData("SourceFiles")>]
+[<InlineData("arguments")>]
+[<InlineData("response file")>]
+let ``A change reaches a project that took the contents of a build dropped in the meantime`` (place: string) =
     async {
         use workspace = new Workspace()
-
-        let a, b =
-            if sourcesInArguments then
-                pairFromArguments workspace
-            else
-                pair workspace
-
+        let a, b = pairWithSourcesIn place workspace
         do! checkDropping workspace b a
         workspace.Write("B.fs", "module B\nlet renamed = 1\n")
         do! workspace.Checker.NotifyFileChanged(workspace.Path "B.fs", b)
@@ -562,19 +568,15 @@ let ``A change of a linked file reaches every project that has it`` () =
     }
 
 [<Theory>]
-[<InlineData(false)>]
-[<InlineData(true)>]
+[<InlineData("SourceFiles")>]
+[<InlineData("arguments")>]
+[<InlineData("response file")>]
 let ``A change notified for the project that links the file reaches one that took the contents from a dropped build``
-    (sourcesInArguments: bool)
+    (place: string)
     =
     async {
         use workspace = new Workspace()
-
-        let a, b =
-            if sourcesInArguments then
-                pairFromArguments workspace
-            else
-                pair workspace
+        let a, b = pairWithSourcesIn place workspace
 
         let linking =
             { workspace.Project("C", "") with
@@ -606,16 +608,25 @@ let ``A project sees that the build it took the contents from was dropped, whate
         errors |> shouldBeOnlyAbout "fromB"
     }
 
-[<Fact>]
-let ``A change on disk after a notification reaches the project referencing it`` () =
+/// The times of the file are later than now and than the time of the assembly that its project references
+[<Theory>]
+[<InlineData(true)>]
+[<InlineData(false)>]
+let ``A change on disk after a notification reaches the project referencing it, notified or with another time`` (notified: bool) =
     async {
         use workspace = new Workspace(onDisk = true)
         let a, b = pair workspace
+        let fileTime = DateTime(2100, 1, 1)
+        workspace.Write("B.fs", "module B\nlet fromB = 1\n", fileTime)
         do! workspace.Checker.NotifyFileChanged(workspace.Path "B.fs", b)
         let! _, errors = check workspace.Checker a
         errors |> shouldBeEmpty
 
-        workspace.Write("B.fs", "module B\nlet renamed = 1\n", DateTime(2020, 1, 2))
+        workspace.Write("B.fs", "module B\nlet renamed = 1\n", (if notified then fileTime else fileTime.AddDays 1.))
+
+        if notified then
+            do! workspace.Checker.NotifyFileChanged(workspace.Path "B.fs", b)
+
         let! _, errors = check workspace.Checker a
         errors |> shouldBeOnlyAbout "fromB"
     }

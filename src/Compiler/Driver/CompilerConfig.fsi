@@ -67,16 +67,32 @@ type IRawFSharpAssemblyData =
     /// Get the short name for this assembly
     abstract ShortAssemblyName: string
 
+/// Tells whether the inputs of a project are the same as before. The time and the changes are apart, or one could hide the other.
+[<Struct>]
+type LogicalTimeStamp =
+    {
+        /// The latest time of the files, or ValueNone for a project that has no build now
+        Time: DateTime voption
+
+        /// The number of the last change that the host notified of, or 0
+        LastChange: int64
+    }
+
+    static member OfTime: time: DateTime -> LogicalTimeStamp
+
+    static member Latest: first: LogicalTimeStamp -> second: LogicalTimeStamp -> LogicalTimeStamp
+
 type TimeStampCache =
 
-    new: defaultTimeStamp: DateTime * changeTimes: ImmutableDictionary<string, DateTime> -> TimeStampCache
+    new: defaultTimeStamp: DateTime * changes: ImmutableDictionary<string, int64> -> TimeStampCache
 
     member GetFileTimeStamp: fileName: string -> DateTime
 
-    /// The time of the last change of each file that the host had notified of when the traversal began, by full path
-    member ChangeTimes: ImmutableDictionary<string, DateTime>
+    /// The number of the last change that the host had notified of when the traversal began, for the full path of a file or for
+    /// a project file
+    member GetLastChange: changed: string -> int64
 
-    member GetProjectReferenceTimeStamp: projectReference: IProjectReference -> DateTime
+    member GetProjectReferenceTimeStamp: projectReference: IProjectReference -> LogicalTimeStamp
 
 and [<RequireQualifiedAccess>] ProjectAssemblyDataResult =
 
@@ -102,7 +118,7 @@ and IProjectReference =
     ///
     /// The operation returns ValueNone only if it is not possible to create an IncrementalBuilder for the project at all, e.g. if there
     /// are fatal errors in the options for the project.
-    abstract TryGetLogicalTimeStamp: cache: TimeStampCache -> DateTime voption
+    abstract TryGetLogicalTimeStamp: cache: TimeStampCache -> LogicalTimeStamp voption
 
 type AssemblyReference =
     | AssemblyReference of range: range * text: string * projectReference: IProjectReference option
