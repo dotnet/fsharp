@@ -65,6 +65,16 @@
     <Compile Include="LanguageService\FSharpAnalysisSaveFileCommandHandler.fs" />
     <Compile Include="LanguageService\WorkspaceExtensions.fs" />
     <Compile Include="LanguageService\LspProjectContextListener.fs" />
+    <Compile Include="DocComments\XMLDocumentation.fs" />
+    <Compile Include="Navigation\GoToDefinition.fs" />
+    <Compile Include="ObjectBrowser\NavInfo.fs" />
+    <Compile Include="ObjectBrowser\ObjectBrowserModel.fs" />
+    <Compile Include="ObjectBrowser\CSharpNames.fs" />
+    <Compile Include="ObjectBrowser\ObjectBrowserItems.fs" />
+    <Compile Include="ObjectBrowser\ProjectSymbolsCache.fs" />
+    <Compile Include="ObjectBrowser\ObjectBrowserDescription.fs" />
+    <Compile Include="ObjectBrowser\ObjectBrowserList.fs" />
+    <Compile Include="ObjectBrowser\ObjectBrowserLibrary.fs" />
     <Compile Include="LanguageService\LanguageService.fs" />
     <Compile Include="LanguageService\AssemblyContentProvider.fs" />
     <Compile Include="LanguageService\ProjectFiltering.fs" />
@@ -81,7 +91,6 @@
     <Compile Include="Diagnostics\SimplifyNameDiagnosticAnalyzer.fs" />
     <Compile Include="Diagnostics\UnusedDeclarationsAnalyzer.fs" />
     <Compile Include="Diagnostics\UnusedOpensDiagnosticAnalyzer.fs" />
-    <Compile Include="DocComments\XMLDocumentation.fs" />
     <Compile Include="TaskList\TaskListService.fs" />
     <Compile Include="Completion\CompletionUtils.fs" />
     <Compile Include="Completion\CompletionProvider.fs" />
@@ -91,7 +100,6 @@
     <Compile Include="Completion\SignatureHelp.fs" />
     <Compile Include="InlineRename\InlineRenameService.fs" />
     <Compile Include="DocumentHighlights\DocumentHighlightsService.fs" />
-    <Compile Include="Navigation\GoToDefinition.fs" />
     <Compile Include="Navigation\NavigableSymbolsService.fs" />
     <Compile Include="Navigation\GoToDefinitionService.fs" />
     <Compile Include="Navigation\NavigationBarItemService.fs" />
