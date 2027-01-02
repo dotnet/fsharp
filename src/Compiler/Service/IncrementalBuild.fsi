@@ -3,6 +3,7 @@
 namespace FSharp.Compiler.CodeAnalysis
 
 open System
+open System.Collections.Immutable
 open FSharp.Compiler.AbstractIL
 open FSharp.Compiler.CheckBasics
 open FSharp.Compiler.CheckDeclarations
@@ -296,7 +297,7 @@ type internal IncrementalBuilder =
         captureIdentifiersWhenParsing: bool *
         getSource: (string -> Async<ISourceText option>) option *
         useChangeNotifications: bool *
-        getChangeTime: (string -> DateTime) *
+        getChangeTimes: (unit -> ImmutableDictionary<string, DateTime>) *
         getReferenceStamp: (string -> DateTime) voption ->
             Async<IncrementalBuilder option * FSharpDiagnostic[]>
 

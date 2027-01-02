@@ -5,6 +5,7 @@ module internal FSharp.Compiler.CompilerConfig
 
 open System
 open System.Collections.Concurrent
+open System.Collections.Immutable
 open System.Runtime.InteropServices
 open System.IO
 open FSharp.Compiler.Optimizer
@@ -254,7 +255,7 @@ type IRawFSharpAssemblyData =
     abstract HasMatchingFSharpSignatureDataAttribute: bool
 
 /// Cache of time stamps as we traverse a project description
-type TimeStampCache(defaultTimeStamp: DateTime) =
+type TimeStampCache(defaultTimeStamp: DateTime, changeTimes: ImmutableDictionary<string, DateTime>) =
     let files = ConcurrentDictionary<string, DateTime>()
 
     let projects =
@@ -269,6 +270,8 @@ type TimeStampCache(defaultTimeStamp: DateTime) =
             let v = FileSystem.GetLastWriteTimeShim fileName
             files[fileName] <- v
             v
+
+    member _.ChangeTimes = changeTimes
 
     member cache.GetProjectReferenceTimeStamp(projectReference: IProjectReference) =
         let ok, v = projects.TryGetValue projectReference

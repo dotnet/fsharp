@@ -4,8 +4,8 @@ open FSharp.Compiler.Text
 open FSharp.Compiler.BuildGraph
 
 open System
-open System.Collections.Concurrent
 open System.Collections.Generic
+open System.Collections.Immutable
 open System.Diagnostics
 open System.IO
 open System.Runtime.CompilerServices
@@ -358,24 +358,69 @@ type internal BackgroundCompiler
                     }
         ]
 
-    /// When the host last notified of a change to each file, by full path, and in each project, by project file. The builders ask
-    /// for it at every check, as they ask the file system, so a notification needs no builder and one created later has the
-    /// change too.
-    let changeTimes =
-        ConcurrentDictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase)
+    let changesLock = obj ()
+    let mutable lastChange = DateTime.MinValue
 
-    let getChangeTime changed =
-        match changeTimes.TryGetValue changed with
-        | true, changeTime -> changeTime
-        | _ -> DateTime.MinValue
+    /// The time of the last change of each file that the host notified of, by full path. The builders ask for it at every check,
+    /// as they ask the file system, so a notification needs no builder and one created later has the change too.
+    [<VolatileField>]
+    let mutable changeTimes =
+        ImmutableDictionary.Create<string, DateTime>(StringComparer.OrdinalIgnoreCase)
+
+    /// The time that each of these files had on disk then, when the builders read it from there
+    [<VolatileField>]
+    let mutable changedFileTimes =
+        ImmutableDictionary.Create<string, DateTime>(StringComparer.OrdinalIgnoreCase)
+
+    /// The stamp of a project is its latest time, so a change gets a later one than all the changes before it, whatever the clock
+    /// says: it would be hidden otherwise. tryGetLastChange uses the ticks in between.
+    let recordChange fullPath =
+        let fileTime =
+            if useChangeNotifications then
+                ValueNone
+            else
+                ValueSome(FileSystem.GetLastWriteTimeShim fullPath)
+
+        lock changesLock (fun () ->
+            lastChange <- max DateTime.UtcNow (lastChange.AddTicks 1000L)
+            changeTimes <- changeTimes.SetItem(fullPath, lastChange)
+
+            fileTime
+            |> ValueOption.iter (fun fileTime -> changedFileTimes <- changedFileTimes.SetItem(fullPath, fileTime)))
+
+    /// All the changes so far. A check has to take them at once: a later change must not come without an earlier one.
+    let getChangeTimes () =
+        for KeyValue(fullPath, fileTime) in changedFileTimes do
+            // The time of the last notification would hide this change
+            if FileSystem.GetLastWriteTimeShim fullPath <> fileTime then
+                recordChange fullPath
+
+        changeTimes
+
+    /// The time of the last change of the sources of a project. Kept as long as there is no other change: a check asks for it for
+    /// every project without a builder that is referenced, directly or not.
+    let getLastChangeOfSources =
+        let isSource (arg: string) =
+            not (FileSystem.IsInvalidPathShim arg) && arg[0] <> '-' && not (isSlashOpt arg)
+
+        WeakMap.getOrCreate (fun (changeTimes: ImmutableDictionary<string, DateTime>) ->
+            WeakMap.getOrCreate (fun (options: FSharpProjectOptions) ->
+                lazy
+                    (seq {
+                        yield! options.SourceFiles
+                        yield! options.OtherOptions |> Seq.filter isSource
+                     }
+                     |> Seq.fold
+                         (fun last source -> max last (changeTimes.GetValueOrDefault(FileSystem.GetFullPathShim source)))
+                         DateTime.MinValue)))
 
     /// The time of the last change the host notified of in a project without a builder, or in the projects it references
-    let tryGetLastChange options =
+    let tryGetLastChange (changeTimes: ImmutableDictionary<string, DateTime>) options =
         let visited = HashSet<struct (string * string option)>(HashIdentity.Structural)
 
         let rec visit last (options: FSharpProjectOptions) =
             if visited.Add(struct (options.ProjectFileName, options.ProjectId)) then
-                (max last (getChangeTime options.ProjectFileName), options.ReferencedProjects)
+                (max last (getLastChangeOfSources changeTimes options).Value, options.ReferencedProjects)
                 ||> Array.fold (fun last reference ->
                     match reference with
                     | FSharpReferencedProject.FSharpReference(_, options) -> visit last options
@@ -388,8 +433,9 @@ type internal BackgroundCompiler
         else
             match visit DateTime.MinValue options with
             | lastChange when lastChange = DateTime.MinValue -> ValueNone
-            // Never the stamp a builder gives: what was taken from a builder is not known to be current without it
-            | lastChange -> ValueSome(lastChange.AddTicks 1L)
+            // Never the stamp of a builder, which may have the same last change or the stamp of a referenced project without one:
+            // what was taken from a builder is not known to be current without it
+            | lastChange -> ValueSome(lastChange.AddTicks(int64 visited.Count))
 
     /// CreateOneIncrementalBuilder (for background type checking). Note that fsc.fs also
     /// creates an incremental builder used by the command line compiler.
@@ -434,7 +480,7 @@ type internal BackgroundCompiler
                     captureIdentifiersWhenParsing,
                     getSource,
                     useChangeNotifications,
-                    getChangeTime,
+                    getChangeTimes,
                     referenceStampProvider |> ValueOption.ofOption
                 )
 
@@ -1010,12 +1056,7 @@ type internal BackgroundCompiler
 
             // Never create a builder here: hosts notify of every change of every file, and creating a builder checks all the
             // projects the project references.
-            let now = DateTime.UtcNow
-
-            for changed in [| FileSystem.GetFullPathShim fileName; options.ProjectFileName |] do
-                // Two changes within one tick of the clock are still two changes
-                changeTimes.AddOrUpdate(changed, now, (fun _ last -> max now (last.AddTicks 1L)))
-                |> ignore
+            recordChange (FileSystem.GetFullPathShim fileName)
         }
 
     /// Fetch the check information from the background compiler (which checks w.r.t. the FileSystem API)
@@ -1317,7 +1358,7 @@ type internal BackgroundCompiler
         | Some(ValueSome(Some builder, _)) -> ValueSome(builder.GetLogicalTimeStampForProject(cache))
         | Some(ValueSome(None, _)) -> ValueNone
         // A referencing project may have the contents of a builder dropped since, and has to see the changes after that
-        | _ -> tryGetLastChange options
+        | _ -> tryGetLastChange cache.ChangeTimes options
 
     /// Parse and typecheck the whole project.
     member bc.ParseAndCheckProject(options, userOpName) =
@@ -1507,7 +1548,11 @@ type internal BackgroundCompiler
                 parseFileCache.Clear(ltok))
 
             incrementalBuildersCache.Clear(AnyCallerThread)
-            changeTimes.Clear()
+
+            lock changesLock (fun () ->
+                changeTimes <- changeTimes.Clear()
+                changedFileTimes <- changedFileTimes.Clear())
+
             frameworkTcImportsCache.Clear())
 
     member _.DownsizeCaches() =

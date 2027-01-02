@@ -4,6 +4,7 @@
 module internal FSharp.Compiler.CompilerConfig
 
 open System
+open System.Collections.Immutable
 open FSharp.Compiler.IO
 open Internal.Utilities
 open Internal.Utilities.Library
@@ -68,9 +69,12 @@ type IRawFSharpAssemblyData =
 
 type TimeStampCache =
 
-    new: defaultTimeStamp: DateTime -> TimeStampCache
+    new: defaultTimeStamp: DateTime * changeTimes: ImmutableDictionary<string, DateTime> -> TimeStampCache
 
     member GetFileTimeStamp: fileName: string -> DateTime
+
+    /// The time of the last change of each file that the host had notified of when the traversal began, by full path
+    member ChangeTimes: ImmutableDictionary<string, DateTime>
 
     member GetProjectReferenceTimeStamp: projectReference: IProjectReference -> DateTime
 
