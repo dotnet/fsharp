@@ -287,3 +287,71 @@ type MyOption<'T> =
         ]
         |> ignore
 
+
+    // https://github.com/dotnet/fsharp/issues/19445
+    [<Theory>]
+    [<InlineData true>]
+    [<InlineData false>]
+    let ``Issue_19445_UnionWithNullaryCaseAndStaticBindings`` realSig =
+        FSharp """
+module Test
+
+open System.Reflection
+
+type G<'T> =
+    | A
+    | B of 'T
+    static let mutable count = 0
+    static let first : G<'T> = A
+    static let value =
+        count <- count + 1
+        try failwith "boom" with _ -> 42
+    static let mutable finallyRan = false
+    static let _ = try () finally finallyRan <- true
+    static member val X = 3
+    static member Value = value
+    static member Count = count
+    static member First = first
+    static member FinallyRan = finallyRan
+
+type N =
+    | NA
+    | NB of int
+    static let first = NA
+    static member First = first
+
+type Log<'T> =
+    static member val N = 0 with get, set
+    static member val Seen = ResizeArray<obj>()
+
+type TryAtEntry<'T> =
+    | TA
+    | TB of 'T
+    static do
+        try
+            Log<unit>.Seen.Add(box TryAtEntry<'T>.TA)
+            failwith "boom"
+        with _ -> Log<unit>.Seen.Add(box TryAtEntry<'T>.TA)
+
+type LoopAtEntry<'T> =
+    | LA
+    | LB of 'T
+    static do
+        while Log<unit>.N < 3 do
+            Log<unit>.N <- Log<unit>.N + 1
+            Log<unit>.Seen.Add(box LoopAtEntry<'T>.LA)
+
+let check name cond = if not cond then failwith name
+check "value" (G<int>.Value = 42 && G<int>.Value = 42 && G<int>.Count = 1 && G<string>.Count = 1)
+check "singleton first" (obj.ReferenceEquals(G<string>.First, G<string>.A) && obj.ReferenceEquals(N.First, N.NA))
+check "finally" G<int>.FinallyRan
+check "member val" (G<int>.X = 3)
+let ta, la = box TryAtEntry<int>.TA, box LoopAtEntry<int>.LA
+check "entry" (Log<unit>.Seen.Count = 5 && Log<unit>.Seen |> Seq.forall (fun x -> obj.ReferenceEquals(x, ta) || obj.ReferenceEquals(x, la)))
+check "one cctor" (typedefof<G<_>>.GetConstructors(BindingFlags.Static ||| BindingFlags.NonPublic).Length = 1)
+"""
+        |> asExe
+        |> withRealInternalSignature realSig
+        |> compileExeAndRun
+        |> shouldSucceed
+        |> ignore
