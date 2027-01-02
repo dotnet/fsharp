@@ -9,8 +9,6 @@ open System.IO
 open System.Linq
 open System.Reflection.Metadata
 open System.Reflection.PortableExecutable
-open System.Text
-open System.Text.RegularExpressions
 
 open Microsoft.CodeAnalysis
 
@@ -96,39 +94,6 @@ module internal ObjectBrowserItems =
         with _ ->
             ValueNone
 
-    let private arity = Regex(@"`(\d+)", RegexOptions.CultureInvariant)
-
-    /// Compiled names carry only the number of type parameters: ``Dictionary`2.KeyCollection``. In metadata
-    /// a nested type repeats the parameters of its containers, so its own list covers the whole name.
-    let private withTypeParameters (entity: FSharpEntity) (compiledName: string) =
-        if compiledName.IndexOf('`') < 0 then
-            compiledName
-        else
-            let parameters =
-                items (fun () -> entity.GenericParameters)
-                |> Seq.map _.DisplayName
-                |> Seq.toArray
-
-            let name = StringBuilder()
-            let mutable copied = 0
-            let mutable used = 0
-
-            for number in arity.Matches compiledName |> Seq.cast<Match> do
-                let count = int number.Groups[1].Value
-
-                if used + count <= parameters.Length then
-                    name
-                        .Append(compiledName, copied, number.Index - copied)
-                        .Append("<'")
-                        .Append(String.Join(", '", parameters, used, count))
-                        .Append('>')
-                    |> ignore
-
-                    copied <- number.Index + number.Length
-                    used <- used + count
-
-            name.Append(compiledName, copied, compiledName.Length - copied).ToString()
-
     let private isNamespace (entity: FSharpEntity) =
         try
             entity.IsNamespace
@@ -160,7 +125,17 @@ module internal ObjectBrowserItems =
 
     /// Object Browser lists nested types alongside their containers, qualified by them: `Outer.Inner`.
     let private classNameOf entity =
-        compiledClassNameOf entity |> withTypeParameters entity
+        let compiledName = compiledClassNameOf entity
+
+        if compiledName.IndexOf('`') < 0 then
+            compiledName
+        else
+            let parameters =
+                items (fun () -> entity.GenericParameters)
+                |> Seq.map (fun parameter -> $"'%s{parameter.DisplayName}")
+                |> Seq.toArray
+
+            CSharpNames.withTypeArguments parameters compiledName
 
     let private qualify ns name =
         match ns with
@@ -174,6 +149,11 @@ module internal ObjectBrowserItems =
             fsharpType.Format displayContext
         with _ ->
             ""
+
+    let private instantiate (instantiation: TypeInstantiation) (fsharpType: FSharpType) =
+        match instantiation with
+        | [] -> fsharpType
+        | _ -> fsharpType.Instantiate instantiation
 
     let private withSignature name signature =
         if String.IsNullOrEmpty signature then
@@ -240,15 +220,22 @@ module internal ObjectBrowserItems =
 
     // Items
 
-    let private typeItem projectId library (entity: FSharpEntity) kind =
+    let private typeItem projectId library (instantiation: TypeInstantiation) (entity: FSharpEntity) kind =
         let ns = namespaceOf entity
         let className = classNameOf entity
         let access = accessibilityOf entity
 
+        let displayText =
+            match instantiation with
+            | [] -> className
+            | _ ->
+                let arguments = instantiation |> Seq.map (snd >> formatType) |> Seq.toArray
+                CSharpNames.withTypeArguments arguments (compiledClassNameOf entity)
+
         {
-            Data = ObjectItemData.Type(entity, kind)
-            DisplayText = className
-            FullName = qualify ns className
+            Data = ObjectItemData.Type(entity, kind, instantiation)
+            DisplayText = displayText
+            FullName = qualify ns displayText
             GlyphIndex = ObjectBrowserGlyph.forType kind access
             IsHidden = isEditorHidden (items (fun () -> entity.Attributes))
             Accessibility = access
@@ -259,14 +246,20 @@ module internal ObjectBrowserItems =
                         Namespace = ns
                         Class = ValueSome className
                         Member = ValueNone
+                        CanonicalMember = ValueNone
                     }
             ProjectId = projectId
         }
 
     /// The container facts (namespace, class name, qualified container) are entity-level and are
     /// computed once per entity, not once per member.
-    let private memberItem projectId library ns className container (symbol: FSharpSymbol) kind isInherited displayText =
+    let private memberItem projectId library ns className container (symbol: FSharpSymbol) kind isInherited name displayText =
         let access = accessibilityOf symbol
+
+        let canonicalName =
+            tryValue (fun () -> CSharpNames.tryMemberName symbol)
+            |> ValueOption.flatten
+            |> ValueOption.defaultValue name
 
         {
             Data = ObjectItemData.Member(symbol, kind, isInherited)
@@ -281,7 +274,8 @@ module internal ObjectBrowserItems =
                         Library = library
                         Namespace = ns
                         Class = ValueSome className
-                        Member = ValueSome displayText
+                        Member = ValueSome name
+                        CanonicalMember = ValueSome canonicalName
                     }
             ProjectId = projectId
         }
@@ -301,6 +295,7 @@ module internal ObjectBrowserItems =
                         Namespace = ValueSome name
                         Class = ValueNone
                         Member = ValueNone
+                        CanonicalMember = ValueNone
                     }
             ProjectId = projectId
         }
@@ -320,6 +315,7 @@ module internal ObjectBrowserItems =
                         Namespace = ValueNone
                         Class = ValueNone
                         Member = ValueNone
+                        CanonicalMember = ValueNone
                     }
             ProjectId = projectId
         }
@@ -341,6 +337,7 @@ module internal ObjectBrowserItems =
                         Namespace = ValueNone
                         Class = ValueNone
                         Member = ValueNone
+                        CanonicalMember = ValueNone
                     }
             ProjectId = projectId
         }
@@ -454,14 +451,37 @@ module internal ObjectBrowserItems =
             )
 
         let ownerOf = ownerOfReference tryReadAssembly solution
-        let seen = HashSet<string>(StringComparer.OrdinalIgnoreCase)
+
+        let listed =
+            Dictionary<string, ResizeArray<string>>(StringComparer.OrdinalIgnoreCase)
+
+        let versionOf path =
+            tryReadAssembly path |> ValueOption.map _.Version
+
+        /// Projects can reference different versions of an assembly. The files are read only when the names
+        /// are equal and the paths are not.
+        let isNew name path =
+            match listed.TryGetValue name with
+            | true, paths ->
+                let isListed =
+                    paths.Exists(fun other -> String.Equals(other, path, StringComparison.OrdinalIgnoreCase))
+                    || (let version = versionOf path
+                        paths.Exists(fun other -> versionOf other = version))
+
+                if not isListed then
+                    paths.Add path
+
+                not isListed
+            | _ ->
+                listed[name] <- ResizeArray [ path ]
+                true
 
         [|
             for project in projects do
                 for item in referenceItemsOfProject project do
                     match item.Data with
                     | ObjectItemData.Reference(name, (ValueSome path as assemblyPath), _) ->
-                        if not (projectOutputs.Contains path) && seen.Add name then
+                        if not (projectOutputs.Contains path) && isNew name path then
                             { item with
                                 Data = ObjectItemData.Reference(name, assemblyPath, ownerOf path)
                             }
@@ -518,7 +538,7 @@ module internal ObjectBrowserItems =
         seq {
             for entity in types do
                 match tryTypeKind entity with
-                | ValueSome kind -> typeItem projectId library entity kind
+                | ValueSome kind -> typeItem projectId library [] entity kind
                 | ValueNone -> ()
         }
         |> Seq.sortBy _.DisplayText
@@ -580,23 +600,24 @@ module internal ObjectBrowserItems =
             ValueNone
 
     /// FCS gives a constructor from metadata the return type of its IL method, `unit`.
-    let private constructorSignature (value: FSharpMemberOrFunctionOrValue) =
+    let private constructorSignature (value: FSharpMemberOrFunctionOrValue) (format: FSharpType -> string) =
         let returnsUnit = "-> unit"
-        let signature = formatType value.FullType
+        let signature = format value.FullType
 
         match value.DeclaringEntity with
         | Some entity when signature.EndsWith(returnsUnit, StringComparison.Ordinal) ->
-            $"%s{signature.Substring(0, signature.Length - returnsUnit.Length)}-> %s{formatType (entity.AsType())}"
+            $"%s{signature.Substring(0, signature.Length - returnsUnit.Length)}-> %s{format (entity.AsType())}"
         | _ -> signature
 
     /// The name, the kind and the signature a value is listed with; ValueNone leaves it out. Formatting a type
-    /// is the slow part and a search drops most values by name, so the signature is computed on request.
+    /// is the slow part and a search drops most values by name, so the signature is computed on request, with
+    /// the types written by the function it gets.
     let private tryDescribeValue (value: FSharpMemberOrFunctionOrValue) =
         match implementedSignature value with
         | _ when not (isBrowsableValue value) -> ValueNone
         // FCS names a constructor "``.ctor``"; F# source and signatures spell it `new`.
-        | ValueNone when value.IsConstructor -> ValueSome(struct ("new", valueKind value, (fun () -> constructorSignature value)))
-        | ValueNone -> ValueSome(struct (memberNameOf value, valueKind value, (fun () -> formatType value.FullType)))
+        | ValueNone when value.IsConstructor -> ValueSome(struct ("new", valueKind value, constructorSignature value))
+        | ValueNone -> ValueSome(struct (memberNameOf value, valueKind value, (fun format -> format value.FullType)))
         // FCS has no property or event for one that implements an interface, only the accessors, and it
         // does not report them as accessors.
         | ValueSome signature ->
@@ -608,14 +629,14 @@ module internal ObjectBrowserItems =
             if isAccessor "add_" || isAccessor "remove_" then
                 ValueNone
             elif isAccessor "get_" then
-                ValueSome(struct (name, ObjectMemberKind.Property, (fun () -> formatType value.ReturnParameter.Type)))
+                ValueSome(struct (name, ObjectMemberKind.Property, (fun format -> format value.ReturnParameter.Type)))
             elif isAccessor "set_" then
                 let newValueType () =
                     (value.CurriedParameterGroups |> Seq.concat |> Seq.last).Type
 
-                ValueSome(struct (name, ObjectMemberKind.Property, (fun () -> formatType (newValueType ()))))
+                ValueSome(struct (name, ObjectMemberKind.Property, (fun format -> format (newValueType ()))))
             else
-                ValueSome(struct (name, valueKind value, (fun () -> formatType value.FullType)))
+                ValueSome(struct (name, valueKind value, (fun format -> format value.FullType)))
 
     /// A derived type sees neither the constructors nor the private members of its base, and reaches
     /// what implements an interface only through the interface.
@@ -651,6 +672,7 @@ module internal ObjectBrowserItems =
         (isListed: FSharpSymbol -> bool)
         isInherited
         (includeName: string -> bool)
+        (instantiation: TypeInstantiation)
         (entity: FSharpEntity)
         =
         let ns = namespaceOf entity
@@ -661,6 +683,16 @@ module internal ObjectBrowserItems =
         let make (symbol: #FSharpSymbol) =
             memberItem projectId library ns className container symbol
 
+        let makeWithSignature symbol kind name (signature: (FSharpType -> string) -> string) =
+            let declared = withSignature name (signature formatType)
+
+            let displayed =
+                match instantiation with
+                | [] -> declared
+                | _ -> withSignature name (signature (instantiate instantiation >> formatType))
+
+            make symbol kind isInherited declared displayed
+
         [|
             for value in items (fun () -> entity.MembersFunctionsAndValues) do
                 match
@@ -669,7 +701,7 @@ module internal ObjectBrowserItems =
                         | ValueSome(struct (name, kind, signature)) when
                             includeName name && (not isInherited || isInheritable value) && isListed value
                             ->
-                            ValueSome(make value kind isInherited (withSignature name (signature ())))
+                            ValueSome(makeWithSignature value kind name signature)
                         | _ -> ValueNone)
                 with
                 | ValueSome(ValueSome item) -> item
@@ -687,19 +719,16 @@ module internal ObjectBrowserItems =
                             && isListed field
                         then
                             // Every value of an enum has the type of the enum, so the type is not repeated.
-                            let struct (kind, displayText) =
-                                if isEnum then
-                                    struct (ObjectMemberKind.EnumMember, field.Name)
-                                else
-                                    let kind =
-                                        if field.IsLiteral then
-                                            ObjectMemberKind.Constant
-                                        else
-                                            ObjectMemberKind.Field
+                            if isEnum then
+                                ValueSome(make field ObjectMemberKind.EnumMember isInherited field.Name field.Name)
+                            else
+                                let kind =
+                                    if field.IsLiteral then
+                                        ObjectMemberKind.Constant
+                                    else
+                                        ObjectMemberKind.Field
 
-                                    struct (kind, withSignature field.Name (formatType field.FieldType))
-
-                            ValueSome(make field kind isInherited displayText)
+                                ValueSome(makeWithSignature field kind field.Name (fun format -> format field.FieldType))
                         else
                             ValueNone)
                 with
@@ -710,7 +739,8 @@ module internal ObjectBrowserItems =
                 match
                     tryValue (fun () ->
                         if includeName case.Name && isListed case then
-                            ValueSome(make case ObjectMemberKind.EnumMember isInherited (caseText case))
+                            let text = caseText case
+                            ValueSome(make case ObjectMemberKind.EnumMember isInherited text text)
                         else
                             ValueNone)
                 with
@@ -723,13 +753,20 @@ module internal ObjectBrowserItems =
 
     let private includeAllNames (_: string) = true
 
-    let private tryTypeDefinition (fsharpType: FSharpType) =
-        match tryValue (fun () -> fsharpType.HasTypeDefinition) with
-        | ValueSome true -> ValueSome fsharpType.TypeDefinition
-        | _ -> ValueNone
+    /// The definition of a base type, with the arguments it has in a derived type of this instantiation.
+    let private tryBase instantiation (baseType: FSharpType) =
+        tryValue (fun () ->
+            let baseType = instantiate instantiation baseType
 
-    let private tryBaseEntity (entity: FSharpEntity) =
-        tryGet (fun () -> entity.BaseType) |> ValueOption.bind tryTypeDefinition
+            if baseType.HasTypeDefinition then
+                let definition = baseType.TypeDefinition
+                ValueSome(struct (definition, (Seq.zip definition.GenericParameters baseType.GenericArguments |> Seq.toList)))
+            else
+                ValueNone)
+        |> ValueOption.flatten
+
+    let private tryBaseEntity instantiation (entity: FSharpEntity) =
+        tryGet (fun () -> entity.BaseType) |> ValueOption.bind (tryBase instantiation)
 
     /// What a type inherits can come from another assembly, and is found there.
     let private libraryOfBase library (entity: FSharpEntity) (baseEntity: FSharpEntity) =
@@ -737,45 +774,47 @@ module internal ObjectBrowserItems =
         | ValueSome(struct (own, other)) when not (String.Equals(own, other, StringComparison.OrdinalIgnoreCase)) -> other
         | _ -> library
 
-    let memberItems projectId library isListed (entity: FSharpEntity) =
+    let memberItems projectId library isListed instantiation (entity: FSharpEntity) =
         let declared =
-            declaredMemberItems projectId library isListed false includeAllNames entity
+            declaredMemberItems projectId library isListed false includeAllNames instantiation entity
 
         let seen =
             HashSet<string>(declared |> Seq.map _.DisplayText, StringComparer.Ordinal)
 
-        let rec inherited library (entity: FSharpEntity) depth =
+        let rec inherited library instantiation (entity: FSharpEntity) depth =
             [|
                 if depth < 16 then
-                    match tryBaseEntity entity with
-                    | ValueSome baseEntity ->
+                    match tryBaseEntity instantiation entity with
+                    | ValueSome(struct (baseEntity, baseInstantiation)) ->
                         let library = libraryOfBase library entity baseEntity
 
                         yield!
-                            declaredMemberItems projectId library isListed true includeAllNames baseEntity
+                            declaredMemberItems projectId library isListed true includeAllNames baseInstantiation baseEntity
                             |> Array.filter (fun item -> seen.Add item.DisplayText)
 
-                        yield! inherited library baseEntity (depth + 1)
+                        yield! inherited library baseInstantiation baseEntity (depth + 1)
                     | ValueNone -> ()
             |]
 
         [|
             yield! declared |> Array.sortBy _.DisplayText
-            yield! inherited library entity 0
+            yield! inherited library instantiation entity 0
         |]
 
-    let baseTypeItems projectId library (entity: FSharpEntity) =
+    let baseTypeItems projectId library instantiation (entity: FSharpEntity) =
         seq {
-            match tryBaseEntity entity with
+            match tryBaseEntity instantiation entity with
             | ValueSome baseEntity -> baseEntity
             | ValueNone -> ()
 
             for interfaceType in items (fun () -> entity.DeclaredInterfaces) do
-                match tryTypeDefinition interfaceType with
+                match tryBase instantiation interfaceType with
                 | ValueSome definition -> definition
                 | ValueNone -> ()
         }
-        |> Seq.collect (fun baseEntity -> typeItems projectId (libraryOfBase library entity baseEntity) [ baseEntity ])
+        |> Seq.chooseV (fun struct (baseEntity, baseInstantiation) ->
+            tryTypeKind baseEntity
+            |> ValueOption.map (typeItem projectId (libraryOfBase library entity baseEntity) baseInstantiation baseEntity))
         |> Seq.sortBy _.DisplayText
         |> Seq.toArray
 
@@ -787,24 +826,95 @@ module internal ObjectBrowserItems =
         | ObjectTypeKind.Interface -> not (Seq.isEmpty (items (fun () -> entity.DeclaredInterfaces)))
         | _ -> true
 
-    let matchesSearch (searchText: string) (item: ObjectListItem) =
-        item.FullName.IndexOf(searchText, StringComparison.OrdinalIgnoreCase) >= 0
-
-    /// Search materializes only members that can still match after filtering: declared members whose
-    /// qualified name contains the text. Inherited members are skipped; a hit on one is reported under
-    /// its declaring type anyway.
-    let searchMemberItems projectId library (searchText: string) (entity: FSharpEntity) =
+    let private searchMembers projectId library isListed (searchText: string) (entity: FSharpEntity) =
         let container = qualify (namespaceOf entity) (classNameOf entity)
 
         let includeName name =
             $"%s{container}.%s{name}".IndexOf(searchText, StringComparison.OrdinalIgnoreCase)
             >= 0
 
-        declaredMemberItems projectId library listAll false includeName entity
+        declaredMemberItems projectId library isListed false includeName [] entity
+
+    /// Rows are made only for what matches: its qualified name contains the text. Inherited members are
+    /// skipped; a hit on one is reported under its declaring type anyway.
+    let private searchItems projectId library isListed childKind (searchText: string) (types: FSharpEntity[]) =
+        let matches (fullName: string) =
+            fullName.IndexOf(searchText, StringComparison.OrdinalIgnoreCase) >= 0
+
+        match childKind with
+        | ObjectListKind.Namespaces ->
+            namespaceItems projectId library types
+            |> Array.filter (fun item -> matches item.FullName)
+        | ObjectListKind.Members -> types |> Array.collect (searchMembers projectId library isListed searchText)
+        | _ ->
+            types
+            |> Seq.filter (fun entity -> matches (qualify (namespaceOf entity) (classNameOf entity)))
+            |> typeItems projectId library
+
+    /// Searches what the rows of projects and assemblies hold. The first row tells when a project is still being
+    /// checked, so that nothing found in it does not read as "no matches".
+    /// The result is asked for again after every edit, and the assemblies take most of the time, so what they gave is
+    /// kept until the version of the references moves.
+    let search
+        (tryGetSymbols: ProjectId -> ProjectSymbols voption)
+        (referencesVersion: ProjectId -> uint32)
+        childKind
+        (searchText: string)
+        (readRows: unit -> ObjectListItem[])
+        =
+        let kept =
+            Dictionary<struct (ProjectId * string), struct (uint32 * ObjectListItem[])>()
+
+        let searchRow (row: ObjectListItem) version symbols =
+            let searchTypes =
+                searchItems row.ProjectId row.DisplayText symbols.IsListed childKind searchText
+
+            match row.Data with
+            | ObjectItemData.Project -> searchTypes symbols.Types
+            | ObjectItemData.Reference(name, _, _) ->
+                let key = struct (row.ProjectId, name)
+
+                match kept.TryGetValue key with
+                | true, struct (keptVersion, found) when keptVersion = version -> found
+                | _ ->
+                    let found =
+                        match tryFindReferencedAssembly symbols name with
+                        | ValueSome assembly -> assembly |> typesOfAssembly symbols.IsListed |> searchTypes
+                        | ValueNone -> Array.empty
+
+                    kept[key] <- struct (version, found)
+                    found
+            | _ -> Array.empty
+
+        fun () ->
+            let rows = readRows ()
+
+            // The version goes first: a check that lands in between makes the next search read more, not less.
+            let states = Dictionary<ProjectId, struct (uint32 * ProjectSymbols voption)>()
+
+            for row in rows do
+                if not (states.ContainsKey row.ProjectId) then
+                    states[row.ProjectId] <- struct (referencesVersion row.ProjectId, tryGetSymbols row.ProjectId)
+
+            let found =
+                [|
+                    for row in rows do
+                        match states[row.ProjectId] with
+                        | struct (version, ValueSome symbols) -> yield! searchRow row version symbols
+                        | _ -> ()
+                |]
+
+            let isPending (row: ObjectListItem) =
+                let struct (_, symbols) = states[row.ProjectId]
+                symbols.IsNone
+
+            match rows |> Array.tryFindV isPending with
+            | ValueSome row -> [| pendingItem row.ProjectId; yield! found |]
+            | ValueNone -> found
 
     let trySymbol (item: ObjectListItem) =
         match item.Data with
-        | ObjectItemData.Type(entity, _) -> ValueSome(entity :> FSharpSymbol)
+        | ObjectItemData.Type(entity = entity) -> ValueSome(entity :> FSharpSymbol)
         | ObjectItemData.Member(symbol, _, _) -> ValueSome symbol
         | _ -> ValueNone
 

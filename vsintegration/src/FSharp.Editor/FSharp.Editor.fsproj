@@ -69,6 +69,7 @@
     <Compile Include="Navigation\GoToDefinition.fs" />
     <Compile Include="ObjectBrowser\NavInfo.fs" />
     <Compile Include="ObjectBrowser\ObjectBrowserModel.fs" />
+    <Compile Include="ObjectBrowser\CSharpNames.fs" />
     <Compile Include="ObjectBrowser\ObjectBrowserItems.fs" />
     <Compile Include="ObjectBrowser\ProjectSymbolsCache.fs" />
     <Compile Include="ObjectBrowser\ObjectBrowserDescription.fs" />

@@ -127,7 +127,7 @@ module internal ObjectBrowserDescription =
             add description VSOBDESCRIPTIONSECTION.OBDS_MISC "namespace "
             add description VSOBDESCRIPTIONSECTION.OBDS_NAME item.DisplayText
 
-        | ObjectItemData.Type(entity, kind) ->
+        | ObjectItemData.Type(entity, kind, _) ->
             add description VSOBDESCRIPTIONSECTION.OBDS_NAME (typeDeclaration item kind)
             add description VSOBDESCRIPTIONSECTION.OBDS_ENDDECL Environment.NewLine
             addContainerOf description navInfoFactory item

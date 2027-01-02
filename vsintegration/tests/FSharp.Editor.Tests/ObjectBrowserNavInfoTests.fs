@@ -100,6 +100,28 @@ module ObjectBrowserNavInfoTests =
         Assert.Equal<string list>([ "FSharp.Core.dll"; "Microsoft.FSharp.Core"; "Operators" ], objectBrowserNodes navInfo |> List.map fst)
 
     [<Fact>]
+    let ``Canonical nodes name a member as the other library does, presentation nodes as its row`` () =
+        let navInfo =
+            factory.Create(
+                "System.Runtime",
+                ValueNone,
+                ValueSome "System",
+                ValueSome "String",
+                ValueSome "IndexOf: string * int -> int",
+                ValueSome "IndexOf(string, int)"
+            )
+
+        let memberOf (nodes: (string * _LIB_LISTTYPE) list) =
+            [
+                for name, listType in nodes do
+                    if listType = _LIB_LISTTYPE.LLT_MEMBERS then
+                        name
+            ]
+
+        Assert.Equal<string list>([ "IndexOf(string, int)" ], memberOf (canonicalNodes navInfo))
+        Assert.Equal<string list>([ "IndexOf: string * int -> int" ], memberOf (objectBrowserNodes navInfo))
+
+    [<Fact>]
     let ``Canonical nodes name a generic type as C# does`` () =
         let navInfo =
             factory.Create(

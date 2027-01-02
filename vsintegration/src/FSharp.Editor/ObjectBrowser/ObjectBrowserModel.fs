@@ -22,6 +22,13 @@ type internal ObjectListKind =
     | BaseTypes
     | Hierarchy
 
+[<Struct>]
+type internal ObjectSearch =
+    {
+        Text: string
+        LooksInReferences: bool
+    }
+
 [<RequireQualifiedAccess>]
 module internal LibraryList =
 
@@ -54,11 +61,15 @@ module internal LibraryList =
 
         flags &&& notObjectBrowser = 0u
 
-    let searchTextOf (criteria: VSOBSEARCHCRITERIA2[]) =
+    let searchOf (criteria: VSOBSEARCHCRITERIA2[]) =
         match criteria with
         | null
-        | [||] -> ""
-        | criteria -> criteria[0].szName
+        | [||] -> { Text = ""; LooksInReferences = false }
+        | criteria ->
+            {
+                Text = criteria[0].szName
+                LooksInReferences = criteria[0].grfOptions &&& uint32 _VSOBSEARCHOPTIONS.VSOBSO_LOOKINREFS <> 0u
+            }
 
 [<RequireQualifiedAccess>]
 type internal ObjectTypeKind =
@@ -87,6 +98,8 @@ type internal ReferenceOwner =
     /// The C# or VB library lists the assembly too, and its row goes first.
     | OtherLanguage
 
+type internal TypeInstantiation = (FSharpGenericParameter * FSharpType) list
+
 /// Everything an Object Browser node needs to produce its own children, without going back to the checker.
 [<RequireQualifiedAccess; NoComparison; NoEquality>]
 type internal ObjectItemData =
@@ -98,9 +111,11 @@ type internal ObjectItemData =
     /// Shown while the background check that populates a project is still running.
     | Pending
     | Namespace of types: FSharpEntity[]
-    | Type of entity: FSharpEntity * kind: ObjectTypeKind
+    /// A base type has the arguments that the derived type gives to its parameters. Any other type has none.
+    | Type of entity: FSharpEntity * kind: ObjectTypeKind * instantiation: TypeInstantiation
     | Member of symbol: FSharpSymbol * kind: ObjectMemberKind * isInherited: bool
 
+/// Names a symbol as its own declaration does, whatever type arguments its row shows.
 [<NoComparison; NoEquality>]
 type internal ObjectNavPath =
     {
@@ -108,6 +123,8 @@ type internal ObjectNavPath =
         Namespace: string voption
         Class: string voption
         Member: string voption
+        /// The name of the member in the library that lists its assembly for C# and VB too.
+        CanonicalMember: string voption
     }
 
 [<NoComparison; NoEquality>]
@@ -158,13 +175,14 @@ type internal IObjectBrowserHost =
     abstract TryGetBrowseContainer: ObjectListItem -> VSCOMPONENTSELECTORDATA voption
     /// ValueNone while the project's symbols are still being computed; a counter bump follows when they land.
     abstract TryGetProjectSymbols: ProjectId -> ProjectSymbols voption
-    /// Unlike `TryGetProjectSymbols`, never starts a check.
-    abstract HasProjectSymbols: ProjectId -> bool
+    /// Moves when the contents of the assemblies the project references have to be read again.
+    abstract ReferencesVersion: ProjectId -> uint32
     /// Reference rows for a project, read from its metadata references without any check.
     abstract ReferenceItems: ProjectId -> ObjectListItem[]
     abstract GoToSource: ObjectListItem -> unit
     abstract FillDescription: ObjectListItem * uint32 * IVsObjectBrowserDescription3 -> bool
-    abstract Search: ObjectListKind * ObjectListItem * string -> ObjectListItem[]
+    /// The result searches again every time it is called.
+    abstract Search: ObjectListKind * ObjectListItem * ObjectSearch -> (unit -> ObjectListItem[])
 
 [<RequireQualifiedAccess>]
 module internal ObjectBrowserGlyph =

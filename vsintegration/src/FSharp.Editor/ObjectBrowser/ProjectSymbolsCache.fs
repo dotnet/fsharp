@@ -28,6 +28,16 @@ type internal ProjectSymbolsCache
     /// Projects replaced since the check in flight read them.
     let outdated = HashSet<ProjectId>()
 
+    /// Projects whose referenced assemblies may hold something else than the last check found in them.
+    let staleReferences = HashSet<ProjectId>()
+
+    /// Those of them that the check in flight reads anew.
+    let readingReferences = HashSet<ProjectId>()
+
+    /// Every value is used once, so a version never comes back to one that a list has already seen.
+    let referencesVersions = Dictionary<ProjectId, uint32>()
+
+    let mutable lastReferencesVersion = 0u
     let mutable packageVersion = 0u
     let mutable contentVersion = 0u
 
@@ -41,17 +51,61 @@ type internal ProjectSymbolsCache
         packageVersion <- packageVersion + 1u
         bumpContent ()
 
+    let bumpReferences projectId =
+        lastReferencesVersion <- lastReferencesVersion + 1u
+        referencesVersions[projectId] <- lastReferencesVersion
+
+    /// Tells whether the version moved. The content counter, the one that the shell sees, has to move with it.
+    let invalidateReferences projectId =
+        let isNew = staleReferences.Add projectId
+
+        if isNew then
+            bumpReferences projectId
+
+        isNew
+
     let drop projectId =
         symbols.Remove projectId |> ignore
+        invalidateReferences projectId |> ignore
 
         if checking.Contains projectId then
             outdated.Add projectId |> ignore
+
+    /// The marks of a project that is gone or starts anew go with its symbols.
+    let remove projectId =
+        drop projectId
+        stale.Remove projectId |> ignore
+        staleReferences.Remove projectId |> ignore
+
+    /// The projects that see what this one declares, as `solution` has them.
+    let dependentsOf (solution: Solution) projectId : seq<ProjectId> =
+        if solution.ContainsProject projectId then
+            solution.GetProjectDependencyGraph().GetProjectsThatTransitivelyDependOnThisProject projectId
+        else
+            Seq.empty
+
+    /// What a check found stays on show until the next one, as after an edit of the project itself.
+    /// Tells whether any of the projects got a new mark.
+    let markStale projectIds =
+        let mutable isNew = false
+
+        for projectId in projectIds do
+            if symbols.ContainsKey projectId || checking.Contains projectId then
+                let isNewEdit = stale.Add projectId
+
+                if invalidateReferences projectId || isNewEdit then
+                    isNew <- true
+
+        isNew
 
     /// The marks go before the project is read: a change that comes later has to leave a new one.
     let readForCheck projectId =
         lock gate (fun () ->
             stale.Remove projectId |> ignore
-            outdated.Remove projectId |> ignore)
+            outdated.Remove projectId |> ignore
+
+            if staleReferences.Remove projectId then
+                readingReferences.Add projectId |> ignore)
 
         match currentSolution().GetProject(projectId: ProjectId) with
         | null -> ValueNone
@@ -67,11 +121,19 @@ type internal ProjectSymbolsCache
             else
                 match result with
                 | ValueSome projectSymbols ->
+                    if readingReferences.Remove projectId || not (symbols.ContainsKey projectId) then
+                        bumpReferences projectId
+
                     symbols[projectId] <- projectSymbols
                     bumpContent ()
                 // The mark of the edit that asked for this check is gone, so the old symbols would pass for
                 // current ones. The counters stay: the next edit or expansion tries again, not a refresh loop.
-                | ValueNone -> symbols.Remove projectId |> ignore
+                // An edit moves them only when it leaves a new mark, so none is kept.
+                | ValueNone ->
+                    symbols.Remove projectId |> ignore
+                    stale.Remove projectId |> ignore
+                    staleReferences.Remove projectId |> ignore
+                    readingReferences.Remove projectId |> ignore
 
                 false)
 
@@ -141,6 +203,14 @@ type internal ProjectSymbolsCache
             | ObjectListKind.References -> packageVersion
             | _ -> contentVersion)
 
+    /// Moves when the assemblies the project references may hold something else, and again when a check has read
+    /// them. An edit in the project itself does not move it.
+    member _.ReferencesVersion projectId =
+        lock gate (fun () ->
+            match referencesVersions.TryGetValue projectId with
+            | true, version -> version
+            | _ -> 0u)
+
     /// The root list rides the package counter and the shell throws the whole tree away whenever it moves, so
     /// only a change of the root nodes may touch it, and references are root nodes too.
     member _.OnWorkspaceChanged(args: WorkspaceChangeEventArgs) =
@@ -152,14 +222,27 @@ type internal ProjectSymbolsCache
                 outdated.UnionWith checking
                 symbols.Clear()
                 stale.Clear()
+                staleReferences.Clear()
+                readingReferences.Clear()
+                referencesVersions.Clear()
                 bumpEverything ()
 
             // Changes to several projects at once arrive as one change of the solution. It fires repeatedly
             // while a solution loads, so the projects it does not name keep their symbols and checks.
             | WorkspaceChangeKind.SolutionAdded, _
             | WorkspaceChangeKind.SolutionChanged, _ ->
-                for changes in args.NewSolution.GetChanges(args.OldSolution).GetProjectChanges() do
-                    drop changes.ProjectId
+                let changes = args.NewSolution.GetChanges args.OldSolution
+
+                for projectChanges in changes.GetProjectChanges() do
+                    drop projectChanges.ProjectId
+                    markStale (dependentsOf args.NewSolution projectChanges.ProjectId) |> ignore
+
+                for project in changes.GetAddedProjects() do
+                    markStale (dependentsOf args.NewSolution project.Id) |> ignore
+
+                for project in changes.GetRemovedProjects() do
+                    remove project.Id
+                    markStale (dependentsOf args.OldSolution project.Id) |> ignore
 
                 bumpEverything ()
 
@@ -169,11 +252,16 @@ type internal ProjectSymbolsCache
             | WorkspaceChangeKind.DocumentChanged, projectId
             | WorkspaceChangeKind.DocumentAdded, projectId
             | WorkspaceChangeKind.DocumentRemoved, projectId ->
-                if stale.Add projectId then
+                let isNewEdit = stale.Add projectId
+
+                // The project may have been stale for long, with nobody asking for its symbols, while its
+                // dependents were checked again.
+                if markStale (dependentsOf args.NewSolution projectId) || isNewEdit then
                     bumpContent ()
 
             | WorkspaceChangeKind.ProjectChanged, projectId ->
                 drop projectId
+                markStale (dependentsOf args.NewSolution projectId) |> ignore
 
                 if haveRootRowsChanged args then
                     bumpEverything ()
@@ -181,10 +269,14 @@ type internal ProjectSymbolsCache
                     bumpContent ()
 
             | WorkspaceChangeKind.ProjectAdded, projectId
-            | WorkspaceChangeKind.ProjectReloaded, projectId
+            | WorkspaceChangeKind.ProjectReloaded, projectId ->
+                remove projectId
+                markStale (dependentsOf args.NewSolution projectId) |> ignore
+                bumpEverything ()
+
             | WorkspaceChangeKind.ProjectRemoved, projectId ->
-                drop projectId
-                stale.Remove projectId |> ignore
+                remove projectId
+                markStale (dependentsOf args.OldSolution projectId) |> ignore
                 bumpEverything ()
 
             | _ -> ())

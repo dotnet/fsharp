@@ -21,6 +21,12 @@ module ProjectSymbolsCacheTests =
     let private projectId = ProjectId.CreateNewId()
     let private document = RoslynTestHelpers.CreateDocumentInfo projectId "File.fs" "1"
 
+    /// The project references this one.
+    let private libraryId = ProjectId.CreateNewId()
+
+    let private libraryDocument =
+        RoslynTestHelpers.CreateDocumentInfo libraryId "Library.fs" "1"
+
     let private take (queue: BlockingCollection<'T>) =
         let mutable item = Unchecked.defaultof<'T>
         Assert.True(queue.TryTake(&item, TimeSpan.FromSeconds 30.), "nothing was started")
@@ -49,7 +55,12 @@ module ProjectSymbolsCacheTests =
     [<Sealed>]
     type private Scenario() =
         let mutable solution =
-            RoslynTestHelpers.CreateSolution [ RoslynTestHelpers.CreateProjectInfo projectId "App.fsproj" [ document ] ]
+            RoslynTestHelpers.CreateSolution
+                [
+                    RoslynTestHelpers.CreateProjectInfo libraryId "Library.fsproj" [ libraryDocument ]
+                    (RoslynTestHelpers.CreateProjectInfo projectId "App.fsproj" [ document ])
+                        .WithProjectReferences([ ProjectReference libraryId ])
+                ]
 
         let checks = new BlockingCollection<RunningCheck>()
         let waits = new BlockingCollection<TaskCompletionSource<unit>>()
@@ -74,7 +85,7 @@ module ProjectSymbolsCacheTests =
         member _.NextCheck() = take checks
         member _.EndWait() = (take waits).SetResult()
 
-        member _.Change(kind, edit: Solution -> Solution) =
+        member private _.Change(kind, edit: Solution -> Solution, changedProject, changedDocument) =
             let previous = solution
             solution <- edit previous
 
@@ -82,8 +93,17 @@ module ProjectSymbolsCacheTests =
                 if kind < WorkspaceChangeKind.ProjectAdded then
                     WorkspaceChangeEventArgs(kind, previous, solution)
                 else
-                    WorkspaceChangeEventArgs(kind, previous, solution, projectId, document.Id)
+                    WorkspaceChangeEventArgs(kind, previous, solution, changedProject, changedDocument)
             )
+
+        member this.Change(kind, edit) =
+            this.Change(kind, edit, projectId, document.Id)
+
+        member this.ChangeLibrary(kind, edit) =
+            this.Change(kind, edit, libraryId, libraryDocument.Id)
+
+        member this.EditLibrary(text: string) =
+            this.ChangeLibrary(WorkspaceChangeKind.DocumentChanged, _.WithDocumentText(libraryDocument.Id, SourceText.From text))
 
         member this.Edit(text: string) =
             this.Change(WorkspaceChangeKind.DocumentChanged, _.WithDocumentText(document.Id, SourceText.From text))
@@ -115,10 +135,12 @@ module ProjectSymbolsCacheTests =
         scenario.Check() |> ignore
 
         let package, content = scenario.Counters
+        let references = scenario.Cache.ReferencesVersion projectId
         scenario.Change(WorkspaceChangeKind.ProjectChanged, edit)
 
         Assert.False(scenario.Cache.Contains projectId)
         Assert.Equal(((if changesRootRows then package + 1u else package), content + 1u), scenario.Counters)
+        Assert.NotEqual(references, scenario.Cache.ReferencesVersion projectId)
 
     [<Fact>]
     let ``A replaced project loses its symbols, but the root rows are not read again`` () = replaceProject false renameAssembly
@@ -214,3 +236,133 @@ module ProjectSymbolsCacheTests =
 
         Assert.True((scenario.Cache.TryGet projectId).IsNone)
         Assert.Equal("2", scenario.NextCheck().Text)
+
+    /// Ends the check that the first look at stale symbols has queued.
+    let private recheck (scenario: Scenario) previous =
+        assertHolds previous scenario.Cache
+        scenario.EndWait()
+        let symbols = newSymbols ()
+        scenario.NextCheck().End symbols
+
+        let isCurrent () =
+            match scenario.Cache.TryGet projectId with
+            | ValueSome found -> obj.ReferenceEquals(found, symbols)
+            | ValueNone -> false
+
+        eventually isCurrent
+        symbols
+
+    let private libraryChanges: (string * (Scenario -> unit)) list =
+        [
+            "document", _.EditLibrary("2")
+            "project", _.ChangeLibrary(WorkspaceChangeKind.ProjectChanged, _.WithProjectAssemblyName(libraryId, "Renamed"))
+            "solution", _.ChangeLibrary(WorkspaceChangeKind.SolutionChanged, _.WithProjectAssemblyName(libraryId, "Renamed"))
+            "removed project", _.ChangeLibrary(WorkspaceChangeKind.ProjectRemoved, _.RemoveProject(libraryId))
+            "solution without the project", _.ChangeLibrary(WorkspaceChangeKind.SolutionChanged, _.RemoveProject(libraryId))
+        ]
+
+    [<Theory>]
+    [<InlineData("document")>]
+    [<InlineData("project")>]
+    [<InlineData("solution")>]
+    [<InlineData("removed project")>]
+    let ``What a project declares is checked again in the projects that see it`` (change: string) =
+        let scenario = Scenario()
+        let first = scenario.Check()
+        let _, content = scenario.Counters
+        let references = scenario.Cache.ReferencesVersion projectId
+
+        (libraryChanges |> List.find (fst >> (=) change) |> snd) scenario
+
+        Assert.NotEqual(content, scenario.Counters |> snd)
+        let invalidated = scenario.Cache.ReferencesVersion projectId
+        Assert.NotEqual(references, invalidated)
+
+        recheck scenario first |> ignore
+        Assert.NotEqual(invalidated, scenario.Cache.ReferencesVersion projectId)
+
+    [<Fact>]
+    let ``Every later edit of a project nobody looks at reaches the projects that see it`` () =
+        let scenario = Scenario()
+        let first = scenario.Check()
+
+        scenario.EditLibrary "2"
+        let second = recheck scenario first
+
+        let _, content = scenario.Counters
+        scenario.EditLibrary "3"
+        Assert.NotEqual(content, scenario.Counters |> snd)
+        recheck scenario second |> ignore
+
+    [<Fact>]
+    let ``An edit of a referenced project is seen although the project itself was edited before`` () =
+        let scenario = Scenario()
+        let first = scenario.Check()
+        scenario.Edit "2"
+
+        let _, content = scenario.Counters
+        let references = scenario.Cache.ReferencesVersion projectId
+        scenario.EditLibrary "2"
+
+        Assert.NotEqual(content, scenario.Counters |> snd)
+        Assert.NotEqual(references, scenario.Cache.ReferencesVersion projectId)
+        recheck scenario first |> ignore
+
+    [<Fact>]
+    let ``An edit in a project does not ask to read its references again`` () =
+        let scenario = Scenario()
+        let first = scenario.Check()
+        let references = scenario.Cache.ReferencesVersion projectId
+
+        scenario.Edit "2"
+        recheck scenario first |> ignore
+        Assert.Equal(references, scenario.Cache.ReferencesVersion projectId)
+
+    [<Fact>]
+    let ``An edit of a referenced project under a check is read by the next one`` () =
+        let scenario = Scenario()
+        Assert.True((scenario.Cache.TryGet projectId).IsNone)
+
+        let check = scenario.NextCheck()
+        scenario.EditLibrary "2"
+        let symbols = newSymbols ()
+        check.End symbols
+        eventually (fun () -> scenario.Cache.Contains projectId)
+
+        let references = scenario.Cache.ReferencesVersion projectId
+        recheck scenario symbols |> ignore
+        Assert.NotEqual(references, scenario.Cache.ReferencesVersion projectId)
+
+    [<Theory>]
+    [<InlineData(WorkspaceChangeKind.ProjectRemoved)>]
+    [<InlineData(WorkspaceChangeKind.SolutionChanged)>]
+    let ``Nothing is kept of a removed project, not even by a check in flight`` (kind: WorkspaceChangeKind) =
+        let scenario = Scenario()
+        scenario.Check() |> ignore
+        scenario.Change(kind, _.RemoveProject(projectId))
+        Assert.False(scenario.Cache.Contains projectId)
+
+        let scenario = Scenario()
+        Assert.True((scenario.Cache.TryGet projectId).IsNone)
+        let check = scenario.NextCheck()
+        scenario.Change(kind, _.RemoveProject(projectId))
+        check.End(newSymbols ())
+        Assert.False(SpinWait.SpinUntil((fun () -> scenario.Cache.Contains projectId), TimeSpan.FromMilliseconds 200.))
+
+    [<Fact>]
+    let ``An edit after a failed check is announced although one came under the check too`` () =
+        let scenario = Scenario()
+        let first = scenario.Check()
+
+        scenario.Edit "2"
+        assertHolds first scenario.Cache
+        scenario.EndWait()
+
+        let check = scenario.NextCheck()
+        scenario.Edit "3"
+        check.Fail()
+        eventually (fun () -> not (scenario.Cache.Contains projectId))
+
+        let _, content = scenario.Counters
+        scenario.Edit "4"
+        Assert.NotEqual(content, scenario.Counters |> snd)

@@ -85,7 +85,8 @@ type internal FSharpNavInfo
         referenceOwnerName: string voption,
         namespaceName: string voption,
         className: string voption,
-        memberName: string voption
+        memberName: string voption,
+        canonicalMemberName: string voption
     ) =
 
     let nodesFor name listType expandDottedNames =
@@ -97,7 +98,7 @@ type internal FSharpNavInfo
                 [| FSharpNavInfoNode(name, listType) |]
         | _ -> Array.empty
 
-    let createNodes expandDottedNames className =
+    let createNodes expandDottedNames className memberName =
         [|
             match referenceOwnerName with
             | ValueSome owner ->
@@ -111,12 +112,12 @@ type internal FSharpNavInfo
             yield! nodesFor memberName _LIB_LISTTYPE.LLT_MEMBERS false
         |]
 
-    let presentationNodes = createNodes false className
+    let presentationNodes = createNodes false className memberName
 
     /// When Object Browser shows the row of another library for an assembly, it makes the path in that library
     /// from these nodes.
     let canonicalNodes =
-        createNodes true (className |> ValueOption.map NavInfoName.asInCSharp)
+        createNodes true (className |> ValueOption.map NavInfoName.asInCSharp) canonicalMemberName
         |> Array.filter (fun node -> node.ListType <> _LIB_LISTTYPE.LLT_HIERARCHY)
 
     /// Class View paths start with a (package, hierarchy) pair that Object Browser must not be shown.
@@ -180,8 +181,11 @@ type internal FSharpNavInfoFactory(libraryGuid: Guid) =
 
     member _.LibraryGuid = libraryGuid
 
-    member _.Create(libraryName, referenceOwnerName, namespaceName, className, memberName) : IVsNavInfo =
-        FSharpNavInfo(libraryGuid, libraryName, referenceOwnerName, namespaceName, className, memberName)
+    member _.Create(libraryName, referenceOwnerName, namespaceName, className, memberName, canonicalMemberName) : IVsNavInfo =
+        FSharpNavInfo(libraryGuid, libraryName, referenceOwnerName, namespaceName, className, memberName, canonicalMemberName)
+
+    member this.Create(libraryName, referenceOwnerName, namespaceName, className, memberName) =
+        this.Create(libraryName, referenceOwnerName, namespaceName, className, memberName, memberName)
 
     member this.Create(libraryName) =
         this.Create(libraryName, ValueNone, ValueNone, ValueNone, ValueNone)

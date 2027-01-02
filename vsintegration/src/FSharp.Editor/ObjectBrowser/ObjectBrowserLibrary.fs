@@ -261,44 +261,6 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
                 :> Task)
             |> ignore
 
-    // Search
-
-    /// ValueNone while the project is still being checked, so the caller can say so rather than
-    /// reporting "no matches" for a project it has not looked at yet.
-    let searchProject projectId childKind searchText =
-        match symbols.TryGet projectId with
-        | ValueNone -> ValueNone
-        | ValueSome projectSymbols ->
-            let library = projectName projectId
-
-            let candidates =
-                match childKind with
-                | ObjectListKind.Namespaces -> ObjectBrowserItems.namespaceItems projectId library projectSymbols.Types
-                | ObjectListKind.Members ->
-                    projectSymbols.Types
-                    |> Array.collect (ObjectBrowserItems.searchMemberItems projectId library searchText)
-                | _ -> ObjectBrowserItems.typeItems projectId library projectSymbols.Types
-
-            ValueSome(candidates |> Array.filter (ObjectBrowserItems.matchesSearch searchText))
-
-    let search childKind (projectIds: ProjectId[]) (searchText: string) =
-        if String.IsNullOrEmpty searchText || Array.isEmpty projectIds then
-            Array.empty
-        else
-            let results =
-                projectIds
-                |> Array.map (fun projectId -> searchProject projectId childKind searchText)
-
-            [|
-                if results |> Array.exists _.IsNone then
-                    ObjectBrowserItems.pendingItem projectIds[0]
-
-                for result in results do
-                    match result with
-                    | ValueSome matches -> yield! matches
-                    | ValueNone -> ()
-            |]
-
     // Root list
 
     let fsharpProjectsOf (solution: Solution) =
@@ -321,6 +283,36 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
             if LibraryList.isObjectBrowser flags then
                 yield! ObjectBrowserItems.referenceItemsOfProjects tryReadAssembly solution projects
         |]
+
+    // Search
+
+    let search childKind searchText readRows : unit -> ObjectListItem[] =
+        if String.IsNullOrEmpty searchText then
+            fun () -> Array.empty
+        else
+            ObjectBrowserItems.search symbols.TryGet symbols.ReferencesVersion childKind searchText readRows
+
+    /// As for C# and VB, the assemblies are searched whatever the options say. The library of another language
+    /// reports what it finds in an assembly that it lists too.
+    let searchEverywhere childKind searchText =
+        search childKind searchText (fun () ->
+            rootItems (uint32 _LIB_LISTFLAGS.LLF_NONE)
+            |> Array.filter (fun row ->
+                match row.Data with
+                | ObjectItemData.Reference(owner = ReferenceOwner.OtherLanguage) -> false
+                | _ -> true))
+
+    let searchProject childKind (criteria: ObjectSearch) projectId =
+        search childKind criteria.Text (fun () ->
+            match tryProject projectId with
+            | ValueNone -> Array.empty
+            | ValueSome project ->
+                [|
+                    ObjectBrowserItems.projectItem project.Id project.Name
+
+                    if criteria.LooksInReferences then
+                        yield! ObjectBrowserItems.referenceItemsOfProject project
+                |])
 
     let supportedCategoryFields category =
         if category = int LIB_CATEGORY.LC_MEMBERTYPE then
@@ -445,7 +437,7 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
 
         member _.TryGetProjectSymbols projectId = symbols.TryGet projectId
 
-        member _.HasProjectSymbols projectId = symbols.Contains projectId
+        member _.ReferencesVersion projectId = symbols.ReferencesVersion projectId
 
         member _.ReferenceItems projectId =
             match tryProject projectId with
@@ -461,8 +453,8 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
             with _ ->
                 false
 
-        member _.Search(childKind, item, searchText) =
-            search childKind [| item.ProjectId |] searchText
+        member _.Search(childKind, item, search) =
+            searchProject childKind search item.ProjectId
 
     interface IVsSimpleLibrary2 with
 
@@ -504,8 +496,8 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
 
             let produce =
                 if LibraryList.isFindSymbol flags then
-                    let searchText = LibraryList.searchTextOf pobSrch
-                    ValueSome(fun () -> search listKind (fsharpProjectsOf workspace.CurrentSolution |> Array.map _.Id) searchText)
+                    let searchText = (LibraryList.searchOf pobSrch).Text
+                    ValueSome(searchEverywhere listKind searchText)
                 elif listKind.IsProjects then
                     ValueSome(fun () -> rootItems flags)
                 else

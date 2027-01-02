@@ -39,7 +39,7 @@ module private SearchListFlags =
     let WithExpansion = 0x0800u
 
 /// One node list in Object Browser or Class View. Items are a snapshot: they are rebuilt only when
-/// the manager's counter for this kind of list moves, which is also how a project whose symbols were
+/// the manager's version of their source moves, which is also how a project whose symbols were
 /// still being computed replaces its placeholder with real content.
 [<Sealed>]
 type internal FSharpObjectList
@@ -52,19 +52,17 @@ type internal FSharpObjectList
         produce: unit -> ObjectListItem[]
     ) =
 
-    /// An assembly's contents never change with edits, so lists sourced from a reference node ride
-    /// the package counter and are not re-walked on every keystroke. Until the project is checked they
-    /// have no contents yet, and only the content counter moves when the check lands.
-    let counterKind () =
+    /// An edit in a project does not change what the assemblies it references hold, so a list sourced from a
+    /// reference node has a version of its own and is not re-walked on every keystroke.
+    let sourceVersion () =
         match parentItem with
-        | ValueSome item when item.Data.IsReference && host.HasProjectSymbols item.ProjectId -> ObjectListKind.Projects
-        | _ -> kind
+        | ValueSome item when item.Data.IsReference -> host.ReferencesVersion item.ProjectId
+        | _ -> host.UpdateCounter kind
 
-    let mutable watched = counterKind ()
-    let mutable watchedVersion = host.UpdateCounter watched
+    let mutable watchedVersion = sourceVersion ()
 
-    /// What the shell is told. It never comes from the package counter of a reference's list: that one
-    /// can equal the content counter reported before, and the shell would see no change.
+    /// What the shell is told. The version of a reference's list is not it: that one can equal the counter
+    /// reported before, and the shell would see no change.
     let mutable version = host.UpdateCounter kind
 
     let mutable items = produce ()
@@ -140,7 +138,7 @@ type internal FSharpObjectList
 
     let classTypeField (item: ObjectListItem) =
         match item.Data with
-        | ObjectItemData.Type(_, typeKind) ->
+        | ObjectItemData.Type(kind = typeKind) ->
             ValueSome(
                 match typeKind with
                 | ObjectTypeKind.Interface -> uint32 _LIBCAT_CLASSTYPE.LCCT_INTERFACE
@@ -243,7 +241,19 @@ type internal FSharpObjectList
                 else
                     ValueNone
 
-            ValueSome(host.NavInfoFactory.Create(path.Library, referenceOwner, path.Namespace, path.Class, path.Member))
+            ValueSome(
+                host.NavInfoFactory.Create(path.Library, referenceOwner, path.Namespace, path.Class, path.Member, path.CanonicalMember)
+            )
+
+    /// The last name of the row's path, which a row with type arguments does not show.
+    let nodeNameOf (item: ObjectListItem) =
+        match item.NavPath with
+        | ValueSome { Member = ValueSome name }
+        | ValueSome {
+                        Member = ValueNone
+                        Class = ValueSome name
+                    } -> name
+        | _ -> item.DisplayText
 
     let childItems (item: ObjectListItem) (childKind: ObjectListKind) =
         let library =
@@ -284,13 +294,14 @@ type internal FSharpObjectList
 
         | ObjectListKind.Types, ObjectItemData.Namespace types -> ObjectBrowserItems.typeItems item.ProjectId library types
 
-        | ObjectListKind.Members, ObjectItemData.Type(entity, _) ->
+        | ObjectListKind.Members, ObjectItemData.Type(entity, _, instantiation) ->
             // Without symbols the project is being checked again, and the list is built anew when it is done.
             match host.TryGetProjectSymbols item.ProjectId with
-            | ValueSome symbols -> ObjectBrowserItems.memberItems item.ProjectId library symbols.IsListed entity
+            | ValueSome symbols -> ObjectBrowserItems.memberItems item.ProjectId library symbols.IsListed instantiation entity
             | ValueNone -> Array.empty
 
-        | ObjectListKind.BaseTypes, ObjectItemData.Type(entity, _) -> ObjectBrowserItems.baseTypeItems item.ProjectId library entity
+        | ObjectListKind.BaseTypes, ObjectItemData.Type(entity, _, instantiation) ->
+            ObjectBrowserItems.baseTypeItems item.ProjectId library instantiation entity
 
         | ObjectListKind.References, ObjectItemData.Project -> host.ReferenceItems item.ProjectId
 
@@ -325,9 +336,10 @@ type internal FSharpObjectList
             VSConstants.S_OK
 
         member _.UpdateCounter(pCurUpdate: byref<uint32>) =
-            if host.UpdateCounter watched <> watchedVersion then
-                watched <- counterKind ()
-                watchedVersion <- host.UpdateCounter watched
+            let current = sourceVersion ()
+
+            if current <> watchedVersion then
+                watchedVersion <- current
                 version <- host.UpdateCounter kind
                 items <- produce ()
 
@@ -537,7 +549,7 @@ type internal FSharpObjectList
                     | ObjectListKind.Hierarchy -> _LIB_LISTTYPE.LLT_HIERARCHY
                     | ObjectListKind.None -> enum 0
 
-                ppNavInfoNode <- FSharpNavInfoNode(item.DisplayText, nodeType)
+                ppNavInfoNode <- FSharpNavInfoNode(nodeNameOf item, nodeType)
                 VSConstants.S_OK
 
         member _.LocateNavInfoNode(pNavInfoNode, pulIndex: byref<uint32>) =
@@ -552,8 +564,14 @@ type internal FSharpObjectList
                 | name ->
                     let wanted = NavInfoName.asInCSharp name
 
+                    let isWantedName name =
+                        String.Equals(NavInfoName.asInCSharp name, wanted, StringComparison.Ordinal)
+
                     let isWanted (item: ObjectListItem) =
-                        String.Equals(NavInfoName.asInCSharp item.DisplayText, wanted, StringComparison.Ordinal)
+                        isWantedName (nodeNameOf item)
+                        || (match item.NavPath with
+                            | ValueSome { CanonicalMember = ValueSome name } -> isWantedName name
+                            | _ -> false)
 
                     match Array.FindIndex(items, isWanted) with
                     | -1 -> VSConstants.S_FALSE
@@ -569,7 +587,7 @@ type internal FSharpObjectList
                     match item.Data with
                     | ObjectItemData.Member _
                     | ObjectItemData.Pending -> false
-                    | ObjectItemData.Type(entity, typeKind) -> ObjectBrowserItems.hasBaseTypes entity typeKind
+                    | ObjectItemData.Type(entity, typeKind, _) -> ObjectBrowserItems.hasBaseTypes entity typeKind
                     | _ -> true
 
             pfExpandable <- if expandable then 1 else 0
@@ -602,8 +620,7 @@ type internal FSharpObjectList
 
                 let produceChildren =
                     if LibraryList.isFindSymbol listFlags then
-                        let searchText = LibraryList.searchTextOf pobSrch
-                        fun () -> host.Search(childKind, sourceItem, searchText)
+                        host.Search(childKind, sourceItem, LibraryList.searchOf pobSrch)
                     else
                         fun () -> childItems sourceItem childKind
 
