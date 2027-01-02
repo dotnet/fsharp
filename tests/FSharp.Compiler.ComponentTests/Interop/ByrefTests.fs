@@ -577,28 +577,52 @@ let withOverride (r: Lib.WithOverride) = r.ToString()
                 [ Error 3930, Line 3, Col 29, Line 3, Col 41, "The member 'ToString' is inherited from 'System.Object' and cannot be called on a value of the byref-like type 'Lib.R', because the call would box the value. Byref-like values cannot be boxed." ]
 
     // https://github.com/dotnet/fsharp/issues/7114
-    [<FactForNETCOREAPP>]
-    let ``The generated ToString of a byref-like record or union can be called with reflectionfree`` () =
-        FSharp """module Foo
+    [<Xunit.InlineData(false)>]
+    [<Xunit.InlineData(true)>]
+    [<TheoryForNETCOREAPP>]
+    let ``The generated ToString of a byref-like record or union can be called`` (reflectionFree: bool) =
+        let result =
+            FSharp """module Foo
+open System
 open System.Runtime.CompilerServices
 
 [<IsByRefLike; Struct>]
-type Record = { X: int }
+type Record = { Pointer: voidptr; Text: ReadOnlySpan<char>; Nested: Nested; Plain: Plain; Custom: Custom }
+and [<IsByRefLike; Struct>] Nested = { Value: string }
+and [<IsByRefLike; Struct>] Plain = val X: int
+and [<IsByRefLike; Struct>] Custom =
+    val X: int
+    override _.ToString() = "custom"
 
 [<IsByRefLike; Struct>]
 type Union = U of int
 
+[<IsByRefLike; Struct>]
+type SpanUnion = S of Span<int>
+
+// A union case with a span cannot be constructed (issue 18512), so take a default value.
+[<IsByRefLike; Struct>]
+type Holder =
+    [<DefaultValue(false)>]
+    val mutable Union: SpanUnion
+
 [<EntryPoint>]
 let main _ =
-    let r = { X = 1 }
-    let u = U 1
-    if r.ToString() <> "{ X = 1 }" || u.ToString() <> "U(1)" then failwith "unexpected ToString"
+    let record = { Pointer = (8n).ToPointer(); Text = "abc".AsSpan(); Nested = { Value = null }; Plain = Plain(); Custom = Custom() }
+    let union = U 1
+    let spanUnion = Holder().Union
+    for actual, expected in
+        [ record.ToString(), "{ Pointer = 8; Text = abc; Nested = { Value = null }; Plain = Foo.Plain; Custom = custom }"
+          union.ToString(), "U(1)"
+          spanUnion.ToString(), "S(System.Span<Int32>[0])" ] do
+        if actual <> expected then failwith actual
     0
-        """
-        |> withOptions [ "--reflectionfree" ]
-        |> asExe
-        |> compile
-        |> shouldSucceed
-        |> withDiagnostics []
-        |> run
-        |> shouldSucceed
+            """
+            |> withOptions [ if reflectionFree then "--reflectionfree" ]
+            |> asExe
+            |> compile
+            |> shouldSucceed
+            |> withDiagnostics []
+
+        result |> run |> shouldSucceed |> ignore
+        result |> verifyILNotPresent [ "__DebugDisplay" ]

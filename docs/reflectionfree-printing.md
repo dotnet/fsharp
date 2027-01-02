@@ -10,6 +10,8 @@ This document describes two modes for printing Discriminated Unions (DUs) and Re
 
 Without the `--reflectionfree` flag, the compiler generates a `ToString` for DUs and Records that calls `sprintf "%A"`. With the flag, the compiler generates a `ToString` that uses the simple mode.
 
+A byref-like (`[<IsByRefLike>]`) DU or Record always gets the simple `ToString`, with or without the flag, because `sprintf` cannot take a byref-like value.
+
 Users can choose between the two modes by 1. use of `--reflectionfree`, and by 2. calling with a `sprintf`-type caller or a `string`-type caller (e.g. the `string` operator, `ToString`, or interpolated strings).
 
 If `x` is a DU or Record, then output will be simple or reflection-based as follows:
@@ -33,6 +35,8 @@ In simple printing, field values are printed with `string`-type formatting, more
 - **Union**: A case with no fields renders as just its name. A case with fields renders as `CaseName(value1, value2)`.
 
 `[<Struct>]` records and unions, and struct anonymous records, render identically to their reference-type forms.
+
+A byref-like field, such as a `Span<char>`, renders with its own `ToString`. If its type does not override `ToString`, it renders as the name of the type.
 
 A type that supplies its own `ToString` override keeps it, with no `ToString` generated for it (either simple or reflection).
 

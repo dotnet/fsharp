@@ -962,7 +962,7 @@ module AddAugmentationDeclarations =
             let tcref = mkLocalTyconRef tycon
             let toStringVal = AugmentTypeDefinitions.MakeValsForToStringAugmentation(g, tcref)
             PublishValueDefn cenv env ModuleOrMemberBinding toStringVal
-            AugmentTypeDefinitions.MakeBindingsForToStringAugmentation(g, tycon, toStringVal)
+            AugmentTypeDefinitions.MakeBindingsForToStringAugmentation(g, cenv.amap, tycon, toStringVal)
         else []
 
     let ShouldAugmentUnion (g: TcGlobals) (tycon: Tycon) =

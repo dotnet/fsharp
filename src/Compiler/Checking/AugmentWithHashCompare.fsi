@@ -52,8 +52,17 @@ val MakeValsForUnionAugmentation: TcGlobals -> TyconRef -> Val list
 
 val MakeBindingsForUnionAugmentation: TcGlobals -> Tycon -> ValRef list -> Binding list
 
+/// Whether a struct type overrides this System.Object member, so that a call of the member does not box the value.
+val StructOverridesObjectMember:
+    g: TcGlobals * amap: Import.ImportMap * m: Text.range * ty: TType * memberName: string -> bool
+
 /// Build a record's single-line reflection-free ToString body, recursion guard included; returns the 'this' value and the body expression.
-val mkRecdToString: g: TcGlobals * tcref: TyconRef * tycon: Tycon * openBrace: string * closeBrace: string -> Val * Expr
+val mkRecdToString:
+    g: TcGlobals * amap: Import.ImportMap * tcref: TyconRef * tycon: Tycon * openBrace: string * closeBrace: string ->
+        Val * Expr
+
+/// Like mkRecdToString, for a nominal record or union.
+val mkToString: g: TcGlobals * amap: Import.ImportMap * tycon: Tycon -> Val * Expr
 
 /// Whether a reflection-free structural ToString should be generated for this type.
 val TyconIsCandidateForAugmentationWithToString: g: TcGlobals * tycon: Tycon -> bool
@@ -62,4 +71,5 @@ val TyconIsCandidateForAugmentationWithToString: g: TcGlobals * tycon: Tycon -> 
 val MakeValsForToStringAugmentation: g: TcGlobals * tcref: TyconRef -> Val
 
 /// Build the body binding for a reflection-free record or union ToString override.
-val MakeBindingsForToStringAugmentation: g: TcGlobals * tycon: Tycon * toStringVal: Val -> Binding list
+val MakeBindingsForToStringAugmentation:
+    g: TcGlobals * amap: Import.ImportMap * tycon: Tycon * toStringVal: Val -> Binding list
