@@ -3,6 +3,7 @@
 namespace Microsoft.VisualStudio.FSharp.Editor
 
 open System
+open System.Collections.Immutable
 
 open Microsoft.CodeAnalysis
 open Microsoft.VisualStudio.Language.Intellisense
@@ -110,7 +111,7 @@ type internal ObjectItemData =
     | Folder of childKind: ObjectListKind
     /// Shown while the background check that populates a project is still running.
     | Pending
-    | Namespace of types: FSharpEntity[]
+    | Namespace of types: ImmutableArray<FSharpEntity>
     /// A base type has the arguments that the derived type gives to its parameters. Any other type has none.
     | Type of entity: FSharpEntity * kind: ObjectTypeKind * instantiation: TypeInstantiation
     | Member of symbol: FSharpSymbol * kind: ObjectMemberKind * isInherited: bool
@@ -154,8 +155,8 @@ type internal AssemblyFileInfo = { Version: Version; IsFSharp: bool }
 [<NoComparison; NoEquality>]
 type internal ProjectSymbols =
     {
-        Types: FSharpEntity[]
-        ReferencedAssemblies: FSharpAssembly[]
+        Types: ImmutableArray<FSharpEntity>
+        ReferencedAssemblies: ImmutableArray<FSharpAssembly>
         /// Everything the project declares, and what it can use of the assemblies it references.
         IsListed: FSharpSymbol -> bool
     }
@@ -178,11 +179,11 @@ type internal IObjectBrowserHost =
     /// Moves when the contents of the assemblies the project references have to be read again.
     abstract ReferencesVersion: ProjectId -> uint32
     /// Reference rows for a project, read from its metadata references without any check.
-    abstract ReferenceItems: ProjectId -> ObjectListItem[]
+    abstract ReferenceItems: ProjectId -> ImmutableArray<ObjectListItem>
     abstract GoToSource: ObjectListItem -> unit
     abstract FillDescription: ObjectListItem * uint32 * IVsObjectBrowserDescription3 -> bool
     /// The result searches again every time it is called.
-    abstract Search: ObjectListKind * ObjectListItem * ObjectSearch -> (unit -> ObjectListItem[])
+    abstract Search: ObjectListKind * ObjectListItem * ObjectSearch -> (unit -> ImmutableArray<ObjectListItem>)
 
 [<RequireQualifiedAccess>]
 module internal ObjectBrowserGlyph =

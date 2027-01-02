@@ -3,6 +3,7 @@
 namespace FSharp.Editor.Tests
 
 open System
+open System.Collections.Immutable
 open System.IO
 
 open Xunit
@@ -23,8 +24,8 @@ module ObjectBrowserListTests =
 
     let private emptySymbols =
         {
-            Types = [||]
-            ReferencedAssemblies = [||]
+            Types = ImmutableArray.Empty
+            ReferencedAssemblies = ImmutableArray.Empty
             IsListed = fun _ -> true
         }
 
@@ -50,7 +51,7 @@ module ObjectBrowserListTests =
             member this.ProjectName _ = this.ProjectName
             member _.TryGetProjectIcon _ = ValueNone
             member _.TryGetBrowseContainer _ = ValueNone
-            member _.ReferenceItems _ = Array.empty
+            member _.ReferenceItems _ = ImmutableArray.Empty
             member this.TryGetProjectSymbols _ = this.Symbols
             member this.ReferencesVersion _ = this.ReferencesVersion
             member _.GoToSource _ = ()
@@ -58,7 +59,7 @@ module ObjectBrowserListTests =
 
             member this.Search(_, _, search) =
                 this.OnSearch search
-                fun () -> Array.empty
+                fun () -> ImmutableArray.Empty
 
     let private projectId = ProjectId.CreateNewId()
 
@@ -69,7 +70,7 @@ module ObjectBrowserListTests =
             host,
             ValueNone,
             ValueNone,
-            fun () -> [| ObjectBrowserItems.projectItem projectId "TestProject" |]
+            fun () -> ImmutableArray.Create(ObjectBrowserItems.projectItem projectId "TestProject")
         )
         :> IVsSimpleObjectList2
 
@@ -164,7 +165,7 @@ module ObjectBrowserListTests =
                 ValueNone,
                 fun () ->
                     produced <- produced + 1
-                    Array.empty
+                    ImmutableArray.Empty
             )
             :> IVsSimpleObjectList2
 
@@ -192,7 +193,7 @@ module ObjectBrowserListTests =
                 host,
                 ValueNone,
                 ValueNone,
-                fun () -> [| ObjectBrowserItems.referenceItem projectId "Library" ValueNone |]
+                fun () -> ImmutableArray.Create(ObjectBrowserItems.referenceItem projectId "Library" ValueNone)
             )
             :> IVsSimpleObjectList2
 
@@ -314,9 +315,9 @@ module ObjectBrowserListTests =
                 ValueNone,
                 ValueNone,
                 fun () ->
-                    [|
-                        ObjectBrowserItems.referenceItem projectId "FSharp.Core" (ValueSome(Path.Combine("refs", "FSharp.Core.dll")))
-                    |]
+                    ValueSome(Path.Combine("refs", "FSharp.Core.dll"))
+                    |> ObjectBrowserItems.referenceItem projectId "FSharp.Core"
+                    |> ImmutableArray.Create
             )
             :> IVsSimpleObjectList2
 
@@ -376,10 +377,11 @@ module ObjectBrowserListTests =
         let rows =
             projectWithReferences ()
             |> ObjectBrowserItems.referenceItemsOfProject
-            |> Array.map (fun item ->
+            |> Seq.map (fun item ->
                 match item.Data with
                 | ObjectItemData.Reference(name, ValueSome path, _) -> name, path
                 | _ -> item.DisplayText, "")
+            |> Seq.toArray
 
         Assert.Equal<(string * string)[]>(
             [|
@@ -395,7 +397,8 @@ module ObjectBrowserListTests =
 
         let rows =
             ObjectBrowserItems.referenceItemsOfProjects ObjectBrowserItems.readAssemblyFile project.Solution [| project; project |]
-            |> Array.map _.DisplayText
+            |> Seq.map _.DisplayText
+            |> Seq.toArray
 
         Assert.Equal<string[]>([| Path.GetFileNameWithoutExtension coreLibraryPath |], rows)
 
@@ -428,12 +431,13 @@ module ObjectBrowserListTests =
             :> IVsSimpleObjectList2
 
         rows
-        |> Array.mapi (fun index row ->
+        |> Seq.mapi (fun index row ->
             let mutable field = 0u
 
             Assert.Equal(VSConstants.S_OK, list.GetCategoryField2(uint32 index, int _LIB_CATEGORY2.LC_PHYSICALCONTAINERTYPE, &field))
 
             row.DisplayText, enum<_LIBCAT_PHYSICALCONTAINERTYPE> (int field) = _LIBCAT_PHYSICALCONTAINERTYPE.LCPT_GLOBAL)
+        |> Seq.toArray
 
     let private coreLibraryName = Path.GetFileNameWithoutExtension coreLibraryPath
     let private fsharpCorePath = typeof<list<int>>.Assembly.Location
@@ -543,10 +547,10 @@ module ObjectBrowserListTests =
                 ValueNone,
                 ValueNone,
                 fun () ->
-                    [|
-                        ObjectBrowserItems.referenceItem projectId "Library" (ValueSome libraryOutputPath)
+                    ImmutableArray.Create(
+                        ObjectBrowserItems.referenceItem projectId "Library" (ValueSome libraryOutputPath),
                         ObjectBrowserItems.referenceItem projectId "Core" (ValueSome coreLibraryPath)
-                    |]
+                    )
             )
             :> IVsBrowseContainersList
 
@@ -698,9 +702,10 @@ module Geometry =
     let private shapes = lazy (symbolsOf shapesSource)
 
     let private typeNamed name =
-        shapes.Value.Types |> Array.find (fun entity -> entity.DisplayName = name)
+        shapes.Value.Types |> Seq.find (fun entity -> entity.DisplayName = name)
 
-    let private rowTexts (rows: ObjectListItem[]) = rows |> Array.map _.DisplayText
+    let private rowTexts (rows: ObjectListItem seq) =
+        rows |> Seq.map _.DisplayText |> Seq.toArray
 
     [<Fact>]
     let ``Everything nested in a module is listed inside the module's namespace`` () =
@@ -709,7 +714,7 @@ module Geometry =
         Assert.Empty(ObjectBrowserItems.globalTypeItems projectId "Shapes" types)
 
         let ns =
-            ObjectBrowserItems.namespaceItems projectId "Shapes" types |> Array.exactlyOne
+            ObjectBrowserItems.namespaceItems projectId "Shapes" types |> Seq.exactlyOne
 
         Assert.Equal("Shapes", ns.DisplayText)
 
@@ -751,8 +756,8 @@ module Boxes =
 
         let collections =
             symbols.ReferencedAssemblies
-            |> Array.collect (ObjectBrowserItems.typesOfAssembly symbols.IsListed)
-            |> Array.filter (fun entity -> entity.DisplayName = "KeyCollection")
+            |> Seq.collect (ObjectBrowserItems.typesOfAssembly symbols.IsListed)
+            |> Seq.filter (fun entity -> entity.DisplayName = "KeyCollection")
             |> namesOf
 
         Assert.Contains("Dictionary<'TKey, 'TValue>.KeyCollection", collections)
@@ -782,14 +787,14 @@ module Aliases =
         Assert.Equal<string[]>(
             [| "(+!): Id -> Id -> Id"; "total area: float" |],
             symbols.Types
-            |> Array.find _.IsFSharpModule
+            |> Seq.find _.IsFSharpModule
             |> ObjectBrowserItems.memberItems projectId "Shapes" symbols.IsListed []
             |> rowTexts
         )
 
         let fsharpCoreTypes =
             symbols.ReferencedAssemblies
-            |> Array.find (fun assembly -> assembly.SimpleName = "FSharp.Core")
+            |> Seq.find (fun assembly -> assembly.SimpleName = "FSharp.Core")
             |> ObjectBrowserItems.typesOfAssembly symbols.IsListed
             |> ObjectBrowserItems.typeItems projectId "FSharp.Core"
             |> rowTexts
@@ -867,7 +872,7 @@ type Pair<'Left, 'Right> = { Left: 'Left; Right: 'Right }
         let ownMembersOf (entity: FSharpEntity) isListed =
             entity
             |> ObjectBrowserItems.memberItems projectId "Shapes" isListed []
-            |> Array.filter (fun row ->
+            |> Seq.filter (fun row ->
                 match row.Data with
                 | ObjectItemData.Member(_, _, isInherited) -> not isInherited
                 | _ -> false)
@@ -877,8 +882,8 @@ type Pair<'Left, 'Right> = { Left: 'Left; Right: 'Right }
 
         let fromMetadata =
             symbols.ReferencedAssemblies
-            |> Array.collect (ObjectBrowserItems.typesOfAssembly symbols.IsListed)
-            |> Array.find (fun entity -> entity.TryFullName = Some "System.StringSplitOptions")
+            |> Seq.collect (ObjectBrowserItems.typesOfAssembly symbols.IsListed)
+            |> Seq.find (fun entity -> entity.TryFullName = Some "System.StringSplitOptions")
 
         Assert.Equal<string[]>([| "High"; "Low" |], ownMembersOf (typeNamed "Level") symbols.IsListed |> Array.sort)
 
@@ -941,7 +946,7 @@ type Pair<'Left, 'Right> = { Left: 'Left; Right: 'Right }
                 ScriptedHost(ValueSome shapes.Value),
                 ValueNone,
                 ValueNone,
-                fun () -> [| ObjectBrowserItems.referenceItem projectId "FSharp.Core" ValueNone |]
+                fun () -> ImmutableArray.Create(ObjectBrowserItems.referenceItem projectId "FSharp.Core" ValueNone)
             )
             :> IVsSimpleObjectList2
 
@@ -1017,21 +1022,22 @@ type UnknownShapeException() =
 
         let coreLibrary =
             symbols.ReferencedAssemblies
-            |> Array.find (fun assembly ->
+            |> Seq.find (fun assembly ->
                 ObjectBrowserItems.typesOfAssembly symbols.IsListed assembly
-                |> Array.exists (fun entity -> entity.TryFullName = Some "System.ArgumentException"))
+                |> Seq.exists (fun entity -> entity.TryFullName = Some "System.ArgumentException"))
 
         let entity =
             symbols.Types
-            |> Array.find (fun entity -> entity.DisplayName = "UnknownShapeException")
+            |> Seq.find (fun entity -> entity.DisplayName = "UnknownShapeException")
 
-        let librariesOf (rows: ObjectListItem[]) =
+        let librariesOf (rows: ObjectListItem seq) =
             rows
-            |> Array.choose (fun row ->
+            |> Seq.chooseV (fun row ->
                 match row.DisplayText, row.NavPath with
                 | ("new: unit -> UnknownShapeException" | "ParamName: string" | "ShapeException" | "IDisposable" as name), ValueSome path ->
-                    Some(name, path.Library)
-                | _ -> None)
+                    ValueSome(name, path.Library)
+                | _ -> ValueNone)
+            |> Seq.toArray
 
         Assert.Equal<(string * string)[]>(
             [|
@@ -1075,7 +1081,7 @@ type IntShelf() =
         member _.Held = Shelf []
 """
 
-        let list kind (rows: ObjectListItem[]) =
+        let list kind (rows: ImmutableArray<ObjectListItem>) =
             FSharpObjectList(kind, 0u, ScriptedHost(ValueSome symbols), ValueNone, ValueNone, (fun () -> rows)) :> IVsSimpleObjectList2
 
         let types = symbols.Types |> ObjectBrowserItems.typeItems projectId "Shapes"
@@ -1220,8 +1226,8 @@ type IntShelf() =
         (navInfoOf members index).EnumCanonicalNodes(&canonical) |> ignore
         Assert.Equal<string[]>([| "System.Runtime"; "System"; "String"; "IndexOf(string, int)" |], namesOf canonical)
 
-    let private searchOnce symbols kind searchText rows =
-        ObjectBrowserItems.search (fun _ -> symbols) (fun _ -> 0u) kind searchText (fun () -> rows) ()
+    let private searchOnce symbols kind searchText (rows: ObjectListItem seq) =
+        ObjectBrowserItems.search (fun _ -> symbols) (fun _ -> 0u) kind searchText (fun () -> ImmutableArray.CreateRange rows) ()
 
     [<Theory>]
     [<InlineData("Radius")>]
@@ -1240,7 +1246,8 @@ type IntShelf() =
         let find (symbols: ProjectSymbols voption) rows =
             rows
             |> searchOnce symbols ObjectListKind.Types "Core.OptionModule"
-            |> Array.map (fun row -> row.DisplayText, row.NavPath |> ValueOption.map _.Library)
+            |> Seq.map (fun row -> row.DisplayText, row.NavPath |> ValueOption.map _.Library)
+            |> Seq.toArray
 
         let project = ObjectBrowserItems.projectItem projectId "Shapes"
         let reference = ObjectBrowserItems.referenceItem projectId "FSharp.Core" ValueNone
@@ -1259,10 +1266,10 @@ type IntShelf() =
 
         let find =
             ObjectBrowserItems.search (fun _ -> ValueSome symbols.Value) (fun _ -> version.Value) ObjectListKind.Types "e" (fun () ->
-                [|
-                    ObjectBrowserItems.projectItem projectId "Shapes"
+                ImmutableArray.Create(
+                    ObjectBrowserItems.projectItem projectId "Shapes",
                     ObjectBrowserItems.referenceItem projectId "FSharp.Core" ValueNone
-                |])
+                ))
 
         let librariesFound () =
             find ()
@@ -1275,8 +1282,8 @@ type IntShelf() =
 
         symbols.Value <-
             { shapes.Value with
-                Types = [||]
-                ReferencedAssemblies = [||]
+                Types = ImmutableArray.Empty
+                ReferencedAssemblies = ImmutableArray.Empty
             }
 
         Assert.Equal<string[]>([| "FSharp.Core" |], librariesFound ())
@@ -1319,24 +1326,24 @@ type IntShelf() =
         // `mscorlib` may be a facade here, so the assembly is found by what it declares.
         let coreLibrary, everything =
             symbols.ReferencedAssemblies
-            |> Array.pick (fun assembly ->
+            |> Seq.pick (fun assembly ->
                 let types = ObjectBrowserItems.typesOfAssembly (fun _ -> true) assembly
 
-                if types |> Array.exists (fun entity -> entity.TryFullName = Some "System.Object") then
+                if types |> Seq.exists (fun entity -> entity.TryFullName = Some "System.Object") then
                     Some(assembly, types)
                 else
                     None)
 
         let listed = ObjectBrowserItems.typesOfAssembly symbols.IsListed coreLibrary
 
-        Assert.Contains("<Module>", everything |> Array.map _.CompiledName)
-        Assert.DoesNotContain("<Module>", listed |> Array.map _.CompiledName)
+        Assert.Contains("<Module>", everything |> Seq.map _.CompiledName)
+        Assert.DoesNotContain("<Module>", listed |> Seq.map _.CompiledName)
 
         // A protected member is of use to a derived type, so it stays.
         Assert.Contains(
             "MemberwiseClone: unit -> obj",
             listed
-            |> Array.find (fun entity -> entity.TryFullName = Some "System.Object")
+            |> Seq.find (fun entity -> entity.TryFullName = Some "System.Object")
             |> ObjectBrowserItems.memberItems projectId "Core" symbols.IsListed []
             |> rowTexts
         )
@@ -1347,8 +1354,8 @@ type IntShelf() =
 
         let version =
             symbols.ReferencedAssemblies
-            |> Array.collect (ObjectBrowserItems.typesOfAssembly symbols.IsListed)
-            |> Array.find (fun entity -> entity.TryFullName = Some "System.Version")
+            |> Seq.collect (ObjectBrowserItems.typesOfAssembly symbols.IsListed)
+            |> Seq.find (fun entity -> entity.TryFullName = Some "System.Version")
 
         let rows =
             version
@@ -1363,11 +1370,11 @@ type IntShelf() =
 
         let fsharpCore =
             symbols.ReferencedAssemblies
-            |> Array.find (fun assembly -> assembly.SimpleName = "FSharp.Core")
+            |> Seq.find (fun assembly -> assembly.SimpleName = "FSharp.Core")
 
         let notPublic isListed =
             ObjectBrowserItems.typesOfAssembly isListed fsharpCore
-            |> Array.filter (fun entity -> not entity.Accessibility.IsPublic)
+            |> Seq.filter (fun entity -> not entity.Accessibility.IsPublic)
 
         Assert.NotEmpty(notPublic (fun _ -> true))
         Assert.Empty(notPublic symbols.IsListed)

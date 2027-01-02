@@ -4,6 +4,7 @@ namespace Microsoft.VisualStudio.FSharp.Editor
 
 open System
 open System.Collections.Generic
+open System.Collections.Immutable
 open System.ComponentModel
 open System.IO
 open System.Linq
@@ -184,17 +185,17 @@ module internal ObjectBrowserItems =
         items (fun () -> signature.Entities)
         |> Seq.collect (flatten isListed)
         |> Seq.filter (fun entity -> (tryTypeKind entity).IsSome)
-        |> Seq.toArray
+        |> Seq.toImmutableArray
 
     let typesOfAssembly isListed (assembly: FSharpAssembly) =
         match tryValue (fun () -> assembly.Contents) with
         | ValueSome contents -> typesOfSignature isListed contents
-        | ValueNone -> Array.empty
+        | ValueNone -> ImmutableArray.empty
 
     let private listAll (_: FSharpSymbol) = true
 
     let projectSymbols (signature: FSharpAssemblySignature) (context: FSharpProjectContext) =
-        let referencedAssemblies = context.GetReferencedAssemblies() |> List.toArray
+        let referencedAssemblies = context.GetReferencedAssemblies() |> Seq.toImmutableArray
 
         let referencedNames =
             HashSet<string>(
@@ -280,7 +281,7 @@ module internal ObjectBrowserItems =
             ProjectId = projectId
         }
 
-    let private namespaceItem projectId library name (types: FSharpEntity[]) =
+    let private namespaceItem projectId library name types =
         {
             Data = ObjectItemData.Namespace types
             DisplayText = name
@@ -355,7 +356,7 @@ module internal ObjectBrowserItems =
         |> Seq.filter (String.IsNullOrWhiteSpace >> not)
         |> Seq.map (fun path -> referenceItem project.Id (Path.GetFileNameWithoutExtension path) (ValueSome path))
         |> Seq.sortBy _.DisplayText
-        |> Seq.toArray
+        |> Seq.toImmutableArray
 
     let private isFSharpAssembly (reader: MetadataReader) =
         let isMarker (name: StringHandle) =
@@ -439,7 +440,7 @@ module internal ObjectBrowserItems =
 
     /// The assemblies Object Browser lists beside the projects. A referenced project already has a row
     /// of its own, so its output is left out.
-    let referenceItemsOfProjects (tryReadAssembly: string -> AssemblyFileInfo voption) (solution: Solution) (projects: Project[]) =
+    let referenceItemsOfProjects (tryReadAssembly: string -> AssemblyFileInfo voption) (solution: Solution) (projects: Project seq) =
         let projectOutputs =
             HashSet<string>(
                 seq {
@@ -476,7 +477,7 @@ module internal ObjectBrowserItems =
                 listed[name] <- ResizeArray [ path ]
                 true
 
-        [|
+        seq {
             for project in projects do
                 for item in referenceItemsOfProject project do
                     match item.Data with
@@ -486,7 +487,8 @@ module internal ObjectBrowserItems =
                                 Data = ObjectItemData.Reference(name, assemblyPath, ownerOf path)
                             }
                     | _ -> ()
-        |]
+        }
+        |> Seq.toImmutableArray
 
     let haveReferencesChanged (oldProject: Project) (newProject: Project) =
         let changes = newProject.GetChanges oldProject
@@ -502,9 +504,7 @@ module internal ObjectBrowserItems =
             | ValueSome simpleName -> String.Equals(simpleName, name, StringComparison.OrdinalIgnoreCase)
             | ValueNone -> false
 
-        match symbols.ReferencedAssemblies |> Array.tryFind matches with
-        | Some assembly -> ValueSome assembly
-        | None -> ValueNone
+        symbols.ReferencedAssemblies |> Seq.tryFindV matches
 
     let folderItem projectId name childKind =
         {
@@ -542,9 +542,9 @@ module internal ObjectBrowserItems =
                 | ValueNone -> ()
         }
         |> Seq.sortBy _.DisplayText
-        |> Seq.toArray
+        |> Seq.toImmutableArray
 
-    let namespaceItems projectId library (types: FSharpEntity[]) =
+    let namespaceItems projectId library (types: FSharpEntity seq) =
         seq {
             for entity in types do
                 match namespaceOf entity with
@@ -552,12 +552,12 @@ module internal ObjectBrowserItems =
                 | ValueNone -> ()
         }
         |> Seq.groupBy fst
-        |> Seq.map (fun (ns, group) -> namespaceItem projectId library ns (group |> Seq.map snd |> Seq.toArray))
+        |> Seq.map (fun (ns, group) -> namespaceItem projectId library ns (group |> Seq.map snd |> Seq.toImmutableArray))
         |> Seq.sortBy _.DisplayText
-        |> Seq.toArray
+        |> Seq.toImmutableArray
 
     /// Types that sit directly under the project or assembly, outside any namespace.
-    let globalTypeItems projectId library (types: FSharpEntity[]) =
+    let globalTypeItems projectId library (types: FSharpEntity seq) =
         types
         |> Seq.filter (fun entity -> (namespaceOf entity).IsNone)
         |> typeItems projectId library
@@ -693,7 +693,7 @@ module internal ObjectBrowserItems =
 
             make symbol kind isInherited declared displayed
 
-        [|
+        seq {
             for value in items (fun () -> entity.MembersFunctionsAndValues) do
                 match
                     tryValue (fun () ->
@@ -746,10 +746,11 @@ module internal ObjectBrowserItems =
                 with
                 | ValueSome(ValueSome item) -> item
                 | _ -> ()
-        |]
+        }
         // An abstract member and its default implementation are two symbols with one signature, and so
         // are the two accessors of a property that implements an interface.
-        |> Array.distinctBy _.DisplayText
+        |> Seq.distinctBy _.DisplayText
+        |> Seq.toImmutableArray
 
     let private includeAllNames (_: string) = true
 
@@ -782,7 +783,7 @@ module internal ObjectBrowserItems =
             HashSet<string>(declared |> Seq.map _.DisplayText, StringComparer.Ordinal)
 
         let rec inherited library instantiation (entity: FSharpEntity) depth =
-            [|
+            seq {
                 if depth < 16 then
                     match tryBaseEntity instantiation entity with
                     | ValueSome(struct (baseEntity, baseInstantiation)) ->
@@ -790,16 +791,17 @@ module internal ObjectBrowserItems =
 
                         yield!
                             declaredMemberItems projectId library isListed true includeAllNames baseInstantiation baseEntity
-                            |> Array.filter (fun item -> seen.Add item.DisplayText)
+                            |> Seq.filter (fun item -> seen.Add item.DisplayText)
 
                         yield! inherited library baseInstantiation baseEntity (depth + 1)
                     | ValueNone -> ()
-            |]
+            }
 
-        [|
-            yield! declared |> Array.sortBy _.DisplayText
+        seq {
+            yield! declared |> Seq.sortBy _.DisplayText
             yield! inherited library instantiation entity 0
-        |]
+        }
+        |> Seq.toImmutableArray
 
     let baseTypeItems projectId library instantiation (entity: FSharpEntity) =
         seq {
@@ -816,7 +818,7 @@ module internal ObjectBrowserItems =
             tryTypeKind baseEntity
             |> ValueOption.map (typeItem projectId (libraryOfBase library entity baseEntity) baseInstantiation baseEntity))
         |> Seq.sortBy _.DisplayText
-        |> Seq.toArray
+        |> Seq.toImmutableArray
 
     /// Nothing sits above a module or a root interface, so neither offers a Base Types folder. The other
     /// kinds are not looked at: this runs for every visible row during paint.
@@ -837,15 +839,19 @@ module internal ObjectBrowserItems =
 
     /// Rows are made only for what matches: its qualified name contains the text. Inherited members are
     /// skipped; a hit on one is reported under its declaring type anyway.
-    let private searchItems projectId library isListed childKind (searchText: string) (types: FSharpEntity[]) =
+    let private searchItems projectId library isListed childKind (searchText: string) (types: FSharpEntity seq) =
         let matches (fullName: string) =
             fullName.IndexOf(searchText, StringComparison.OrdinalIgnoreCase) >= 0
 
         match childKind with
         | ObjectListKind.Namespaces ->
             namespaceItems projectId library types
-            |> Array.filter (fun item -> matches item.FullName)
-        | ObjectListKind.Members -> types |> Array.collect (searchMembers projectId library isListed searchText)
+            |> Seq.filter (fun item -> matches item.FullName)
+            |> Seq.toImmutableArray
+        | ObjectListKind.Members ->
+            types
+            |> Seq.collect (searchMembers projectId library isListed searchText)
+            |> Seq.toImmutableArray
         | _ ->
             types
             |> Seq.filter (fun entity -> matches (qualify (namespaceOf entity) (classNameOf entity)))
@@ -860,10 +866,10 @@ module internal ObjectBrowserItems =
         (referencesVersion: ProjectId -> uint32)
         childKind
         (searchText: string)
-        (readRows: unit -> ObjectListItem[])
+        (readRows: unit -> ImmutableArray<ObjectListItem>)
         =
         let kept =
-            Dictionary<struct (ProjectId * string), struct (uint32 * ObjectListItem[])>()
+            Dictionary<struct (ProjectId * string), struct (uint32 * ImmutableArray<ObjectListItem>)>()
 
         let searchRow (row: ObjectListItem) version symbols =
             let searchTypes =
@@ -880,11 +886,11 @@ module internal ObjectBrowserItems =
                     let found =
                         match tryFindReferencedAssembly symbols name with
                         | ValueSome assembly -> assembly |> typesOfAssembly symbols.IsListed |> searchTypes
-                        | ValueNone -> Array.empty
+                        | ValueNone -> ImmutableArray.empty
 
                     kept[key] <- struct (version, found)
                     found
-            | _ -> Array.empty
+            | _ -> ImmutableArray.empty
 
         fun () ->
             let rows = readRows ()
@@ -896,21 +902,21 @@ module internal ObjectBrowserItems =
                 if not (states.ContainsKey row.ProjectId) then
                     states[row.ProjectId] <- struct (referencesVersion row.ProjectId, tryGetSymbols row.ProjectId)
 
-            let found =
-                [|
-                    for row in rows do
-                        match states[row.ProjectId] with
-                        | struct (version, ValueSome symbols) -> yield! searchRow row version symbols
-                        | _ -> ()
-                |]
-
             let isPending (row: ObjectListItem) =
                 let struct (_, symbols) = states[row.ProjectId]
                 symbols.IsNone
 
-            match rows |> Array.tryFindV isPending with
-            | ValueSome row -> [| pendingItem row.ProjectId; yield! found |]
-            | ValueNone -> found
+            seq {
+                match rows |> Seq.tryFindV isPending with
+                | ValueSome row -> pendingItem row.ProjectId
+                | ValueNone -> ()
+
+                for row in rows do
+                    match states[row.ProjectId] with
+                    | struct (version, ValueSome symbols) -> yield! searchRow row version symbols
+                    | _ -> ()
+            }
+            |> Seq.toImmutableArray
 
     let trySymbol (item: ObjectListItem) =
         match item.Data with

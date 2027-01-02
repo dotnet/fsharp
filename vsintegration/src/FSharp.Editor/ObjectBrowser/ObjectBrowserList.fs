@@ -3,6 +3,7 @@
 namespace Microsoft.VisualStudio.FSharp.Editor
 
 open System
+open System.Collections.Immutable
 open System.Runtime.InteropServices.ComTypes
 
 open Microsoft.VisualStudio
@@ -49,7 +50,7 @@ type internal FSharpObjectList
         host: IObjectBrowserHost,
         parentList: FSharpObjectList voption,
         parentItem: ObjectListItem voption,
-        produce: unit -> ObjectListItem[]
+        produce: unit -> ImmutableArray<ObjectListItem>
     ) =
 
     /// An edit in a project does not change what the assemblies it references hold, so a list sourced from a
@@ -266,8 +267,8 @@ type internal FSharpObjectList
             | ValueSome symbols -> build symbols
             // The shell asks for the namespaces and the types outside them together, so one of the
             // two lists shows the placeholder.
-            | ValueNone when childKind.IsNamespaces -> [| ObjectBrowserItems.pendingItem item.ProjectId |]
-            | ValueNone -> Array.empty
+            | ValueNone when childKind.IsNamespaces -> ImmutableArray.create (ObjectBrowserItems.pendingItem item.ProjectId)
+            | ValueNone -> ImmutableArray.empty
 
         match childKind, item.Data with
         | ObjectListKind.Namespaces, ObjectItemData.Project ->
@@ -279,7 +280,7 @@ type internal FSharpObjectList
                 | ValueSome assembly ->
                     ObjectBrowserItems.typesOfAssembly symbols.IsListed assembly
                     |> ObjectBrowserItems.namespaceItems item.ProjectId library
-                | ValueNone -> Array.empty)
+                | ValueNone -> ImmutableArray.empty)
 
         | ObjectListKind.Types, ObjectItemData.Project ->
             ofProject (fun symbols -> ObjectBrowserItems.globalTypeItems item.ProjectId library symbols.Types)
@@ -290,7 +291,7 @@ type internal FSharpObjectList
                 | ValueSome assembly ->
                     ObjectBrowserItems.typesOfAssembly symbols.IsListed assembly
                     |> ObjectBrowserItems.globalTypeItems item.ProjectId library
-                | ValueNone -> Array.empty)
+                | ValueNone -> ImmutableArray.empty)
 
         | ObjectListKind.Types, ObjectItemData.Namespace types -> ObjectBrowserItems.typeItems item.ProjectId library types
 
@@ -298,7 +299,7 @@ type internal FSharpObjectList
             // Without symbols the project is being checked again, and the list is built anew when it is done.
             match host.TryGetProjectSymbols item.ProjectId with
             | ValueSome symbols -> ObjectBrowserItems.memberItems item.ProjectId library symbols.IsListed instantiation entity
-            | ValueNone -> Array.empty
+            | ValueNone -> ImmutableArray.empty
 
         | ObjectListKind.BaseTypes, ObjectItemData.Type(entity, _, instantiation) ->
             ObjectBrowserItems.baseTypeItems item.ProjectId library instantiation entity
@@ -306,16 +307,16 @@ type internal FSharpObjectList
         | ObjectListKind.References, ObjectItemData.Project -> host.ReferenceItems item.ProjectId
 
         | ObjectListKind.Hierarchy, ObjectItemData.Project ->
-            [|
-                ObjectBrowserItems.folderItem item.ProjectId (SR.ObjectBrowserProjectReferences()) ObjectListKind.References
-            |]
+            ObjectListKind.References
+            |> ObjectBrowserItems.folderItem item.ProjectId (SR.ObjectBrowserProjectReferences())
+            |> ImmutableArray.create
 
         | ObjectListKind.Hierarchy, ObjectItemData.Type _ ->
-            [|
-                ObjectBrowserItems.folderItem item.ProjectId (SR.ObjectBrowserBaseTypes()) ObjectListKind.BaseTypes
-            |]
+            ObjectListKind.BaseTypes
+            |> ObjectBrowserItems.folderItem item.ProjectId (SR.ObjectBrowserBaseTypes())
+            |> ImmutableArray.create
 
-        | _ -> Array.empty
+        | _ -> ImmutableArray.empty
 
     member _.Kind = kind
 
@@ -573,9 +574,9 @@ type internal FSharpObjectList
                             | ValueSome { CanonicalMember = ValueSome name } -> isWantedName name
                             | _ -> false)
 
-                    match Array.FindIndex(items, isWanted) with
-                    | -1 -> VSConstants.S_FALSE
-                    | index ->
+                    match items |> Seq.tryFindIndexV isWanted with
+                    | ValueNone -> VSConstants.S_FALSE
+                    | ValueSome index ->
                         pulIndex <- uint32 index
                         VSConstants.S_OK
 
@@ -666,8 +667,8 @@ type internal FSharpObjectList
                         | ValueNone -> false
                     | _ -> false
 
-                match Array.FindIndex(items, isWanted) with
-                | -1 -> VSConstants.E_FAIL
-                | index ->
+                match items |> Seq.tryFindIndexV isWanted with
+                | ValueNone -> VSConstants.E_FAIL
+                | ValueSome index ->
                     pulIndex <- uint32 index
                     VSConstants.S_OK

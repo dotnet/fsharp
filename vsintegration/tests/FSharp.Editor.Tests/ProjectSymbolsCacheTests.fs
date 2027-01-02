@@ -4,6 +4,7 @@ namespace FSharp.Editor.Tests
 
 open System
 open System.Collections.Concurrent
+open System.Collections.Immutable
 open System.Threading
 open System.Threading.Tasks
 
@@ -37,8 +38,8 @@ module ProjectSymbolsCacheTests =
 
     let private newSymbols () =
         {
-            Types = [||]
-            ReferencedAssemblies = [||]
+            Types = ImmutableArray.Empty
+            ReferencedAssemblies = ImmutableArray.Empty
             IsListed = fun _ -> true
         }
 

@@ -4,6 +4,7 @@ namespace Microsoft.VisualStudio.FSharp.Editor
 
 open System
 open System.Collections.Concurrent
+open System.Collections.Immutable
 open System.IO
 open System.Runtime.InteropServices
 open System.Threading
@@ -273,7 +274,7 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
         let solution = workspace.CurrentSolution
         let projects = fsharpProjectsOf solution
 
-        [|
+        seq {
             for project in projects do
                 ObjectBrowserItems.projectItem project.Id project.Name
 
@@ -282,13 +283,14 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
             // no check is involved until a reference node is expanded.
             if LibraryList.isObjectBrowser flags then
                 yield! ObjectBrowserItems.referenceItemsOfProjects tryReadAssembly solution projects
-        |]
+        }
+        |> Seq.toImmutableArray
 
     // Search
 
-    let search childKind searchText readRows : unit -> ObjectListItem[] =
+    let search childKind searchText readRows : unit -> ImmutableArray<ObjectListItem> =
         if String.IsNullOrEmpty searchText then
-            fun () -> Array.empty
+            fun () -> ImmutableArray.empty
         else
             ObjectBrowserItems.search symbols.TryGet symbols.ReferencesVersion childKind searchText readRows
 
@@ -297,22 +299,24 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
     let searchEverywhere childKind searchText =
         search childKind searchText (fun () ->
             rootItems (uint32 _LIB_LISTFLAGS.LLF_NONE)
-            |> Array.filter (fun row ->
+            |> Seq.filter (fun row ->
                 match row.Data with
                 | ObjectItemData.Reference(owner = ReferenceOwner.OtherLanguage) -> false
-                | _ -> true))
+                | _ -> true)
+            |> Seq.toImmutableArray)
 
     let searchProject childKind (criteria: ObjectSearch) projectId =
         search childKind criteria.Text (fun () ->
             match tryProject projectId with
-            | ValueNone -> Array.empty
+            | ValueNone -> ImmutableArray.empty
             | ValueSome project ->
-                [|
+                seq {
                     ObjectBrowserItems.projectItem project.Id project.Name
 
                     if criteria.LooksInReferences then
                         yield! ObjectBrowserItems.referenceItemsOfProject project
-                |])
+                }
+                |> Seq.toImmutableArray)
 
     let supportedCategoryFields category =
         if category = int LIB_CATEGORY.LC_MEMBERTYPE then
@@ -442,7 +446,7 @@ type internal FSharpObjectBrowserLibrary(workspace: VisualStudioWorkspace, libra
         member _.ReferenceItems projectId =
             match tryProject projectId with
             | ValueSome project -> ObjectBrowserItems.referenceItemsOfProject project
-            | ValueNone -> Array.empty
+            | ValueNone -> ImmutableArray.empty
 
         member _.GoToSource item = goToSource item
 
