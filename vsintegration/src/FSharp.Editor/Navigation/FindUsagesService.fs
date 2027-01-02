@@ -228,10 +228,12 @@ module FSharpFindUsagesService =
                     let tags =
                         FSharpGlyphTags.GetTags(Tokenizer.GetGlyphForSymbol(symbolUse.Symbol, symbol.Kind))
 
-                    let declarationRange =
+                    let! declarationRange =
                         match declaration with
-                        | FindDeclResult.DeclFound range -> Some range
-                        | _ -> None
+                        | FindDeclResult.DeclFound range ->
+                            document.Project.Solution.GetDeclarationRange(symbolUse.Symbol, range)
+                            |> CancellableTask.map Some
+                        | _ -> CancellableTask.singleton None
 
                     let! declarationSpans =
                         match declarationRange with

@@ -71,9 +71,10 @@ module internal SymbolHelpers =
         }
 
     let getSymbolUsesInProjects (symbol: FSharpSymbol, projects: Project list, onFound: Document -> range -> CancellableTask<unit>) =
-        match projects with
+        // A C# project that reads the assembly has no F# snapshot to search.
+        match projects |> List.filter _.IsFSharp with
         | [] -> CancellableTask.singleton ()
-        | firstProject :: _ ->
+        | firstProject :: _ as projects ->
             let isFastFindReferencesEnabled = firstProject.IsFastFindReferencesEnabled
 
             // TODO: this needs to use already boxed boolean instead of boxing it every time.
@@ -169,6 +170,11 @@ module internal SymbolHelpers =
                 do! symbolUses |> Seq.map ((<||) onFound) |> CancellableTask.whenAll
 
             | scope ->
+                let projectsReadingTheAssembly =
+                    match symbolUse.Symbol.Assembly.FileName with
+                    | Some assemblyPath -> ProjectFiltering.getProjectsReferencingAssembly assemblyPath currentDocument.Project.Solution
+                    | None -> []
+
                 let projectsToCheck =
                     match scope with
                     | Some(SymbolScope.CurrentDocument)
@@ -180,22 +186,17 @@ module internal SymbolHelpers =
                             for scopeProject in scopeProjects do
                                 yield scopeProject
                                 yield! scopeProject.GetDependentProjects()
+
+                            yield! projectsReadingTheAssembly
                         ]
                         |> List.distinct
                     | Some(SymbolScope.Projects(scopeProjects, true)) -> scopeProjects
                     // The symbol is declared in .NET framework, an external assembly or in a C# project within the solution.
                     // Optimization: Only search projects that reference the specific assembly
                     | None ->
-                        match symbolUse.Symbol.Assembly.FileName with
-                        | Some assemblyPath ->
-                            let referencingProjects =
-                                ProjectFiltering.getProjectsReferencingAssembly assemblyPath currentDocument.Project.Solution
-
-                            if List.isEmpty referencingProjects then
-                                Seq.toList currentDocument.Project.Solution.Projects
-                            else
-                                referencingProjects
-                        | None -> Seq.toList currentDocument.Project.Solution.Projects
+                        match projectsReadingTheAssembly with
+                        | [] -> Seq.toList currentDocument.Project.Solution.Projects
+                        | projects -> projects
 
                 do! getSymbolUsesInProjects (symbolUse.Symbol, projectsToCheck, onFound)
 

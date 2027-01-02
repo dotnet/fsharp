@@ -456,16 +456,16 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
                             return ValueSome(FSharpGoToDefinitionResult.ExternalAssembly(targetSymbolUse, metadataReferences), idRange)
 
                     | FindDeclResult.DeclFound targetRange ->
+                        let! targetRange = originDocument.Project.Solution.GetDeclarationRange(targetSymbolUse.Symbol, targetRange)
+
                         // If the file is not associated with a document, it's considered external.
                         if not (originDocument.Project.Solution.ContainsDocumentWithFilePath(targetRange.FileName)) then
                             let metadataReferences = originDocument.Project.MetadataReferences
                             return ValueSome(FSharpGoToDefinitionResult.ExternalAssembly(targetSymbolUse, metadataReferences), idRange)
-                        else if
-                            // if goto definition is called as we are already at the declaration location of a symbol in
-                            // either a signature or an implementation file then we jump to its respective position in the document
-                            lexerSymbol.Range = targetRange
-                        then
-                            // jump from signature to the corresponding implementation
+                        // if goto definition is called as we are already at the declaration location of a symbol in
+                        // either a signature or an implementation file then we jump to its respective position in the document
+                        // jump from signature to the corresponding implementation
+                        else if lexerSymbol.Range = targetRange then
                             if isSignatureFile originDocument.FilePath then
                                 let implFilePath = Path.ChangeExtension(originDocument.FilePath, "fs")
 
@@ -557,10 +557,22 @@ type internal GoToDefinition(metadataAsSource: FSharpMetadataAsSourceService) =
                                         match implDocument with
                                         | ValueNone -> return ValueNone
                                         | ValueSome implDocument ->
-                                            let! targetRange = this.FindSymbolDeclarationInDocument(targetSymbolUse, implDocument)
+                                            // The source has no use of an imported symbol to find its declaration by.
+                                            let! implRange =
+                                                if
+                                                    targetSymbolUse.Symbol.Assembly.FileName.IsSome
+                                                    && targetRange.FileName = implDocument.FilePath
+                                                then
+                                                    CancellableTask.singleton (Some targetRange)
+                                                else
+                                                    cancellableTask {
+                                                        return! this.FindSymbolDeclarationInDocument(targetSymbolUse, implDocument)
+                                                    }
 
-                                            match targetRange with
-                                            | None -> return ValueNone
+                                            match implRange with
+                                            | None ->
+                                                let navItem = FSharpGoToDefinitionNavigableItem(sigDocument, sigTextSpan)
+                                                return ValueSome(FSharpGoToDefinitionResult.NavigableItem(navItem), idRange)
                                             | Some targetRange ->
                                                 let! implSourceText = implDocument.GetTextAsync(cancellationToken)
 
