@@ -478,6 +478,24 @@ let FindProviderGeneratedILModules (ctok, tcImports: TcImports, providerGenerate
                 (ccu, dllInfo.ILScopeRef, modul), (ilAssemRef.Name, provAssemStaticLinkInfo)
             | None -> ()
     ]
+
+let ProviderGeneratedSubtree root =
+    let rec loop (ProviderGeneratedType(_, _, xs) as node) = node :: List.collect loop xs
+    loop root
+
+let CanonicalRelocations (ilTypeMaps: Collections.Generic.IDictionary<ILTypeRef, ILTypeRef> list) (roots: ProviderGeneratedType list) =
+    let relocations = Collections.Generic.Dictionary<ILTypeRef, ILTypeRef>()
+
+    for ilTypeMap in ilTypeMaps do
+        for KeyValue(k, v) in ilTypeMap do
+            relocations[k] <- v
+
+    for root in roots do
+        for ProviderGeneratedType(ilOrigTyRef, ilTgtTyRef, _) in ProviderGeneratedSubtree root do
+            if relocations.ContainsKey ilOrigTyRef then
+                relocations[ilOrigTyRef] <- ilTgtTyRef
+
+    relocations :> Collections.Generic.IDictionary<_, _>
 #endif
 
 /// Split the list into left, middle and right parts at the first element satisfying 'p'. If no element matches return
@@ -566,6 +584,17 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
             let providerGeneratedILModules =
                 FindProviderGeneratedILModules(ctok, tcImports, providerGeneratedAssemblies)
 
+            // A provided type declared by several [<Generate>] type abbreviations is relocated once per abbreviation,
+            // while the morph below rewrites all references to it to one canonical relocation. Types are checked in
+            // parallel, so the canonical relocations of a type and of its nested types are taken from the same root.
+            let canonicalRelocations =
+                CanonicalRelocations
+                    [
+                        for _, (_, provAssemStaticLinkInfo) in providerGeneratedILModules ->
+                            provAssemStaticLinkInfo.ILTypeMap :> Collections.Generic.IDictionary<_, _>
+                    ]
+                    tcImports.ProviderGeneratedTypeRoots
+
             // Transform the ILTypeRefs references in the IL of all provider-generated assemblies so that the references
             // are now local.
             let providerGeneratedILModules =
@@ -575,11 +604,10 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                     let ilAssemStaticLinkMap =
                         dict
                             [
-                                for _, (_, provAssemStaticLinkInfo) in providerGeneratedILModules do
-                                    for KeyValue(k, v) in provAssemStaticLinkInfo.ILTypeMap do
-                                        (k, v)
-                                for KeyValue(k, v) in localProvAssemStaticLinkInfo.ILTypeMap do
-                                    (ILTypeRef.Create(ILScopeRef.Local, k.Enclosing, k.Name), v)
+                                for KeyValue(k, v) in canonicalRelocations do
+                                    (k, v)
+                                for KeyValue(k, _) in localProvAssemStaticLinkInfo.ILTypeMap do
+                                    (ILTypeRef.Create(ILScopeRef.Local, k.Enclosing, k.Name), canonicalRelocations[k])
                             ]
 
                     let ilModule =
@@ -594,7 +622,10 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                                     printfn "rewriting type ref %A to %A" tref.QualifiedName v.QualifiedName
 
                                 v
-                            | _ -> tref)
+                            | _ ->
+                                match ilAssemStaticLinkMap.TryGetValue(Morphs.localILTypeRefOfAttribData tref) with
+                                | true, v -> v
+                                | _ -> tref)
 
                     (ccu, ilOrigScopeRef, ilModule))
 
@@ -628,6 +659,48 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                 if debugStaticLinking then
                     for ProviderGeneratedType(ilOrigTyRef, _, _) in tcImports.ProviderGeneratedTypeRoots do
                         printfn "Have [<Generate>] root '%s'" ilOrigTyRef.QualifiedName
+
+                // Each root re-targets references from the canonical relocation of a type in its subtree to its own relocation,
+                // so that each copy owns its members. A member reference keeps the signature emitted by the root owning
+                // the member, while types staying in the provider assemblies keep referring to the canonical relocations.
+                let retargetTypeRef (retargets: Collections.Generic.IDictionary<ILTypeRef, ILTypeRef>) tref =
+                    match retargets.TryGetValue tref with
+                    | true, v -> v
+                    | _ -> tref
+
+                let rootRetargets =
+                    [
+                        for root in tcImports.ProviderGeneratedTypeRoots do
+                            let retargets =
+                                dict
+                                    [
+                                        for ProviderGeneratedType(ilOrigTyRef, ilTgtTyRef, _) in ProviderGeneratedSubtree root do
+                                            match canonicalRelocations.TryGetValue ilOrigTyRef with
+                                            | true, canonical when canonical <> ilTgtTyRef -> (canonical, ilTgtTyRef)
+                                            | _ -> ()
+                                    ]
+
+                            (root, retargets, Tables.memoize (Morphs.morphILTypeRefsInILType (retargetTypeRef retargets)))
+                    ]
+
+                let needsRetargeting =
+                    rootRetargets |> List.exists (fun (_, retargets, _) -> retargets.Count > 0)
+
+                let retargetOfOwner =
+                    dict
+                        [
+                            for root, _, retarget in rootRetargets do
+                                for ProviderGeneratedType(_, ilTgtTyRef, _) in ProviderGeneratedSubtree root do
+                                    (ilTgtTyRef, retarget)
+                        ]
+
+                let retargetTypeDef retargets retarget tdef =
+                    let retargetMemberSignature declTyRef =
+                        match retargetOfOwner.TryGetValue(retargetTypeRef retargets declTyRef) with
+                        | true, retargetOfDeclTy -> retargetOfDeclTy
+                        | _ -> id
+
+                    Morphs.morphILTypesInILTypeDef TcGlobals.IsInEmbeddableKnownSet retarget retargetMemberSignature tdef
 
                 // Build the ILTypeDefs for generated types, starting with the roots
                 let generatedILTypeDefs =
@@ -683,8 +756,14 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                                  ILTypeInit.OnAny)
 
                     [
-                        for ProviderGeneratedType(_, ilTgtTyRef, _) as node in tcImports.ProviderGeneratedTypeRoots do
-                            (ilTgtTyRef, buildRelocatedGeneratedType node)
+                        for ProviderGeneratedType(_, ilTgtTyRef, _) as root, retargets, retarget in rootRetargets do
+                            let tdef = buildRelocatedGeneratedType root
+
+                            (ilTgtTyRef,
+                             (if needsRetargeting then
+                                  retargetTypeDef retargets retarget tdef
+                              else
+                                  tdef))
                     ]
 
                 // Implant all the generated type definitions into the ilxMainModule (generating a new ilxMainModule)
@@ -723,6 +802,15 @@ let StaticLink (ctok, tcConfig: TcConfig, tcImports: TcImports, tcGlobals: TcGlo
                                     ]
 
                             rw [] ilModule.TypeDefs
+
+                        let ilTypeDefsAfterRemovingRelocatedTypes =
+                            if needsRetargeting then
+                                mkILTypeDefs
+                                    [
+                                        for tdef in ilTypeDefsAfterRemovingRelocatedTypes -> retargetTypeDef (dict []) id tdef
+                                    ]
+                            else
+                                ilTypeDefsAfterRemovingRelocatedTypes
 
                         (ccu,
                          { ilModule with

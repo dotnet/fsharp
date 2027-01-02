@@ -161,35 +161,41 @@ let fspec_ty2ty ((factualTy, fformalTy: formal_scopeCtxt -> ILType -> ILType)) f
         DeclaringType = factualTy fspec.DeclaringType
     }
 
-let rec celem_ty2ty f celem =
+let rec celem_ty2ty (fActual, fFormal as fs) celem =
     match celem with
-    | ILAttribElem.Type(Some ty) -> ILAttribElem.Type(Some(f ty))
-    | ILAttribElem.TypeRef(Some tref) -> ILAttribElem.TypeRef(Some (f (mkILBoxedType (mkILNonGenericTySpec tref))).TypeRef)
-    | ILAttribElem.Array(elemTy, elems) -> ILAttribElem.Array(f elemTy, List.map (celem_ty2ty f) elems)
-    | ILAttribElem.Enum(enumTy, value) -> ILAttribElem.Enum(f enumTy, celem_ty2ty f value)
+    | ILAttribElem.Type(Some ty) -> ILAttribElem.Type(Some(fActual ty))
+    | ILAttribElem.TypeRef(Some tref) -> ILAttribElem.TypeRef(Some (fActual (mkILBoxedType (mkILNonGenericTySpec tref))).TypeRef)
+    | ILAttribElem.Array(elemTy, elems) -> ILAttribElem.Array(fFormal elemTy, List.map (celem_ty2ty fs) elems)
+    | ILAttribElem.Enum(enumTy, value) -> ILAttribElem.Enum(fFormal enumTy, celem_ty2ty fs value)
     | _ -> celem
 
-let cnamedarg_ty2ty f ((nm, ty, isProp, elem): ILAttributeNamedArg) = (nm, f ty, isProp, celem_ty2ty f elem)
+let cnamedarg_ty2ty (_, fFormal as fs) ((nm, ty, isProp, elem): ILAttributeNamedArg) =
+    (nm, fFormal ty, isProp, celem_ty2ty fs elem)
 
-let cattr_ty2ty f (c: ILAttribute) =
-    let meth = mspec_ty2ty (f, (fun _ -> f)) c.Method
+/// Morph an attribute whose values are morphed by 'fActual' and whose signature, including the types of its
+/// enum arguments, is morphed by 'fFormal'. Types decoded from the attribute data are first passed to 'fData'.
+let cattr_ty2ty_formal fData (fActual, fFormal) (c: ILAttribute) =
+    let meth = mspec_ty2ty (fActual, (fun _ -> fFormal)) c.Method
     // dev11 M3 defensive coding: if anything goes wrong with attribute decoding or encoding, then back out.
     if morphCustomAttributeData then
         try
             let elems, namedArgs = decodeILAttribData c
-            let elems = elems |> List.map (celem_ty2ty f)
-            let namedArgs = namedArgs |> List.map (cnamedarg_ty2ty f)
+            let fs = (fData >> fActual, fData >> fFormal)
+            let elems = elems |> List.map (celem_ty2ty fs)
+            let namedArgs = namedArgs |> List.map (cnamedarg_ty2ty fs)
             mkILCustomAttribMethRef (meth, elems, namedArgs)
         with _ ->
             c.WithMethod(meth)
     else
         c.WithMethod(meth)
 
-let cattrs_ty2ty f (cs: ILAttributes) =
-    mkILCustomAttrs (List.map (cattr_ty2ty f) (cs.AsList()))
+let cattr_ty2ty f c = cattr_ty2ty_formal id (f, f) c
 
-let fdef_ty2ty fTyInCtxt (fdef: ILFieldDef) =
-    fdef.With(fieldType = fTyInCtxt fdef.FieldType, customAttrs = cattrs_ty2ty fTyInCtxt fdef.CustomAttrs)
+let cattrs_ty2ty fAttr (cs: ILAttributes) =
+    mkILCustomAttrs (List.map fAttr (cs.AsList()))
+
+let fdef_ty2ty (fTyInCtxt, fAttr) (fdef: ILFieldDef) =
+    fdef.With(fieldType = fTyInCtxt fdef.FieldType, customAttrs = cattrs_ty2ty fAttr fdef.CustomAttrs)
 
 let morphILLocal f (l: ILLocal) = { l with Type = f l.Type }
 
@@ -240,16 +246,16 @@ let morphILTypesInILInstr ((factualTy, fformalTy)) i =
         | ILToken.ILField fr -> I_ldtoken(ILToken.ILField(conv_fspec fr))
     | x -> x
 
-let morphILReturn f (r: ILReturn) =
+let morphILReturn (f, fAttr) (r: ILReturn) =
     { r with
         Type = f r.Type
-        CustomAttrsStored = storeILCustomAttrs (cattrs_ty2ty f r.CustomAttrs)
+        CustomAttrsStored = storeILCustomAttrs (cattrs_ty2ty fAttr r.CustomAttrs)
     }
 
-let morphILParameter f (p: ILParameter) =
+let morphILParameter (f, fAttr) (p: ILParameter) =
     { p with
         Type = f p.Type
-        CustomAttrsStored = storeILCustomAttrs (cattrs_ty2ty f p.CustomAttrs)
+        CustomAttrsStored = storeILCustomAttrs (cattrs_ty2ty fAttr p.CustomAttrs)
     }
 
 let morphILMethodDefs f (m: ILMethodDefs) = mkILMethods (List.map f (m.AsList()))
@@ -311,23 +317,24 @@ let morphILMethodBody fMethBody (x: MethodBody) =
 
 let ospec_ty2ty f (OverridesSpec(mref, ty)) = OverridesSpec(mref_ty2ty f mref, f ty)
 
-let mdef_ty2ty_ilmbody2ilmbody fs (md: ILMethodDef) =
+let mdef_ty2ty_ilmbody2ilmbody mkAttr fs (md: ILMethodDef) =
     let fTyInCtxt, fMethBody = fs
     let fTyInCtxtR = fTyInCtxt (Some md)
+    let fAttrR = mkAttr fTyInCtxtR
     let bodyR = morphILMethodBody (fMethBody (Some md)) md.Body
 
     md.With(
         genericParams = gparams_ty2ty fTyInCtxtR md.GenericParams,
         body = notlazy bodyR,
-        parameters = List.map (morphILParameter fTyInCtxtR) md.Parameters,
-        ret = morphILReturn fTyInCtxtR md.Return,
-        customAttrs = cattrs_ty2ty fTyInCtxtR md.CustomAttrs
+        parameters = List.map (morphILParameter (fTyInCtxtR, fAttrR)) md.Parameters,
+        ret = morphILReturn (fTyInCtxtR, fAttrR) md.Return,
+        customAttrs = cattrs_ty2ty fAttrR md.CustomAttrs
     )
 
-let fdefs_ty2ty f fdefs = morphILFieldDefs (fdef_ty2ty f) fdefs
+let fdefs_ty2ty fs fdefs = morphILFieldDefs (fdef_ty2ty fs) fdefs
 
-let mdefs_ty2ty_ilmbody2ilmbody fs mdefs =
-    morphILMethodDefs (mdef_ty2ty_ilmbody2ilmbody fs) mdefs
+let mdefs_ty2ty_ilmbody2ilmbody mkAttr fs mdefs =
+    morphILMethodDefs (mdef_ty2ty_ilmbody2ilmbody mkAttr fs) mdefs
 
 let mimpl_ty2ty f mimpl =
     {
@@ -335,39 +342,40 @@ let mimpl_ty2ty f mimpl =
         OverrideBy = mspec_ty2ty (f, (fun _ -> f)) mimpl.OverrideBy
     }
 
-let edef_ty2ty f (edef: ILEventDef) =
+let edef_ty2ty (f, fAttr) (edef: ILEventDef) =
     edef.With(
         eventType = Option.map f edef.EventType,
         addMethod = mref_ty2ty f edef.AddMethod,
         removeMethod = mref_ty2ty f edef.RemoveMethod,
         fireMethod = Option.map (mref_ty2ty f) edef.FireMethod,
         otherMethods = List.map (mref_ty2ty f) edef.OtherMethods,
-        customAttrs = cattrs_ty2ty f edef.CustomAttrs
+        customAttrs = cattrs_ty2ty fAttr edef.CustomAttrs
     )
 
-let pdef_ty2ty f (pdef: ILPropertyDef) =
+let pdef_ty2ty (f, fAttr) (pdef: ILPropertyDef) =
     pdef.With(
         setMethod = Option.map (mref_ty2ty f) pdef.SetMethod,
         getMethod = Option.map (mref_ty2ty f) pdef.GetMethod,
         propertyType = f pdef.PropertyType,
         args = List.map f pdef.Args,
-        customAttrs = cattrs_ty2ty f pdef.CustomAttrs
+        customAttrs = cattrs_ty2ty fAttr pdef.CustomAttrs
     )
 
-let pdefs_ty2ty f (pdefs: ILPropertyDefs) =
-    mkILProperties (pdefs.AsList() |> List.map (pdef_ty2ty f))
+let pdefs_ty2ty fs (pdefs: ILPropertyDefs) =
+    mkILProperties (pdefs.AsList() |> List.map (pdef_ty2ty fs))
 
-let edefs_ty2ty f (edefs: ILEventDefs) =
-    mkILEvents (edefs.AsList() |> List.map (edef_ty2ty f))
+let edefs_ty2ty fs (edefs: ILEventDefs) =
+    mkILEvents (edefs.AsList() |> List.map (edef_ty2ty fs))
 
 let mimpls_ty2ty f (mimpls: ILMethodImplDefs) =
     mkILMethodImpls (mimpls.AsList() |> List.map (mimpl_ty2ty f))
 
-let rec tdef_ty2ty_ilmbody2ilmbody_mdefs2mdefs isInKnownSet enc fs (tdef: ILTypeDef) =
+let rec tdef_ty2ty_ilmbody2ilmbody_mdefs2mdefs isInKnownSet mkAttr enc fs (tdef: ILTypeDef) =
     let fTyInCtxt, fMethodDefs = fs
     let fTyInCtxtR = fTyInCtxt (Some(enc, tdef)) None
+    let fAttrR = mkAttr fTyInCtxtR
     let mdefsR = fMethodDefs (enc, tdef) tdef.Methods
-    let fdefsR = fdefs_ty2ty fTyInCtxtR tdef.Fields
+    let fdefsR = fdefs_ty2ty (fTyInCtxtR, fAttrR) tdef.Fields
 
     let implements =
         tdef.Implements.Value
@@ -381,16 +389,16 @@ let rec tdef_ty2ty_ilmbody2ilmbody_mdefs2mdefs isInKnownSet enc fs (tdef: ILType
         genericParams = gparams_ty2ty fTyInCtxtR tdef.GenericParams,
         extends = extends,
         methods = mdefsR,
-        nestedTypes = tdefs_ty2ty_ilmbody2ilmbody_mdefs2mdefs isInKnownSet (enc @ [ tdef ]) fs tdef.NestedTypes,
+        nestedTypes = tdefs_ty2ty_ilmbody2ilmbody_mdefs2mdefs isInKnownSet mkAttr (enc @ [ tdef ]) fs tdef.NestedTypes,
         fields = fdefsR,
         methodImpls = mimpls_ty2ty fTyInCtxtR tdef.MethodImpls,
-        events = edefs_ty2ty fTyInCtxtR tdef.Events,
-        properties = pdefs_ty2ty fTyInCtxtR tdef.Properties,
-        customAttrs = storeILCustomAttrs (cattrs_ty2ty fTyInCtxtR tdef.CustomAttrs)
+        events = edefs_ty2ty (fTyInCtxtR, fAttrR) tdef.Events,
+        properties = pdefs_ty2ty (fTyInCtxtR, fAttrR) tdef.Properties,
+        customAttrs = storeILCustomAttrs (cattrs_ty2ty fAttrR tdef.CustomAttrs)
     )
 
-and tdefs_ty2ty_ilmbody2ilmbody_mdefs2mdefs isInKnownSet enc fs tdefs =
-    morphILTypeDefs isInKnownSet (tdef_ty2ty_ilmbody2ilmbody_mdefs2mdefs isInKnownSet enc fs) tdefs
+and tdefs_ty2ty_ilmbody2ilmbody_mdefs2mdefs isInKnownSet mkAttr enc fs tdefs =
+    morphILTypeDefs isInKnownSet (tdef_ty2ty_ilmbody2ilmbody_mdefs2mdefs isInKnownSet mkAttr enc fs) tdefs
 
 // --------------------------------------------------------------------
 // Derived versions of the above, e.g. with defaults added
@@ -398,7 +406,7 @@ and tdefs_ty2ty_ilmbody2ilmbody_mdefs2mdefs isInKnownSet enc fs tdefs =
 
 let manifest_ty2ty f (m: ILAssemblyManifest) =
     { m with
-        CustomAttrsStored = storeILCustomAttrs (cattrs_ty2ty f m.CustomAttrs)
+        CustomAttrsStored = storeILCustomAttrs (cattrs_ty2ty (cattr_ty2ty f) m.CustomAttrs)
     }
 
 let morphILTypeInILModule_ilmbody2ilmbody_mdefs2mdefs
@@ -408,11 +416,11 @@ let morphILTypeInILModule_ilmbody2ilmbody_mdefs2mdefs
     =
 
     let ftdefs =
-        tdefs_ty2ty_ilmbody2ilmbody_mdefs2mdefs isInKnownSet [] (fTyInCtxt modul, fMethodDefs modul)
+        tdefs_ty2ty_ilmbody2ilmbody_mdefs2mdefs isInKnownSet cattr_ty2ty [] (fTyInCtxt modul, fMethodDefs modul)
 
     { modul with
         TypeDefs = ftdefs modul.TypeDefs
-        CustomAttrsStored = storeILCustomAttrs (cattrs_ty2ty (fTyInCtxt modul None None) modul.CustomAttrs)
+        CustomAttrsStored = storeILCustomAttrs (cattrs_ty2ty (cattr_ty2ty (fTyInCtxt modul None None)) modul.CustomAttrs)
         Manifest = Option.map (manifest_ty2ty (fTyInCtxt modul None None)) modul.Manifest
     }
 
@@ -423,7 +431,7 @@ let morphILInstrsAndILTypesInILModule isInKnownSet fs modul =
         ilmbody_instr2instr_ty2ty (fCode modCtxt tdefCtxt mdefCtxt, fTyInCtxt modCtxt (Some tdefCtxt) mdefCtxt)
 
     let fMethodDefs modCtxt tdefCtxt =
-        mdefs_ty2ty_ilmbody2ilmbody (fTyInCtxt modCtxt (Some tdefCtxt), fMethBody modCtxt tdefCtxt)
+        mdefs_ty2ty_ilmbody2ilmbody cattr_ty2ty (fTyInCtxt modCtxt (Some tdefCtxt), fMethBody modCtxt tdefCtxt)
 
     morphILTypeInILModule_ilmbody2ilmbody_mdefs2mdefs isInKnownSet (fTyInCtxt, fMethodDefs) modul
 
@@ -439,6 +447,34 @@ let morphILTypeInILModule isInKnownSet fTyInCtxt modul =
 let morphILTypeRefsInILModuleMemoized isInKnownSet f modul =
     let fTy = Tables.memoize (morphILTypeRefsInILType f)
     morphILTypeInILModule isInKnownSet (fun _ _ _ ty -> fTy ty) modul
+
+let localILTypeRefOfAttribData (tref: ILTypeRef) =
+    let scope =
+        match tref.Scope with
+        | ILScopeRef.PrimaryAssembly -> ILScopeRef.Local
+        | scope -> scope
+
+    match tref.Enclosing, tref.Name.Split '+' with
+    | [], names when names.Length > 1 -> ILTypeRef.Create(scope, List.ofArray names[.. names.Length - 2], Array.last names)
+    | enclosing, _ -> ILTypeRef.Create(scope, enclosing, tref.Name)
+
+let morphILTypesInILTypeDef isInKnownSet (fActual: ILType -> ILType) (fFormalOfMemberOwner: ILTypeRef -> ILType -> ILType) tdef =
+    let fFormal _instr (memberRef: formal_scopeCtxt) =
+        match memberRef with
+        | Choice1Of2 mspec -> fFormalOfMemberOwner mspec.MethodRef.DeclaringTypeRef
+        | Choice2Of2 fspec -> fFormalOfMemberOwner fspec.FieldRef.DeclaringTypeRef
+
+    let fInstr = morphILTypesInILInstr ((fun _ -> fActual), fFormal)
+
+    let fData = morphILTypeRefsInILType localILTypeRefOfAttribData
+
+    let mkAttr _ (attr: ILAttribute) =
+        cattr_ty2ty_formal fData (fActual, fFormalOfMemberOwner attr.Method.MethodRef.DeclaringTypeRef) attr
+
+    let fMethodDefs _ =
+        mdefs_ty2ty_ilmbody2ilmbody mkAttr ((fun _ -> fActual), (fun _ -> ilmbody_instr2instr_ty2ty (fInstr, fActual)))
+
+    tdef_ty2ty_ilmbody2ilmbody_mdefs2mdefs isInKnownSet mkAttr [] ((fun _ _ -> fActual), fMethodDefs) tdef
 
 let morphILScopeRefsInILModuleMemoized isInKnownSet f modul =
     morphILTypeRefsInILModuleMemoized isInKnownSet (morphILScopeRefsInILTypeRef f) modul
