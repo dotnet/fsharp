@@ -5,6 +5,7 @@ Features assigned to F# 11.2 are listed in [11.2](https://fsharp.github.io/fshar
 ### Added
 
 * Allow interpolated strings in constant expressions, such as `[<Literal>] let Items = $"{Root}/items"` and `[<Obsolete($"Use {nameof f} instead")>]`, when each hole is a non-null constant string, integer, decimal, character, Boolean or `float` that prints the same on every .NET runtime (such as `1.5` or `100.0`) with no alignment and no format specifier other than a bare `%s`, `%d`, `%i`, `%c` or `%M` that matches the type (`ConstantInterpolatedStrings` preview feature). ([Suggestion #1347](https://github.com/fsharp/fslang-suggestions/issues/1347), [RFC FS-1352](https://github.com/fsharp/fslang-design/blob/main/RFCs/FS-1352-interpolated-strings-in-constant-expressions.md), [PR #20753](https://github.com/dotnet/fsharp/pull/20753), [PR #20754](https://github.com/dotnet/fsharp/pull/20754))
+* Allow attributes on the fields of union cases and exceptions, such as `| Code of [<MaxLength(4)>] code: string`. The compiler emits them on the property of the field (`AttributesOnUnionCaseFields` preview feature). ([Suggestion #684](https://github.com/fsharp/fslang-suggestions/issues/684), [RFC FS-1366](https://github.com/fsharp/fslang-design/blob/main/RFCs/FS-1366-attributes-on-union-case-fields.md), [PR #21352](https://github.com/dotnet/fsharp/pull/21352))
 
 ### Fixed
 

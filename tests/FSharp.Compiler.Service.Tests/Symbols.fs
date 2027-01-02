@@ -2112,3 +2112,22 @@ module Hidden =
             let secret = hidden.NestedEntities |> Seq.exactlyOne
             stampOf (Option.get hidden.DeclaringEntity) |> shouldEqual (stampOf test)
             stampOf (Option.get secret.DeclaringEntity) |> shouldEqual (stampOf hidden)
+
+module CaseFieldAttributes =
+
+    [<Fact>]
+    let ``PropertyAttributes has the attributes of union case and exception fields`` () =
+        let _, checkResults = getParseAndCheckResultsPreview """
+module M
+type U = A of [<System.Obsolete>] a: int * [<System.CLSCompliant false>] string
+exception E of [<System.Obsolete>] b: int
+"""
+        let attributeNames (field: FSharpField) =
+            [ for attribute in field.PropertyAttributes -> attribute.AttributeType.DisplayName ]
+
+        let entity name =
+            checkResults.PartialAssemblySignature.Entities[0].NestedEntities |> Seq.find (fun e -> e.DisplayName = name)
+
+        let unionFields = (entity "U").UnionCases[0].Fields |> Seq.map attributeNames |> List.ofSeq
+        Assert.Equal<string list list>([ [ "ObsoleteAttribute" ]; [ "CLSCompliantAttribute" ] ], unionFields)
+        Assert.Equal<string list>([ "ObsoleteAttribute" ], attributeNames (entity "E").FSharpFields[0])

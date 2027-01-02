@@ -187,6 +187,7 @@
     <Compile Include="Conformance\Types\TypeConstraints\ExtensionConstraints\ExtensionConstraintsTests.fs" />
     <Compile Include="Conformance\Types\UnionTypes\UnionTypes.fs" />
     <Compile Include="Conformance\Types\UnionTypes\UnionStructTypes.fs" />
+    <Compile Include="Conformance\Types\UnionTypes\UnionCaseFieldAttributes.fs" />
     <Compile Include="Conformance\UnitsOfMeasure\Basic\Basic.fs" />
     <Compile Include="Conformance\UnitsOfMeasure\Bounds\Bounds.fs" />
     <Compile Include="Conformance\UnitsOfMeasure\Constants\Constants.fs" />

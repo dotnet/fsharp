@@ -227,3 +227,19 @@ let ``LongIdent.PInvoke.AsAttribute`` () =
                     printfn "WithAttribute %A" result5"""
 
     assertHasItemWithNames [ "SomeAttrib" ] info
+
+[<Theory>]
+[<InlineData("type U = A of [<Obs{caret}>] a: int")>]
+[<InlineData("type U = A of [<Obs{caret}>] int")>]
+[<InlineData("type U = A of int * [<Obs{caret}>] b: int")>]
+[<InlineData("type U = A of [<Obs{caret}")>]
+[<InlineData("type U = A of [<Obs{caret}>]")>]
+[<InlineData("type U = A of [<System.Obs{caret}>] a: int")>]
+[<InlineData("exception E of [<Obs{caret}>] a: int")>]
+[<InlineData("exception E of int * [<System.Obs{caret}>] a: int")>]
+let ``Attribute on a union case or exception field`` (declaration: string) =
+    Checker.getCompletionInfoWithCompilerAndCompletionOptions
+        [| "--langversion:preview" |]
+        FSharp.Compiler.CodeAnalysis.FSharpCodeCompletionOptions.Default
+        $"module M\nopen System\n{declaration}\n"
+    |> assertHasItemWithNames [ "Obsolete" ]

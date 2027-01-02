@@ -735,6 +735,7 @@ and TcPatLongIdentUnionCaseOrExnCase warnOnUpper cenv env ad vFlags patEnv ty (m
                         | _ -> failwithf "Expecting union case or exception item, got: %O" item
 
                     CallNameResolutionSink cenv.tcSink (id.idRange, env.NameEnv, argItem, emptyTyparInst, ItemOccurrence.Pattern, ad)
+                    ReportFSharpAttributes g argNames[idx].PropertyAttribs id.idRange
 
                     match box result[idx] with
                     | null -> result[idx] <- pat

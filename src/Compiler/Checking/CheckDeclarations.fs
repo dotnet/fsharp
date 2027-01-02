@@ -431,6 +431,49 @@ module TcRecdUnionAndEnumDeclarations =
         let vis = CombineReprAccess parent vis
         Construct.NewRecdField isStatic konst id nameGenerated tyR isMutable vol attrsForProperty attrsForField xmldoc vis false
 
+    let rec private isAttributeValidOnProperty (cenv: cenv) m ty =
+        match TryGetAttributeUsageTargets cenv.g m (tcrefOfAppTy cenv.g ty) with
+        | ValueSome validOn -> validOn.HasFlag AttributeTargets.Property
+        | ValueNone ->
+            match GetSuperTypeOfType cenv.g cenv.amap m ty with
+            | Some superTy when isAppTy cenv.g superTy -> isAttributeValidOnProperty cenv m superTy
+            | _ -> true
+
+    /// Check the attributes on a field of a union case or exception, which all go on the property of the field.
+    let private TcCaseFieldAttributes (cenv: cenv) env addFixup (synAttrs: SynAttribute list) (setAttrs: Attribs -> unit) =
+        let hasPermittedTarget (synAttr: SynAttribute) =
+            match synAttr.Target with
+            | None -> true
+            | Some target -> target.idText = "property"
+
+        let permitted, misdirected = synAttrs |> List.partition hasPermittedTarget
+
+        // Any target is accepted here, so that an attribute that is not valid on properties gives an error and not the FS0842 warning.
+        let tcAttributes canFail synAttrs =
+            synAttrs
+            |> List.map (fun (synAttr: SynAttribute) -> { synAttr with Target = None })
+            |> TcAttributesWithPossibleTargets canFail cenv env AttributeTargets.All
+
+        tcAttributes TcCanFail.IgnoreAllErrors misdirected |> ignore
+        let attrs, hasUnresolvedAttrs = tcAttributes TcCanFail.IgnoreAllErrors permitted
+        attrs |> List.map snd |> setAttrs
+
+        addFixup (fun () ->
+            let attrs =
+                if hasUnresolvedAttrs then
+                    tcAttributes TcCanFail.ReportAllErrors permitted |> fst
+                else
+                    attrs
+
+            for synAttr in misdirected do
+                errorR(Error(FSComp.SR.tcCaseFieldAttributeTargetMustBeProperty(), synAttr.Range))
+
+            for _, Attrib(tyconRef = tcref; range = m) in attrs do
+                if not (isAttributeValidOnProperty cenv m (generalizedTyconRef cenv.g tcref)) then
+                    errorR(Error(FSComp.SR.tcCaseFieldAttributeNotValidOnProperty(richTextOfEntityRef tcref), m))
+
+            attrs |> List.map snd |> setAttrs)
+
     let TcFieldDecl (cenv: cenv) env parent isIncrClass tpenv addFixup (isStatic, synAttrs, id: Ident, nameGenerated, ty, isMutable, xmldoc, vis) =
         let g = cenv.g
         let m = id.idRange
@@ -482,13 +525,14 @@ module TcRecdUnionAndEnumDeclarations =
         addFixup fixupAttrs
         rfspec
 
-    let TcAnonFieldDecl cenv env parent tpenv addFixup nm (SynField(Attributes attribs, isStatic, idOpt, ty, isMutable, xmldoc, vis, m, _)) =
-        let mName = m.MakeSynthetic()
-        let id = match idOpt with None -> mkSynId mName nm | Some id -> id
-
-        let checkXmlDocs = cenv.diagnosticOptions.CheckXmlDocs
-        let xmlDoc = xmldoc.ToXmlDoc(checkXmlDocs, Some [])
-        TcFieldDecl cenv env parent false tpenv addFixup (isStatic, attribs, id, idOpt.IsNone, ty, isMutable, xmlDoc, vis)
+    /// Check a field of a union case or exception.
+    let TcCaseFieldDecl (cenv: cenv) env parent tpenv addFixup generatedName (SynField(Attributes synAttrs, _, idOpt, ty, isMutable, xmldoc, vis, m, _)) =
+        let id = idOpt |> Option.defaultWith (fun () -> mkSynId (m.MakeSynthetic()) generatedName)
+        let xmlDoc = xmldoc.ToXmlDoc(cenv.diagnosticOptions.CheckXmlDocs, Some [])
+        let tyR, _ = TcTypeAndRecover cenv NoNewTypars CheckCxs ItemOccurrence.UseInType WarnOnIWSAM.Yes env tpenv ty
+        let field = MakeRecdFieldSpec cenv.g env parent (false, None, tyR, [], [], id, idOpt.IsNone, isMutable, false, xmlDoc, vis, id.idRange)
+        TcCaseFieldAttributes cenv env addFixup synAttrs (fun attrs -> field.rfield_pattribs <- attrs)
+        field
 
     let TcNamedFieldDecl cenv env parent isIncrClass tpenv addFixup (SynField(Attributes attribs, isStatic, id, ty, isMutable, xmldoc, vis, m, _)) =
         match id with
@@ -561,11 +605,9 @@ module TcRecdUnionAndEnumDeclarations =
                         | Some fieldId, Parent tcref ->
                             let item = Item.UnionCaseField (UnionCaseInfo (thisTyInst, UnionCaseRef (tcref, id.idText)), i)
                             CallNameResolutionSink cenv.tcSink (fieldId.idRange, env.NameEnv, item, emptyTyparInst, ItemOccurrence.Binding, env.AccessRights)
-                            TcNamedFieldDecl cenv env parent false tpenv fieldFixups.Add fld
-                        | _ ->
-                            Some(TcAnonFieldDecl cenv env parent tpenv fieldFixups.Add (mkUnionCaseFieldName nFields i) fld)
-                    )
-                    |> List.choose (fun x -> x)
+                        | _ -> ()
+
+                        TcCaseFieldDecl cenv env parent tpenv fieldFixups.Add (mkUnionCaseFieldName nFields i) fld)
 
                 ValidateFieldNames(flds, rfields)
 
@@ -2464,7 +2506,7 @@ module TcExceptionDeclarations =
         let xmlDoc = xmlDoc.ToXmlDoc(checkXmlDocs, Some [])
         Construct.NewExn cpath id vis repr attrs xmlDoc
 
-    let TcExnDefnCore_Phase1G_EstablishRepresentation (cenv: cenv) (env: TcEnv) parent (exnc: Entity) (SynExceptionDefnRepr(caseName = SynUnionCase(caseType = args); longId = reprIdOpt; range = m)) =
+    let TcExnDefnCore_Phase1G_EstablishRepresentation (cenv: cenv) (env: TcEnv) parent addFixup (exnc: Entity) (SynExceptionDefnRepr(caseName = SynUnionCase(caseType = args); longId = reprIdOpt; range = m)) =
         let g = cenv.g
         let args =
             match args with
@@ -2485,7 +2527,7 @@ module TcExceptionDeclarations =
                     CallNameResolutionSink cenv.tcSink (fieldId.idRange, env.NameEnv, item, emptyTyparInst, ItemOccurrence.Binding, env.AccessRights)
                 | _ -> ()
 
-                TcRecdUnionAndEnumDeclarations.TcAnonFieldDecl cenv env parent emptyUnscopedTyparEnv (fun f -> f ()) (mkExceptionFieldName i) fdef)
+                TcRecdUnionAndEnumDeclarations.TcCaseFieldDecl cenv env parent emptyUnscopedTyparEnv addFixup (mkExceptionFieldName i) fdef)
         TcRecdUnionAndEnumDeclarations.ValidateFieldNames(args, args')
         let repr =
           match reprIdOpt with
@@ -2531,7 +2573,7 @@ module TcExceptionDeclarations =
     let private TcExnDefnCore (cenv: cenv) env parent synExnDefnRepr =
         let g = cenv.g
         let exnc = TcExnDefnCore_Phase1A g cenv env parent synExnDefnRepr
-        let args' = TcExnDefnCore_Phase1G_EstablishRepresentation cenv env parent exnc synExnDefnRepr
+        let args' = TcExnDefnCore_Phase1G_EstablishRepresentation cenv env parent (fun fixup -> fixup ()) exnc synExnDefnRepr
         exnc.TypeContents.tcaug_super <- Some g.exn_ty
 
         PublishTypeDefn cenv env exnc
@@ -3639,26 +3681,35 @@ module EstablishTypeDefinitionCores =
 
             let multiCaseUnionStructCheck (unionCases: UnionCase list) =
                 if tycon.IsStructRecordOrUnionTycon && unionCases.Length > 1 then
-                    let allTypesEqual listOfNamesAndTypes =
-                        match listOfNamesAndTypes with
-                        | [] | [_] -> true
-                        | (_,headField : RecdField) :: tail ->
-                            let headType = headField.FormalType
-                            tail |> List.forall (fun (_,elemType) -> typeEquivAux EraseAll g elemType.FormalType headType)
+                    let fieldsWithSharedName =
+                        unionCases
+                        |> List.collect (fun uc -> uc.FieldTable.TrueInstanceFieldsAsList)
+                        |> List.groupBy _.LogicalName
+                        |> List.map snd
+                        |> List.filter (fun fields -> fields.Length > 1)
 
-                    let diagnostics,duplicateCriteria =
-                        if cenv.g.langVersion.SupportsFeature(LanguageFeature.ReuseSameFieldsInStructUnions) then
-                            FSComp.SR.tcStructUnionMultiCaseFieldsSameType, allTypesEqual >> not
-                        else
-                            FSComp.SR.tcStructUnionMultiCaseDistinctFields, (fun group -> group.Length > 1)
+                    let allEqualToHead equiv (fields: RecdField list) =
+                        fields.Tail |> List.forall (equiv fields.Head)
 
-                    [ for uc in unionCases do for ft in uc.FieldTable.TrueInstanceFieldsAsList do yield(ft.LogicalName,ft) ]
-                    |> List.groupBy fst
-                    |> List.filter (fun (_name,group) -> duplicateCriteria group)
-                    |> List.iter (fun (_,dups) ->
-                        for _,ft in dups do
-                            errorR(Error(diagnostics(), ft.Range)))
+                    let report diagnostic (fields: RecdField list) =
+                        for field in fields do
+                            errorR(Error(diagnostic, field.Range))
 
+                    if g.langVersion.SupportsFeature(LanguageFeature.ReuseSameFieldsInStructUnions) then
+                        let sameType, differentType =
+                            fieldsWithSharedName
+                            |> List.partition (allEqualToHead (fun field1 field2 -> typeEquivAux EraseAll g field1.FormalType field2.FormalType))
+
+                        differentType |> List.iter (report (FSComp.SR.tcStructUnionMultiCaseFieldsSameType()))
+
+                        addFixup (fun () ->
+                            sameType
+                            |> List.filter (allEqualToHead (fun field1 field2 ->
+                                List.lengthsEqAndForall2 (EvaledAttribIdentity g) field1.PropertyAttribs field2.PropertyAttribs)
+                                >> not)
+                            |> List.iter (report (FSComp.SR.tcStructUnionMultiCaseFieldsSameAttributes())))
+                    else
+                        fieldsWithSharedName |> List.iter (report (FSComp.SR.tcStructUnionMultiCaseDistinctFields()))
 
             // Notify the Language Service about field names in record/class declaration
             let ad = envinner.AccessRights
@@ -3684,7 +3735,7 @@ module EstablishTypeDefinitionCores =
 
                 | SynTypeDefnSimpleRepr.Exception synExnDefnRepr ->
                     let parent = Parent (mkLocalTyconRef tycon)
-                    TcExceptionDeclarations.TcExnDefnCore_Phase1G_EstablishRepresentation cenv envinner parent tycon synExnDefnRepr |> ignore
+                    TcExceptionDeclarations.TcExnDefnCore_Phase1G_EstablishRepresentation cenv envinner parent addFixup tycon synExnDefnRepr |> ignore
                     (TNoRepr, None, NoSafeInitInfo), ignore
 
                 | SynTypeDefnSimpleRepr.None _ ->

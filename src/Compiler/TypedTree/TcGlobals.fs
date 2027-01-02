@@ -983,7 +983,19 @@ type TcGlobals(
 
   let addMethodGeneratedAttrs (mdef:ILMethodDef)   = mdef.With(customAttrs = addGeneratedAttrs mdef.CustomAttrs)
 
-  let addPropertyGeneratedAttrs (pdef:ILPropertyDef) = pdef.With(customAttrs = addGeneratedAttrs pdef.CustomAttrs)
+  let addPropertyGeneratedAttrs (pdef:ILPropertyDef) =
+      let isGenerated (attr: ILAttribute) =
+          generatedAttributes |> Array.exists (fun generated -> generated.Method.DeclaringType = attr.Method.DeclaringType)
+
+      let attrs = pdef.CustomAttrs.AsArray()
+
+      let attrs =
+          if attrs |> Array.exists isGenerated then
+              attrs |> Array.filter (isGenerated >> not) |> mkILCustomAttrsFromArray
+          else
+              pdef.CustomAttrs
+
+      pdef.With(customAttrs = addGeneratedAttrs attrs)
 
   let addFieldGeneratedAttrs (fdef:ILFieldDef) = fdef.With(customAttrs = addGeneratedAttrs fdef.CustomAttrs)
 

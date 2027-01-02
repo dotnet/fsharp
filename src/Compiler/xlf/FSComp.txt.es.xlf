@@ -322,6 +322,11 @@
         <target state="new">Allow object expressions without overrides</target>
         <note />
       </trans-unit>
+      <trans-unit id="featureAttributesOnUnionCaseFields">
+        <source>attributes on fields of union cases and exceptions</source>
+        <target state="new">attributes on fields of union cases and exceptions</target>
+        <note />
+      </trans-unit>
       <trans-unit id="featureBetterAnonymousRecordParsing">
         <source>Support for better anonymous record parsing</source>
         <target state="new">Support for better anonymous record parsing</target>
@@ -1342,6 +1347,16 @@
         <target state="translated">Los atributos no se pueden aplicar a las extensiones de tipo.</target>
         <note />
       </trans-unit>
+      <trans-unit id="tcCaseFieldAttributeNotValidOnProperty">
+        <source>The attribute '{0}' cannot be used on a field of a union case or exception because it is not valid on properties.</source>
+        <target state="new">The attribute '{0}' cannot be used on a field of a union case or exception because it is not valid on properties.</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="tcCaseFieldAttributeTargetMustBeProperty">
+        <source>An attribute on a field of a union case or exception applies to the property of the field. The only attribute target permitted here is 'property'.</source>
+        <target state="new">An attribute on a field of a union case or exception applies to the property of the field. The only attribute target permitted here is 'property'.</target>
+        <note />
+      </trans-unit>
       <trans-unit id="tcCopyAndUpdateRecordChangesAllFields">
         <source>This copy-and-update record expression changes all fields of record type '{0}'. Consider using the record construction syntax instead.</source>
         <target state="translated">Esta expresión de copia y actualización de registros cambia todos los campos de tipo de registro "{0}". Es preferible utilizar la sintaxis de construcción de registros.</target>
@@ -1710,6 +1725,11 @@
       <trans-unit id="tcStructLayoutAndExtendedLayout">
         <source>The attributes 'StructLayoutAttribute' and 'ExtendedLayoutAttribute' cannot be used together on the same type</source>
         <target state="new">The attributes 'StructLayoutAttribute' and 'ExtendedLayoutAttribute' cannot be used together on the same type</target>
+        <note />
+      </trans-unit>
+      <trans-unit id="tcStructUnionMultiCaseFieldsSameAttributes">
+        <source>If a multicase union type is a struct, then all fields with the same name must have the same attributes in the same order. This rule applies also to the generated 'Item' name in case of unnamed fields.</source>
+        <target state="new">If a multicase union type is a struct, then all fields with the same name must have the same attributes in the same order. This rule applies also to the generated 'Item' name in case of unnamed fields.</target>
         <note />
       </trans-unit>
       <trans-unit id="tcStructUnionMultiCaseFieldsSameType">

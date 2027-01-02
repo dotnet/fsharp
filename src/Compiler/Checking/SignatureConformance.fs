@@ -194,23 +194,6 @@ type Checker(g, amap, denv, remapInfo: SignatureRepackageInfo, checkingSig) =
             // if needed.
             let sigAttribs = sigAttribs |> List.map (remapAttrib g sigToImplRemap)
 
-            // Helper to check for equality of evaluated attribute expressions
-            let attribExprEq (AttribExpr(_, e1)) (AttribExpr(_, e2)) = EvaledAttribExprEquality g e1 e2
-
-            // Helper to check for equality of evaluated named attribute arguments
-            let attribNamedArgEq (AttribNamedArg(nm1, ty1, isProp1, e1)) (AttribNamedArg(nm2, ty2, isProp2, e2)) =
-                (nm1 = nm2) &&
-                typeEquiv g ty1 ty2 &&
-                (isProp1 = isProp2) &&
-                attribExprEq e1 e2
-
-            let attribsEq  attrib1 attrib2 =
-                let (Attrib(implTcref, _, implArgs, implNamedArgs, _, _, _implRange)) = attrib1
-                let (Attrib(signTcref, _, signArgs, signNamedArgs, _, _, _signRange)) = attrib2
-                tyconRefEq g signTcref implTcref &&
-                (implArgs, signArgs) ||> List.lengthsEqAndForall2 attribExprEq &&
-                (implNamedArgs, signNamedArgs) ||> List.lengthsEqAndForall2 attribNamedArgEq
-
             let attribsHaveSameTycon attrib1 attrib2 =
                 let (Attrib(implTcref, _, _, _, _, _, _)) = attrib1
                 let (Attrib(signTcref, _, _, _, _, _, _)) = attrib2
@@ -225,7 +208,7 @@ type Checker(g, amap, denv, remapInfo: SignatureRepackageInfo, checkingSig) =
                 | implAttrib :: remainingImplAttribs ->
 
                     // Look for an attribute in the signature that matches precisely. If so, remove it
-                    let lookForMatchingAttrib =  sigAttribs |> List.tryRemove (attribsEq implAttrib)
+                    let lookForMatchingAttrib =  sigAttribs |> List.tryRemove (EvaledAttribEquality g implAttrib)
                     match lookForMatchingAttrib with
                     | Some (_, remainingSigAttribs) -> check keptImplAttribsRev remainingImplAttribs remainingSigAttribs
                     | None ->

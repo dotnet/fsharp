@@ -1016,6 +1016,13 @@ module ParsedInput =
 
             | SynModuleDecl.Types(types, _) -> List.tryPick walkTypeDefn types
 
+            | SynModuleDecl.Exception(
+                exnDefn = SynExceptionDefn(
+                    exnRepr = SynExceptionDefnRepr(attributes = Attributes attrs; caseName = unionCase); members = members)) ->
+                List.tryPick walkAttribute attrs
+                |> Option.orElseWith (fun () -> walkUnionCase unionCase)
+                |> Option.orElseWith (fun () -> List.tryPick walkMember members)
+
             | _ -> None
 
         match parsedInput with
@@ -2412,6 +2419,12 @@ module ParsedInput =
             | SynModuleDecl.Let(bindings = bindings) -> List.iter walkBinding bindings
             | SynModuleDecl.Expr(expr, _) -> walkExpr expr
             | SynModuleDecl.Types(types, _) -> List.iter walkTypeDefn types
+            | SynModuleDecl.Exception(
+                exnDefn = SynExceptionDefn(
+                    exnRepr = SynExceptionDefnRepr(attributes = Attributes attrs; caseName = unionCase); members = members)) ->
+                List.iter walkAttribute attrs
+                walkUnionCase unionCase
+                List.iter walkMember members
             | SynModuleDecl.Attributes(Attributes attrs, _) -> List.iter walkAttribute attrs
             | _ -> ()
 

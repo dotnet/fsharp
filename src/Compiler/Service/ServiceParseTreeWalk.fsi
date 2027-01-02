@@ -216,6 +216,8 @@ module SyntaxNode =
     /// <summary>
     /// Extracts the <see cref="T:FSharp.Compiler.Syntax.SynAttributes"/>, if any,
     /// from the given <see cref="T:FSharp.Compiler.Syntax.SyntaxNode"/>.
+    /// For a type definition, these are the attributes of the type and its type parameters, followed by those of its
+    /// record fields, union cases and their fields, or enum cases.
     /// </summary>
     val (|Attributes|): node: SyntaxNode -> SynAttributes
 

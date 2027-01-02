@@ -11488,6 +11488,18 @@ and GenAttr cenv g eenv (Attrib(_, k, args, props, _, _, _)) =
 and GenAttrs cenv eenv attrs =
     List.map (GenAttr cenv cenv.g eenv) attrs
 
+/// The attributes of the property for a field of a union case or exception.
+/// An attribute type that the compiler generates is emitted once, even if the source also has it.
+and GenCaseFieldAttrs cenv eenv (fspec: RecdField) (generatedAttrs: ILAttribute list) =
+    let isGenerated (attr: ILAttribute) =
+        generatedAttrs
+        |> List.exists (fun generated -> generated.Method.DeclaringType = attr.Method.DeclaringType)
+
+    let sourceAttrs =
+        GenAttrs cenv eenv fspec.PropertyAttribs |> List.filter (isGenerated >> not)
+
+    sourceAttrs @ generatedAttrs
+
 and GenCompilationArgumentCountsAttr cenv (v: Val) =
     let g = cenv.g
 
@@ -13112,7 +13124,12 @@ and GenTypeDef cenv mgbuf lazyInitInfo eenv m (tycon: Tycon) : ILTypeRef option 
                         |> Array.mapi (fun i ucspec ->
                             {
                                 altName = ucspec.CompiledName
-                                altFields = GenUnionCaseRef cenv m eenvinner.tyenv fieldReuseMap i ucspec.RecdFieldsArray
+                                altFields =
+                                    (GenUnionCaseRef cenv m eenvinner.tyenv fieldReuseMap i ucspec.RecdFieldsArray, ucspec.RecdFieldsArray)
+                                    ||> Array.map2 (fun ilField fspec ->
+                                        let ilFieldDef = ilField.ILField
+                                        let attrs = GenCaseFieldAttrs cenv eenv fspec (ilFieldDef.CustomAttrs.AsList())
+                                        IlxUnionCaseField(ilFieldDef.With(customAttrs = mkILCustomAttrs attrs)))
                                 altCustomAttrs =
                                     mkILCustomAttrs (
                                         GenAttrs cenv eenv ucspec.Attribs
@@ -13334,9 +13351,14 @@ and GenExnDef cenv mgbuf eenv m (exnc: Tycon) : ILTypeRef option =
                             args = [],
                             customAttrs =
                                 mkILCustomAttrs (
-                                    GenAttrs cenv eenv fld.PropertyAttribs
-                                    @ typeDerivedAttributes
-                                    @ [ mkCompilationMappingAttrWithSeqNum g (int SourceConstructFlags.Field) i ]
+                                    GenCaseFieldAttrs
+                                        cenv
+                                        eenv
+                                        fld
+                                        [
+                                            yield! typeDerivedAttributes
+                                            mkCompilationMappingAttrWithSeqNum g (int SourceConstructFlags.Field) i
+                                        ]
                                 )
                         )
 

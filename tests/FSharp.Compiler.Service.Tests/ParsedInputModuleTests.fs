@@ -451,3 +451,21 @@ module Q =
     Assert.Equal<string list list>(
         [["M"]; ["N"]; ["O"]; ["P"]],
         List.rev modules)
+
+[<Theory>]
+[<InlineData("U = A of [<Field>] x: int")>]
+[<InlineData("R = { [<Field>] x: int }")>]
+[<InlineData("E = | [<Field>] A = 1")>]
+let ``SyntaxNode.Attributes has the attributes of a type and of its fields`` (definition: string) =
+    let source = $"module M\n[<Type>]\ntype {definition}"
+
+    let names parseTree =
+        (mkPos 3 0, parseTree)
+        ||> ParsedInput.tryPick (fun _path node ->
+            match node with
+            | (SyntaxNode.SynTypeDefn _ | SyntaxNode.SynTypeDefnSig _) & SyntaxNode.Attributes attributes ->
+                Some [ for list in attributes do for attribute in list.Attributes -> attribute.TypeName.LongIdent.Head.idText ]
+            | _ -> None)
+
+    Assert.Equal(Some [ "Type"; "Field" ], names (getParseResults source))
+    Assert.Equal(Some [ "Type"; "Field" ], names (getParseResultsOfSignatureFile source))
