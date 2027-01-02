@@ -125,18 +125,18 @@ type AgedLookup() =
 
         let AssertCached(i,o:byte array) =
             match al.TryPeekKeyValue(atok,i) with
-            | Some(_,x) -> Assert.True(obj.ReferenceEquals(o,x), sprintf "Object in cache (%d) does not agree with expectation (%d)" x.[0] i)
-            | None -> Assert.True(false, "Object fell out of cache")
+            | ValueSome(struct (_,x)) -> Assert.True(obj.ReferenceEquals(o,x), sprintf "Object in cache (%d) does not agree with expectation (%d)" x.[0] i)
+            | ValueNone -> Assert.True(false, "Object fell out of cache")
 
         let AssertExistsInCached(i) =
             match al.TryPeekKeyValue(atok,i) with
-            | Some _ -> ()
-            | None -> Assert.True(false, "Object fell out of cache")
+            | ValueSome _ -> ()
+            | ValueNone -> Assert.True(false, "Object fell out of cache")
 
         let AssertNotCached(i) =
             match al.TryPeekKeyValue(atok,i) with
-            | Some _ -> Assert.True(false, "Expected key to have fallen out of cache")
-            | None -> ()
+            | ValueSome _ -> Assert.True(false, "Expected key to have fallen out of cache")
+            | ValueNone -> ()
 
         let f() =
             try

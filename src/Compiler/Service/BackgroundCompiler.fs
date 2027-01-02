@@ -476,13 +476,13 @@ type internal BackgroundCompiler
     let tryGetBuilderNode options =
         lock gate (fun () -> incrementalBuildersCache.TryGet(AnyCallerThread, options))
 
-    let tryGetSimilarBuilder options : Async<IncrementalBuilder option * FSharpDiagnostic[]> option =
+    let tryGetSimilarBuilder options : Async<IncrementalBuilder option * FSharpDiagnostic[]> voption =
         lock gate (fun () -> incrementalBuildersCache.TryGetSimilar(AnyCallerThread, options))
-        |> Option.map (fun x -> x.GetOrComputeValue())
+        |> ValueOption.map _.GetOrComputeValue()
 
-    let tryGetAnyBuilder options : Async<IncrementalBuilder option * FSharpDiagnostic[]> option =
+    let tryGetAnyBuilder options : Async<IncrementalBuilder option * FSharpDiagnostic[]> voption =
         lock gate (fun () -> incrementalBuildersCache.TryGetAny(AnyCallerThread, options))
-        |> Option.map (fun x -> x.GetOrComputeValue())
+        |> ValueOption.map _.GetOrComputeValue()
 
     let createBuilderNode (options, userOpName, ct: CancellationToken) =
         lock gate (fun () ->
@@ -502,7 +502,7 @@ type internal BackgroundCompiler
             let getBuilderNode =
                 lock gate (fun () ->
                     match tryGetBuilderNode options with
-                    | Some node when not (observedNode |> Option.contains node) -> node
+                    | ValueSome node when not (observedNode |> Option.contains node) -> node
                     | _ -> createBuilderNode (options, userOpName, ct))
 
             return! getBuilderNode.GetOrComputeValue()
@@ -513,7 +513,7 @@ type internal BackgroundCompiler
             use! _holder = Cancellable.UseToken()
 
             match tryGetBuilderNode options with
-            | Some node ->
+            | ValueSome node ->
                 match! node.GetOrComputeValue() with
                 | builderOpt, creationDiags when builderOpt.IsNone || not builderOpt.Value.IsReferencesInvalidated ->
                     return builderOpt, creationDiags
@@ -529,14 +529,14 @@ type internal BackgroundCompiler
                             checkFileInProjectCache.RemoveAnySimilar(ltok, key)))
 
                     return! createAndGetBuilder (options, userOpName, Some node)
-            | None -> return! createAndGetBuilder (options, userOpName, None)
+            | ValueNone -> return! createAndGetBuilder (options, userOpName, None)
         }
 
     let getSimilarOrCreateBuilder (options, userOpName) =
         match tryGetSimilarBuilder options with
-        | Some res -> res
+        | ValueSome res -> res
         // The builder does not exist at all. Create it.
-        | None -> getOrCreateBuilder (options, userOpName)
+        | ValueNone -> getOrCreateBuilder (options, userOpName)
 
     let getOrCreateBuilderWithInvalidationFlag (options, canInvalidateProject, userOpName) =
         if canInvalidateProject then
@@ -546,7 +546,7 @@ type internal BackgroundCompiler
 
     let getAnyBuilder (options, userOpName) =
         match tryGetAnyBuilder options with
-        | Some getBuilder -> getBuilder
+        | ValueSome getBuilder -> getBuilder
         | _ -> getOrCreateBuilder (options, userOpName)
 
     static let mutable actualParseFileCount = 0
@@ -561,7 +561,7 @@ type internal BackgroundCompiler
             let key = (fileName, sourceText.GetHashCode() |> int64, options)
 
             match checkFileInProjectCache.TryGet(ltok, key) with
-            | Some res -> res
+            | ValueSome res -> res
             | _ ->
                 let res =
                     GraphNode(
@@ -590,11 +590,11 @@ type internal BackgroundCompiler
     let getParseFileNode (key, parse: Async<FSharpParseFileResults>) =
         parseCacheLock.AcquireLock(fun ltok ->
             match parseFileCache.TryGet(ltok, key) with
-            | Some res -> GraphNode.FromResult res
-            | None ->
+            | ValueSome res -> GraphNode.FromResult res
+            | ValueNone ->
                 match parseFileInFlight.TryGet(ltok, key) with
-                | Some node -> node
-                | None ->
+                | ValueSome node -> node
+                | ValueNone ->
                     Interlocked.Increment(&actualParseFileCount) |> ignore
 
                     let node =
@@ -705,7 +705,7 @@ type internal BackgroundCompiler
                 parseCacheLock.AcquireLock(fun ltok -> checkFileInProjectCache.TryGet(ltok, key))
 
             match cachedResultsOpt with
-            | Some cachedResults ->
+            | ValueSome cachedResults ->
                 match! cachedResults.GetOrComputeValue() with
                 | parseResults, checkResults, _, priorTimeStamp when
                     (match builder.GetCheckResultsBeforeFileInProjectEvenIfStale fileName with
@@ -1161,11 +1161,11 @@ type internal BackgroundCompiler
                 parseCacheLock.AcquireLock(fun ltok -> checkFileInProjectCache.TryGet(ltok, (fileName, hash, options)))
 
             match resOpt with
-            | Some res ->
+            | ValueSome res ->
                 match res.TryPeekValue() with
                 | ValueSome(a, b, c, _) -> Some(a, b, c)
                 | ValueNone -> None
-            | None -> None
+            | ValueNone -> None
         | None -> None
 
     member _.TryGetRecentCheckResultsForFile(fileName: string, projectSnapshot: FSharpProjectSnapshot, userOpName: string) =
@@ -1274,7 +1274,7 @@ type internal BackgroundCompiler
     /// Get the timestamp that would be on the output if fully built immediately
     member private _.TryGetLogicalTimeStampForProject(cache, options) =
         match tryGetBuilderNode options with
-        | Some lazyWork ->
+        | ValueSome lazyWork ->
             match lazyWork.TryPeekValue() with
             | ValueSome(Some builder, _) -> Some(builder.GetLogicalTimeStampForProject(cache))
             | _ -> None

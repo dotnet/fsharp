@@ -547,8 +547,8 @@ type FrameworkImportsCache(size) =
         let node =
             lock gate (fun () ->
                 match frameworkTcImportsCache.TryGet (AnyCallerThread, key) with
-                | Some lazyWork -> lazyWork
-                | None ->
+                | ValueSome lazyWork -> lazyWork
+                | ValueNone ->
                     let lazyWork = GraphNode(async {
                         let tcConfigP = TcConfigProvider.Constant tcConfig
                         return! TcImports.BuildFrameworkTcImports (tcConfigP, frameworkDLLs, nonFrameworkResolutions)
