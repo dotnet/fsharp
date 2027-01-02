@@ -32,7 +32,6 @@ module FSharpFindUsagesService =
         }
 
     let onSymbolFound
-        allReferences
         declarationRange
         externalDefinitionItem
         definitionItems
@@ -49,7 +48,6 @@ module FSharpFindUsagesService =
             match declarationRange, RoslynHelpers.TryFSharpRangeToTextSpan(sourceText, symbolUse) with
             | Some declRange, _ when Range.equals declRange symbolUse -> ()
             | _, ValueNone -> ()
-            | _, ValueSome _ when not allReferences -> ()
             | _, ValueSome textSpan ->
                 match textSpan with
                 | Tokenizer.FixedSpan sourceText symbolName fixedSpan ->
@@ -184,9 +182,8 @@ module FSharpFindUsagesService =
             for struct (definitionItem, declaringProject) in definitionItems do
                 let declaring = declaringAssemblyOf declaringProject
 
-                for project in ProjectFiltering.getProjectsReferencingAssembly declaringProject.OutputFilePath declaringProject.Solution do
-                    if project.SupportsCompilation && not project.IsFSharp then
-                        struct (definitionItem, declaring, project)
+                for project in ProjectFiltering.getCompilationProjectsReferencingOutputOf declaringProject do
+                    struct (definitionItem, declaring, project)
         }
         // One search per consumer and assembly: a file linked into two libraries is declared by both.
         |> Seq.distinctBy (fun struct (_, declaring, project) -> struct (project.Id, declaring.FullName))
@@ -200,9 +197,8 @@ module FSharpFindUsagesService =
             |> Seq.concat
             |> Seq.distinctBy (fun struct (_, location) -> struct (location.Document.FilePath, location.Location.SourceSpan)))
 
-    let findReferencedSymbolsAsync
-        (document: Document, position: int, context: IFSharpFindUsagesContext, allReferences: bool, userOp: string)
-        : CancellableTask<unit> =
+    /// The symbol under the caret, the check of its document and where the symbol is declared.
+    let private tryFindSymbolAtCaretAsync (document: Document, position: int, userOp: string) =
         cancellableTask {
             let! cancellationToken = CancellableTask.getCancellationToken ()
             let! sourceText = document.GetTextAsync(cancellationToken)
@@ -210,84 +206,165 @@ module FSharpFindUsagesService =
             let lineNumber = sourceText.Lines.GetLinePosition(position).Line + 1
 
             match! document.TryFindFSharpLexerSymbolAsync(position, SymbolLookupKind.Greedy, false, false, userOp) with
-            | None -> ()
+            | None -> return ValueNone
             | Some symbol ->
 
                 let! _, checkFileResults = document.GetFSharpParseAndCheckResultsAsync(userOp)
 
-                let symbolUse =
-                    checkFileResults.GetSymbolUseAtLocation(lineNumber, symbol.Ident.idRange.EndColumn, textLine, symbol.FullIsland)
-
-                let declaration =
-                    checkFileResults.GetDeclarationLocation(lineNumber, symbol.Ident.idRange.EndColumn, textLine, symbol.FullIsland, false)
-
-                match symbolUse with
-                | None -> ()
+                match checkFileResults.GetSymbolUseAtLocation(lineNumber, symbol.Ident.idRange.EndColumn, textLine, symbol.FullIsland) with
+                | None -> return ValueNone
                 | Some symbolUse ->
+                    let declaration =
+                        checkFileResults.GetDeclarationLocation(
+                            lineNumber,
+                            symbol.Ident.idRange.EndColumn,
+                            textLine,
+                            symbol.FullIsland,
+                            false
+                        )
 
-                    let tags =
-                        FSharpGlyphTags.GetTags(Tokenizer.GetGlyphForSymbol(symbolUse.Symbol, symbol.Kind))
+                    return
+                        ValueSome
+                            struct {|
+                                Symbol = symbol
+                                SymbolUse = symbolUse
+                                CheckFileResults = checkFileResults
+                                Declaration = declaration
+                            |}
+        }
 
-                    let declarationRange =
-                        match declaration with
-                        | FindDeclResult.DeclFound range -> Some range
-                        | _ -> None
+    /// Reports where the symbol under the caret is declared: a definition item for each project declaring it, or one
+    /// that cannot be navigated to for a symbol from an assembly.
+    let private reportDeclarationsAsync
+        (document: Document)
+        (context: IFSharpFindUsagesContext)
+        (symbol: LexerSymbol)
+        (symbolUse: FSharp.Compiler.CodeAnalysis.FSharpSymbolUse)
+        declaration
+        =
+        cancellableTask {
+            let tags =
+                FSharpGlyphTags.GetTags(Tokenizer.GetGlyphForSymbol(symbolUse.Symbol, symbol.Kind))
 
-                    let! declarationSpans =
-                        match declarationRange with
-                        | Some range -> rangeToDocumentSpans (document.Project.Solution, range, symbol.Ident.idText)
-                        | None -> CancellableTask.singleton [||]
+            let! declarationRange =
+                match declaration with
+                | FindDeclResult.DeclFound range ->
+                    document.Project.Solution.GetDeclarationRange(symbolUse.Symbol, range)
+                    |> CancellableTask.map Some
+                | _ -> CancellableTask.singleton None
 
-                    let declarationSpans =
-                        declarationSpans
-                        |> Array.distinctBy (fun x -> x.Document.FilePath, x.Document.Project.FilePath)
+            let! declarationSpans =
+                match declarationRange with
+                | Some range -> rangeToDocumentSpans (document.Project.Solution, range, symbol.Ident.idText)
+                | None -> CancellableTask.singleton [||]
 
-                    let isExternal = Array.isEmpty declarationSpans
+            let declarationSpans =
+                declarationSpans
+                |> Array.distinctBy (fun x -> x.Document.FilePath, x.Document.Project.FilePath)
 
-                    let displayParts =
-                        ImmutableArray.Create(Microsoft.CodeAnalysis.TaggedText(TextTags.Text, symbol.Ident.idText))
+            let isExternal = Array.isEmpty declarationSpans
 
-                    let originationParts =
-                        ImmutableArray.Create(Microsoft.CodeAnalysis.TaggedText(TextTags.Assembly, symbolUse.Symbol.Assembly.SimpleName))
+            let displayParts =
+                ImmutableArray.Create(Microsoft.CodeAnalysis.TaggedText(TextTags.Text, symbol.Ident.idText))
 
-                    let externalDefinitionItem =
-                        FSharpDefinitionItem.CreateNonNavigableItem(tags, displayParts, originationParts)
+            let originationParts =
+                ImmutableArray.Create(Microsoft.CodeAnalysis.TaggedText(TextTags.Assembly, symbolUse.Symbol.Assembly.SimpleName))
 
-                    let definitionItems =
-                        declarationSpans
-                        |> Array.map (fun span -> struct (FSharpDefinitionItem.Create(tags, displayParts, span), span.Document.Project))
+            let externalDefinitionItem =
+                FSharpDefinitionItem.CreateNonNavigableItem(tags, displayParts, originationParts)
+
+            let definitionItems =
+                declarationSpans
+                |> Array.map (fun span -> struct (FSharpDefinitionItem.Create(tags, displayParts, span), span.Document.Project))
+
+            do!
+                definitionItems
+                |> Seq.map (fun struct (definitionItem, _) -> context.OnDefinitionFoundAsync definitionItem)
+                |> Task.WhenAll
+
+            if isExternal then
+                do! context.OnDefinitionFoundAsync(externalDefinitionItem)
+
+            return
+                struct {|
+                    DeclarationRange = declarationRange
+                    DefinitionItems = definitionItems
+                    ExternalDefinitionItem = externalDefinitionItem
+                    IsExternal = isExternal
+                |}
+        }
+
+    let findReferencedSymbolsAsync
+        (document: Document, position: int, context: IFSharpFindUsagesContext, userOp: string)
+        : CancellableTask<unit> =
+        cancellableTask {
+            match! tryFindSymbolAtCaretAsync (document, position, userOp) with
+            | ValueNone -> ()
+            | ValueSome caret ->
+                let! declarations = reportDeclarationsAsync document context caret.Symbol caret.SymbolUse caret.Declaration
+
+                let onFound =
+                    onSymbolFound
+                        declarations.DeclarationRange
+                        declarations.ExternalDefinitionItem
+                        declarations.DefinitionItems
+                        declarations.IsExternal
+                        caret.Symbol.Ident.idText
+                        context.OnReferenceFoundAsync
+
+                let crossLanguageSearch =
+                    match caret.SymbolUse.Symbol.DocumentationCommentId with
+                    | ValueSome docId when not declarations.IsExternal && not caret.SymbolUse.Symbol.IsInternalToProject ->
+                        findCrossLanguageReferences docId declarations.DefinitionItems
+                    | _ -> CancellableTask.singleton Seq.empty
+
+                let! _, found =
+                    CancellableTask.parallelZip
+                        (SymbolHelpers.findSymbolUses caret.SymbolUse document caret.CheckFileResults RelatedSymbolUseKind.AllInCode onFound)
+                        crossLanguageSearch
+
+                for struct (definitionItem, location) in found do
+                    do! reportReference context.OnReferenceFoundAsync definitionItem location.Document location.Location.SourceSpan
+        }
+
+    /// Reports what implements the symbol under the caret, or where it is declared when nothing does.
+    let findImplementationsAsync
+        (document: Document, position: int, context: IFSharpFindUsagesContext, userOp: string)
+        : CancellableTask<unit> =
+        cancellableTask {
+            match! tryFindSymbolAtCaretAsync (document, position, userOp) with
+            | ValueNone -> ()
+            | ValueSome caret ->
+                let! cancellationToken = CancellableTask.getCancellationToken ()
+                do! context.SetSearchTitleAsync(String.Format(SR.ImplementationsOf(), caret.Symbol.Ident.idText))
+
+                let report (implementation: FindImplementations.Implementation) =
+                    cancellableTask {
+                        let displayParts =
+                            ImmutableArray.Create(Microsoft.CodeAnalysis.TaggedText(TextTags.Text, implementation.Name))
+
+                        let span = FSharpDocumentSpan(implementation.Document, implementation.Span)
+                        do! context.OnDefinitionFoundAsync(FSharpDefinitionItem.Create(implementation.Tags, displayParts, span))
+                    }
+
+                let declared =
+                    FindImplementations.tryDeclaredAt caret.SymbolUse caret.CheckFileResults cancellationToken
+
+                match! FindImplementations.findAsync (declared |> ValueOption.defaultValue caret.SymbolUse.Symbol) document report with
+                | 0 ->
+                    // At an override, the declaration found for the caret is the abstract member's.
+                    let declaration =
+                        match declared with
+                        | ValueSome declared ->
+                            match declared.ImplementationLocation with
+                            | Some range -> FindDeclResult.DeclFound range
+                            | None -> caret.Declaration
+                        | ValueNone -> caret.Declaration
 
                     do!
-                        definitionItems
-                        |> Seq.map (fun struct (definitionItem, _) -> context.OnDefinitionFoundAsync definitionItem)
-                        |> Task.WhenAll
-
-                    if isExternal then
-                        do! context.OnDefinitionFoundAsync(externalDefinitionItem)
-
-                    let onFound =
-                        onSymbolFound
-                            allReferences
-                            declarationRange
-                            externalDefinitionItem
-                            definitionItems
-                            isExternal
-                            symbol.Ident.idText
-                            context.OnReferenceFoundAsync
-
-                    let crossLanguageSearch =
-                        match symbolUse.Symbol.DocumentationCommentId with
-                        | ValueSome docId when allReferences && not isExternal && not symbolUse.Symbol.IsInternalToProject ->
-                            findCrossLanguageReferences docId definitionItems
-                        | _ -> CancellableTask.singleton Seq.empty
-
-                    let! _, found =
-                        CancellableTask.parallelZip
-                            (SymbolHelpers.findSymbolUses symbolUse document checkFileResults RelatedSymbolUseKind.AllInCode onFound)
-                            crossLanguageSearch
-
-                    for struct (definitionItem, location) in found do
-                        do! reportReference context.OnReferenceFoundAsync definitionItem location.Document location.Location.SourceSpan
+                        reportDeclarationsAsync document context caret.Symbol caret.SymbolUse declaration
+                        |> CancellableTask.ignore
+                | _ -> ()
         }
 
 open FSharpFindUsagesService
@@ -296,9 +373,9 @@ open FSharpFindUsagesService
 type internal FSharpFindUsagesService [<ImportingConstructor>] () =
     interface IFSharpFindUsagesService with
         member _.FindReferencesAsync(document, position, context) =
-            findReferencedSymbolsAsync (document, position, context, true, nameof (FSharpFindUsagesService))
+            findReferencedSymbolsAsync (document, position, context, nameof (FSharpFindUsagesService))
             |> CancellableTask.startAsTask context.CancellationToken
 
         member _.FindImplementationsAsync(document, position, context) =
-            findReferencedSymbolsAsync (document, position, context, false, nameof (FSharpFindUsagesService))
+            findImplementationsAsync (document, position, context, nameof (FSharpFindUsagesService))
             |> CancellableTask.startAsTask context.CancellationToken

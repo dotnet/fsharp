@@ -97,6 +97,8 @@
     <Compile Include="Navigation\NavigationBarItemService.fs" />
     <Compile Include="Navigation\NavigateToSearchService.fs" />
     <Compile Include="Navigation\CrossLanguageSymbolNavigation.fs" />
+    <Compile Include="Navigation\InheritanceSites.fs" />
+    <Compile Include="Navigation\FindImplementations.fs" />
     <Compile Include="Navigation\FindUsagesService.fs" />
     <Compile Include="Navigation\FindDefinitionService.fs" />
     <Compile Include="Copilot\EditorFocus.fs" />
@@ -112,6 +114,7 @@
     <Compile Include="Commands\InteractiveLexicalScannerExport.fs" />
     <Compile Include="Commands\FsiCommandService.fs" />
     <Compile Include="Commands\XmlDocCommandService.fs" />
+    <Compile Include="Commands\GoToDeclarationCommandService.fs" />
     <Compile Include="Refactor\RefactoringHelpers.fs" />
     <Compile Include="Refactor\AddReturnType.fs" />
     <Compile Include="Refactor\ChangeTypeofWithNameToNameofExpression.fs" />
