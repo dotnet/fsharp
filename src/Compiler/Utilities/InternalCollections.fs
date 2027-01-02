@@ -22,6 +22,10 @@ type internal AgedLookup<'Token, 'Key, 'Value when 'Value: not struct>(keepStron
     let mutable keepMax = max keepStrongly keepMax
     let requiredToKeep = defaultArg requiredToKeep (fun _ -> false)
 
+    /// How many garbage collections there were when the items that had been collected were last left out. There can be more of
+    /// them only after another one, and then the next lookup leaves them out, or their keys would stay.
+    let mutable collections = GC.CollectionCount 0
+
     /// The value, unless it has been collected.
     let tryGetValue strength =
         match strength with
@@ -45,6 +49,7 @@ type internal AgedLookup<'Token, 'Key, 'Value when 'Value: not struct>(keepStron
 
     /// Leave out the item at the given index and the weak ones that have been collected. The result holds the others.
     let FilterAndHold (refs: struct ('Key * ValueStrength<'Value>)[], excludedIndex) =
+        collections <- GC.CollectionCount 0
         let data = ResizeArray(refs.Length + 1)
 
         for index in 0 .. refs.Length - 1 do
@@ -68,7 +73,7 @@ type internal AgedLookup<'Token, 'Key, 'Value when 'Value: not struct>(keepStron
         data
 
     let AssignWithStrength (tok: 'Token, data: ResizeArray<struct ('Key * 'Value)>) =
-        for index in data.Count - keepMax - 1 .. -1 .. 0 do // Delete the oldest items above the limit
+        for index in data.Count - max 0 keepMax - 1 .. -1 .. 0 do // Delete the oldest items above the limit
             let struct (_, value) = data[index]
 
             if not (requiredToKeep value) then
@@ -99,17 +104,22 @@ type internal AgedLookup<'Token, 'Key, 'Value when 'Value: not struct>(keepStron
     member al.TryGetKeyValue(tok: 'Token, key) =
         ignore tok // reading 'refs' requires a token
         let refs = refs
+        let mayHaveCollected = GC.CollectionCount 0 <> collections
 
         match TryPeekKeyValueImpl(refs, refs.Length, key) with
         | ValueSome(struct (index, similarKey, value)) ->
             // If the result existed, move it to the end of the list (more likely to keep it)
-            if index < refs.Length - 1 then
+            if index < refs.Length - 1 || mayHaveCollected then
                 let data = FilterAndHold(refs, index)
                 data.Add(struct (similarKey, value))
                 AssignWithStrength(tok, data)
 
             ValueSome(struct (similarKey, value))
-        | ValueNone -> ValueNone
+        | ValueNone ->
+            if mayHaveCollected then
+                AssignWithStrength(tok, FilterAndHold(refs, -1))
+
+            ValueNone
 
     member al.TryGet(tok, key) =
         match al.TryGetKeyValue(tok, key) with

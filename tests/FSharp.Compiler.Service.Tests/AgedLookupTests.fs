@@ -71,6 +71,34 @@ let ``A new entry replaces the similar one`` () =
     Assert.Equal<string[]>([| "b" |], keptKeys lookup)
 
 [<Fact>]
+let ``A lookup with negative limits keeps nothing`` () =
+    let lookup = Lookup(-1, areSimilar = areSimilar, keepMax = -1)
+    put lookup "a"
+    Assert.Empty(keptKeys lookup)
+
+[<MethodImpl(MethodImplOptions.NoInlining)>]
+let private putBefore youngest (lookup: AgedLookup<unit, obj, obj>) =
+    let key = obj ()
+    lookup.Put((), key, obj ())
+    lookup.Put((), youngest, obj ())
+    WeakReference key
+
+[<Theory>]
+[<InlineData(true)>]
+[<InlineData(false)>]
+let ``A lookup lets go of the key of a collected value`` (found: bool) =
+    let lookup = AgedLookup<unit, obj, obj>(1, areSimilar = obj.ReferenceEquals)
+    let youngest = obj ()
+    let key = putBefore youngest lookup
+
+    GC.Collect()
+    Assert.Equal(found, lookup.TryGet((), (if found then youngest else obj ())).IsSome)
+    GC.Collect()
+
+    Assert.False key.IsAlive
+    GC.KeepAlive lookup
+
+[<Fact>]
 let ``Only the youngest entries are held strongly`` () =
     let lookup = Lookup(2, areSimilar = areSimilar)
     [| "a"; "b"; "c" |] |> Array.iter (put lookup)
