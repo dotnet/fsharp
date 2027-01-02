@@ -303,8 +303,6 @@ val GetLongNameFromString: string -> string list
 
 val FormatAndOtherOverloadsString: int -> string
 
-val FSharpSignatureDataResourceName2: string
-
 /// Mark some variables (the ones we introduce via abstractBigTargets) as don't-eliminate
 [<Literal>]
 val internal suffixForVariablesThatMayNotBeEliminated: string = "$cont"
