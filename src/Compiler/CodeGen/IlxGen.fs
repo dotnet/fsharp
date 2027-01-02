@@ -12279,9 +12279,24 @@ and GenRecordToStringMethod
         GenSprintfPrintingMethod cenv eenv "ToString" ilThisTy m
     else
         let thisv, body =
-            AugmentTypeDefinitions.mkRecdToString (g, tcref, tcref.Deref, openBrace, closeBrace)
+            AugmentTypeDefinitions.mkRecdToString (g, cenv.amap, tcref, tcref.Deref, openBrace, closeBrace)
 
         EmitToStringMethodDef(cenv, mgbuf, eenv, thisv, body)
+
+/// Generate the ToString of a nominal record or union that does not define one. Under --reflectionfree the
+/// type-augmentation phase has done this already, so that the 'string' operator calls are optimized. That phase
+/// does not see an override in a later type extension, so all other types get their ToString here.
+and GenToStringMethod (cenv: cenv, mgbuf: AssemblyBuilder, eenv: IlxGenEnv, ilThisTy: ILType, tycon: Tycon, m: range) =
+    let g = cenv.g
+
+    if g.useReflectionFreeCodeGen || tycon.HasMember g "ToString" [] then
+        []
+    elif isByrefLikeTyconRef g m (mkLocalTyconRef tycon) then
+        // A byref-like type cannot be a type argument of 'sprintf'.
+        let thisv, body = AugmentTypeDefinitions.mkToString (g, cenv.amap, tycon)
+        EmitToStringMethodDef(cenv, mgbuf, eenv, thisv, body)
+    else
+        GenSprintfPrintingMethod cenv eenv "ToString" ilThisTy m
 
 and GenTypeDef cenv mgbuf lazyInitInfo eenv m (tycon: Tycon) : ILTypeRef option =
     let g = cenv.g
@@ -12453,6 +12468,8 @@ and GenTypeDef cenv mgbuf lazyInitInfo eenv m (tycon: Tycon) : ILTypeRef option 
                 not g.useReflectionFreeCodeGen
                 && not g.compilingFSharpCore
                 && tycon.IsUnionTycon
+                // The generated member calls 'sprintf' too.
+                && not (isByrefLikeTyconRef g m tcref)
                 && isNil debugDisplayAttrs
 
             let generateDebugProxies =
@@ -12866,10 +12883,7 @@ and GenTypeDef cenv mgbuf lazyInitInfo eenv m (tycon: Tycon) : ILTypeRef option 
                         then
                             yield mkILSimpleStorageCtor (Some g.ilg.typ_Object.TypeSpec, ilThisTy, [], [], reprAccess, None, eenv.imports)
 
-                        // Reflection-free nominal records get their ToString from the type-augmentation phase; here we
-                        // only emit the sprintf "%+A" ToString for the non-reflection-free case.
-                        if not g.useReflectionFreeCodeGen && not (tycon.HasMember g "ToString" []) then
-                            yield! GenSprintfPrintingMethod cenv eenvinner "ToString" ilThisTy m
+                        yield! GenToStringMethod(cenv, mgbuf, eenvinner, ilThisTy, tycon, m)
 
                     | TFSharpTyconRepr r when tycon.IsFSharpDelegateTycon ->
 
@@ -12892,12 +12906,8 @@ and GenTypeDef cenv mgbuf lazyInitInfo eenv m (tycon: Tycon) : ILTypeRef option 
                             yield! mkILDelegateMethods reprAccess g.ilg (g.iltyp_AsyncCallback, g.iltyp_IAsyncResult) (parameters, ret)
                         | _ -> ()
 
-                    // Reflection-free nominal unions get their ToString from the type-augmentation phase; here we
-                    // only emit the sprintf "%+A" ToString for the non-reflection-free case.
-                    | TFSharpTyconRepr { fsobjmodel_kind = TFSharpUnion } when
-                        not g.useReflectionFreeCodeGen && not (tycon.HasMember g "ToString" [])
-                        ->
-                        yield! GenSprintfPrintingMethod cenv eenvinner "ToString" ilThisTy m
+                    | TFSharpTyconRepr { fsobjmodel_kind = TFSharpUnion } ->
+                        yield! GenToStringMethod(cenv, mgbuf, eenvinner, ilThisTy, tycon, m)
                     | _ -> ()
                 ]
 

@@ -965,20 +965,11 @@ let CheckObjectMemberCallOnByRefLike cenv (env: env) m (ilMethRef: ILMethodRef) 
         && isByrefLikeTyconRef g m receiverTcref
         && tyconRefEq g (ImportILTypeRef cenv.amap m ilMethRef.DeclaringTypeRef) g.system_Object_tcref ->
 
-        let overrides () =
-            // In a struct, a virtual method that is not a new slot can only override a System.Object member.
-            // A C# interface implementation is a new slot, and F# explicit interface implementations are not listed.
-            GetImmediateIntrinsicMethInfosOfType (Some ilMethRef.Name, AccessibleFromSomewhere) g cenv.amap m receiverTy
-            |> List.exists (fun minfo -> minfo.IsVirtual && not minfo.IsNewSlot)
-
-        // A record or union that does not define ToString gets a generated override, which is not listed above.
-        let hasGeneratedToString () =
-            ilMethRef.Name = "ToString" && (receiverTcref.IsRecordTycon || receiverTcref.IsUnionTycon)
-
         let tyText () = NicePrint.minimalStringOfType cenv.denv receiverTy
 
         match ilMethRef.Name with
-        | "ToString" | "GetHashCode" | "Equals" when overrides () || hasGeneratedToString () -> ()
+        | "ToString" | "GetHashCode" | "Equals" when
+            AugmentTypeDefinitions.StructOverridesObjectMember(g, cenv.amap, m, receiverTy, ilMethRef.Name) -> ()
         | "ToString" | "GetHashCode" | "Equals" when FileSystemUtils.checkSuffix receiverTcref.Range.FileName ".fsi" ->
             // The type is seen through its signature file, which need not declare an override, so only warn.
             warning(Error(FSComp.SR.chkByrefLikeObjectMemberNotInSignature(ilMethRef.Name, tyText ()), m))

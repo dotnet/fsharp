@@ -5,7 +5,9 @@ module internal FSharp.Compiler.AugmentTypeDefinitions
 
 open Internal.Utilities.Library
 open FSharp.Compiler.AbstractIL.IL
+open FSharp.Compiler.AccessibilityLogic
 open FSharp.Compiler.DiagnosticsLogger
+open FSharp.Compiler.InfoReader
 open FSharp.Compiler.Syntax
 open FSharp.Compiler.Xml
 open FSharp.Compiler.TcGlobals
@@ -1736,13 +1738,40 @@ let mkToStringRecursionGuard (g: TcGlobals, m: Text.range, fieldTys: TType list,
             mkSequential m (mkAsmExpr ([ mkNormalCall mspec ], [], [], [], m)) body
         | None -> body
 
+let StructOverridesObjectMember (g: TcGlobals, amap: Import.ImportMap, m: Text.range, ty: TType, memberName: string) =
+    // In a struct, a virtual method that is not a new slot can only override a System.Object member.
+    // A C# interface implementation is a new slot, and F# explicit interface implementations are not listed.
+    GetImmediateIntrinsicMethInfosOfType (Some memberName, AccessibleFromSomewhere) g amap m ty
+    |> List.exists (fun minfo -> minfo.IsVirtual && not minfo.IsNewSlot)
+    // A record or union that does not define ToString gets a generated override, which is not listed above.
+    || memberName = "ToString" && (isRecdTy g ty || isUnionTy g ty)
+
+// A byref-like value can be neither boxed nor passed to the 'string' operator, so call its own ToString. Without
+// one, show the name of its type, as Object.ToString does.
+let mkByrefLikeFieldToString (g: TcGlobals, amap: Import.ImportMap, m: Text.range, fieldTy: TType, fe: Expr) =
+    if StructOverridesObjectMember(g, amap, m, fieldTy, "ToString") then
+        let v, _ = mkCompGenLocal m "field" fieldTy
+        let mspec = mkILNonGenericInstanceMethSpecInTy (g.ilg.typ_Object, "ToString", [], g.ilg.typ_String)
+
+        let callToString =
+            TOp.ILCall(true, false, false, false, PossibleConstrainedCall fieldTy, false, false, mspec.MethodRef, [], [], [ g.string_ty ])
+
+        mkCompGenLet m v fe (Expr.Op(callToString, [], [ mkValAddr m true (mkLocalValRef v) ], m))
+    else
+        mkString g m (fullDisplayTextOfTyconRef (tcrefOfAppTy g fieldTy))
+
 // Render one field value as a string the way option/list do (LanguagePrimitives.anyToStringShowingNull):
 // a null reference renders as "null", everything else via the 'string' operator. A value-type field can
 // never be null, so it skips the box+null-guard and renders directly.
-let mkFieldToString (g: TcGlobals, m: Text.range, fe: Expr) =
+let mkFieldToString (g: TcGlobals, amap: Import.ImportMap, m: Text.range, fe: Expr) =
     let fieldTy = tyOfExpr g fe
 
-    if isStructTy g fieldTy then
+    if isByrefLikeTy g m fieldTy then
+        mkByrefLikeFieldToString (g, amap, m, fieldTy, fe)
+    elif typeEquiv g (mkVoidPtrTy g) fieldTy then
+        // A raw pointer can be neither boxed nor a type argument, so show its address, as for a nativeptr.
+        mkCallStringOperator g m g.nativeint_ty (mkAsmExpr ([], [], [ fe ], [ g.nativeint_ty ], m))
+    elif isStructTy g fieldTy then
         mkCallStringOperator g m fieldTy fe
     else
         let v, ve = mkCompGenLocal m "field" fieldTy
@@ -1750,7 +1779,7 @@ let mkFieldToString (g: TcGlobals, m: Text.range, fe: Expr) =
 
 // A record's ToString as a single line "{ F1 = v1; F2 = v2 }" (no line breaks, unlike "%+A").
 // openBrace/closeBrace are "{ "/" }" for records and "{| "/" |}" for anonymous records.
-let mkRecdToString (g: TcGlobals, tcref: TyconRef, tycon: Tycon, openBrace: string, closeBrace: string) =
+let mkRecdToString (g: TcGlobals, amap: Import.ImportMap, tcref: TyconRef, tycon: Tycon, openBrace: string, closeBrace: string) =
     let m = tycon.Range
     let tinst, ty = mkMinimalTy g tcref
     let thisv, thise = mkThisVar g m ty
@@ -1759,7 +1788,7 @@ let mkRecdToString (g: TcGlobals, tcref: TyconRef, tycon: Tycon, openBrace: stri
         tcref.AllInstanceFieldsAsList
         |> List.mapi (fun i fspec ->
             let fref = tcref.MakeNestedRecdFieldRef fspec
-            let value = mkFieldToString (g, m, mkRecdFieldGetViaExprAddr (thise, fref, tinst, m))
+            let value = mkFieldToString (g, amap, m, mkRecdFieldGetViaExprAddr (thise, fref, tinst, m))
             let nameEq = mkString g m (fspec.DisplayNameCore + " = ")
             if i = 0 then [ nameEq; value ] else [ mkString g m "; "; nameEq; value ])
         |> List.concat
@@ -1775,7 +1804,7 @@ let mkRecdToString (g: TcGlobals, tcref: TyconRef, tycon: Tycon, openBrace: stri
 
 // A union's ToString as a match over the cases building "CaseName(f0, f1, ...)" (or just "CaseName" for a
 // nullary case).
-let mkUnionToString (g: TcGlobals, tcref: TyconRef, tycon: Tycon) =
+let mkUnionToString (g: TcGlobals, amap: Import.ImportMap, tcref: TyconRef, tycon: Tycon) =
     let m = tycon.Range
     let tinst, ty = mkMinimalTy g tcref
     let thisv, thise = mkThisVar g m ty
@@ -1793,7 +1822,7 @@ let mkUnionToString (g: TcGlobals, tcref: TyconRef, tycon: Tycon) =
             let mkBody (provene: Expr) =
                 let fieldStrs =
                     rfields
-                    |> List.mapi (fun j _ -> mkFieldToString (g, m, mkUnionCaseFieldGetProvenViaExprAddr (provene, cref, tinst, j, m)))
+                    |> List.mapi (fun j _ -> mkFieldToString (g, amap, m, mkUnionCaseFieldGetProvenViaExprAddr (provene, cref, tinst, j, m)))
 
                 let sep = mkString g m ", "
 
@@ -1822,6 +1851,14 @@ let mkUnionToString (g: TcGlobals, tcref: TyconRef, tycon: Tycon) =
 
     thisv, mkToStringRecursionGuard (g, m, fieldTys, mbuilder.Close(dtree, m, g.string_ty))
 
+let mkToString (g: TcGlobals, amap: Import.ImportMap, tycon: Tycon) =
+    let tcref = mkLocalTyconRef tycon
+
+    if tycon.IsUnionTycon then
+        mkUnionToString (g, amap, tcref, tycon)
+    else
+        mkRecdToString (g, amap, tcref, tycon, "{ ", " }")
+
 let TyconIsCandidateForAugmentationWithToString (g: TcGlobals, tycon: Tycon) =
     g.useReflectionFreeCodeGen && (tycon.IsUnionTycon || tycon.IsRecordTycon)
 
@@ -1831,17 +1868,10 @@ let MakeValsForToStringAugmentation (g: TcGlobals, tcref: TyconRef) =
     let tps = tcref.Typars
     mkValSpec g tcref ty vis (Some(mkToStringSlotSig g)) "ToString" (tps +-> (mkToStringTy (g, ty))) unitArg false
 
-let MakeBindingsForToStringAugmentation (g: TcGlobals, tycon: Tycon, toStringVal: Val) =
-    let tcref = mkLocalTyconRef tycon
+let MakeBindingsForToStringAugmentation (g: TcGlobals, amap: Import.ImportMap, tycon: Tycon, toStringVal: Val) =
     let m = tycon.Range
     let tps = tycon.Typars
-
-    let thisv, body =
-        if tycon.IsUnionTycon then
-            mkUnionToString (g, tcref, tycon)
-        else
-            mkRecdToString (g, tcref, tycon, "{ ", " }")
-
+    let thisv, body = mkToString (g, amap, tycon)
     let unitv, _ = mkCompGenLocal m "unitArg" g.unit_ty
     let expr = mkLambdas g m tps [ thisv; unitv ] (body, g.string_ty)
     [ mkCompGenBind toStringVal expr ]
