@@ -24,6 +24,10 @@
 		<Compile Include="ProjectContextSelectionTests.fs" />
 		<Compile Include="SemanticTokensProtocolTests.fs" />
 		<Compile Include="SyntheticProjectsProtocolTests.fs" />
+		<Compile Include="InteractiveSessionProtocolTests.fs" />
+		<Compile Include="..\..\vsintegration\src\FSharp.Interactive.Window\LanguageServerSession.fs" />
+		<Compile Include="InteractiveWindowProtocolTests.fs" />
+		<Compile Include="IntelliSenseProtocolTests.fs" />
 		<Compile Include="TelemetryProtocolTests.fs" />
 	</ItemGroup>
 

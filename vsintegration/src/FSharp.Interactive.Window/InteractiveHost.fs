@@ -8,6 +8,7 @@ open System.Diagnostics
 open System.IO
 open System.IO.Pipes
 open System.Text
+open System.Text.RegularExpressions
 open System.Threading
 open System.Threading.Tasks
 
@@ -24,6 +25,17 @@ type InteractiveHostOptions =
         LanguageVersionPreview: bool
         UICultureLcid: int
     }
+
+    /// The options that can change how the input is checked, in the order in which F# Interactive gets them.
+    member this.CompilerOptions =
+        [|
+            if not (String.IsNullOrWhiteSpace this.UserArguments) then
+                for argument in Regex.Matches(this.UserArguments, "(?:[^\\s\"]|\"[^\"]*\")+") |> Seq.cast<Match> do
+                    argument.Value.Replace("\"", "")
+
+            if this.LanguageVersionPreview then
+                "--langversion:preview"
+        |]
 
 [<RequireQualifiedAccess>]
 type internal FsiOrigin =
@@ -77,7 +89,7 @@ module internal FsiLocator =
 
         Path.Combine(programFiles, "dotnet", hostExecutable)
 
-    let private findDotnetHost () =
+    let findDotnetHost () =
         seq {
             Environment.GetEnvironmentVariable "DOTNET_HOST_PATH"
             yield! hostsOnSearchPath ()
@@ -88,7 +100,8 @@ module internal FsiLocator =
     /// Laid out by Microsoft.FSharp.Compiler.MSBuild.csproj and VisualFSharpDebug.csproj.
     let private bundledRelativePath = Path.Combine("Tools", "Interactive", "fsi.dll")
 
-    let private repositoryHostOrDefault (fsiPath: string) =
+    /// The dotnet that runs an assembly: the one of the repository the assembly was built in, if any.
+    let hostFor (assemblyPath: string) =
         let rec search (directory: DirectoryInfo | null) =
             match directory with
             | null -> findDotnetHost ()
@@ -100,7 +113,7 @@ module internal FsiLocator =
                 else
                     search directory.Parent
 
-        search (DirectoryInfo(Path.GetDirectoryName fsiPath))
+        search (DirectoryInfo(Path.GetDirectoryName assemblyPath))
 
     let private candidate origin (executable: string) leadingArguments =
         {
@@ -119,7 +132,7 @@ module internal FsiLocator =
         match Environment.GetEnvironmentVariable FsiOrigin.OverrideVariable with
         | path when not (String.IsNullOrWhiteSpace path) && File.Exists path ->
             if Path.GetExtension(path).Equals(".dll", StringComparison.OrdinalIgnoreCase) then
-                ValueSome(onHost FsiOrigin.Override (repositoryHostOrDefault path) [ "exec"; path ])
+                ValueSome(onHost FsiOrigin.Override (hostFor path) [ "exec"; path ])
             else
                 ValueSome(Result.Ok(candidate FsiOrigin.Override path []))
         | _ -> ValueNone
@@ -144,7 +157,7 @@ module internal FsiLocator =
             onHost FsiOrigin.Sdk host [ "fsi" ]
             |> Result.map (fun sdk -> [ sdk; yield! tryBundled host |> ValueOption.toList ])
 
-module private SessionProcess =
+module internal SessionProcess =
 
     let quietly (action: unit -> unit) =
         try
@@ -222,9 +235,11 @@ module private SessionProcess =
         startInfo
 
 [<Sealed>]
-type internal RemoteSession(origin: FsiOrigin, session: Process, pipe: Stream, rpc: JsonRpc, initialization: InitializeResult) =
+type internal RemoteSession
+    (origin: FsiOrigin, options: InteractiveHostOptions, session: Process, pipe: Stream, rpc: JsonRpc, initialization: InitializeResult) =
 
     member _.Origin = origin
+    member _.Options = options
     member _.Rpc = rpc
     member _.Initialization = initialization
 
@@ -361,7 +376,9 @@ type internal InteractiveHostClient(clientProcessId: int) =
                     let! handshake =
                         rpc.InvokeWithCancellationAsync<InitializeResult>(Methods.Initialize, cancellationToken = cancellationToken)
 
-                    let remote = RemoteSession(candidate.Origin, session, pipe, rpc, handshake)
+                    let remote =
+                        RemoteSession(candidate.Origin, options, session, pipe, rpc, handshake)
+
                     session.Exited.Add(fun _ -> reportExit remote)
                     output.Release()
                     return Result.Ok remote

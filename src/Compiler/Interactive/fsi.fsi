@@ -3,6 +3,7 @@
 module public FSharp.Compiler.Interactive.Shell
 
 open System
+open System.Collections.Immutable
 open System.IO
 open System.Threading
 open FSharp.Compiler.CodeAnalysis
@@ -309,6 +310,14 @@ type FsiEvaluationSession =
 
     /// A host calls this to get the active language ID if provided by fsi-server-lcid
     member LCID: int option
+
+    /// The assemblies and source files that directives have loaded since the last call, in the order they were loaded.
+    /// Call it while nothing is evaluated.
+    member internal TakeLoadedInputs: unit -> struct (ImmutableArray<string> * ImmutableArray<string>)
+
+    /// How much of the text last passed to EvalInteraction ran to completion. The text may hold several interactions,
+    /// and one that fails stops the rest. Call it while nothing is evaluated.
+    member internal ExecutedLength: int
 
     /// The named pipe requested with `--fsi-server-jsonrpc`, when a host is to drive the session over
     /// JSON-RPC instead of standard input.

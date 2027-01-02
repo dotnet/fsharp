@@ -20,7 +20,16 @@ type internal RequestDocument =
         ExplicitContext: FSharpProjectIdentifier option
         ActiveContext: FSharpProjectIdentifier option
         Snapshot: FSharpProjectSnapshot option
+        /// What precedes the client's text in the snapshot. Empty unless the document is an F# Interactive input.
+        Header: string
     }
+
+    /// The document in the snapshot.
+    member this.SourceFile =
+        this.Snapshot
+        |> Option.bind (fun snapshot ->
+            snapshot.SourceFiles
+            |> Array.tryFind (fun file -> String.Equals(file.FileName, this.Uri.LocalPath, StringComparison.Ordinal)))
 
 type FSharpRequestContext
     private
@@ -38,6 +47,26 @@ type FSharpRequestContext
     /// The document state captured when the request was dequeued, if its handler identifies a text document.
     member internal _.Document = document
 
+    /// The state captured when the request was dequeued, or the current one for a handler that did not ask for it.
+    member internal this.GetDocument(textDocument: TextDocumentIdentifier) =
+        match document with
+        | Some document -> document
+        | None -> Task.FromResult(this.CaptureDocument textDocument)
+
+    member internal _.GetParsingOptions(document: RequestDocument) =
+        document.Snapshot
+        |> Option.map (fun snapshot ->
+            let options, _ =
+                // Should these be cached somewhere?
+                workspace.Checker.GetParsingOptionsFromCommandLineArgs(
+                    [ document.Uri.LocalPath ],
+                    snapshot.ProjectConfig.CommandLineOptions,
+                    isInteractive = snapshot.UseScriptResolutionRules,
+                    isEditing = true
+                )
+
+            options)
+
     member internal this.CaptureDocument(textDocument: TextDocumentIdentifier) =
         let explicitContext = tryGetProjectContext textDocument
         let activeContext = this.TryGetActiveProjectContext textDocument.Uri
@@ -54,6 +83,7 @@ type FSharpRequestContext
             ExplicitContext = explicitContext
             ActiveContext = activeContext
             Snapshot = snapshot
+            Header = this.InteractiveSessions.HeaderOf textDocument.Uri
         }
 
     member internal this.WithDocument(textDocument: TextDocumentIdentifier) =
@@ -78,6 +108,9 @@ type FSharpRequestContext
 
     member _.SyntheticProjects: SyntheticProjects =
         lspServices.GetRequiredService<SyntheticProjects>()
+
+    member _.InteractiveSessions: InteractiveSessions =
+        lspServices.GetRequiredService<InteractiveSessions>()
 
     member _.TryGetActiveProjectContext(uri: Uri) =
         match activeProjectContexts.TryGetValue uri.LocalPath with

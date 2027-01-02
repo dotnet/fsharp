@@ -463,6 +463,110 @@ let ``loads a script file whose path contains quotes`` () =
                     ())
 
 [<Fact>]
+let ``reports the references and files that directives loaded`` () =
+    withInitializedSession (fun session ->
+        let inner = temporaryPath ".fsx"
+        let outer = temporaryPath ".fsx"
+        let assembly = typeof<StreamJsonRpc.JsonRpc>.Assembly.Location
+        File.WriteAllText(inner, "let inner = 1\n")
+        File.WriteAllText(outer, $"#load @\"{inner}\"\n#r @\"{assembly}\"\nlet outer = 2\n")
+
+        try
+            let loaded = session.Request<ExecutionResult>(Methods.ExecuteFile, { path = outer })
+            Assert.True(succeeded loaded, describe session loaded)
+            Assert.Equal<string>([| inner; outer |], loaded.sourceFiles)
+            Assert.Equal<string>([| assembly |], loaded.references)
+
+            let next = session.Execute "1 + 1"
+            Assert.Empty next.sourceFiles
+            Assert.Empty next.references
+        finally
+            for script in [ inner; outer ] do
+                try
+                    File.Delete script
+                with _ ->
+                    ())
+
+[<Theory>]
+[<InlineData("let a = 1", "let a = 1")>]
+[<InlineData("let a = 1;;\nlet b = 2;;", "let a = 1;;\nlet b = 2;;")>]
+[<InlineData("let a = 1;;\nlet b = missing;;\nlet c = 3;;", "let a = 1;;")>]
+[<InlineData("let a = \";;\";; let b: unit = failwith \"stop\";;", "let a = \";;\";;")>]
+[<InlineData("let a = 1;; let b = ;;", "let a = 1;;")>]
+[<InlineData("let a = missing", "")>]
+let ``reports the part of the input that stays in the session`` (code: string) (executed: string) =
+    withInitializedSession (fun session ->
+        let result = session.Execute code
+        Assert.Equal(executed, result.executedCode)
+
+        let positioned =
+            session.Request<ExecutionResult>(
+                Methods.Execute,
+                { code = code
+                  sourcePath = temporaryPath ".fs"
+                  startLine = Nullable 7 }
+            )
+
+        Assert.Equal(executed, positioned.executedCode))
+
+[<Fact>]
+let ``reports no executed part when the event loop fails before it evaluates`` () =
+    withInitializedSession (fun session ->
+        // Run blocks, because the session ends when it returns.
+        let replaced =
+            session.Execute
+                """
+fsi.EventLoop <-
+    { new FSharp.Compiler.Interactive.IEventLoop with
+        member _.Run() = System.Threading.Thread.Sleep -1; false
+        member _.Invoke _ = failwith "no loop"
+        member _.ScheduleRestart() = () }"""
+
+        Assert.True(succeeded replaced, describe session replaced)
+
+        // Both shorter and longer than the input before it.
+        for code in [ "1"; String('1', 1000) ] do
+            let result = session.Execute code
+            Assert.False(succeeded result, describe session result)
+            Assert.Equal("", result.executedCode))
+
+[<Fact>]
+let ``reports references although a later part of the input failed`` () =
+    withInitializedSession (fun session ->
+        let assembly = typeof<FactAttribute>.Assembly.Location
+        let result = session.Execute $"#r @\"{assembly}\";;\nmissing;;"
+        Assert.False(succeeded result, describe session result)
+        Assert.Equal<string>([| assembly |], result.references))
+
+[<Fact>]
+let ``does not report what an interaction that failed loaded`` () =
+    withInitializedSession (fun session ->
+        let script = temporaryPath ".fsx"
+        let assembly = typeof<StreamJsonRpc.JsonRpc>.Assembly.Location
+        let failing = $"#r @\"{assembly}\"\nlet x = missing"
+        let usage = "typeof<StreamJsonRpc.JsonRpc>.Name"
+        File.WriteAllText(script, failing)
+
+        try
+            for run in
+                [ fun () -> session.Execute failing
+                  fun () -> session.Request<ExecutionResult>(Methods.ExecuteFile, { path = script }) ] do
+                let result = run ()
+                Assert.False(succeeded result, describe session result)
+                Assert.Empty result.references
+                Assert.Empty result.sourceFiles
+                Assert.False(succeeded (session.Execute usage))
+
+            let result = session.Execute $"#r @\"{assembly}\"\n{usage}"
+            Assert.True(succeeded result, describe session result)
+            Assert.Equal<string>([| assembly |], result.references)
+        finally
+            try
+                File.Delete script
+            with _ ->
+                ())
+
+[<Fact>]
 let ``setPaths changes the working directory`` () =
     withInitializedSession (fun session ->
         let directory = temporaryPath ""

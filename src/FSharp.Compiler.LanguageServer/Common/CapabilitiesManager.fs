@@ -31,7 +31,8 @@ type CapabilitiesManager(config: FSharpLanguageServerConfig, scOverrides: IServe
                         WorkDoneProgress = true,
                         InterFileDependencies = true,
                         Identifier = "potato",
-                        WorkspaceDiagnostics = true
+                        // Nothing handles workspace/diagnostic, and Visual Studio repeats the request every few seconds.
+                        WorkspaceDiagnostics = false
                     )),
             SemanticTokensOptions =
                 addIf
@@ -40,9 +41,14 @@ type CapabilitiesManager(config: FSharpLanguageServerConfig, scOverrides: IServe
                         Legend = LspSemanticTokens.legend (),
                         Full = System.Nullable(SumType<bool, SemanticTokensFullOptions>(SemanticTokensFullOptions(Delta = true))),
                         Range = System.Nullable(SumType<bool, obj>(true))
-                    ))
-        //CompletionProvider = CompletionOptions(TriggerCharacters = [| "."; " " |], ResolveProvider = true, WorkDoneProgress = true),
-        //HoverProvider = SumType<bool, HoverOptions>(HoverOptions(WorkDoneProgress = true))
+                    )),
+            CompletionProvider =
+                addIf config.EnabledFeatures.Completion (CompletionOptions(TriggerCharacters = [| "." |], ResolveProvider = true)),
+            HoverProvider = System.Nullable(SumType<bool, HoverOptions> config.EnabledFeatures.Hover),
+            SignatureHelpProvider =
+                addIf
+                    config.EnabledFeatures.SignatureHelp
+                    (SignatureHelpOptions(TriggerCharacters = [| "("; "<"; "," |], RetriggerCharacters = [| ")"; ">" |]))
         )
 
     interface IInitializeManager<InitializeParams, InitializeResult> with

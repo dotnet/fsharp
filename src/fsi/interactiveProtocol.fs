@@ -18,6 +18,8 @@
 /// </remarks>
 namespace FSharp.Compiler.Interactive.Protocol
 
+open System.Collections.Immutable
+
 /// Method names. Both ends use these rather than repeating string literals.
 module Methods =
     [<Literal>]
@@ -130,6 +132,18 @@ type ExecutionResult =
         diagnostics: DiagnosticInfo[] | null
         ``exception``: ExceptionInfo | null
         values: ValueInfo[]
+
+        /// The part of the code that ran to completion and stays in the session: all of it after a success, and the
+        /// interactions before the failed one otherwise.
+        executedCode: string
+
+        /// The assemblies that `#r` directives have loaded since the last result, packages and loaded files included.
+        /// An interaction that fails leaves none, but those before it in the code do: they stay in the session. The
+        /// first result also has those of the startup scripts.
+        references: ImmutableArray<string>
+
+        /// The files that `#load` directives and packages have loaded since the last result, in compilation order.
+        sourceFiles: ImmutableArray<string>
 
         /// Reported after every interaction so that the host can keep its own view of the session
         /// in step with one that changed directory.

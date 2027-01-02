@@ -14,6 +14,7 @@ do ()
 
 open System
 open System.Collections.Generic
+open System.Collections.Immutable
 open System.Diagnostics
 open System.Globalization
 open System.IO
@@ -1623,6 +1624,10 @@ type FsiDynamicCompilerState =
         // Why is this not in FsiOptions?
         timing: bool
         debugBreak: bool
+        // Part of the state, so that an interaction that fails drops its own. Only the JSON-RPC server takes them, so
+        // other sessions leave them empty.
+        loadedReferences: ImmutableArray<string>
+        loadedSourceFiles: ImmutableArray<string>
     }
 
 let WithImplicitHome (tcConfigB, dir) f =
@@ -2806,6 +2811,11 @@ type internal FsiDynamicCompiler
         let istate =
             { addCcusToIncrementalEnv istate asms with
                 tcState = tcState.NextStateAfterIncrementalFragment(tcEnv)
+                loadedReferences =
+                    if fsiOptions.IsJsonRpcServer then
+                        istate.loadedReferences.AddRange(resolutions |> Seq.map _.resolvedPath)
+                    else
+                        istate.loadedReferences
             }
 
         istate
@@ -3039,7 +3049,15 @@ type internal FsiDynamicCompiler
 
             let istate = fsiDynamicCompiler.ProcessDelayedReferences(ctok, istate)
 
-            fsiDynamicCompiler.EvalParsedSourceFiles(ctok, diagnosticsLogger, istate, inputs, m)
+            let istate =
+                fsiDynamicCompiler.EvalParsedSourceFiles(ctok, diagnosticsLogger, istate, inputs, m)
+
+            if fsiOptions.IsJsonRpcServer then
+                { istate with
+                    loadedSourceFiles = istate.loadedSourceFiles.AddRange sourceFiles
+                }
+            else
+                istate
 
     member _.GetBoundValues istate =
         let cenv =
@@ -3209,6 +3227,8 @@ type internal FsiDynamicCompiler
             boundValues = NameMap.empty
             timing = false
             debugBreak = false
+            loadedReferences = ImmutableArray.empty
+            loadedSourceFiles = ImmutableArray.empty
         }
 
     member _.CurrentPartialAssemblySignature(istate) =
@@ -3760,6 +3780,7 @@ type FsiInteractionProcessor
     ) =
 
     let mutable currState = initialInteractiveState
+    let mutable executedLength = 0
     let event = Control.Event<unit>()
 
     let setCurrState s =
@@ -4409,6 +4430,19 @@ type FsiInteractionProcessor
             |> fst
         )
 
+    member _.ExecutedLength = executedLength
+
+    member _.TakeLoadedInputs() =
+        let taken = currState
+
+        currState <-
+            { currState with
+                loadedReferences = ImmutableArray.empty
+                loadedSourceFiles = ImmutableArray.empty
+            }
+
+        struct (taken.loadedReferences, taken.loadedSourceFiles)
+
     member _.EvalInteraction(ctok, sourceText, scriptFileName, diagnosticsLogger, ?cancellationToken) =
         let cancellationToken = defaultArg cancellationToken CancellationToken.None
         use _ = UseBuildPhase BuildPhase.Interactive
@@ -4419,6 +4453,8 @@ type FsiInteractionProcessor
 
         let tokenizer =
             fsiStdinLexerProvider.CreateBufferLexer(scriptFileName, lexbuf, diagnosticsLogger)
+
+        executedLength <- 0
 
         // The text may hold several interactions, as standard input would. Each one that completes
         // is committed before the next is parsed, so that a failure later in the text keeps what ran
@@ -4439,13 +4475,14 @@ type FsiInteractionProcessor
                 | status -> status
 
             match status with
-            | Completed value when
-                diagnosticsLogger.ErrorCount = errorsBefore
-                && not tokenizer.LexBuffer.IsPastEndOfStream
-                ->
-                if cancellationToken.IsCancellationRequested then
+            | Completed value when diagnosticsLogger.ErrorCount = errorsBefore ->
+                if tokenizer.LexBuffer.IsPastEndOfStream then
+                    executedLength <- sourceText.Length
+                    istate, status
+                elif cancellationToken.IsCancellationRequested then
                     istate, CtrlC
                 else
+                    executedLength <- tokenizer.LexBuffer.EndPos.AbsoluteOffset
                     setCurrState istate
                     run istate value
             | _ -> istate, status
@@ -4992,6 +5029,11 @@ type FsiEvaluationSession
 
     /// A host calls this to get the active language ID if provided by fsi-server-lcid
     member _.LCID = fsiOptions.FsiLCID
+
+    member _.TakeLoadedInputs() =
+        fsiInteractionProcessor.TakeLoadedInputs()
+
+    member _.ExecutedLength = fsiInteractionProcessor.ExecutedLength
 
     member _.JsonRpcServerPipeName = fsiOptions.JsonRpcServerPipeName
 

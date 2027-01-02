@@ -64,7 +64,7 @@ internal class VsDiagnosticsHandler
     [LanguageServerEndpoint(VSInternalMethods.DocumentPullDiagnosticName, LanguageServerConstants.DefaultLanguageName)]
     public async Task<VSInternalDiagnosticReport[]> HandleRequestAsync(VSInternalDiagnosticParams request, FSharpRequestContext context, CancellationToken cancellationToken)
     {
-        var projectContext = Utils.tryGetProjectContext(request!.TextDocument!);
+        var projectContext = OptionModule.ToValueOption(Utils.tryGetProjectContext(request!.TextDocument!));
         var report = await context.Workspace.Query.GetDiagnosticsForFile(request.TextDocument!.Uri, projectContext).Please(cancellationToken);
 
         var snapshots = context.Workspace.Query.GetProjectSnapshotsForFile(request.TextDocument.Uri);
@@ -294,7 +294,10 @@ internal class FSharpLanguageServerProvider : LanguageServerProvider
             new FSharpLanguageServerFeatures(
                 diagnostics: false,
                 semanticTokens: true,
-                syntheticProjects: true
+                syntheticProjects: true,
+                completion: false,
+                hover: false,
+                signatureHelp: false
                 ));
         _semanticTokensEnabled = serverConfig.EnabledFeatures.SemanticTokens;
 

@@ -332,6 +332,10 @@
     <KeyBinding guid ="guidVSStd11" id ="cmdidExecuteSelectionInInteractive" editor="guidFSharpEditorFactory" key1="VK_RETURN" mod1="Alt"  />
     <KeyBinding guid ="guidVSStd11" id ="cmdidExecuteLineInInteractive" editor="guidFSharpEditorFactory" key1="VK_OEM_7" mod1="Alt"  />
 
+    <!-- CTRL-E, CTRL-E and CTRL-E, E send the selection, as in the C# editor -->
+    <KeyBinding guid="guidVSStd11" id="cmdidExecuteSelectionInInteractive" editor="guidFSharpEditorFactory" key1="E" mod1="Control" key2="E" mod2="Control" />
+    <KeyBinding guid="guidVSStd11" id="cmdidExecuteSelectionInInteractive" editor="guidFSharpEditorFactory" key1="E" mod1="Control" key2="E" />
+
     <!-- CTRL-ALT-F for FSI window - following similar bindings for "other windows" -->
     <KeyBinding guid="guidFsiPackageCmdSet" id="cmdidFsiToolWindow"    editor="guidVSStd97" key1="F" mod1="Control Alt" />
 

@@ -93,12 +93,28 @@
         <VSixSubPath>Tools/Interactive/%(_XlfLanguages.Identity)</VSixSubPath>
         <IncludeInVSIX>true</IncludeInVSIX>
       </Content>
+
+      <!-- Must match bundledRelativePath in LanguageServerProcess.fs. The XML files are the documentation that completion shows. -->
+      <Content Include="$(ArtifactsBinDir)/FSharp.Compiler.LanguageServer/$(Configuration)/net8.0/*.dll;$(ArtifactsBinDir)/FSharp.Compiler.LanguageServer/$(Configuration)/net8.0/FSharp.Compiler.LanguageServer.runtimeconfig.json;$(ArtifactsBinDir)/FSharp.Compiler.LanguageServer/$(Configuration)/net8.0/FSharp.Compiler.LanguageServer.deps.json;$(ArtifactsBinDir)/FSharp.Compiler.LanguageServer/$(Configuration)/net8.0/FSharp.Core.xml;$(ArtifactsBinDir)/FSharp.Compiler.LanguageServer/$(Configuration)/net8.0/FSharp.Compiler.Interactive.Settings.xml">
+        <VSixSubPath>Tools/LanguageServer</VSixSubPath>
+        <IncludeInVSIX>true</IncludeInVSIX>
+      </Content>
+
+      <Content Include="$(ArtifactsBinDir)/FSharp.Compiler.LanguageServer/$(Configuration)/net8.0/%(_XlfLanguages.Identity)/*.resources.dll">
+        <VSixSubPath>Tools/LanguageServer/%(_XlfLanguages.Identity)</VSixSubPath>
+        <IncludeInVSIX>true</IncludeInVSIX>
+      </Content>
     </ItemGroup>
   </Target>
 
   <ItemGroup>
     <ProjectReference Include="$(FSharpSourcesRoot)\fsi\fsiProject\fsi.fsproj"
                       SetTargetFramework="TargetFramework=$(FSharpNetCoreProductTargetFramework)"
+                      ReferenceOutputAssembly="false"
+                      SkipGetTargetFrameworkProperties="true"
+                      Private="false" />
+    <ProjectReference Include="$(FSharpSourcesRoot)\FSharp.Compiler.LanguageServer\FSharp.Compiler.LanguageServer.fsproj"
+                      SetTargetFramework="TargetFramework=net8.0"
                       ReferenceOutputAssembly="false"
                       SkipGetTargetFrameworkProperties="true"
                       Private="false" />

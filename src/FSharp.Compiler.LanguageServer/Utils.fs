@@ -17,7 +17,10 @@ open System.Runtime.CompilerServices
 [<AutoOpen>]
 module Utils =
 
+    type LspPosition = Microsoft.VisualStudio.LanguageServer.Protocol.Position
     type LspRange = Microsoft.VisualStudio.LanguageServer.Protocol.Range
+    type LspCompletionItem = Microsoft.VisualStudio.LanguageServer.Protocol.CompletionItem
+    type LspCompletionItemKind = Microsoft.VisualStudio.LanguageServer.Protocol.CompletionItemKind
 
     /// How the file system compares paths.
     let pathComparison =
@@ -27,6 +30,10 @@ module Utils =
             StringComparison.Ordinal
 
     let pathComparer = StringComparer.FromComparison pathComparison
+
+    /// Tells the diagnostics of this server from those that Visual Studio has for the same document.
+    [<Literal>]
+    let DiagnosticMessagePrefix = "LSP: "
 
     /// Encodes a stable, round-trippable identifier for a project context. The encoding includes the
     /// output file name so that different target frameworks of a multi-targeting project produce
@@ -126,7 +133,7 @@ type FSharpDiagnosticExtensions =
         VSDiagnostic(
             Range = this.Range.ToLspRange(),
             Severity = severity,
-            Message = $"LSP: {this.Message}",
+            Message = DiagnosticMessagePrefix + this.Message,
             Code = SumType<int, _> this.ErrorNumberText,
             Projects = projects,
             Identifier = string (hash (this.ErrorNumberText, this.Range, this.Message))

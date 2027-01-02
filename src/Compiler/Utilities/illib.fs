@@ -254,6 +254,12 @@ module Array =
 
         res
 
+    let tryFindV predicate (arr: 'T[]) =
+        tryFindIndexV predicate arr |> ValueOption.map (fun i -> arr[i])
+
+    let tryHeadV (arr: 'T[]) =
+        if arr.Length = 0 then ValueNone else ValueSome arr[0]
+
     let lengthsEqAndForall2 p l1 l2 =
         Array.length l1 = Array.length l2 && Array.forall2 p l1 l2
 
@@ -429,6 +435,16 @@ module Option =
             Some(f ())
         with _ ->
             None
+
+module Seq =
+    let tryPickV (chooser: 'T -> 'U voption) (source: 'T seq) =
+        use e = source.GetEnumerator()
+        let mutable res = ValueNone
+
+        while res.IsNone && e.MoveNext() do
+            res <- chooser e.Current
+
+        res
 
 module internal ValueTuple =
     let inline map1Of2 ([<InlineIfLambda>] f) struct (a1, a2) = struct (f a1, a2)

@@ -206,7 +206,7 @@ let ``Legacy navbar context switches refresh and classify both frameworks withou
         let file, net8, net9 = setupMultiTargetLikeProject client content "multitarget.fsproj" "NET8_0" "NET9_0"
         do! openDocument client file content 1
         let legend = getSemanticTokensLegend client
-        let defaultIdentifier = client.Workspace.Query.GetProjectSnapshotForFile(file) |> Option.get |> _.Identifier
+        let defaultIdentifier = client.Workspace.Query.GetProjectSnapshotForFile(file) |> ValueOption.get |> _.Identifier
 
         for index, identifier in [ net8; net9; net8; net9; net8; net9 ] |> List.indexed do
             let parameters =

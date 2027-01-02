@@ -38,7 +38,12 @@ module internal ResultRendering =
 
 [<Sealed>]
 type internal FSharpInteractiveEvaluator
-    (host: InteractiveHostClient, getOptions: unit -> InteractiveHostOptions, scanners: ILexicalScannerFactory) =
+    (
+        host: InteractiveHostClient,
+        getOptions: unit -> InteractiveHostOptions,
+        scanners: ILexicalScannerFactory,
+        inputs: InteractiveInputDocuments
+    ) =
 
     let mutable currentWindow: IInteractiveWindow | null = null
     let mutable subscriptions: IDisposable list = []
@@ -111,7 +116,10 @@ type internal FSharpInteractiveEvaluator
                             host.ErrorOutputReceived.Subscribe(fun text -> errorOutput().Write text)
                             host.SessionExitedUnexpectedly.Subscribe(fun exitCode ->
                                 writeErrorLine $"{VFSIstrings.SR.sessionTerminationDetected ()} (exit code {exitCode})")
-                            host.SessionStarted.Subscribe(fun session -> output().WriteLine(ResultRendering.formatSessionStart session))
+                            host.SessionStarted.Subscribe(fun session ->
+                                output().WriteLine(ResultRendering.formatSessionStart session)
+                                inputs.SessionStarted session)
+                            window.SubmissionBufferAdded.Subscribe(fun added -> inputs.Add added.NewBuffer)
                         ]
 
         member _.InitializeAsync() =
@@ -138,6 +146,7 @@ type internal FSharpInteractiveEvaluator
                         return ExecutionResult false
                     | Result.Ok result ->
                         reportDiagnostics result
+                        inputs.Session.AddSubmission(result.executedCode, result.references, result.sourceFiles)
                         return ExecutionResult result.success
             }
 
@@ -164,4 +173,5 @@ type internal FSharpInteractiveEvaluator
                 | window -> FSharpInteractiveWindows.remove window
 
                 unsubscribe ()
+                inputs.Session.End()
                 (host :> IDisposable).Dispose()

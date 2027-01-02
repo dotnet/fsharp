@@ -12,6 +12,7 @@ open Microsoft.VisualStudio
 open Microsoft.VisualStudio.InteractiveWindow.Shell
 open Microsoft.VisualStudio.Shell
 open Microsoft.VisualStudio.Shell.Interop
+open Microsoft.VisualStudio.Text.Editor
 open Microsoft.VisualStudio.Utilities
 
 open Microsoft.VisualStudio.FSharp.Interactive.Session
@@ -60,7 +61,12 @@ module internal InteractiveHostOptionsFactory =
 [<Sealed>]
 type internal FSharpVsInteractiveWindowProvider
     [<ImportingConstructor>]
-    (windowFactory: IVsInteractiveWindowFactory, contentTypeRegistry: IContentTypeRegistryService, scanners: ILexicalScannerFactory) =
+    (
+        windowFactory: IVsInteractiveWindowFactory,
+        contentTypeRegistry: IContentTypeRegistryService,
+        scanners: ILexicalScannerFactory,
+        inputs: InteractiveInputDocuments
+    ) =
 
     let mutable window: IVsInteractiveWindow | null = null
     let mutable evaluator: FSharpInteractiveEvaluator voption = ValueNone
@@ -69,9 +75,10 @@ type internal FSharpVsInteractiveWindowProvider
         let host = new InteractiveHostClient(Process.GetCurrentProcess().Id)
 
         let created =
-            new FSharpInteractiveEvaluator(host, InteractiveHostOptionsFactory.create, scanners)
+            new FSharpInteractiveEvaluator(host, InteractiveHostOptionsFactory.create, scanners, inputs)
 
         evaluator <- ValueSome created
+        inputs.Directory <- InteractiveHostOptionsFactory.create().InitialWorkingDirectory
 
         let toolWindow =
             windowFactory.Create(
@@ -86,10 +93,13 @@ type internal FSharpVsInteractiveWindowProvider
 
         toolWindow.SetLanguage(
             InteractiveWindowGuids.FSharpLanguageServiceId,
-            contentTypeRegistry.GetContentType InteractiveWindowGuids.FSharpContentTypeName
+            contentTypeRegistry.GetContentType InteractiveInputContentType.Name
         )
 
         let interactiveWindow = toolWindow.InteractiveWindow
+
+        // Without this it is off: the view is not one of F#. InteractiveBraceCompletionProvider asks for the F# option.
+        interactiveWindow.TextView.Options.SetOptionValue(DefaultTextViewOptions.BraceCompletionEnabledOptionId, true)
 
         interactiveWindow.TextView.Closed.Add(fun _ ->
             (created :> IDisposable).Dispose()

@@ -41,13 +41,16 @@ module internal SubmissionAnalysis =
             scanned.LastToken
             |> ValueOption.exists (fun token -> String.Equals(token, ";;", StringComparison.Ordinal))
 
+    let private linesOf (text: string) =
+        text.Replace("\r\n", "\n").Replace("\r", "\n").Split('\n')
+
     let private scan (scanners: ILexicalScannerFactory) (text: string) =
         let scanner = scanners.CreateScanner()
         let tokens = ResizeArray<LexicalToken>()
         let mutable openBrackets = 0
         let mutable lastToken = ValueNone
 
-        for line in text.Replace("\r\n", "\n").Replace("\r", "\n").Split('\n') do
+        for line in linesOf text do
             tokens.Clear()
             scanner.ScanLine(line, tokens)
 
@@ -73,6 +76,19 @@ module internal SubmissionAnalysis =
             InsideMultiLineConstruct = scanner.EndsInsideMultiLineConstruct
             LastToken = lastToken
         }
+
+    /// True if a character typed after the text belongs to a comment or a string.
+    let endsInCommentOrString (scanners: ILexicalScannerFactory) (text: string) =
+        let scanner = scanners.CreateScanner()
+        let tokens = ResizeArray<LexicalToken>()
+
+        for line in linesOf $"{text}_" do
+            tokens.Clear()
+            scanner.ScanLine(line, tokens)
+
+        match tokens |> Seq.tryLast with
+        | Some { Kind = LexicalKind.Comment | LexicalKind.String } -> true
+        | _ -> false
 
     let isComplete (scanners: ILexicalScannerFactory) (text: string) =
         if String.IsNullOrWhiteSpace text then
