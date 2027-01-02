@@ -278,6 +278,32 @@ let access (e: E) = e.x + e.y
             Warning 44, Line (firstLine + 9), Col 23, Line (firstLine + 9), Col 24, "This construct is deprecated. e"
         ]
 
+    [<Theory>]
+    [<InlineData("let f u = match u with A(x = v; y = w) -> v + w")>]
+    [<InlineData("let f e = match e with E(x = v; y = w) -> v + w | _ -> 0")>]
+    let ``Obsolete field that is an error does not stop the check of the pattern`` (code: string) =
+        preview $"""
+type U = A of [<Obsolete("o", true)>] x: int * y: int
+exception E of [<Obsolete("o", true)>] x: int * y: int
+{code}
+"""
+        |> typecheck
+        |> shouldFail
+        |> withExactly [ Error 101 ]
+
+    [<Theory>]
+    [<InlineData("A")>]
+    [<InlineData("E")>]
+    let ``Obsolete field that is an error does not stop the check of the constructor call`` (case: string) =
+        preview $"""
+type U = A of [<Obsolete("o", true)>] x: int * y: int
+exception E of [<Obsolete("o", true)>] x: int * y: int
+let value = {case}(x = 1, y = "text")
+"""
+        |> typecheck
+        |> shouldFail
+        |> withExactly [ Error 101; Error 1 ]
+
     [<Fact>]
     let ``Attribute type from the same recursive group`` () =
         shouldRun """

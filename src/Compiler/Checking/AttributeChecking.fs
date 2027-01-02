@@ -509,6 +509,14 @@ let private FSharpAttributesEditorBrowsableUnseenItems g attribs =
         | _ -> UnseenItems.None
     | _ -> UnseenItems.None
 
+/// Report the diagnostics of the attributes without raising an exception, so that checking continues after an error
+let ReportFSharpAttributes g attribs m =
+    match CheckFSharpAttributes g attribs m with
+    | OkResult(warns, ()) -> ReportWarnings warns
+    | ErrorResult(warns, err) ->
+        ReportWarnings warns
+        errorR err
+
 let private CheckFSharpAttributesForCompilerMessageHidden g attribs =
     match attribs with
     | EntityAttrib g WellKnownEntityAttributes.CompilerMessageAttribute (Attrib(_, _, _, ExtractAttribNamedArg "IsHidden" (AttribBoolArg v), _, _, _)) -> v

@@ -9488,7 +9488,7 @@ and TcUnionCaseOrExnCaseOrActivePatternResultItemThen (cenv: cenv) overallTy env
                                 | Item.ExnCase tref -> Item.RecdField (RecdFieldInfo ([], RecdFieldRef (tref, id.idText))), List.item i (recdFieldsOfExnDefRef tref)
                                 | _ -> failwithf "Expecting union case or exception item, got: %O" item
                             CallNameResolutionSink cenv.tcSink (id.idRange, env.NameEnv, argItem, emptyTyparInst, ItemOccurrence.Use, ad)
-                            CheckFSharpAttributes g field.PropertyAttribs id.idRange |> CommitOperationResult
+                            ReportFSharpAttributes g field.PropertyAttribs id.idRange
                         else error(Error(FSComp.SR.tcUnionCaseFieldCannotBeUsedMoreThanOnce(RichText.mkRecordField id.idText), id.idRange))
                         currentIndex <- SEEN_NAMED_ARGUMENT
                     | None ->

@@ -83,6 +83,9 @@ val MethInfoHasWellKnownAttributeSpec:
 
 val CheckFSharpAttributes: g: TcGlobals -> attribs: Attrib list -> m: range -> OperationResult<unit>
 
+/// Report the diagnostics of the attributes without raising an exception, so that checking continues after an error
+val ReportFSharpAttributes: g: TcGlobals -> attribs: Attrib list -> m: range -> unit
+
 /// Kinds of item that attributes hide from intellisense; also the set of them a caller still shows
 [<Flags>]
 type UnseenItems =
