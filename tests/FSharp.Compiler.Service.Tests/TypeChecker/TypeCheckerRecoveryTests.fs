@@ -64,6 +64,25 @@ Math.Max(a,b,)
 
     assertHasSymbolUsages ["Max"] checkResults
 
+[<Theory>]
+[<InlineData("type U = A of x: int * y: int")>]
+[<InlineData("exception A of x: int * y: int")>]
+let ``Tuple 03 - Named union case or exception field`` (decl: string) =
+    let _, checkResults = getParseAndCheckResults $"""
+{decl}
+let z = 1
+let a = A(x = 1, )
+z
+"""
+
+    dumpDiagnosticNumbers checkResults |> shouldEqual [
+        "(4,15--4,16)", 3100
+    ]
+
+    dumpSymbolUses 5 checkResults |> shouldEqual [
+        "(5,0--5,1)", "val z"
+    ]
+
 let private types = """
 [<AutoOpen>]
 module Types

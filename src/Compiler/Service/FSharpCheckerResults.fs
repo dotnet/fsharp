@@ -730,6 +730,31 @@ type internal TypeCheckInfo
 
             nenv.DisplayEnv, m, props @ CollectParameters meths amap m
 
+        let (|UnionCaseOrExnNamedFields|_|) item =
+            let rec stripExnAbbrevs (tcref: TyconRef) =
+                match tcref.ExceptionInfo with
+                | TExnAbbrevRepr target -> stripExnAbbrevs target
+                | _ -> tcref
+
+            match item with
+            | Item.UnionCase(uci, _) ->
+                Some
+                    [
+                        for i, field in Array.indexed uci.UnionCase.RecdFieldsArray do
+                            if not field.rfield_name_generated then
+                                Item.UnionCaseField(uci, i)
+                    ]
+            | Item.ExnCase tcref ->
+                let tcref = stripExnAbbrevs tcref
+
+                Some
+                    [
+                        for field in tcref.TrueInstanceFieldsAsList do
+                            if not field.rfield_name_generated then
+                                Item.RecdField(RecdFieldInfo([], tcref.MakeNestedRecdFieldRef field))
+                    ]
+            | _ -> None
+
         // Walk the whole position-filtered CNR list rather than only its head: after the first named
         // argument, overload refinement or a trailing partial argument can push the ctor/method group
         // off the head of the list.
@@ -737,6 +762,7 @@ type internal TypeCheckInfo
             cnrs
             |> List.tryPick (function
                 | CNR(NamedArgGroup(_, meths, isCtor), _, _, nenv, ad, m) -> Some(buildGroup meths isCtor nenv ad m)
+                | CNR(UnionCaseOrExnNamedFields fields, _, _, nenv, _, m) -> Some(nenv.DisplayEnv, m, fields)
                 | _ -> None)
 
         // For an overloaded call with a malformed trailing argument the type-checker can abandon overload
@@ -1622,11 +1648,53 @@ type internal TypeCheckInfo
             None
         else
 
+            // "A.B" followed by "." on a later line: the dot's line holds no qualifier, so take it from the parse tree
+            let qualifierOnEarlierLine =
+                match origLongIdentOpt, lastDotPos, parseResultsOpt with
+                | Some([] | [ "" ]), Some p, Some parseResults when (FindFirstNonWhitespacePosition lineStr (p - 1)).IsNone ->
+                    let input = parseResults.ParseTree
+
+                    ParsedInput.TryFindExpressionASTLeftOfDotLeftOfCursor(mkPos line colAtEndOfNamesAndResidue, input)
+                    |> Option.bind (fun (endOfExpr, _) -> ParsedInput.GetRangeOfExprLeftOfDot(endOfExpr, input))
+                    |> Option.bind (fun mExpr ->
+                        (mExpr.Start, input)
+                        ||> ParsedInput.tryPick (fun _ node ->
+                            let lid =
+                                match node with
+                                | SyntaxNode.SynExpr(SynExpr.Ident id) -> [ id ]
+                                | SyntaxNode.SynExpr(SynExpr.LongIdent(longDotId = SynLongIdent(lid, _, _))) -> lid
+                                | _ -> []
+
+                            match lid |> List.takeWhile (fun id -> not (posGt id.idRange.End mExpr.End)) with
+                            | first :: _ as prefix when
+                                posEq first.idRange.Start mExpr.Start
+                                && posEq (List.last prefix).idRange.End mExpr.End
+                                ->
+                                Some prefix
+                            | _ -> None))
+                | _ -> None
+
+            let origLongIdentOpt =
+                qualifierOnEarlierLine
+                |> Option.map (List.map _.idText)
+                |> Option.orElse origLongIdentOpt
+
             // Try to use the exact results of name resolution during type checking to generate the results
             // This is based on position (i.e. colAtEndOfNamesAndResidue). This is not used if a residueOpt is given.
             let nameResItems =
-                match residueOpt with
-                | None ->
+                match residueOpt, qualifierOnEarlierLine with
+                | Some residue, Some lid ->
+                    let endOfNames = (List.last lid).idRange.End
+
+                    GetPreciseItemsFromNameResolution(
+                        endOfNames.Line,
+                        endOfNames.Column,
+                        Some residue,
+                        filterCtors,
+                        resolveOverloads,
+                        options.AllowUnseen
+                    )
+                | None, _ ->
                     GetPreciseItemsFromNameResolution(
                         line,
                         colAtEndOfNamesAndResidue,
@@ -1635,7 +1703,7 @@ type internal TypeCheckInfo
                         resolveOverloads,
                         options.AllowUnseen
                     )
-                | Some residue ->
+                | Some residue, None ->
                     // Deals with cases when we have spaces between dot and\or identifier, like A  . $
                     // if this is our case - then we need to locate end position of the name skipping whitespaces
                     // this allows us to handle cases like: let x . $ = 1
@@ -2064,7 +2132,7 @@ type internal TypeCheckInfo
                         items
                         |> RemoveDuplicateItems g
                         |> RemoveExplicitlySuppressed g
-                        |> List.filter (fun item -> not (fields.Contains item.Item.DisplayName))
+                        |> List.filter (fun item -> not (fields.Contains item.Item.DisplayNameCore))
                         |> List.map (fun item ->
                             {
                                 ItemWithInst = item
