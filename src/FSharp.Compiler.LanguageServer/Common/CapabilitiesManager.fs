@@ -31,7 +31,8 @@ type CapabilitiesManager(config: FSharpLanguageServerConfig, scOverrides: IServe
                         WorkDoneProgress = true,
                         InterFileDependencies = true,
                         Identifier = "potato",
-                        WorkspaceDiagnostics = true
+                        // Nothing handles workspace/diagnostic, and Visual Studio repeats the request every few seconds.
+                        WorkspaceDiagnostics = false
                     )),
             SemanticTokensOptions =
                 addIf
